@@ -7,6 +7,20 @@ use super::{
 use crate::menu::settings_sections::{SECTION_DEFINITIONS, SETTINGS_TABS, SettingSection};
 use std::collections::BTreeSet;
 
+#[test]
+fn nametag_background_percentage_persists_clamps_and_resets() {
+    let id = SettingId::NametagBackgroundOpacity;
+    let mut settings = SettingsOptions::default();
+    assert_eq!(settings.value(id), id.definition().default);
+    for (requested, expected) in [(-1, 0), (0, 0), (50, 50), (100, 100), (101, 100)] {
+        settings.set(id.index(), requested);
+        settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(settings.value(id), expected);
+    }
+    settings.reset_group(SettingsGroup::Video);
+    assert_eq!(settings.value(id), id.definition().default);
+}
+
 /// Third-person self visuals are opt-in, so third person stays vanilla until the player enables them.
 #[test]
 fn third_person_self_visuals_default_off() {
@@ -79,6 +93,48 @@ fn section_rows_keep_order_and_shared_controls_from_the_registry() {
             .map(|row| row.id)
             .collect::<Vec<_>>(),
         volume_settings().map(|row| row.id).collect::<Vec<_>>()
+    );
+}
+
+/// Keeps the outer range, optional drawer and near-detail radius beside each other.
+#[test]
+fn far_terrain_distance_controls_are_adjacent() {
+    let rows: Vec<_> = SettingPanel::VideoPerformance
+        .options()
+        .map(|row| row.id)
+        .collect();
+    let at = rows
+        .iter()
+        .position(|id| *id == SettingId::RenderDistance)
+        .unwrap();
+    assert_eq!(
+        &rows[at..at + 3],
+        &[
+            SettingId::RenderDistance,
+            SettingId::FarTerrain,
+            SettingId::FullDetailDistance
+        ]
+    );
+}
+
+/// The controls that size and rebuild the world image stay together.
+#[test]
+fn resolution_controls_are_adjacent() {
+    let rows: Vec<_> = SettingPanel::VideoPerformance
+        .options()
+        .map(|row| row.id)
+        .collect();
+    let at = rows
+        .iter()
+        .position(|id| *id == SettingId::RenderResolution)
+        .unwrap();
+    assert_eq!(
+        &rows[at..at + 3],
+        &[
+            SettingId::RenderResolution,
+            SettingId::RenderScaleSharpen,
+            SettingId::DynamicResolution
+        ]
     );
 }
 
@@ -167,11 +223,11 @@ fn shaders_tab_is_visible() {
     };
     assert_eq!(
         position(SettingSection::Shaders),
-        position(SettingSection::GlobalTexturePack) + 1
+        position(SettingSection::Video) + 1
     );
     assert_eq!(
         position(SettingSection::Mods),
-        position(SettingSection::Shaders) + 1
+        position(SettingSection::GlobalTexturePack) + 1
     );
 }
 
@@ -294,18 +350,23 @@ fn saved_schema_snapshot_keeps_active_setting_and_binding_keys() {
     let stored: serde_json::Value = serde_json::from_slice(fixture).unwrap();
     let options = SettingsOptions::decode(fixture).unwrap();
     let encoded = serde_json::to_value(&options).unwrap();
+    let mut expected: Vec<_> = stored["values"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !RETIRED.contains(name))
+        .collect();
+    // Loading an older file also saves the resolution its player already had.
+    expected.push(SettingId::RenderResolution.name());
+    expected.sort_unstable();
     assert_eq!(
         encoded["values"]
             .as_object()
             .unwrap()
             .keys()
             .collect::<Vec<_>>(),
-        stored["values"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|name| !RETIRED.contains(&name.as_str()))
-            .collect::<Vec<_>>()
+        expected
     );
     assert_eq!(encoded["keys"], stored["keys"]);
     for retired in RETIRED {
@@ -541,4 +602,25 @@ fn saved_values_survive_alongside_removed_setting_keys() {
     for retired in RETIRED {
         assert!(encoded["values"].get(retired).is_none(), "{retired}");
     }
+}
+
+#[test]
+fn custom_pack_hotbar_defaults_on_persists_and_sits_in_global_resources() {
+    let id = SettingId::CustomPackHotbar;
+    let mut settings = SettingsOptions::default();
+    assert_eq!(settings.value(id), 1);
+    for (requested, expected) in [(-1, 0), (0, 0), (1, 1), (2, 1)] {
+        settings.set(id.index(), requested);
+        settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(settings.value(id), expected);
+    }
+    assert_eq!(
+        SettingPanel::GlobalResources.section(),
+        SettingSection::GlobalTexturePack
+    );
+    let rows: Vec<_> = SettingPanel::GlobalResources
+        .options()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(rows, [SettingId::CustomPackHotbar]);
 }

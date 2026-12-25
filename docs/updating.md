@@ -58,7 +58,9 @@ work has completed. Main-world updates alone cannot confirm startup or discard t
 - **Linux:** the same swap and startup rollback apply to AppImages and extracted AppDirs,
   including installations made by `install.sh`. AppDirs are updated by extracting the verified
   AppImage beside the installation, then replacing the complete directory and relaunching `AppRun`.
-  Other unpacked layouts use the manual download action.
+  Other unpacked layouts use the manual download action. Flatpak installations use their
+  software store or `flatpak update`; they do not check for direct-install updates or offer
+  application channel switching.
 - **Windows:** the helper runs the verified MSI passively with existing rights and relaunches
   the client. The previous downloaded MSI remains in the update directory for manual repair.
 
@@ -98,7 +100,7 @@ must sign the correct channel and a positive build number. The release signer ac
 `GITHUB_RUN_NUMBER`.
 
 The Publish job declares the protected `release` environment. Its `CINNABAR_UPDATE_SIGNING_KEY`
-is an environment secret limited to `dev` and `v*` tags; `UPDATE_TRUSTED_KEYS` is a repository
+is an environment secret limited to `main` and `v*` tags; `UPDATE_TRUSTED_KEYS` is a repository
 variable compiled into the clients. Both are configured; the first signed publication remains pending.
 After the release is published, the Publish job posts its channel and version to the Cinnabar API's
 `/v1/releases` with `CINNABAR_API_RELEASE_HOOK_SECRET`; a failed notice only warns.

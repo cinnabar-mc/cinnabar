@@ -1,9 +1,11 @@
 //! Animated item models use the same compiled scripts, controllers and pose VM as actors.
 use super::*;
 
+pub(crate) mod binding;
 mod preview;
 mod selection;
 pub(super) mod static_draw;
+use binding::BoundBones;
 use preview::Preview;
 type AttachableKey = (ActorLifetimeId, bool, bool, bool, u8);
 
@@ -115,6 +117,16 @@ fn item_slot(worn: bool, worn_slot: u8, off_hand: bool) -> &'static str {
     }
 }
 
+/// The owner bone an item slot draws on, as `query.item_slot_to_bone_name` answers. Other names
+/// pass through.
+pub(super) fn slot_bone_name(slot: &str) -> &str {
+    match slot {
+        "main_hand" => "rightitem",
+        "off_hand" => "leftitem",
+        name => name,
+    }
+}
+
 /// Sets equipment-only context values after inheriting the owner's script variables.
 pub(super) fn apply_context_variables(
     engine: &EngineSlots,
@@ -146,6 +158,7 @@ pub struct AttachableRigSnapshot<'a> {
     pub axis_scale: [f32; 3],
     bones: &'a [RuntimeBone],
     layer_skeletons: &'a BTreeMap<u32, Option<Arc<render::LayerSkeleton>>>,
+    bound: &'a BoundBones,
 }
 
 /// The skeletal frame inherited by an attachable root and all its descendants.
@@ -157,18 +170,14 @@ pub enum AttachableBoneParent<'a> {
 }
 
 impl<'a> AttachableRigSnapshot<'a> {
-    /// Resolves the selected geometry's root without allocating or copying its pose.
+    /// Resolves the owner frame a bone hangs from, its own or its nearest bound ancestor's,
+    /// without allocating or copying its pose.
     pub fn bone_parent(&self, geometry: u32, index: usize) -> Option<AttachableBoneParent<'a>> {
-        let (bones, names) = if geometry == self.geometry {
-            (self.bones, self.bone_names)
-        } else {
-            let skeleton = self.layer_skeletons.get(&geometry)?.as_ref()?;
-            (skeleton.bones.as_slice(), skeleton.names.as_slice())
-        };
+        let (bones, names) = self.skeleton(geometry)?;
         let mut root = index;
         for _ in 0..bones.len() {
             let bone = bones.get(root)?;
-            if let Some(parent) = bone.parent {
+            if let Some(parent) = bone.frame_parent() {
                 root = parent;
                 continue;
             }
@@ -178,19 +187,88 @@ impl<'a> AttachableRigSnapshot<'a> {
                     AttachableBoneParent::OwnerNamed(names.get(root)?)
                 }
                 AttachableRootFrame::BindingExpression => AttachableBoneParent::BindingExpression,
+                AttachableRootFrame::BindingTarget => {
+                    AttachableBoneParent::OwnerNamed(self.bound.named(geometry, root)?)
+                }
             });
         }
         None
+    }
+
+    /// Whether a bone that shares a body bone's name draws from its own pose, the one its children
+    /// continue from, instead of copying that body bone. A binding the owner can follow keeps the
+    /// bone's authored place, and a nested bone can take its name on a controller model the owner
+    /// draws first. A root without a binding stays on the body.
+    pub fn leaves_body(
+        &self,
+        geometry: u32,
+        index: usize,
+        owner: crate::attachment::OwnerSkeleton<'_>,
+    ) -> bool {
+        self.skeleton(geometry)
+            .and_then(|(bones, names)| Some((bones.get(index)?, names.get(index)?)))
+            .is_some_and(|(bone, name)| match bone.attachable_root {
+                AttachableRootFrame::Actor => false,
+                AttachableRootFrame::MatchingOwnerName => {
+                    bone.parent.is_some() && owner.on_model(name)
+                }
+                AttachableRootFrame::BindingExpression => owner.has(self.bound.slot),
+                AttachableRootFrame::BindingTarget => self
+                    .bound
+                    .named(geometry, index)
+                    .is_some_and(|target| owner.has(target)),
+            })
+    }
+
+    fn skeleton(&self, geometry: u32) -> Option<(&'a [RuntimeBone], &'a [Box<str>])> {
+        if geometry == self.geometry {
+            return Some((self.bones, self.bone_names));
+        }
+        let skeleton = self.layer_skeletons.get(&geometry)?.as_ref()?;
+        Some((&skeleton.bones, &skeleton.names))
     }
 }
 
 #[derive(Debug)]
 struct AttachableState {
     identifier: Arc<str>,
+    bound: BoundBones,
     rig: ActorRigState,
     last_used: u64,
     preview: Option<Preview>,
     static_draw: Option<static_draw::StaticDraw>,
+}
+
+impl AttachableState {
+    /// Marks the retained result as this evaluation's when no input it reads has changed.
+    fn reuses_static(
+        &mut self,
+        identifier: &str,
+        owner_rig: &ActorRigSnapshot<'_>,
+        input: &static_draw::Inputs,
+        evaluation: u64,
+    ) -> bool {
+        if self.identifier.as_ref() != identifier {
+            return false;
+        }
+        self.discard_preview();
+        let unchanged = self.static_draw.as_mut().is_some_and(|cached| {
+            cached.input == *input
+                && cached
+                    .owner_names
+                    .matches(owner_rig.bone_names, owner_rig.presentation_revision)
+                && cached
+                    .owner_layers
+                    .iter()
+                    .copied()
+                    .eq(static_draw::owner_layer_models(owner_rig))
+        });
+        if unchanged {
+            self.rig.completed_tick = owner_rig.completed_tick;
+            self.last_used = evaluation;
+        }
+        unchanged
+    }
 }
 
 /// Retained script/controller state per owner, hand and render perspective.
@@ -284,6 +362,17 @@ impl AttachablesRuntime {
             input.worn,
             if input.worn { input.worn_slot } else { 0 },
         );
+        let static_input = static_draw::Inputs::new(owner, owner_rig, input);
+        // An unchanged result needs neither the definition search nor the state admission below.
+        if !self.previewing
+            && self.states.get_mut(&key).is_some_and(|state| {
+                state.reuses_static(identifier, owner_rig, &static_input, self.evaluations + 1)
+            })
+        {
+            self.evaluations += 1;
+            let state = self.states.get(&key)?;
+            return state.snapshot(&self.assets, state.rig.rig_binding);
+        }
         if self
             .states
             .first_key_value()
@@ -343,6 +432,7 @@ impl AttachablesRuntime {
                 key,
                 AttachableState {
                     identifier: Arc::from(identifier),
+                    bound: BoundBones::resolve(&self.assets, &rig, input),
                     rig,
                     last_used: 0,
                     preview: None,
@@ -353,15 +443,6 @@ impl AttachablesRuntime {
         let entry = self.states.get_mut(&key)?;
         entry.discard_preview();
         entry.last_used = self.evaluations;
-        let static_input = static_draw::Inputs::new(owner, owner_rig, input);
-        if !self.previewing
-            && entry.static_draw.as_ref().is_some_and(|cached| {
-                cached.input == static_input && cached.owner_names == owner_rig.bone_names
-            })
-        {
-            entry.rig.completed_tick = owner_rig.completed_tick;
-            return entry.snapshot(&self.assets, binding);
-        }
         entry.static_draw = None;
         let state = &mut entry.rig;
         let mut context = selection::owner_context(owner_rig, input);
@@ -378,12 +459,12 @@ impl AttachablesRuntime {
         state
             .history
             .push_back(selection::owner_frame(owner, owner_rig, input));
-        let mut world_left = MAX_MOLANG_OPS_PER_ACTOR_TICK;
+        let allowance = molang_tick_budget(&self.assets, binding);
+        let mut world_left = allowance;
         let mut budget = EvalBudget {
-            actor_left: MAX_MOLANG_OPS_PER_ACTOR_TICK,
+            actor_left: allowance,
             world_left: &mut world_left,
             work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-            transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
             used: 0,
             stack: OperandStack::lease(),
             static_draw: (!self.previewing)
@@ -409,7 +490,13 @@ impl AttachablesRuntime {
             );
             None
         };
-        render::bind_attachable_roots(state, owner_rig.bone_names);
+        render::bind_attachable_bones(
+            state,
+            self.assets.rig_geometries()[state.geometry_binding].geometry,
+            &entry.bound,
+            crate::attachment::OwnerSkeleton::body(&[], &[], owner_rig.bone_names)
+                .with_layers(owner_rig),
+        );
         let evaluated = match evaluate_state(
             &self.assets,
             &self.layout,
@@ -418,7 +505,7 @@ impl AttachablesRuntime {
             &context,
             owner_rig.completed_tick,
             &mut budget,
-            true,
+            EvaluationPass::Tick,
             Some(tick::EvaluationInheritance {
                 variables: owner_rig.animation_variables,
                 overrides: input.owner_variables,
@@ -434,8 +521,8 @@ impl AttachablesRuntime {
         };
         let retain_static = budget.static_draw == Some(true)
             && evaluated.render.is_some()
-            && evaluated.clip_clocks.is_empty()
-            && static_draw::eligible(state, &evaluated.controllers);
+            && static_draw::clocks_are_timeless(&self.assets, &evaluated.clip_clocks)
+            && static_draw::eligible(&self.assets, state, &evaluated.controllers);
         if self.previewing {
             entry.preview = Some(Preview {
                 evaluated,
@@ -455,9 +542,12 @@ impl AttachablesRuntime {
                 return None;
             }
             if retain_static {
+                let mut owner_names = OwnerBoneNames::default();
+                owner_names.retain(owner_rig.bone_names, owner_rig.presentation_revision);
                 entry.static_draw = Some(static_draw::StaticDraw {
                     input: static_input,
-                    owner_names: owner_rig.bone_names.to_vec(),
+                    owner_names,
+                    owner_layers: static_draw::owner_layer_models(owner_rig).collect(),
                 });
             }
         }
@@ -465,19 +555,29 @@ impl AttachablesRuntime {
     }
 }
 
-/// Vanilla attachable setup distinguishes expression bindings from owner-name
-/// matches. Only the latter clear the authored default TRS; animation restores the
-/// former's bone defaults afterward.
-pub(super) fn bind_roots(bones: &mut [RuntimeBone], names: &[Box<str>], owner_names: &[Box<str>]) {
-    for (bone, name) in bones.iter_mut().zip(names) {
-        bone.attachable_root = if bone.parent.is_some() {
-            AttachableRootFrame::Actor
-        } else if bone.has_binding_expression {
-            AttachableRootFrame::BindingExpression
-        } else if owner_names
-            .iter()
-            .any(|owner| owner.eq_ignore_ascii_case(name))
+/// Vanilla attachable setup binds every bone, nested ones included: a binding expression first,
+/// then an owner bone of the same name. A bound bone leaves its authored parent chain and hangs
+/// from the owner bone. Only name matches clear the authored default TRS; animation restores
+/// the bone defaults of an expression afterward. Vanilla binds nothing when the owner lacks the
+/// bone a binding names. Cinnabar chooses to keep a held root in its hand, and to try any other
+/// bone's own name before leaving a worn root on the rendered slot.
+pub(super) fn bind_bones(
+    bones: &mut [RuntimeBone],
+    names: &[Box<str>],
+    geometry: u32,
+    bound: &BoundBones,
+    owner: crate::attachment::OwnerSkeleton<'_>,
+) {
+    for (index, (bone, name)) in bones.iter_mut().zip(names).enumerate() {
+        let named = bound.named(geometry, index);
+        bone.attachable_root = if named.is_some_and(|target| owner.has(target)) {
+            AttachableRootFrame::BindingTarget
+        } else if bone.has_binding_expression
+            && (named.is_none() && owner.has(bound.slot)
+                || bone.parent.is_none() && !(bound.worn && owner.has(name)))
         {
+            AttachableRootFrame::BindingExpression
+        } else if owner.has(name) {
             AttachableRootFrame::MatchingOwnerName
         } else {
             AttachableRootFrame::Actor

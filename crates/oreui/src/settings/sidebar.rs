@@ -4,7 +4,7 @@ use super::super::focus;
 use super::super::motion::Kind;
 use super::super::paint::{Bounds, Canvas};
 use super::super::sidebar::background as row_background;
-use super::super::theme::{self, BODY, CAPTION, EDGE, NEUTRAL80, TEXT, TEXT_DIMMER};
+use super::super::theme::{self, BODY, EDGE, NEUTRAL80, TEXT};
 use super::{localization, section_index};
 use crate::images::{SETTINGS_ICON_HIGHLIGHT_IMAGE, SETTINGS_ICONS};
 use launcher::menu::view::SettingsFocusAxis;
@@ -48,12 +48,17 @@ enum Glyph {
 const fn tab(section: launcher::menu::settings_sections::SettingSection) -> Tab {
     use launcher::menu::settings_sections::SettingSection::*;
     let (art, fill, glyph, group) = match section {
-        Accessibility => (Some(SETTINGS_ICONS[0]), [65, 99, 216], Glyph::Person, None),
+        Accessibility => (
+            Some(SETTINGS_ICONS[0]),
+            [65, 99, 216],
+            Glyph::Person,
+            Some("Gameplay"),
+        ),
         KeyboardAndMouse => (
             Some(SETTINGS_ICONS[1]),
             [147, 145, 132],
             Glyph::Mouse,
-            Some("options.group.input"),
+            Some("Controls"),
         ),
         ControllerAndSwitch => (
             Some(SETTINGS_ICONS[2]),
@@ -64,27 +69,23 @@ const fn tab(section: launcher::menu::settings_sections::SettingSection) -> Tab 
         Touch => (Some(SETTINGS_ICONS[3]), [147, 145, 132], Glyph::Grid, None),
         Chat => (None, [74, 144, 226], Glyph::Chat, Some("options.social")),
         Discord => (None, [88, 101, 242], Glyph::Discord, None),
-        General => (
-            Some(SETTINGS_ICONS[4]),
-            [152, 100, 50],
-            Glyph::Grid,
-            Some("options.general"),
-        ),
+        General => (Some(SETTINGS_ICONS[4]), [152, 100, 50], Glyph::Grid, None),
         Updates => (None, [64, 113, 78], Glyph::Download, None),
-        Game => (
-            None,
-            [97, 141, 64],
-            Glyph::Gamepad,
-            Some("realmsSettingsScreen.worldSectionTitle"),
-        ),
+        Game => (None, [97, 141, 64], Glyph::Gamepad, None),
         Video => (
             Some(SETTINGS_ICONS[5]),
             [193, 142, 62],
             Glyph::Landscape,
-            None,
+            Some("Audio & Video"),
         ),
         Sound => (Some(SETTINGS_ICONS[6]), [141, 90, 59], Glyph::Grid, None),
-        Account => (Some(SETTINGS_ICONS[7]), [121, 76, 45], Glyph::Face, None),
+        Appearance => (None, [117, 92, 175], Glyph::Face, Some("Personalization")),
+        Account => (
+            Some(SETTINGS_ICONS[7]),
+            [121, 76, 45],
+            Glyph::Face,
+            Some("System"),
+        ),
         GlobalTexturePack => (Some(SETTINGS_ICONS[8]), [159, 108, 44], Glyph::Chest, None),
         Shaders => (None, [193, 142, 62], Glyph::Landscape, None),
         Mods => (None, [112, 76, 160], Glyph::Puzzle, None),
@@ -192,7 +193,7 @@ pub(super) fn draw(
     let groups = tabs.iter().filter(|tab| tab.group.is_some()).count() as f32;
     let content = heights.iter().sum::<f32>() + canvas.r(1.6 + groups * (GROUP_HEIGHT + EDGE));
     let max = (content - (viewport[3] - viewport[1])).max(0.0);
-    let key = "oreui_settings_sidebar";
+    let key = crate::SETTINGS_SIDEBAR_SCROLL_KEY;
     if let Some(offset) = canvas.offsets.get_mut(key) {
         *offset = offset.min(max);
     }
@@ -208,11 +209,18 @@ pub(super) fn draw(
         let action = MenuAction::SettingsSection(section_index(selector));
         let mut state = canvas.interaction(view, Some(action));
         state.pressed &= state.hovered;
-        let selected = view.settings.section == section_index(selector)
-            || view.settings.section == 0 && index == 0;
+        let selected = !super::search::active(view)
+            && (view.settings.section == section_index(selector)
+                || view.settings.section == 0 && index == 0);
         let row = [viewport[0], y, right, y + heights[index]];
         let motion = canvas.feedback(state, true, selected, Kind::Surface);
         row_background(canvas, row, motion)?;
+        if selected {
+            canvas.fill(
+                [row[0], row[1], row[0] + canvas.r(0.5), row[3]],
+                theme::SUCCESS_TINT,
+            )?;
+        }
         if state.focused {
             let overlap = canvas.r(if selected || state.hovered { 0.4 } else { EDGE });
             focused_outline = Some([row[0], row[1] - overlap, row[2], row[3] + overlap]);
@@ -267,12 +275,16 @@ fn group_label(
     let bottom = top + canvas.r(GROUP_HEIGHT);
     let edge = canvas.r(EDGE);
     let pad = canvas.r(1.6);
+    canvas.fill([span[0], top, span[1], bottom - edge], theme::BORDER)?;
     canvas.text_line(
-        label,
-        [span[0] + pad, bottom - canvas.r(0.8 + CAPTION.line)],
+        &label.to_uppercase(),
+        [
+            span[0] + pad,
+            top + canvas.r((GROUP_HEIGHT - theme::SECTION_HEADER.line) * 0.5),
+        ],
         (span[1] - span[0] - pad * 2.0).max(1.0),
-        CAPTION,
-        TEXT_DIMMER,
+        theme::SECTION_HEADER,
+        TEXT,
     )?;
     canvas.fill(
         [span[0], bottom - edge, span[1], bottom],

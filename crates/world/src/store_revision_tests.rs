@@ -1,8 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
-use hashbrown::HashMap;
-
-use super::{ChunkStore, Revised};
+use super::{ChunkStore, ColumnMap, Revised};
 use crate::{
     BlockUpdate, ChunkCollisionRevision, ChunkKey, CollisionRevisionError, DecodeError,
     DecodedLevelChunk, MutationError, RawBlockIds, SubChunkKey,
@@ -33,10 +31,13 @@ fn exhausted_store_rejects_load_before_mutation() {
         chunks: Revised::default(),
         loaded_chunks: Revised::default(),
         authoritative_sub_chunks: Revised::default(),
-        collision_revisions: HashMap::new(),
+        collision_revisions: Revised::default(),
+        collision_generation: 0,
         collision_revision_allocator: allocator,
         collision_snapshot: Default::default(),
         content_revision: 0,
+        simulation_tick: 0,
+        moving_pistons: Default::default(),
     };
     let ceiling = ChunkKey::new(0, 0, 0);
     let rejected = ChunkKey::new(0, 1, 0);
@@ -72,18 +73,21 @@ fn parallel_stores_share_unique_process_identity_space() {
 fn exhausted_loaded_store(key: ChunkKey) -> ChunkStore {
     ChunkStore {
         chunks: Revised::default(),
-        loaded_chunks: Revised(BTreeSet::from([key])),
+        loaded_chunks: Revised(ColumnMap::from([(key, ())])),
         authoritative_sub_chunks: Revised::default(),
-        collision_revisions: HashMap::from([(
+        collision_revisions: Revised(ColumnMap::from([(
             key,
             ChunkCollisionRevision {
                 chunk: key,
                 revision: u64::MAX,
             },
-        )]),
+        )])),
+        collision_generation: 0,
         collision_revision_allocator: Arc::new(CollisionRevisionAllocator::with_next(0)),
         collision_snapshot: Default::default(),
         content_revision: 0,
+        simulation_tick: 0,
+        moving_pistons: Default::default(),
     }
 }
 
@@ -141,9 +145,9 @@ fn batch_reservation_is_atomic_and_assigns_sorted_columns() {
     let allocator = Arc::new(CollisionRevisionAllocator::with_next(u64::MAX));
     let mut store = ChunkStore {
         chunks: Revised::default(),
-        loaded_chunks: Revised(BTreeSet::from([first_chunk, second_chunk])),
+        loaded_chunks: Revised(ColumnMap::from([(first_chunk, ()), (second_chunk, ())])),
         authoritative_sub_chunks: Revised::default(),
-        collision_revisions: HashMap::from([
+        collision_revisions: Revised(ColumnMap::from([
             (
                 first_chunk,
                 ChunkCollisionRevision {
@@ -158,10 +162,13 @@ fn batch_reservation_is_atomic_and_assigns_sorted_columns() {
                     revision: 2,
                 },
             ),
-        ]),
+        ])),
+        collision_generation: 0,
         collision_revision_allocator: allocator,
         collision_snapshot: Default::default(),
         content_revision: 0,
+        simulation_tick: 0,
+        moving_pistons: Default::default(),
     };
     let prepare = |key, id| {
         ChunkStore::prepare_sub_chunk_blocks(key, None, &[BlockUpdate::new(0, 0, 0, 0, id)], 0)
@@ -193,12 +200,15 @@ fn successful_batch_assigns_revisions_in_sorted_column_order() {
     let second = SubChunkKey::from_chunk(second_chunk, 0);
     let mut store = ChunkStore {
         chunks: Revised::default(),
-        loaded_chunks: Revised(BTreeSet::from([first_chunk, second_chunk])),
+        loaded_chunks: Revised(ColumnMap::from([(first_chunk, ()), (second_chunk, ())])),
         authoritative_sub_chunks: Revised::default(),
-        collision_revisions: HashMap::new(),
+        collision_revisions: Revised::default(),
+        collision_generation: 0,
         collision_revision_allocator: Arc::new(CollisionRevisionAllocator::with_next(100)),
         collision_snapshot: Default::default(),
         content_revision: 0,
+        simulation_tick: 0,
+        moving_pistons: Default::default(),
     };
     let prepare = |key, id| {
         ChunkStore::prepare_sub_chunk_blocks(key, None, &[BlockUpdate::new(0, 0, 0, 0, id)], 0)

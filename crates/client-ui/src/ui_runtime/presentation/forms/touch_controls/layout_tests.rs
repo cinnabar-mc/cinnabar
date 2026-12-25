@@ -17,7 +17,7 @@ fn paint(
     presentation.screens.touch.begin_frame();
     presentation
         .append_engine_hud(
-            player, runtime, &mut nodes, &mut next, metrics, content, 0, false,
+            player, runtime, &mut nodes, &mut next, metrics, content, false,
         )
         .unwrap();
     presentation
@@ -110,6 +110,45 @@ fn inventory_access_tracks_the_painted_hotbar_and_touch_enablement() {
     }
 }
 
+/// The classic pad follows Bedrock's default centre and height share, fitted to the screen.
+#[test]
+fn classic_pad_uses_the_default_centre_and_height_share() {
+    let Some(mut p) = pack_harness::engine_presentation() else {
+        return;
+    };
+    let runtime = pack_harness::menu_runtime();
+    let player = player_state::PlayerState::new(1);
+    p.enable_touch_controls(true);
+    p.set_touch_control_mode(TouchControlMode::Classic);
+    for size in [[854, 460], [1280, 700], [1920, 1080]] {
+        paint(&mut p, &player, &runtime, size);
+        let frame = p.screens.touch.frame.as_ref().unwrap();
+        let window = size.map(f64::from);
+        let hit = frame
+            .hits
+            .iter()
+            .find(|hit| control_id(hit.pressed.as_deref()) == Some(touch::DPAD))
+            .unwrap();
+        let scale = f64::from(frame.scale);
+        let centre = [
+            f64::from(frame.origin[0]) + (hit.rect.x + hit.rect.w / 2.) * scale,
+            f64::from(frame.origin[1]) + (hit.rect.y + hit.rect.h / 2.) * scale,
+        ];
+        let half = 0.4968 * window[1] / 2.;
+        // The default centre, moved in just far enough to keep the whole pad on screen.
+        assert!(
+            (centre[0] - (0.12 * window[0]).max(half)).abs() < 0.1,
+            "{centre:?}"
+        );
+        assert!(
+            (centre[1] - (0.75 * window[1]).min(window[1] - half)).abs() < 0.1,
+            "{centre:?}"
+        );
+        assert!((hit.rect.h * scale - 0.4968 * window[1]).abs() < 0.1);
+        assert!((hit.rect.w - hit.rect.h).abs() < 0.001);
+    }
+}
+
 /// Default movement/action centers and dimensions scale with the viewport, independently of GUI size.
 #[test]
 fn crosshair_factory_layout_uses_proportional_centers_and_height_based_sizes() {
@@ -119,6 +158,7 @@ fn crosshair_factory_layout_uses_proportional_centers_and_height_based_sizes() {
     let runtime = pack_harness::menu_runtime();
     let player = player_state::PlayerState::new(1);
     p.enable_touch_controls(true);
+    p.set_touch_control_mode(TouchControlMode::Crosshair);
     for size in [[854, 460], [1280, 700], [1920, 1080]] {
         paint(&mut p, &player, &runtime, size);
         let frame = p.screens.touch.frame.as_ref().unwrap();
@@ -168,11 +208,12 @@ fn crosshair_factory_layout_uses_proportional_centers_and_height_based_sizes() {
 }
 
 /// Paints the overlay with deterministic in-memory fixtures, so menu interaction needs no install.
-fn paint_touch(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2]) {
+fn paint_touch(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2]) -> Vec<UiNode> {
+    let mut nodes = Vec::new();
     let metrics = TextMetrics::for_viewport(size, ui::DpiScale::new(1.).unwrap(), None);
     p.append_touch_controls(
         runtime,
-        &mut Vec::new(),
+        &mut nodes,
         &mut 0,
         metrics,
         [
@@ -181,6 +222,7 @@ fn paint_touch(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2
         ],
     )
     .unwrap();
+    nodes
 }
 
 /// Resolves a painted control's center through the same hit test used by gameplay.
@@ -321,5 +363,90 @@ fn held_utility_choice_paints_pressed_feedback() {
             hit_center(&p, touch::DEBUG_OVERLAY, size).hit_id,
             touch::DEBUG_OVERLAY
         );
+    }
+}
+
+#[test]
+fn touch_controls_opacity_scales_rendered_node_alpha() {
+    use launcher::menu::settings_options::{
+        SettingId, SettingsOptions, touch_control_mode::TOUCH_CONTROL_MODES,
+    };
+
+    let runtime = UiRuntime::new(1);
+    let size = [854, 480];
+    let textures = [
+        "textures/gui/controls/jump_dpad",
+        "textures/ui/attack",
+        "textures/ui/jump",
+    ]
+    .map(|path| assets::UiTexturePlacement {
+        path: path.into(),
+        page: 0,
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+    });
+    let node_alphas = |nodes: &[UiNode]| -> Vec<u8> {
+        nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                ui::UiVisual::Solid { color, .. }
+                | ui::UiVisual::Sprite { color, .. }
+                | ui::UiVisual::StyledSprite { color, .. }
+                | ui::UiVisual::Text { color, .. }
+                | ui::UiVisual::TintedMesh { color, .. } => Some(color[3]),
+                _ => None,
+            })
+            .collect()
+    };
+    for (index, mode) in TOUCH_CONTROL_MODES.into_iter().enumerate() {
+        let mut settings = Arc::new(SettingsOptions::default());
+        Arc::make_mut(&mut settings).set(SettingId::TouchControlMode.index(), index as i32);
+        let mut p = crate::test_support::mini_engine_presentation();
+        p.enable_json_ui_inline(crate::test_support::mini_carrier_with_textures(&textures))
+            .unwrap();
+        p.enable_touch_controls(true);
+        p.set_chat_settings_snapshot((Arc::clone(&settings), None));
+        let (control, action) = match mode {
+            TouchControlMode::Touch => {
+                p.toggle_touch_utilities();
+                (touch::DEBUG_OVERLAY, touch::DEBUG_OVERLAY)
+            }
+            TouchControlMode::Classic => (touch::DPAD, touch::JUMP),
+            TouchControlMode::Crosshair => (touch::ATTACK, touch::ATTACK),
+        };
+        let full_nodes = paint_touch(&mut p, &runtime, size);
+        assert!(full_nodes.iter().any(|node| matches!(
+            node.visual(),
+            ui::UiVisual::Sprite { color, .. } | ui::UiVisual::StyledSprite { color, .. }
+                if color[3] > 0
+        )));
+        let full_alphas = node_alphas(&full_nodes);
+        assert_eq!(p.touch_control_mode(), mode);
+        let hits = Arc::clone(&p.screens.touch.frame.as_ref().unwrap().hits);
+        let region = hit_center(&p, control, size);
+        assert_eq!(region.hit_id, action);
+
+        assert!(Arc::make_mut(&mut settings).set(SettingId::TouchControlsOpacity.index(), 40));
+        assert!(p.set_chat_settings_snapshot((Arc::clone(&settings), None)));
+        let faded_alphas = node_alphas(&paint_touch(&mut p, &runtime, size));
+        assert!(!p.set_chat_settings_snapshot((settings, None)));
+        assert_eq!(p.touch_control_mode(), mode);
+        assert_eq!(p.screens.touch.frame.as_ref().unwrap().hits, hits);
+        assert_eq!(hit_center(&p, control, size), region);
+        assert!(!full_alphas.is_empty());
+        assert_eq!(full_alphas.len(), faded_alphas.len());
+        assert!(
+            full_alphas
+                .iter()
+                .zip(faded_alphas.iter())
+                .any(|(&before, &after)| before > 0 && after < before && after > 0)
+        );
+        let max_expected = (255.0_f32 * 0.4).round() as u8;
+        assert!(faded_alphas.iter().all(|&alpha| alpha <= max_expected));
+        for (before, after) in full_alphas.iter().zip(faded_alphas) {
+            assert!(after.abs_diff((f32::from(*before) * 0.4).round() as u8) <= 1);
+        }
     }
 }

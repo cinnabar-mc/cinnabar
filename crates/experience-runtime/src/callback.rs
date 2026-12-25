@@ -49,13 +49,6 @@ pub fn run_metered(engine: &Engine, loaded: &Loaded, request: &Request) -> (Outc
             return (Outcome::Rejected { reason }, 0);
         }
     };
-    if let Some(missing) = invoke::unsupported(&loaded.pre, &export, res.focus.is_some()) {
-        let reason = format!(
-            "malformed callback request: api {} has {missing}",
-            loaded.manifest.api
-        );
-        return (Outcome::Rejected { reason }, 0);
-    }
     let id = &loaded.manifest.id;
     let mut store = match HostState::store(engine, id, CALLBACK_FUEL, CALLBACK_DEADLINE) {
         Ok(store) => store,
@@ -113,6 +106,8 @@ pub struct CallbackRes {
     network: Option<Network>,
     /// The actor's inventory with the staged slots applied; none without an actor.
     inventory: Option<Inventory>,
+    /// The actor's pose as the adapter snapshotted it; none without a player actor.
+    pose: Option<protocol::PlayerPose>,
     /// The containers in reach of the anchor and its network, with the staged slots applied.
     containers: containers::Reachable,
     /// In the order they commit. A position has at most one `SetBlockData`, and it comes after
@@ -196,7 +191,6 @@ enum Export<'a> {
         pos: wit::BlockPos,
         neighbor: wit::BlockPos,
     },
-    /// The payload stays in the protocol's form until the world it goes to is known.
     ClientMessage {
         player: &'a wit::PlayerId,
         channel: &'a str,
@@ -691,6 +685,7 @@ mod craft;
 mod entities;
 mod invoke;
 mod items;
+mod motion;
 mod overlays;
 mod prepare;
 mod redstone;

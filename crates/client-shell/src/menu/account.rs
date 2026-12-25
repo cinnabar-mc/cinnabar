@@ -40,30 +40,63 @@ pub(super) enum JoinSignIn {
     Expired,
 }
 
+/// Sign-in, the account worker and the accounts it manages.
+#[derive(Debug)]
+pub(super) struct MenuAccount {
+    pub(super) display_name: String,
+    pub(super) auth_process: Option<AuthSupervisor>,
+    pub(super) auth_attempted: bool,
+    pub(super) auth_restart_requested: bool,
+    /// The account core a held join may still use; `None` when it cannot start for the join.
+    pub(super) account_core: Option<launcher_core::AccountCore>,
+    /// Sign-in state reported by the core's account control, when bound.
+    pub(super) control_auth: Option<AuthState>,
+    /// Tracks the current browser handoff and suppresses repeated automatic opens.
+    pub(super) sign_in_browser: sign_in_browser::SignInBrowser,
+    /// Interactive prompts take focus; cached validation keeps the home status label.
+    pub(super) sign_in_requested: bool,
+    /// Cancellation stays dismissed until the player explicitly starts sign-in again.
+    pub(super) sign_in_cancelled: bool,
+    /// A helper-start failure stays owned by its interactive prompt; only Failed is stored.
+    pub(super) sign_in_failure: Option<AuthState>,
+    #[cfg(feature = "developer-control")]
+    pub(super) sign_in_fixture: Option<developer_control::protocol::SignInFixtureState>,
+    /// Developer recordings present placeholder accounts without signing in.
+    pub(super) presentation_accounts: bool,
+    pub(super) sign_out_requested: bool,
+    pub(super) accounts: accounts::Manager,
+}
+
 impl MenuRuntime {
     fn start_catalog(&mut self) {
-        if self.catalog_started || !self.visible || self.is_connecting() {
+        if self.catalog.catalog_started || !self.nav.visible || self.is_connecting() {
             return;
         }
-        if self.auth_attempted && self.auth_process.is_none() {
+        if self.account.auth_attempted && self.account.auth_process.is_none() {
             return;
         }
         if matches!(
-            self.auth_process.as_ref().map(AuthSupervisor::state),
+            self.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
             Some(
                 AuthState::Checking
                     | AuthState::AwaitingCode { .. }
                     | AuthState::AwaitingXboxSignup { .. }
             )
         ) || matches!(
-            self.auth_process.as_ref().map(AuthSupervisor::state),
+            self.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
             Some(AuthState::Failed(_) | AuthState::SignedOut)
         ) {
             return;
         }
-        self.catalog_started = true;
-        if let Err(message) = self.catalog.start(&self.layout) {
-            self.catalog_message = Some(message);
+        self.catalog.catalog_started = true;
+        if let Err(message) = self.catalog.catalog.start(&self.layout) {
+            self.catalog.catalog_message = Some(message);
         }
     }
 
@@ -77,10 +110,7 @@ impl MenuRuntime {
         self.cancel_join_fallback_prompt();
         // Cached validation also runs when a signed-out account core is already
         // attached, as happens before opening the menu in a direct session.
-        if self.visible
-            && !self.is_connecting()
-            && self.should_auto_start_sign_in(auth_cache_path(&self.layout).is_some())
-        {
+        if self.nav.visible && !self.is_connecting() && self.cached_sign_in_due() {
             self.start_cached_sign_in();
         }
         self.update_sign_in_browser(false);
@@ -89,47 +119,67 @@ impl MenuRuntime {
             self.stop_catalog();
             return;
         }
-        if self.screen == MenuScreen::Profile && !self.feeds.profile.loaded {
-            self.feeds.profile = MenuProfile::unavailable();
+        if self.nav.screen == MenuScreen::Profile && !self.catalog.feeds.profile.loaded {
+            self.catalog.feeds.profile = MenuProfile::unavailable();
             launcher_host::launcher_account::profile_worker::log_unavailable("worker_unavailable");
         }
         self.start_catalog();
-        match self.catalog.poll() {
+        match self.catalog.catalog.poll() {
             Ok(Some(catalog)) => self.apply_catalog(catalog),
             Ok(None) => {}
-            Err(message) => self.catalog_message = Some(message),
+            Err(message) => self.catalog.catalog_message = Some(message),
         }
     }
 
     pub(super) fn stop_catalog(&mut self) {
-        self.catalog.stop();
+        self.catalog.catalog.stop();
     }
 
     fn apply_catalog(&mut self, catalog: CatalogFile) {
         let featured = self.catalog_cards(catalog.featured);
-        self.featured.replace(featured);
-        self.realms.replace(catalog.realms);
-        self.friends
+        self.catalog.featured.replace(featured);
+        self.catalog.realms.replace(catalog.realms);
+        self.catalog
+            .friends
             .replace(catalog.friends.into_iter().map(Into::into).collect());
         // Service errors may contain URLs, response bodies, or account material.
         // Keep successful sections, but expose only controlled recovery copy.
-        self.catalog_message =
+        self.catalog.catalog_message =
             (!catalog.errors.is_empty()).then(|| "Social: Refresh to try again.".to_owned());
     }
 
+    /// The token cache the current sign-in writes: the pending one while adding an account.
+    fn sign_in_cache(&self) -> PathBuf {
+        if self.catalog.feeds.account_adding {
+            launcher::accounts::AccountStore::new(self.layout.auth_cache()).pending_cache()
+        } else {
+            self.layout.auth_cache()
+        }
+    }
+
     /// Validates the saved account in the background, without taking focus for a prompt.
-    fn start_cached_sign_in(&mut self) {
-        self.start_sign_in();
-        self.sign_in_requested = false;
+    pub(super) fn start_cached_sign_in(&mut self) {
+        self.begin_sign_in(false);
+    }
+
+    /// Checks the saved account again after the account core reported its sign-in rejected; a
+    /// sign-in Microsoft still refuses then prompts the player.
+    pub(super) fn recheck_saved_sign_in(&mut self) {
+        self.account.auth_process = None;
+        self.account.auth_restart_requested = false; // It waited on the helper dropped above.
+        self.account.auth_attempted = false;
     }
 
     /// The saved account's background check is running, as opposed to an interactive prompt.
     fn cached_sign_in_checking(&self) -> bool {
-        !self.sign_in_requested
-            && !self.feeds.account_adding
-            && !self.auth_restart_requested
+        !self.account.sign_in_requested
+            && !self.catalog.feeds.account_adding
+            && !self.account.auth_restart_requested
             && matches!(
-                self.auth_process.as_ref().map(AuthSupervisor::state),
+                self.account
+                    .auth_process
+                    .as_ref()
+                    .map(AuthSupervisor::state),
                 Some(AuthState::Checking)
             )
     }
@@ -137,13 +187,13 @@ impl MenuRuntime {
     /// A new join waits on the saved account's check instead of cancelling it, starting the
     /// check if the menu has not yet; interactive sign-in is abandoned as before.
     pub(super) fn hold_join_for_sign_in(&mut self) {
-        if self.should_auto_start_sign_in(auth_cache_path(&self.layout).is_some()) {
+        if self.cached_sign_in_due() {
             self.start_cached_sign_in();
         }
         if self.cached_sign_in_checking() {
-            self.intents.join_sign_in_deadline =
+            self.play.intents.join_sign_in_deadline =
                 Some(std::time::Instant::now() + JOIN_SIGN_IN_WAIT);
-            self.intents.join_sign_in_check = true;
+            self.play.intents.join_sign_in_check = true;
         } else {
             self.stop_sign_in();
         }
@@ -152,7 +202,7 @@ impl MenuRuntime {
     /// Gives a held join the account its check settled on, once the check settles and the account
     /// core serves that account, or the wait expires.
     pub(super) fn settle_join_sign_in(&mut self, now: std::time::Instant) -> JoinSignIn {
-        let Some(deadline) = self.intents.join_sign_in_deadline else {
+        let Some(deadline) = self.play.intents.join_sign_in_deadline else {
             return JoinSignIn::Settled;
         };
         let checking = self.cached_sign_in_checking();
@@ -165,13 +215,14 @@ impl MenuRuntime {
             self.stop_sign_in();
         }
         let core_ready = self
+            .account
             .account_core
             .is_none_or(|core| core.ready_for(auth_cache.is_some()));
         if !checking && !core_ready && now < deadline {
             return JoinSignIn::Waiting;
         }
-        self.intents.join_sign_in_deadline = None;
-        if let Some(join) = self.intents.join.as_mut() {
+        self.play.intents.join_sign_in_deadline = None;
+        if let Some(join) = self.play.intents.join.as_mut() {
             join.auth_cache = auth_cache;
         }
         if checking {
@@ -184,20 +235,25 @@ impl MenuRuntime {
 
     /// Cancels a fallback prompt from a check serving a join before any browser opens for it.
     fn cancel_join_fallback_prompt(&mut self) {
-        if !self.intents.join_sign_in_check {
+        if !self.play.intents.join_sign_in_check {
             return;
         }
-        match self.auth_process.as_ref().map(AuthSupervisor::state) {
+        match self
+            .account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state)
+        {
             Some(AuthState::Checking) => return,
             Some(state) if state.awaiting_browser() => self.stop_sign_in(),
             _ => {}
         }
-        self.intents.join_sign_in_check = false;
+        self.play.intents.join_sign_in_check = false;
     }
 
     /// A join is under way beyond waiting for the saved account, so the account core stays put.
     pub(super) fn joining_past_sign_in(&self) -> bool {
-        self.is_connecting() && self.intents.join_sign_in_deadline.is_none()
+        self.is_connecting() && self.play.intents.join_sign_in_deadline.is_none()
     }
 
     /// Whether joins currently use the saved account, are waiting on its check, or go signed out.
@@ -213,9 +269,9 @@ impl MenuRuntime {
         }
         if self.launcher_auth_cache().is_some() {
             SignInStatus::SignedIn
-        } else if self.auth_restart_requested
+        } else if self.account.auth_restart_requested
             || self.sign_in_in_flight()
-            || self.should_auto_start_sign_in(auth_cache_path(&self.layout).is_some())
+            || self.cached_sign_in_due()
         {
             SignInStatus::Checking
         } else {
@@ -224,51 +280,64 @@ impl MenuRuntime {
     }
 
     pub(super) fn start_sign_in(&mut self) {
+        self.begin_sign_in(true);
+    }
+
+    /// Starts or restarts `bedrock-core` for authentication; only interactive requests focus and
+    /// open the browser sign-in prompt while checking credentials.
+    fn begin_sign_in(&mut self, interactive: bool) {
         if self.external.is_some() {
-            self.external_action(launcher::menu::MenuAction::StartSignIn);
+            if interactive {
+                self.external_action(launcher::menu::MenuAction::StartSignIn);
+            }
             return;
         }
-        self.sign_in_failure = None;
-        self.sign_in_requested = true;
-        self.sign_in_cancelled = false;
-        self.focus_sign_in_prompt();
-        self.auth_attempted = true;
+        self.account.sign_in_failure = None;
+        self.account.sign_in_requested = interactive;
+        self.account.sign_in_cancelled = false;
+        if interactive {
+            self.focus_sign_in_prompt();
+        }
+        self.account.auth_attempted = true;
         self.stop_catalog();
-        self.catalog_started = false;
-        self.catalog_message = None;
-        if let Some(process) = self.auth_process.as_mut()
+        self.catalog.catalog_started = false;
+        self.catalog.catalog_message = None;
+        if let Some(process) = self.account.auth_process.as_mut()
             && !process.cleanup_complete()
         {
             process.request_cancel();
-            self.auth_restart_requested = true;
+            self.account.auth_restart_requested = true;
             return;
         }
-        self.auth_process = None;
-        self.auth_restart_requested = false;
-        self.control_auth = None;
+        self.account.auth_process = None;
+        self.account.auth_restart_requested = false;
+        self.account.control_auth = None;
         self.spawn_sign_in();
     }
 
     fn spawn_sign_in(&mut self) {
         let Some(executable) = core_executable(&self.layout) else {
-            self.auth_process = None;
+            self.account.auth_process = None;
             let failure = "Sign-in is unavailable. Try again.";
-            self.sign_in_failure = Some(AuthState::Failed(failure.into()));
+            self.account.sign_in_failure = Some(AuthState::Failed(failure.into()));
             self.message = Some(failure.into());
             return;
         };
-        let cache = if self.feeds.account_adding {
-            launcher::accounts::AccountStore::new(self.layout.auth_cache()).pending_cache()
-        } else {
-            self.layout.auth_cache()
-        };
+        let cache = self.sign_in_cache();
+        // The helper resumes an unexpired prompt saved before the system ended the client, as
+        // phones do to an app left for the browser. The player already took that code there.
+        if let Some(code) =
+            launcher::pending_sign_in::awaiting(&cache, std::time::SystemTime::now())
+        {
+            self.account.sign_in_browser.skip_automatic_open(&code);
+        }
         match AuthSupervisor::spawn(&executable, &cache) {
-            Ok(process) => self.auth_process = Some(process),
+            Ok(process) => self.account.auth_process = Some(process),
             Err(error) => {
-                self.auth_process = None;
+                self.account.auth_process = None;
                 bevy::log::warn!(%error, "sign-in could not start");
                 let failure = "Sign-in could not start. Try again.";
-                self.sign_in_failure = Some(AuthState::Failed(failure.into()));
+                self.account.sign_in_failure = Some(AuthState::Failed(failure.into()));
                 self.message = Some(failure.into());
             }
         }
@@ -283,48 +352,57 @@ impl MenuRuntime {
         if self.fixture_active() {
             return;
         }
-        self.sign_in_browser.poll();
-        if self.auth_restart_requested
-            || self.sign_in_cancelled
+        self.account.sign_in_browser.poll();
+        if self.account.auth_restart_requested
+            || self.account.sign_in_cancelled
             || self.owned_sign_in_failure().is_some()
         {
             return;
         }
         let state = select_auth(
-            self.auth_process.as_ref().map(AuthSupervisor::state),
-            self.control_auth.as_ref(),
+            self.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
+            self.account.control_auth.as_ref(),
         );
         if state.awaiting_browser() {
             #[cfg(not(test))]
-            self.sign_in_browser
-                .open(state, explicit, launcher_host::desktop::open_sign_in_link);
+            self.account.sign_in_browser.open(
+                state,
+                explicit,
+                launcher_host::desktop::open_sign_in_link,
+            );
             #[cfg(test)]
-            self.sign_in_browser.open(state, explicit, |_| true);
+            self.account.sign_in_browser.open(state, explicit, |_| true);
         }
     }
 
     /// The active auth prompt, with a pending helper ahead of the launcher core.
     pub(super) fn current_auth(&self) -> std::borrow::Cow<'_, AuthState> {
         #[cfg(feature = "developer-control")]
-        if let Some(state) = self.sign_in_fixture {
-            return std::borrow::Cow::Owned(if self.dialog == Some(MenuDialog::Accounts) {
+        if let Some(state) = self.account.sign_in_fixture {
+            return std::borrow::Cow::Owned(if self.nav.dialog == Some(MenuDialog::Accounts) {
                 super::sign_in_fixture::auth_state(state)
             } else {
                 AuthState::SignedOut
             });
         }
-        if self.auth_restart_requested {
+        if self.account.auth_restart_requested {
             return std::borrow::Cow::Borrowed(&AuthState::Checking);
         }
         if let Some(state) = self.owned_sign_in_failure() {
             return std::borrow::Cow::Borrowed(state);
         }
         let state = select_auth(
-            self.auth_process.as_ref().map(AuthSupervisor::state),
-            self.control_auth.as_ref(),
+            self.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
+            self.account.control_auth.as_ref(),
         );
         std::borrow::Cow::Borrowed(
-            if self.sign_in_cancelled && !matches!(state, AuthState::Authenticated) {
+            if self.account.sign_in_cancelled && !matches!(state, AuthState::Authenticated) {
                 &AuthState::SignedOut
             } else {
                 state
@@ -334,34 +412,39 @@ impl MenuRuntime {
 
     /// Interactive failures own presentation; background cache checks leave core status visible.
     fn owned_sign_in_failure(&self) -> Option<&AuthState> {
-        self.sign_in_failure
+        self.account
+            .sign_in_failure
             .as_ref()
-            .filter(|_| self.sign_in_requested || self.feeds.account_adding)
+            .filter(|_| self.account.sign_in_requested || self.catalog.feeds.account_adding)
     }
 
     /// New core prompts start at the primary action; repeated status keeps the selection.
     pub(super) fn apply_control_auth(&mut self, state: AuthState) {
-        if self.sign_in_cancelled || self.owned_sign_in_failure().is_some() {
-            self.control_auth = Some(state);
+        if self.account.sign_in_cancelled || self.owned_sign_in_failure().is_some() {
+            self.account.control_auth = Some(state);
             return;
         }
         let next = select_auth(
-            self.auth_process.as_ref().map(AuthSupervisor::state),
+            self.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
             Some(&state),
         );
         let ready = next.awaiting_browser();
-        let finished = !self.auth_restart_requested
+        let finished = !self.account.auth_restart_requested
             && matches!(next, AuthState::Authenticated | AuthState::SignedOut);
         let prompt = ready
-            || ((self.sign_in_requested || self.feeds.account_adding)
+            || ((self.account.sign_in_requested || self.catalog.feeds.account_adding)
                 && matches!(next, AuthState::Checking | AuthState::Failed(_)))
-            || (self.feeds.account_adding && matches!(next, AuthState::Authenticated));
-        let reset = !self.auth_restart_requested && self.current_auth().as_ref() != next && prompt;
-        self.control_auth = Some(state);
+            || (self.catalog.feeds.account_adding && matches!(next, AuthState::Authenticated));
+        let reset =
+            !self.account.auth_restart_requested && self.current_auth().as_ref() != next && prompt;
+        self.account.control_auth = Some(state);
         if ready {
-            self.sign_in_requested = true;
+            self.account.sign_in_requested = true;
         } else if finished {
-            self.sign_in_requested = false;
+            self.account.sign_in_requested = false;
         }
         if reset {
             self.focus_sign_in_prompt();
@@ -373,21 +456,22 @@ impl MenuRuntime {
         if !self.sign_in_prompt_layer_available() {
             return;
         }
-        self.focused = 0;
-        self.field = None;
-        self.hovered = None;
-        self.pressed = None;
-        self.pointer_down = false;
-        self.settings.key_remap = None;
+        self.nav.focused = 0;
+        self.text.field = None;
+        self.nav.hovered = None;
+        self.nav.pressed = None;
+        self.nav.pointer_down = false;
+        self.preferences.settings.key_remap = None;
         self.clear_settings_slider_selection();
     }
 
     /// Progress and existing dialogs keep their input until the sign-in prompt is visible.
     pub(super) fn sign_in_prompt_layer_available(&self) -> bool {
         !self.is_connecting()
-            && matches!(self.dialog, None | Some(MenuDialog::Accounts))
-            && (self.dialog.is_some()
-                || (self.disconnect_message.is_none() && !self.local_ui.progress_open()))
+            && matches!(self.nav.dialog, None | Some(MenuDialog::Accounts))
+            && (self.nav.dialog.is_some()
+                || (self.play.disconnect_message.is_none()
+                    && !self.worlds.local_ui.progress_open()))
     }
 
     /// Focus follows the sign-in prompt before any controls underneath it.
@@ -396,15 +480,17 @@ impl MenuRuntime {
             return None;
         }
         let auth = self.current_auth();
-        if !self.sign_in_requested
-            && !self.feeds.account_adding
+        if !self.account.sign_in_requested
+            && !self.catalog.feeds.account_adding
             && !auth.as_ref().awaiting_browser()
         {
             return None;
         }
         Some(match auth.as_ref() {
             AuthState::Checking => vec![MenuAction::CancelSignIn],
-            AuthState::Authenticated if self.feeds.account_adding => vec![MenuAction::CancelSignIn],
+            AuthState::Authenticated if self.catalog.feeds.account_adding => {
+                vec![MenuAction::CancelSignIn]
+            }
             AuthState::AwaitingCode { .. } | AuthState::AwaitingXboxSignup { .. } => {
                 vec![MenuAction::OpenSignInLink, MenuAction::CancelSignIn]
             }
@@ -414,40 +500,49 @@ impl MenuRuntime {
     }
 
     fn poll_sign_in(&mut self) {
-        let Some(process) = self.auth_process.as_mut() else {
+        let Some(process) = self.account.auth_process.as_mut() else {
             return;
         };
         let was_authenticated = matches!(process.state(), AuthState::Authenticated);
         let before = std::mem::discriminant(process.state());
         process.poll();
-        if self.sign_in_cancelled && process.state().awaiting_browser() {
+        if self.account.sign_in_cancelled && process.state().awaiting_browser() {
             process.cancel_prompt();
         }
-        if !self.auth_restart_requested {
+        if !self.account.auth_restart_requested {
             match process.state() {
                 AuthState::AwaitingCode { .. } | AuthState::AwaitingXboxSignup { .. } => {
-                    self.sign_in_requested = true
+                    self.account.sign_in_requested = true
                 }
-                AuthState::Authenticated | AuthState::SignedOut => self.sign_in_requested = false,
+                AuthState::Authenticated | AuthState::SignedOut => {
+                    self.account.sign_in_requested = false
+                }
                 _ => {}
             }
         }
-        let reset_focus = !self.auth_restart_requested
-            && (self.sign_in_requested || self.feeds.account_adding)
+        let reset_focus = !self.account.auth_restart_requested
+            && (self.account.sign_in_requested || self.catalog.feeds.account_adding)
             && before != std::mem::discriminant(process.state())
             && (process.state().awaiting_browser()
                 || matches!(process.state(), AuthState::Checking | AuthState::Failed(_))
-                || (self.feeds.account_adding
+                || (self.catalog.feeds.account_adding
                     && matches!(process.state(), AuthState::Authenticated)));
-        if process.cleanup_complete() && self.auth_restart_requested {
-            self.auth_process = None;
-            self.auth_restart_requested = false;
+        // A helper started before a queued account operation would sign in to the pending cache
+        // that the operation discards; the operation's completion starts this sign-in instead.
+        if process.cleanup_complete()
+            && self.account.auth_restart_requested
+            && self.account.accounts.operation.is_none()
+            && self.account.accounts.work.is_none()
+        {
+            self.account.auth_process = None;
+            self.account.auth_restart_requested = false;
             self.spawn_sign_in();
             return;
         }
         if !was_authenticated && matches!(process.state(), AuthState::Authenticated) {
-            self.catalog_started = false;
-            self.catalog_message = Some("Signed in. Loading account destinations…".to_owned());
+            self.catalog.catalog_started = false;
+            self.catalog.catalog_message =
+                Some("Signed in. Loading account destinations…".to_owned());
         }
         if reset_focus {
             self.focus_sign_in_prompt();
@@ -459,13 +554,13 @@ impl MenuRuntime {
             self.external_action(launcher::menu::MenuAction::CancelSignIn);
             return;
         }
-        self.sign_in_failure = None;
-        self.sign_in_requested = false;
-        self.sign_in_cancelled = true;
+        self.account.sign_in_failure = None;
+        self.account.sign_in_requested = false;
+        self.account.sign_in_cancelled = true;
         // Cancellation is sticky. Only the explicit StartSignIn action may
         // create another helper after this point.
         if matches!(
-            self.control_auth,
+            self.account.control_auth,
             Some(
                 AuthState::Checking
                     | AuthState::AwaitingCode { .. }
@@ -473,18 +568,24 @@ impl MenuRuntime {
                     | AuthState::Failed(_)
             )
         ) {
-            self.control_auth = None;
+            self.account.control_auth = None;
         }
-        self.auth_attempted = true;
-        self.auth_restart_requested = false;
-        if let Some(mut process) = self.auth_process.take() {
+        self.account.auth_attempted = true;
+        self.account.auth_restart_requested = false;
+        if let Some(mut process) = self.account.auth_process.take() {
             process.cancel_prompt();
-            self.auth_process = Some(process);
+            self.account.auth_process = Some(process);
         }
     }
 
-    fn should_auto_start_sign_in(&self, cache_exists: bool) -> bool {
-        cache_exists && !self.auth_attempted && self.auth_process.is_none()
+    /// Whether the saved account's check is still to start.
+    fn cached_sign_in_due(&self) -> bool {
+        self.should_auto_start_sign_in(|| auth_cache_path(&self.layout).is_some())
+    }
+
+    /// `cache_exists` reads the disk, so it is asked only while no sign-in was attempted.
+    fn should_auto_start_sign_in(&self, cache_exists: impl FnOnce() -> bool) -> bool {
+        !self.account.auth_attempted && self.account.auth_process.is_none() && cache_exists()
     }
 }
 
@@ -495,3 +596,5 @@ mod tests;
 
 #[cfg(test)]
 mod auth_tests;
+#[cfg(all(test, unix))]
+mod resume_tests;

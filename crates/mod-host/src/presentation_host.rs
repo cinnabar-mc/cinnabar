@@ -8,9 +8,9 @@ use super::{
 use anyhow::{Result, bail};
 use std::{collections::BTreeMap, sync::Arc};
 use ui::mod_presentation::{
-    Annotation, ChatAction, HurtOverlay, MAX_ACTOR_TINTS, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS,
-    MAX_TOOLTIP_LINES, ModPresentation, NametagStyle, Span, SpanPosition, Spans, TooltipLine,
-    validate_color,
+    ActorSelector, Annotation, ChatAction, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS, MAX_NAMETAG_RULES,
+    MAX_TINT_RULES, MAX_TOOLTIP_LINES, ModPresentation, NametagRule, NametagStyle,
+    NametagVisibility, Span, SpanPosition, Spans, Tint, TintRule, TintState, TooltipLine,
 };
 
 // The guest-facing limits in `mod-api` are the ones the shared presentation types enforce.
@@ -20,7 +20,8 @@ const _: () = assert!(
             == ui::mod_presentation::MAX_ANNOTATION_SPANS
         && mod_api::presentation::MAX_ANNOTATION_SPAN_BYTES
             == ui::mod_presentation::MAX_ANNOTATION_SPAN_BYTES
-        && mod_api::presentation::MAX_ACTOR_TINTS == MAX_ACTOR_TINTS
+        && mod_api::presentation::MAX_NAMETAG_RULES == MAX_NAMETAG_RULES
+        && mod_api::presentation::MAX_TINT_RULES == MAX_TINT_RULES
         && mod_api::presentation::MAX_TOOLTIP_LINES == MAX_TOOLTIP_LINES
         && mod_api::presentation::MAX_ITEM_TOOLTIP_LINES
             == ui::mod_presentation::MAX_ITEM_TOOLTIP_LINES
@@ -42,6 +43,21 @@ pub(super) struct PresentationState {
 }
 
 impl PresentationState {
+    /// Freezes import reads and starts empty writes without copying committed output ownership.
+    pub(super) fn transaction(&self) -> Self {
+        Self {
+            committed: self.committed.clone(),
+            pending: None,
+            revision: 0,
+            writes: 0,
+        }
+    }
+
+    /// Moves only the staged presentation into the current committed owner.
+    pub(super) fn accept(&mut self, transaction: Self) {
+        self.pending = transaction.pending;
+    }
+
     /// All native presentation parameters, including global styles, are world-scoped.
     /// Reset through normal publication so consumers observe a fresh revision immediately.
     pub fn clear_world(&mut self) {
@@ -58,9 +74,7 @@ impl PresentationState {
     /// Publishes staged parameters, giving changed output a process-unique revision.
     pub fn commit(&mut self) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        if let Some(pending) = self.pending.take()
-            && pending != self.committed
-        {
+        if let Some(pending) = self.pending.take() {
             self.committed = pending;
             self.revision = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -74,6 +88,14 @@ impl PresentationState {
     /// The callback's working copy, starting from the committed parameters.
     fn stage(&mut self) -> &mut ModPresentation {
         self.pending.get_or_insert_with(|| self.committed.clone())
+    }
+
+    /// Compares only the imported field at admission, leaving publication a revision change.
+    fn replace<T: PartialEq>(&mut self, field: fn(&mut ModPresentation) -> &mut T, value: T) {
+        let current = self.pending.as_mut().unwrap_or(&mut self.committed);
+        if *field(current) != value {
+            *field(self.stage()) = value;
+        }
     }
 }
 
@@ -96,14 +118,6 @@ fn admit(state: &mut State, actor_rows: bool) -> Result<Result<(), String>> {
 /// Copies a WIT colour into channel order.
 fn rgba(color: Rgba) -> [f32; 4] {
     [color.r, color.g, color.b, color.a]
-}
-
-/// Validates an optional WIT colour.
-fn color(color: Option<Rgba>) -> Result<Option<[f32; 4]>, String> {
-    color
-        .map(rgba)
-        .map(|value| validate_color(value).map(|()| value))
-        .transpose()
 }
 
 /// Converts one surface's spans; an empty list draws nothing on that surface.
@@ -168,11 +182,6 @@ fn annotations(annotations: Vec<wit::Annotation>) -> Result<BTreeMap<u64, Annota
 /// Converts and validates a nametag style.
 fn nametag_style(style: wit::NametagStyle) -> Result<NametagStyle, String> {
     let style = NametagStyle {
-        hide: style.hide,
-        hide_players: style.hide_players,
-        hide_passengers: style.hide_passengers,
-        show_self: style.show_self,
-        show_when_hud_hidden: style.show_when_hud_hidden,
         opacity: style.opacity,
         scale: style.scale,
         shadow: style.shadow,
@@ -186,6 +195,71 @@ fn nametag_style(style: wit::NametagStyle) -> Result<NametagStyle, String> {
     Ok(style)
 }
 
+/// The host selector a WIT selector names, rejecting runtime ID zero.
+fn selector(selector: wit::ActorSelector) -> Result<ActorSelector, String> {
+    let selector = match selector {
+        wit::ActorSelector::All => ActorSelector::All,
+        wit::ActorSelector::Players => ActorSelector::Players,
+        wit::ActorSelector::NonPlayers => ActorSelector::NonPlayers,
+        wit::ActorSelector::LocalPlayer => ActorSelector::LocalPlayer,
+        wit::ActorSelector::Riding => ActorSelector::Riding,
+        wit::ActorSelector::Actor(runtime_id) => ActorSelector::Actor(runtime_id),
+    };
+    selector.validate()?;
+    Ok(selector)
+}
+
+/// Whether a WIT selector names one actor, which needs an actor grant.
+fn names_actor(selector: wit::ActorSelector) -> bool {
+    matches!(selector, wit::ActorSelector::Actor(_))
+}
+
+/// Converts and validates at most [`MAX_NAMETAG_RULES`] nametag rules.
+fn nametag_rules(rules: Vec<wit::NametagRule>) -> Result<Vec<NametagRule>, String> {
+    if rules.len() > MAX_NAMETAG_RULES {
+        return Err("too many nametag rules".into());
+    }
+    rules
+        .into_iter()
+        .map(|rule| {
+            Ok(NametagRule {
+                actors: selector(rule.actors)?,
+                hud_hidden: rule.hud_hidden,
+                visibility: match rule.visibility {
+                    wit::NametagVisibility::Native => NametagVisibility::Native,
+                    wit::NametagVisibility::Shown => NametagVisibility::Shown,
+                    wit::NametagVisibility::Hidden => NametagVisibility::Hidden,
+                },
+            })
+        })
+        .collect()
+}
+
+/// Converts and validates at most [`MAX_TINT_RULES`] tint rules, each with a valid colour.
+fn tint_rules(tints: Vec<wit::ActorTint>) -> Result<Vec<TintRule>, String> {
+    if tints.len() > MAX_TINT_RULES {
+        return Err("too many tint rules".into());
+    }
+    tints
+        .into_iter()
+        .map(|rule| {
+            let tint = Tint {
+                body: rule.body.map(rgba),
+                armor: rule.armor.map(rgba),
+            };
+            tint.validate()?;
+            Ok(TintRule {
+                actors: selector(rule.actors)?,
+                state: match rule.state {
+                    wit::TintState::Hurt => TintState::Hurt,
+                    wit::TintState::NotHurt => TintState::NotHurt,
+                },
+                tint,
+            })
+        })
+        .collect()
+}
+
 impl wit::Host for State {
     fn set_nametag_style(
         &mut self,
@@ -196,7 +270,8 @@ impl wit::Host for State {
         }
         match style.map(nametag_style).transpose() {
             Ok(style) => {
-                self.presentation.stage().nametag_style = style;
+                self.presentation
+                    .replace(|output| &mut output.nametag_style, style);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -209,50 +284,38 @@ impl wit::Host for State {
         }
         match annotations(rows) {
             Ok(rows) => {
-                self.presentation.stage().annotations = rows;
+                self.presentation
+                    .replace(|output| &mut output.annotations, rows);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
         }
     }
 
-    fn set_hurt_overlay(
-        &mut self,
-        body: Option<Rgba>,
-        armor: Option<Rgba>,
-    ) -> Result<Result<(), String>> {
-        if let Err(error) = admit(self, false)? {
+    fn set_nametag_rules(&mut self, rules: Vec<wit::NametagRule>) -> Result<Result<(), String>> {
+        let actor_rows = rules.iter().any(|rule| names_actor(rule.actors));
+        if let Err(error) = admit(self, actor_rows)? {
             return Ok(Err(error));
         }
-        match color(body).and_then(|body| {
-            Ok(HurtOverlay {
-                body,
-                armor: color(armor)?,
-            })
-        }) {
-            Ok(overlay) => {
-                self.presentation.stage().hurt_overlay = overlay;
+        match nametag_rules(rules) {
+            Ok(rules) => {
+                self.presentation
+                    .replace(|output| &mut output.nametag_rules, rules);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
         }
     }
 
-    fn set_actor_tints(&mut self, tints: Vec<wit::ActorTint>) -> Result<Result<(), String>> {
-        if let Err(error) = admit(self, !tints.is_empty())? {
+    fn set_actor_tints(&mut self, rows: Vec<wit::ActorTint>) -> Result<Result<(), String>> {
+        let actor_rows = rows.iter().any(|rule| names_actor(rule.actors));
+        if let Err(error) = admit(self, actor_rows)? {
             return Ok(Err(error));
         }
-        let rows = tints
-            .into_iter()
-            .map(|tint| {
-                let value = rgba(tint.color);
-                validate_color(value).map(|()| (tint.runtime_id, value))
-            })
-            .collect::<Result<Vec<_>, String>>()
-            .and_then(|rows| keyed(rows, MAX_ACTOR_TINTS));
-        match rows {
-            Ok(rows) => {
-                self.presentation.stage().tints = rows;
+        match tint_rules(rows) {
+            Ok(rules) => {
+                self.presentation
+                    .replace(|output| &mut output.tint_rules, rules);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -278,7 +341,8 @@ impl wit::Host for State {
         if let Err(error) = lines.iter().try_for_each(TooltipLine::validate) {
             return Ok(Err(error));
         }
-        self.presentation.stage().tooltip_lines = lines;
+        self.presentation
+            .replace(|output| &mut output.tooltip_lines, lines);
         Ok(Ok(()))
     }
 
@@ -299,7 +363,8 @@ impl wit::Host for State {
         if let Err(error) = actions.iter().try_for_each(ChatAction::validate) {
             return Ok(Err(error));
         }
-        self.presentation.stage().chat_actions = actions;
+        self.presentation
+            .replace(|output| &mut output.chat_actions, actions);
         Ok(Ok(()))
     }
 }

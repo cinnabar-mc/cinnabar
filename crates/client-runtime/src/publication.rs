@@ -1,12 +1,12 @@
 use std::time::Duration;
 
 use bevy::{
-    prelude::{App, IntoScheduleConfigs, Res, ResMut, Resource, Time, Update},
+    prelude::{App, DetectChangesMut, IntoScheduleConfigs, Res, ResMut, Resource, Time, Update},
     time::Real,
 };
 use client_state::RuntimeFrameSet;
 use render_api::{PublicationAllowance, PublicationServiceConfig};
-use render_scene::{ChunkRenderApplySet, ChunkRenderQueue, ChunkUploadBudget};
+use render_scene::{ChunkRenderApplySet, ChunkRenderQueue, ChunkTextureReload, ChunkUploadBudget};
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const RECOVERY_STREAK_FRAMES: u32 = 120;
@@ -95,8 +95,13 @@ pub struct PublicationController {
     byte_numerator_remainder: u128,
     pressure_active: bool,
     previous_upload_queue_items: usize,
+    world_covered: bool, // a loading screen hides the world
+    geometry_held: bool, // a pack reload kept the renderer from applying its queue
     diagnostics: PublicationDiagnostics,
 }
+
+/// It paces uploads for this machine's GPU, and each frame rewrites what it knows of the world.
+impl session_scope::ProcessScoped for PublicationController {}
 
 impl Default for PublicationController {
     fn default() -> Self {
@@ -122,6 +127,7 @@ impl PublicationController {
             0,
             0,
             zero_byte_operations_per_frame,
+            config.maximum_frame_preparation_time,
         );
         Self {
             config,
@@ -134,6 +140,8 @@ impl PublicationController {
             byte_numerator_remainder: 0,
             pressure_active: false,
             previous_upload_queue_items: 0,
+            world_covered: false,
+            geometry_held: false,
             diagnostics: PublicationDiagnostics {
                 budget,
                 ..Default::default()
@@ -184,7 +192,26 @@ impl PublicationController {
             self.allowance.frame_remaining_items(),
             self.allowance.frame_remaining_bytes(),
             self.zero_byte_operations_per_frame,
+            self.preparation_time(),
         );
+    }
+
+    /// Selects the upload-preparation time for a hidden or visible world, starting this frame.
+    pub fn set_world_covered(&mut self, covered: bool) {
+        self.world_covered = covered;
+        self.diagnostics.budget = self
+            .diagnostics
+            .budget
+            .with_preparation_time(self.preparation_time());
+    }
+
+    /// Returns the render-thread time one frame may spend preparing uploads.
+    const fn preparation_time(&self) -> Duration {
+        if self.world_covered {
+            self.config.covered_frame_preparation_time
+        } else {
+            self.config.maximum_frame_preparation_time
+        }
     }
 
     /// Retains this frame's work for diagnostics and the next pressure decision.
@@ -233,6 +260,12 @@ impl PublicationController {
     /// Reduces stalled backlog caps and gradually restores them after recovery.
     fn update_pressure_state(&mut self) {
         let work = self.diagnostics.last_work;
+        if self.geometry_held {
+            // The renderer skipped its queue, so this backlog says nothing about GPU pressure.
+            // Remembering its size lets the release frame's remainder count as draining.
+            self.previous_upload_queue_items = work.upload_queue_items;
+            return;
+        }
         if work.upload_queue_items >= RENDER_QUEUE_PRESSURE_ITEMS
             || work.upload_queue_bytes >= self.config.maximum_frame_bytes
         {
@@ -306,13 +339,13 @@ impl PublicationController {
         self.item_rate_per_second = self.config.target_items_per_second;
         self.byte_rate_per_second = self.config.target_bytes_per_second;
         let previous_zero_cap = self.zero_byte_operations_per_frame;
-        self.zero_byte_operations_per_frame = self
-            .zero_byte_operations_per_frame
-            .saturating_add(1)
-            .min(self.config.maximum_zero_byte_operations_per_frame);
+        self.zero_byte_operations_per_frame = geometric_cap_recovery(
+            previous_zero_cap,
+            self.config.maximum_zero_byte_operations_per_frame,
+        );
         let previous_item_cap = self.item_operations_per_frame;
         self.item_operations_per_frame =
-            geometric_item_cap_recovery(previous_item_cap, self.config.maximum_frame_items);
+            geometric_cap_recovery(previous_item_cap, self.config.maximum_frame_items);
         if rates_recovered
             || self.zero_byte_operations_per_frame != previous_zero_cap
             || self.item_operations_per_frame != previous_item_cap
@@ -340,7 +373,9 @@ pub fn configure_publication_frame(app: &mut App) {
 fn sample_applied_backlog(
     mut controller: ResMut<PublicationController>,
     queue: Option<Res<ChunkRenderQueue>>,
+    reload: Option<Res<ChunkTextureReload>>,
 ) {
+    controller.geometry_held |= reload.is_some_and(|reload| reload.geometry_pending());
     if let Some(queue) = queue {
         controller.record_applied_backlog(queue.retained_len(), queue.pending_bytes());
     }
@@ -351,9 +386,14 @@ pub fn begin_publication_frame(
     time: Res<Time<Real>>,
     mut controller: ResMut<PublicationController>,
     mut budget: ResMut<ChunkUploadBudget>,
+    reload: Option<Res<ChunkTextureReload>>,
 ) {
     controller.begin_frame(time.delta());
-    *budget = controller.budget();
+    // The render thread can release the hold mid-frame, so it is sampled on both sides of the
+    // renderer's queue application.
+    controller.geometry_held = reload.is_some_and(|reload| reload.geometry_pending());
+    // The budget is extracted whenever it counts as changed, so a steady budget is not rewritten.
+    budget.set_if_neq(controller.budget());
 }
 
 #[must_use]
@@ -402,6 +442,7 @@ fn frame_budget(
     accrued_items: usize,
     accrued_bytes: u64,
     zero_byte_operations_per_frame: usize,
+    preparation_time: Duration,
 ) -> ChunkUploadBudget {
     ChunkUploadBudget::new(
         accrued_items
@@ -410,10 +451,11 @@ fn frame_budget(
         accrued_bytes.min(config.maximum_frame_bytes),
     )
     .with_zero_byte_operations_per_frame(zero_byte_operations_per_frame)
+    .with_preparation_time(preparation_time)
 }
 
-/// Restores a reduced item cap without exceeding its configured maximum.
-fn geometric_item_cap_recovery(current: usize, configured_maximum: usize) -> usize {
+/// Doubles a reduced operation cap without exceeding its configured maximum.
+fn geometric_cap_recovery(current: usize, configured_maximum: usize) -> usize {
     if current == 0 || current >= configured_maximum {
         return configured_maximum;
     }

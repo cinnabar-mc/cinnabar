@@ -40,7 +40,7 @@ const (
 
 // Connect target kinds accepted by connect.v1.
 const (
-	TargetRakNet    = bridgecontract.TargetRakNet
+	TargetServer    = bridgecontract.TargetServer
 	TargetRealm     = bridgecontract.TargetRealm
 	TargetFriend    = bridgecontract.TargetFriend
 	TargetGathering = bridgecontract.TargetGathering // an experience ID, joined when the connect is selected
@@ -156,7 +156,7 @@ type emptyResultV1 struct {
 
 func isServiceMethod(method string) bool {
 	switch method {
-	case methodRealmMembership, methodRealmsList, methodFriendsList, methodFriendsPeople, methodLANWorlds, methodConnect, methodAccountStatus, methodSignOut, methodEvents, methodServerTrust:
+	case methodRealmMembership, methodRealmLeave, methodRealmsList, methodFriendsList, methodFriendsPeople, methodLANWorlds, methodConnect, methodAccountStatus, methodSignOut, methodEvents, methodServerTrust:
 		return true
 	}
 	return isScreenMethod(method)
@@ -298,6 +298,18 @@ func (server *Server) serveService(conn net.Conn, id uint64, method string, raw 
 			return failService(err)
 		}
 		return reply.ok(result)
+	case methodRealmLeave:
+		result, err := serveRealmLeave(ctx, raw, services)
+		if errors.Is(err, errInvalidParams) {
+			return reply.invalid()
+		}
+		if errors.Is(err, errMembershipUnavailable) {
+			return reply.fail(codeServicesDisabled, "Realm membership unavailable")
+		}
+		if err != nil {
+			return failService(err)
+		}
+		return reply.ok(result)
 	case methodRealmsList:
 		if len(raw) != 0 {
 			return reply.invalid()
@@ -364,7 +376,7 @@ func (server *Server) serveService(conn net.Conn, id uint64, method string, raw 
 			return reply.fail(codeInvalidTarget, "Invalid target")
 		}
 		switch *params.Kind {
-		case TargetRakNet, TargetRealm, TargetFriend, TargetGathering, TargetLAN:
+		case TargetServer, TargetRealm, TargetFriend, TargetGathering, TargetLAN:
 		default:
 			return reply.fail(codeInvalidTarget, "Invalid target")
 		}

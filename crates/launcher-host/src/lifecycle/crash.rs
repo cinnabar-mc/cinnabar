@@ -32,7 +32,7 @@ use std::{
     backtrace::Backtrace,
     path::{Path, PathBuf},
     sync::{
-        OnceLock,
+        Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -94,16 +94,19 @@ static CONTEXT: OnceLock<Context> = OnceLock::new();
 /// Set while a panic or fault is being reported, and for good once one was written in-process.
 /// A panic the monitor took clears it again, so a later fault still gets its own report.
 static REPORTED: AtomicBool = AtomicBool::new(false);
+/// The latest panic the hook saw, named by its thread.
+static LAST_PANIC: Mutex<Option<String>> = Mutex::new(None);
 
 /// Captures every panic and native fault of this process.
 ///
 /// Starts the monitor from `monitor` when given, attaches the native crash handler and wraps the
 /// panic hook. Each panic captures one backtrace, hands `hooks.log_panic` the message and that
 /// backtrace and flushes; a panic or fault then asks the monitor for a dump, or writes its folder
-/// in-process without one. `identity` names the process in every report. Later calls change
-/// nothing.
+/// in-process without one. `identity` names the process in every report, which takes its logs
+/// from `log_dir`. Later calls change nothing.
 pub fn install(
     layout: &InstallLayout,
+    log_dir: &Path,
     identity: Identity,
     hooks: LogHooks,
     monitor: Option<&monitor::MonitorCommand>,
@@ -111,7 +114,7 @@ pub fn install(
     let mut installed = false;
     let context = CONTEXT.get_or_init(|| {
         installed = true;
-        context(layout, identity)
+        context(layout, log_dir, identity)
     });
     if !installed {
         return;
@@ -128,6 +131,7 @@ pub fn install(
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let message = info.to_string();
+        record_last_panic(&message);
         let backtrace = Backtrace::force_capture().to_string();
         (hooks.log_panic)(&format!("{message}\n{backtrace}\n"));
         previous(info);
@@ -144,6 +148,23 @@ pub fn install(
         }
         (hooks.flush)();
     }));
+}
+
+/// Keeps `message` as the latest panic, prefixed with the panicking thread's name.
+fn record_last_panic(message: &str) {
+    let thread = std::thread::current();
+    let panic = format!("{} {message}", thread.name().unwrap_or("An unnamed thread"));
+    *LAST_PANIC.lock().unwrap_or_else(PoisonError::into_inner) = Some(panic);
+}
+
+/// The latest panic seen since [`install`], such as `Render thread panicked at <location>:
+/// <message>`. A failure that ends the app without a cause of its own names it, because a
+/// panic on a thread other than the caller's reaches the caller only as an error exit.
+pub fn last_panic() -> Option<String> {
+    LAST_PANIC
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
 }
 
 /// Hands a panic to the monitor, dumps the panicking thread and connects again for whatever
@@ -222,14 +243,14 @@ pub fn staging_dir() -> Option<&'static Path> {
     CONTEXT.get()?.staging.as_ref().map(Staging::dir)
 }
 
-fn context(layout: &InstallLayout, identity: Identity) -> Context {
+fn context(layout: &InstallLayout, log_dir: &Path, identity: Identity) -> Context {
     let crash_dir = layout.crash_dir();
     let staging = Staging::create(&crash_dir, &identity.session_id)
         .inspect_err(|error| tracing::warn!(%error, "crash staging directory unavailable"))
         .ok();
     Context {
-        client_log: layout.log_dir().join("client.log"),
-        core_log: layout.log_dir().join("core.log"),
+        client_log: log_dir.join("client.log"),
+        core_log: log_dir.join("core.log"),
         data_root: layout.user_data_root.clone(),
         identity,
         full_dump: std::env::var_os(FULL_DUMP_ENV).is_some_and(|value| value == "1"),

@@ -205,16 +205,7 @@ fn source_water_head_sensing_uses_native_level_above_rendered_surface() {
     let rendered = 1.0 + pool.facts(true).fluid_height_blocks;
     assert!(input.feet.y + f64::from(input.liquid_attach_height) > rendered);
     assert!(head_in_water(&pool, input).unwrap());
-    assert!(
-        select(
-            MovementMode::Walking,
-            SneakProfile::Current,
-            ModeIntent::default(),
-            input,
-            &pool
-        )
-        .unwrap()
-    );
+    assert!(select(false, PLAYER_HEIGHT, ModeIntent::default(), input, &pool).unwrap());
 }
 
 #[test]
@@ -245,8 +236,8 @@ fn secondary_water_does_not_assert_the_primary_head_material() {
     assert!(!head_in_water(&pool, observed()).unwrap());
     assert!(
         !select(
-            MovementMode::Walking,
-            SneakProfile::Current,
+            false,
+            PLAYER_HEIGHT,
             ModeIntent::default(),
             observed(),
             &pool
@@ -266,8 +257,8 @@ fn a_swimmer_keeps_backward_and_sideways_input_without_sprint() {
         };
         assert!(
             select(
-                MovementMode::Swimming,
-                SneakProfile::Current,
+                true,
+                sim::PLAYER_WIDTH,
                 ModeIntent::default(),
                 input,
                 &Pool::deep()
@@ -286,8 +277,8 @@ fn swim_continuation_uses_native_input_threshold_and_hunger_request() {
     };
     assert!(
         select(
-            MovementMode::Swimming,
-            SneakProfile::Current,
+            true,
+            sim::PLAYER_WIDTH,
             ModeIntent::default(),
             threshold,
             &pool
@@ -298,30 +289,12 @@ fn swim_continuation_uses_native_input_threshold_and_hunger_request() {
         move_forward: f32::from_bits(MIN_SWIM_INPUT.to_bits() - 1),
         ..threshold
     };
-    assert!(
-        !select(
-            MovementMode::Swimming,
-            SneakProfile::Current,
-            ModeIntent::default(),
-            below,
-            &pool
-        )
-        .unwrap()
-    );
+    assert!(!select(true, sim::PLAYER_WIDTH, ModeIntent::default(), below, &pool).unwrap());
     let hungry = ModeIntent {
         swim_hunger_blocked: true,
         ..ModeIntent::default()
     };
-    assert!(
-        !select(
-            MovementMode::Swimming,
-            SneakProfile::Current,
-            hungry,
-            observed(),
-            &pool
-        )
-        .unwrap()
-    );
+    assert!(!select(true, sim::PLAYER_WIDTH, hungry, observed(), &pool).unwrap());
 }
 
 #[test]
@@ -336,38 +309,20 @@ fn upward_surface_exit_uses_horizontal_squared_angle_and_captured_pose_height() 
         pitch: -45.0,
         ..observed()
     };
-    assert!(
-        !select(
-            MovementMode::Swimming,
-            SneakProfile::Current,
-            ModeIntent::default(),
-            input,
-            &pool
-        )
-        .unwrap()
-    );
+    assert!(!select(true, sim::PLAYER_WIDTH, ModeIntent::default(), input, &pool).unwrap());
     let level = ModeObservation {
         pitch: -30.0,
         ..input
     };
-    assert!(
-        select(
-            MovementMode::Swimming,
-            SneakProfile::Current,
-            ModeIntent::default(),
-            level,
-            &pool
-        )
-        .unwrap()
-    );
+    assert!(select(true, sim::PLAYER_WIDTH, ModeIntent::default(), level, &pool).unwrap());
     let diving = ModeObservation {
         pitch: 45.0,
         ..input
     };
     assert!(
         select(
-            MovementMode::Swimming,
-            SneakProfile::Current,
+            true,
+            sim::PLAYER_WIDTH,
             ModeIntent::default(),
             diving,
             &pool
@@ -380,8 +335,8 @@ fn upward_surface_exit_uses_horizontal_squared_angle_and_captured_pose_height() 
     };
     assert!(
         select(
-            MovementMode::Swimming,
-            SneakProfile::Current,
+            true,
+            sim::PLAYER_WIDTH,
             ModeIntent::default(),
             submerged_eye,
             &pool
@@ -391,7 +346,7 @@ fn upward_surface_exit_uses_horizontal_squared_angle_and_captured_pose_height() 
 }
 
 #[test]
-fn native_stop_waits_for_standing_fit_instead_of_relabeling_as_crawl() {
+fn an_idle_swimmer_keeps_swimming_only_where_no_upright_pose_fits() {
     let mut tracker = super::super::ModeTracker::default();
     tracker.restore_mode(MovementMode::Swimming);
     let idle = ModeObservation {
@@ -399,17 +354,22 @@ fn native_stop_waits_for_standing_fit_instead_of_relabeling_as_crawl() {
         sprinting: false,
         ..observed()
     };
-    let blocked = Pool {
-        ceiling: Some(1.5),
+    let under = |ceiling| Pool {
+        ceiling: Some(ceiling),
         ..Pool::deep()
     };
     assert_eq!(
         tracker
-            .select(ModeIntent::default(), idle, &blocked)
+            .select(ModeIntent::default(), idle, &under(1.0))
             .unwrap()
             .mode,
         MovementMode::Swimming
     );
+    let crouched = { tracker }
+        .select(ModeIntent::default(), idle, &under(1.5))
+        .unwrap();
+    assert_eq!(crouched.mode, MovementMode::Walking);
+    assert!(crouched.forced_sneak);
     assert_eq!(
         tracker
             .select(ModeIntent::default(), idle, &Pool::deep())
@@ -435,8 +395,11 @@ fn swim_trigger_samples_current_position_instead_of_stale_wet_contact() {
             .mode,
         MovementMode::Walking
     );
+    // The dry tick's liquid stop released the latched sprint, so re-entry needs a
+    // held sprint control.
     let fresh_wet = ModeObservation {
         in_water: false,
+        sprint_down: true,
         ..observed()
     };
     assert_eq!(

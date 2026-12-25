@@ -11,9 +11,12 @@ handoff = ["dep:protocol"]
 test-support = ["handoff"]
 
 [dependencies]
+java-resource-pack = { path = "../java-resource-pack" }
 pack-json = { path = "../pack-json" }
 rayon.workspace = true
 aes = "0.9.3"
+crc32fast = "1"
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 protocol = { path = "../protocol", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -25,7 +28,14 @@ zeroize = "1"
 zip-footer = { path = "../zip-footer" }
 
 [dev-dependencies]
+criterion.workspace = true
+image.workspace = true
 zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[[bench]]
+name = "pack_join"
+harness = false
+required-features = ["handoff"]
 
 [lints]
 workspace = true

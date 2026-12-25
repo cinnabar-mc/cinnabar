@@ -23,19 +23,14 @@ pub(crate) struct LayerLayout {
     pub source_side: u32,
 }
 
-/// Enhanced authored maps resolved to shared carrier sprites. Conflicting material
-/// overrides stay neutral because one sprite cannot hold multiple authored surfaces.
-#[cfg_attr(
-    not(any(feature = "enhanced", test)),
-    allow(dead_code, reason = "only Enhanced builds carry authored maps")
-)]
+/// Authored PBR maps resolved to shared carrier sprites. Conflicting material overrides stay
+/// neutral because one sprite cannot hold multiple authored surfaces.
 pub(crate) struct AuthoredPbr<'a> {
     pub normal_pages: [&'a TextureArray; 2],
     pub mer_pages: [&'a TextureArray; 2],
     pub refs: Vec<u32>,
 }
 
-#[cfg(any(feature = "enhanced", test))]
 impl<'a> AuthoredPbr<'a> {
     /// Resolves agreeing material/frame overrides once before assembling sprite mips.
     pub fn new(
@@ -43,7 +38,7 @@ impl<'a> AuthoredPbr<'a> {
         mer_pages: [&'a TextureArray; 2],
         words: &[u32],
     ) -> Self {
-        use render_scene::EnhancedTextureAssets;
+        use assets::texture::EnhancedTextureAssets;
 
         let (carrier, overrides) =
             words.split_at(words.len().min(EnhancedTextureAssets::REFERENCE_BASE_WORDS));

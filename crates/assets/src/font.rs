@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, str, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    str,
+    sync::Arc,
+};
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -6,8 +10,7 @@ use thiserror::Error;
 mod bundle;
 mod carrier;
 pub use bundle::{
-    FONT_FACE_BUNDLE_MAGIC, FONT_FACE_BUNDLE_SCHEMA, FontFaceRaster, decode_font_face_bundle,
-    encode_font_face_bundle,
+    FONT_FACE_BUNDLE_SCHEMA, FontFaceRaster, decode_font_face_bundle, encode_font_face_bundle,
 };
 pub use carrier::encode_font_catalog;
 use carrier::{
@@ -15,6 +18,8 @@ use carrier::{
     validate_glyph_records, validate_layout, validate_page_offsets,
 };
 mod fallback;
+#[cfg(test)]
+mod fallback_tests;
 #[cfg(test)]
 mod merge_tests;
 mod outline;
@@ -136,7 +141,8 @@ pub struct FontLineMetrics {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompiledFontCatalog {
     identity: FontCatalogIdentity,
-    glyphs: Box<[GlyphMetrics]>,
+    /// Shared between clones, so faces copied into fallback chains keep one table.
+    glyphs: Arc<[GlyphMetrics]>,
     pages: Arc<[FontTexturePage]>,
     /// Drawn size in 1/64 px for glyphs that are not drawn at their texel size.
     draw_sizes_64: Arc<BTreeMap<char, [u32; 2]>>,
@@ -147,6 +153,8 @@ pub struct CompiledFontCatalog {
     line_metrics: Option<FontLineMetrics>,
     kerning_64: Arc<BTreeMap<(char, char), i32>>,
     fallback: Option<Arc<Self>>,
+    /// Characters whose glyphs do not count as this face's coverage.
+    uncounted: Arc<BTreeSet<char>>,
 }
 
 pub type RuntimeFontCatalog = CompiledFontCatalog;
@@ -208,7 +216,7 @@ impl CompiledFontCatalog {
                 source_manifest_sha256: expected_source_manifest_sha256,
                 carrier_sha256,
             },
-            glyphs: glyphs.into_boxed_slice(),
+            glyphs: glyphs.into(),
             pages: pages.into(),
             draw_sizes_64: Arc::default(),
             named: Arc::default(),
@@ -218,6 +226,7 @@ impl CompiledFontCatalog {
             line_metrics: None,
             kerning_64: Arc::default(),
             fallback: None,
+            uncounted: Arc::default(),
         })
     }
 
@@ -252,6 +261,8 @@ impl CompiledFontCatalog {
                 hash.update(value.to_le_bytes());
             }
         }
+        let uncounted = self.uncounted.iter().copied();
+        let uncounted = uncounted.filter(|ch| !added.contains_key(ch)).collect();
         Self {
             identity: FontCatalogIdentity {
                 carrier_sha256: hash.finalize().into(),
@@ -267,6 +278,7 @@ impl CompiledFontCatalog {
             line_metrics: self.line_metrics,
             kerning_64: Arc::clone(&self.kerning_64),
             fallback: self.fallback.clone(),
+            uncounted: Arc::new(uncounted),
         }
     }
 
@@ -433,7 +445,7 @@ impl CompiledFontCatalog {
 
 /// `base`, sorted by codepoint, with `added` inserted in order; an added glyph replaces the
 /// base glyph of its codepoint.
-fn merge_glyphs(base: &[GlyphMetrics], added: BTreeMap<char, GlyphMetrics>) -> Box<[GlyphMetrics]> {
+fn merge_glyphs(base: &[GlyphMetrics], added: BTreeMap<char, GlyphMetrics>) -> Arc<[GlyphMetrics]> {
     let mut merged = Vec::with_capacity(base.len() + added.len());
     let mut added = added.into_values().peekable();
     for glyph in base {
@@ -446,7 +458,7 @@ fn merge_glyphs(base: &[GlyphMetrics], added: BTreeMap<char, GlyphMetrics>) -> B
         }
     }
     merged.extend(added);
-    merged.into_boxed_slice()
+    merged.into()
 }
 
 #[derive(Debug, Error)]

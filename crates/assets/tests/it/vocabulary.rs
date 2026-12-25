@@ -20,7 +20,7 @@ impl Vocabulary {
     /// Loads positive registries and keeps pack, retail and legacy domains distinct.
     fn load(root: &Path) -> Self {
         let mut domains: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let text = include_str!("../../data/vanilla-pack-vocabulary-1.26.60.tsv");
+        let text = include_str!("../../data/vanilla-pack-vocabulary-1.26.70.tsv");
         assert!(text.lines().zip(text.lines().skip(1)).all(|(a, b)| a < b));
         for row in text.lines() {
             let (domain, identifier) = row.split_once('\t').expect("vocabulary row");
@@ -49,13 +49,13 @@ impl Vocabulary {
         );
         domains.insert(
             "retail_item".into(),
-            include_str!("../../../protocol/data/retail_items_1_26_60.tsv")
+            include_str!("../../../protocol/data/retail_items_1_26_70.tsv")
                 .lines()
                 .map(|row| row.split_once('\t').unwrap().1.to_owned())
                 .collect(),
         );
         let actors: BTreeSet<String> =
-            include_str!("../../../protocol/data/retail_actors_1_26_60.txt")
+            include_str!("../../../protocol/data/retail_actors_1_26_70.txt")
                 .lines()
                 .map(str::to_owned)
                 .collect();
@@ -77,7 +77,7 @@ impl Vocabulary {
         domains.insert("entity_actor".into(), fact_actors);
         for (version, block_domain, property_domain) in [
             ("v1001", "legacy_block", "legacy_property"),
-            ("v2225", "registry_block", "registry_property"),
+            ("v2259", "registry_block", "registry_property"),
         ] {
             let records =
                 registry(&root.join(format!("crates/assets/data/block-registry-{version}.bin")));
@@ -190,21 +190,22 @@ fn rule_refs(
 fn table_domain(file: &str) -> &'static str {
     match file {
         "entity-material-states.json" => "entity_material",
-        "entity-components-1.26.60.json" => "actor",
-        "block-properties-v2225.json" => "property",
+        "entity-components-1.26.70.json" => "actor",
+        "block-properties-v2259.json" => "property",
         "item-use-profiles.json"
-        | "item-armour-v2225.json"
-        | "item-durability-v2225.json"
-        | "default-sprite-bindings-1.26.60.json" => "retail_item",
-        "block-item-routes-v1001.json"
-        | "block-entities-v1001.json"
-        | "visual-invisible-v1001.json" => "legacy_block",
-        "block-entities-v2225.json"
-        | "block-item-routes-v2225.json"
+        | "item-armour-v2259.json"
+        | "item-durability-v2259.json"
+        | "default-sprite-bindings-1.26.70.json" => "retail_item",
+        "block-entities-v2259.json"
+        | "block-item-routes-v2259.json"
+        | "gui-cube-lighting-v2193.json"
         | "native-materials.json"
         | "block-family-routing.json"
         | "registry-policy.json" => "block",
         "beacon-tints.json" | "registry-schema.json" | "neutral-actor-materials-v1.json" => "block",
+        // Holds canonical atlas paths, checked by `assets::icon::spawn_egg_atlas` and its
+        // generator; it names no registry identity.
+        "spawn-egg-atlas-1.26.70.json" => "item_texture",
         _ => panic!("missing identifier policy for {file}"),
     }
 }
@@ -213,12 +214,7 @@ fn table_domain(file: &str) -> &'static str {
 fn walk(refs: &mut BTreeSet<Reference>, file: &str, value: &Value, path: &str, domain: &str) {
     match value {
         Value::Object(object) => {
-            let state = path.ends_with("/block_state")
-                || path.ends_with("/canonical_state")
-                || (file == "block-entities-v1001.json"
-                    && path.rsplit_once('/').is_some_and(|(parent, index)| {
-                        parent.ends_with("/states") && index.parse::<usize>().is_ok()
-                    }));
+            let state = path.ends_with("/block_state") || path.ends_with("/canonical_state");
             for (key, value) in object {
                 let child = pointer(path, key);
                 let identity_map = matches!(
@@ -242,22 +238,14 @@ fn walk(refs: &mut BTreeSet<Reference>, file: &str, value: &Value, path: &str, d
                     } else {
                         domain
                     };
-                    let key_domain = if state {
-                        if domain == "legacy_block" {
-                            "legacy_property"
-                        } else {
-                            "property"
-                        }
-                    } else {
-                        key_domain
-                    };
+                    let key_domain = if state { "property" } else { key_domain };
                     add(refs, file, &child, key_domain, key);
                 }
                 let child_domain = match key.as_str() {
                     "VanillaItem" if file == "registry-policy.json" => "retail_item",
                     "VanillaEntity" if file == "registry-policy.json" => "actor",
                     "state_property" | "state_properties" | "state_values" => "property",
-                    "blocks" if file == "block-properties-v2225.json" => "block",
+                    "blocks" if file == "block-properties-v2259.json" => "block",
                     "identifier" if file.starts_with("block-item-routes-") => "item",
                     "entity_rules" | "entity_compatibility" if file == "registry-policy.json" => {
                         "actor"
@@ -304,8 +292,7 @@ fn walk(refs: &mut BTreeSet<Reference>, file: &str, value: &Value, path: &str, d
                     )
                     || (key == "name"
                         && (file == "registry-policy.json"
-                            || file == "block-properties-v2225.json"
-                            || path.contains("/backing_blocks/")));
+                            || file == "block-properties-v2259.json"));
                 if identity_field {
                     if let Some(identifier) = value.as_str() {
                         add(refs, file, &child, child_domain, identifier);
@@ -360,7 +347,6 @@ fn walk(refs: &mut BTreeSet<Reference>, file: &str, value: &Value, path: &str, d
                             | "/movement_census/unmodeled"
                             | "/movement_census/unresolved"
                     )
-                    || (path.is_empty() && file == "visual-invisible-v1001.json")
                 {
                     add(refs, file, &child, domain, value.as_str().unwrap());
                 } else {
@@ -404,7 +390,7 @@ fn beacon_refs(refs: &mut BTreeSet<Reference>, document: &Value) {
 
 /// Checks every TSV identity column and the sprite keys of retained legacy routes.
 fn tsv_refs(refs: &mut BTreeSet<Reference>, file: &str, text: &str) {
-    if file == "item-facts-expansion-v2225.tsv" {
+    if file == "item-facts-expansion-v2259.tsv" {
         for (index, line) in text.lines().skip(1).enumerate() {
             let fields: Vec<_> = line.split('\t').collect();
             let domain = if fields.last() == Some(&"missing_retail_id") {
@@ -417,17 +403,17 @@ fn tsv_refs(refs: &mut BTreeSet<Reference>, file: &str, text: &str) {
         return;
     }
     let domain = match file {
-        "item-name-identities-1.26.60.tsv" => "item",
-        "item-fuel-v2225.tsv"
-        | "item-glint-v2225.tsv"
-        | "item-grips-v2225.tsv"
+        "item-name-identities-1.26.70.tsv" => "item",
+        "item-fuel-v2259.tsv"
+        | "item-glint-v2259.tsv"
+        | "item-grips-v2259.tsv"
         | "legacy-icon-routes-26.30.tsv" => "retail_item",
-        "entity-facts-expansion-v2225.tsv" => "entity_actor",
-        "server-defined-blocks-v2225.tsv"
-        | "block-destroy-v2225.tsv"
-        | "block-components-v2225.tsv"
-        | "facts-expansion-v2225.tsv"
-        | "block-placement-v2225.tsv" => "block",
+        "entity-facts-expansion-v2259.tsv" => "entity_actor",
+        "server-defined-blocks-v2259.tsv"
+        | "block-destroy-v2259.tsv"
+        | "block-components-v2259.tsv"
+        | "facts-expansion-v2259.tsv"
+        | "block-placement-v2259.tsv" => "block",
         "block-aux-state-owners.tsv" => "any_block",
         _ => panic!("missing identifier policy for {file}"),
     };
@@ -442,7 +428,7 @@ fn tsv_refs(refs: &mut BTreeSet<Reference>, file: &str, text: &str) {
         .enumerate()
     {
         let fields: Vec<_> = line.split('\t').collect();
-        let domain = if file == "facts-expansion-v2225.tsv"
+        let domain = if file == "facts-expansion-v2259.tsv"
             && fields
                 .get(3)
                 .is_some_and(|value| value.split(',').any(|status| status == "historical-render"))
@@ -452,7 +438,7 @@ fn tsv_refs(refs: &mut BTreeSet<Reference>, file: &str, text: &str) {
             domain
         };
         add(refs, file, &format!("/{i}/0"), domain, fields[0]);
-        if file == "block-placement-v2225.tsv" && fields[3] != "-" {
+        if file == "block-placement-v2259.tsv" && fields[3] != "-" {
             add(refs, file, &format!("/{i}/3"), "block", fields[3]);
         }
         if file == "legacy-icon-routes-26.30.tsv" {
@@ -477,8 +463,8 @@ fn references(root: &Path) -> BTreeSet<Reference> {
                         beacon_refs(&mut refs, &document);
                     }
                 }
-                "tsv" if file == "vanilla-pack-vocabulary-1.26.60.tsv" => {}
-                "txt" if file == "vocabulary-v2225.txt" => {}
+                "tsv" if file == "vanilla-pack-vocabulary-1.26.70.tsv" => {}
+                "txt" if file == "vocabulary-v2259.txt" => {}
                 "tsv" => tsv_refs(&mut refs, file, &fs::read_to_string(&path).unwrap()),
                 "bin" if file == assets::facts::entity::FILENAME => {
                     let facts = assets::facts::entity::EntityFacts::decode(
@@ -607,7 +593,7 @@ fn committed_data_identifiers_belong_to_their_pinned_vocabularies() {
     let mut vocabulary = Vocabulary::load(&root);
     vocabulary.domains.insert(
         "biome".into(),
-        include_str!("../../../protocol/data/retail_biomes_1_26_60.txt")
+        include_str!("../../../protocol/data/retail_biomes_1_26_70.txt")
             .lines()
             .map(str::to_owned)
             .collect(),
@@ -626,10 +612,28 @@ fn pack_vocabulary_has_the_pinned_projection_fingerprint() {
         format!(
             "{:x}",
             Sha256::digest(include_bytes!(
-                "../../data/vanilla-pack-vocabulary-1.26.60.tsv"
+                "../../data/vanilla-pack-vocabulary-1.26.70.tsv"
             ))
         ),
-        "c34c0992d44c3478925d5554c1190f1c59db64fb8a5416508b5ae32b1786f5cf"
+        "e69a3e8cdbdc5ddf7219b2ac450cd6456b3584c7fba132643d085645c6514f82"
+    );
+}
+
+/// The architecture gate reads this text for block names, so a missing one goes unchecked there.
+#[test]
+fn generated_vocabulary_names_every_registry_block() {
+    let names: BTreeSet<_> = include_str!("../../data/vocabulary-v2259.txt")
+        .lines()
+        .collect();
+    let records = registry(&root().join("crates/assets/data/block-registry-v2259.bin"));
+    let missing: BTreeSet<_> = records
+        .iter()
+        .map(|record| record.name.as_ref())
+        .filter(|name| !names.contains(name))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "vocabulary-v2259.txt lacks registry blocks: {missing:?}"
     );
 }
 
@@ -751,7 +755,7 @@ fn facts_migration_presentation_references_use_item_block_and_biome_domains() {
     let mut vocabulary = Vocabulary::load(&root);
     vocabulary.domains.insert(
         "biome".into(),
-        include_str!("../../../protocol/data/retail_biomes_1_26_60.txt")
+        include_str!("../../../protocol/data/retail_biomes_1_26_70.txt")
             .lines()
             .map(str::to_owned)
             .collect(),

@@ -132,6 +132,7 @@ fn settle(harness: &mut Harness) {
 fn assert_matches_reference(harness: &Harness) {
     let known = harness
         .stream
+        .residency
         .resident
         .iter()
         .map(|key| key.chunk())
@@ -166,10 +167,11 @@ fn assert_matches_reference(harness: &Harness) {
         let center = harness.stream.authority.terrain().sub_chunk(*key).unwrap();
         let halo = harness.stream.mesh_light_halo(*key).unwrap();
         let fresh = harness.stream.mesh_snapshot(*key, center, halo).mesh(
-            harness.stream.classifier,
+            harness.stream.mesh_inputs.classifier,
             harness.stream.authority.runtime_assets(),
             harness.stream.authority.network_id_mode(),
             &PackedBiomeRecord::fallback(),
+            &mut ::meshing::MeshScratch::default(),
         );
         if fresh.cube_lighting() != presented.cube_lighting() {
             stale.push(*key);

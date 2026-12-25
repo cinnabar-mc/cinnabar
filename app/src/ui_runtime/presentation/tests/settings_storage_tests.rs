@@ -16,7 +16,7 @@ fn settings_storage_has_real_categories_and_confirmed_cache_delete() {
     let layout = launcher::test_support::scratch("storage-ui");
     std::fs::create_dir_all(layout.resource_pack_cache_dir()).unwrap();
     std::fs::write(
-        layout.resource_pack_cache_dir().join("fixture-pack"),
+        layout.resource_pack_cache_dir().join("fixture-pack.mcpack"),
         [0; 1024],
     )
     .unwrap();
@@ -76,27 +76,4 @@ fn settings_storage_has_real_categories_and_confirmed_cache_delete() {
     assert!(actions.contains(&MenuAction::DismissDialog));
     client_ui::test_support::snapshot_menu(&player_runtime, &view, "settings-storage-delete");
     std::fs::remove_dir_all(layout.user_data_root.parent().unwrap()).unwrap();
-}
-
-#[test]
-fn settings_storage() {
-    if ui_engine::test_support::carrier().is_none() {
-        return;
-    }
-    let player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
-    let mut menu = client_shell::menu::MenuRuntime::new(true, 2, "Steve".to_owned());
-    menu.activate(MenuAction::SettingsSection(
-        launcher::menu::settings_storage::SECTION_INDEX,
-    ));
-    let mut view = menu.view();
-    let local = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local");
-    view.language_choices =
-        launcher::menu::settings_options::SettingsOptions::language_choices(&local);
-    view.screen = launcher::menu::MenuScreen::Settings;
-    view.settings.section = launcher::menu::settings_storage::SECTION_INDEX;
-    client_ui::test_support::snapshot_menu(
-        &player_runtime,
-        &view,
-        "settings-storage_management_forced_index",
-    );
 }

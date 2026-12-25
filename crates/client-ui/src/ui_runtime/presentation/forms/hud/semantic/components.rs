@@ -15,6 +15,21 @@ pub(super) struct WorldTextInput {
     days: Option<f64>,
 }
 
+impl WorldTextInput {
+    /// Whether the position line shows.
+    pub(super) fn shows_position(self) -> bool {
+        self.position.is_some()
+    }
+
+    /// These lines without the position line, as a mod that hides it requests.
+    pub(super) fn without_position(self) -> Self {
+        Self {
+            position: None,
+            ..self
+        }
+    }
+}
+
 /// Projects visibility and day boundaries without formatting any text.
 pub(super) fn world_text_input(runtime: &UiRuntime, frame: &HudFrame) -> WorldTextInput {
     let alive = runtime
@@ -27,9 +42,8 @@ pub(super) fn world_text_input(runtime: &UiRuntime, frame: &HudFrame) -> WorldTe
             .player_block
             .filter(|_| alive && (rules.show_coordinates() || frame.holding_filled_map)),
         days: frame
-            .world_time
-            .filter(|_| alive && rules.show_days_played())
-            .map(|time| (time / f64::from(world::TICKS_PER_DAY)).floor()),
+            .days_played
+            .filter(|_| alive && rules.show_days_played()),
     }
 }
 
@@ -83,8 +97,6 @@ pub(super) fn sidebar_model(scoreboard: &PresentedScoreboard) -> Sidebar {
                 (bounded_visible_text(&row.label).to_owned(), score)
             })
             .collect(),
-        background_opacity: super::super::SIDEBAR_OPACITY,
-        title_background_opacity: super::super::SIDEBAR_TITLE_OPACITY,
     }
 }
 

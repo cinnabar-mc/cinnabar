@@ -22,6 +22,18 @@ impl FrameVariables {
         }
     }
 
+    /// The expression results the next lease starts from.
+    pub(crate) fn expressions(&self) -> Option<&crate::evaluation::frame_cache::Expressions> {
+        self.0.last()?.frame.as_ref()?.cache.as_ref()
+    }
+
+    /// Mutable access to the expression results the next lease starts from.
+    pub(crate) fn expressions_mut(
+        &mut self,
+    ) -> Option<&mut crate::evaluation::frame_cache::Expressions> {
+        self.0.last_mut()?.frame.as_mut()?.cache.as_mut()
+    }
+
     /// Seeds storage from a tick baseline, then restores only writes between samples.
     pub(crate) fn lease<'a>(&'a mut self, source: &MolangVariables) -> FrameVariableLease<'a> {
         let mut variables = self.0.pop().unwrap_or_else(|| source.clone());
@@ -42,6 +54,18 @@ pub(crate) struct FrameVariableLease<'a> {
     variables: MolangVariables,
     pool: &'a mut FrameVariables,
     random: (u64, u64),
+}
+
+impl MolangVariables {
+    /// Runs changing setup scripts directly, retaining scratch buffers without read/effect journals.
+    pub(crate) fn without_expression_cache<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        let cache = self.frame.as_mut().and_then(|frame| frame.cache.take());
+        let result = run(self);
+        if let Some(frame) = self.frame.as_mut() {
+            frame.cache = cache;
+        }
+        result
+    }
 }
 
 impl std::ops::Deref for FrameVariableLease<'_> {

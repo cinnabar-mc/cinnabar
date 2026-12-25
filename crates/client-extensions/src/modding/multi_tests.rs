@@ -1,5 +1,8 @@
 use {super::*, mod_api::MAX_LOADED_MODS};
 
+#[path = "scroll_tests.rs"]
+mod scroll;
+
 const EMPTY_COMPONENT: &str = r#"(component
     (core module $m (func (export "init")) (func (export "frame")))
     (core instance $i (instantiate $m))
@@ -103,6 +106,7 @@ fn merged_presentation_follows_load_order_and_caches_unchanged_output() {
         run_frame(
             runtime,
             FrameInput {
+                native_editing: None,
                 modules: None,
                 pressed: false,
                 controls: &controls,
@@ -115,14 +119,20 @@ fn merged_presentation_follows_load_order_and_caches_unchanged_output() {
                 chat_events: &[],
                 gameplay_facts: Default::default(),
             },
-            |_| (None, Vec::new(), None),
+            |_| (None, None),
             |index, error| panic!("mod {index} failed: {error}"),
         );
     };
     assert!(runtime.merged_presentation().chat_actions.is_empty());
     frame(&mut runtime);
     let merged = runtime.merged_presentation();
-    assert_eq!(merged.hurt_overlay.body, Some([1., 0., 0., 1.]));
+    let hurt = |merged: &ui::mod_presentation::Presentation| {
+        let mob = ui::mod_presentation::ActorFacts::default();
+        merged
+            .tint(&mob, ui::mod_presentation::TintState::Hurt)
+            .and_then(|tint| tint.body)
+    };
+    assert_eq!(hurt(&merged), Some([1., 0., 0., 1.]));
     assert_eq!(merged.chat_actions[0].action, "first");
     assert_eq!(runtime.chat_action_owner(), Some(0));
     frame(&mut runtime);
@@ -132,7 +142,7 @@ fn merged_presentation_follows_load_order_and_caches_unchanged_output() {
     ));
     runtime.swap(0, 1);
     let swapped = runtime.merged_presentation();
-    assert_eq!(swapped.hurt_overlay.body, Some([0.5, 0., 0., 1.]));
+    assert_eq!(hurt(&swapped), Some([0.5, 0., 0., 1.]));
     assert_eq!(swapped.chat_actions[0].action, "second");
     assert_eq!(runtime.chat_action_owner(), Some(0));
     runtime.remove(0);
@@ -282,7 +292,7 @@ fn panel_hosts(directory: &Path) -> ModHosts {
     );
     for (index, key) in ["KeyA", "KeyB", "KeyC"].into_iter().enumerate() {
         let bundle = serde_json::json!({
-            "panel": {"toggle_key":key, "controls":[], "surface":{"screen":format!("{key}.root"),
+            "panel": {"controls":[], "surface":{"screen":format!("{key}.root"),
                 "document":serde_json::json!({"namespace":key,"root":{"type":"panel"}}).to_string()}},
             "surfaces":{}
         });
@@ -299,12 +309,17 @@ fn removing_the_first_host_keeps_surviving_order_and_selected_panel() {
     let directory = tempfile::tempdir().unwrap();
     for (key, selected) in [("KeyA", 0), ("KeyB", 0), ("KeyC", 1)] {
         let mut runtime = panel_hosts(directory.path());
-        runtime.select_panel(&[key.into()]);
+        let index = ["KeyA", "KeyB", "KeyC"]
+            .iter()
+            .position(|item| *item == key)
+            .unwrap();
+        runtime.host_mut(index).set_panel_open(true);
+        runtime.select_opened_panel(index);
         let removed = runtime.remove(0);
-        assert_eq!(removed.panel().unwrap().toggle_key, "KeyA");
+        assert_eq!(removed.panel().unwrap().surface.screen, "KeyA.root");
         assert_eq!(runtime.host_count(), 2);
-        assert_eq!(runtime.host(0).panel().unwrap().toggle_key, "KeyB");
-        assert_eq!(runtime.host(1).panel().unwrap().toggle_key, "KeyC");
+        assert_eq!(runtime.host(0).panel().unwrap().surface.screen, "KeyB.root");
+        assert_eq!(runtime.host(1).panel().unwrap().surface.screen, "KeyC.root");
         assert_eq!(runtime.panel_owner(), selected);
     }
 }
@@ -313,7 +328,8 @@ fn removing_the_first_host_keeps_surviving_order_and_selected_panel() {
 fn reordering_hosts_keeps_panel_selection_on_its_instance() {
     let directory = tempfile::tempdir().unwrap();
     let mut runtime = panel_hosts(directory.path());
-    assert!(runtime.select_panel(&["KeyC".into()]));
+    runtime.host_mut(2).set_panel_open(true);
+    assert!(runtime.select_opened_panel(2));
     runtime.host_mut(2).set_panel_open(true);
     runtime.swap(0, 2);
     assert_eq!(runtime.panel_owner(), 0);
@@ -325,7 +341,7 @@ fn reordering_hosts_keeps_panel_selection_on_its_instance() {
     assert_eq!(runtime.panel_owner(), 1);
     runtime.remove(0);
     assert_eq!(runtime.panel_owner(), 0);
-    assert_eq!(runtime.host(0).panel().unwrap().toggle_key, "KeyC");
+    assert_eq!(runtime.host(0).panel().unwrap().surface.screen, "KeyC.root");
     assert!(runtime.host(0).panel_open());
 }
 
@@ -361,7 +377,7 @@ struct Probe {
     label: &'static str,
     ticks: u32,
     rig_x: f32,
-    command: &'static str,
+    command: String,
     second_frame_cues: usize,
     extra: &'static str,
 }
@@ -373,7 +389,7 @@ impl Probe {
             label,
             ticks,
             rig_x,
-            command: "/ability flash",
+            command: "/ability flash".into(),
             second_frame_cues: 2,
             extra: "",
         }
@@ -396,7 +412,7 @@ impl Probe {
             .replace("$LABEL_LENGTH", &self.label.len().to_string())
             .replace("$LABEL", self.label)
             .replace("$COMMAND_LENGTH", &self.command.len().to_string())
-            .replace("$COMMAND", self.command)
+            .replace("$COMMAND", &self.command)
             .replace("$TICKS", &self.ticks.to_string())
             .replace("$RIG_X", &self.rig_x.to_string())
             .replace("$SECOND_FRAME_CUES", &self.second_frame_cues.to_string())
@@ -431,7 +447,6 @@ fn snapshot() -> GameplaySnapshot {
         pitch: 0.0,
         attack_held: false,
         frame_seconds: 0.016,
-        players: Vec::new(),
     }
 }
 
@@ -453,6 +468,7 @@ fn run(probes: &[Probe], frames: usize) -> (ModHosts, Merged, Vec<usize>) {
         merged = run_frame(
             &mut runtime,
             FrameInput {
+                native_editing: None,
                 modules: None,
                 pressed: false,
                 controls: &controls,
@@ -467,7 +483,7 @@ fn run(probes: &[Probe], frames: usize) -> (ModHosts, Merged, Vec<usize>) {
             },
             |_| {
                 captures += 1;
-                (Some(snapshot()), Vec::new(), None)
+                (Some(snapshot()), None)
             },
             |index, _| failures.push(index),
         );
@@ -549,6 +565,7 @@ fn grants_stay_per_mod() {
     let merged = run_frame(
         &mut runtime,
         FrameInput {
+            native_editing: None,
             modules: None,
             pressed: false,
             controls: &controls,
@@ -561,7 +578,7 @@ fn grants_stay_per_mod() {
             chat_events: &[],
             gameplay_facts: Default::default(),
         },
-        |_| (Some(snapshot()), Vec::new(), None),
+        |_| (Some(snapshot()), None),
         |_, error| panic!("{error}"),
     );
     // The ungranted first mod cannot claim time, rig or commands ahead of the granted one.
@@ -624,6 +641,7 @@ fn inactive_hosts_do_not_capture_world_state() {
     run_frame(
         &mut runtime,
         FrameInput {
+            native_editing: None,
             modules: None,
             pressed: false,
             controls: &controls,
@@ -649,7 +667,9 @@ fn load_set(mods: Vec<(PathBuf, ModGrants)>) -> ModHosts {
             .collect(),
     )
     .into_iter();
-    ModHosts::new(hosts.next().unwrap(), hosts.collect())
+    let mut runtime = ModHosts::new(hosts.next().unwrap(), hosts.collect());
+    runtime.use_scheduling_clock(|| std::time::Duration::ZERO);
+    runtime
 }
 
 #[test]
@@ -673,6 +693,7 @@ fn aggregate_frame_fuel_stops_later_callbacks_without_quarantining_skipped_mods(
     run_frame(
         &mut runtime,
         FrameInput {
+            native_editing: None,
             pressed: false,
             controls: &controls,
             previous_cues: &[],
@@ -685,7 +706,7 @@ fn aggregate_frame_fuel_stops_later_callbacks_without_quarantining_skipped_mods(
             chat_events: &[],
             gameplay_facts: Default::default(),
         },
-        |_| (None, Vec::new(), None),
+        |_| (None, None),
         |index, _| failures.push(index),
     );
     assert_eq!(failures, [0, 1]);
@@ -773,7 +794,7 @@ fn hiding_component(directory: &Path, name: &str, elements: &[u8]) -> PathBuf {
         .collect();
     let source = format!(
         r#"(component
-  (type $e (enum "crosshair" "status-effects" "sidebar" "hunger"))
+  (type $e (enum "crosshair" "status-effects" "sidebar" "hunger" "position"))
   (import "{namespace}/hud@{version}" (instance $hud
     (export "vanilla-element" (type $ve (eq $e)))
     (export "set-hidden-elements" (func (param "elements" (list $ve)) (result (result (error string)))))))
@@ -840,7 +861,11 @@ fn hidden_hud_elements_combine_across_mods_and_hosts_share_hud_observations() {
         height: 240.,
         scale: 3.,
     };
-    hosts.observe_hud(Some(viewport), [ElementState::default(); 4], None);
+    hosts.observe_hud(
+        Some(viewport),
+        [ElementState::default(); VanillaElement::ALL.len()],
+        None,
+    );
     assert!(hosts.host(0).hud_surface().is_none());
 }
 
@@ -957,6 +982,7 @@ fn control_modes_combine_across_mods_and_drop_a_trapped_mod() {
         run_frame(
             runtime,
             FrameInput {
+                native_editing: None,
                 modules: None,
                 pressed: false,
                 controls: &controls,
@@ -969,7 +995,7 @@ fn control_modes_combine_across_mods_and_drop_a_trapped_mod() {
                 chat_events: &[],
                 gameplay_facts: Default::default(),
             },
-            |_| (Some(snapshot()), Vec::new(), None),
+            |_| (Some(snapshot()), None),
             |index, _| failures.push(index),
         )
     };
@@ -1000,4 +1026,83 @@ fn control_modes_combine_across_mods_and_drop_a_trapped_mod() {
         None,
         "unloading the last mode owner restores the player's settings"
     );
+}
+
+/// Dispatch retains inventory authority in both the shared sample and each guest's eligibility.
+#[test]
+fn inventory_only_mods_can_stage_offhand_swaps_through_the_dispatcher() {
+    let directory = tempfile::tempdir().unwrap();
+    let package = include_str!("../../../mod-api/wit/extension.wit")
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("package ")
+        .trim_end_matches(';');
+    let (name, version) = package.split_once('@').unwrap();
+    let path = directory.path().join("inventory.wat");
+    std::fs::write(
+        &path,
+        include_str!("inventory_probe.wat")
+            .replace("$INVENTORY", &format!("{name}/inventory@{version}")),
+    )
+    .unwrap();
+    let mut runtime = load_set(vec![(
+        path,
+        ModGrants {
+            inventory: true,
+            ..Default::default()
+        },
+    )]);
+    let controls = ControlFrame {
+        focused: true,
+        ..mod_host::empty_controls()
+    };
+    runtime.begin_frame();
+    run_frame_callbacks(
+        &mut runtime,
+        FrameInput {
+            native_editing: None,
+            modules: None,
+            pressed: false,
+            controls: &controls,
+            previous_cues: &[],
+            player_state: None,
+            world_observation: None,
+            fps: None,
+            sidebar: None,
+            chat: &[],
+            chat_events: &[],
+            gameplay_facts: Default::default(),
+        },
+        |grants| {
+            assert!(grants.inventory);
+            assert!(grants.needs_gameplay());
+            (Some(snapshot()), None)
+        },
+        |index, error| panic!("mod {index} failed: {error}"),
+    );
+    assert_eq!(
+        runtime.host_mut(0).take_inventory_requests(),
+        [mod_host::InventoryRequest::SwapOffhand {
+            session: snapshot().session,
+            slot: 20
+        }]
+    );
+}
+
+/// Event-handler composition across components.
+#[path = "multi_handler_tests.rs"]
+mod handlers;
+
+#[path = "multi_budget_tests.rs"]
+mod budget;
+
+/// A native editor sampled for one panel owner never reaches a mod that took the panel
+/// before delivery, nor a closed panel.
+#[test]
+fn native_editing_reaches_only_the_sampled_open_owner() {
+    assert!(editing_for(0, Some(0), true));
+    assert!(!editing_for(1, Some(0), true));
+    assert!(!editing_for(0, Some(0), false));
+    assert!(!editing_for(0, None, true));
 }

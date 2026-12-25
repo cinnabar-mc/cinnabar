@@ -7,6 +7,11 @@ use bevy::render::renderer::RenderAdapter;
 
 /// Builds an empty, ready pack with compiled actor kernels and no game carriers.
 pub(in crate::shaderpack) fn ready_world() -> World {
+    ready_world_with("")
+}
+
+/// [`ready_world`] for a pack with these `shaders.properties`.
+pub(in crate::shaderpack) fn ready_world_with(properties: &str) -> World {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::NOOP,
         backend_options: wgpu::BackendOptions {
@@ -39,6 +44,7 @@ pub(in crate::shaderpack) fn ready_world() -> World {
         ("gbuffers_basic.fsh", fragment),
         ("gbuffers_terrain.vsh", vertex),
         ("gbuffers_terrain.fsh", fragment),
+        ("shaders.properties", properties),
     ]));
     let pack = Arc::new(
         super::super::loader::build(
@@ -112,11 +118,42 @@ pub(super) fn assert_replacement(world: &mut World) {
         *world.resource::<ShaderPackDrawnCategories>(),
         ShaderPackDrawnCategories {
             terrain: true,
+            far_terrain: true,
             actors: true,
             block_entities: true,
             hand: true,
         }
     );
+}
+
+/// Far terrain stays off a pack's cameras unless the pack opts in; everything else is replaced
+/// either way.
+#[test]
+fn only_an_opted_in_pack_shows_far_terrain() {
+    use render_scene::shaderpack::ShaderPackDrawnViews;
+    /// What the far pass asks before it draws a tile on the pack's camera.
+    fn hidden(
+        pack: ShaderPackDrawnViews,
+        cameras: Query<Entity, With<ShaderPackRendering>>,
+    ) -> bool {
+        let view = cameras.single().unwrap();
+        assert!(pack.replaces(view, |drawn| drawn.terrain && drawn.actors));
+        pack.replaces(view, |drawn| drawn.far_terrain)
+    }
+    let opt_in = format!("{}=true", shaderpack::FAR_TERRAIN_PROPERTY);
+    for (properties, hides) in [
+        ("", true),
+        ("program.dh_terrain.enabled=true", true),
+        (opt_in.as_str(), false),
+    ] {
+        let mut world = ready_world_with(properties);
+        world.run_system_once(configure_replacement).unwrap();
+        assert_eq!(
+            world.run_system_once(hidden).unwrap(),
+            hides,
+            "{properties}"
+        );
+    }
 }
 
 #[test]
@@ -260,11 +297,12 @@ fn screen_overlay_leaves_pack_categories_drawn() {
 #[test]
 fn nametag_records_leave_pack_categories_drawn() {
     let mut world = ready_world();
-    world.init_resource::<render_scene::NametagSceneResource>();
-    world
-        .resource_mut::<render_scene::NametagSceneResource>()
-        .records
-        .push(render_model::NametagRecord::default());
+    world.insert_resource(render_scene::NametagSceneResource::from(
+        render_model::NametagScene {
+            records: vec![render_model::NametagRecord::default()],
+            ..default()
+        },
+    ));
     assert_replacement(&mut world);
 }
 

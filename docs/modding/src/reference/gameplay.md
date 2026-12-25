@@ -6,7 +6,7 @@
 
 Explicit local gameplay capabilities; no raw packet access.
 
-**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `entities`, `commands` or `packet_delay`; see each function.
+**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `packet_delay`; see each function.
 
 ## Types
 
@@ -30,25 +30,25 @@ record vector3 {
 | `y` | `f32` |  |
 | `z` | `f32` |  |
 
-<a id="type-player"></a>
+<a id="type-block-position"></a>
 
-### `player`
+### `block-position`
 
-Remote player feet in world coordinates, without names or network access.
+Integer world coordinates of one block.
 
 ```wit
-record player {
-    runtime-id: u64,
-    position: vector3,
+record block-position {
+    x: s32,
+    y: s32,
+    z: s32,
 }
 ```
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `runtime-id` | `u64` |  |
-| `position` | `vector3` |  |
-
-Types: [`vector3`](gameplay.md#type-vector3).
+| `x` | `s32` |  |
+| `y` | `s32` |  |
+| `z` | `s32` |  |
 
 <a id="type-snapshot"></a>
 
@@ -64,7 +64,6 @@ record snapshot {
     yaw: f32,
     pitch: f32,
     frame-seconds: f32,
-    players: list<player>,
 }
 ```
 
@@ -76,9 +75,8 @@ record snapshot {
 | `yaw` | `f32` |  |
 | `pitch` | `f32` |  |
 | `frame-seconds` | `f32` |  |
-| `players` | `list<player>` |  |
 
-Types: [`player`](gameplay.md#type-player), [`vector3`](gameplay.md#type-vector3).
+Types: [`vector3`](gameplay.md#type-vector3).
 
 <a id="type-movement-snapshot"></a>
 
@@ -128,12 +126,62 @@ record movement-intents {
 | `sprint` | `bool` |  |
 | `sneak` | `bool` |  |
 
+<a id="type-movement-input"></a>
+
+### `movement-input`
+
+The player's admitted walking axes, within -1..1, and held buttons.
+
+```wit
+record movement-input {
+    right: f32,
+    forward: f32,
+    jump: bool,
+    sneak: bool,
+    sprint: bool,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `right` | `f32` |  |
+| `forward` | `f32` |  |
+| `jump` | `bool` |  |
+| `sneak` | `bool` |  |
+| `sprint` | `bool` |  |
+
+<a id="type-movement-override"></a>
+
+### `movement-override`
+
+Walking axes to replace, finite and within -1..1; none keeps the player's own axis.
+True holds a button as if bound; false adds nothing to physical input.
+
+```wit
+record movement-override {
+    right: option<f32>,
+    forward: option<f32>,
+    jump: bool,
+    sneak: bool,
+    sprint: bool,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `right` | `option<f32>` |  |
+| `forward` | `option<f32>` |  |
+| `jump` | `bool` |  |
+| `sneak` | `bool` |  |
+| `sprint` | `bool` |  |
+
 <a id="type-control-modes"></a>
 
 ### `control-modes`
 
-The game's own control modes, replacing the player's toggle sprint, toggle sneak and
-always sprint settings while renewed. Always sprint applies only to keyboard and mouse.
+The game's own control modes, turned on in addition to the player's toggle sprint, toggle
+sneak and always sprint settings while renewed; false leaves the player's own setting.
+Always sprint applies to keyboard and mouse and to touch, not to gamepads.
 
 ```wit
 record control-modes {
@@ -172,34 +220,6 @@ record camera-pose {
 
 Types: [`vector3`](gameplay.md#type-vector3).
 
-<a id="type-mob"></a>
-
-### `mob`
-
-A nearby non-player actor; health comes from its replicated health attribute.
-
-```wit
-record mob {
-    runtime-id: u64,
-    unique-id: s64,
-    type-id: string,
-    position: vector3,
-    health: option<f32>,
-    max-health: option<f32>,
-}
-```
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `runtime-id` | `u64` |  |
-| `unique-id` | `s64` |  |
-| `type-id` | `string` |  |
-| `position` | `vector3` |  |
-| `health` | `option<f32>` |  |
-| `max-health` | `option<f32>` |  |
-
-Types: [`vector3`](gameplay.md#type-vector3).
-
 <a id="type-camera-rig"></a>
 
 ### `camera-rig`
@@ -232,7 +252,7 @@ Types: [`vector3`](gameplay.md#type-vector3).
 read-frame: func() -> result<option<snapshot>, string>;
 ```
 
-Requires players or terrain; player rows require players. None means gameplay does not own input.
+Requires players or terrain. None means gameplay does not own input.
 
 Types: [`snapshot`](gameplay.md#type-snapshot).
 
@@ -268,6 +288,38 @@ cancel-jump: func() -> result<_, string>;
 
 Cancels pending local jump input after a successful callback, even outside gameplay.
 
+<a id="read-movement-input"></a>
+
+### `read-movement-input`
+
+```wit
+read-movement-input: func() -> result<option<movement-input>, string>;
+```
+
+Deprecated and due for removal: leave an axis of `set-movement-input` as none instead of
+reading it here to supply it again. Reads admitted controls before any mod output is
+applied. Requires movement authority. None means focused gameplay does not own input.
+
+Types: [`movement-input`](gameplay.md#type-movement-input).
+
+<a id="set-movement-input"></a>
+
+### `set-movement-input`
+
+```wit
+set-movement-input: func(input: option<movement-override>) -> result<_, string>;
+```
+
+Replaces the supplied walking axes and holds buttons as if bound, so the player's toggle
+and always-sprint modes still apply. Requires movement authority and focused gameplay.
+Renew every frame; none restores input. A frame whose callback the host defers keeps the
+last override. Supplying the forward axis lets sprint apply in any direction; otherwise
+sprint needs ordinary forward input. Hunger, item use, collision, input locks and server
+authority still apply. The earliest supplying mod owns the whole override, including the
+axes it leaves to the player.
+
+Types: [`movement-override`](gameplay.md#type-movement-override).
+
 <a id="set-movement-intents"></a>
 
 ### `set-movement-intents`
@@ -276,8 +328,9 @@ Cancels pending local jump input after a successful callback, even outside gamep
 set-movement-intents: func(intents: option<movement-intents>) -> result<_, string>;
 ```
 
-Renew every focused gameplay frame; omission releases both intents. Requires movement
-authority; server movement, hunger and item-use restrictions still apply.
+Renew every focused gameplay frame; omission releases both intents, and a frame whose
+callback the host defers keeps them. Requires movement authority; server movement,
+hunger and item-use restrictions still apply.
 
 Types: [`movement-intents`](gameplay.md#type-movement-intents).
 
@@ -289,8 +342,9 @@ Types: [`movement-intents`](gameplay.md#type-movement-intents).
 set-control-modes: func(modes: option<control-modes>) -> result<_, string>;
 ```
 
-Renew every focused gameplay frame; omission restores the player's own settings.
-Requires movement authority. With several mods, a mode is on when any of them sets it.
+Renew every focused gameplay frame; omission restores the player's own settings, and a
+frame whose callback the host defers keeps the modes. Requires movement authority. With
+several mods, a mode is on when any of them sets it.
 
 Types: [`control-modes`](gameplay.md#type-control-modes).
 
@@ -327,6 +381,66 @@ pulse-attack: func() -> result<_, string>;
 
 One attack-press edge, only while the physical attack control is held.
 An active action filter receives it as a repeat.
+
+<a id="set-block-mining"></a>
+
+### `set-block-mining`
+
+```wit
+set-block-mining: func(held: bool) -> result<_, string>;
+```
+
+Holds ordinary mining on the crosshair block for one successful gameplay frame.
+Requires interaction authority and a current gameplay frame when true; false releases
+only this mod's request. Renew every frame. Omission, focus loss, unload and failed
+callbacks release it. Does not press attack or select targets; normal block reach,
+obstruction, game mode, tool timing, item use and server checks still apply.
+
+<a id="read-block-target"></a>
+
+### `read-block-target`
+
+```wit
+read-block-target: func() -> result<option<vector3>, string>;
+```
+
+Center of the current crosshair block in world coordinates. Requires terrain and focused gameplay.
+
+Types: [`vector3`](gameplay.md#type-vector3).
+
+<a id="set-block-mining-target"></a>
+
+### `set-block-mining-target`
+
+```wit
+set-block-mining-target: func(point: option<vector3>) -> result<_, string>;
+```
+
+Redirects held physical block mining toward a world point for one successful frame.
+Requires interaction, terrain and focused gameplay. Does not hold attack or rotate the
+view. Renew every frame; none or omission restores the crosshair. The first supplying
+mod wins. Ordinary reach, obstruction, mode, tool timing and server checks still apply.
+
+Types: [`vector3`](gameplay.md#type-vector3).
+
+<a id="break-blocks"></a>
+
+### `break-blocks`
+
+```wit
+break-blocks: func(positions: list<block-position>) -> result<_, string>;
+```
+
+Requests immediate destruction of explicit block positions on the next movement tick.
+Requires interaction, terrain and focused gameplay. At most MAX_BLOCK_BREAKS per frame,
+within MAX_BLOCK_BREAK_DISTANCE of the eye. Duplicate positions are coalesced.
+This explicit override bypasses local mining time, reach and obstruction, but retains
+game-mode permissions, loaded terrain and server validation. The host supplies held
+item and wire identities. Requests commit only after a successful callback and are
+discarded on focus loss or world changes. No camera or physical input is changed.
+The cells change only when the server updates them; a rejected cell simply stays.
+
+Types: [`block-position`](gameplay.md#type-block-position).
 
 <a id="set-packet-delay"></a>
 
@@ -365,18 +479,6 @@ read-camera: func() -> result<option<camera-pose>, string>;
 Requires players or terrain, as read-frame. None means gameplay does not own input.
 
 Types: [`camera-pose`](gameplay.md#type-camera-pose).
-
-<a id="read-mobs"></a>
-
-### `read-mobs`
-
-```wit
-read-mobs: func() -> result<list<mob>, string>;
-```
-
-Requires the entities grant and a current frame; nearest first, bounded by count and range.
-
-Types: [`mob`](gameplay.md#type-mob).
 
 <a id="set-camera-rig"></a>
 

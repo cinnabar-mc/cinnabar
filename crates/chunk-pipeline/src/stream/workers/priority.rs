@@ -4,6 +4,7 @@ pub(super) fn lower() -> std::io::Result<()> {
     let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
     let mut relative = 0;
     // Keep the inherited QoS class and lower only relative scheduling priority.
+    // SAFETY: both outputs are live locals, and pthread_self names the running thread.
     let status =
         unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative) };
     if status != 0 {
@@ -13,6 +14,7 @@ pub(super) fn lower() -> std::io::Result<()> {
         class = libc::qos_class_t::QOS_CLASS_DEFAULT;
     }
     // A negative relative priority lowers this worker without elevating any inherited setting.
+    // SAFETY: the call takes plain values and affects only the calling thread.
     let status = unsafe { libc::pthread_set_qos_class_self_np(class, relative.min(-1)) };
     if status == 0 {
         Ok(())
@@ -21,12 +23,15 @@ pub(super) fn lower() -> std::io::Result<()> {
     }
 }
 
-/// Linux niceness applies to the calling worker's task ID, not the whole process.
-#[cfg(target_os = "linux")]
+/// Linux and Android niceness applies to the calling worker's task ID, not the whole process.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn lower() -> std::io::Result<()> {
     // These calls address the current task; an inherited lower priority stays lower.
+    // SAFETY: gettid takes no arguments and always succeeds.
     let task = unsafe { libc::gettid() as libc::id_t };
+    // SAFETY: getpriority takes plain integers and only reads this task's niceness.
     let current = unsafe { libc::getpriority(libc::PRIO_PROCESS, task) };
+    // SAFETY: setpriority takes plain integers and changes only this task's niceness.
     let status = unsafe { libc::setpriority(libc::PRIO_PROCESS, task, current.max(1)) };
     if status == 0 {
         Ok(())
@@ -41,7 +46,7 @@ pub(super) fn lower() -> std::io::Result<()> {
     use windows_sys::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
     };
-    // The pseudo-handle is valid for the current worker and must not be closed.
+    // SAFETY: the pseudo-handle is valid for the current worker and must not be closed.
     if unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) } == 0 {
         Err(std::io::Error::last_os_error())
     } else {
@@ -56,7 +61,7 @@ pub(super) fn restore() -> std::io::Result<()> {
     use windows_sys::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_NORMAL,
     };
-    // The pseudo-handle is valid for the current worker and must not be closed.
+    // SAFETY: the pseudo-handle is valid for the current worker and must not be closed.
     if unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL) } == 0 {
         Err(std::io::Error::last_os_error())
     } else {
@@ -71,7 +76,12 @@ pub(super) fn restore() -> std::io::Result<()> {
 }
 
 /// Other targets retain queue isolation and bounded worker counts without an OS priority hint.
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android",
+    windows
+)))]
 pub(super) fn lower() -> std::io::Result<()> {
     Ok(())
 }
@@ -82,14 +92,14 @@ pub(super) fn is_lowered() -> bool {
     use windows_sys::Win32::System::Threading::{
         GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_NORMAL,
     };
-    // The pseudo-handle is valid for the current thread and must not be closed.
+    // SAFETY: the pseudo-handle is valid for the current thread and must not be closed.
     unsafe { GetThreadPriority(GetCurrentThread()) < THREAD_PRIORITY_NORMAL }
 }
 
 /// Whether the calling thread runs below normal priority, as [`lower`] leaves it.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
 pub(super) fn is_lowered() -> bool {
-    // These calls address the current task only.
+    // SAFETY: both calls take plain integers and only read the current task's niceness.
     unsafe { libc::getpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t) > 0 }
 }
 
@@ -98,7 +108,7 @@ pub(super) fn is_lowered() -> bool {
 pub(super) fn is_lowered() -> bool {
     let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
     let mut relative = 0;
-    // The output pointers stay valid throughout the call on this thread.
+    // SAFETY: the output pointers stay valid throughout the call on this thread.
     let status =
         unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative) };
     status == 0 && relative < 0
@@ -112,8 +122,8 @@ mod tests {
         std::thread::spawn(|| {
             let mut inherited = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
             let mut inherited_relative = 0;
-            // These outputs remain live on this test worker throughout the call.
             assert_eq!(
+                // SAFETY: these outputs remain live on this test worker throughout the call.
                 unsafe {
                     libc::pthread_get_qos_class_np(
                         libc::pthread_self(),
@@ -126,7 +136,7 @@ mod tests {
             super::lower().unwrap();
             let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
             let mut relative = 0;
-            // The output pointers stay valid throughout the call on this worker.
+            // SAFETY: the output pointers stay valid throughout the call on this worker.
             let status = unsafe {
                 libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative)
             };

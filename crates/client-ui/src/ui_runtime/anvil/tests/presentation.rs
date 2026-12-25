@@ -339,7 +339,7 @@ fn captured_partial_repair_retains_result_durability() {
         &mut runtime,
         &mut presentation,
         Some(stream.authority().inventory_ui()),
-        semantic_input::PerspectiveMode::FirstPerson,
+        true,
         0,
         ItemIconFrames::default(),
     );
@@ -657,7 +657,7 @@ fn enchanting_a_plain_book_predicts_the_negotiated_enchanted_book_kind() {
             let ledger = runtime.inventory_ledger(&player);
             protocol::StackRequestSlot {
                 container: protocol::ui_slot_request_container(slot).unwrap(),
-                slot,
+                slot: u16::from(slot),
                 stack_network_id: ledger
                     .target_stack(InventoryTarget::Craft(slot))
                     .unwrap()
@@ -703,7 +703,7 @@ fn enchanting_a_plain_book_predicts_the_negotiated_enchanted_book_kind() {
                     amount: 1,
                     source: StackRequestSlot {
                         container: Container::CreatedOutput,
-                        slot: protocol::CREATED_OUTPUT_SLOT,
+                        slot: u16::from(protocol::CREATED_OUTPUT_SLOT),
                         stack_network_id: request_id,
                     },
                     destination: StackRequestSlot {
@@ -787,7 +787,7 @@ fn too_expensive_predictions_keep_costs_but_publish_no_result_or_hover() {
         &mut runtime,
         &mut presentation,
         Some(stream.authority().inventory_ui()),
-        semantic_input::PerspectiveMode::FirstPerson,
+        true,
         0,
         ItemIconFrames::default(),
     );

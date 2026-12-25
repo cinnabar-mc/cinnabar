@@ -2,6 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
+/// An ephemeral selection of the ordinary local camera perspective.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Perspective {
+    FirstPerson,
+    ThirdPersonBack,
+    ThirdPersonFront,
+}
+
 /// The optional `camera-frame` export receives the same bounded frame observations.
 pub const CAPABILITY: u32 = 4;
 /// Optional retained look and walking intents on the camera-frame transport.
@@ -130,8 +138,6 @@ pub struct Effects {
     pub capture_movement: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_tilt: Option<ViewTilt>,
-    #[serde(default)]
-    pub preserve_teleport_rotation: bool,
 }
 
 impl Effects {
@@ -288,5 +294,20 @@ mod tests {
             }
             .is_valid()
         );
+    }
+
+    #[test]
+    fn bedrock_view_angles_round_trip_both_pitch_conventions() {
+        for (yaw, pitch) in [(0.0, 0.0), (90.0, 60.0), (180.0, -60.0), (270.0, 89.9)] {
+            let [bedrock_yaw, bedrock_pitch] = crate::bedrock_view_angles(yaw, pitch);
+            assert!((bedrock_yaw - (180.0 - yaw).rem_euclid(360.0)).abs() < 0.001);
+            assert!((bedrock_pitch + pitch).abs() < 0.001);
+            let [engine_yaw, engine_pitch] = crate::bedrock_view_angles(bedrock_yaw, bedrock_pitch);
+            assert!((engine_yaw - yaw).abs() < 0.001, "{yaw} -> {engine_yaw}");
+            assert!(
+                (engine_pitch - pitch).abs() < 0.001,
+                "{pitch} -> {engine_pitch}"
+            );
+        }
     }
 }

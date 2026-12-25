@@ -8,7 +8,7 @@ remote worlds. Server grants do not authorize this interface.
 | --- | --- |
 | `create(test)` | `entity_highlight`; scene-depth-tested coverage |
 | `create(always)` | Also `render_through_walls` |
-| `entity` | `entity_observe` and `render_through_walls`; resolves an authorized runtime ID without exposing pose/mesh data |
+| `entity` | `entity_observe`; resolves an authorized runtime ID without exposing pose/mesh data. Without `render_through_walls`, only actors `observe-entities` reports resolve; others return `stale-handle` |
 | `select` | Atomically replaces membership; empty selection clears coverage |
 | `set-style` | Host outline/glow; no arbitrary shader permission |
 | `register-effect` | Also `render_post`; binds only this owner's explicit live masks |
@@ -16,12 +16,14 @@ remote worlds. Server grants do not authorize this interface.
 
 Each component owns its handles and quota. Foreign, removed and replaced actors
 return `stale-handle`. Session changes, transfers, reloads, traps and revocation
-clear masks. Numeric bounds live in [`mod_api::drawing`](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/src/drawing.rs).
+clear masks. Numeric bounds live in [`mod_api::drawing`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/drawing.rs).
 
 Coverage is the union of admitted body/equipment draws, preserving alpha cutouts
 and blended-material alpha. Shared edges have no internal boundary. Missing
 pipelines, artwork or geometry fail closed. No unadmitted attachment is enumerated.
 Exceeding the aggregate attachment budget disables masks for that frame.
+While an active mod holds `entity_highlight`, the player's Entity Distance setting
+limits only dropped items, so actors stay drawn and selectable at the full distance.
 
 Style colours are sRGB `[0, 1]`, including alpha; radii are physical pixels.
 Alpha zero disables a layer; `none` removes style. One mask gives intersecting
@@ -32,5 +34,5 @@ independent of world HDR emission and bloom.
 
 Effects read declared selections with `mask(index, uv)`; undeclared indices read
 zero. Missing coverage skips the whole effect. No graphics resources or global
-entity-ID buffer are exposed. See the [WIT](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/wit/deps/world-draw/drawing.wit)
-and [host checks](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-host/src/masks.rs).
+entity-ID buffer are exposed. See the [WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/deps/world-draw/drawing.wit)
+and [host checks](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-host/src/masks.rs).

@@ -130,7 +130,6 @@ fn third_person_keeps_authored_pack_poses_and_accepts_uploaded_skin_geometry() {
     stream.advance_actor_interpolation_frame(1);
     let rig = stream.authority().actor_rig(1).unwrap();
     let actor = stream.authority().actor(1).unwrap();
-    let equipment = ActorEquipmentInput::default();
     assert!(
         rig.skin_geometry.is_some(),
         "the uploaded model must be parsed"
@@ -143,7 +142,8 @@ fn third_person_keeps_authored_pack_poses_and_accepts_uploaded_skin_geometry() {
             &stream,
             &rig,
             actor,
-            Some(&equipment),
+            None,
+            true,
             0.5,
             &mut PoseScratch::default()
         )
@@ -158,7 +158,8 @@ fn third_person_keeps_authored_pack_poses_and_accepts_uploaded_skin_geometry() {
             &stream,
             &authored,
             actor,
-            Some(&equipment),
+            None,
+            true,
             0.5,
             &mut PoseScratch::default()
         )
@@ -353,6 +354,7 @@ fn retained_item_does_not_use_the_selected_items_clock() {
 #[test]
 fn native_and_modern_items_stay_retained_until_equip_adopts_them() {
     let item = |identifier: &str| WornItem {
+        trim: None,
         map_id: None,
         shield_pattern: None,
         charged_projectile: None,
@@ -387,6 +389,7 @@ fn native_and_modern_items_stay_retained_until_equip_adopts_them() {
 #[test]
 fn outgoing_main_use_is_idle_while_offhand_keeps_the_actual_owner_use() {
     let item = |identifier: &str| WornItem {
+        trim: None,
         map_id: None,
         shield_pattern: None,
         charged_projectile: None,
@@ -466,6 +469,7 @@ fn mixed_native_map_swaps_publish_the_outgoing_mesh_until_adoption() {
         .unwrap(),
     );
     let item = |identifier: &str| WornItem {
+        trim: None,
         map_id: (identifier == FILLED_MAP).then_some(266),
         shield_pattern: None,
         charged_projectile: None,
@@ -594,7 +598,7 @@ fn mixed_native_map_swaps_publish_the_outgoing_mesh_until_adoption() {
             assert_eq!(source.body.is_some(), displayed == FILLED_MAP);
             if displayed == FILLED_MAP {
                 let atlas = &source.items[0].as_ref().unwrap().1;
-                assert_eq!(&atlas.rgba8[..4], &[200, 20, 40, 255]);
+                assert_eq!(&atlas.rgba8.joined()[..4], &[200, 20, 40, 255]);
                 assert_eq!(drawn, equipment.map_meshes()[1]);
             }
             if tick < 3 {
@@ -630,6 +634,7 @@ fn partial_layers_skip_missing_parts() {
 /// Builds a sprite stack for the hand transition tests.
 fn worn(identifier: &str) -> WornItem {
     WornItem {
+        trim: None,
         variant: Default::default(),
         map_id: None,
         shield_pattern: None,
@@ -694,6 +699,7 @@ fn mixed_swaps_change_hands_at_the_bottom_of_the_dip() {
 fn displayed_stack_keeps_its_data_value_through_the_dip() {
     let water = worn("minecraft:potion");
     let healing = WornItem {
+        trim: None,
         use_facts: client_world::EffectiveItemUse::default(),
         metadata: 21,
         ..worn("minecraft:potion")
@@ -763,6 +769,7 @@ fn local_death_root_reapplies_java_tilt_and_preserves_native_mode() {
 fn outgoing_metadata_variant_keeps_its_own_idle_use_clock() {
     let owner = ActorEquipmentInput {
         main: Some(WornItem {
+            trim: None,
             use_facts: client_world::EffectiveItemUse::default(),
             metadata: 21,
             ..worn("minecraft:potion")
@@ -818,7 +825,6 @@ fn world_bits(pose: &[BoneTransform]) -> Vec<u32> {
 fn retained_java_poses_match_fresh_retargeting_across_ticks() {
     let mut stream = head_stream();
     let mut feed = uploaded_skin_feed(true);
-    let equipment = ActorEquipmentInput::default();
     let mut scratch = PoseScratch::default();
     let parts = [0, 1, 2, 3, 4, 5];
     let mut compared = 0;
@@ -835,7 +841,7 @@ fn retained_java_poses_match_fresh_retargeting_across_ticks() {
             let rig = stream.authority().actor_rig(1).unwrap();
             let actor = stream.authority().actor(1).unwrap();
             let posed =
-                third_person(&stream, &rig, actor, Some(&equipment), alpha, &mut scratch).unwrap();
+                third_person(&stream, &rig, actor, None, true, alpha, &mut scratch).unwrap();
             let pose = java::java_biped(&third_person_input(&posed.rig, actor, None, alpha, true));
             let fresh = retargeted(&stream, &posed.rig, &pose, &parts, alpha).unwrap();
             assert_eq!(
@@ -879,20 +885,20 @@ fn java_frames_between_ticks_allocate_only_published_poses() {
         stream.advance_actor_interpolation_frame(1);
         let rig = stream.authority().actor_rig(1).unwrap();
         let actor = stream.authority().actor(1).unwrap();
-        let equipment = ActorEquipmentInput::default();
         let mut scratch = PoseScratch::default();
         scratch.begin_frame();
         drop(third_person(
             &stream,
             &rig,
             actor,
-            Some(&equipment),
+            None,
+            true,
             0.25,
             &mut scratch,
         ));
         scratch.begin_frame();
         let before = test_alloc::thread_allocations();
-        let posed = third_person(&stream, &rig, actor, Some(&equipment), 0.5, &mut scratch);
+        let posed = third_person(&stream, &rig, actor, None, true, 0.5, &mut scratch);
         let allocations = test_alloc::thread_allocations() - before;
         let layers = posed.unwrap().posed.skin_layers.len() as u64;
         assert_eq!(layers, u64::from(animated));

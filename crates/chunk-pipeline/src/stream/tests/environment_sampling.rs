@@ -16,6 +16,7 @@ fn mesh_snapshot_bakes_solved_halo_channels_into_cube_sidecars() {
         }),
     };
     let snapshot = MeshSnapshot {
+        surface_rules: Arc::from([]),
         rendering: ::meshing::MeshRenderSettings::default(),
         center: Arc::new(uniform_sub_chunk(1)),
         biomes: std::array::from_fn(|_| None),
@@ -32,6 +33,7 @@ fn mesh_snapshot_bakes_solved_halo_channels_into_cube_sidecars() {
         &RuntimeAssets::diagnostic(),
         NetworkIdMode::Sequential,
         &PackedBiomeRecord::fallback(),
+        &mut ::meshing::MeshScratch::default(),
     );
 
     assert!(!mesh.cube_lighting().is_empty());
@@ -224,7 +226,7 @@ fn camera_environment_context_exposes_palette_biome_and_effective_block_radius()
         ChunkKey::new(0, 0, 0),
         DecodedBiomeColumn::decode(-4, 1, &[1, 84], &RAW_BIOMES),
     );
-    stream.chunk_radius = Some(16);
+    stream.retention.chunk_radius = Some(16);
 
     assert_eq!(stream.camera_biome_id([4.5, -63.5, 4.5]), Some(42));
     assert_eq!(stream.camera_biome_id([16.5, -63.5, 4.5]), None);

@@ -18,6 +18,7 @@ pub struct MenuScrolls<F> {
     /// (an engine view: the pointer's last virtual position along its axis).
     drag: Option<(String, f32)>,
     screen: Option<String>,
+    page: Option<u8>,
     focused: Option<F>,
     focused_bounds: Option<UiRect>,
     focused_viewport: Option<[f64; 4]>,
@@ -34,6 +35,7 @@ impl<F> Default for MenuScrolls<F> {
             areas: Vec::new(),
             drag: None,
             screen: None,
+            page: None,
             focused: None,
             focused_bounds: None,
             focused_viewport: None,
@@ -79,13 +81,30 @@ impl<F: PartialEq> MenuScrolls<F> {
             self.drag = None;
             self.touch = None;
             self.screen = Some(screen);
+            self.page = None;
             self.focused = None;
             self.focused_bounds = None;
             self.focused_viewport = None;
         }
     }
 
-    /// Reveals newly focused or growing controls without overriding later wheel movement.
+    /// Forgets the outgoing page's views when a screen swaps pages, keeping `kept`, the view the
+    /// screen draws around every page. Call after [`Self::begin_frame`] in the same menu frame.
+    pub fn begin_page(&mut self, page: u8, kept: &str) {
+        if self.page != Some(page) {
+            self.offsets.retain(|key, _| key == kept);
+            self.motion.retain(|key, _| key == kept);
+            self.drag = None;
+            self.touch = None;
+            self.page = Some(page);
+            self.focused = None;
+            self.focused_bounds = None;
+            self.focused_viewport = None;
+        }
+    }
+
+    /// Reveals newly focused or growing controls, and keeps a visible focused control in view
+    /// when the layout moves it, without overriding later wheel movement.
     pub fn reveal_focus(
         &mut self,
         key: &str,
@@ -100,9 +119,14 @@ impl<F: PartialEq> MenuScrolls<F> {
             .copied()
             .unwrap_or(0.0)
             .clamp(0.0, max);
-        let grew = bounds
+        let shifted = bounds
             .zip(self.focused_bounds)
-            .is_some_and(|(current, previous)| current.height() > previous.height() + 0.5);
+            .is_some_and(|(current, previous)| {
+                current.height() > previous.height() + 0.5
+                    || ((current.min().y() - previous.min().y()).abs() > 0.5
+                        && previous.min().y() - offset >= viewport.min().y()
+                        && previous.max().y() - offset <= viewport.max().y())
+            });
         let geometry = [
             viewport.min().x(),
             viewport.min().y(),
@@ -113,7 +137,7 @@ impl<F: PartialEq> MenuScrolls<F> {
         let viewport_changed = self.focused_viewport != Some(geometry);
         self.focused_viewport = Some(geometry);
         self.focused_bounds = bounds;
-        if self.focused != action || grew || viewport_changed {
+        if self.focused != action || shifted || viewport_changed {
             self.focused = action;
             if let Some(bounds) = bounds {
                 let top = bounds.min().y() - offset;
@@ -188,6 +212,11 @@ impl<F: PartialEq> MenuScrolls<F> {
         &self.offsets
     }
 
+    /// Seeds a revisited view without overriding live wheel or drag input.
+    pub fn restore_offset(&mut self, key: &str, offset: f32) {
+        self.offsets.entry(key.to_owned()).or_insert(offset);
+    }
+
     /// Records focus outside scroll views so returning to a view can reveal its control.
     pub fn observe_focus(&mut self, action: Option<F>) {
         if self.focused != action {
@@ -251,6 +280,16 @@ impl<F: PartialEq> MenuScrolls<F> {
         if let Some(area) = self.areas.iter().find(|area| area.key == key) {
             self.set(key, area.offset - pixels / area.scale);
         }
+    }
+
+    /// The offset the view under `point` is heading to and its largest offset.
+    pub fn extent_at(&self, point: UiPoint) -> Option<(f32, f32)> {
+        let area = self.at(point)?;
+        let offset = self
+            .motion
+            .get(&area.key)
+            .map_or(area.offset, |motion| motion.target);
+        Some((offset, area.max))
     }
 
     /// Scrolls the view under `point` by `notches` (lines) or window pixels.
@@ -433,6 +472,32 @@ mod tests {
         );
     }
 
+    /// A visible focused control that the layout moves, such as a pinned server row, stays in
+    /// view, while one the wheel already scrolled away keeps that scroll position.
+    #[test]
+    fn moved_focus_is_followed_only_while_it_was_visible() {
+        let mut scrolls = MenuScrolls::default();
+        let row = |top: f32| UiRect::new(point(0.0, top), point(80.0, top + 20.0)).unwrap();
+        let full = area().viewport;
+        assert_eq!(
+            scrolls.reveal_focus("list", Some(1), Some(row(20.0)), full, 150.0),
+            0.0
+        );
+        assert_eq!(
+            scrolls.reveal_focus("list", Some(1), Some(row(120.0)), full, 150.0),
+            40.0
+        );
+        scrolls.offsets.insert("list".into(), 150.0);
+        assert_eq!(
+            scrolls.reveal_focus("list", Some(1), Some(row(60.0)), full, 150.0),
+            150.0
+        );
+        assert_eq!(
+            scrolls.reveal_focus("list", Some(1), Some(row(60.0)), full, 150.0),
+            150.0
+        );
+    }
+
     // Wheel, track press and thumb drag each move the view under the pointer,
     // clamped to its content; a track press centres on its fraction.
     #[test]
@@ -451,6 +516,28 @@ mod tests {
         scrolls.drag(None, false);
         assert!(!scrolls.dragging());
         scrolls.begin_frame("other".to_owned());
+        assert!(scrolls.offsets().is_empty());
+    }
+
+    /// A page swap forgets only the page's views; leaving the screen forgets the kept view too.
+    #[test]
+    fn page_changes_keep_the_shared_view_until_the_screen_changes() {
+        let mut scrolls = MenuScrolls::<()>::default();
+        scrolls.begin_frame("settings".to_owned());
+        scrolls.begin_page(1, "list");
+        let mut page = area();
+        page.key = "page".to_owned();
+        page.viewport = UiRect::new(point(200.0, 0.0), point(300.0, 100.0)).unwrap();
+        scrolls.set_areas(vec![area(), page]);
+        assert!(scrolls.wheel(point(50.0, 50.0), -2.0, false));
+        assert!(scrolls.wheel(point(250.0, 50.0), -2.0, false));
+        scrolls.begin_frame("settings".to_owned());
+        scrolls.begin_page(1, "list");
+        assert_eq!(scrolls.offsets().len(), 2);
+        scrolls.begin_page(2, "list");
+        assert_eq!(scrolls.offsets()["list"], 20.0);
+        assert_eq!(scrolls.offsets().get("page"), None);
+        scrolls.begin_frame("home".to_owned());
         assert!(scrolls.offsets().is_empty());
     }
 }

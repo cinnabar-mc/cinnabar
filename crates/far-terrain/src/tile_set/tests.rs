@@ -1,5 +1,23 @@
 use super::*;
-use crate::{SurfaceCell, Versioned};
+use crate::{MaterialId, Versioned};
+
+/// Tiles built as they are dispatched, for the next update to collect.
+fn inline_tiles() -> FarTiles {
+    FarTiles::new(MAX_TILE_BUILDS, |build| {
+        let (results, tile) = build.run();
+        let _ = results.send(tile);
+    })
+}
+
+/// Ground that is nothing but its height.
+fn flat() -> ColumnSummary {
+    ColumnSummary::flat(64, MaterialId::UNKNOWN)
+}
+
+/// The same ground as the mesher reads it.
+fn flat_surface() -> SurfaceColumn {
+    SurfaceColumn::flat(64, [80; 3])
+}
 
 /// A level-four tile and all of its halo, with shared flat encodings.
 fn full_tile() -> (TileKey, SummaryStore) {
@@ -9,13 +27,7 @@ fn full_tile() -> (TileKey, SummaryStore) {
         z: 0,
     };
     let side = key.width_blocks() as usize / COLUMN_SIDE + 2;
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
-        height: 64,
-        rgb: [10, 200, 30],
-        water_depth: 0,
-    });
-    let encoded = summary.encode();
+    let encoded = flat().encode();
     let mut store = SummaryStore::new(usize::MAX);
     for index in 0..side * side {
         store.admit_versioned(
@@ -33,7 +45,7 @@ fn full_tile() -> (TileKey, SummaryStore) {
 #[test]
 fn gathering_counts_every_halo_lookup_and_resumes() {
     let (key, mut store) = full_tile();
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     let now = Instant::now();
     for frame in 1..=4 {
@@ -60,6 +72,42 @@ fn gathering_counts_every_halo_lookup_and_resumes() {
     });
 }
 
+/// Builds run only where the owner sends them, and no more at once than its workers allow.
+#[test]
+fn builds_wait_for_the_given_executor() {
+    let (queue, queued) = unbounded();
+    let mut tiles = FarTiles::new(2, move |build| {
+        let _ = queue.send(build);
+    });
+    let mut store = SummaryStore::new(usize::MAX);
+    let keys = [0, 1, 2].map(|x| TileKey { level: 0, x, z: 0 });
+    for key in keys {
+        tiles.selected.insert(key, Tile::default());
+        for pos in key.columns() {
+            store.admit(pos, &flat());
+        }
+    }
+    let ready = |tiles: &FarTiles| {
+        keys.map(|key| tiles.ready(key.columns().next().unwrap()))
+            .into_iter()
+            .filter(|ready| *ready)
+            .count()
+    };
+    let now = Instant::now();
+    for _ in 0..3 {
+        tiles.update(&mut store, now);
+    }
+    assert_eq!(queued.len(), 2, "the third waits for a free worker");
+    assert_eq!(ready(&tiles), 0, "nothing else built them");
+    for built in 1..=keys.len() {
+        let (results, tile) = queued.try_recv().unwrap().run();
+        results.send(tile).unwrap();
+        tiles.update(&mut store, now);
+        assert_eq!(ready(&tiles), built);
+    }
+    assert!(queued.is_empty());
+}
+
 /// Retained bytes stop gathering before the column cap, without repeating earlier lookups.
 #[test]
 fn gathering_also_limits_retained_bytes() {
@@ -77,7 +125,7 @@ fn gathering_also_limits_retained_bytes() {
     assert_eq!(gather.next, 3);
 }
 
-/// Resuming a snapshot preserves exactly the grid, skirt and colour inputs of a full gather.
+/// Resuming a snapshot preserves exactly the grid, edge and colour inputs of a full gather.
 #[test]
 fn resumed_gathers_preserve_the_mesh() {
     let (key, store) = full_tile();
@@ -88,22 +136,21 @@ fn resumed_gathers_preserve_the_mesh() {
         columns: Vec::new(),
     };
     while !gather.advance(&store, &mut SummaryBudget::new(700, usize::MAX)) {}
+    let palette = SurfacePalette::default();
+    let mut resolver = SurfaceResolver::new(&palette);
+    let mut surface =
+        |encoded: &EncodedSummary| resolver.column(&ColumnSummary::decode(&encoded.bytes).unwrap());
     let decoded: Vec<_> = gather
         .columns
         .into_iter()
-        .map(|(pos, encoded)| (pos, ColumnSummary::decode(&encoded.bytes).unwrap()))
+        .map(|(pos, encoded)| (pos, surface(&encoded)))
         .collect();
     let resumed = mesh_tile(&TileGrid::build(key, &decoded));
     let [x, z] = key.origin().map(|block| block / COLUMN_SIDE as i32);
     let side = key.width_blocks() / COLUMN_SIDE as i32;
     let expected: Vec<_> = (z - 1..=z + side)
         .flat_map(|cz| (x - 1..=x + side).map(move |cx| ColumnPos::new(cx, cz)))
-        .map(|pos| {
-            (
-                pos,
-                ColumnSummary::decode(&store.encoded(pos).unwrap().bytes).unwrap(),
-            )
-        })
+        .map(|pos| (pos, surface(store.encoded(pos).unwrap())))
         .collect();
     let expected = mesh_tile(&TileGrid::build(key, &expected));
     assert_eq!(resumed.quads, expected.quads);
@@ -122,7 +169,7 @@ fn empty_gathers_are_bounded_and_finish_without_a_grid() {
         x: 0,
         z: 0,
     };
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     let mut store = SummaryStore::new(0);
     let now = Instant::now();
@@ -145,7 +192,7 @@ fn empty_gathers_are_bounded_and_finish_without_a_grid() {
 #[test]
 fn edits_during_gathering_are_not_reported_ready() {
     let (key, mut store) = full_tile();
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     let now = Instant::now();
     tiles.update(&mut store, now);
@@ -171,7 +218,7 @@ fn edits_during_gathering_are_not_reported_ready() {
 #[test]
 fn clearing_abandons_partial_gathers() {
     let (key, mut store) = full_tile();
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     tiles.update(&mut store, Instant::now());
     tiles.clear();
@@ -213,7 +260,7 @@ fn empty_summary_evidence_is_limited_to_its_decoded_column() {
             summary: invalid,
         },
     );
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     let now = Instant::now();
     test_time::eventually("partial empty tile builds", || {
@@ -240,17 +287,12 @@ fn incomplete_summaries_cannot_retire_visible_coverage() {
             z: 0,
         };
         let columns: Vec<_> = old_key.columns().collect();
-        let mut solid = ColumnSummary::default();
-        solid.cells_mut().fill(SurfaceCell {
-            height: 64,
-            rgb: [80; 3],
-            water_depth: 0,
-        });
+        let solid = flat();
         let mut store = SummaryStore::new(usize::MAX);
         for &column in &columns {
             store.admit(column, &solid);
         }
-        let mut tiles = FarTiles::default();
+        let mut tiles = inline_tiles();
         tiles.selected.insert(old_key, Tile::default());
         let now = Instant::now();
         test_time::eventually("original solid coverage builds", || {
@@ -298,4 +340,383 @@ fn incomplete_summaries_cannot_retire_visible_coverage() {
             columns.iter().copied().collect()
         );
     }
+}
+
+/// A partial parent cannot hide itself behind one child after retiring another child.
+#[test]
+fn partial_coarsening_keeps_all_children_drawn() {
+    let parent = TileKey {
+        level: 1,
+        x: 0,
+        z: 0,
+    };
+    let children: [TileKey; 4] = std::array::from_fn(|index| TileKey {
+        level: parent.level - 1,
+        x: parent.x * 2 + (index % 2) as i32,
+        z: parent.z * 2 + (index / 2) as i32,
+    });
+    let solid = flat_surface();
+    for empty in [false, true] {
+        let mut tiles = inline_tiles();
+        for &key in &children {
+            let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
+            tiles.retire(Arc::new(mesh_tile(&TileGrid::build(key, &columns))));
+        }
+        let replacement = if empty {
+            SurfaceColumn::default()
+        } else {
+            solid.clone()
+        };
+        let columns: Vec<_> = children[0]
+            .columns()
+            .map(|pos| (pos, replacement.clone()))
+            .collect();
+        tiles.selected.insert(
+            parent,
+            Tile {
+                building: Some(1),
+                ..Default::default()
+            },
+        );
+        tiles.accept_mesh(BuiltTile {
+            key: parent,
+            token: 1,
+            mesh: mesh_tile(&TileGrid::build(parent, &columns)),
+        });
+        tiles.retire_covered();
+
+        for column in parent.columns() {
+            assert_eq!(
+                tiles
+                    .drawn()
+                    .iter()
+                    .filter(|mesh| mesh.covers(column))
+                    .count(),
+                1,
+                "partial parent leaves exactly one drawer over {column:?}, empty={empty}"
+            );
+            assert!(!tiles.ready(column));
+        }
+        assert_eq!(tiles.empty_columns().count(), 0);
+
+        let columns: Vec<_> = parent
+            .columns()
+            .map(|pos| (pos, replacement.clone()))
+            .collect();
+        tiles.selected.get_mut(&parent).unwrap().building = Some(2);
+        tiles.accept_mesh(BuiltTile {
+            key: parent,
+            token: 2,
+            mesh: mesh_tile(&TileGrid::build(parent, &columns)),
+        });
+        tiles.retire_covered();
+        assert!(parent.columns().all(|column| tiles.ready(column)));
+        if empty {
+            assert!(tiles.drawn().is_empty());
+            assert_eq!(tiles.empty_columns().count(), parent.columns().count());
+        } else {
+            let drawn = tiles.drawn();
+            assert_eq!(drawn.len(), 1);
+            assert_eq!(drawn[0].key, parent);
+        }
+    }
+}
+
+/// A selection over its tile budget coarsens, then draws its horizon in as far as the loaded
+/// radius, and still covers every block it reaches exactly once.
+#[test]
+fn tile_limits_coarsen_before_the_horizon_comes_in() {
+    let (near_radius, loaded, horizon) = (24, 56, 128);
+    let near = crate::NearMask::around([0, 0], horizon, near_radius, []);
+    let view = TileView::around([0, 0], &near, near_radius, horizon);
+    let keep_blocks = (loaded * 16) as f32;
+    let mut coarsest = 0;
+    let mut came_in = false;
+    for limit in [usize::MAX, 384, 300, 240, 200, 40] {
+        let mut tiles = inline_tiles();
+        tiles.set_limits(TileLimits {
+            tiles: limit,
+            keep_blocks,
+            ..Default::default()
+        });
+        tiles.set_view(view);
+        assert!(tiles.selected.len() <= limit, "{limit}");
+        assert!(tiles.step >= coarsest, "{limit}");
+        coarsest = tiles.step;
+        let reach = tiles.reach_blocks();
+        assert!((keep_blocks..=view.reach_blocks()).contains(&reach));
+        came_in |= reach < view.reach_blocks();
+        assert!(!came_in || limit == 40, "{limit} lost its horizon");
+        for x in (-horizon * 16..horizon * 16).step_by(72) {
+            for z in (-horizon * 16..horizon * 16).step_by(72) {
+                let distance = (x as f32 - view.centre[0]).hypot(z as f32 - view.centre[1]);
+                if !(view.near_blocks..reach).contains(&distance) {
+                    continue;
+                }
+                let covering = (0..LEVEL_COUNT)
+                    .filter(|&level| {
+                        tiles
+                            .selected
+                            .contains_key(&TileKey::containing(level, x, z))
+                    })
+                    .count();
+                assert_eq!(covering, 1, "block {x},{z} at limit {limit}");
+            }
+        }
+    }
+    assert!(came_in);
+}
+
+/// A camera at the origin whose near terrain owns `near_radius` and still draws every column out
+/// to `drawn`, with those columns.
+fn handover_view(near_radius: i32, drawn: i32, horizon: i32) -> (TileView, Vec<ColumnPos>) {
+    let columns: Vec<_> = (-drawn..=drawn)
+        .flat_map(|x| (-drawn..=drawn).map(move |z| ColumnPos::new(x, z)))
+        .filter(|column| column.x * column.x + column.z * column.z <= drawn * drawn)
+        .collect();
+    let near = crate::NearMask::around([0, 0], horizon, near_radius, columns.iter().copied());
+    (
+        TileView::around([0, 0], &near, near_radius, horizon),
+        columns,
+    )
+}
+
+/// Near columns far past the near radius neither overflow the renderer's tiles, which would
+/// leave some without a far tile to hand over to, nor pull the horizon in.
+#[test]
+fn distant_near_columns_keep_the_horizon_within_tile_storage() {
+    let farthest = crate::config::MAX_HORIZON_CHUNKS as i32;
+    for (slots, near_radius, drawn, horizon) in [
+        (2048, 16, 80, farthest),
+        (2048, 48, 80, farthest),
+        (2048, 80, 80, farthest),
+        (2048, 16, 96, farthest),
+        (2048, 48, 96, farthest),
+        (2048, 96, 96, farthest),
+        (512, 16, 48, 80),
+        (512, 24, 48, 80),
+        (512, 48, 48, 80),
+        (512, 16, 64, 96),
+        (512, 24, 64, 96),
+        (512, 64, 64, 96),
+    ] {
+        let case = format!("{slots} slots, near {near_radius}, drawn {drawn}");
+        let (view, columns) = handover_view(near_radius, drawn, horizon);
+        let limits = TileLimits::within_storage(slots, u32::MAX, (drawn * 16) as f32);
+        let mut tiles = inline_tiles();
+        tiles.set_limits(limits);
+        tiles.set_view(view);
+        assert!(tiles.selected.len() <= limits.tiles, "{case}");
+        assert_eq!(tiles.reach_blocks(), view.reach_blocks(), "{case}");
+        assert_eq!(tiles.reach_blocks(), (horizon * 16) as f32, "{case}");
+        for column in columns {
+            if column.x * column.x + column.z * column.z <= near_radius * near_radius {
+                continue;
+            }
+            let covering = (0..LEVEL_COUNT)
+                .filter(|&level| {
+                    let key = TileKey::containing(level, column.x * 16, column.z * 16);
+                    tiles.selected.contains_key(&key)
+                })
+                .count();
+            assert_eq!(covering, 1, "{column:?} with {case}");
+        }
+    }
+}
+
+/// Detail returns only when the finer step's extra tiles should fit the quad budget too, so a
+/// large step does not overflow it again at once.
+#[test]
+fn refining_waits_for_room_for_the_finer_steps_tiles() {
+    let (view, _) = handover_view(16, 48, 80);
+    let key = TileKey {
+        level: 0,
+        x: 0,
+        z: 0,
+    };
+    let solid = flat_surface();
+    let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
+    let mesh = Arc::new(mesh_tile(&TileGrid::build(key, &columns)));
+    for (budget, pressure) in [(2, 1), (8, 0)] {
+        let mut tiles = inline_tiles();
+        tiles.set_view(view);
+        tiles.pressure = 1;
+        tiles.reselect();
+        for tile in tiles.selected.values_mut() {
+            tile.mesh = Some(Arc::clone(&mesh));
+        }
+        tiles.limits.quads = tiles.quads() * budget;
+        tiles.set_view(TileView {
+            centre: [24.0, 8.0],
+            ..view
+        });
+        assert_eq!(tiles.pressure, pressure, "{budget} times the quads");
+    }
+}
+
+/// Water counts toward the quad budget beside the bed under it, so lakes coarsen the selection
+/// as any other geometry does.
+#[test]
+fn translucent_quads_count_toward_the_budget() {
+    let key = TileKey {
+        level: 0,
+        x: 0,
+        z: 0,
+    };
+    let bed = crate::ColumnSpan {
+        min_y: 40,
+        max_y: 56,
+        ..Default::default()
+    };
+    let water = crate::ColumnSpan {
+        min_y: 57,
+        max_y: 62,
+        kind: crate::SpanKind::Water,
+        ..Default::default()
+    };
+    let palette = SurfacePalette::default();
+    let lake = SurfaceResolver::new(&palette).column(&ColumnSummary::from_fn(|_, _| [water, bed]));
+    let columns: Vec<_> = key.columns().map(|pos| (pos, lake.clone())).collect();
+    let mesh = Arc::new(mesh_tile(&TileGrid::build(key, &columns)));
+    let (total, translucent) = (mesh.quads.len(), mesh.translucent as usize);
+    assert!(translucent > 0 && translucent < total);
+    for (quads, pressure) in [(total, 0), (total - translucent, 1)] {
+        let mut tiles = inline_tiles();
+        tiles.selected.insert(
+            key,
+            Tile {
+                mesh: Some(Arc::clone(&mesh)),
+                ..Default::default()
+            },
+        );
+        tiles.limits.quads = quads;
+        assert_eq!(tiles.quads(), total);
+        tiles.relieve_quads();
+        assert_eq!(tiles.pressure, pressure, "{quads} of {total} quads fit");
+    }
+}
+
+/// A replaced tile counts as drawn past the render distance until its successor is built, so
+/// fog does not come in and out again between them.
+#[test]
+fn retired_tiles_still_draw_past_the_render_distance() {
+    let key = TileKey {
+        level: 1,
+        x: 2,
+        z: 0,
+    };
+    let solid = flat_surface();
+    let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
+    let mut tiles = FarTiles {
+        view: Some(handover_view(4, 4, 32).0),
+        ..inline_tiles()
+    };
+    let successor = TileKey {
+        level: 2,
+        x: 1,
+        z: 0,
+    };
+    tiles.selected.insert(successor, Tile::default());
+    assert!(!tiles.draws_past(200.0), "nothing is built");
+    tiles.retire(Arc::new(mesh_tile(&TileGrid::build(key, &columns))));
+    assert!(tiles.draws_past(200.0));
+    assert!(!tiles.draws_past(300.0), "the tile starts nearer than this");
+}
+
+/// Geometry past the quad budget is replaced by coarser tiles without uncovering a column, and
+/// detail returns once there is ample room.
+#[test]
+fn quad_limits_coarsen_without_holes() {
+    let summary = flat();
+    let mut store = SummaryStore::new(usize::MAX);
+    for x in -40..40 {
+        for z in -40..40 {
+            store.admit(ColumnPos::new(x, z), &summary);
+        }
+    }
+    let view = TileView {
+        centre: [8.0, 8.0],
+        near_blocks: 64.0,
+        settled_blocks: 64.0,
+        skip_blocks: 0.0,
+        far_blocks: 448.0,
+    };
+    let keep = 20;
+    let settled = |tiles: &FarTiles| {
+        tiles.retired.is_empty() && tiles.selected.values().all(|tile| tile.mesh.is_some())
+    };
+    let mut tiles = inline_tiles();
+    tiles.set_view(view);
+    let now = Instant::now();
+    test_time::eventually("full detail builds", || {
+        tiles.update(&mut store, now);
+        settled(&tiles)
+    });
+    let quads = tiles.quads() * 3 / 4;
+    tiles.set_limits(TileLimits {
+        quads,
+        keep_blocks: (keep * 16) as f32,
+        ..Default::default()
+    });
+    test_time::eventually("coarser tiles fit", || {
+        tiles.update(&mut store, now);
+        let drawn = tiles.drawn();
+        for x in -keep / 2..keep / 2 {
+            for z in -keep / 2..keep / 2 {
+                let column = ColumnPos::new(x, z);
+                let covering = drawn.iter().filter(|mesh| mesh.covers(column)).count();
+                assert_eq!(covering, 1, "drawers over {column:?}");
+            }
+        }
+        settled(&tiles) && tiles.quads() <= quads
+    });
+    let pressure = tiles.pressure;
+    assert!(pressure > 0);
+
+    tiles.limits.quads = tiles.quads() * 2;
+    tiles.set_view(TileView {
+        centre: [24.0, 8.0],
+        ..view
+    });
+    assert_eq!(tiles.pressure, pressure - 1);
+}
+
+/// A pack switch recolours tiles from the summaries already stored, and unchanged colours
+/// rebuild nothing.
+#[test]
+fn a_new_palette_recolours_tiles_from_the_same_summaries() {
+    let ground = MaterialId::from_network_hash(7);
+    let key = TileKey {
+        level: 0,
+        x: 0,
+        z: 0,
+    };
+    let column = key.columns().next().unwrap();
+    let mut store = SummaryStore::new(usize::MAX);
+    store.admit(column, &ColumnSummary::flat(64, ground));
+    let stored = store.encoded(column).unwrap().clone();
+    store.take_changed();
+    let mut tiles = inline_tiles();
+    tiles.selected.insert(key, Tile::default());
+    let mut now = Instant::now();
+    for rgb in [[200, 180, 100], [30, 60, 90]] {
+        let palette = SurfacePalette::fixed([(ground, rgb)]);
+        tiles.set_palette(&palette);
+        now += TILE_REBUILD_INTERVAL;
+        test_time::eventually("the tile takes the palette's colours", || {
+            tiles.update(&mut store, now);
+            tiles.ready(column)
+        });
+        let mesh = tiles.ready_mesh(column).unwrap();
+        assert_eq!(mesh.colours[..3], rgb);
+        let revision = tiles.revision();
+        tiles.set_palette(&palette);
+        assert_eq!(tiles.revision(), revision);
+        assert!(tiles.ready(column));
+    }
+    assert!(Arc::ptr_eq(
+        &stored.bytes,
+        &store.encoded(column).unwrap().bytes
+    ));
+    assert!(store.take_changed().is_empty());
 }

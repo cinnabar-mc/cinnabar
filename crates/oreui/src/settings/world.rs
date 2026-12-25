@@ -15,6 +15,9 @@ use ui_engine::engine::screen::PaintError;
 
 /// Shown under settings the server reads only when the world starts.
 const NEXT_START: &str = "Applies the next time the world starts.";
+/// Explains the separate player and world effects of a game mode change.
+const GAME_MODE_NOTE: &str =
+    "Your game mode changes now. The world default applies next time the world starts.";
 /// Shown once the running server failed to take a change this session.
 const MISSED: &str =
     "The running world didn't take a change. It applies the next time the world starts.";
@@ -54,7 +57,7 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                     })
                     .collect();
                 let note = if GAME_MODE_TIMING == Timing::NextStart {
-                    NEXT_START
+                    GAME_MODE_NOTE
                 } else {
                     ""
                 };
@@ -127,13 +130,15 @@ fn option(
     };
     let current = world.world.options.get(id);
     match id.definition().control {
-        Control::Toggle => content.boolean(
-            title,
-            description,
-            current != 0,
-            settings(Action::Option(id, 1 - current)),
-            enabled,
-        ),
+        Control::Toggle => content
+            .boolean(
+                title,
+                description,
+                current != 0,
+                settings(Action::Option(id, 1 - current)),
+                enabled,
+            )
+            .map(drop),
         Control::Choice(choices) => {
             let choices: Vec<_> = choices
                 .iter()
@@ -172,7 +177,7 @@ fn option(
 fn value(content: &mut Content<'_, '_>, title: &str, value: &str) -> Result<(), PaintError> {
     let [left, right] = content.inset();
     let b = content.row(title, value, right - left, None, 0.0)?;
-    content.texts(b, title, value, right - left, 0.0)
+    content.texts(b, title, value, right - left, 0.0).map(drop)
 }
 
 /// A row of side-by-side choices, the current one selected.

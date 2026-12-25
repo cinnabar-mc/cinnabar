@@ -53,6 +53,7 @@ impl State {
             presentation_epoch: _,
             asset_files: _,
             declared: _,
+            server_policy: _,
             layout: _,
             session: _,
             screens: _,
@@ -61,6 +62,7 @@ impl State {
             output: _,
             inventory,
             events: _,
+            clock: _,
             touch: _,
         } = self;
         environment.revoke();

@@ -454,3 +454,99 @@ fn a_refused_swap_cannot_restore_another_clients_unconfirmed_predecessor() {
     assert_eq!(fs::read(&target).unwrap(), b"other client's installation");
     assert_eq!(fs::read(&backup).unwrap(), b"other client's predecessor");
 }
+
+/// Restart swaps in the copy unpacked before exit instead of unpacking the payload again.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_prepared_candidate_installs_without_the_staged_payload() {
+    let root = tempfile::tempdir().unwrap();
+    let (directory, keys) = staged(root.path(), "linux-x86_64");
+    let target = root.path().join("client.AppImage");
+    fs::write(&target, "current installation").unwrap();
+    let stale = root.path().join(".client.AppImage.prepared-older");
+    fs::write(&stale, "another release").unwrap();
+    let lease = crate::lease::Lease::acquire(root.path()).unwrap();
+    prepare(
+        &directory,
+        &target,
+        &keys,
+        check("linux-x86_64"),
+        now(),
+        &lease,
+    )
+    .unwrap();
+    drop(lease);
+    assert!(!stale.exists());
+    fs::remove_file(directory.join(stage::ARTIFACT_FILE)).unwrap();
+    after_exit(
+        Request {
+            stage_dir: &directory,
+            target: &target,
+            keys: &keys,
+            switch_from: None,
+            check: check("linux-x86_64"),
+            now: now(),
+        },
+        crate::lease::Lease::acquire(root.path()).unwrap(),
+        |installed| {
+            assert_eq!(fs::read(installed).unwrap(), PAYLOAD);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fs::read(&target).unwrap(), PAYLOAD);
+    let leftovers = fs::read_dir(root.path())
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".client.AppImage.")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+/// A move installs over an existing per-user client only when it is older, and stops when unknown.
+#[test]
+fn moving_into_a_per_user_install_never_downgrades_or_guesses() {
+    let root = tempfile::tempdir().unwrap();
+    let absent =
+        |_: &Path| -> Result<update_manifest::build::Build> { panic!("no client to query") };
+    assert!(may_replace(&root.path().join("missing"), "2.0.0", 5, absent).unwrap());
+    let client = root
+        .path()
+        .join(update_manifest::runtime::executable("CLIENT", "windows"));
+    fs::write(&client, "per-user client").unwrap();
+    let build = |version: &str, number| update_manifest::build::Build {
+        version: version.into(),
+        number,
+        channel: None,
+    };
+    for (installed, replaces) in [
+        (build("1.9.0", 9), true),
+        (build("2.0.0", 4), true),
+        (build("2.0.0", 5), false),
+        (build("2.1.0", 1), false),
+    ] {
+        let replace = may_replace(root.path(), "2.0.0", 5, |_| Ok(installed.clone())).unwrap();
+        assert_eq!(replace, replaces, "{installed:?}");
+    }
+    assert!(may_replace(root.path(), "2.0.0", 5, |_| anyhow::bail!("query failed")).is_err());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = root.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        // Root can still read the directory, so only an unprivileged run exercises the error.
+        if fs::metadata(locked.join("x"))
+            .is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound)
+        {
+            assert!(may_replace(&locked, "2.0.0", 5, absent).is_err());
+        }
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}

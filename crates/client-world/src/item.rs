@@ -1,6 +1,6 @@
 mod use_profile;
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, OnceLock},
 };
 pub use use_profile::{
@@ -14,7 +14,6 @@ use protocol::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::{ActorEventIdentity, ActorSourceTick};
 use actor_animation::ActorLifetimeId;
 
 mod armour;
@@ -22,6 +21,8 @@ mod durability;
 pub use durability::resolve_item_durability;
 #[cfg(test)]
 mod animation_tests;
+#[cfg(test)]
+mod armor_tests;
 mod glint;
 mod grip;
 #[cfg(test)]
@@ -39,6 +40,8 @@ pub const MAX_EQUIPMENT_NOTICES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanonicalItemStack {
+    /// Root trim identifiers retained independently of item metadata and stack identity.
+    pub trim: Option<render_api::ItemTrim>,
     /// Drawing role resolved for the current numeric item registry.
     pub use_animation: assets::item_use::ItemUseAnimation,
     /// Grip resolved for the current numeric item registry generation.
@@ -73,6 +76,8 @@ pub struct CanonicalItemRegistryRecord {
     /// Intrinsic shine resolved for the current numeric registry generation.
     pub glint: assets::item::glint::ItemGlint,
     pub identifier: Arc<str>,
+    /// Where this identifier's compiled visuals sit in the store's assets.
+    pub(crate) visuals: visual::VisualVariants,
     pub network_id: i32,
     pub component_based: bool,
     pub version: ItemRegistryVersion,
@@ -82,6 +87,21 @@ pub struct CanonicalItemRegistryRecord {
     /// Compiled facts after applying the current registry's component payload.
     pub armour: assets::item::armour::ItemArmour,
     pub durability: assets::item::durability::ItemDurability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActorSourceTick {
+    Packet(i64),
+    IngressSequence(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ActorEventIdentity {
+    pub session_id: u64,
+    pub dimension: i32,
+    pub actor_lifetime: u64,
+    pub ingress_sequence: u64,
+    pub source_tick: ActorSourceTick,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +206,7 @@ pub(crate) struct ItemStateStore {
     persistent_armor_runtime: Option<u64>,
     use_durations: Option<Arc<BTreeMap<Box<str>, u32>>>,
     use_profiles: BTreeMap<i32, EffectiveItemUse>,
+    use_categories: BTreeMap<Arc<str>, UseCooldownCategory>,
     projectile_roles: BTreeMap<Arc<str>, assets::item_use::ItemProjectileRole>,
     use_overlays: Option<Arc<BTreeMap<Box<str>, assets::equipment::CompiledItemUseOverlay>>>,
     attack_timings: Option<Arc<BTreeMap<Box<str>, protocol::ItemAttackTiming>>>,
@@ -235,6 +256,7 @@ impl ItemStateStore {
             persistent_armor_runtime: None,
             use_durations: None,
             use_profiles: BTreeMap::new(),
+            use_categories: BTreeMap::new(),
             projectile_roles: BTreeMap::new(),
             use_overlays: None,
             attack_timings: None,
@@ -453,6 +475,14 @@ impl ItemStateStore {
         *facts.get(network_id)
     }
 
+    /// Empty hands carry network ID zero and never inherit a registry entry's tags.
+    pub(crate) fn held_custom_tags(&self, network_id: i32) -> Option<Arc<BTreeSet<Arc<str>>>> {
+        if network_id == 0 {
+            return None;
+        }
+        self.facts.custom_tags(network_id)
+    }
+
     pub(crate) fn apply_registry(&mut self, registry: ItemRegistryEvent) -> bool {
         let Some(facts) = inventory::SessionItemFacts::from_registry(
             assets::facts::ItemFacts::builtin().expect("valid pinned item facts"),
@@ -552,7 +582,11 @@ impl ItemStateStore {
     }
 
     pub(crate) fn canonicalize(&self, stack: &NetworkItemStack) -> Option<CanonicalItemStack> {
-        let digest: [u8; 32] = Sha256::digest(stack.extra_data.as_ref()).into();
+        let digest: [u8; 32] = if stack.extra_data.is_empty() {
+            NetworkItemStack::empty().nbt_digest
+        } else {
+            Sha256::digest(stack.extra_data.as_ref()).into()
+        };
         if digest != stack.nbt_digest {
             return None;
         }
@@ -576,6 +610,7 @@ impl ItemStateStore {
         item.charged_projectile_role = self.projectile_role(item.charged_projectile.as_deref());
         item.damage = protocol::item_stack_damage(stack);
         item.enchanted = protocol::item_has_enchantment_list(&stack.extra_data);
+        item.trim = protocol::item_trim(&stack.extra_data);
         item.map_id = protocol::item_map_id(&stack.extra_data);
         item.shield_pattern = item
             .identifier
@@ -609,9 +644,24 @@ impl ItemStateStore {
             .map(|record| Arc::clone(&record.identifier))
     }
 
+    /// The identifier [`Self::canonicalize`] gives `stack`, without hashing or reading its NBT.
+    pub(crate) fn stack_identifier(&self, stack: &NetworkItemStack) -> Option<Arc<str>> {
+        (!stack.is_empty())
+            .then(|| self.identifier_for_network_id(stack.network_id))
+            .flatten()
+    }
+
+    /// The network id the session gave an item identifier.
+    pub(crate) fn network_id_for_identifier(&self, identifier: &str) -> Option<i32> {
+        self.registry
+            .iter()
+            .find_map(|(id, record)| (record.identifier.as_ref() == identifier).then_some(*id))
+    }
+
     fn resolve_identity(&self, identity: ItemStackIdentity) -> CanonicalItemStack {
         if identity.is_empty() {
             return CanonicalItemStack {
+                trim: None,
                 use_animation: assets::item_use::ItemUseAnimation::None,
                 charged_projectile_role: assets::item_use::ItemProjectileRole::None,
                 grip: assets::item::grip::ItemGrip::Unresolved,
@@ -627,37 +677,30 @@ impl ItemStateStore {
                 enchanted: false,
             };
         }
-        let identifier = self
-            .registry
-            .get(&identity.network_id)
-            .map(|record| Arc::clone(&record.identifier));
+        let record = self.registry.get(&identity.network_id);
         let visual = visual::classify_retained_block(
-            identifier
-                .as_deref()
-                .map_or(ItemVisualRoute::Missing, |identifier| {
-                    self.resolve_visual(identifier, identity.metadata, identity.block_runtime_id)
-                }),
+            record.map_or(ItemVisualRoute::Missing, |record| {
+                self.record_visual(record, identity.metadata, identity.block_runtime_id)
+            }),
             identity.block_runtime_id,
         );
         CanonicalItemStack {
+            trim: None,
             use_animation: self.item_use_profile(identity.network_id).animation,
             charged_projectile_role: assets::item_use::ItemProjectileRole::None,
-            grip: self
-                .registry
-                .get(&identity.network_id)
-                .map_or(Default::default(), |record| record.grip),
-            glint: self
-                .registry
-                .get(&identity.network_id)
-                .map_or(Default::default(), |record| record.glint),
+            grip: record.map_or(Default::default(), |record| record.grip),
+            glint: record.map_or(Default::default(), |record| record.glint),
             identity,
-            identifier,
+            identifier: record.map(|record| Arc::clone(&record.identifier)),
             visual,
             map_id: None,
             shield_pattern: None,
             charged_projectile: None,
             damage: None,
-            durability: self.item_durability(identity.network_id),
+            durability: record.map_or(
+                assets::item::durability::ItemDurability::Unresolved,
+                |record| record.durability,
+            ),
             enchanted: false,
         }
     }
@@ -713,6 +756,7 @@ fn registry_record(
         grip: grip::resolve(entry, assets),
         glint: glint::resolve(entry, assets),
         identifier: Arc::clone(&entry.identifier),
+        visuals: visual::VisualVariants::locate(&entry.identifier, assets),
         network_id: entry.network_id,
         component_based: entry.component_based,
         version: entry.version,
@@ -738,185 +782,6 @@ fn event_identity(
 }
 
 #[cfg(test)]
-mod armor_tests {
-    use super::*;
-
-    fn lifetime(runtime_id: u64, spawn_revision: u64) -> ActorLifetimeId {
-        ActorLifetimeId {
-            session_id: 1,
-            dimension: 0,
-            runtime_id,
-            spawn_revision,
-        }
-    }
-
-    fn stack(network_id: i32, extra: &[u8]) -> NetworkItemStack {
-        NetworkItemStack {
-            network_id,
-            metadata: 0,
-            stack_network_id: -1,
-            count: 1,
-            nbt_digest: Sha256::digest(extra).into(),
-            block_runtime_id: 0,
-            extra_data: Arc::from(extra),
-        }
-    }
-
-    fn dyed_extra() -> Vec<u8> {
-        let mut encoded = vec![0xff, 0xff, 0x01, 0x0a, 0x00, 0x00, 0x03];
-        encoded.extend_from_slice(&11u16.to_le_bytes());
-        encoded.extend_from_slice(b"customColor");
-        encoded.extend_from_slice(&0x0033_66ccu32.to_le_bytes());
-        encoded.push(0x00);
-        encoded
-    }
-
-    fn event(runtime_id: u64, helmet: NetworkItemStack) -> ArmorEquipmentEvent {
-        ArmorEquipmentEvent {
-            actor_runtime_id: runtime_id,
-            helmet,
-            chestplate: NetworkItemStack::empty(),
-            leggings: NetworkItemStack::empty(),
-            boots: NetworkItemStack::empty(),
-            body: NetworkItemStack::empty(),
-        }
-    }
-
-    #[test]
-    fn armor_keeps_dye_and_drops_with_the_actor_unless_persistent() {
-        let mut store = ItemStateStore::diagnostic();
-        let extra = dyed_extra();
-        assert!(store.apply_armor(lifetime(7, 1), 1, &event(7, stack(1, &extra))));
-        assert!(store.apply_armor(lifetime(8, 1), 2, &event(8, stack(1, &extra))));
-        assert_eq!(store.armor(7).unwrap().helmet.dye_rgb, Some(0x0033_66cc));
-        assert!(store.armor(7).unwrap().chestplate.item.identity.is_empty());
-
-        store.set_persistent_armor_runtime(8);
-        store.remove(lifetime(7, 1));
-        store.remove(lifetime(8, 1));
-        assert!(store.armor(7).is_none());
-        assert!(store.armor(8).is_some());
-        store.clear_actor_state();
-        assert!(store.armor(8).is_some());
-    }
-
-    #[test]
-    fn canonical_stack_keeps_the_charged_crossbow_projectile() {
-        let mut extra = vec![0xff, 0xff, 0x01, 0x0a, 0x00, 0x00, 0x0a];
-        extra.extend_from_slice(&11u16.to_le_bytes());
-        extra.extend_from_slice(b"chargedItem");
-        extra.push(0x08);
-        extra.extend_from_slice(&4u16.to_le_bytes());
-        extra.extend_from_slice(b"Name");
-        extra.extend_from_slice(&15u16.to_le_bytes());
-        extra.extend_from_slice(b"minecraft:arrow");
-        extra.extend_from_slice(&[0x00, 0x00]);
-        let store = ItemStateStore::diagnostic();
-        let charged = store.canonicalize(&stack(1, &extra)).unwrap();
-        assert_eq!(
-            charged.charged_projectile.as_deref(),
-            Some("minecraft:arrow")
-        );
-        let plain = store.canonicalize(&stack(1, &dyed_extra())).unwrap();
-        assert_eq!(plain.charged_projectile, None);
-    }
-
-    #[test]
-    fn canonical_armor_retains_enchantment_glint() {
-        let mut extra = vec![0xff, 0xff, 0x01, 0x0a, 0x00, 0x00, 0x09];
-        extra.extend_from_slice(&4u16.to_le_bytes());
-        extra.extend_from_slice(b"ench");
-        extra.extend_from_slice(&[0x0a, 0, 0, 0, 0, 0]);
-        let store = ItemStateStore::diagnostic();
-        assert!(store.canonicalize(&stack(1, &extra)).unwrap().enchanted);
-        assert!(
-            !store
-                .canonicalize(&stack(1, &dyed_extra()))
-                .unwrap()
-                .enchanted
-        );
-    }
-
-    #[test]
-    fn registry_refresh_preserves_held_and_worn_stack_metadata() {
-        let mut extra = vec![0xff, 0xff, 0x01, 0x0a, 0x00, 0x00, 0x09];
-        extra.extend_from_slice(&4u16.to_le_bytes());
-        extra.extend_from_slice(b"ench");
-        extra.extend_from_slice(&[0x0a, 0, 0, 0, 0, 0x03]);
-        extra.extend_from_slice(&6u16.to_le_bytes());
-        extra.extend_from_slice(b"Damage");
-        extra.extend_from_slice(&7u32.to_le_bytes());
-        extra.push(3);
-        extra.extend_from_slice(&4u16.to_le_bytes());
-        extra.extend_from_slice(b"Base");
-        extra.extend_from_slice(&15i32.to_le_bytes());
-        extra.push(0);
-        let shield = protocol::vanilla_item_registry()
-            .iter()
-            .find(|item| item.identifier.as_ref() == assets::gui_item::SHIELD_IDENTIFIER)
-            .unwrap()
-            .network_id;
-        let actor = lifetime(7, 1);
-        let mut store = ItemStateStore::diagnostic();
-        store.insert_spawn(actor, 1, stack(shield, &extra));
-        assert!(store.apply_armor(actor, 2, &event(7, stack(shield, &extra))));
-        let pattern = store
-            .get(actor)
-            .unwrap()
-            .item
-            .shield_pattern
-            .clone()
-            .unwrap();
-        assert!(store.apply_registry(ItemRegistryEvent {
-            entries: Arc::from([])
-        }));
-        for item in [
-            &store.get(actor).unwrap().item,
-            &store.armor(7).unwrap().helmet.item,
-        ] {
-            assert_eq!(item.damage, Some(7));
-            assert_eq!(item.shield_pattern.as_deref(), Some(pattern.as_ref()));
-            assert!(
-                item.enchanted,
-                "registry resolution must retain the stack's enchantments"
-            );
-        }
-    }
-
-    #[test]
-    fn registry_retains_every_numeric_alias_for_a_shared_item_identifier() {
-        let entries = [101, 102, 103].map(|network_id| protocol::ItemRegistryEntry {
-            identifier: Arc::from("example:menu_icon"),
-            network_id,
-            component_based: true,
-            version: protocol::ItemRegistryVersion::DataDriven,
-            components: None,
-            component_digest: [0; 32],
-            negotiated_max_stack_size: Some(64),
-            canonical_empty_component_data: true,
-            item_tags: Arc::from([]),
-        });
-        let mut store = ItemStateStore::diagnostic();
-        assert!(store.apply_registry(ItemRegistryEvent {
-            entries: Arc::from(entries)
-        }));
-        for network_id in [101, 102, 103] {
-            let item = store.canonicalize(&stack(network_id, &[])).unwrap();
-            assert_eq!(item.identifier.as_deref(), Some("example:menu_icon"));
-        }
-    }
-
-    #[test]
-    fn armor_with_a_wrong_nbt_digest_is_rejected_whole() {
-        let mut store = ItemStateStore::diagnostic();
-        let mut bad = stack(1, &dyed_extra());
-        bad.nbt_digest = [9; 32];
-        assert!(!store.apply_armor(lifetime(7, 1), 1, &event(7, bad)));
-        assert!(store.armor(7).is_none());
-    }
-}
-
-#[cfg(test)]
 mod equip_identity_tests {
     use super::*;
 
@@ -926,6 +791,28 @@ mod equip_identity_tests {
             .find(|item| item.identifier.as_ref() == identifier)
             .unwrap()
             .network_id
+    }
+
+    /// Per-frame readers ask only for the identifier, so it must match the full resolve.
+    #[test]
+    fn stack_identifiers_match_canonical_stacks() {
+        let store = ItemStateStore::diagnostic();
+        let sword = vanilla_network_id("minecraft:iron_sword");
+        for (network_id, count) in [(sword, 1), (sword, 0), (0, 1), (0, 0), (i32::MAX, 1)] {
+            let extra: Arc<[u8]> = Arc::from([0_u8; 10]);
+            let stack = NetworkItemStack {
+                network_id,
+                count,
+                nbt_digest: Sha256::digest(&extra).into(),
+                extra_data: extra,
+                ..Default::default()
+            };
+            assert_eq!(
+                store.stack_identifier(&stack),
+                store.canonicalize(&stack).and_then(|item| item.identifier),
+                "{network_id} x{count}"
+            );
+        }
     }
 
     /// The held identity animation compares ignores count and reads durability from stack tags.

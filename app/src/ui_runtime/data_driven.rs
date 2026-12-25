@@ -6,7 +6,9 @@ use bevy::{
     input::{
         ButtonState,
         mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel},
+        touch::TouchPhase,
     },
+    math::Vec2,
     prelude::{
         ButtonInput, KeyCode, Local, MessageReader, MouseButton, Res, ResMut, Single, Window, With,
     },
@@ -20,15 +22,18 @@ use client_shell::{
     ui_resources::{UiPresentationResource, UiRuntimeResource},
 };
 use client_ui::ui_runtime::{
-    data_driven::DataDrivenAction, presentation::forms::scene_policy::MenuScene,
-    scene_stack::SceneHost,
+    data_driven::DataDrivenAction,
+    presentation::forms::scene_policy::MenuScene,
+    scene_stack::{Scene, SceneHost},
 };
 use oreui::data_driven_screen::{FormHit, FormItem};
 use protocol::ddui::DataDrivenScreenCloseReason;
 
+use crate::ui_runtime::input_owner::InputOwner;
 use crate::ui_runtime::interaction::input_capture::{
     restore_gameplay_input_after_chat, suppress_gameplay_input_for_chat,
 };
+use crate::ui_runtime::touch_pointer::{PointerEdge, UiTouchStep};
 
 /// Publishes the host's menu screens, which screen requests arriving from UI events check for a
 /// showing menu, and frees the input a form held through the frame it closed in.
@@ -41,7 +46,9 @@ pub(crate) fn publish_host_screens(
         runtime.release_closed_data_driven_input();
     }
     let host = SceneHost::of(menu.as_deref().map(|menu| menu as &dyn MenuScene), &runtime);
-    runtime.observe_host_screens(host);
+    if runtime.observed_host_screens() != host {
+        runtime.observe_host_screens(host);
+    }
 }
 
 /// Logical px a wheel line scrolls the form's column.
@@ -52,18 +59,34 @@ const WHEEL_LINE: f32 = 40.0;
 #[derive(Default)]
 pub(crate) struct FormGesture {
     held: Option<FormHit>,
+    /// The finger on the form, tracked apart from the mouse.
+    touch: Option<FormTouch>,
     instance: Option<u64>,
     owned_last_frame: bool,
     /// Where the cursor ended last frame, which this frame's ordered moves start from.
     cursor: Option<ui::UiPoint>,
 }
 
+/// A finger on the form: a tap until it travels, then a scroll unless it holds a slider.
+struct FormTouch {
+    held: Option<FormHit>,
+    start: ui::UiPoint,
+    last: ui::UiPoint,
+    dragged: bool,
+}
+
 impl FormGesture {
+    /// Forgets the press in progress, so its release acts on nothing.
+    fn drop_press(&mut self) {
+        self.held = None;
+        self.touch = None;
+    }
+
     /// Follows the showing form instance: a press made on another form is dropped, so its release
     /// cannot act on the replacement.
     fn follow(&mut self, instance: Option<u64>) {
         if self.instance != instance {
-            self.held = None;
+            self.drop_press();
             self.instance = instance;
         }
     }
@@ -87,14 +110,19 @@ pub(crate) fn drive_data_driven_input(
     mut presentation: ResMut<UiPresentationResource>,
     mut runtime: ResMut<UiRuntimeResource>,
     mut gesture: Local<FormGesture>,
-    consent: Option<Res<client_state::ConsentInput>>,
+    (consent, owner, touch_step): (
+        Option<Res<client_state::ConsentInput>>,
+        InputOwner,
+        Option<Res<UiTouchStep>>,
+    ),
 ) {
     let (window, mut cursor) = window.into_inner();
+    let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     let input_available = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     // Keys and left-button edges in arrival order, so text typed after a click reaches the
     // field that click focused.
-    let inputs: Vec<FormInput> = window_events
+    let mut inputs: Vec<FormInput> = window_events
         .as_deref()
         .map(|events| {
             event_cursor
@@ -108,19 +136,20 @@ pub(crate) fn drive_data_driven_input(
         // dropped, so the form never replays them. Their cursor moves are lost with them, so the
         // next edges start from the window's cursor.
         wheel.clear();
-        gesture.held = None;
+        gesture.drop_press();
         gesture.cursor = None;
         return;
     }
-    if runtime.resource_pack_loading() {
+    if frame.top() == Scene::ResourcePackLoading {
         wheel.clear();
-        gesture.held = None;
+        gesture.drop_press();
         gesture.cursor = None;
         gesture.owned_last_frame = false;
         presentation.set_data_driven_pointer(None, None);
         return;
     }
-    if runtime.credits().owns_input() || !runtime.data_driven_ui().owns_input() {
+    let covered = frame.covers(Scene::DataDriven) && !matches!(frame.top(), Scene::Menu(_));
+    if covered || !runtime.data_driven_ui().owns_input() {
         wheel.clear();
         if gesture.owned_last_frame {
             presentation.set_data_driven_pointer(None, None);
@@ -146,9 +175,9 @@ pub(crate) fn drive_data_driven_input(
     gesture.follow(instance);
     // Targets and slider tracks from a frame that painted another form instance are stale.
     let painted = presentation.data_driven_painted_form() == instance;
-    if !input_available {
+    if !input_available || !frame.reads(|scene| scene == Scene::DataDriven) {
         wheel.clear();
-        gesture.held = None;
+        gesture.drop_press();
         // Moves made meanwhile were not followed; the next edges start from the window's cursor.
         gesture.cursor = None;
         suppress_gameplay_input_for_chat(
@@ -177,6 +206,13 @@ pub(crate) fn drive_data_driven_input(
     if menu_cancel_mouse(menu.as_deref(), &mouse).is_some() {
         runtime.data_driven_action(DataDrivenAction::Dismiss);
     }
+    // A lifted finger acts at its place among the keys; one delivered late came before them all.
+    if let Some(step) = touch_step.and_then(|step| step.0) {
+        let lifted = inputs
+            .iter()
+            .position(|input| matches!(input, FormInput::TouchEnded));
+        inputs.insert(lifted.unwrap_or(0), FormInput::Touch(step));
+    }
     // Each button edge hits where the cursor was when it arrived.
     let mut at = gesture.cursor.or(pointer);
     gesture.cursor = pointer;
@@ -186,6 +222,14 @@ pub(crate) fn drive_data_driven_input(
         }
         match input {
             FormInput::Cursor(point) => at = Some(point),
+            FormInput::TouchEnded => {}
+            FormInput::Touch(step) => drive_touch(
+                &mut gesture.touch,
+                step,
+                &mut runtime,
+                &mut presentation,
+                form.as_ref().filter(|_| painted),
+            ),
             FormInput::Key(key_code, text, repeat) => {
                 let cancel = menu_cancel_key(menu.as_deref(), key_code);
                 type_key(&mut runtime, key_code, text.as_deref(), repeat, cancel);
@@ -196,6 +240,9 @@ pub(crate) fn drive_data_driven_input(
                     .and_then(|point| presentation.hit_test_data_driven(point));
                 if down {
                     gesture.held = hit;
+                    if hit.is_some_and(|hit| clicks(form.as_ref(), hit)) {
+                        client_ui::sound_requests::ui_click();
+                    }
                     press(&mut runtime, &presentation, form.as_ref(), hit, at);
                 } else {
                     // A held slider takes the release position before the drag ends.
@@ -237,7 +284,8 @@ pub(crate) fn drive_data_driven_input(
     {
         slide(&mut runtime, &presentation, item, pointer);
     }
-    presentation.set_data_driven_pointer(pointer, gesture.held);
+    let touched = gesture.touch.as_ref().and_then(|touch| touch.held);
+    presentation.set_data_driven_pointer(pointer, gesture.held.or(touched));
     suppress_gameplay_input_for_chat(
         &player_runtime,
         &runtime,
@@ -248,6 +296,57 @@ pub(crate) fn drive_data_driven_input(
     );
 }
 
+/// Applies one step of the finger on the painted `form`: a slider moves with it, a completed tap
+/// acts on the control both its ends hit, and any other drag scrolls what it started on.
+fn drive_touch(
+    active: &mut Option<FormTouch>,
+    (position, edge): (Option<Vec2>, Option<PointerEdge>),
+    runtime: &mut client_ui::ui_runtime::UiRuntime,
+    presentation: &mut client_ui::ui_runtime::presentation::UiPresentationRuntime,
+    form: Option<&oreui::data_driven_screen::DataDrivenForm>,
+) {
+    let Some(point) = position.and_then(|at| ui::UiPoint::new(at.x, at.y).ok()) else {
+        *active = None;
+        return;
+    };
+    let hit = form.and_then(|_| presentation.hit_test_data_driven(point));
+    if edge == Some(PointerEdge::Press) {
+        *active = Some(FormTouch {
+            held: hit,
+            start: point,
+            last: point,
+            dragged: false,
+        });
+    }
+    let Some(touch) = active else {
+        return;
+    };
+    if let Some(FormHit::Item(key)) = touch.held
+        && is_slider(form, key)
+    {
+        slide(runtime, presentation, key, Some(point));
+    } else {
+        let travel = (point.x() - touch.start.x()).hypot(point.y() - touch.start.y());
+        touch.dragged |= travel > ui::TOUCH_DRAG_DISTANCE;
+        if touch.dragged {
+            touch.held = None;
+            presentation.scroll_data_driven(Some(touch.start), touch.last.y() - point.y());
+            touch.last = point;
+        } else if edge == Some(PointerEdge::Release) && touch.held == hit {
+            if hit.is_some_and(|hit| clicks(form, hit)) {
+                client_ui::sound_requests::ui_click();
+            }
+            press(runtime, presentation, form, hit, Some(point));
+            if let Some(hit) = hit {
+                release(runtime, form, hit);
+            }
+        }
+    }
+    if edge == Some(PointerEdge::Release) {
+        *active = None;
+    }
+}
+
 /// One input the form reads in arrival order.
 enum FormInput {
     /// A key press, the text it typed, and whether it is an OS repeat of a held key.
@@ -256,6 +355,10 @@ enum FormInput {
     Pointer(bool),
     /// The cursor moved here, in window-logical px.
     Cursor(ui::UiPoint),
+    /// A finger lifted here in the order; its effect arrives as a [`Self::Touch`] step.
+    TouchEnded,
+    /// The emulated pointer's step this frame.
+    Touch((Option<Vec2>, Option<PointerEdge>)),
 }
 
 impl FormInput {
@@ -263,13 +366,16 @@ impl FormInput {
         match event {
             WindowEvent::KeyboardInput(input) if input.state == ButtonState::Pressed => {
                 Some(Self::Key(
-                    input.key_code,
+                    crate::ui_runtime::interaction::chat_modifiers::text_key(input),
                     input.text.as_ref().map(|text| text.to_string()),
                     input.repeat,
                 ))
             }
             WindowEvent::MouseButtonInput(input) if input.button == MouseButton::Left => {
                 Some(Self::Pointer(input.state == ButtonState::Pressed))
+            }
+            WindowEvent::TouchInput(touch) if touch.phase == TouchPhase::Ended => {
+                Some(Self::TouchEnded)
             }
             WindowEvent::CursorMoved(moved) => ui::UiPoint::new(moved.position.x, moved.position.y)
                 .ok()
@@ -352,6 +458,14 @@ fn press(
     }
 }
 
+/// Whether pressing `hit` plays the OreUI theme's click; sliders and text fields have none.
+fn clicks(form: Option<&oreui::data_driven_screen::DataDrivenForm>, hit: FormHit) -> bool {
+    !matches!(
+        item_of(form, hit),
+        Some(FormItem::Slider { .. } | FormItem::TextField { .. })
+    )
+}
+
 fn release(
     runtime: &mut client_ui::ui_runtime::UiRuntime,
     form: Option<&oreui::data_driven_screen::DataDrivenForm>,
@@ -407,6 +521,26 @@ fn slide(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UIKit supplies Return as text without a physical key.
+    #[test]
+    fn software_return_reads_as_enter() {
+        use bevy::input::keyboard::{Key, KeyboardInput, NativeKeyCode};
+        for text in ["\n", "\r"] {
+            let event = WindowEvent::KeyboardInput(KeyboardInput {
+                key_code: KeyCode::Unidentified(NativeKeyCode::Unidentified),
+                logical_key: Key::Character(text.into()),
+                state: ButtonState::Pressed,
+                text: Some(text.into()),
+                repeat: false,
+                window: bevy::prelude::Entity::PLACEHOLDER,
+            });
+            assert!(matches!(
+                FormInput::of(&event),
+                Some(FormInput::Key(KeyCode::Enter, _, false))
+            ));
+        }
+    }
 
     #[test]
     fn a_held_escape_leaves_the_form_after_ending_text_entry() {

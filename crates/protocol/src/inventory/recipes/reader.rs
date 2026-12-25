@@ -14,6 +14,8 @@ pub(super) struct Reader<'a> {
     nodes: usize,
     strings: usize,
     opaque: usize,
+    /// Bytes the item data copied from every admitted result read so far allocates.
+    pub(super) copied_item_data: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -27,6 +29,7 @@ impl<'a> Reader<'a> {
             nodes: 0,
             strings: 0,
             opaque: 0,
+            copied_item_data: 0,
         })
     }
     pub(super) fn take(&mut self, count: usize) -> ReadResult<&'a [u8]> {

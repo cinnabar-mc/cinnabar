@@ -56,6 +56,8 @@ pub(super) struct ModPanel {
     vector_drag: Option<vector::Drag>,
     scroll_drag: Option<(String, f64)>,
     view: ViewState,
+    /// Offsets carried across a route change, which the next layout prunes to its scroll views.
+    carried_scroll: bool,
     data: Arc<DataSource>,
     pointer: Option<[f32; 2]>,
     held: bool,
@@ -74,6 +76,8 @@ pub(super) struct ModPanel {
     projected: std::collections::BTreeMap<String, Option<[f64; 2]>>,
     /// Where the panel was last laid out over the HUD root.
     layout: Option<ui::mod_hud::PanelLayout>,
+    /// The last pointer press on a declared control, for `panel.read-press`.
+    press: Option<input::Press>,
 }
 
 impl ModUi {
@@ -123,28 +127,25 @@ impl ModUi {
     }
 
     /// Publishes one owner's panel, retaining its open state across value updates.
-    /// Passing no panel clears the selection only when it belongs to this owner.
+    /// Passing no panel clears the selection only when it belongs to this owner. Whether the
+    /// panel changed.
     pub fn set_mod_panel(
         &mut self,
         owner: PanelUiOwner,
         panel: Option<&Panel>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let Some(panel) = panel else {
-            if self
+            return Ok(self
                 .mod_panel
-                .as_ref()
-                .is_some_and(|panel| panel.owner == owner)
-            {
-                self.mod_panel = None;
-            }
-            return Ok(());
+                .take_if(|panel| panel.owner == owner)
+                .is_some());
         };
         if self
             .mod_panel
             .as_ref()
             .is_some_and(|current| current.owner == owner && current.panel == *panel)
         {
-            return Ok(());
+            return Ok(false);
         }
         let same_shape = self.mod_panel.as_ref().is_some_and(|current| {
             current.owner == owner && template::same_shape(&current.panel, panel)
@@ -166,6 +167,13 @@ impl ModUi {
             if !same_shape {
                 let transitions = (current.owner == owner && current.open)
                     .then(|| std::mem::take(&mut current.motion.transitions));
+                // A closed panel's exit ends here, so only an open panel carries its offsets.
+                current.carried_scroll = current.owner == owner && current.open;
+                let scroll = if current.carried_scroll {
+                    std::mem::take(&mut current.view.scroll)
+                } else {
+                    Default::default()
+                };
                 current.text_events.clear();
                 current.field_events.clear();
                 current.owner = owner;
@@ -178,12 +186,16 @@ impl ModUi {
                 current.scroll_drag = None;
                 current.items.clear();
                 current.projected.clear();
-                current.view = ViewState::default();
+                current.view = ViewState {
+                    scroll,
+                    ..ViewState::default()
+                };
                 current.motion = motion::PanelMotion::default();
                 if let Some(transitions) = transitions {
                     current.motion.transitions = transitions;
                 }
                 current.pointer = None;
+                current.press = None;
                 current.prepared = prepared.clone();
                 current.catalog = prepared.as_ref().map(|route| Arc::clone(&route.catalog));
             }
@@ -213,6 +225,7 @@ impl ModUi {
                 vector_drag: None,
                 scroll_drag: None,
                 view: ViewState::default(),
+                carried_scroll: false,
                 data: Arc::new({
                     let mut data = control_data(panel);
                     surface::viewport(&mut data, [0.0; 2]);
@@ -235,6 +248,7 @@ impl ModUi {
                 icons: Vec::new(),
                 projected: Default::default(),
                 layout: None,
+                press: None,
             });
         }
         if (self.reduced_motion || !panel.motion)
@@ -242,26 +256,30 @@ impl ModUi {
         {
             current.snap_motion();
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Changes visibility once per transition and restores animated feedback when closing.
     /// Closing releases input at once; a painted surface whose transitions declare exit values
     /// keeps drawing until they settle, including authored panel chrome.
     /// Reopening during that exit eases back from the displayed values.
-    pub fn set_mod_panel_open(&mut self, open: bool) {
+    /// Whether the visibility changed; a panel that stays shown is built every frame anyway.
+    pub fn set_mod_panel_open(&mut self, open: bool) -> bool {
         let exit = !self.reduced_motion;
-        if let Some(panel) = self.mod_panel.as_mut() {
-            if open {
-                panel.open = true;
-                panel.motion.transitions.cancel_exit();
-                if self.reduced_motion || !panel.panel.motion {
-                    panel.snap_motion();
-                }
-            } else {
-                panel.close(exit);
+        let Some(panel) = self.mod_panel.as_mut() else {
+            return false;
+        };
+        let before = (panel.open, panel.exiting());
+        if open {
+            panel.open = true;
+            panel.motion.transitions.cancel_exit();
+            if self.reduced_motion || !panel.panel.motion {
+                panel.snap_motion();
             }
+        } else {
+            panel.close(exit);
         }
+        before != (panel.open, panel.exiting())
     }
 
     /// Whether the panel is open and owns input; false while a closed panel plays its exit.
@@ -274,6 +292,22 @@ impl ModUi {
     pub fn mod_panel_layout(&self) -> Option<(PanelUiOwner, ui::mod_hud::PanelLayout)> {
         let panel = self.mod_panel.as_ref().filter(|panel| panel.open)?;
         Some((panel.owner, panel.layout?))
+    }
+
+    /// The open panel's owner and its last pointer press on a declared control, for
+    /// `panel.read-press`; none while no panel is open or before any such press.
+    pub fn mod_panel_press(&self) -> Option<(PanelUiOwner, ui::mod_hud::PanelPress)> {
+        let panel = self.mod_panel.as_ref().filter(|panel| panel.open)?;
+        let press = panel.press?;
+        Some((
+            panel.owner,
+            ui::mod_hud::PanelPress {
+                id: panel.panel.controls.get(press.control)?.id().to_owned(),
+                rect: press.rect,
+                to_local: press.to_local,
+                held: press.held,
+            },
+        ))
     }
 
     /// Whether the active panel retains resource-pack HUD content for placement or inspection.
@@ -292,19 +326,22 @@ impl ModUi {
 
     /// Whether the panel draws: open, or closed while bindings ease to their exit values.
     pub fn mod_panel_painting(&self) -> bool {
-        self.mod_panel
-            .as_ref()
-            .is_some_and(|panel| panel.open || panel.exiting())
+        self.mod_panel.as_ref().is_some_and(ModPanel::painting)
     }
 
-    /// Native feedback, surface transitions and exits need frames only while they are moving.
+    /// Native feedback, surface transitions, scrollbar fades and exits need frames only while
+    /// they are moving.
     pub fn mod_panel_motion_active(&self) -> bool {
         self.mod_panel.as_ref().is_some_and(|panel| {
             panel.exiting()
                 || panel.open
                     && (panel.motion.active()
                         || panel.motion_data_dirty && panel.animated()
-                        || matches!(panel.edit, Some(edit::Editor::Field { .. })))
+                        || matches!(panel.edit, Some(edit::Editor::Field { .. }))
+                        || panel
+                            .frame
+                            .as_ref()
+                            .is_some_and(|frame| panel.view.scrollbar_fading(&frame.report)))
         })
     }
 
@@ -319,12 +356,6 @@ impl ModUi {
         if !enabled && let Some(panel) = self.mod_panel.as_mut() {
             panel.snap_motion();
         }
-    }
-
-    pub fn mod_panel_toggle_key(&self) -> Option<&str> {
-        self.mod_panel
-            .as_ref()
-            .map(|panel| panel.panel.toggle_key.as_str())
     }
 
     /// Events use only geometry from the last rendered frame. Slider drags stay captured.
@@ -358,11 +389,7 @@ impl ModUi {
     ) {
         let hud_metrics = paint_frame.metrics;
         let animate = !self.reduced_motion;
-        let Some(panel) = self
-            .mod_panel
-            .as_mut()
-            .filter(|panel| panel.open || panel.exiting())
-        else {
+        let Some(panel) = self.mod_panel.as_mut().filter(|panel| panel.painting()) else {
             return;
         };
         let Some(renderer) = engine else {
@@ -572,10 +599,20 @@ impl ModUi {
                         Arc::make_mut(&mut frame.hits),
                     );
                 }
-                for (key, metrics) in &frame.report.scrolls {
-                    if let Some(offset) = panel.view.scroll.get_mut(key) {
-                        *offset = metrics.offset;
-                    }
+                scrolling::reconcile_scroll(
+                    &mut panel.view,
+                    &frame.report,
+                    std::mem::take(&mut panel.carried_scroll),
+                );
+                if !panel.held
+                    && panel
+                        .frame
+                        .as_ref()
+                        .is_some_and(|old| scrolling::moved(&old.report, &frame.report))
+                {
+                    // Hover came from the old geometry; resolve it again even if the pointer
+                    // stays still.
+                    panel.pointer = None;
                 }
                 panel.frame = Some(frame);
             }
@@ -663,6 +700,11 @@ impl ModPanel {
             .motion
             .transitions
             .advance(&self.panel.surface, now, animate);
+        if let Some(frame) = &self.frame {
+            changed |= self
+                .motion
+                .fade_scrollbars(&mut self.view, &frame.report, now, animate);
+        }
         changed
     }
 
@@ -708,6 +750,7 @@ impl ModPanel {
         }
         self.frame = None;
         self.view = ViewState::default();
+        self.carried_scroll = false;
         self.motion = motion::PanelMotion::default();
         self.collection_reveals = reveal::CollectionReveals::default();
         if reset_feedback {
@@ -718,6 +761,11 @@ impl ModPanel {
     /// Whether the closed panel still draws while bindings ease to their exit values.
     fn exiting(&self) -> bool {
         !self.open && self.motion.transitions.exiting()
+    }
+
+    /// Whether the panel draws: open, or closed while bindings ease to their exit values.
+    pub(crate) fn painting(&self) -> bool {
+        self.open || self.exiting()
     }
 
     /// Synchronizes disabled feedback after local edits, then publishes values and viewport size.
@@ -735,17 +783,19 @@ impl ModPanel {
     }
 
     /// Projects the surface's projected bindings onto the panel root, which covers the HUD
-    /// root `hud` at the panel's own scale, writing changed offsets and their companions.
+    /// root `hud` at the panel's own scale, writing changed offsets and their companions. Whether
+    /// any offset changed.
     pub(crate) fn project(
         &mut self,
         hud: crate::hud_surface::RootPlacement,
         camera: Option<&glam::Mat4>,
         actor: &dyn Fn(u64) -> Option<crate::hud_surface::ProjectedActor>,
         authority: crate::hud_surface::ActorAuthority,
-    ) {
+    ) -> bool {
         if !hud.size[0].is_finite() || hud.size[0] <= 0. || self.viewport[0] <= 0. {
-            return;
+            return false;
         }
+        let mut moved = false;
         let scale = self.viewport[0] / hud.size[0];
         let root = crate::hud_surface::RootPlacement {
             origin: hud.origin.map(|axis| axis * scale),
@@ -763,6 +813,7 @@ impl ModPanel {
                 continue;
             }
             self.projected.insert(name.clone(), offset);
+            moved = true;
             let data = Arc::make_mut(&mut self.data);
             data.set_global(
                 name.as_str(),
@@ -773,6 +824,7 @@ impl ModPanel {
                 json_ui::Scalar::Bool(offset.is_some()),
             );
         }
+        moved
     }
 
     /// Resolves the surface's item values to icon indices, rewriting only changed bindings.

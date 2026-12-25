@@ -43,7 +43,9 @@ The subsequent cactus regeneration classifies exactly the 16 canonical
 face coverage, Growth-only state, and shape-84 collision evidence. Two
 generations were byte-identical.
 
-Reacquire and regenerate the ignored evidence with:
+These commands produced the ignored evidence. The acquisition script, its source manifest
+`assets/block-data-sources.json`, the generator's protocol-1001 mode and the coverage manifest
+have since been removed; restore them from Git history to repeat the run:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass `
@@ -68,9 +70,8 @@ this same exact `BREG1003` state order. Collision boxes retain the pinned
 Prismarine fixed-point join; ordinary and special movement facts are explicit
 for every state and reviewed against the pinned PMMP/Dragonfly catalog. The
 compiler rejects gaps, extras, duplicate identities, contradictory fluids,
-unknown responses, invalid scalars, and malformed compound boxes. Only
-`crates/assets/data/block-physics-v1001.sha256` is published; both generated
-carrier copies remain ignored under `.local`.
+unknown responses, invalid scalars, and malformed compound boxes. Both
+generated carrier copies remain ignored under `.local`.
 
 The special-movement join is an explicit strictly sorted reviewed table rather
 than a permissive name switch. Production generation verifies the exact PMMP

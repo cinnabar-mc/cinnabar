@@ -5,6 +5,14 @@ use std::sync::Arc;
 
 use glam::Mat4;
 
+/// Model units from its origin that a placed item's model is assumed to stay within when its
+/// holder is culled. A model reaching further is drawn anyway.
+pub const PLACED_ITEM_REACH: f32 = 1.0;
+
+/// Blocks past its own block that an item frame, flower pot or campfire draws its items into
+/// while their models stay within [`PLACED_ITEM_REACH`].
+pub const ITEM_HOLDER_REACH_BLOCKS: i32 = 1;
+
 /// One item to draw at a fixed pose.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaticItemPlacement {
@@ -12,6 +20,8 @@ pub struct StaticItemPlacement {
     pub metadata: u32,
     /// Cloth colors and masks retained from the contained shield stack.
     pub shield_pattern: Option<Arc<render_api::ShieldPattern>>,
+    /// The contained armor's trim, drawn over its icon as every item drawer shows it.
+    pub trim: Option<render_api::ItemTrim>,
     /// A retained sequential block identity whose dedicated pot-content model is drawn.
     /// `None` selects the ordinary carried model or item sprite.
     pub potted_block: Option<u32>,
@@ -21,6 +31,9 @@ pub struct StaticItemPlacement {
     pub allow_block_models: bool,
     /// Maps the unit item model into the world.
     pub world_from_item: [[f32; 4]; 3],
+    /// Maps a cube or block model into the world when the holder poses blocks apart from
+    /// sprites, as item frames do; `None` uses `world_from_item`.
+    pub world_from_block: Option<[[f32; 4]; 3]>,
     /// Fixed light levels; `None` samples the world at the item.
     pub light: Option<(u8, u8)>,
 }

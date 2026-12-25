@@ -79,7 +79,22 @@ fn commands_parse_from_their_wire_form() {
             .unwrap(),
         Command::WaitFor {
             condition: Condition::ChunksLoaded { radius: 4 },
-            timeout_ms: None
+            timeout_ms: None,
+            max_ticks: None
+        }
+    );
+    assert_eq!(
+        parse(json!({
+            "cmd": "wait_for", "condition": { "item": { "matches": "stone" } }, "max_ticks": 40
+        }))
+        .unwrap(),
+        Command::WaitFor {
+            condition: Condition::Item {
+                matches: "stone".into(),
+                count: 1
+            },
+            timeout_ms: None,
+            max_ticks: Some(40)
         }
     );
     assert_eq!(parse(json!({ "cmd": "quit" })).unwrap(), Command::Quit);
@@ -195,4 +210,138 @@ fn request_and_reply_lines_round_trip() {
         parse_reply(r#"{"id":9,"ok":false,"error":"nope"}"#).unwrap(),
         (json!(9), Err("nope".into()))
     );
+}
+
+#[test]
+fn inventory_commands_parse_from_their_wire_form() {
+    assert_eq!(
+        parse(json!({ "cmd": "inventory_open" })).unwrap(),
+        Command::InventoryOpen
+    );
+    assert_eq!(
+        parse(json!({ "cmd": "inventory_close" })).unwrap(),
+        Command::InventoryClose
+    );
+    assert_eq!(
+        parse(json!({ "cmd": "inventory" })).unwrap(),
+        Command::Inventory
+    );
+    assert_eq!(
+        parse(json!({
+            "cmd": "inventory_click", "container": "crafting_input", "slot": 8, "button": "right"
+        }))
+        .unwrap(),
+        Command::InventoryClick(InventoryClick {
+            container: InventoryContainer::CraftingInput,
+            slot: 8,
+            button: ClickButton::Right,
+            shift: false,
+        })
+    );
+    assert_eq!(
+        parse(json!({ "cmd": "inventory_click", "container": "crafting_output", "shift": true }))
+            .unwrap(),
+        Command::InventoryClick(InventoryClick {
+            container: InventoryContainer::CraftingOutput,
+            slot: 0,
+            button: ClickButton::Left,
+            shift: true,
+        })
+    );
+    for condition in ["inventory_ready", "inventory_settled"] {
+        assert!(parse(json!({ "cmd": "wait_for", "condition": condition })).is_ok());
+    }
+    assert!(parse(json!({ "cmd": "inventory_click", "slot": 1 })).is_err());
+    assert!(parse(json!({ "cmd": "inventory_click", "container": "cursor" })).is_err());
+    assert!(
+        parse(json!({ "cmd": "inventory_click", "container": "inventory", "slot": -1 })).is_err()
+    );
+    assert!(
+        parse(json!({ "cmd": "inventory_click", "container": "inventory", "button": "middle" }))
+            .is_err()
+    );
+    assert!(
+        parse(json!({ "cmd": "inventory_click", "container": "inventory", "count": 1 })).is_err()
+    );
+}
+
+#[test]
+fn inventory_clicks_round_trip_through_the_request_line() {
+    let command = Command::InventoryClick(InventoryClick {
+        container: InventoryContainer::Inventory,
+        slot: 35,
+        button: ClickButton::Right,
+        shift: false,
+    });
+    let line = request_line(7, "t", &command);
+    let request = Request::parse(&line).unwrap();
+    assert_eq!(request.id, json!(7));
+    assert_eq!(request.command().unwrap(), command);
+}
+
+#[test]
+fn look_at_parses_from_wire_by_unique_id_and_coordinates() {
+    let by_id = serde_json::to_value(
+        parse(json!({ "cmd": "look_at", "unique_id": -42, "frames": 10 })).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(by_id["cmd"], "look_at");
+    assert_eq!(by_id["unique_id"], -42);
+    assert_eq!(by_id["frames"], 10);
+    assert!(by_id.get("yaw").is_none() && by_id.get("pitch").is_none());
+    let by_position = serde_json::to_value(
+        parse(json!({ "cmd": "look_at", "position": [1.5, 64.0, -8.0] })).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(by_position["position"], json!([1.5, 64.0, -8.0]));
+    assert!(parse(json!({ "cmd": "look_at" })).is_err());
+    assert!(parse(json!({ "cmd": "look_at", "unique_id": 1, "position": [0, 0, 0] })).is_err());
+    assert!(parse(json!({ "cmd": "look_at", "position": [0, 0] })).is_err());
+    assert!(parse(json!({ "cmd": "look_at", "unique_id": 1, "yaw": 30, "pitch": -10 })).is_err());
+}
+
+#[test]
+fn raw_look_wire_form_keeps_bedrock_pitch_sign() {
+    let Command::Input(input) = parse(json!({
+        "cmd": "input", "look": { "yaw": 90, "pitch": 60, "frames": 0 }
+    }))
+    .unwrap() else {
+        panic!("not input");
+    };
+    let look = input.look.unwrap();
+    assert_eq!(look.yaw, 90.0);
+    assert_eq!(look.pitch, 60.0);
+    assert!(!look.relative);
+    // An independent convention check: Bedrock pitch+ points the forward vector down.
+    assert!(-(look.pitch.to_radians().sin()) < 0.0);
+}
+
+/// Every answer keeps its shape on the wire, and one without a form to check is refused.
+#[test]
+fn form_answers_round_trip_and_name_their_form() {
+    for (answer, wire) in [
+        (
+            FormAnswer::Button { index: 1 },
+            json!({ "button": { "index": 1 } }),
+        ),
+        (
+            FormAnswer::Confirm { accept: false },
+            json!({ "confirm": { "accept": false } }),
+        ),
+        (
+            FormAnswer::Submit {
+                values: vec![Value::Null, json!(true), json!([0, 2])],
+            },
+            json!({ "submit": { "values": [null, true, [0, 2]] } }),
+        ),
+        (FormAnswer::Close, json!("close")),
+    ] {
+        let command = Command::FormRespond { form_id: 7, answer };
+        let sent = json!({ "cmd": "form_respond", "form_id": 7, "answer": wire });
+        assert_eq!(parse(sent).unwrap(), command);
+        let line = request_line(7, "t", &command);
+        assert_eq!(Request::parse(&line).unwrap().command().unwrap(), command);
+    }
+    assert!(parse(json!({ "cmd": "form_respond", "answer": "close" })).is_err());
+    assert!(parse(json!({ "cmd": "form_respond", "form_id": 7 })).is_err());
 }

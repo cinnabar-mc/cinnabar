@@ -53,4 +53,10 @@ Any trap, guest error or missed deadline quarantines the instance. A guest error
 
 Write accordingly. Handle malformed batches by forwarding them, not by returning an error, unless you intend to end your mod's part in the session. Keep per-batch work well inside 250 ms; the deadline is a wall clock, so a slow machine is not an excuse the host accepts. And remember that `start` sees the whole startup sequence at once: the 5-second budget is sized for reading it, not for work you could defer to `tick`.
 
+## Server policy
+
+A server can stop a packet mod by its [stable ID](how-mods-run.md#your-mods-id) like any other mod. The relay is already running when the policy arrives, so the mod sees the traffic before it. From then on every batch passes through unchanged, and its panel, drawing and camera output end. It does not resume in that session, even if the server allows it again: it would have missed packets it needs. The next join starts it normally.
+
+A packet mod can neither hide nor forge the policy. The client keeps the server's policy packets when a mod drops or rewrites a batch, and discards any the mod adds.
+
 See the [packet-mod world](../reference/worlds.md#packet-mod) for the exact export signatures and the linked record fields.

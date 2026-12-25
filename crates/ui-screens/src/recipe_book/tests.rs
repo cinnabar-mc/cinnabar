@@ -36,7 +36,7 @@ impl json_ui::ControlLibrary for RecipeCell {
 /// Modified templates may draw cells anywhere and must retain the complete grid.
 #[test]
 fn unverified_templates_build_every_recipe_cell() {
-    const CELLS: usize = 200;
+    const CELLS: usize = INITIAL_GRID_WINDOW * 2;
     let root = Arc::new(ResolvedControl {
         name: "grid".into(),
         control_type: Some("grid".into()),
@@ -63,7 +63,8 @@ fn unverified_templates_build_every_recipe_cell() {
             .filter(|cell| cell.children.iter().any(|child| child.name == "label"))
             .count()
     };
-    assert!(built(true) < CELLS);
+    // The retained template used for measurement is present in addition to the cell window.
+    assert_eq!(built(true), INITIAL_GRID_WINDOW + 1);
     assert!(built(false) >= CELLS);
 }
 
@@ -177,6 +178,35 @@ fn hidden_recipe_book_uses_survival_binding_and_retains_unknown_layouts() {
             assert!(!boolean(&data, "#is_recipe_book_layout"));
             assert!(!boolean(&data, "#is_creative_layout"));
             assert_eq!(controller.options, options);
+        }
+    }
+}
+
+#[test]
+fn search_tab_heading_names_recipes_or_items_and_follows_the_filter_toggle() {
+    for (creative, filtering, expected) in [
+        (false, false, "craftingScreen.tab.allRecipes"),
+        (false, true, "craftingScreen.tab.craftableRecipes"),
+        (true, false, "craftingScreen.tab.allItems"),
+        (true, true, "craftingScreen.tab.craftableItems"),
+    ] {
+        assert_eq!(
+            tab_label_key(InventoryTab::Search, creative, filtering),
+            expected
+        );
+    }
+    for tab in [
+        InventoryTab::Construction,
+        InventoryTab::Nature,
+        InventoryTab::Equipment,
+        InventoryTab::Items,
+        InventoryTab::Survival,
+    ] {
+        for creative in [false, true] {
+            assert_eq!(
+                tab_label_key(tab, creative, true),
+                tab_label_key(tab, creative, false)
+            );
         }
     }
 }

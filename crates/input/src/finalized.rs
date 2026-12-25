@@ -126,15 +126,43 @@ impl MovementOverlay {
     /// The caller arbitrates focus, world identity and manual movement first.
     pub fn apply(&mut self, input: &mut FinalizedInput, intent: Option<([f32; 2], [bool; 3])>) {
         input.1 = intent.is_some();
+        self.remap(input, intent.map(|(axes, held)| (axes.map(Some), held)));
+    }
+
+    /// Replaces the supplied right and forward axes and holds the buttons as if their bindings
+    /// were held, so the player's toggle and always-sprint modes still apply. An absent axis
+    /// keeps its physical input. Leaves any resolved movement from [`Self::apply`] in place;
+    /// `None` releases only this overlay's buttons.
+    pub fn remap(
+        &mut self,
+        input: &mut FinalizedInput,
+        intent: Option<([Option<f32>; 2], [bool; 3])>,
+    ) {
         if let (Some(snapshot), Some((axes, _))) = (input.0.as_mut(), intent) {
-            snapshot.movement = axes;
-            snapshot.raw_movement = axes;
-            snapshot.analogue_movement = axes;
-            snapshot.movement_buttons = crate::MovementButtons {
-                forward: axes[1] > 0.0,
-                backward: axes[1] < 0.0,
-                left: axes[0] < 0.0,
-                right: axes[0] > 0.0,
+            for (index, axis) in axes.into_iter().enumerate() {
+                if let Some(axis) = axis {
+                    snapshot.raw_movement[index] = axis;
+                    snapshot.analogue_movement[index] = axis;
+                }
+            }
+            let buttons = &mut snapshot.movement_buttons;
+            // A replaced axis splits a D-pad diagonal into its two plain sides.
+            if axes.iter().any(Option::is_some) {
+                buttons.split_diagonals();
+            }
+            if let Some(right) = axes[0] {
+                buttons.left = right < 0.0;
+                buttons.right = right > 0.0;
+            }
+            if let Some(forward) = axes[1] {
+                buttons.forward = forward > 0.0;
+                buttons.backward = forward < 0.0;
+            }
+            // The physical vector was clamped with the replaced axis, so clamp the merged one.
+            snapshot.movement = match axes {
+                [Some(right), Some(forward)] => [right, forward],
+                [None, None] => snapshot.movement,
+                _ => crate::clamp_movement_vector(snapshot.raw_movement),
             };
         }
         self.hold(input, intent.map_or([false; 3], |(_, held)| held));
@@ -236,6 +264,116 @@ mod tests {
         assert!(!input.request_mod_attack_press());
         assert_eq!(input.snapshot(), Some(&expected));
     }
+    /// A remapped vector holds buttons as bindings would, without claiming resolved movement,
+    /// and never clears resolution another overlay applied.
+    #[test]
+    fn remapped_vectors_hold_buttons_without_resolving_movement() {
+        let mut overlay = MovementOverlay::default();
+        let mut frame = snapshot_with_carriers([0.0; 2], [0.0; 2], [0.0; 2]);
+        overlay.remap(
+            &mut frame,
+            Some(([Some(1.0), Some(1.0)], [false, false, true])),
+        );
+        assert_eq!(frame.movement(), [1.0, 1.0]);
+        assert!(!frame.movement_is_resolved());
+        assert!(frame.phase(Action::Sprint).pressed && frame.phase(Action::Sprint).held);
+        let mut resolved = snapshot_with_carriers([0.0; 2], [0.0; 2], [0.0; 2]);
+        MovementOverlay::default().apply(&mut resolved, Some(([0.0, 1.0], [false; 3])));
+        overlay.remap(&mut resolved, None);
+        assert!(resolved.movement_is_resolved());
+        assert!(resolved.phase(Action::Sprint).released);
+    }
+
+    /// Replacing one axis keeps the other's full physical deflection and buttons, as if the
+    /// player had supplied the merged vector.
+    #[test]
+    fn partial_vectors_keep_the_physical_axis() {
+        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+        let physical = || {
+            let mut frame = snapshot_with_carriers([diagonal; 2], [1.0; 2], [0.0; 2]);
+            frame.0.as_mut().unwrap().movement_buttons = crate::MovementButtons {
+                forward: true,
+                right: true,
+                ..Default::default()
+            };
+            frame
+        };
+        let mut strafe = physical();
+        MovementOverlay::default().remap(&mut strafe, Some(([Some(-1.0), None], [false; 3])));
+        assert_eq!(strafe.raw_movement(), [-1.0, 1.0]);
+        assert_eq!(strafe.analogue_movement(), [-1.0, 0.0]);
+        assert_eq!(
+            strafe.movement(),
+            crate::clamp_movement_vector([-1.0, 1.0]),
+            "the merged diagonal keeps unit length"
+        );
+        assert_eq!(
+            strafe.snapshot().unwrap().movement_buttons,
+            crate::MovementButtons {
+                forward: true,
+                left: true,
+                ..Default::default()
+            }
+        );
+        let mut centred = physical();
+        MovementOverlay::default().remap(&mut centred, Some(([Some(0.0), None], [false; 3])));
+        assert_eq!(
+            centred.movement(),
+            [0.0, 1.0],
+            "clearing strafe restores full forward input"
+        );
+        let mut forward = physical();
+        MovementOverlay::default().remap(&mut forward, Some(([None, Some(0.0)], [false; 3])));
+        assert_eq!(forward.movement(), [1.0, 0.0]);
+        let mut buttons = physical();
+        MovementOverlay::default().remap(&mut buttons, Some(([None; 2], [true, false, false])));
+        let mut expected = physical();
+        MovementOverlay::default().hold(&mut expected, [true, false, false]);
+        assert_eq!(buttons.snapshot(), expected.snapshot());
+    }
+
+    /// A D-pad diagonal keeps only its side on the untouched axis once the other is replaced.
+    #[test]
+    fn replaced_axes_split_dpad_diagonals() {
+        let remapped = |axes| {
+            let mut frame = snapshot_with_carriers([0.0; 2], [-1.0, 1.0], [0.0; 2]);
+            frame.0.as_mut().unwrap().movement_buttons = crate::MovementButtons {
+                forward_left: true,
+                ..Default::default()
+            };
+            MovementOverlay::default().remap(&mut frame, Some((axes, [false; 3])));
+            frame.snapshot().unwrap().movement_buttons
+        };
+        let buttons = crate::MovementButtons::default;
+        for (axes, expected) in [
+            (
+                [None, None],
+                crate::MovementButtons {
+                    forward_left: true,
+                    ..buttons()
+                },
+            ),
+            (
+                [Some(1.0), None],
+                crate::MovementButtons {
+                    forward: true,
+                    right: true,
+                    ..buttons()
+                },
+            ),
+            (
+                [None, Some(0.0)],
+                crate::MovementButtons {
+                    left: true,
+                    ..buttons()
+                },
+            ),
+            ([Some(0.0), Some(0.0)], buttons()),
+        ] {
+            assert_eq!(remapped(axes), expected, "{axes:?}");
+        }
+    }
+
     #[test]
     fn held_intents_add_to_physical_bindings_without_walking() {
         let mut overlay = MovementOverlay::default();

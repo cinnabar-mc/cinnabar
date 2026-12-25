@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::test_support::mini_engine_presentation;
+use crate::test_support::mini_hud_presentation;
 use crate::ui_runtime::UiRuntime;
 use crate::ui_runtime::presentation::UiPresentationRuntime;
 use ui::DpiScale;
@@ -19,30 +19,16 @@ fn names(count: usize) -> Vec<(Arc<str>, Arc<str>, [u8; 16])> {
         .collect()
 }
 
-/// Supplies a HUD scene while retaining the deterministic in-memory carrier.
-fn enable_empty_hud(presentation: &mut UiPresentationRuntime) {
-    presentation.set_server_ui_pack(&super::super::ServerUiPack {
-        ui_layers: vec![vec![
-            (
-                "ui/_ui_defs.json".into(),
-                br#"{"ui_defs":["ui/hud_screen.json"]}"#.to_vec(),
-            ),
-            (
-                "ui/hud_screen.json".into(),
-                br#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[]}}"#.to_vec(),
-            ),
-        ]],
-        ..Default::default()
-    });
-}
-
 #[test]
 fn hold_release_roster_changes_and_chat_focus_drive_the_rendered_overlay() {
-    let mut presentation = mini_engine_presentation();
-    enable_empty_hud(&mut presentation);
+    let mut presentation = mini_hud_presentation();
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = UiRuntime::new(1);
     runtime.session.player_roster.set_entries(names(2));
+    runtime
+        .session
+        .player_roster
+        .set_level_name("Example World".into());
     let frame = |presentation: &mut UiPresentationRuntime,
                  player: &player_state::PlayerState,
                  runtime: &UiRuntime| {
@@ -59,6 +45,12 @@ fn hold_release_roster_changes_and_chat_focus_drive_the_rendered_overlay() {
         presentation.screens.player_list.as_ref().unwrap().passes(),
         1
     );
+    runtime
+        .session
+        .player_roster
+        .set_level_name("New World".into());
+    let renamed = frame(&mut presentation, &player, &runtime);
+    assert_ne!(shown.vertices, renamed.vertices);
     runtime.session.player_roster.set_entries(names(3));
     let changed = frame(&mut presentation, &player, &runtime);
     assert_ne!(shown.vertices, changed.vertices);
@@ -76,6 +68,7 @@ fn hold_release_roster_changes_and_chat_focus_drive_the_rendered_overlay() {
     );
     runtime.begin_session(2);
     assert!(!runtime.player_list_held());
+    assert!(runtime.session.player_roster.level_name().is_empty());
     assert!(runtime.known_player_names().is_empty());
     frame(&mut presentation, &player, &runtime);
     assert!(presentation.screens.player_list.is_none());
@@ -103,13 +96,16 @@ fn touch_toggle_survives_keyboard_release_and_resets_with_the_session() {
 #[test]
 fn touch_roster_heading_stays_below_utility_buttons_on_first_paint() {
     for size in [[1280, 720], [1080, 1920]] {
-        let mut presentation = mini_engine_presentation();
-        enable_empty_hud(&mut presentation);
+        let mut presentation = mini_hud_presentation();
         let safe = ui::SafeArea::new(12., 8., 14., 6.).unwrap();
         presentation.set_safe_area(safe);
         presentation.enable_touch_controls(true);
         let mut runtime = UiRuntime::new(1);
         runtime.session.player_roster.set_entries(names(8));
+        runtime
+            .session
+            .player_roster
+            .set_level_name("Example World".into());
         runtime.toggle_touch_player_list();
         let dpi = DpiScale::new(1.).unwrap();
         presentation
@@ -127,7 +123,7 @@ fn touch_roster_heading_stays_below_utility_buttons_on_first_paint() {
             )
             .expect("chat button is reachable");
         assert_eq!(chat.hit_id, semantic_input::touch::CHAT);
-        let nodes = &presentation.last_frame.as_ref().unwrap().nodes;
+        let nodes = &presentation.publication.last_frame.as_ref().unwrap().nodes;
         let mut tree = ui::UiTree::new(nodes.clone()).unwrap();
         let viewport = ui::UiRect::new(
             ui::UiPoint::new(0., 0.).unwrap(),
@@ -151,8 +147,7 @@ fn touch_roster_heading_stays_below_utility_buttons_on_first_paint() {
 #[test]
 fn saved_utility_positions_leave_a_visible_clear_roster_region() {
     for size in [[1280, 720], [1080, 1920]] {
-        let mut presentation = mini_engine_presentation();
-        enable_empty_hud(&mut presentation);
+        let mut presentation = mini_hud_presentation();
         let safe = ui::SafeArea::new(12., 8., 14., 6.).unwrap();
         presentation.set_safe_area(safe);
         presentation.enable_touch_controls(true);
@@ -180,7 +175,7 @@ fn saved_utility_positions_leave_a_visible_clear_roster_region() {
                 )
                 .unwrap();
             assert_eq!(chat.hit_id, semantic_input::touch::CHAT);
-            let nodes = &presentation.last_frame.as_ref().unwrap().nodes;
+            let nodes = &presentation.publication.last_frame.as_ref().unwrap().nodes;
             let mut tree = ui::UiTree::new(nodes.clone()).unwrap();
             let viewport = ui::UiRect::new(
                 ui::UiPoint::new(0., 0.).unwrap(),

@@ -11,6 +11,7 @@ use super::fixtures::classify;
 use {super::*, inventory::crossbow_animation_frame};
 
 mod admission;
+mod armor_equip;
 mod crossbow;
 mod frame_order;
 mod progress;
@@ -20,6 +21,8 @@ mod riptide;
 mod rockets;
 mod server_flag;
 mod server_flag_model;
+mod server_repeat;
+mod use_on;
 
 fn crossbow_duration() -> u32 {
     match classify("minecraft:crossbow", false, 0, None).unwrap() {
@@ -114,6 +117,7 @@ fn frame(tick: u64, held: bool) -> UseFrame {
         inventory_revision: Some(1),
         charge_projectile: None,
         press_consumed: false,
+        target_takes_use: false,
     }
 }
 
@@ -311,6 +315,25 @@ fn a_depleted_crossbow_charge_ends_without_a_packet() {
     assert!(runtime.step(&crossbow(60)).packets.is_empty());
 }
 
+/// A press made while a charge is still running does nothing, even on the tick the charge
+/// completes: vanilla ignores presses while an item is in use, so the newly loaded crossbow does
+/// not fire from it.
+#[test]
+fn a_press_on_the_tick_a_crossbow_charge_completes_does_not_fire() {
+    let crossbow = |tick| UseFrame {
+        air_use: classify("minecraft:crossbow", false, 0, None),
+        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow),
+        ..frame(tick, true)
+    };
+    let mut runtime = ItemUseRuntime::default();
+    runtime.observe_press(true);
+    assert!(runtime.step(&crossbow(10)).started);
+    runtime.observe_press(true);
+    let completed = runtime.step(&crossbow(35));
+    assert_eq!(kinds(&completed), Vec::<&str>::new());
+    assert!(!runtime.is_using());
+}
+
 /// Without ammunition vanilla still sends click-air, but no use starts or releases.
 #[test]
 fn a_bow_without_arrows_sends_click_air_but_never_starts() {
@@ -388,6 +411,7 @@ fn unpredicted_item_use_rejects_consumed_unverified_and_empty_selections() {
     for rejected in [
         UseFrame {
             press_consumed: true,
+            target_takes_use: false,
             ..frame(100, true)
         },
         UseFrame {
@@ -445,6 +469,7 @@ fn switching_slot_stops_silently_and_consumed_presses_do_nothing() {
     runtime.observe_press(true);
     let consumed = runtime.step(&UseFrame {
         press_consumed: true,
+        target_takes_use: false,
         ..frame(110, true)
     });
     assert!(consumed.packets.is_empty() && !runtime.is_using());
@@ -569,13 +594,26 @@ fn an_active_use_slows_movement_until_it_ends() {
     assert_eq!(runtime.movement_modifier(), Some(1.0));
 }
 
-/// A server menu item (no use behavior) sends a plain click-air on press and every 200 ms held.
+/// Repeating a sword's click-air while Use stays down would renew the rearm that delays attacks.
 #[test]
-fn a_custom_menu_item_sends_click_air_and_repeats_while_held() {
-    let menu = |tick, held| UseFrame {
-        air_use: None,
-        ..item_frame(tick, held, selection(0, MENU_ITEM), "zeqa:item.ffa")
-    };
+fn a_held_sword_sends_click_air_only_on_its_press() {
+    const IRON_SWORD: i32 = 309;
+    let sword = |tick| item_frame(tick, true, selection(0, IRON_SWORD), "minecraft:iron_sword");
+    let mut runtime = ItemUseRuntime::default();
+    runtime.observe_press(true);
+    assert_eq!(kinds(&runtime.step(&sword(100))), ["use"]);
+    let rearm = runtime.rearm_millis();
+    assert!(rearm.is_some());
+    for tick in 101..=130 {
+        assert!(runtime.step(&sword(tick)).packets.is_empty(), "tick {tick}");
+    }
+    assert_eq!(runtime.rearm_millis(), rearm);
+}
+
+/// A server menu item (no use behavior) sends a plain click-air on each press, never from a hold.
+#[test]
+fn a_custom_menu_item_sends_click_air_once_per_press() {
+    let menu = |tick, held| item_frame(tick, held, selection(0, MENU_ITEM), "zeqa:item.ffa");
     let mut runtime = ItemUseRuntime::default();
     runtime.observe_press(true);
     let pressed = runtime.step(&menu(100, true));
@@ -588,13 +626,12 @@ fn a_custom_menu_item_sends_click_air_and_repeats_while_held() {
     assert_eq!(item_use.slot, 0);
     assert_eq!(item_use.item.network_id, MENU_ITEM);
 
-    // 200 ms re-arm: ticks 101..=104 are at most 200 ms later.
-    for tick in 101..=104 {
+    for tick in 101..=119 {
         assert!(runtime.step(&menu(tick, true)).packets.is_empty());
     }
-    assert_eq!(kinds(&runtime.step(&menu(105, true))), ["use"]);
-    assert!(runtime.step(&menu(106, false)).packets.is_empty());
     assert!(runtime.step(&menu(120, false)).packets.is_empty());
+    runtime.observe_press(true);
+    assert_eq!(kinds(&runtime.step(&menu(121, true))), ["use"]);
 }
 
 /// A thrown snowball swings and reports the decrement; the next throw starts from the predicted
@@ -740,6 +777,26 @@ fn eating_completes_silently_repeats_while_held_and_releases_early() {
     assert!(!runtime.is_using());
 }
 
+/// While the aimed block's own use takes a held Use, an eat that completes does not restart from
+/// the hold, and aiming away resumes it: vanilla's build action gives an interactive block the use
+/// before the held item.
+#[test]
+fn a_held_eat_yields_its_repeat_to_an_interactive_block() {
+    let bread = |tick, target_takes_use| UseFrame {
+        target_takes_use,
+        ..item_frame(tick, true, stack(0, 257, 8), "minecraft:bread")
+    };
+    let mut runtime = ItemUseRuntime::default();
+    runtime.observe_press(true);
+    assert!(runtime.step(&bread(100, false)).started);
+    let completed = runtime.step(&bread(132, true));
+    assert!(completed.packets.is_empty() && !runtime.is_using());
+    assert!(runtime.step(&bread(140, true)).packets.is_empty());
+    let resumed = runtime.step(&bread(141, false));
+    assert_eq!(kinds(&resumed), ["use"]);
+    assert!(resumed.started);
+}
+
 /// A full player's food sends click-air but starts no use.
 #[test]
 fn food_without_appetite_does_not_start() {
@@ -829,6 +886,7 @@ fn a_dropped_press_names_its_reason() {
     assert_eq!(runtime.press_drop_reason(&frame(100, true)), None);
     let consumed = UseFrame {
         press_consumed: true,
+        target_takes_use: false,
         ..frame(100, true)
     };
     assert_eq!(

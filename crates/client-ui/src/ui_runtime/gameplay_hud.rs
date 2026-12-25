@@ -25,6 +25,9 @@ const EFFECT_ID_POISON: i32 = 19;
 const EFFECT_ID_WITHER: i32 = 20;
 const EFFECT_ID_FATAL_POISON: i32 = 25;
 
+/// Effects blink through their final 10 s (200 ticks).
+pub(super) const EFFECT_BLINK_TICKS: u64 = 200;
+
 /// Whether the shared registry admits a persistent HUD icon for this effect.
 pub const fn is_renderable_effect_id(effect_id: i32) -> bool {
     match assets::effect_descriptor(effect_id) {
@@ -63,6 +66,14 @@ impl HudEffect {
             (Some(expires), Some(now)) => Some(expires.saturating_sub(now)),
             _ => None,
         }
+    }
+
+    /// The first tick after `now` at which the effect may draw differently: each one from its
+    /// expiry blink's start to its expiry. None once expired, or when it never expires.
+    pub(super) fn next_change(&self, now: u64) -> Option<u64> {
+        let expires = self.expires_at_tick.filter(|expires| now < *expires)?;
+        let blinks = expires.saturating_sub(EFFECT_BLINK_TICKS - 1);
+        Some(blinks.max(now + 1))
     }
 }
 
@@ -129,7 +140,27 @@ pub struct GameplayHudState {
     diagnostics: GameplayHudDiagnostics,
 }
 
+/// The values local attributes and metadata write, with the diagnostics that count odd ones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LocalValues {
+    air: [Option<i16>; 2],
+    freezing_strength: f32,
+    saturation: Option<f32>,
+    interact_text: bool,
+    diagnostics: GameplayHudDiagnostics,
+}
+
 impl GameplayHudState {
+    pub(super) const fn local_values(&self) -> LocalValues {
+        LocalValues {
+            air: [self.air_supply_ticks, self.max_air_supply_ticks],
+            freezing_strength: self.freezing_strength,
+            saturation: self.saturation,
+            interact_text: self.interact_text,
+            diagnostics: self.diagnostics,
+        }
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }
@@ -158,6 +189,7 @@ impl GameplayHudState {
         Some((current, maximum))
     }
 
+    #[cfg(test)]
     #[must_use]
     pub const fn freezing_strength(&self) -> f32 {
         self.freezing_strength
@@ -324,10 +356,13 @@ impl GameplayHudState {
     /// Drops effects that expired on the authoritative clock. The vanilla
     /// client counts durations down locally; the server's Remove stays the
     /// final authority for early clears.
-    pub fn expire_effects(&mut self, now_tick: Option<u64>) {
-        let Some(now) = now_tick else { return };
+    /// Whether any expired.
+    pub fn expire_effects(&mut self, now_tick: Option<u64>) -> bool {
+        let Some(now) = now_tick else { return false };
+        let before = self.effects.len();
         self.effects
             .retain(|effect| effect.visible_at_tick(Some(now)));
+        self.effects.len() != before
     }
 
     /// Counts one semantically odd attribute value that was skipped.
@@ -435,12 +470,16 @@ impl GameplayHudState {
                 }
             }
             InventoryEvent::Slot(_)
+            | InventoryEvent::Trims(_)
             | InventoryEvent::Transaction(_)
             | InventoryEvent::FurnaceOptions(_)
             | InventoryEvent::RecipeUnlocks(_)
             | InventoryEvent::CraftingRules(_)
+            | InventoryEvent::ArmorDamage(_)
             | InventoryEvent::Options(_) => {}
-            InventoryEvent::Trade(_) => {}
+            InventoryEvent::Trade(_)
+            | InventoryEvent::VirtualOpen(_)
+            | InventoryEvent::VirtualClose(_) => {}
             // SelectedSlot is consumed by the caller's slot-precedence logic;
             // the remaining container events are not modeled yet.
             InventoryEvent::SelectedSlot(_)

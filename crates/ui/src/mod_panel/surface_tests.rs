@@ -31,7 +31,7 @@ fn panels_require_a_surface_and_reject_removed_native_layout_fields() {
 
 /// A surface-only panel shaped like a packet mod's menu validates without native fields.
 #[test]
-fn surface_only_packet_menu_panels_validate() {
+fn surface_only_panels_validate() {
     let document = serde_json::json!({"namespace":"lunar","root":{"type":"panel","controls":[
         {"toggle":{"type":"button","size":[20,10],"button_mappings":[{"from_button_id":
             "button.menu_select","to_button_id":"mod.control:0","mapping_type":"pressed"}]}},
@@ -39,7 +39,7 @@ fn surface_only_packet_menu_panels_validate() {
             "binding_name_override":"#offset"}]}}
     ]}});
     let panel: Panel = serde_json::from_value(serde_json::json!({
-        "show_gameplay_hud":true,"toggle_key":"RightShift","motion":true,"capture_key":false,
+        "show_gameplay_hud":true,"motion":true,"capture_key":false,
         "reference_size":[495,304],
         "controls":[{"kind":"toggle","id":"aim","label":"Aim","value":false}],
         "surface":{"screen":"lunar.root","document":document.to_string(),
@@ -100,7 +100,7 @@ fn widget_colors_are_optional_bounded_channels() {
     assert!(serde_json::from_value::<WidgetColors>(serde_json::json!({"tint":[1,1,1,1]})).is_err());
 }
 
-/// Panels retain 256 bindings; HUD surfaces retain 512.
+/// Panels retain 384 bindings and, separately, 384 transitions; HUD surfaces retain 512.
 #[test]
 fn panel_and_hud_surfaces_have_separate_binding_budgets() {
     let mut surface = surface("mod.close");
@@ -119,6 +119,19 @@ fn panel_and_hud_surfaces_have_separate_binding_budgets() {
         .map(|i| (format!("#value_{i}"), SurfaceValue::Number(i as f64)))
         .collect();
     assert!(surface.validate_bindings_as(SurfaceRole::Hud).is_err());
+    surface.bindings.clear();
+    let transition = SurfaceTransition {
+        duration: 0.,
+        easing: TransitionEasing::default(),
+        from: None,
+        exit: None,
+    };
+    surface.transitions = (0..MAX_SURFACE_BINDINGS)
+        .map(|i| (format!("#value_{i}"), transition.clone()))
+        .collect();
+    surface.validate_bindings().unwrap();
+    surface.transitions.insert("#excess".into(), transition);
+    assert!(surface.validate_bindings().is_err());
 }
 
 /// A HUD document's root and named controls with `children`.

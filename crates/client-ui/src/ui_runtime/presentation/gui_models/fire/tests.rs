@@ -19,8 +19,8 @@ fn flame_frames_retain_original_texels_and_animate_without_texture_rebuilds() {
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     presentation.gui_models.enabled = true;
     let source = texture();
-    presentation.set_gui_fire_texture(Some(&source)).unwrap();
-    let textures = Arc::clone(&presentation.textures);
+    presentation.set_gui_fire_texture(Some(&source));
+    let textures = Arc::clone(&presentation.images.textures);
     let frames = presentation.gui_models.fire.frames.clone();
     assert_eq!(frames.len(), 2);
     for (frame, icon) in frames.iter().enumerate() {
@@ -35,7 +35,7 @@ fn flame_frames_retain_original_texels_and_animate_without_texture_rebuilds() {
             );
         }
     }
-    presentation.player_preview_view = player_preview::PreviewView::Hud;
+    presentation.preview.player_preview_view = player_preview::PreviewView::Hud;
     presentation.gui_models.live_player.fire_size = Some([0.6, 1.8]);
     presentation.gui_models.live_player.outer_y = player_preview::HUD_SWIM_OFFSET;
     for frame in [1, 1, 0, 0, 1] {
@@ -46,31 +46,31 @@ fn flame_frames_retain_original_texels_and_animate_without_texture_rebuilds() {
             .observe((1, 1, 1), true, frames.len());
         assert_eq!(
             presentation
-                .gui_fire_frame(presentation.player_preview_view)
+                .gui_fire_frame(presentation.preview.player_preview_view)
                 .unwrap()
                 .texture,
             frames[frame]
         );
         assert_eq!(
             presentation
-                .gui_fire_frame(presentation.player_preview_view)
+                .gui_fire_frame(presentation.preview.player_preview_view)
                 .unwrap()
                 .outer_y,
             player_preview::HUD_SWIM_OFFSET
         );
     }
-    assert!(Arc::ptr_eq(&textures, &presentation.textures));
+    assert!(Arc::ptr_eq(&textures, &presentation.images.textures));
     presentation.gui_models.live_player.fire_size = None;
     assert!(
         presentation
-            .gui_fire_frame(presentation.player_preview_view)
+            .gui_fire_frame(presentation.preview.player_preview_view)
             .is_none()
     );
     presentation.gui_models.live_player.fire_size = Some([0.6, 1.8]);
-    presentation.player_preview_view = player_preview::PreviewView::default();
+    presentation.preview.player_preview_view = player_preview::PreviewView::default();
     assert!(
         presentation
-            .gui_fire_frame(presentation.player_preview_view)
+            .gui_fire_frame(presentation.preview.player_preview_view)
             .is_none()
     );
 }
@@ -80,17 +80,17 @@ fn optional_flame_texture_can_be_replaced_removed_or_rejected_without_accumulati
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let mut texture = texture();
-    presentation.set_gui_fire_texture(Some(&texture)).unwrap();
+    presentation.set_gui_fire_texture(Some(&texture));
     let pages = presentation.gui_models.sources.pages.len();
     texture.rgba8 = vec![255; texture.rgba8.len()].into();
-    presentation.set_gui_fire_texture(Some(&texture)).unwrap();
+    presentation.set_gui_fire_texture(Some(&texture));
     assert_eq!(presentation.gui_models.sources.pages.len(), pages);
     assert_eq!(presentation.gui_models.fire.frames.len(), 2);
     texture.height = 17;
-    presentation.set_gui_fire_texture(Some(&texture)).unwrap();
+    presentation.set_gui_fire_texture(Some(&texture));
     assert!(presentation.gui_models.sources.pages.is_empty());
     assert!(presentation.gui_models.fire.frames.is_empty());
-    presentation.set_gui_fire_texture(None).unwrap();
+    presentation.set_gui_fire_texture(None);
     assert!(presentation.gui_models.sources.pages.is_empty());
 }
 
@@ -119,7 +119,7 @@ fn review_actor_flames_reclaim_pages_from_optional_block_models() {
     let side = render_model::UI_MODEL_ATLAS_SIDE;
     let page =
         UiTexturePage::owned([side; 2], vec![255; (side * side * 4) as usize].into()).unwrap();
-    let first = (presentation.textures.dynamic_start() + MODEL_PAGE) as u16;
+    let first = (presentation.images.textures.dynamic_start() + MODEL_PAGE) as u16;
     let required = IconRef {
         color_mask: None,
         page: first,
@@ -130,8 +130,8 @@ fn review_actor_flames_reclaim_pages_from_optional_block_models() {
         page: first + 1,
         ..required
     };
-    let required_mesh = item_gui::cube([required; 6]).unwrap();
-    let optional_mesh = item_gui::cube([optional; 6]).unwrap();
+    let required_mesh = item_gui::cube([required; 6], Default::default()).unwrap();
+    let optional_mesh = item_gui::cube([optional; 6], Default::default()).unwrap();
     presentation.gui_models = GuiModels {
         enabled: true,
         sources: PreparedGuiModels {
@@ -153,9 +153,7 @@ fn review_actor_flames_reclaim_pages_from_optional_block_models() {
         ..Default::default()
     };
     let source = texture();
-    presentation
-        .set_gui_fire_texture(Some(&source))
-        .expect("optional block meshes must leave room for actor flames");
+    presentation.set_gui_fire_texture(Some(&source));
     assert_eq!(presentation.gui_models.fire.frames.len(), 2);
     assert_eq!(presentation.gui_models.sources.pages.len(), 2);
     assert!(Arc::ptr_eq(
@@ -178,7 +176,7 @@ fn review_actor_flames_reclaim_pages_from_optional_block_models() {
             .any(|icon| icon.page == optional.page)
     );
     let frame = presentation.gui_models.fire.frames[0];
-    let page = &presentation.textures.pages()[usize::from(frame.page)];
+    let page = &presentation.images.textures.pages()[usize::from(frame.page)];
     let start = (usize::from(frame.uv[1]) * side as usize + usize::from(frame.uv[0])) * 4;
     assert_eq!(&page.pixels()[start..start + 4], &source.rgba8[..4]);
     let frame_side = side / 2;
@@ -191,10 +189,10 @@ fn review_actor_flames_reclaim_pages_from_optional_block_models() {
             .collect::<Vec<_>>()
             .into(),
     };
-    presentation.set_gui_fire_texture(Some(&large)).unwrap();
+    presentation.set_gui_fire_texture(Some(&large));
     assert_eq!(presentation.gui_models.fire.frames.len(), 4);
     assert_eq!(presentation.gui_models.sources.pages.len(), 5);
-    presentation.set_gui_fire_texture(None).unwrap();
+    presentation.set_gui_fire_texture(None);
     assert_eq!(presentation.gui_models.sources.pages.len(), 1);
 }
 
@@ -202,11 +200,65 @@ fn review_actor_flames_reclaim_pages_from_optional_block_models() {
 fn exhausted_required_pages_clear_previous_flame_frame_addresses() {
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
-    presentation.set_gui_fire_texture(Some(&texture())).unwrap();
+    presentation.set_gui_fire_texture(Some(&texture()));
     assert!(!presentation.gui_models.fire.frames.is_empty());
     let page = presentation.gui_models.sources.pages[0].clone();
     presentation.gui_models.sources.pages = vec![page; MODEL_PAGES];
     presentation.gui_models.fire.pages_start = None;
-    assert!(presentation.install_gui_fire().is_err());
+    presentation.install_gui_fire();
     assert!(presentation.gui_models.fire.frames.is_empty());
+}
+
+// Local-only: installed item artwork fits without sprite fallbacks and leaves room for the
+// installed actor flame, as at startup.
+#[test]
+fn installed_item_models_leave_room_for_installed_actor_flames() {
+    use crate::test_support::fixture_hud;
+    use assets::{RuntimeEquipmentCatalog, RuntimeIconCatalog, carriers};
+    let compiled = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(carriers::COMPILED_DIR);
+    let read = |carrier: &carriers::Carrier| {
+        let path = compiled.join(carrier.output);
+        std::fs::read(&path).map_err(|_| {
+            eprintln!(
+                "skipping installed_item_models_leave_room_for_installed_actor_flames: missing {}; run make assets",
+                path.display()
+            );
+        })
+    };
+    let (Ok(world), Ok(entities), Ok(icons), Ok(equipment), Ok(particles)) = (
+        read(&carriers::WORLD),
+        read(&carriers::ENTITY),
+        read(&carriers::ICON),
+        read(&carriers::EQUIPMENT),
+        read(&carriers::PARTICLE),
+    ) else {
+        return;
+    };
+    let world = assets::RuntimeAssets::decode(&world).unwrap();
+    let entities = assets::RuntimeEntityAssets::decode(&entities).unwrap();
+    let icons = Arc::new(RuntimeIconCatalog::decode(&icons).unwrap());
+    let particles = assets::RuntimeParticleAssets::decode(&particles).unwrap();
+    let flame = particles.texture(assets::ACTOR_FLAME_TEXTURE).unwrap();
+    let mut presentation = UiPresentationRuntime::with_hud_and_icons(
+        ui_engine::test_support::fixture_font(),
+        fixture_hud(),
+        icons,
+    )
+    .unwrap();
+    presentation.set_equipment_catalog(Some(Arc::new(
+        RuntimeEquipmentCatalog::decode(&equipment).unwrap(),
+    )));
+    presentation.set_gui_models(&world, &entities).unwrap();
+    assert_eq!(
+        presentation.gui_models.sources.fallbacks,
+        Default::default(),
+        "installed item artwork must fit the model atlas"
+    );
+    presentation.set_gui_fire_texture(Some(flame));
+    assert_eq!(
+        presentation.gui_models.fire.frames.len(),
+        (flame.height / flame.width) as usize
+    );
 }

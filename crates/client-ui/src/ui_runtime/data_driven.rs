@@ -39,6 +39,7 @@ pub struct DataDrivenUi {
     shown: u64,
     /// The showing screen's control taking text or showing its options.
     focus: Option<actions::Focus>,
+    text_activation: u64,
     /// A screen closed this frame: it keeps the frame's input, so screens updating after it
     /// cannot act on keys and clicks it already handled.
     closing: bool,
@@ -91,23 +92,34 @@ impl DataDrivenUi {
     pub(super) fn take_packet(&mut self) -> Option<Packet> {
         self.outgoing.pop_front()
     }
+
+    /// Whether a packet waits for [`Self::take_packet`].
+    pub(super) fn has_packet(&self) -> bool {
+        !self.outgoing.is_empty()
+    }
 }
 
 impl UiRuntime {
+    /// The host's screens [`Self::observe_host_screens`] last recorded.
+    pub fn observed_host_screens(&self) -> SceneHost {
+        self.session.data_driven.host
+    }
+
     /// Records the host's screens as this frame starts, which screen requests answered from UI
     /// events read along with the runtime's own screens.
     pub fn observe_host_screens(&mut self, host: SceneHost) {
         self.session.data_driven.host = host;
     }
 
-    /// Whether the top screen shows a menu, so a screen request must answer busy: vanilla
-    /// refuses one while a menu screen is showing.
+    /// Whether the top screen shows a menu, or the command block editor asked for earlier in the
+    /// server's order will, so a screen request must answer busy: vanilla refuses one while a
+    /// menu screen is showing.
     pub(super) fn data_driven_busy(&self, player_runtime: &player_state::PlayerState) -> bool {
         let host = SceneHost {
             loading: self.loading_screen,
             ..self.session.data_driven.host
         };
-        self.shows_menu(player_runtime, host)
+        self.shows_menu(player_runtime, host) || self.command_block_shows_menu()
     }
 
     /// Applies a DDUI event. `busy` is true while a menu screen shows.

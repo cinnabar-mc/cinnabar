@@ -1,8 +1,12 @@
 //! Composes actor layers in draw order and applies final visibility and cosmetic routes.
 use super::*;
 use crate::presentation::{
-    actors::ActorPresentationBatch, cape::CapeState, entity_layers::LayerPoseCache,
-    equipment::ActorEquipmentInput, skin_layers::ActorLayerCache, skin_rig::SkinRigCache,
+    actors::ActorPresentationBatch,
+    cape::CapeState,
+    entity_layers::LayerPoseCache,
+    equipment::{ActorEquipmentInput, RemoteEquipment},
+    skin_layers::ActorLayerCache,
+    skin_rig::SkinRigCache,
 };
 
 /// Sampled actor poses used by equipment, capes and skin layers.
@@ -35,9 +39,11 @@ impl<'a> LayerPoses<'a> {
 pub(super) struct LayerCaches<'a> {
     pub layer_poses: &'a mut LayerPoseCache,
     pub equipment: Option<&'a mut EquipmentRuntime>,
+    pub remote_equipment: &'a mut RemoteEquipment,
     pub cape_state: &'a mut CapeState,
     pub skin_layers: &'a mut ActorLayerCache,
     pub skin_rigs: &'a mut SkinRigCache,
+    pub profiler: Option<&'a RuntimeStageProfiler>,
 }
 
 /// Attaches equipment to unmasked poses, then masks the body before composing capes.
@@ -58,7 +64,7 @@ pub(super) fn attach(
         local_runtime_id,
         local_equipment: _,
         java_posed,
-        combat_visuals: _,
+        combat_visuals,
         local_emote_pose: _,
         remote_emote_poses: _,
         native_body_sampled,
@@ -69,56 +75,56 @@ pub(super) fn attach(
     let LayerCaches {
         layer_poses,
         mut equipment,
+        remote_equipment,
         cape_state,
         skin_layers,
         skin_rigs,
+        profiler,
     } = caches;
     let (partial_tick, delta_seconds, glint_settings) = frame;
+    let equipping = profiler.map(|profiler| profiler.time(RuntimeStage::ActorEquipment));
     let wearing_elytra = if let (Some(equipment), Some(stream)) = (equipment.as_deref_mut(), stream)
     {
         equipment_layers::attach(
             batch,
-            equipment,
+            (equipment, &mut *remote_equipment),
             stream,
             render_frame.as_deref_mut(),
             &poses,
-            (partial_tick, delta_seconds, glint_settings),
-            |body, runtime_skin, render_frame| {
-                let runtime_id = body.input.identity.runtime_id;
-                let render_frame = render_frame?;
-                let layers = if let Some(pose) = poses.emote(runtime_id) {
-                    std::borrow::Cow::Borrowed(pose.render.as_slice())
-                } else if local_coverage && runtime_id == local_runtime_id {
-                    stream.authority().actor_ui_layers(runtime_id)?.render
-                } else {
-                    render_frame.layers_with_skin(runtime_id)?.render
-                };
-                Some(crate::presentation::entity_layers::controller_style(
+            (partial_tick, delta_seconds, glint_settings, local_coverage),
+            |body, runtime_skin, layers| {
+                crate::presentation::entity_layers::controller_style(
                     body,
-                    &layers,
+                    layers,
                     artwork,
                     layer_poses,
                     runtime_skin,
-                ))
+                )
             },
         )
     } else {
         Default::default()
     };
+    drop(equipping);
+    let _layering = profiler.map(|profiler| profiler.time(RuntimeStage::ActorLayers));
     let mut layers_of = |runtime_id| {
         let render_frame = render_frame.as_mut()?;
-        if let Some(pose) = poses.emote(runtime_id) {
-            Some(std::borrow::Cow::Borrowed(pose.render.as_slice()))
-        } else if local_coverage && runtime_id == local_runtime_id {
-            stream?
-                .authority()
-                .actor_ui_layers(runtime_id)
-                .map(|layers| layers.render)
+        let layers = if local_coverage && runtime_id == local_runtime_id {
+            Arc::new(stream?.authority().actor_ui_layers(runtime_id)?)
         } else {
-            render_frame
-                .layers_with_skin(runtime_id)
-                .map(|layers| layers.render)
-        }
+            render_frame.layers_with_skin(runtime_id)?
+        };
+        let Some(pose) = poses.emote(runtime_id) else {
+            return Some(layers);
+        };
+        Some(Arc::new(actor_animation::ActorRenderLayers {
+            render: std::borrow::Cow::Borrowed(pose.render.as_slice()),
+            // Composing controller layers reads no persona layers.
+            skin: std::borrow::Cow::Borrowed(&[]),
+            visibility: layers.visibility,
+            held_item_scale: layers.held_item_scale,
+            head_rotation: layers.head_rotation,
+        }))
     };
     // Equipment inherits animation poses before body-only visibility masks are applied.
     crate::presentation::entity_layers::apply_render_layers_cached(
@@ -127,9 +133,12 @@ pub(super) fn attach(
         artwork,
         layer_poses,
     );
-    for body in &mut batch.submissions {
-        if body.material.glint.texture == render_model::GlintTexture::Item {
-            equipment_layers::animate_glint(body, partial_tick, glint_settings);
+    for submission in &mut batch.submissions {
+        submission.material.glint.select_profile(combat_visuals);
+        if submission.material.state.is_some_and(|state| state.glint) {
+            equipment_layers::animate_material_glint(submission, partial_tick, glint_settings);
+        } else if submission.material.glint.texture == render_model::GlintTexture::Item {
+            equipment_layers::animate_glint(submission, partial_tick, glint_settings);
         }
     }
     if let (Some(stream), Some((cape, preparation))) = (stream, cape_state.rig(entity_assets)) {
@@ -198,29 +207,35 @@ pub(super) fn attach(
             skin_rigs,
             |geometry| new_geometries.push(geometry),
             |draw, location| {
-                let slot = match draw.input.identity.layer {
-                    crate::presentation::equipment::LAYER_MAIN_HAND => 0,
-                    crate::presentation::equipment::LAYER_OFF_HAND => 1,
-                    _ => return None,
+                use crate::presentation::equipment::{
+                    LAYER_MAIN_HAND, LAYER_OFF_HAND, armor_slot_index, is_armor_layer,
                 };
-                let remote;
-                let input = if draw.input.identity.runtime_id == local_runtime_id {
+                let layer = draw.input.identity.layer;
+                if layer != LAYER_MAIN_HAND && layer != LAYER_OFF_HAND && !is_armor_layer(layer) {
+                    return None;
+                }
+                let equipment = equipment.as_deref_mut()?;
+                let location = location?;
+                let runtime_id = draw.input.identity.runtime_id;
+                let input = if runtime_id == local_runtime_id {
                     poses.local_equipment
                 } else {
-                    remote = crate::presentation::equipment::remote_input(
-                        stream,
-                        draw.input.identity.runtime_id,
-                    );
-                    &remote
+                    &*remote_equipment.resolve(stream, runtime_id)
                 };
-                let item = if slot == 0 {
-                    input.main.as_ref()
-                } else {
-                    input.off.as_ref()
+                let item = match layer {
+                    LAYER_MAIN_HAND => input.main.as_ref(),
+                    LAYER_OFF_HAND => input.off.as_ref(),
+                    _ => input
+                        .armor
+                        .get(armor_slot_index(layer)?)
+                        .and_then(Option::as_ref),
                 }?;
-                equipment
-                    .as_deref_mut()?
-                    .shield_raster(item, artwork, location?, draw.input.rig)
+                if let Some(raster) =
+                    equipment.trim_draw(item, artwork, location, draw, is_armor_layer(layer))
+                {
+                    return Some(raster);
+                }
+                equipment.shield_raster(item, artwork, location, draw.input.rig)
             },
         )
     {
@@ -228,14 +243,37 @@ pub(super) fn attach(
     }
 }
 
+/// The facts mod presentation rules select `actor` by.
+pub fn mod_actor_facts(
+    authority: &client_world::WorldAuthority,
+    actor: &client_world::ActorSnapshot,
+) -> ui::mod_presentation::ActorFacts {
+    ui::mod_presentation::ActorFacts {
+        runtime_id: actor.runtime_id,
+        player: matches!(actor.kind, protocol::ActorKind::Player { .. }),
+        local: actor.runtime_id == authority.local_player_runtime_id(),
+        riding: authority.ridden_unique_id(actor.unique_id).is_some(),
+    }
+}
+
+/// What the drawn actors need from the effect passes after styling, learned while each is looked
+/// up, so a pass no actor needs is skipped whole.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct EffectNeeds {
+    pub burning: bool,
+    /// Some actor is not a player, and so may carry or wear a block.
+    pub carried_blocks: bool,
+}
+
 /// Applies cosmetic overlays before hiding body layers, leaving armor and held items visible.
 pub(super) fn apply_style_and_visibility(
     batch: &mut ActorPresentationBatch,
     stream: Option<&WorldStream>,
     style: Option<&ActorPresentationStyle>,
-) {
+) -> EffectNeeds {
+    let mut needs = EffectNeeds::default();
     if style.is_none() && stream.is_none() {
-        return;
+        return needs;
     }
     // Each submission's overlay and route depend only on itself, so one pass with one lookup
     // per run of an actor's adjacent layers matches separate style and visibility passes.
@@ -247,27 +285,24 @@ pub(super) fn apply_style_and_visibility(
             _ => {
                 let actor = stream.and_then(|stream| stream.authority().actor(identity.runtime_id));
                 looked_up = Some((identity.runtime_id, actor));
+                if let Some(actor) = actor {
+                    needs.burning |= actor.is_on_fire();
+                    needs.carried_blocks |=
+                        !matches!(actor.kind, protocol::ActorKind::Player { .. });
+                }
                 actor
             }
         };
         if !submission.material.allows_overlay() {
             submission.overlay_rgba8 = 0;
-        } else if let Some(style) = style {
+        } else if let Some(((style, actor), stream)) = style.zip(actor).zip(stream) {
             let armor = (3..=6).contains(&identity.layer);
-            let hurt = actor.is_some_and(|actor| actor.hurt_overlay_active());
-            let tint = actor.and_then(|actor| {
-                style.presentation.tint(
-                    identity.runtime_id,
-                    matches!(actor.kind, protocol::ActorKind::Player { .. }),
-                )
-            });
-            if let Some(color) = cosmetic_overlay(
-                &style.presentation.hurt_overlay,
-                hurt,
-                armor,
-                submission.overlay_rgba8 != 0,
-                tint,
-            ) {
+            let state = ui::mod_presentation::TintState::of(actor.hurt_overlay_active());
+            if let Some(color) = style
+                .presentation
+                .tint(&mod_actor_facts(stream.authority(), actor), state)
+                .and_then(|tint| tint.overlay(state, armor, submission.overlay_rgba8 != 0))
+            {
                 submission.overlay_rgba8 = render_model::pack_overlay_rgba8(color);
             }
         }
@@ -282,25 +317,5 @@ pub(super) fn apply_style_and_visibility(
             submission.route = render_model::ActorRigRoute::NoDraw;
         }
     }
-}
-
-/// Selects the mod overlay colour: its damage colours while the actor is hurt, else its tint.
-pub(super) fn cosmetic_overlay(
-    hurt_overlay: &ui::mod_presentation::HurtOverlay,
-    hurt: bool,
-    armor: bool,
-    native_overlay: bool,
-    tint: Option<[f32; 4]>,
-) -> Option<[f32; 4]> {
-    if hurt {
-        if armor {
-            hurt_overlay.armor
-        } else if native_overlay {
-            hurt_overlay.body
-        } else {
-            None
-        }
-    } else {
-        tint
-    }
+    needs
 }

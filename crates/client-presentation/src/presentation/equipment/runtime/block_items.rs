@@ -52,36 +52,15 @@ impl PreparedBlockItems {
         entities: &RuntimeEntityAssets,
         icons: &RuntimeIconCatalog,
     ) -> Arc<Self> {
-        let mut blocks = world.as_deref().map_or_else(
-            || BlockSheets {
-                sheets: Vec::new(),
-                by_visual: BTreeMap::new(),
-                models: BTreeMap::new(),
-            },
-            |world| {
-                let mut blocks =
-                    render_model::equipment::blocks::collect_held(world, entities, icons);
-                blocks.prefer_carried_faces(world, icons);
-                blocks
-            },
-        );
-        let mut carried = BTreeMap::new();
-        for sheet in carried_sheets(entities, icons, &blocks.models) {
-            let index = *carried.entry(sheet.sprite).or_insert_with(|| {
-                let index = blocks.sheets.len();
-                blocks
-                    .sheets
-                    .push(icons.sprites()[sheet.sprite as usize].clone());
-                index
-            });
-            blocks.by_visual.insert(sheet.visual.0, index);
-        }
+        let blocks =
+            render_model::equipment::blocks::prepare_held(world.as_deref(), entities, icons);
         let BlockSheets {
             sheets,
             by_visual,
             models,
         } = blocks;
-        let alpha = alpha::block_alpha_modes(world.as_deref(), &by_visual);
+        let alpha =
+            render_model::equipment::blocks::block_alpha_modes(world.as_deref(), &by_visual);
         let atlas = SpriteAtlas::pack(&sheets);
         Arc::new(Self {
             world,
@@ -92,19 +71,6 @@ impl PreparedBlockItems {
             rasters: atlas.layers,
         })
     }
-}
-
-/// Selects compatible authored carried routes without replacing a shaped block model.
-fn carried_sheets<'a>(
-    entities: &RuntimeEntityAssets,
-    icons: &'a RuntimeIconCatalog,
-    models: &'a BTreeMap<u32, Vec<render_model::ActorRigVertex>>,
-) -> impl Iterator<Item = &'a assets::IconBlockSheet> {
-    let compatible = icons.source_manifest_sha256() == entities.source_manifest_sha256();
-    let visual_count = entities.block_visual_count();
-    icons.block_sheets().iter().filter(move |sheet| {
-        compatible && sheet.visual.0 < visual_count && !models.contains_key(&sheet.visual.0)
-    })
 }
 
 impl PreparedBlockItems {
@@ -204,15 +170,86 @@ impl PreparedBlockItems {
 }
 
 impl EquipmentRuntime {
+    /// Selects the wall origin for the drawn visual and a matching pinned item identity.
+    pub(super) fn first_person_wall(&self, item: &WornItem) -> bool {
+        let Some(visual) = self.held_block_visual(item.kind) else {
+            return false;
+        };
+        assets::registry::pinned_block_model_family(visual) == Some(assets::ModelFamily::Wall)
+            && assets::registry::pinned_block_identity(visual)
+                .is_some_and(|(name, _)| name == item.identifier.as_ref())
+    }
+
+    /// Selects the button placement only for a matching pinned block-item identity.
+    pub(super) fn first_person_button(&self, item: &WornItem) -> bool {
+        let Some(visual) = self.held_block_visual(item.kind) else {
+            return false;
+        };
+        assets::registry::pinned_block_model_family(visual) == Some(assets::ModelFamily::Button)
+            && assets::registry::pinned_block_identity(visual)
+                .is_some_and(|(name, _)| name == item.identifier.as_ref())
+    }
+
+    /// Selects the carried block's first-person turn from its family and active model.
+    pub(super) fn first_person_block_quarter_turn(&self, item: &WornItem) -> bool {
+        if assets::facts::pack::face_slots(&item.identifier)
+            == Some(assets::facts::pack::FaceSlots::Pumpkin)
+        {
+            return true;
+        }
+        let Some(visual) = self.held_block_visual(item.kind) else {
+            return false;
+        };
+        if assets::registry::pinned_block_model_family(visual) == Some(assets::ModelFamily::Stair)
+            && assets::registry::pinned_block_identity(visual)
+                .is_some_and(|(name, _)| name == item.identifier.as_ref())
+        {
+            return true;
+        }
+        self.artwork
+            .blocks
+            .source
+            .world
+            .as_deref()
+            .is_some_and(|world| {
+                world
+                    .resolve(assets::NetworkIdMode::Sequential, visual)
+                    .model_template()
+                    .and_then(|index| world.model_templates().get(index as usize))
+                    .is_some_and(|model| model.flags & assets::MODEL_TEMPLATE_FLAG_STAIR != 0)
+            })
+    }
+
+    /// Retains a three-dimensional block item's emission from its active terrain generation.
+    pub(super) fn first_person_emitted_light(&self, item: &WornItem, block: bool) -> u8 {
+        if !block {
+            return 0;
+        }
+        let Some(visual) = self.held_block_visual(item.kind) else {
+            return 0;
+        };
+        self.artwork
+            .blocks
+            .source
+            .world
+            .as_deref()
+            .map_or(0, |world| {
+                world
+                    .resolve(assets::NetworkIdMode::Sequential, visual)
+                    .light_properties()
+                    .emission()
+            })
+    }
+
     /// Borrows the active carried model source; consumers must match it to their terrain.
     pub(crate) fn prepared_block_items(&self) -> &Arc<PreparedBlockItems> {
-        &self.blocks.source
+        &self.artwork.blocks.source
     }
 
     /// Shares only the immutable inputs needed by the resource-pack worker.
     pub fn block_item_preparer(&self) -> Option<BlockItemPreparer> {
         Some(BlockItemPreparer {
-            world: Arc::clone(self.startup_blocks.source.world.as_ref()?),
+            world: Arc::clone(self.artwork.startup_blocks.source.world.as_ref()?),
             entities: Arc::clone(&self.assets),
             icons: Arc::clone(&self.icons),
         })
@@ -223,23 +260,36 @@ impl EquipmentRuntime {
         &mut self,
         prepared: Option<&crate::prepared_actor_artwork::PlacedBlockItems>,
     ) {
-        let blocks = prepared.unwrap_or(&self.startup_blocks);
-        if Arc::ptr_eq(&self.blocks.source, &blocks.source)
-            && self.blocks.locations == blocks.locations
+        let blocks = prepared.unwrap_or(&self.artwork.startup_blocks);
+        if Arc::ptr_eq(&self.artwork.blocks.source, &blocks.source)
+            && self.artwork.blocks.locations == blocks.locations
         {
             return;
         }
         self.meshes.retain(|key, rig| {
             if matches!(key, MeshKey::Block(_)) {
-                self.free_meshes.extend(*rig);
+                self.mesh_slots.free.extend(*rig);
                 false
             } else {
                 true
             }
         });
         self.pending
-            .retain(|geometry| !self.free_meshes.contains(&geometry.id));
-        self.blocks = blocks.clone();
+            .retain(|geometry| !self.mesh_slots.free.contains(&geometry.id));
+        self.artwork.blocks = blocks.clone();
+        self.worn.frame_reaches.clear();
+    }
+
+    /// The prepared carried visual a held stack draws. A retained stack draws the state it names,
+    /// or, when that state has no prepared art (a turned log), its item's own block.
+    pub(super) fn held_block_visual(&self, kind: HeldKind) -> Option<u32> {
+        match kind {
+            HeldKind::Block(visual) => Some(visual),
+            HeldKind::RetainedBlock { state, item } => state
+                .filter(|state| self.artwork.blocks.source.sheets.contains_key(state))
+                .or(item),
+            HeldKind::Sprite | HeldKind::Other => None,
+        }
     }
 
     /// Resolves a block's sheet and location from the same generation as its model.
@@ -247,8 +297,9 @@ impl EquipmentRuntime {
         &self,
         visual: u32,
     ) -> Option<(usize, Placement, ActorArtworkLocation)> {
-        let index = *self.blocks.source.sheets.get(&visual)?;
+        let index = *self.artwork.blocks.source.sheets.get(&visual)?;
         let placement = self
+            .artwork
             .blocks
             .source
             .placements
@@ -258,7 +309,8 @@ impl EquipmentRuntime {
         Some((
             index,
             placement,
-            self.blocks
+            self.artwork
+                .blocks
                 .locations
                 .get(placement.layer)
                 .copied()
@@ -268,12 +320,17 @@ impl EquipmentRuntime {
 
     /// Returns only the active terrain generation's model, including the absence of one.
     pub(super) fn block_model(&self, visual: u32) -> Option<&[render_model::ActorRigVertex]> {
-        self.blocks.source.models.get(&visual).map(Vec::as_slice)
+        self.artwork
+            .blocks
+            .source
+            .models
+            .get(&visual)
+            .map(Vec::as_slice)
     }
 
     /// Reads alpha policy from the carrier that supplied the active block's pixels.
     pub(super) fn block_alpha_mode(&self, visual: u32) -> Option<render_model::HandItemAlphaMode> {
-        self.blocks.source.alpha.get(&visual).copied()
+        self.artwork.blocks.source.alpha.get(&visual).copied()
     }
 }
 

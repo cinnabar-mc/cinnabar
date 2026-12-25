@@ -107,3 +107,186 @@ fn held_session_artwork_precedes_startup_carried_cubes() {
     assert!(block);
     assert_eq!(restored, base);
 }
+
+#[test]
+fn session_sprites_and_block_sheets_require_their_declared_identifiers() {
+    let (mut runtime, _, _) = block_fixture();
+    let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from);
+    let icons = SessionIcons {
+        icons: [
+            ("custom:diamond_sword", [240, 120, 60, 255]),
+            ("diamond_sword", [20, 40, 80, 255]),
+        ]
+        .into_iter()
+        .map(|(identifier, color)| SessionIcon {
+            identifier: Arc::from(identifier),
+            metadata: 0,
+            width: 1,
+            height: 1,
+            rgba8: Box::new(color),
+        })
+        .collect(),
+        block_sheets: vec![SessionIcon {
+            identifier: "crate".into(),
+            metadata: 0,
+            width,
+            height,
+            rgba8: vec![255; (width * height * 4) as usize].into(),
+        }],
+        ..Default::default()
+    };
+    let staged = StagedSessionIcons::stage_icons(&icons).unwrap();
+    let (_, locations) = ActorArtworkPages::default().with_equipment_rasters(staged.rasters());
+    runtime.set_session_items(None, Some(staged), locations);
+    assert!(
+        runtime
+            .session_sprite("minecraft:diamond_sword", 7)
+            .is_none()
+    );
+    assert!(runtime.session_sprite("other:diamond_sword", 0).is_none());
+    for (identifier, color) in [
+        ("custom:diamond_sword", [240, 120, 60, 255]),
+        ("diamond_sword", [20, 40, 80, 255]),
+    ] {
+        let (index, _, _) = runtime.session_sprite(identifier, 7).unwrap();
+        assert_eq!(
+            runtime.session_sprite_pixels(index).unwrap().rgba8.as_ref(),
+            &color
+        );
+    }
+    assert!(runtime.session_held_block("crate").is_some());
+    assert!(runtime.session_held_block("minecraft:crate").is_none());
+}
+
+/// Installs `icons` as the session's artwork.
+fn install_session_icons(runtime: &mut EquipmentRuntime, icons: SessionIcons) {
+    let items = crate::session_assets::SessionItems {
+        components: Arc::new(Default::default()),
+        icons: Some(Arc::new(icons)),
+    };
+    let staged = StagedSessionIcons::stage(Some(&items)).unwrap();
+    let (_, locations) = ActorArtworkPages::default().with_equipment_rasters(staged.rasters());
+    runtime.set_session_items(Some(&items), Some(staged), locations);
+}
+
+#[test]
+fn held_dials_draw_the_packs_strip_frame_in_both_views() {
+    let (mut runtime, _, mut item) = block_fixture();
+    item.identifier = Arc::from("minecraft:compass");
+    item.kind = HeldKind::Other;
+    let strip = assets::icon::dial::dial_strip("minecraft:compass").unwrap();
+    install_session_icons(
+        &mut runtime,
+        SessionIcons {
+            icons: (0..inventory::COMPASS_FRAMES)
+                .map(|frame| SessionIcon {
+                    identifier: strip.frames_identifier.into(),
+                    metadata: frame,
+                    width: 1,
+                    height: 1,
+                    rgba8: Box::new([frame as u8 * 7, 20, 80, 255]),
+                })
+                .collect(),
+            ..Default::default()
+        },
+    );
+    let mut shown = Vec::new();
+    for frame in [3, 9, 3] {
+        runtime.set_dial_frames(inventory::DialFrames {
+            compass: Some(frame),
+            recovery_compass: None,
+            clock: None,
+        });
+        // The held mesh and the icon mesh both pick the pack's frame, with its dimensions.
+        let (mesh, ..) = runtime.held_mesh(&item, true).expect("pack frame mesh");
+        assert_eq!(runtime.held_icon_mesh(&item).unwrap().0, mesh);
+        assert_eq!(runtime.held_icon_dimensions(&item), Some([1, 1]));
+        shown.push(mesh);
+    }
+    assert_ne!(shown[0], shown[1], "the needle moves between frames");
+    assert_eq!(shown[0], shown[2]);
+}
+
+/// A new session sprite reuses its predecessor's mesh id, so a full catalog must drop the old
+/// mesh rather than draw it with the new artwork.
+#[test]
+fn a_refused_session_sprite_never_draws_its_predecessors_mesh() {
+    let (mut runtime, body, mut item) = block_fixture();
+    item.identifier = Arc::from("fixture:gem");
+    item.kind = HeldKind::Other;
+    let mut hand = render_model::ActorRigFrameBuilder::new([]).unwrap();
+    let mut scene = render_scene::ActorRenderScene::default();
+    // Installs a square sprite, registers its held mesh, and returns the mesh and its draw.
+    let mut hold = |side: u32, hand: &mut render_model::ActorRigFrameBuilder| {
+        install_session_icons(
+            &mut runtime,
+            SessionIcons {
+                icons: vec![SessionIcon {
+                    identifier: Arc::clone(&item.identifier),
+                    metadata: 0,
+                    width: side,
+                    height: side,
+                    rgba8: vec![255; (side * side * 4) as usize].into(),
+                }],
+                ..Default::default()
+            },
+        );
+        let draw = runtime
+            .first_person_item(&body, &item, ItemAnimationState::default())
+            .unwrap()
+            .presentation
+            .submission;
+        let meshes = runtime.take_pending_geometries();
+        assert_eq!(meshes.len(), 1);
+        let mesh = meshes[0].clone();
+        crate::actor_publication::geometry::register_geometries(hand, &mut scene, meshes, None);
+        assert_eq!(scene.geometry(mesh.id), Some(&mesh));
+        (mesh, draw)
+    };
+
+    let (old, draw) = hold(1, &mut hand);
+    assert!(hand.can_draw_submission(&draw));
+    hand.set_vertex_budget(hand.geometry_vertices().len());
+
+    let (new, draw) = hold(2, &mut hand);
+    assert_eq!(new.id, old.id);
+    assert!(new.vertices.len() > old.vertices.len());
+    assert!(!hand.contains_geometry(old.id));
+    assert!(!hand.can_draw_submission(&draw));
+    assert!(hand.build(0.0, None, [draw]).instances.is_empty());
+
+    let (fitting, draw) = hold(1, &mut hand);
+    assert_eq!(hand.geometry(old.id), Some(&fitting));
+    assert_eq!(hand.build(0.0, None, [draw]).instances.len(), 1);
+}
+
+#[test]
+fn faint_texels_of_a_cut_out_icon_are_holes_in_the_hand() {
+    let icon = |identifier: &str| SessionIcon {
+        identifier: identifier.into(),
+        metadata: 0,
+        width: 4,
+        height: 1,
+        rgba8: [0, 1, 2, 255]
+            .into_iter()
+            .flat_map(|alpha| [90, 60, 30, alpha])
+            .collect(),
+    };
+    let icons = SessionIcons {
+        icons: vec![icon("test:gun"), icon("test:dyed")],
+        cut_out: [Arc::from("test:gun")].into(),
+        ..Default::default()
+    };
+    let staged = StagedSessionIcons::stage_icons(&icons).unwrap();
+    let (_, locations) = ActorArtworkPages::default().with_equipment_rasters(staged.rasters());
+    let (mut runtime, _, _) = block_fixture();
+    runtime.set_session_items(None, Some(staged), locations);
+    for (identifier, expected) in [
+        ("test:gun", [0, 0, 255, 255]),
+        ("test:dyed", [0, 1, 2, 255]),
+    ] {
+        let (index, _, _) = runtime.session_sprite(identifier, 0).unwrap();
+        let sprite = runtime.session_sprite_pixels(index).unwrap();
+        assert!(sprite.rgba8.iter().skip(3).step_by(4).eq(&expected));
+    }
+}

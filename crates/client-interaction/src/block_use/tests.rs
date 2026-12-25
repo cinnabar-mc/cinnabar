@@ -7,6 +7,28 @@ use protocol::{
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+#[test]
+fn recent_actor_use_is_session_bound_and_expires() {
+    let mut runtime = super::BlockUseRuntime::default();
+    runtime.record_actor_use(1, 42, std::time::Duration::from_secs(10));
+    assert_eq!(
+        runtime.recent_actor_use(1, std::time::Duration::from_secs(15)),
+        Some(42)
+    );
+    assert_eq!(
+        runtime.recent_actor_use(1, std::time::Duration::from_secs(16)),
+        None
+    );
+    assert_eq!(
+        runtime.recent_actor_use(2, std::time::Duration::from_secs(10)),
+        None
+    );
+    assert_eq!(
+        runtime.recent_actor_use(1, std::time::Duration::from_secs(9)),
+        None
+    );
+}
+
 /// Builds a retained network stack for the adapter fixtures.
 fn network_item(network_id: i32, block_runtime_id: i32) -> NetworkItemStack {
     let extra_data: Arc<[u8]> = Arc::from([]);
@@ -369,4 +391,13 @@ fn short_inventory_content_keeps_empty_hand_use_available() {
     let selected = verified_use_selection(&runtime, &ui).expect("retired tail is known empty");
     assert_eq!(selected.slot, 2);
     assert!(selected.item.is_empty());
+}
+
+#[test]
+fn hand_and_verified_use_keep_their_eligibility_distinct() {
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(7));
+    player.inventory.set_local_selected_slot(0);
+    let ui = UiRuntime::new(7);
+    assert!(gameplay::mining::hand_interaction_selection(&player).is_some());
+    assert!(verified_use_selection(&player, &ui).is_none());
 }

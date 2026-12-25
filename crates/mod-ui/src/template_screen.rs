@@ -188,9 +188,10 @@ impl TemplateScreen {
         self.pending_focus = Some(control.to_owned());
     }
 
-    /// Whether an edit box of the drawn screen is selected and takes typing.
-    pub(super) fn text_focused(&self) -> bool {
-        self.frame.is_some() && self.view.components.selected().is_some()
+    /// The selected edit box of the currently drawn template, including repeated activations.
+    pub(super) fn text_activation(&self) -> Option<u64> {
+        self.frame.as_ref()?;
+        self.view.components.edit_activation()
     }
 
     /// Drives the drawn screen's edit boxes as vanilla's `text_edit_box`: a primary press
@@ -602,7 +603,9 @@ pub fn package_catalog(vanilla: &Catalog, files: &screen::Files) -> Result<Arc<C
                 "{path}: {namespace}.{name} is neither vanilla nor the package's"
             ));
         }
-        catalog.overlay_text(path, &String::from_utf8_lossy(bytes));
+        // A pack file at the same path would otherwise impose its namespace on the template.
+        let entry = format!("mod-template:{}/{path}", files.namespace);
+        catalog.overlay_text(&entry, &String::from_utf8_lossy(bytes));
     }
     if !files.templates.is_empty() && catalog.namespace_count() != before + 1 {
         return Err(format!(
@@ -619,4 +622,4 @@ pub fn package_catalog(vanilla: &Catalog, files: &screen::Files) -> Result<Arc<C
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

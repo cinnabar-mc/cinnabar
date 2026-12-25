@@ -35,6 +35,15 @@ pub struct BlockEntityVertex {
     pub actor_light: u32,
 }
 
+impl BlockEntityVertex {
+    /// Whether the solid and overlay passes fog this vertex. Scalar-lit parts and beacon beams,
+    /// whose light word is all ones, keep their colour at any distance.
+    #[must_use]
+    pub fn is_fogged(&self) -> bool {
+        self.actor_light != u32::MAX && self.actor_light & !BLOCK_ENTITY_CULL_BACK_FACES != 0
+    }
+}
+
 /// Which pass a quad is drawn in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Layer {
@@ -53,6 +62,8 @@ const SHADE_UP: f32 = 1.0;
 const SHADE_DOWN: f32 = 0.5;
 const SHADE_Z: f32 = 0.8;
 const SHADE_X: f32 = 0.6;
+/// Scalar shades of a box's faces, in [`BoxSpec::faces`] order.
+const BOX_SHADES: [f32; 6] = [SHADE_Z, SHADE_Z, SHADE_X, SHADE_X, SHADE_UP, SHADE_DOWN];
 
 /// Directional brightness in the shared terrain face order.
 pub(super) const fn tile_face_shade(face: usize) -> f32 {
@@ -73,6 +84,10 @@ pub struct MeshBuilder {
     /// Multiplier applied to model RGB; encoded portal planes bypass lighting.
     pub light: f32,
     pub(super) actor_light: u32,
+    /// Emits following quads without the environment lightmap, retaining authored face shades.
+    pub(super) unlit: bool,
+    /// Whether following actor-lit quads cull their faces from behind.
+    pub(super) cull_back_faces: bool,
     /// Whether a required model texture was absent from the atlas.
     pub(super) missing_required_texture: bool,
     /// Reused when layered models construct an atlas texture name.
@@ -92,6 +107,8 @@ impl MeshBuilder {
             additive: Vec::new(),
             light: 1.0,
             actor_light: 0,
+            unlit: false,
+            cull_back_faces: false,
             missing_required_texture: false,
             texture_name: String::new(),
             rejected_quads: 0,
@@ -124,6 +141,22 @@ impl MeshBuilder {
         };
     }
 
+    /// Whether following quads sample the environment lightmap through the actor material.
+    pub(super) fn actor_lit(&self) -> bool {
+        self.actor_light != 0 && !self.unlit
+    }
+
+    /// Converts a gamma-space dye tint for the following quads: actor materials compose in
+    /// gamma, while the scalar path multiplies linear texels.
+    pub(super) fn gamma_tint(&self, rgb: [f32; 3]) -> [f32; 4] {
+        let [r, g, b] = if self.actor_lit() {
+            rgb
+        } else {
+            crate::celestial::rgb_to_linear(rgb)
+        };
+        [r, g, b, 1.0]
+    }
+
     /// Resolves a required model texture and records missing artwork without stopping emission.
     pub(super) fn required_texture(
         &mut self,
@@ -145,7 +178,31 @@ impl MeshBuilder {
         spec: BoxSpec,
         tint: [f32; 4],
     ) {
-        self.box_faces(layer, texture, model, spec.faces(), tint);
+        self.box_faces(layer, texture, model, spec.faces(), tint, BOX_SHADES);
+    }
+
+    /// Emits a legacy native cube, given with its Y range negated. Native legacy cubes start
+    /// each side's art at the box's lowest Y and put the unwrap's first top-strip cell on that
+    /// low face, while [`BoxSpec::faces`] starts both at the highest Y; drawing the negated box
+    /// under a half turn about Z reproduces the native placement. The top and bottom shades
+    /// follow those faces to where they land.
+    pub fn legacy_cuboid(
+        &mut self,
+        layer: Layer,
+        texture: &TextureRef,
+        model: Mat4,
+        spec: BoxSpec,
+        tint: [f32; 4],
+    ) {
+        let [north, south, west, east, up, down] = BOX_SHADES;
+        self.box_faces(
+            layer,
+            texture,
+            model * Mat4::from_rotation_z(std::f32::consts::PI),
+            spec.faces(),
+            tint,
+            [north, south, west, east, down, up],
+        );
     }
 
     /// Emits a box with no depth, such as a book cover, as its front and back faces moved
@@ -169,10 +226,10 @@ impl MeshBuilder {
                 corner[2] += shift;
             }
         }
-        self.box_faces(layer, texture, model, faces, tint);
+        self.box_faces(layer, texture, model, faces, tint, BOX_SHADES);
     }
 
-    /// Emits the six faces of a box with their face shades.
+    /// Emits the six faces of a box, each with its scalar shade.
     fn box_faces(
         &mut self,
         layer: Layer,
@@ -180,16 +237,14 @@ impl MeshBuilder {
         model: Mat4,
         faces: [assets::block_entity_geometry::ModelFace; 6],
         tint: [f32; 4],
+        shades: [f32; 6],
     ) {
-        for ((corners, texels), shade) in faces
-            .into_iter()
-            .zip([SHADE_Z, SHADE_Z, SHADE_X, SHADE_X, SHADE_UP, SHADE_DOWN])
-        {
+        for ((corners, texels), shade) in faces.into_iter().zip(shades) {
             if texels[2] <= 0.0 || texels[3] == 0.0 {
                 continue;
             }
             let uv = texture.rect_uv(texels);
-            let shade = if self.actor_light == 0 { shade } else { 1.0 };
+            let shade = if self.actor_lit() { 1.0 } else { shade };
             let color = [tint[0] * shade, tint[1] * shade, tint[2] * shade, tint[3]];
             let world = corners.map(|corner| model.transform_point3(Vec3::from_array(corner)));
             self.quad(layer, world.map(|point| point.to_array()), uv, color);
@@ -227,6 +282,7 @@ impl MeshBuilder {
         uvs: [[f32; 2]; 4],
         colors: [[f32; 4]; 4],
     ) {
+        let actor_lit = self.actor_lit();
         let target = match layer {
             Layer::Solid => &mut self.solid,
             Layer::Overlay => &mut self.overlay,
@@ -238,12 +294,13 @@ impl MeshBuilder {
             return;
         }
         // Portal RGB encodes the plane normal; lighting would corrupt the projector.
-        let light = if layer == Layer::Portal {
+        let light = if layer == Layer::Portal || self.unlit {
             1.0
         } else {
             self.light
         };
         let atlas_size = self.atlas_size;
+        // Unlit parts keep geometric normals: held rigs reuse these quads with their own lighting.
         let normal = if self.actor_light == 0 {
             [0.0; 3]
         } else {
@@ -266,10 +323,10 @@ impl MeshBuilder {
                 colors[corner][3],
             ],
             normal,
-            actor_light: if self.actor_light == 0 {
-                0
-            } else {
-                self.actor_light | BLOCK_ENTITY_CULL_BACK_FACES
+            actor_light: match (actor_lit, self.cull_back_faces) {
+                (false, _) => 0,
+                (true, false) => self.actor_light,
+                (true, true) => self.actor_light | BLOCK_ENTITY_CULL_BACK_FACES,
             },
         };
         let [first, second, third, fourth] = [vertex(0), vertex(1), vertex(2), vertex(3)];
@@ -309,9 +366,10 @@ impl MeshBuilder {
         tint: [f32; 4],
     ) {
         let faces = assets::block_entity_geometry::tile_box_faces([min, max]);
+        let shaded = !self.actor_lit();
         for ((corners, shade), rect) in faces
             .into_iter()
-            .zip((0..6).map(tile_face_shade))
+            .zip((0..6).map(|face| if shaded { tile_face_shade(face) } else { 1.0 }))
             .zip(rects)
         {
             let world = corners.map(|corner| model.transform_point3(Vec3::from_array(corner)));
@@ -497,6 +555,30 @@ mod tests {
             let front = Mat4::from_rotation_y(facing.yaw_degrees().to_radians())
                 .transform_vector3(Vec3::NEG_Z);
             assert!(front.abs_diff_eq(expected, 1.0e-5), "{facing:?} {front:?}");
+        }
+    }
+
+    #[test]
+    fn unlit_quads_bypass_the_lightmap_but_keep_authored_face_shades_and_normals() {
+        let mut builder = MeshBuilder::new([64, 64]);
+        builder.light = 0.25;
+        builder.actor_light = render_api::ACTOR_LIGHT_WORLD;
+        builder.unlit = true;
+        builder.cuboid(
+            Layer::Solid,
+            &texture(),
+            Mat4::IDENTITY,
+            BoxSpec::new([-4.0, 0.0, -4.0], [8.0; 3], [0.0, 0.0]),
+            WHITE,
+        );
+        assert_eq!(builder.solid.len(), 36);
+        for (face, shade) in builder.solid.as_chunks::<6>().0.iter().zip(BOX_SHADES) {
+            for vertex in face {
+                assert_eq!(vertex.color, [shade, shade, shade, 1.0]);
+                let normal = Vec3::from_array(vertex.normal);
+                assert!((normal.length() - 1.0).abs() < 1.0e-5, "{normal}");
+                assert_eq!(vertex.actor_light, 0);
+            }
         }
     }
 

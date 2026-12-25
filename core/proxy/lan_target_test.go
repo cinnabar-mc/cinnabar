@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/discovery"
@@ -17,7 +14,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// fakeLANWorlds lists one NetherNet world and counts releases.
+// fakeLANWorlds lists one world and counts releases.
 type fakeLANWorlds struct {
 	world    minecraft.LANWorld
 	released int
@@ -48,10 +45,10 @@ func TestResolveLANTargetChoosesLoginAndNonce(t *testing.T) {
 		{name: "signed out, online only", online: true, wantErr: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			lan := &fakeLANWorlds{world: minecraft.LANWorld{NetherNet: true, NetworkID: 42, ServerData: discovery.ServerData{
+			lan := &fakeLANWorlds{world: minecraft.LANWorld{NetworkID: 42, ServerData: discovery.ServerData{
 				LevelName: "World", Nonce: "nonce-1", AcceptsOnlineAuth: tt.online, AcceptsSelfSignedAuth: tt.selfSigned,
 			}}}
-			target, err := resolveLANTarget(t.Context(), "lan/42", lan, tt.account)
+			target, err := resolveLANTarget(t.Context(), "lan/42", lan, tt.account, nil)
 			if tt.wantErr {
 				if err == nil || lan.released != 1 {
 					t.Fatalf("resolveLANTarget() = %v with %d releases, want an error and a release", err, lan.released)
@@ -78,13 +75,13 @@ func TestResolveLANTargetChoosesLoginAndNonce(t *testing.T) {
 
 // Malformed or unlisted LAN targets fail before dialing.
 func TestResolveLANTargetRejectsBadTargets(t *testing.T) {
-	lan := &fakeLANWorlds{world: minecraft.LANWorld{NetherNet: true, NetworkID: 42}}
-	for _, address := range []string{"lan/", "lan/0", "lan/abc", "lan/43", "lan/raknet/host"} {
-		if _, err := resolveLANTarget(t.Context(), address, lan, nil); err == nil {
+	lan := &fakeLANWorlds{world: minecraft.LANWorld{NetworkID: 42}}
+	for _, address := range []string{"lan/", "lan/0", "lan/abc", "lan/43", "lan/192.168.1.4:19132"} {
+		if _, err := resolveLANTarget(t.Context(), address, lan, nil, nil); err == nil {
 			t.Fatalf("resolveLANTarget(%q) succeeded", address)
 		}
 	}
-	if _, err := resolveLANTarget(t.Context(), "lan/42", nil, nil); err == nil {
+	if _, err := resolveLANTarget(t.Context(), "lan/42", nil, nil, nil); err == nil {
 		t.Fatal("resolveLANTarget without a LAN service succeeded")
 	}
 	if !isLANTarget(" LAN/42") || isLANTarget("lanparty.example:19132") {
@@ -92,24 +89,17 @@ func TestResolveLANTargetRejectsBadTargets(t *testing.T) {
 	}
 }
 
-// A RakNet LAN world joins its address over plain RakNet, without the LAN browser.
-func TestResolveLANTargetJoinsRakNetDirectly(t *testing.T) {
-	target, err := resolveLANTarget(t.Context(), "lan/raknet/192.168.1.4:19132", nil, nil)
-	if err != nil {
-		t.Fatalf("resolveLANTarget() error = %v", err)
-	}
-	if _, ok := target.network.(sessionRakNet); !ok || !minecraft.IsRakNet(target.network) || target.address != "192.168.1.4:19132" {
-		t.Fatalf("target = %T %q, want budgeted RakNet at the world's address", target.network, target.address)
-	}
-}
-
-// A signed-in player logs into a self-signed-only LAN host offline, but a transfer from it logs in online.
+// A signed-in player logs into a self-signed-only LAN host offline, but a transfer from it logs in
+// online and keeps the account's relay config.
 func TestLANHostOfflineLoginStaysOnTheHost(t *testing.T) {
 	account := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil)
-	lan := &fakeLANWorlds{world: minecraft.LANWorld{NetherNet: true, NetworkID: 42, ServerData: discovery.ServerData{AcceptsSelfSignedAuth: true}}}
-	target, err := resolveLANTarget(t.Context(), "lan/42", lan, account)
+	lan := &fakeLANWorlds{world: minecraft.LANWorld{NetworkID: 42, ServerData: discovery.ServerData{AcceptsSelfSignedAuth: true}}}
+	target, err := resolveLANTarget(t.Context(), "lan/42", lan, account, new(xboxRelay))
 	if err != nil {
 		t.Fatalf("resolveLANTarget() error = %v", err)
+	}
+	if target.relay == nil {
+		t.Fatal("transfers from the LAN host lost the account's relay config")
 	}
 	if !target.offline {
 		t.Fatal("a self-signed-only host got an online login")
@@ -121,24 +111,6 @@ func TestLANHostOfflineLoginStaysOnTheHost(t *testing.T) {
 	if hop := localHopDialer(target, "play.example.net:19132", minecraft.Dialer{}, tokens); hop.TokenSource == nil {
 		t.Fatal("a transfer from the LAN host kept the offline login")
 	}
-}
-
-// A silent RakNet LAN host fails the signed-out join within the RakNet connection budget.
-func TestRakNetLANJoinToASilentHostKeepsTheBudget(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		target, err := resolveLANTarget(t.Context(), "lan/raknet/192.168.1.4:19132", nil, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		network := target.network.(sessionRakNet)
-		network.UpstreamDialer = stalledUpstreamDialer{}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		_, err = network.DialContext(ctx, target.address)
-		if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "did not accept") {
-			t.Fatalf("dial err = %v, caller err = %v", err, ctx.Err())
-		}
-	})
 }
 
 // A signed-in join to a LAN host that also admits self-signed login retries self-signed when the
@@ -157,11 +129,11 @@ func TestLANOnlineLoginFallsBackSelfSignedWhenAccountServicesFail(t *testing.T) 
 		t.Run(tt.name, func(t *testing.T) {
 			connections := newPreparedConnections("unused.invalid:19132", account, slog.New(slog.DiscardHandler))
 			defer connections.shutdown()
-			lan := &fakeLANWorlds{world: minecraft.LANWorld{NetherNet: true, NetworkID: 42, ServerData: discovery.ServerData{
+			lan := &fakeLANWorlds{world: minecraft.LANWorld{NetworkID: 42, ServerData: discovery.ServerData{
 				AcceptsOnlineAuth: true, AcceptsSelfSignedAuth: true,
 			}}}
 			connections.resolveTarget = func(ctx context.Context) (*resolvedUpstreamTarget, error) {
-				return resolveLANTarget(ctx, "lan/42", lan, account)
+				return resolveLANTarget(ctx, "lan/42", lan, account, nil)
 			}
 			var online []bool
 			connections.dialTarget = func(_ context.Context, _ *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {

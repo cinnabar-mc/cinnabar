@@ -1,9 +1,9 @@
 use std::ops::{BitOr, BitOrAssign};
 
-use bedrock_protocol_1_26_60::enums::{ClientPlayMode, InputData, InputMode, NewInteractionModel};
-use bedrock_protocol_1_26_60::packets::PlayerAuthInput;
-use bedrock_protocol_1_26_60::types::{ActorUniqueID, PlayerInputTick};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::enums::{ClientPlayMode, InputData, InputMode, NewInteractionModel};
+use bedrock_protocol_1_26_70::packets::PlayerAuthInput;
+use bedrock_protocol_1_26_70::types::{ActorUniqueID, PlayerInputTick};
+use bedrock_protocol_1_26_70::wire;
 use thiserror::Error;
 
 mod interactions;
@@ -41,6 +41,8 @@ impl PlayerInputFlags {
     /// Processed vertical controls read by authoritative flight simulation.
     pub const WANT_UP: Self = Self(1 << 16);
     pub const WANT_DOWN: Self = Self(1 << 17);
+    pub const WANT_DOWN_SLOW: Self = Self(1 << 18);
+    pub const WANT_UP_SLOW: Self = Self(1 << 19);
     pub const SPRINTING: Self = Self(1 << 20);
     /// The toggle-sneak control is physically held.
     pub const SNEAK_TOGGLE_DOWN: Self = Self(1 << 23);
@@ -81,6 +83,7 @@ impl PlayerInputFlags {
     pub const IN_CLIENT_PREDICTED_VEHICLE: Self = Self(1 << 45);
     pub const PADDLING_LEFT: Self = Self(1 << 46);
     pub const PADDLING_RIGHT: Self = Self(1 << 47);
+    pub const BLOCK_BREAKING_DELAY_ENABLED: Self = Self(1 << 48);
     pub const HORIZONTAL_COLLISION: Self = Self(1 << 49);
     pub const VERTICAL_COLLISION: Self = Self(1 << 50);
     pub const DOWN_LEFT: Self = Self(1 << 51);
@@ -142,6 +145,18 @@ impl PlayerInputMode {
     }
 }
 
+/// How the client aims interactions, reported to Bedrock with each input.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayerInteractionModel {
+    /// Interactions follow a finger on the world.
+    Touch,
+    /// Interactions follow the crosshair.
+    #[default]
+    Crosshair,
+    /// The classic D-pad layout, whose interactions follow a finger on the world.
+    Classic,
+}
+
 /// One deterministic movement-tick snapshot sent to a server-authoritative server.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerAuthInputSnapshot {
@@ -159,6 +174,7 @@ pub struct PlayerAuthInputSnapshot {
     pub interact_rotation: [f32; 2],
     pub flags: PlayerInputFlags,
     pub input_mode: PlayerInputMode,
+    pub interaction_model: PlayerInteractionModel,
     /// The vehicle the client predicts. The wire then carries its position and delta in
     /// place of the player's, which this snapshot keeps for local consumers.
     pub vehicle: Option<PredictedVehicleInput>,
@@ -284,13 +300,18 @@ pub fn player_auth_input_with_mining_request(
             PlayerInputMode::Touch => InputMode::Touch,
             PlayerInputMode::GamePad => InputMode::GamePad,
         },
-        play_mode: ClientPlayMode::Normal,
+        // Vanilla reports the screen mode once the world is shown, on every tick after that.
+        play_mode: ClientPlayMode::Screen,
         // 1.26.40 agrees with gophertunnel here, which writes the interaction
         // model with io.Varint32 (zigzag) in packet/player_auth_input.go. The
         // protocol-1001 code sent Unknown(-1) because the generated definition
         // was zigzag while the authority was an unsigned varint; that
         // workaround is obsolete and the named variant is now correct.
-        new_interaction_model: NewInteractionModel::Crosshair,
+        new_interaction_model: match snapshot.interaction_model {
+            PlayerInteractionModel::Touch => NewInteractionModel::Touch,
+            PlayerInteractionModel::Crosshair => NewInteractionModel::Crosshair,
+            PlayerInteractionModel::Classic => NewInteractionModel::Classic,
+        },
         interact_rotation: snapshot.interact_rotation.into(),
         client_tick: PlayerInputTick(tick),
         pos_delta: snapshot
@@ -394,7 +415,7 @@ const INPUT_FLAG_ITEMS: [(InputFlagItem, &str); 66] = [
     (Item::SneakReleasedRaw, "SneakReleasedRaw"),
     (Item::SneakPressedRaw, "SneakPressedRaw"),
     (Item::SneakCurrentRaw, "SneakCurrentRaw"),
-    (Item::InternalUpdate, "InternalUpdate"),
+    (Item::SwapOffhand, "SwapOffhand"),
 ];
 
 /// Expands the bitset the app owns into the current wire flag list.
@@ -444,6 +465,8 @@ mod locomotion_flag_tests {
             (PlayerInputFlags::DESCEND, "Descend"),
             (PlayerInputFlags::WANT_UP, "WantUp"),
             (PlayerInputFlags::WANT_DOWN, "WantDown"),
+            (PlayerInputFlags::WANT_DOWN_SLOW, "WantDownSlow"),
+            (PlayerInputFlags::WANT_UP_SLOW, "WantUpSlow"),
             (PlayerInputFlags::START_SWIMMING, "StartSwimming"),
             (PlayerInputFlags::STOP_SWIMMING, "StopSwimming"),
             (PlayerInputFlags::START_GLIDING, "StartGliding"),
@@ -452,6 +475,10 @@ mod locomotion_flag_tests {
             (PlayerInputFlags::STOP_CRAWLING, "StopCrawling"),
             (PlayerInputFlags::START_FLYING, "StartFlying"),
             (PlayerInputFlags::STOP_FLYING, "StopFlying"),
+            (
+                PlayerInputFlags::BLOCK_BREAKING_DELAY_ENABLED,
+                "BlockBreakingDelayEnabled",
+            ),
             (PlayerInputFlags::START_USING_ITEM, "StartUsingItem"),
             (PlayerInputFlags::START_SPIN_ATTACK, "StartSpinAttack"),
             (PlayerInputFlags::STOP_SPIN_ATTACK, "StopSpinAttack"),

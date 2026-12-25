@@ -111,7 +111,11 @@ fn synthetic_blob() -> Box<[u8]> {
         model_quads: Box::new([]),
         animations: Box::new([]),
         animation_frames: Box::new([]),
-        texture_pages: vec![TexturePage::new(TextureArray { layers: 2, mips })].into_boxed_slice(),
+        texture_pages: vec![TexturePage::new(TextureArray {
+            layers: 2,
+            mips: mips.into(),
+        })]
+        .into_boxed_slice(),
         biomes: CompiledBiomeAssets::diagnostic(),
         provenance: *pinned_world_provenance(),
     })
@@ -217,6 +221,7 @@ fn synthetic_entity_blob_with_manifest(seed: u8, source_manifest_sha256: [u8; 32
         rig_bindings: Box::new([]),
         rig_geometries: Box::new([]),
         rig_animations: Box::new([]),
+        clip_schedules: Box::new([]),
         rig_controllers: Box::new([]),
         item_visuals: Box::new([]),
         item_visual_aliases: Box::new([]),

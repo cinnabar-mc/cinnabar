@@ -73,7 +73,6 @@ mod tests {
     fn lan_card_words_players_and_keeps_the_join_address() {
         let world = LanWorld {
             address: "lan/12345".into(),
-            transport: "nethernet".into(),
             level_name: "LAN World".into(),
             server_name: "Host".into(),
             game_mode: "Creative".into(),

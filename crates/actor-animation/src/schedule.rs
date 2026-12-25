@@ -7,6 +7,8 @@ use std::sync::{Condvar, Mutex, PoisonError};
 
 use super::*;
 
+mod offscreen;
+use offscreen::{initially_admitted, out_of_view};
 mod warmups;
 
 /// What a rig does this tick once its motion has advanced.
@@ -15,8 +17,11 @@ enum Step {
     /// Motion only; no pose this tick.
     Hold,
     GeometryOnly,
-    Culled,
     Evaluate {
+        pack: bool,
+    },
+    /// Scripts, clocks and scheduled effects beside a held pose.
+    Effects {
         pack: bool,
     },
 }
@@ -58,21 +63,58 @@ impl ActorAnimationStore {
         exempt: Option<u64>,
         admit: impl Fn(&A) -> bool,
     ) -> bool {
-        self.rigs.iter().any(|(lifetime, state)| {
-            actors.get(&lifetime.runtime_id).is_some_and(|actor| {
-                admit(actor)
-                    && initially_admitted(
-                        state,
-                        actor,
-                        view,
-                        exempt,
-                        self.assets.as_deref(),
-                        self.pack.as_ref(),
-                    )
+        // Almost every rig is initialized, so that is settled before looking up its actor.
+        self.rigs
+            .iter()
+            .filter(|(_, state)| !state.initialized)
+            .any(|(lifetime, state)| {
+                actors.get(&lifetime.runtime_id).is_some_and(|actor| {
+                    admit(actor)
+                        && initially_admitted(
+                            state,
+                            actor,
+                            view,
+                            exempt,
+                            self.assets.as_deref(),
+                            self.pack.as_ref(),
+                        )
+                })
             })
-        })
     }
 
+    /// [`Self::advance_tick`] with each context built in two parts, so a rig outside the view
+    /// pays only for the first. `motion` returns a context holding the facts motion, seeding and
+    /// culling read, the skin model inputs, and lookups `complete` reuses to fill in the rest.
+    pub fn advance_tick_in_parts<'a, A: AnimatedActor, S>(
+        &mut self,
+        actors: &HashMap<u64, A>,
+        view: Option<&ActorAnimationView>,
+        exempt: Option<u64>,
+        evaluate: bool,
+        reset_motion_history: bool,
+        motion: impl Fn(
+            &A,
+        ) -> (
+            ActorTickContext,
+            Option<&'a Arc<render_api::SkinGeometrySource>>,
+            S,
+        ),
+        complete: impl Fn(&A, ActorTickContext, S) -> ActorTickContext,
+    ) {
+        self.evaluate_in_parts(
+            actors,
+            view,
+            exempt,
+            PoseStep::Tick {
+                evaluate,
+                reset_motion_history,
+            },
+            motion,
+            complete,
+        );
+    }
+
+    /// Evaluates a step whose contexts are built whole.
     pub(super) fn evaluate_tick<A: AnimatedActor>(
         &mut self,
         actors: &HashMap<u64, A>,
@@ -80,6 +122,31 @@ impl ActorAnimationStore {
         exempt: Option<u64>,
         step: PoseStep,
         context: impl Fn(&A) -> ActorTickContext,
+    ) {
+        self.evaluate_in_parts(
+            actors,
+            view,
+            exempt,
+            step,
+            |actor| (context(actor), None, ()),
+            |_, context, ()| context,
+        );
+    }
+
+    fn evaluate_in_parts<'a, A: AnimatedActor, S>(
+        &mut self,
+        actors: &HashMap<u64, A>,
+        view: Option<&ActorAnimationView>,
+        exempt: Option<u64>,
+        step: PoseStep,
+        motion: impl Fn(
+            &A,
+        ) -> (
+            ActorTickContext,
+            Option<&'a Arc<render_api::SkinGeometrySource>>,
+            S,
+        ),
+        complete: impl Fn(&A, ActorTickContext, S) -> ActorTickContext,
     ) {
         let (evaluate, reset_motion_history, refresh_view, initialize_new, refresh_local) =
             match step {
@@ -111,28 +178,29 @@ impl ActorAnimationStore {
             next_reset_generation,
             next_rest_reset_generation,
             stats,
+            clip_effects,
             ..
         } = self;
         let completed_tick = *completed_tick;
         let mut ordered: Vec<(ActorLifetimeId, &mut ActorRigState)> = if refresh_view {
             let local = refresh_local.and_then(|id| runtime_to_lifetime.get(&id).copied());
-            rigs.iter_mut()
-                .filter(|(lifetime, state)| {
-                    Some(**lifetime) == local
-                        || (initialize_new
-                            && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
-                                initially_admitted(
-                                    state,
-                                    actor,
-                                    view,
-                                    exempt,
-                                    Some(&assets),
-                                    pack.as_ref(),
-                                )
-                            }))
-                })
-                .map(|(lifetime, state)| (*lifetime, state))
-                .collect()
+            // Only the admitted rigs change, so only they take a new presentation revision.
+            rigs.iter_mut_where(|lifetime, state| {
+                Some(*lifetime) == local
+                    || (initialize_new
+                        && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
+                            initially_admitted(
+                                state,
+                                actor,
+                                view,
+                                exempt,
+                                Some(&assets),
+                                pack.as_ref(),
+                            )
+                        }))
+            })
+            .map(|(lifetime, state)| (*lifetime, state))
+            .collect()
         } else {
             rigs.iter_mut()
                 .map(|(lifetime, state)| (*lifetime, state))
@@ -152,6 +220,7 @@ impl ActorAnimationStore {
             ordered.rotate_left(first);
         }
         let mut jobs = Vec::with_capacity(ordered.len());
+        let mut offscreen_jobs = Vec::new();
         for (lifetime, state) in ordered {
             let Some(owned) = actors.get(&lifetime.runtime_id) else {
                 continue;
@@ -183,10 +252,14 @@ impl ActorAnimationStore {
                     state.rest_completed_tick = 0;
                 }
             }
-            let context = context(owned);
+            let (context, skin_geometry, found) = motion(owned);
             let initial = !state.initialized;
             if (reset_motion_history || initial)
-                && skin::sync_skin(state, context.skin_geometry.as_ref(), skin_preparation)
+                && skin::sync_skin(
+                    state,
+                    skin_geometry.or(context.skin_geometry.as_ref()),
+                    skin_preparation,
+                )
             {
                 stats.invalid_skin_geometries = stats.invalid_skin_geometries.saturating_add(1);
             }
@@ -202,6 +275,7 @@ impl ActorAnimationStore {
             let view_changed = state
                 .view_context
                 .is_some_and(|old| old != context.is_local_first_person);
+            let mut queue = &mut jobs;
             let step = if !evaluate || context.appearance_pending {
                 Step::Hold
             } else if state.fallback == EntityRigFallback::GeometryOnly {
@@ -214,15 +288,29 @@ impl ActorAnimationStore {
                 };
                 match catalog {
                     None => Step::Hold,
-                    Some(catalog) if culled(view, exempt, state, actor, catalog) => Step::Culled,
+                    Some(catalog) if out_of_view(view, exempt, state, actor, catalog) => {
+                        match offscreen::step(view, state, actor, catalog).filter(|_| !refresh_view)
+                        {
+                            Some(step) => {
+                                queue = &mut offscreen_jobs;
+                                step
+                            }
+                            // Nothing below reads a held rig, so it settles without a full context.
+                            None => {
+                                state.clips.held |= !refresh_view;
+                                hold_culled(state, &context, !refresh_view, completed_tick);
+                                continue;
+                            }
+                        }
+                    }
                     Some(_) => Step::Evaluate { pack: state.pack },
                 }
             };
-            jobs.push(TickJob {
+            queue.push(TickJob {
                 lifetime,
                 state,
                 actor,
-                context,
+                context: complete(owned, context, found),
                 view_changed,
                 refresh_view: refresh_view && !initial,
                 step,
@@ -230,6 +318,9 @@ impl ActorAnimationStore {
                 outcome: None,
             });
         }
+        // Rigs in view spend the world budget first, and only they warm up.
+        let in_view = jobs.len();
+        jobs.append(&mut offscreen_jobs);
         let catalogs = OwnedCatalogs {
             vanilla: (Arc::clone(&assets), Arc::clone(layout)),
             pack: pack
@@ -244,35 +335,48 @@ impl ActorAnimationStore {
             next_reset_generation,
             stats,
             starved: None,
+            clip_effects: Vec::new(),
         };
         // A rig back in view first evaluates its previous tick, so its first frame blends. These
         // warm-ups share a capped slice of the world budget, and one that fails is not retried.
         let warm_failed = if refresh_view {
             Vec::new()
         } else {
-            warmups::run(&mut jobs, &catalogs, &mut ledger, &mut world_left, parallel)
+            warmups::run(
+                &mut jobs[..in_view],
+                &catalogs,
+                &mut ledger,
+                &mut world_left,
+                parallel,
+            )
         };
         let mut next = 0;
         while next < jobs.len() {
-            // Each rig spends at most its actor budget, so this many fit before the world runs out.
-            let capacity = if parallel {
-                world_left / MAX_MOLANG_OPS_PER_ACTOR_TICK
-            } else {
-                0
-            };
-            if capacity < 2 {
-                let job = &mut jobs[next];
-                if job.evaluates() && world_left > 0 {
-                    job.outcome = Some(evaluate_job(job, catalogs.view(), &mut world_left));
-                }
-                ledger.apply(job);
-                next += 1;
-                continue;
-            }
             let (mut end, mut evaluating) = (next, 0);
-            while end < jobs.len() && (evaluating < capacity || !jobs[end].evaluates()) {
-                evaluating += usize::from(jobs[end].evaluates());
-                end += 1;
+            let mut reserved = 0;
+            if parallel {
+                while let Some(job) = jobs.get(end) {
+                    if job.evaluates() {
+                        let allowance = job.molang_budget(catalogs.view());
+                        if allowance > world_left - reserved {
+                            break;
+                        }
+                        reserved += allowance;
+                        evaluating += 1;
+                    }
+                    end += 1;
+                }
+            }
+            if evaluating < 2 {
+                let end = end.max(next + 1);
+                for job in &mut jobs[next..end] {
+                    if job.evaluates() && world_left > 0 {
+                        job.outcome = Some(evaluate_job(job, catalogs.view(), &mut world_left));
+                    }
+                    ledger.apply(job);
+                }
+                next = end;
+                continue;
             }
             evaluate_concurrently(&mut jobs[next..end], evaluating, catalogs.clone());
             for job in &mut jobs[next..end] {
@@ -287,6 +391,12 @@ impl ActorAnimationStore {
             jobs[index].state.culled = false;
         }
         let starved = ledger.starved;
+        clip_events::publish(
+            &assets,
+            pack.as_ref().map(|pack| &*pack.assets),
+            ledger.clip_effects,
+            clip_effects,
+        );
         if evaluate && !refresh_view {
             *first_starved = starved;
         }
@@ -333,54 +443,34 @@ impl Default for TestSchedule {
 
 impl TickJob<'_> {
     const fn evaluates(&self) -> bool {
+        self.poses() || self.runs_effects_only()
+    }
+
+    const fn poses(&self) -> bool {
         matches!(self.step, Step::Evaluate { .. })
     }
-}
 
-/// Selects only unresolved poses that the current animation view can admit.
-fn initially_admitted(
-    state: &ActorRigState,
-    actor: &dyn AnimatedActor,
-    view: Option<&ActorAnimationView>,
-    exempt: Option<u64>,
-    vanilla: Option<&RuntimeEntityAssets>,
-    pack: Option<&PackCatalog>,
-) -> bool {
-    if state.initialized || state.fallback == EntityRigFallback::GeometryOnly {
-        return false;
+    const fn runs_effects_only(&self) -> bool {
+        matches!(self.step, Step::Effects { .. })
     }
-    let catalog = if state.pack {
-        pack.map(|pack| &*pack.assets)
-    } else {
-        vanilla
-    };
-    catalog.is_some_and(|catalog| !culled(view, exempt, state, actor, catalog))
-}
 
-/// Whether the rig sits outside the animation view on both of its last two positions.
-fn culled(
-    view: Option<&ActorAnimationView>,
-    exempt: Option<u64>,
-    state: &ActorRigState,
-    actor: &dyn AnimatedActor,
-    assets: &RuntimeEntityAssets,
-) -> bool {
-    let Some(view) = view.filter(|_| exempt != Some(actor.runtime_id())) else {
-        return false;
-    };
-    let scale = model_scale(state, assets) * actor.render_scale();
-    let player = matches!(actor.kind(), ActorKind::Player { .. });
-    let bounds = if let Some(skin) = state.skin_skeleton() {
-        skin.prepared.geometry.visible_bounds.unwrap_or_default()
-    } else {
-        assets
-            .rig_geometries()
-            .get(state.geometry_binding)
-            .and_then(|binding| assets.geometry_visible_bounds(binding.geometry as usize))
-            .unwrap_or_default()
-    };
-    !view.admits(actor.position(), scale, player, bounds)
-        && !view.admits(actor.previous_position(), scale, player, bounds)
+    /// Returns the full allowance a worker must reserve for this rig's catalog.
+    fn molang_budget(&self, catalogs: Catalogs<'_>) -> usize {
+        let assets = if self.state.pack {
+            catalogs.pack.map(|(assets, _)| assets)
+        } else {
+            Some(catalogs.vanilla.0)
+        };
+        // The local rig also poses its menu and paper doll models.
+        let evaluations = if catalogs.exempt == Some(self.actor.runtime_id()) {
+            3
+        } else {
+            1
+        };
+        assets.map_or(MAX_MOLANG_OPS_PER_ACTOR_TICK, |assets| {
+            evaluations_budget(assets, self.state.rig_binding, evaluations)
+        })
+    }
 }
 
 /// Returning rigs' warm-ups spend at most this fraction of the tick's remaining world budget.
@@ -389,7 +479,7 @@ const RESUME_WARMUP_SHARE: usize = 4;
 /// Rigs each pool helper must have to itself to repay waking it.
 const RIGS_PER_HELPER: usize = 8;
 /// Helpers beside the calling thread; the world pool already holds most cores.
-const MAX_HELPERS: usize = 3;
+pub const MAX_HELPERS: usize = 3;
 
 /// Catalogs a helper holds past the caller's borrow.
 #[derive(Clone)]
@@ -489,7 +579,7 @@ impl Board {
     /// Evaluates claimed rigs until none are left or the caller has stopped waiting.
     fn help(&self) {
         self.help_with(|job| {
-            let mut own = MAX_MOLANG_OPS_PER_ACTOR_TICK;
+            let mut own = job.molang_budget(self.catalogs.view());
             self.pass.evaluate(job, self.catalogs.view(), &mut own);
         });
     }
@@ -579,7 +669,7 @@ fn evaluate_job(
     catalogs: Catalogs<'_>,
     world_left: &mut usize,
 ) -> Evaluation {
-    let Step::Evaluate { pack } = job.step else {
+    let (Step::Evaluate { pack } | Step::Effects { pack }) = job.step else {
         unreachable!("only evaluating rigs run");
     };
     let Some((assets, layout)) = (if pack {
@@ -589,18 +679,30 @@ fn evaluate_job(
     }) else {
         unreachable!("an evaluating rig's catalog was present when it was scheduled");
     };
+    let actor_left = job.molang_budget(catalogs);
+    let pass = if job.runs_effects_only() {
+        EvaluationPass::Effects
+    } else if job.refresh_view
+        // Back in view, a rig poses a tick whose scripts and effects already ran.
+        || (job.state.culled && job.state.replay_at(catalogs.tick).is_some())
+    {
+        EvaluationPass::Replay
+    } else {
+        EvaluationPass::Tick
+    };
     let (state, actor, context) = (&mut *job.state, job.actor, &job.context);
     let mut budget = EvalBudget {
-        actor_left: MAX_MOLANG_OPS_PER_ACTOR_TICK,
+        actor_left,
         world_left,
         work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-        transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
         used: 0,
         stack: OperandStack::lease(),
         static_draw: None,
     };
-    if job.refresh_view {
-        geometry::reselect_geometry_replay(
+    match pass {
+        // The held pose keeps the bones it was made for.
+        EvaluationPass::Effects => {}
+        EvaluationPass::Replay => geometry::reselect_geometry_replay(
             assets,
             layout,
             state,
@@ -608,9 +710,10 @@ fn evaluate_job(
             context,
             &mut budget,
             catalogs.tick,
-        );
-    } else {
-        geometry::reselect_geometry(assets, layout, state, actor, context, &mut budget);
+        ),
+        EvaluationPass::Tick => {
+            geometry::reselect_geometry(assets, layout, state, actor, context, &mut budget);
+        }
     }
     state.refresh_skin_drivers();
     let result = evaluate_state(
@@ -621,7 +724,7 @@ fn evaluate_job(
         context,
         catalogs.tick,
         &mut budget,
-        !job.refresh_view,
+        pass,
         None,
     );
     if catalogs.exempt == Some(actor.runtime_id()) {
@@ -640,9 +743,27 @@ fn evaluate_job(
             &mut budget,
             !job.refresh_view,
         );
+        // HUD paper dolls share the level view, unlike actors drawn inside a menu.
+        let paper_doll_context = ActorTickContext {
+            is_local_first_person: false,
+            is_in_ui: false,
+            is_paperdoll: true,
+            ..context.clone()
+        };
+        hud::evaluate(
+            assets,
+            layout,
+            state,
+            actor,
+            &paper_doll_context,
+            catalogs.tick,
+            &mut budget,
+            !job.refresh_view,
+        );
     } else {
         state.ui_pose = None;
         state.ui_animation = None;
+        state.paper_doll_animation = None;
     }
     let used = budget.used;
     Evaluation { result, used }
@@ -655,13 +776,35 @@ struct Ledger<'a> {
     next_reset_generation: &'a mut u64,
     stats: &'a mut ActorAnimationStats,
     starved: Option<ActorLifetimeId>,
+    clip_effects: Vec<clip_events::PendingSpan>,
 }
 
 fn hold_pose_history(state: &mut ActorRigState) {
     state.previous.clone_from(&state.current);
+    if let Some(head) = state.head_rotation.as_mut() {
+        head.previous = head.current;
+    }
     if let Some(frame) = state.render_frame.as_mut() {
         frame.hold_motion();
     }
+}
+
+/// Holds the pose of a rig outside the view. View facts its draws may still read stay live;
+/// the actor's own item facts hold with the pose until the rig animates again.
+fn hold_culled(
+    state: &mut ActorRigState,
+    context: &ActorTickContext,
+    advance_history: bool,
+    tick: u64,
+) {
+    state.query_context.combat_visuals = context.combat_visuals;
+    state.query_context.camera_rotation = context.camera_rotation;
+    state.query_context.camera_position = context.camera_position;
+    state.culled = true;
+    if advance_history {
+        hold_pose_history(state);
+    }
+    state.completed_tick = tick;
 }
 
 impl Ledger<'_> {
@@ -682,8 +825,13 @@ impl Ledger<'_> {
     }
 
     fn apply(&mut self, job: &mut TickJob<'_>) {
+        let effects_only = job.runs_effects_only();
         let state = &mut *job.state;
-        state.query_context.clone_from(&job.context);
+        if effects_only {
+            hold_culled(state, &job.context, true, self.tick);
+        } else {
+            state.query_context.clone_from(&job.context);
+        }
         match job.step {
             Step::Hold => {}
             Step::GeometryOnly => {
@@ -697,14 +845,7 @@ impl Ledger<'_> {
                 }
                 state.completed_tick = self.tick;
             }
-            Step::Culled => {
-                state.culled = true;
-                if self.advance_history {
-                    hold_pose_history(state);
-                }
-                state.completed_tick = self.tick;
-            }
-            Step::Evaluate { .. } => {
+            Step::Evaluate { .. } | Step::Effects { .. } => {
                 let Some(Evaluation { result, used }) = job.outcome.take() else {
                     self.starve(job.lifetime);
                     // A frozen tick holds the pose instead of replaying the last change.
@@ -716,6 +857,7 @@ impl Ledger<'_> {
                 self.stats.evaluated_molang_ops =
                     self.stats.evaluated_molang_ops.saturating_add(used as u64);
                 match result {
+                    Ok(evaluated) if effects_only => self.commit_effects(job, evaluated),
                     Ok(evaluated) => self.commit(job, evaluated),
                     Err(error) => {
                         match error {
@@ -741,6 +883,14 @@ impl Ledger<'_> {
         let view_changed = job.view_changed;
         // A rig back in view starts from its new pose, not the one it held.
         let resumed = std::mem::take(&mut state.culled);
+        state.clips.held = false;
+        clip_events::commit(
+            &mut state.clips,
+            (job.lifetime, state.pack, state.rig_binding),
+            std::mem::take(&mut evaluated.clip_effects),
+            !self.advance_history,
+            &mut self.clip_effects,
+        );
         replay::Replay::commit(
             state,
             &mut evaluated,
@@ -751,6 +901,7 @@ impl Ledger<'_> {
         );
         state.scale = evaluated.scale;
         state.held_item_scale = evaluated.held_item_scale;
+        state.visibility = evaluated.visibility;
         let initial = !state.initialized;
         let restart = initial || state.reset_pending || resumed || view_changed;
         if let Some(next) = evaluated.render_frame.as_mut() {
@@ -769,6 +920,12 @@ impl Ledger<'_> {
             self.advance_history,
         );
         state.skin_layers = evaluated.skin_layers;
+        state.head_rotation = HeadRotation::carry(
+            state.head_rotation,
+            evaluated.head_angles,
+            restart,
+            self.advance_history,
+        );
         if let Some(mut render) = evaluated.render {
             render::carry_layer_poses(&state.render, &mut render, restart, self.advance_history);
             state.render = render;
@@ -798,3 +955,6 @@ impl Ledger<'_> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod large_script_tests;

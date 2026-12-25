@@ -21,6 +21,35 @@ pub struct ItemAttackCooldown {
     pub ticks: u32,
 }
 
+/// A server-started timer for one use or attack cooldown category.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemCooldownEvent {
+    /// The category as [`cooldown_category`] names it.
+    pub category: Arc<str>,
+    /// Zero ends a running timer.
+    pub ticks: u32,
+}
+
+impl From<bedrock_protocol_1_26_70::packets::PlayerStartItemCooldown> for ItemCooldownEvent {
+    fn from(packet: bedrock_protocol_1_26_70::packets::PlayerStartItemCooldown) -> Self {
+        Self {
+            category: cooldown_category(&packet.item_category.to_string_lossy()),
+            ticks: u32::try_from(packet.duration_ticks.0).unwrap_or(0),
+        }
+    }
+}
+
+/// Names a cooldown category as vanilla keys its timers: one without a namespace
+/// belongs to `minecraft`.
+#[must_use]
+pub fn cooldown_category(authored: &str) -> Arc<str> {
+    if authored.contains(':') {
+        authored.into()
+    } else {
+        format!("minecraft:{authored}").into()
+    }
+}
+
 /// Item-specific attack facts shared by admission and animation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ItemAttackTiming {
@@ -32,13 +61,13 @@ pub struct ItemAttackTiming {
 }
 
 /// Reads finite durations and complete kinetic phases, skipping malformed optional facts.
-pub(super) fn parse_attack(components: &Nbt) -> Option<ItemAttackTiming> {
-    let ticks = |nbt: Option<&Nbt>| {
+pub(super) fn parse_attack(components: Nbt<'_>) -> Option<ItemAttackTiming> {
+    let ticks = |nbt: Option<Nbt<'_>>| {
         nbt.and_then(Nbt::number)
             .filter(|value| value.is_finite() && *value >= 0.0 && *value <= f64::from(u32::MAX))
             .map(|value| value as u32)
     };
-    let seconds = |nbt: Option<&Nbt>| {
+    let seconds = |nbt: Option<Nbt<'_>>| {
         nbt.and_then(Nbt::number)
             .filter(|value| value.is_finite() && *value > 0.0)
             .and_then(super::components::duration_ticks)
@@ -56,7 +85,7 @@ pub(super) fn parse_attack(components: &Nbt) -> Option<ItemAttackTiming> {
             return None;
         }
         Some(ItemAttackCooldown {
-            category: category.into(),
+            category: cooldown_category(category),
             ticks: seconds(cooldown.field("duration"))?,
         })
     });
@@ -97,6 +126,7 @@ pub(super) fn parse_attack(components: &Nbt) -> Option<ItemAttackTiming> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nbt_tree::test_tree::Nbt;
 
     #[test]
     fn facts_migration_spear_component_tag_remains_in_the_pinned_vocabulary() {
@@ -104,6 +134,23 @@ mod tests {
             crate::vanilla_tag_contains("minecraft:is_spear", "fixture:missing"),
             Some(false)
         );
+    }
+
+    #[test]
+    fn server_cooldowns_name_their_category_like_items_and_clear_on_negative_durations() {
+        for (authored, duration, category, ticks) in [
+            ("ender_pearl", 20, "minecraft:ender_pearl", 20),
+            ("fixture:jab", -1, "fixture:jab", 0),
+        ] {
+            let event = ItemCooldownEvent::from(
+                bedrock_protocol_1_26_70::packets::PlayerStartItemCooldown {
+                    item_category: authored.into(),
+                    duration_ticks: bedrock_protocol_1_26_70::wire::ZigZag32(duration),
+                },
+            );
+            assert_eq!(event.category.as_ref(), category);
+            assert_eq!(event.ticks, ticks);
+        }
     }
 
     /// Builds original network-component trees without redistributing a game definition.
@@ -144,7 +191,7 @@ mod tests {
             ),
         ];
         let mut root = Nbt::Compound(components);
-        let facts = parse_attack(&root).unwrap();
+        let facts = parse_attack(root.view()).unwrap();
         assert_eq!(facts.swing_duration_ticks, Some(16));
         assert_eq!(facts.attack_cooldown.unwrap().ticks, 16);
         assert!(facts.piercing_weapon);
@@ -168,27 +215,30 @@ mod tests {
                 Nbt::List(vec![Nbt::String("minecraft:is_spear".into())]),
             )],
         ));
-        assert!(parse_attack(&root).unwrap().is_spear);
+        assert!(parse_attack(root.view()).unwrap().is_spear);
     }
 
     #[test]
     fn malformed_optional_facts_do_not_disable_valid_attack_routing() {
-        let facts = parse_attack(&Nbt::Compound(vec![
-            component(
-                "minecraft:swing_duration",
-                vec![("value", Nbt::Float(f64::NAN))],
-            ),
-            component(
-                "minecraft:cooldown",
-                vec![
-                    ("category", Nbt::String("test:use".into())),
-                    ("duration", Nbt::Float(1.0)),
-                    ("type", Nbt::String("use".into())),
-                ],
-            ),
-            component("minecraft:piercing_weapon", vec![]),
-            component("minecraft:kinetic_weapon", vec![("delay", Nbt::Int(-1))]),
-        ]))
+        let facts = parse_attack(
+            Nbt::Compound(vec![
+                component(
+                    "minecraft:swing_duration",
+                    vec![("value", Nbt::Float(f64::NAN))],
+                ),
+                component(
+                    "minecraft:cooldown",
+                    vec![
+                        ("category", Nbt::String("test:use".into())),
+                        ("duration", Nbt::Float(1.0)),
+                        ("type", Nbt::String("use".into())),
+                    ],
+                ),
+                component("minecraft:piercing_weapon", vec![]),
+                component("minecraft:kinetic_weapon", vec![("delay", Nbt::Int(-1))]),
+            ])
+            .view(),
+        )
         .unwrap();
         assert!(facts.piercing_weapon);
         assert_eq!(facts.swing_duration_ticks, None);
@@ -208,7 +258,7 @@ mod tests {
                 Nbt::List(vec![Nbt::String("minecraft:is_spear".into())]),
             ),
         ]);
-        let facts = parse_attack(&components).unwrap();
+        let facts = parse_attack(components.view()).unwrap();
         assert!(
             facts.is_spear,
             "registry tags must reach the native pose gate"
@@ -218,7 +268,7 @@ mod tests {
             unreachable!()
         };
         fields[1].1 = Nbt::List(vec![Nbt::String("test:kinetic_weapon".into())]);
-        assert!(!parse_attack(&components).unwrap().is_spear);
+        assert!(!parse_attack(components.view()).unwrap().is_spear);
     }
 
     #[test]
@@ -237,7 +287,7 @@ mod tests {
                 vec![("minecraft:kinetic_weapon", weapon)],
             ),
         ]);
-        let facts = parse_attack(&components).unwrap();
+        let facts = parse_attack(components.view()).unwrap();
         assert!(facts.piercing_weapon);
         assert_eq!(
             facts.kinetic_weapon,

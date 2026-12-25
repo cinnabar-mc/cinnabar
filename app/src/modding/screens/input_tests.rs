@@ -1,4 +1,7 @@
 //! Input regressions across the real inventory suppression and mod-screen paths.
+#[path = "input_tests/scroll_tests.rs"]
+mod scroll_tests;
+
 use crate::ui_runtime::drive_chat_keyboard_input;
 use bevy::window::WindowEvent;
 use bevy::{
@@ -52,9 +55,9 @@ fn input_app() -> (App, Entity) {
         .init_resource::<render_scene::mod_scene::retained::DrawingFrame>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ));
+        )));
     let window = app
         .world_mut()
         .spawn((
@@ -235,7 +238,7 @@ fn draw_package_view(
             ui::DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    app.insert_resource(UiPresentationResource(presentation));
+    app.insert_resource(UiPresentationResource(Box::new(presentation)));
     true
 }
 
@@ -960,23 +963,27 @@ fn production_mod_driver_delivers_declared_keys_and_view_escape() {
         assert!(host.screens().view.is_some());
         let mut configured = App::new();
         super::super::install(&mut configured, vec![host]);
-        app.insert_resource(
-            configured
-                .world_mut()
-                .remove_resource::<ModRuntime>()
-                .unwrap(),
-        )
-        .insert_resource(crate::environment::VisualTimeOverride(None))
-        .init_resource::<super::super::interaction::ModInteraction>()
-        .add_systems(
-            Update,
-            (
-                super::super::begin_mod_frame,
-                drive_chat_keyboard_input,
-                super::super::drive_mod,
-            )
-                .chain(),
-        );
+        let mut runtime = configured
+            .world_mut()
+            .remove_resource::<ModRuntime>()
+            .unwrap();
+        // A wall-clock budget could suspend the guest's callback on a slow runner.
+        runtime
+            .hosts
+            .use_scheduling_clock(|| std::time::Duration::ZERO);
+        app.insert_resource(runtime)
+            .insert_resource(crate::environment::VisualTimeOverride(None))
+            .init_resource::<super::super::interaction::ModInteraction>()
+            .init_resource::<crate::modding::pointer::Pending>()
+            .add_systems(
+                Update,
+                (
+                    super::super::begin_mod_frame,
+                    drive_chat_keyboard_input,
+                    super::super::drive_mod,
+                )
+                    .chain(),
+            );
         // Initial lifecycle callbacks use the event lane before physical input arrives.
         app.update();
         send(&mut app, window, KeyCode::KeyR, ButtonState::Pressed, None);
@@ -1087,23 +1094,27 @@ fn escape_closes_a_view_after_same_frame_pointer_actions() {
     assert!(host.screens().view.is_some());
     let mut configured = App::new();
     super::super::install(&mut configured, vec![host]);
-    app.insert_resource(
-        configured
-            .world_mut()
-            .remove_resource::<ModRuntime>()
-            .unwrap(),
-    )
-    .insert_resource(crate::environment::VisualTimeOverride(None))
-    .init_resource::<super::super::interaction::ModInteraction>()
-    .add_systems(
-        Update,
-        (
-            super::super::begin_mod_frame,
-            drive_chat_keyboard_input,
-            super::super::drive_mod,
-        )
-            .chain(),
-    );
+    let mut runtime = configured
+        .world_mut()
+        .remove_resource::<ModRuntime>()
+        .unwrap();
+    // A wall-clock budget could suspend the guest's callback on a slow runner.
+    runtime
+        .hosts
+        .use_scheduling_clock(|| std::time::Duration::ZERO);
+    app.insert_resource(runtime)
+        .insert_resource(crate::environment::VisualTimeOverride(None))
+        .init_resource::<super::super::interaction::ModInteraction>()
+        .init_resource::<crate::modding::pointer::Pending>()
+        .add_systems(
+            Update,
+            (
+                super::super::begin_mod_frame,
+                drive_chat_keyboard_input,
+                super::super::drive_mod,
+            )
+                .chain(),
+        );
     // Deliver the initial lifecycle before the pointer action and Escape share a frame.
     app.update();
     app.world_mut()

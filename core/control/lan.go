@@ -84,7 +84,7 @@ const maxLANTextBytes = 1024
 
 // shortenedLANWorld cuts a world's display strings to maxLANTextBytes at a rune boundary.
 func shortenedLANWorld(world bridgecontract.LANWorld) bridgecontract.LANWorld {
-	for _, text := range []*string{&world.LevelName, &world.ServerName, &world.GameMode, &world.Version, &world.Transport} {
+	for _, text := range []*string{&world.LevelName, &world.ServerName, &world.GameMode, &world.Version} {
 		if len(*text) > maxLANTextBytes {
 			cut := maxLANTextBytes
 			for cut > 0 && !utf8.RuneStart((*text)[cut]) {

@@ -1,5 +1,6 @@
 //! Search editing yields keyboard input when pointer focus moves to a result control.
 
+use super::mode::MenuInputMode;
 use super::*;
 use launcher::menu::{MenuAction, MenuScreen, settings_options::SettingId};
 
@@ -16,12 +17,12 @@ fn search_result_slider_releases_text_input_before_keyboard_adjustment() {
         menu.set_option(index, 50);
         let action = MenuAction::SettingsOption(index, 50);
         menu.refresh_settings_focus([MenuAction::SearchSettings, action]);
-        menu.input_mode = mode;
+        menu.nav.input_mode = mode;
         menu.focus_pointer(action);
         assert_eq!(menu.view().field, Some(MenuField::SettingsQuery));
         match mode {
             MenuInputMode::Mouse => {
-                menu.hovered = Some(action);
+                menu.nav.hovered = Some(action);
                 settings_pointer::update_slider(
                     &mut menu,
                     &client_ui::test_support::mini_engine_presentation(),
@@ -29,8 +30,9 @@ fn search_result_slider_releases_text_input_before_keyboard_adjustment() {
                     true,
                     true,
                     false,
+                    false,
                 );
-                assert_eq!(menu.settings_input.slider_drag, Some(index));
+                assert_eq!(menu.preferences.settings_input.slider_drag, Some(index));
             }
             MenuInputMode::Touch => menu.capture_settings_slider(index),
             _ => unreachable!(),
@@ -38,14 +40,14 @@ fn search_result_slider_releases_text_input_before_keyboard_adjustment() {
         assert_eq!(menu.view().field, None);
         menu.edit_text("unexpected");
         assert_eq!(menu.view().settings_query, "volume");
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         menu.activate_focused();
         assert_eq!(menu.view().settings.slider_selected, Some(index));
         assert!(!menu.edit_key(KeyCode::ArrowRight, false, false));
         menu.move_horizontal_focus(1);
         let option = id.definition();
         assert_eq!(
-            menu.settings_options.value(id),
+            menu.preferences.settings_options.value(id),
             (50 + option.step).min(option.max)
         );
         assert_eq!(menu.view().settings_query, "volume");
@@ -60,13 +62,16 @@ fn hovering_a_result_preserves_search_until_slider_confirmation() {
     menu.activate(MenuAction::SearchSettings);
     menu.edit_text("volume");
     let index = SettingId::MainVolume.index() as u16;
-    let action = MenuAction::SettingsOption(index, menu.settings_options.get(usize::from(index)));
+    let action = MenuAction::SettingsOption(
+        index,
+        menu.preferences.settings_options.get(usize::from(index)),
+    );
     menu.refresh_settings_focus([MenuAction::SearchSettings, action]);
     menu.focus_pointer(action);
     assert_eq!(menu.view().field, Some(MenuField::SettingsQuery));
     menu.edit_text("x");
     assert_eq!(menu.view().settings_query, "volumex");
-    menu.input_mode = MenuInputMode::Keyboard;
+    menu.nav.input_mode = MenuInputMode::Keyboard;
     menu.activate_focused();
     assert_eq!(menu.view().field, None);
     assert_eq!(menu.view().settings.slider_selected, Some(index));

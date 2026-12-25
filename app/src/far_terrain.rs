@@ -7,17 +7,31 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use bevy::prelude::{AppExit, DetectChangesMut, Local, MessageReader, Res, ResMut, Resource};
-use chunk_pipeline::{FarColumnSummary, FarSummaryInbox, TerrainPublicationCursor, WorldStream};
+use bevy::{
+    prelude::{AppExit, DetectChangesMut, Local, MessageReader, Res, ResMut, Resource},
+    render::renderer::RenderDevice,
+};
+use chunk_pipeline::{
+    FarColumnSummary, FarSummaryInbox, TerrainPublicationCursor, TerrainTargetMaps, WorldStream,
+    far_terrain_form, far_tiles,
+};
 use client_state::RuntimeSettings;
 use far_terrain::{
     ColumnPos, EncodedSummary, FarTerrainCache, FarTerrainConfig, FarTiles, NearMask,
-    RetiringSession, SummaryBudget, TileView,
+    RetiringSession, SummaryBudget, TerrainForm, TileLimits, TileView,
 };
-use render_api::far_terrain::{DeviceTier, far_reach_chunks, full_detail_chunks};
-use render_scene::{FarTerrainScene, shaderpack::ShaderPackStatus};
+use render_api::{
+    HardwareTier,
+    far_terrain::{far_horizon_chunks, full_detail_chunks},
+};
+use render_scene::{
+    FarTerrainCapacity, FarTerrainScene, RuntimeStage, RuntimeStageProfiler,
+    device_memory::DeviceTier,
+    shaderpack::{ShaderPackFarTerrain, ShaderPackStatus},
+};
 
-use crate::{runtime::world::ClientWorld, session::SessionController};
+use crate::session::SessionController;
+use session_world::ClientWorld;
 
 #[cfg(test)]
 #[path = "far_terrain/publication_tests.rs"]
@@ -34,18 +48,26 @@ pub(crate) struct FarTerrain {
     drained: Vec<FarColumnSummary>,
     unloaded: Vec<::world::ChunkKey>,
     near: Arc<NearMask>,
-    /// Centre column, near radius and drawn-set revision the mask was built for.
-    near_view: Option<([i32; 2], i32, u64)>,
+    /// Centre column, near radius, horizon and drawn-set revision the mask was built for.
+    near_view: Option<([i32; 2], i32, i32, u64)>,
     /// When turning far terrain off began waiting for near terrain to cover its columns.
     drain_since: Option<Instant>,
     near_radius: NearRadius,
     published: Option<u64>,
+    /// How far published tiles are drawn, once some stand past the render distance; whole
+    /// blocks, as fog requires.
+    horizon_blocks: Option<f32>,
     /// Stream requirements, tile revision and viewport used by the render publication target.
     publication: Option<PublicationKey>,
+    /// The target's section maps, edited in place of a rebuild.
+    target_maps: TerrainTargetMaps,
     /// Session/dimension identity and residency indexes used by near publication receipts.
     source_revision: Option<((u64, u64), u64, u64)>,
     source_cursor: TerrainPublicationCursor,
     retiring: Vec<Retiring>,
+    /// Stands in for the pack's colours, so fixtures can draw chosen ones.
+    #[cfg(test)]
+    fixture_palette: Option<far_terrain::SurfacePalette>,
 }
 
 /// Microseconds since the Unix epoch: summary versions this run stamps exceed earlier runs'.
@@ -70,7 +92,7 @@ impl FarTerrain {
     pub(crate) fn new(disk_root: Option<std::path::PathBuf>) -> Self {
         Self {
             cache: FarTerrainCache::new(FarTerrainConfig::default(), disk_root, version_base()),
-            tiles: FarTiles::default(),
+            tiles: far_tiles(),
             drained: Vec::new(),
             unloaded: Vec::new(),
             near: Arc::new(NearMask::default()),
@@ -78,11 +100,20 @@ impl FarTerrain {
             drain_since: None,
             near_radius: NearRadius::default(),
             published: None,
+            horizon_blocks: None,
             publication: None,
+            target_maps: TerrainTargetMaps::default(),
             source_revision: None,
             source_cursor: TerrainPublicationCursor::default(),
             retiring: Vec::new(),
+            #[cfg(test)]
+            fixture_palette: None,
         }
+    }
+
+    /// The distance fog ends at when far terrain draws past the render distance.
+    pub(crate) fn horizon_blocks(&self) -> Option<f32> {
+        self.horizon_blocks
     }
 
     /// Rebuilds the CPU selection mask when its radius or acknowledged near columns change.
@@ -94,7 +125,7 @@ impl FarTerrain {
         horizon: i32,
     ) -> bool {
         let (revision, _) = stream.near_drawn_columns();
-        let view = ([centre.x, centre.z], radius, revision);
+        let view = ([centre.x, centre.z], radius, horizon, revision);
         if self.near_view == Some(view) {
             return false;
         }
@@ -144,7 +175,7 @@ impl FarTerrain {
     /// Updates section requirements and reports whether extraction needs a new target.
     fn publish_target(
         &mut self,
-        stream: &WorldStream,
+        stream: &mut WorldStream,
         horizon: i32,
         scene: &mut FarTerrainScene,
     ) -> bool {
@@ -164,7 +195,9 @@ impl FarTerrain {
             .filter(|previous| previous.0 == revision && previous.2 == [centre.x, centre.z])
             .and(scene.target.as_deref())
             .cloned()
-            .unwrap_or_else(|| stream.terrain_publication_target(horizon));
+            .unwrap_or_else(|| {
+                stream.update_terrain_publication_target(&mut self.target_maps, horizon)
+            });
         target.centre = centre;
         target.horizon = horizon;
         target.empty_far = Arc::new(self.tiles.empty_columns().collect());
@@ -176,7 +209,7 @@ impl FarTerrain {
     /// Summarises the stream's resident columns before it is dropped, so this session's
     /// edits reach the cache even though no column retires through eviction.
     pub(crate) fn retire_stream(&mut self, stream: &mut WorldStream) {
-        if !stream.far_terrain_enabled() {
+        if !stream.far_terrain_enabled() || current_form(stream).is_none() {
             return;
         }
         let Some(session) = self.cache.retire_session() else {
@@ -309,6 +342,11 @@ impl FarTerrain {
     }
 }
 
+/// The current dimension's far terrain; without one it never summarises, caches or draws any.
+fn current_form(stream: &WorldStream) -> Option<TerrainForm> {
+    far_terrain_form(stream.current_dimension())
+}
+
 /// Longest far terrain stays after being turned off while near terrain catches up.
 const FAR_DRAIN_LIMIT: Duration = Duration::from_secs(10);
 
@@ -328,8 +366,9 @@ impl NearRadius {
     }
 }
 
-/// Destination, level, dimension, stream/transition generation and terrain resource identity.
-type WorldIdentity<D> = (D, Option<u64>, i32, (u64, u64), [u8; 32]);
+/// Destination, level, dimension and stream/transition generation. Packs are left out: a
+/// switch only recolours what is cached.
+type WorldIdentity<D> = (D, Option<u64>, i32, (u64, u64));
 
 /// The world and session the cache was last pointed at, so unchanged frames skip the
 /// identity hash.
@@ -343,30 +382,40 @@ pub(crate) fn feed_far_terrain(
     world: Option<ResMut<ClientWorld>>,
     session: Option<Res<SessionController>>,
     settings: Res<RuntimeSettings>,
-    menu: Option<Res<client_shell::menu::MenuRuntime>>,
+    device_tier: Option<Res<DeviceTier>>,
     scene: Option<ResMut<FarTerrainScene>>,
     pack: Option<Res<ShaderPackStatus>>,
+    pack_far_terrain: Option<Res<ShaderPackFarTerrain>>,
+    device: Option<Res<RenderDevice>>,
+    profiler: Option<Res<RuntimeStageProfiler>>,
     mut active: Local<ActiveWorld>,
 ) {
     let (Some(mut far), Some(mut world), Some(mut scene)) = (far, world, scene) else {
         return;
     };
+    let _timer = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(RuntimeStage::FarTerrain));
     let far = &mut *far;
     let video = &settings.user_settings_update().1.video;
-    let tier = menu.as_ref().map_or(DeviceTier::Mid, |menu| {
-        DeviceTier::from_recommended_render_distance(
-            menu.settings_snapshot()
-                .0
-                .render_distance_defaults()
-                .recommended,
-        )
-    });
+    let tier = device_tier.map_or(HardwareTier::Mid, |tier| tier.0);
+    let mut capacity = FarTerrainCapacity::for_tier(tier);
+    if let Some(device) = &device {
+        capacity = capacity.within(&device.limits());
+    }
     // Auto runs far terrain only past what this device meshes in full detail by default;
     // below that nothing of it runs, exactly as with Off. A loaded shader pack draws the
     // world as Java does, without far terrain (its frames show sky past render distance), so
-    // none of it runs then either and near terrain meshes every loaded column.
-    let shader_pack = pack.as_deref().is_some_and(ShaderPackStatus::is_ready);
-    let wanted = !shader_pack
+    // none of it runs then either and near terrain meshes every loaded column. Only a pack that
+    // opts in keeps it.
+    let hidden_by_pack = pack.as_deref().is_some_and(ShaderPackStatus::is_ready)
+        && !pack_far_terrain.is_some_and(|opted_in| opted_in.0);
+    let form = world
+        .stream()
+        .filter(|_| !hidden_by_pack)
+        .and_then(current_form);
+    let available = form.is_some();
+    let wanted = available
         && video
             .far_terrain
             .enabled(u32::from(video.render_distance_chunks), tier);
@@ -377,39 +426,38 @@ pub(crate) fn feed_far_terrain(
         .and_then(SessionController::destination_identity);
     let now = Instant::now();
     // Turned off, by the setting or by Auto, far terrain stays until near terrain has drawn
-    // every column it covered; a shader pack never shows it, so nothing waits for it then.
+    // every column it covered; a shader pack or another dimension never shows it, so nothing
+    // waits for it then.
     let draining = !wanted
-        && !shader_pack
+        && available
         && far.published.is_some()
         && world
-            .stream
-            .as_ref()
+            .stream()
             .is_some_and(|stream| !stream.all_loaded_near_drawn())
         && now.saturating_duration_since(*far.drain_since.get_or_insert(now)) < FAR_DRAIN_LIMIT;
     if !draining {
         far.drain_since = None;
     }
     let target: Option<WorldIdentity<&str>> = world
-        .stream
+        .session
         .as_ref()
         .zip(destination)
         .filter(|_| wanted || draining)
-        .map(|(stream, destination)| {
+        .map(|(session, destination)| {
+            let stream = &session.stream;
             (
                 destination,
-                world.level_identity,
+                session.level_identity,
                 stream.current_dimension(),
                 stream.terrain_generation(),
-                world.terrain_resource_identity,
             )
         });
     let enabled = target.is_some();
     // Borrowed mutably only on a change, so the world is not marked changed every frame.
     if world
-        .stream
-        .as_ref()
+        .stream()
         .is_some_and(|stream| stream.far_terrain_enabled() != enabled)
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         stream.set_far_terrain_enabled(enabled);
     }
@@ -417,101 +465,95 @@ pub(crate) fn feed_far_terrain(
         active
             .0
             .as_ref()
-            .map(|(destination, level, dimension, generation, resources)| {
-                (
-                    destination.as_str(),
-                    *level,
-                    *dimension,
-                    *generation,
-                    *resources,
-                )
+            .map(|(destination, level, dimension, generation)| {
+                (destination.as_str(), *level, *dimension, *generation)
             });
     if current != target {
         match target {
-            Some((destination, level, dimension, _, resources)) => {
+            Some((destination, level, dimension, _)) => {
                 if let Some(level) = level {
-                    far.cache
-                        .begin_visit_with_resources(destination, level, dimension, resources);
+                    far.cache.begin_visit(destination, level, dimension);
                 } else if destination.starts_with("local:") {
                     // The launcher supplies a stable local-world ID independently of StartGame.
-                    far.cache
-                        .begin_visit_with_resources(destination, 0, dimension, resources);
+                    far.cache.begin_visit(destination, 0, dimension);
                 } else {
-                    far.cache.begin_uncertain_visit_with_resources(
-                        destination,
-                        dimension,
-                        resources,
-                    );
+                    far.cache.begin_uncertain_visit(destination, dimension);
                 }
             }
             None => far.cache.leave_world(),
         }
         far.tiles.clear();
+        if let Some(form) = form {
+            far.tiles.set_form(form);
+        }
         far.near_view = None;
         far.published = None;
+        far.horizon_blocks = None;
         far.publication = None;
+        far.target_maps = TerrainTargetMaps::default();
         far.drained.clear();
         far.unloaded.clear();
         *scene = FarTerrainScene {
             publications: scene.publications.clone(),
+            capacity: scene.capacity,
             ..Default::default()
         };
-        active.0 = target.map(|(destination, level, dimension, generation, resources)| {
-            (
-                destination.to_owned(),
-                level,
-                dimension,
-                generation,
-                resources,
-            )
+        active.0 = target.map(|(destination, level, dimension, generation)| {
+            (destination.to_owned(), level, dimension, generation)
         });
+    }
+    // Preparing colours changes nothing other systems read, so the world stays unchanged.
+    let palette = world
+        .bypass_change_detection()
+        .stream_mut()
+        .filter(|_| enabled)
+        .and_then(WorldStream::far_surface_palette);
+    #[cfg(test)]
+    let palette = far.fixture_palette.clone().or(palette);
+    if let Some(palette) = &palette {
+        far.cache.set_palette(palette);
+        far.tiles.set_palette(palette);
     }
     let mut summary_budget = SummaryBudget::default();
     far.drain_retiring(now, &mut summary_budget);
     if world
-        .stream
-        .as_ref()
+        .stream()
         .is_some_and(|stream| enabled && stream.has_far_summaries())
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         stream.drain_far_summaries_budgeted(&mut far.drained, &mut summary_budget);
     }
     if world
-        .stream
-        .as_ref()
+        .stream()
         .is_some_and(|stream| enabled && stream.has_far_unloaded())
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         stream.drain_far_unloaded(&mut far.unloaded);
     }
     // Columns past the full-detail radius skip lighting and meshing; far terrain draws them.
     let full_detail = world
-        .stream
-        .as_ref()
+        .stream()
         .filter(|_| wanted)
         .and_then(|stream| full_detail_radius(stream, video, tier));
     if world
-        .stream
-        .as_ref()
+        .stream()
         .is_some_and(|stream| stream.full_detail_radius() != full_detail)
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         stream.set_full_detail_radius(full_detail);
     }
-    if far.source_revision
-        != world
-            .stream
-            .as_ref()
-            .map(WorldStream::terrain_publication_source)
-        && far.publish_source(world.stream.as_mut(), scene.bypass_change_detection())
+    if far.source_revision != world.stream().map(WorldStream::terrain_publication_source)
+        && far.publish_source(world.stream_mut(), scene.bypass_change_detection())
     {
         scene.set_changed();
     }
-    let Some(stream) = world.stream.as_ref().filter(|_| enabled) else {
+    let Some(stream) = world.stream().filter(|_| enabled) else {
         far.cache.poll_budgeted(now, &mut summary_budget);
+        far.horizon_blocks = None;
         if far.published.take().is_some() {
             *scene = FarTerrainScene {
                 publications: scene.publications.clone(),
+                capacity: scene.capacity,
                 ..Default::default()
             };
         }
@@ -541,42 +583,52 @@ pub(crate) fn feed_far_terrain(
     }
     let centre = stream.far_terrain_centre();
     let loaded = loaded_radius(stream, video);
-    let reach = far_reach_chunks(
-        u32::from(video.render_distance_chunks),
-        loaded.max(0) as u32,
-        tier,
-    ) as i32;
+    // The render distance only sets what the server is asked for; the horizon is the device's.
+    let horizon = far_horizon_chunks(loaded.max(0) as u32, tier) as i32;
     // Near terrain owns everything within the full-detail radius, or all it is sent without
     // one, even before its meshes load; past that, delivered air or published near geometry
     // hides far terrain, including columns still handing over to it.
     let near_radius = far
         .near_radius
         .update(draining, full_detail.unwrap_or(loaded));
-    let near_changed = far.update_near(stream, centre, near_radius, loaded + reach);
+    let near_changed = far.update_near(stream, centre, near_radius, horizon);
+    far.cache.set_memory_budget(summary_budget_bytes(horizon));
     far.cache
-        .set_memory_budget(summary_budget_bytes(loaded + reach));
-    far.cache
-        .set_focus(ColumnPos::new(centre.x, centre.z), loaded + reach);
+        .set_focus(ColumnPos::new(centre.x, centre.z), horizon);
     far.cache.poll_budgeted(now, &mut summary_budget);
     let changed = far.cache.store().take_changed();
     far.tiles.mark_changed(&changed);
+    far.tiles.set_limits(TileLimits::within_storage(
+        capacity.slots,
+        capacity.quads,
+        (loaded.max(0) * 16) as f32,
+    ));
     far.tiles.set_view(TileView::around(
         [centre.x, centre.z],
         &far.near,
         near_radius,
-        loaded + reach,
+        horizon,
     ));
-    far.tiles.update(far.cache.store(), now);
+    // Tiles wait for the pack's colours rather than being built without them.
+    if palette.is_some() {
+        far.tiles.update(far.cache.store(), now);
+    }
     let revision = far.tiles.revision();
-    if near_changed || far.published != Some(revision) {
+    if near_changed || far.published != Some(revision) || scene.capacity != capacity {
         *scene = FarTerrainScene {
             publications: scene.publications.clone(),
             tiles: far.tiles.drawn().into(),
             near: Arc::clone(&far.near),
             residency: scene.residency.clone(),
             target: scene.target.clone(),
+            capacity,
         };
         far.published = Some(revision);
+        let past = stream.render_distance_blocks().max((loaded * 16) as f32);
+        far.horizon_blocks = far
+            .tiles
+            .draws_past(past)
+            .then(|| far.tiles.reach_blocks().round().min((horizon * 16) as f32));
     }
     // A CPU-ready tile may still be waiting for its upload or a covering GPU fallback.
     let store = far.cache.store();
@@ -592,22 +644,27 @@ pub(crate) fn feed_far_terrain(
         })
         .collect();
     if !covered.is_empty()
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         for column in covered {
             stream.finish_far_handoff(column);
         }
         // This CPU mask selects tiles; render publication owns the effective draw mask.
-        if far.update_near(stream, centre, near_radius, loaded + reach) {
+        if far.update_near(stream, centre, near_radius, horizon) {
             scene.near = Arc::clone(&far.near);
         }
     }
-    if let Some(stream) = world.stream.as_ref()
-        && far.publish_target(stream, loaded + reach, scene.bypass_change_detection())
+    // Reading which columns changed alters nothing other systems see, so the world stays unchanged.
+    if let Some(stream) = world.bypass_change_detection().stream_mut()
+        && far.publish_target(stream, horizon, scene.bypass_change_detection())
     {
         scene.set_changed();
     }
 }
+
+const _: () = assert!(
+    render_api::far_terrain::MAX_FAR_HORIZON_CHUNKS == far_terrain::config::MAX_HORIZON_CHUNKS
+);
 
 // Entities are drawn only on full-detail terrain: their render distance stays inside the
 // smallest full-detail radius.
@@ -629,7 +686,7 @@ fn loaded_radius(stream: &WorldStream, video: &ui::VideoSettings) -> i32 {
 fn full_detail_radius(
     stream: &WorldStream,
     video: &ui::VideoSettings,
-    tier: DeviceTier,
+    tier: HardwareTier,
 ) -> Option<i32> {
     let loaded = loaded_radius(stream, video);
     full_detail_chunks(
@@ -641,10 +698,11 @@ fn full_detail_radius(
     .filter(|radius| *radius < loaded)
 }
 
-/// Compressed summaries for every column out to the horizon, at an average of 512 bytes.
+/// Compressed summaries for every column out to the horizon.
 fn summary_budget_bytes(horizon_chunks: i32) -> usize {
     let columns = std::f64::consts::PI * f64::from(horizon_chunks.max(0)).powi(2);
-    far_terrain::config::DEFAULT_MEMORY_BUDGET_BYTES.max((columns * 512.0) as usize)
+    far_terrain::config::DEFAULT_MEMORY_BUDGET_BYTES
+        .max((columns * far_terrain::config::AVERAGE_SUMMARY_BYTES as f64) as usize)
 }
 
 /// Writes far-terrain summaries still in flight when the app exits.
@@ -660,9 +718,14 @@ pub(crate) fn finish_far_terrain_on_exit(
         return;
     };
     let mut world = world;
-    let stream = world.as_mut().and_then(|world| world.stream.as_mut());
+    let stream = world.as_mut().and_then(|world| world.stream_mut());
     far.finish(stream);
+    client_runtime::shutdown::log_shutdown_phase("far_terrain_finish");
 }
+
+#[cfg(test)]
+#[path = "far_terrain/dimension_tests.rs"]
+mod dimension_tests;
 
 #[cfg(test)]
 #[path = "far_terrain/resource_tests.rs"]

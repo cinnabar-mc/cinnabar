@@ -8,7 +8,6 @@ pub mod cloud_config;
 pub mod cloud_visibility;
 pub mod device_memory;
 pub mod dropped_item;
-pub mod enhanced;
 pub mod entity_shadow;
 pub mod far_terrain;
 pub mod formats;
@@ -39,6 +38,7 @@ pub mod skybox;
 pub mod startup_presentation;
 pub mod startup_timing;
 pub mod terrain_culling;
+pub mod terrain_markers;
 pub mod terrain_publication;
 pub mod ui;
 pub mod ui_glint;
@@ -46,25 +46,18 @@ pub mod viewmodel;
 pub mod visibility_diagnostics;
 pub mod weather;
 pub use actor::pipeline_readiness::ActorPipelineReadiness;
-pub use actor::presentation::{
-    ActorDrawFrame, ActorPresentationGate, ActorPresentedFrameAck,
-    MAX_ACTOR_PRESENTED_ACKNOWLEDGEMENTS,
-};
-pub use actor::witness::{ActorMainWitness, ActorRuntimeWitness};
-pub use actor::{ActorRenderFrame, ActorRenderInstance, ActorRenderScene, ActorRenderSource};
-pub use aim_assist::{
-    AIM_ASSIST_TEXTURES, AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture,
-};
+pub use actor::{ActorRenderFrame, ActorRenderScene};
+pub use aim_assist::{AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture};
 pub use atmosphere::{
     AtmosphereFrame, AtmosphereTextureAssets, CLOUD_ALPHA, CLOUD_SCROLL_BLOCKS_PER_TICK,
-    CLOUD_TEXTURE_WORLD_PERIOD, MoonPhaseTile, PROVISIONAL_BOSS_DARKEN_SKY_STRENGTH,
-    PROVISIONAL_BOSS_WORLD_FOG_END_BLOCKS, PROVISIONAL_BOSS_WORLD_FOG_START_BLOCKS, SkyKind,
-    cloud_colour, cloud_distance_fade, cloud_face_shade, cloud_texture_offset,
-    cloud_weather_colour, moon_phase_tile,
+    CLOUD_TEXTURE_WORLD_PERIOD, MoonPhaseTile, POWDER_SNOW_FOG,
+    PROVISIONAL_BOSS_DARKEN_SKY_STRENGTH, PROVISIONAL_BOSS_WORLD_FOG_END_BLOCKS,
+    PROVISIONAL_BOSS_WORLD_FOG_START_BLOCKS, SkyKind, cloud_colour, cloud_distance_fade,
+    cloud_face_shade, cloud_texture_offset, cloud_weather_colour, moon_phase_tile,
 };
 pub use block_entity::{
     BlockEntityFrameResource, BlockEntitySceneResource, BlockSelectionFrameResource,
-    StaticItemPlacementsResource,
+    CulledItemPlacementsResource, StaticItemPlacementsResource,
 };
 pub use chunk::api::{
     ChunkUploadAcknowledgement, ChunkUploadAcknowledgements, ChunkUploadBudget,
@@ -75,42 +68,29 @@ pub use chunk::biome_tints::{
     BiomeTint, ChunkBiomeTints, MATERIAL_UV_REFLECT_U, MATERIAL_UV_REFLECT_V,
     MATERIAL_UV_ROTATE_90, MATERIAL_UV_ROTATE_180, MATERIAL_UV_ROTATE_270,
 };
-pub use chunk::frame_evidence::{MAX_MODEL_WITNESS_KEYS, MAX_TRANSPARENT_WITNESS_KEYS};
 pub use chunk::instance::ChunkRenderInstance;
+pub use chunk::instance_changes::ChunkInstanceChanges;
 pub use chunk::metrics::{ModelWorkloadMetrics, TransparentSortMetrics};
-pub use chunk::model_witness::{
-    ModelWitnessEvent, ModelWitnessEvidence, ModelWitnessFrameAck, ModelWitnessManifestRecord,
-    ModelWitnessRequest, ModelWitnessRequestError,
-};
 pub use chunk::queue::{ChunkRenderQueue, ChunkRenderQueueLimits};
 pub use chunk::schedule::ChunkRenderApplySet;
 pub use chunk::texture_reload::{ChunkTexturePreparation, ChunkTextureReload};
 pub use chunk::textures::{
     AnimationFrameSample, ChunkAnimationClock, ChunkTextureAssetIdentity, ChunkTextureAssets,
-    ChunkTextureBindingIdentity, EnhancedTextureAssets, TextureArrayLimits, TextureLimitError,
-    TextureMipUploadPlan, TexturePageBinding, TextureUploadPlanError, diagnostic_texture_page,
-    greedy_texture_uv, plan_texture_mip_uploads, plan_texture_page_bindings,
-    select_animation_frames, texture_asset_needs_rebuild,
-};
-pub use chunk::transparent_witness::{
-    TransparentWitnessEvent, TransparentWitnessEvidence, TransparentWitnessIncompleteEvent,
-    TransparentWitnessRequest, TransparentWitnessRequestError, TransparentWitnessStageEvent,
-    TransparentWitnessStageRecord,
+    ChunkTextureBindingIdentity, TextureArrayLimits, TextureLimitError, TextureMipUploadPlan,
+    TexturePageBinding, TextureUploadPlanError, diagnostic_texture_page, greedy_texture_uv,
+    plan_texture_mip_uploads, plan_texture_page_bindings, select_animation_frames,
+    texture_asset_needs_rebuild,
 };
 pub use cloud_config::{
-    CloudCalibrationError, CloudCalibrationHarness, CloudCalibrationRecord, CloudCalibrationReport,
-    CloudCoverageSemantics, CloudGeometryDiagnostic, CloudGeometryDiagnosticError,
-    CloudMatchingView, CloudRenderConfig, adjusted_cloud_distance_blocks,
-    adjusted_player_render_distance_blocks,
+    CloudRenderConfig, adjusted_cloud_distance_blocks, adjusted_player_render_distance_blocks,
 };
-pub use cloud_visibility::CloudVisibility;
-pub use dropped_item::DroppedItemScene;
-pub use enhanced::EnhancedRendering;
+pub use cloud_visibility::{CloudDistanceChunks, CloudVisibility};
+pub use dropped_item::{DroppedItemRepublish, DroppedItemScene};
 pub use entity_shadow::EntityShadowScene;
-pub use far_terrain::{FarTerrainResidency, FarTerrainScene};
+pub use far_terrain::{FarTerrainCapacity, FarTerrainResidency, FarTerrainScene};
 pub use gpu_times::GpuFrameTimes;
 pub use hand_rig::HandRigScene;
-pub use lighting::{WorldFullbright, WorldLighting};
+pub use lighting::{WorldFullbright, WorldLighting, WorldPointLight, WorldPointLightSource};
 pub use lightning::{
     BoltRecord, BoltSegment, LIGHTNING_FLASH_SECONDS, LIGHTNING_HEIGHT, LightningScene,
     MAX_BOLT_RECORDS, MAX_LIGHTNING_BOLTS, lightning_bolt_segments, lightning_flash_level,
@@ -125,10 +105,17 @@ pub use nametag::NametagSceneResource;
 pub use panorama::PanoramaScene;
 pub use particles::{ParticleGpuFrame, ParticleSimulation, particle_view, update_particle_frame};
 pub use primitive_shapes::PrimitiveShapesScene;
-pub use readiness::PipelineWarmupReadiness;
+pub use readiness::{PipelineWarmupReadiness, SampleCountPreflight, SampleCountRequest};
+pub use runtime_profile::budget_map::{FrameLane, StageMeans, StageRow, StageScope};
+pub use runtime_profile::history::{
+    FrameIntervals, FrameMeans, FrameTimes, HISTORY_WINDOW, HardHitchMeans, Percentiles,
+    RecentPerformance,
+};
+pub use runtime_profile::sections::{RenderSections, UpdateSections};
+pub use runtime_profile::stage::RuntimeStage;
 pub use runtime_profile::{
-    RuntimeStage, RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample,
-    RuntimeStageSpans, begin_stage_span, end_stage_span,
+    RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample, RuntimeStageSpans,
+    begin_stage_span, end_stage_span,
 };
 pub use runtime_profile_slow::{FrameBudgets, SlowFrameCounts};
 pub use screen_fire::ScreenFireTexture;
@@ -137,7 +124,8 @@ pub use screen_overlay::{
     ScreenOverlayScene, ScreenOverlayTextures,
 };
 pub use skybox::SkyboxSettings;
-pub use terrain_culling::ChunkOcclusionCulling;
+pub use terrain_culling::{ChunkOcclusionCulling, TerrainCulling, TerrainDrawPath};
+pub use terrain_markers::TerrainMarkerLayers;
 pub use ui::{UiRenderSceneResource, UiRenderStatsResource};
 pub use ui_glint::{UiGlintSettings, UiItemGlintTexture};
 pub use viewmodel::{
@@ -154,8 +142,6 @@ pub use weather::{
 
 pub use formats::{SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
 pub use motion_blur::CameraMotionBlur;
-
-pub use enhanced::MAX_SHADOW_CASCADES;
 
 pub mod native_sunlight;
 pub use native_sunlight::AtmosphereViewInputs;

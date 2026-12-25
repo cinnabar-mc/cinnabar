@@ -7,13 +7,24 @@ use render_scene::{ChunkBiomeTints, ChunkRenderInstance, ChunkTextureAssets};
 pub(in crate::chunk) struct ResourceView {
     pub(super) entity: Entity,
     pub(super) transform: GlobalTransform,
-    /// Whether the view displaces water, so flat water must be sorted too.
-    pub(super) sort_order_independent: bool,
 }
 
 /// Sorts every resident that needs order, as the live sort does, so camera movement cannot
 /// expose an unstaged transparent chunk.
 pub(super) fn prepare(
+    app: &mut App,
+    view: Option<ResourceView>,
+) -> Option<(TransparentSortRuntime, TransparentModelSortRuntime)> {
+    let device = app.world().resource::<RenderDevice>().clone();
+    crate::gpu_allocation::terrain_write(&device, "terrain resource sorts upload", 0, || {
+        prepare_generation(app, view)
+    })
+    .ok()
+    .flatten()
+}
+
+/// Prepares all transparent streams within the candidate's checked write boundary.
+fn prepare_generation(
     app: &mut App,
     view: Option<ResourceView>,
 ) -> Option<(TransparentSortRuntime, TransparentModelSortRuntime)> {
@@ -31,7 +42,6 @@ pub(super) fn prepare(
     let translation = view.transform.translation();
     let selection = select_sorted_residents(
         &world.resource::<ChunkGpuArena>().transparent_liquids,
-        view.sort_order_independent,
         world.resource::<ChunkBiomeTints>().table_identity(),
         TransparentFaceMetric::new(translation).camera_chunk(),
         MAX_TRANSPARENT_DRAW_REFS,
@@ -59,6 +69,9 @@ pub(super) fn prepare(
         &liquids.state,
     );
     let arena = world.resource::<ChunkGpuArena>();
+    if liquid_refs > arena.transparent_slot_refs {
+        return None;
+    }
     let assets = world.resource::<ChunkTextureAssets>();
     let tints = world.resource::<ChunkBiomeTints>();
     let (mut model_candidates, mut model_manifest) = (Vec::new(), Vec::new());
@@ -126,12 +139,10 @@ pub(super) fn prepare(
     validate_transparent_sort_ref_count(groups.iter().map(|group| group.centroids.len()).sum())
         .ok()?;
     liquids.view_entity = Some(view.entity);
-    liquids.direct_order_independent = !view.sort_order_independent;
     // The live manifest starts from these inputs instead of rebuilding each one.
     liquids.seed_manifest(
         Arc::clone(&key.sorted_allocations),
         groups.clone().into(),
-        view.sort_order_independent,
         tints.table_identity(),
     );
     let generation = liquids.state.request(&key);
@@ -159,16 +170,7 @@ pub(super) fn prepare(
         );
         liquids.state.acknowledge_upload();
     }
-    let snapshot = liquids.state.committed()?;
-    queue.profiled_write_buffer(
-        &arena.transparent_indirect_buffer,
-        0,
-        bytemuck::bytes_of(&transparent_indirect_args(
-            snapshot,
-            arena.transparent_slot_refs,
-        )?),
-    );
-    liquids.last_indirect_identity = Some((snapshot.buffer_slot(), snapshot.refs().len()));
+    transparent_indirect_args(liquids.state.committed()?, arena.transparent_slot_refs)?;
     model_manifest.sort_by_key(|entry| (entry.key, entry.draw_range.start));
     let model_address = TransparentModelAddressIdentity {
         revision: 0,
@@ -186,7 +188,8 @@ pub(super) fn prepare(
             },
             u64::from(batch.draw_range.start) * GEOMETRY_STREAM_WORD_BYTES,
             bytemuck::cast_slice(&batch.words),
-        );
+        )
+        .ok()?;
         models.draw_orders.publish(&model_address, batch);
     }
     models.committed = Some(TransparentModelSortKey {

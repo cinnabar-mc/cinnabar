@@ -17,7 +17,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 )
 
-// LANWorlds finds a listed NetherNet LAN world and the signaling that reaches it; release lets the
+// LANWorlds finds a listed LAN world and the signaling that reaches it; release lets the
 // signaling close once the session ends.
 type LANWorlds interface {
 	Find(ctx context.Context, networkID uint64) (world minecraft.LANWorld, signaling nethernet.Signaling, release func(), err error)
@@ -31,27 +31,22 @@ func (r releaseCloser) Close() error {
 	return nil
 }
 
-// lanTargetPrefix names a NetherNet LAN world by its network ID.
+// lanTargetPrefix names a LAN world by its NetherNet network ID.
 const lanTargetPrefix = bridgecontract.LANTargetPrefix
 
-// isLANTarget reports whether address names a NetherNet LAN world.
+// isLANTarget reports whether address names a LAN world.
 func isLANTarget(address string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(address)), lanTargetPrefix)
 }
 
-// resolveLANTarget joins a RakNet LAN world by address, or a listed NetherNet LAN world through
-// the LAN browser's signaling. For NetherNet it logs
-// in online when signed in and the host accepts online login, and self-signed otherwise when the
-// host accepts that; either way it sends the host's advertised nonce.
-func resolveLANTarget(ctx context.Context, address string, lan LANWorlds, account *authcache.Account) (*resolvedUpstreamTarget, error) {
-	id, hostPort, ok := lanworlds.ParseTarget(strings.TrimSpace(address)[len(lanTargetPrefix):])
+// resolveLANTarget joins a listed LAN world through the LAN browser's signaling. It logs in online
+// when signed in and the host accepts online login, and self-signed otherwise when the host accepts
+// that; either way it sends the host's advertised nonce. accountRelay serves transfers from the
+// host, and is nil when signed out.
+func resolveLANTarget(ctx context.Context, address string, lan LANWorlds, account *authcache.Account, accountRelay *xboxRelay) (*resolvedUpstreamTarget, error) {
+	id, ok := lanworlds.ParseTarget(strings.TrimSpace(address)[len(lanTargetPrefix):])
 	if !ok {
 		return nil, fmt.Errorf("invalid LAN world target %q", address)
-	}
-	if hostPort != "" {
-		// A RakNet LAN world is joined directly, without the NetherNet probe of servers added by
-		// address, and within the RakNet connection budget even when signed out.
-		return &resolvedUpstreamTarget{address: hostPort, network: sessionRakNet{remoteRakNet()}}, nil
 	}
 	if lan == nil {
 		return nil, fmt.Errorf("LAN worlds are unavailable")
@@ -75,6 +70,7 @@ func resolveLANTarget(ctx context.Context, address string, lan LANWorlds, accoun
 		address: strconv.FormatUint(id, 10), local: releaseCloser(release), offline: offline,
 		hostOffline: offline && account != nil,
 		lanFallback: !offline && data.AcceptsSelfSignedAuth,
+		relay:       accountRelay.join(),
 		// LAN hosts answer without an SDP identity.
 		network:    minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{API: localNetherNetAPI(), AllowIdentitylessServer: true}},
 		clientData: func(client *login.ClientData) { client.Nonce = data.Nonce },

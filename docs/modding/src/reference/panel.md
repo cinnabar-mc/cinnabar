@@ -54,18 +54,105 @@ record panel-layout {
 | `scale` | `f32` |  |
 | `offset` | `tuple<f32, f32>` |  |
 
-## Functions
+<a id="type-local-map"></a>
 
-<a id="set-open"></a>
+### `local-map`
 
-### `set-open`
+An affine map of panel units: `(x, y)` goes to `(a x + c y + e, b x + d y + f)`.
 
 ```wit
-set-open: func(open: bool) -> result<_, string>;
+record local-map {
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    e: f32,
+    f: f32,
+}
 ```
 
-Changes this instance's panel input ownership on successful callback return.
-Requires controls authority and a retained or pending panel when opening.
+| Member | Type | Description |
+| --- | --- | --- |
+| `a` | `f32` |  |
+| `b` | `f32` |  |
+| `c` | `f32` |  |
+| `d` | `f32` |  |
+| `e` | `f32` |  |
+| `f` | `f32` |  |
+
+<a id="type-panel-press"></a>
+
+### `panel-press`
+
+The last pointer press on one of this panel's declared controls: its control `id` and
+the box where that control was laid out when pressed (scrolling included), in the
+control's own layout coordinates. `to-local` maps a panel point, such as the
+`input.read-controls` pointer through `read-layout`, into those coordinates, undoing a
+scale or rotation the surface paints the control with; it is the identity otherwise.
+`held` stays true while the button is held, wherever the pointer moves, even outside
+the control or the panel, and is false from the release until the next press; a press
+elsewhere clears it. A mod thus follows a press, drag and release relative to its own
+control.
+
+```wit
+record panel-press {
+    id: string,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    held: bool,
+    to-local: local-map,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `id` | `string` |  |
+| `x` | `f32` |  |
+| `y` | `f32` |  |
+| `width` | `f32` |  |
+| `height` | `f32` |  |
+| `held` | `bool` |  |
+| `to-local` | `local-map` |  |
+
+Types: [`local-map`](panel.md#type-local-map).
+
+## Functions
+
+<a id="open"></a>
+
+### `open`
+
+```wit
+open: func() -> result<_, string>;
+```
+
+Opens this instance's panel on successful callback return. Requires controls
+authority and retained or pending panel content. Repeated opens keep it open.
+The latest opener owns input and closes other owners. Opening keys belong to the mod.
+
+<a id="close"></a>
+
+### `close`
+
+```wit
+close: func() -> result<_, string>;
+```
+
+Closes this instance's panel on successful callback return. Requires controls authority.
+Repeated closes keep it closed; content remains available for a later open.
+
+<a id="toggle"></a>
+
+### `toggle`
+
+```wit
+toggle: func() -> result<_, string>;
+```
+
+Flips this instance's requested visibility, including earlier requests in this callback.
+Uses the same authority, content and successful-return rules as open and close.
 
 <a id="set-content"></a>
 
@@ -90,6 +177,7 @@ update-content: func(json: string) -> result<_, string>;
 ```
 
 Applies a bounded sparse control patch and registered surface route atomically.
+A route change keeps the offset of each scroll view the new surface shares by layout key, clamped to its content.
 Omitting controls preserves them; bindings, when present, replace custom scalars.
 The JSON record optionally accepts collection_reveal: {collection: string, item: u32}.
 The item is its immutable published index, resolved through the accepted collection_order.
@@ -109,3 +197,16 @@ read-layout: func() -> option<panel-layout>;
 Requires controls authority; none without it and while this mod's panel is not open.
 
 Types: [`panel-layout`](panel.md#type-panel-layout).
+
+<a id="read-press"></a>
+
+### `read-press`
+
+```wit
+read-press: func() -> option<panel-press>;
+```
+
+Requires controls authority; none without it, while this mod's panel is not open, or
+before a press on a declared control.
+
+Types: [`panel-press`](panel.md#type-panel-press).

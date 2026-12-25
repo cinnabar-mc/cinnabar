@@ -32,6 +32,12 @@ pub(crate) fn attachment_states(
     if fact.traits.contains(T::MULTIFACE) {
         return crate::placement_multiface::attachment_states(canonical, input.face, supports);
     }
+    if let Some((age, _)) = nether_vine(fact.placement) {
+        // Weeping and twisting vines keep the held state; only their support decides placement.
+        return (known_keys(canonical, &[age.name()])
+            && crate::placement_state::valid_property(fact, canonical, age).is_some())
+        .then(|| canonical.clone());
+    }
     if fact.traits.contains(T::TORCH) {
         if !known_keys(canonical, &[P::TorchFacingDirection.name()]) {
             return None;
@@ -115,6 +121,20 @@ pub(crate) fn attachment_states(
             Value::from(input.face),
         )?;
         set_state(&mut states, P::ButtonPressedBit.name(), Value::from(0))?;
+    } else if fact.placement == R::Ladder {
+        // A ladder faces the clicked side face, backed by the block that was clicked.
+        if !known_keys(canonical, &[P::FacingDirection.name()])
+            || crate::placement_state::valid_property(fact, canonical, P::FacingDirection).is_none()
+            || !(2..=5).contains(&input.face)
+            || !supports[usize::from(input.face ^ 1)]?
+        {
+            return None;
+        }
+        set_state(
+            &mut states,
+            P::FacingDirection.name(),
+            Value::from(input.face),
+        )?;
     } else if known_keys(canonical, &[P::Hanging.name()]) {
         state_bit(canonical, P::Hanging.name())?;
         let below = supports[0]?;
@@ -131,6 +151,15 @@ pub(crate) fn attachment_states(
         return None;
     }
     Some(states)
+}
+
+/// Weeping vines hang from the block above; twisting vines stand on the block below.
+fn nether_vine(rule: R) -> Option<(P, u8)> {
+    match rule {
+        R::WeepingVines => Some((P::WeepingVinesAge, 1)),
+        R::TwistingVines => Some((P::TwistingVinesAge, 0)),
+        _ => None,
+    }
 }
 
 /// Refuses additional state keys whose placement behavior has not been established.
@@ -171,6 +200,12 @@ pub(crate) fn support_requirement(
             _ => None,
         },
         R::Lantern => state_bit(states, P::Hanging.name()).map(u8::from),
+        R::WaterSurface => Some(0),
+        R::WeepingVines | R::TwistingVines => nether_vine(fact.placement).map(|(_, face)| face),
+        R::Ladder => state_value(states, P::FacingDirection.name())
+            .and_then(Value::as_u64)
+            .filter(|face| (2..=5).contains(face))
+            .map(|face| face as u8 ^ 1),
         _ => {
             return match fact.survival {
                 S::Carpet | S::Door | S::Candle | S::SeaPickle | S::SnowLayer => {
@@ -223,12 +258,23 @@ pub(crate) fn support_acceptance(
             Some(true)
         } else if matches!(
             support.support,
-            SupportKind::Air | SupportKind::Water | SupportKind::Lava
+            SupportKind::Air | SupportKind::Water | SupportKind::WaterSource | SupportKind::Lava
         ) {
             Some(false)
         } else {
             None
         };
+    }
+    if fact.placement == R::WaterSurface {
+        return match support.support {
+            SupportKind::WaterSource => Some(true),
+            SupportKind::Air | SupportKind::Water => Some(false),
+            _ => None,
+        };
+    }
+    // A weeping or twisting vine also grows from another vine of its own kind.
+    if nether_vine(fact.placement).is_some() && support.placement == fact.placement {
+        return Some(true);
     }
     if accepts_support(fact, support, full_cube) {
         return Some(true);
@@ -240,6 +286,7 @@ pub(crate) fn support_acceptance(
                 | SupportKind::PowderSnow
                 | SupportKind::Air
                 | SupportKind::Water
+                | SupportKind::WaterSource
                 | SupportKind::Lava
                 | SupportKind::Fire
         )

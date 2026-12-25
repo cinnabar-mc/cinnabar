@@ -1,18 +1,43 @@
 use super::*;
 
+// `world` and `protocol` may not depend on each other, so their dimension IDs are matched here.
+const _: () = assert!(
+    world::OVERWORLD_DIMENSION_ID == protocol::OVERWORLD_DIMENSION_ID
+        && world::NETHER_DIMENSION_ID == protocol::NETHER_DIMENSION_ID
+        && world::END_DIMENSION_ID == protocol::END_DIMENSION_ID
+);
+
 impl WorldAuthority {
-    /// Reads the server's admitted range, falling back to the built-in dimension range.
+    /// Reads the server's admitted range, falling back to StartGame's overworld or the
+    /// built-in dimension range.
     pub fn dimension_range(&self, dimension: i32) -> Option<DimensionRange> {
-        self.dimension_ranges
+        self.dimensions
+            .dimension_ranges
             .get(&dimension)
             .map(|(_, range)| *range)
+            .or_else(|| {
+                (dimension == OVERWORLD_DIMENSION_ID)
+                    .then_some(self.dimensions.start_game_overworld_range)
+            })
             .or_else(|| vanilla_dimension_range(dimension))
+    }
+
+    /// Sets the overworld range StartGame's generator selects. A server overworld
+    /// definition still replaces it, and a range already used by terrain stays frozen.
+    pub fn set_start_game_overworld_range(&mut self, range: DimensionRange) {
+        if !self
+            .dimensions
+            .frozen_dimension_ranges
+            .contains(&OVERWORLD_DIMENSION_ID)
+        {
+            self.dimensions.start_game_overworld_range = range;
+        }
     }
 
     /// Freezes the effective range when terrain first uses the dimension.
     pub fn admit_dimension_range(&mut self, dimension: i32) -> Option<DimensionRange> {
         let range = self.dimension_range(dimension)?;
-        self.frozen_dimension_ranges.insert(dimension);
+        self.dimensions.frozen_dimension_ranges.insert(dimension);
         Some(range)
     }
 
@@ -24,6 +49,7 @@ impl WorldAuthority {
     pub fn apply_dimension_heights(&mut self, heights: &[DimensionHeightDiagnostic]) {
         for height in heights {
             let name_already_defined = self
+                .dimensions
                 .dimension_ranges
                 .values()
                 .any(|(name, _)| name.as_ref() == height.name.as_ref());
@@ -31,27 +57,31 @@ impl WorldAuthority {
                 .zip(definition_range(height))
                 .filter(|(dimension, _)| {
                     name_already_defined
-                        || self.dimension_ranges.contains_key(dimension)
-                        || self.frozen_dimension_ranges.contains(dimension)
-                        || self.dimension_ranges.len() < MAX_DIMENSION_DEFINITIONS
+                        || self.dimensions.dimension_ranges.contains_key(dimension)
+                        || self.dimensions.frozen_dimension_ranges.contains(dimension)
+                        || self.dimensions.dimension_ranges.len() < MAX_DIMENSION_DEFINITIONS
                 });
             if let Some((dimension, range)) = admitted {
                 // Vanilla keeps the first named definition and constructs each dimension once.
-                if !name_already_defined && !self.frozen_dimension_ranges.contains(&dimension) {
-                    self.dimension_ranges
+                if !name_already_defined
+                    && !self.dimensions.frozen_dimension_ranges.contains(&dimension)
+                {
+                    self.dimensions
+                        .dimension_ranges
                         .entry(dimension)
                         .or_insert_with(|| (Arc::clone(&height.name), range));
                 }
             } else {
-                self.dimension_range_skips = self.dimension_range_skips.saturating_add(1);
-                if self.dimension_range_skips <= 8 {
+                self.dimensions.dimension_range_skips =
+                    self.dimensions.dimension_range_skips.saturating_add(1);
+                if self.dimensions.dimension_range_skips <= 8 {
                     eprintln!(
                         "DIMENSION_RANGE_SKIPPED name={} dimension={} minimum_y={} maximum_y={} skips={}",
                         height.name,
                         height.dimension,
                         height.minimum_y,
                         height.maximum_y,
-                        self.dimension_range_skips,
+                        self.dimensions.dimension_range_skips,
                     );
                 }
             }
@@ -60,7 +90,7 @@ impl WorldAuthority {
 
     /// Counts well-formed dimension definitions outside supported bounds.
     pub const fn dimension_range_skip_count(&self) -> u64 {
-        self.dimension_range_skips
+        self.dimensions.dimension_range_skips
     }
 }
 
@@ -160,6 +190,30 @@ mod tests {
     }
 
     #[test]
+    fn legacy_generator_overworld_keeps_the_pocket_edition_height_until_defined() {
+        let mut authority = authority();
+        authority.set_start_game_overworld_range(protocol::LEGACY_OVERWORLD_RANGE);
+        assert_eq!(
+            authority.dimension_range(0),
+            Some(DimensionRange {
+                base_sub_chunk_y: 0,
+                sub_chunk_count: 8,
+            }),
+        );
+        assert_eq!(authority.dimension_range(1), vanilla_dimension_range(1));
+        authority.apply_dimension_heights(&[definition("minecraft:overworld", 3, -64, 320)]);
+        assert_eq!(authority.dimension_range(0), vanilla_dimension_range(0));
+    }
+
+    #[test]
+    fn start_game_overworld_range_never_moves_terrain_already_admitted() {
+        let mut authority = authority();
+        let admitted = authority.admit_dimension_range(0);
+        authority.set_start_game_overworld_range(protocol::LEGACY_OVERWORLD_RANGE);
+        assert_eq!(authority.dimension_range(0), admitted);
+    }
+
+    #[test]
     fn named_overworld_definition_overrides_the_builtin_range() {
         let mut authority = authority();
         authority
@@ -217,7 +271,10 @@ mod tests {
             .map(|dimension| definition(&format!("example:{dimension}"), dimension, 0, 256))
             .collect::<Vec<_>>();
         authority.apply_dimension_heights(&heights);
-        assert_eq!(authority.dimension_ranges.len(), MAX_DIMENSION_DEFINITIONS);
+        assert_eq!(
+            authority.dimensions.dimension_ranges.len(),
+            MAX_DIMENSION_DEFINITIONS
+        );
         assert_eq!(authority.dimension_range_skip_count(), 1);
         authority.apply_dimension_heights(&[definition("example:1000", 1000, -128, 384)]);
         assert_eq!(authority.dimension_range(1000).unwrap().base_sub_chunk_y, 0);

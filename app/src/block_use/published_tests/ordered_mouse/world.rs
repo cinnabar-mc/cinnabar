@@ -22,8 +22,8 @@ fn block_id(name: &str) -> u32 {
 
 /// Commits authoritative terrain through the real stream ingress before returning.
 fn world_event(world: &mut World, event: protocol::WorldEvent) {
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream.submit(sequence, event).unwrap();
     test_time::eventually("boundary terrain ingress", || {
@@ -47,8 +47,8 @@ fn update(world: &mut World, position: [i32; 3], block: u32) {
 
 /// Reads the published primary cell through the same collision view used for placement.
 fn cell(world: &World, position: [i32; 3]) -> Result<u32, sim::WorldQueryError> {
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let client = world.resource::<session_world::ClientWorld>();
+    let stream = client.stream().unwrap();
     sim::PaletteWorld::new(
         stream.collision_store(),
         world
@@ -62,8 +62,8 @@ fn cell(world: &World, position: [i32; 3]) -> Result<u32, sim::WorldQueryError> 
 
 /// Reads the destination column's terrain authority independently of mesh publication.
 fn destination_revision(world: &World) -> Option<world::ChunkCollisionRevision> {
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let client = world.resource::<session_world::ClientWorld>();
+    let stream = client.stream().unwrap();
     stream
         .collision_store()
         .collision_revision(world::ChunkKey::new(
@@ -174,6 +174,15 @@ fn ordered_placement_keeps_its_local_swing_when_authority_is_published() {
         .iter()
         .find_map(protocol::test_support::packets::swing);
     assert_eq!(swing, Some((42, Some("build".into()))));
+    // Vanilla voices placement only from the server's level sound event, so a local copy
+    // would double it whenever the server's copy fails to pair with it.
+    assert_eq!(
+        app.world()
+            .resource::<Messages<client_audio::audio::LocalBlockCue>>()
+            .len(),
+        0,
+        "placement must not voice a local place sound"
+    );
 }
 
 #[test]
@@ -341,9 +350,8 @@ fn ordered_mouse_world_full_placement_cannot_overwrite_a_filled_adjacent_destina
     update(app.world_mut(), DESTINATION, dirt);
     assert!(
         app.world()
-            .resource::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_ref()
+            .resource::<session_world::ClientWorld>()
+            .stream()
             .unwrap()
             .prediction_generation(DESTINATION)
             .is_some(),
@@ -358,9 +366,8 @@ fn ordered_mouse_world_full_placement_cancels_when_the_adjacent_column_unloads()
     let (mut app, mut captured) = boundary_fixture();
     refuse_placement(&mut app, &mut captured);
     app.world_mut()
-        .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_mut()
+        .resource_mut::<session_world::ClientWorld>()
+        .stream_mut()
         .unwrap()
         .evict_publication_fixture_column(world::ChunkKey::new(0, 1, 0));
     assert_cancelled(&mut app, &mut captured);
@@ -551,9 +558,8 @@ fn ordered_mouse_retry_validation_unreadable_actor_ray_keeps_initial_use_but_can
         for full in [false, true] {
             let (mut app, mut captured) = app_fixture(8);
             app.world_mut()
-                .resource_mut::<crate::runtime::world::ClientWorld>()
-                .stream
-                .as_mut()
+                .resource_mut::<session_world::ClientWorld>()
+                .stream_mut()
                 .unwrap()
                 .evict_publication_fixture_column(world::ChunkKey::new(0, 0, 0));
             if full {

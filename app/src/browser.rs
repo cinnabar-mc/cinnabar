@@ -14,7 +14,6 @@ thread_local! {
 }
 
 mod frame;
-pub(crate) mod jobs;
 mod session;
 mod startup;
 pub use session::{Event, Host};
@@ -113,10 +112,11 @@ impl Jobs {
             |jobs, now| jobs.world.run_one(now),
             |jobs, _| jobs.images.run_one(),
             |_, _| client_world::browser_jobs::run_one(),
+            |_, _| actor_animation::run_browser_job(),
             |jobs, _| jobs.ui.run_one(),
             |_, _| render::browser_jobs::run_one(),
             |_, _| client_runtime::browser_jobs::run_one(),
-            |_, _| jobs::run_one(),
+            |_, _| client_runtime::pack_jobs::run_one(),
         ];
         for _ in drivers {
             let driver = drivers[self.next];

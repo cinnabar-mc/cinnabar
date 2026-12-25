@@ -29,8 +29,7 @@ interface types {
     /// items. The values left after a value's items are the record's next fields.
     variant value-node { leaf(scalar), %list(u32), %record(u32) }
 
-    // 0.5: block states and visuals, items and the player's inventory, and the network scope.
-    // Every 0.4 type above is unchanged, so the 0.4 world shares them.
+    // Block states and visuals, items and the player's inventory, and the network scope.
 
     /// A point in a block, in pixels: 0 to 16 on each axis, x east, y up, z south.
     record pixel { x: f32, y: f32, z: f32 }
@@ -82,8 +81,8 @@ interface types {
         bones: option<list<bone-visibility>>, collision: option<pixel-box>,
         selection: option<pixel-box>, rotation: option<quarter-turns>,
     }
-    /// A block of 0.5: its 0.4 definition, its states and placement traits, its look, and whether
-    /// it is a member of networks (`callback.network`). With a `visual`, `def.textures` is empty.
+    /// A block: its definition, its states and placement traits, its look, and whether it is a
+    /// member of networks (`callback.network`). With a `visual`, `def.textures` is empty.
     record block-type {
         def: block-def, states: list<state-def>, placement: placement-states,
         visual: option<visual>, permutations: list<permutation>, network: bool,
@@ -105,9 +104,7 @@ interface types {
     /// face-adjacent members. `truncated` when its bounds cut it short.
     record network { blocks: list<block-pos>, truncated: bool }
 
-    // 0.6: the server's crafting recipes and scheduled updates. Every 0.5 type above is
-    // unchanged, so the 0.5 world shares them.
-
+    // The server's crafting recipes and scheduled updates.
 
     /// A registered definition, distinct from a live instance and its dimension type.
     record world-definition-id { value: string }
@@ -171,7 +168,7 @@ interface types {
     /// What a crafting recipe makes.
     record crafted { id: string, metadata: u16, count: u8 }
 
-    // 0.10: cell overlays. Every type above is unchanged, so the older worlds share them.
+    // Cell overlays.
 
     /// A look drawn in an overlay host's cell, never a block of the world: it has no item or
     /// collision and is never placed or broken alone. Its name follows the block-name rule and
@@ -197,8 +194,9 @@ interface types {
     /// picked in slot order), the face it turns to, and what it draws.
     record overlay { slot: u8, face: face, look: overlay-look }
 
-    // 0.12: what a block drops, how its item is offered, whether it takes part in redstone, and
-    // a player's game mode. Every type above is unchanged, so the older worlds share them.
+    // What a block drops, how its item is offered, whether it takes part in redstone, and a
+    // player's game mode and pose. `callback.set-velocity` uses `position` as a vector in blocks
+    // per tick.
 
     /// What breaking a block drops by itself: `itself`, its own item, as a plain block does, or
     /// `nothing`, which leaves every drop to the guest's `on-break`.
@@ -222,6 +220,13 @@ interface types {
     /// as it: `spectator` passes through blocks, `creative` has the creative inventory,
     /// `adventure` cannot edit the world, and `survival` is every other mode.
     enum game-mode { survival, creative, adventure, spectator }
+    /// Where a player faces and how it moves, as the server last received them. `yaw` is in
+    /// degrees in (-180, 180], 0 facing +z and 90 facing -x; `pitch` is in degrees in [-90, 90],
+    /// positive looking down. The flags are the movement states the player reports.
+    record player-pose {
+        yaw: f64, pitch: f64, on-ground: bool, sneaking: bool, sprinting: bool, swimming: bool,
+        gliding: bool,
+    }
 }
 
 interface world-access {
@@ -230,6 +235,7 @@ interface world-access {
         inventory, new-stack, item-key, crafted, world-handle, world-instance, world-instance-id,
         player-location, position, store-key, simulation-step, schedule-handle, overlay,
         entity-type-id, entity-handle, entity-state, entity-rotation, item-stack, game-mode,
+        player-pose,
     };
     /// Created only by the host, for one callback invocation.
     resource callback {
@@ -297,6 +303,21 @@ interface world-access {
         /// The actor's game mode as it was snapshotted with its inventory; `player-unavailable`
         /// without an actor.
         game-mode: func() -> result<game-mode, world-error>;
+        /// The actor's pose as it was snapshotted for this callback; `player-unavailable`
+        /// without an actor.
+        pose: func() -> result<player-pose, world-error>;
+        /// Stages a new velocity for `player`, the actor, in blocks per tick, which replaces its
+        /// own once the result commits, as a server's motion packet does. The player's client
+        /// moves it, so collision and server movement checks still apply. `denied` for another
+        /// player, `player-unavailable` without an actor, and `out-of-bounds` for a component
+        /// that is not finite as a 32-bit float, which the motion packet carries. A later
+        /// velocity or knockback replaces this one.
+        set-velocity: func(player: player-id, velocity: position) -> result<_, world-error>;
+        /// Stages a knockback of `player`, the actor, away from `source`: `force` horizontally
+        /// and `height` upwards, in blocks per tick, scaled by its knockback resistance and
+        /// skipped in game modes that take no damage, as an attack's knockback is. Errors as
+        /// `set-velocity`; a later velocity or knockback replaces this one.
+        knock-back: func(player: player-id, source: position, force: f64, height: f64) -> result<_, world-error>;
         /// Stages new content for one of the actor's inventory slots; none empties it.
         set-slot: func(slot: u32, stack: option<new-stack>) -> result<_, world-error>;
         /// Stages an item entity holding `stack`, spawned at `pos`, a position `set-block` may

@@ -149,46 +149,116 @@ fn selection_returns_the_old_executable_for_off_thread_retirement() {
     assert!(Arc::ptr_eq(&first, &retired));
 }
 
-/// Reconnecting to the same source creates a fresh native UI scope before UI session publication.
 #[test]
-fn reconnecting_the_same_mod_replaces_the_native_menu_identity() {
+fn panel_mailboxes_belong_to_the_current_session_and_revoke_immediately() {
     let directory = tempfile::tempdir().unwrap();
-    let path = guest(directory.path());
-    let mut source = std::fs::read_to_string(&path).unwrap();
-    source = source.trim_end().strip_suffix(')').unwrap().to_owned();
-    source.push_str(
-        r#"
-        (func (export "native-init") (param i32))
-        (func (export "menu") (param i32 i32) (result i32) (i32.const 128)))
-    "#,
-    );
-    std::fs::write(&path, source).unwrap();
-    let mut selected = selection(path);
+    let mut selected = selection(guest(directory.path()));
     selected.grants.controls = true;
-    let program = Arc::new(CompiledPacketMod::load(&selected.path, &selected.grants).unwrap());
     let loader = PacketModLoader::default();
-    loader.select_prepared(selected, program);
+    loader.select_prepared(
+        selected.clone(),
+        Arc::new(CompiledPacketMod::load(&selected.path, &selected.grants).unwrap()),
+    );
     let first = loader.session_relay().unwrap();
     first.start(&identity(), "{}", &[1]);
-    let old_id = loader
-        .native_menu_identity()
-        .expect("first capable session");
+    let old = loader.panel().unwrap();
     let second = loader.session_relay().unwrap();
-    assert!(
-        loader.native_menu_identity().is_none(),
-        "new relay is unavailable before startup"
-    );
+    assert!(loader.panel().is_none());
     second.start(&identity(), "{}", &[1]);
-    let new_id = loader
-        .native_menu_identity()
-        .expect("second capable session");
-    assert_ne!(old_id, new_id);
+    let current = loader.panel().unwrap();
+    assert!(!old.same_instance(&current));
+    assert_ne!(old.identity(), current.identity());
+    assert_eq!(current.identity(), current.clone().identity());
     first.stop();
-    assert_eq!(
-        loader.native_menu_identity(),
-        Some(new_id),
-        "old-session cleanup cannot revoke the replacement"
-    );
+    assert!(!old.enabled());
+    assert!(loader.panel().unwrap().same_instance(&current));
     second.stop();
-    assert!(loader.native_menu_identity().is_none());
+    assert!(!current.enabled());
+    assert!(loader.panel().is_none());
+}
+
+#[test]
+fn a_policy_stops_only_the_named_mods_sessions_and_keeps_its_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let selected = selection(guest(directory.path()));
+    let program = CompiledPacketMod::load(&selected.path, &selected.grants)
+        .unwrap()
+        .with_signed_id(Some("example.relay".into()));
+    let loader = PacketModLoader::default();
+    loader.select_prepared(selected.clone(), Arc::new(program));
+    let live = loader.session_relay().unwrap();
+    live.start(&identity(), "{}", &[1]);
+    assert!(!loader.revoke_sessions(|id| id == "example.other"));
+    assert_eq!(live.outbound(&[1]), Some(vec![0]));
+
+    assert!(loader.revoke_sessions(|id| id == "example.relay"));
+    assert_eq!(live.outbound(&[1]), None, "packets pass through unchanged");
+    assert!(live.tick().to_client.is_empty());
+    assert!(loader.panel().is_none() && !loader.native_frame_available());
+    assert_eq!(loader.selected_grants(), Some(selected.grants));
+
+    let next = loader.session_relay().unwrap();
+    next.start(&identity(), "{}", &[1]);
+    assert_eq!(next.outbound(&[1]), Some(vec![0]));
+    assert_eq!(live.outbound(&[1]), None);
+}
+
+#[test]
+fn a_policy_discards_the_output_of_calls_accepted_before_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let selected = selection(guest(directory.path()));
+    let program = CompiledPacketMod::load(&selected.path, &selected.grants)
+        .unwrap()
+        .with_signed_id(Some("example.relay".into()));
+    let loader = PacketModLoader::default();
+    loader.select_prepared(selected, Arc::new(program));
+    for (denied, replaced) in [("example.other", Some(vec![0])), ("example.relay", None)] {
+        let (generation, authority) = {
+            let state = loader.state();
+            (state.generation, Arc::clone(&state.authority))
+        };
+        let (requests, receive) = mpsc::channel();
+        let (started, _packs) = mpsc::sync_channel(1);
+        let (reply, answer) = mpsc::sync_channel(1);
+        let start = Request::Start {
+            identity: SessionIdentity {
+                display_name: "Steve".into(),
+                xuid: "1".into(),
+                uuid: "u".into(),
+            },
+            client_data: "{}".into(),
+            startup: vec![1],
+            reply: started,
+        };
+        let batch = Request::Batch {
+            direction: Direction::FromClient,
+            startup: false,
+            body: vec![1],
+            reply,
+        };
+        requests.send(start).unwrap();
+        requests.send(batch).unwrap();
+        drop(requests);
+        loader.revoke_sessions(|id| id == denied);
+        let frames = NativeFrames::new(Arc::clone(&authority));
+        serve(
+            &loader,
+            receive,
+            generation,
+            &authority,
+            &frames,
+            &Mutex::new(None),
+        );
+        assert_eq!(answer.recv().unwrap(), replaced, "{denied}");
+    }
+}
+
+#[test]
+fn a_packet_mod_without_a_stable_id_cannot_be_named() {
+    let directory = tempfile::tempdir().unwrap();
+    let selected = selection(guest(directory.path()));
+    let program = CompiledPacketMod::load(&selected.path, &selected.grants).unwrap();
+    let loader = PacketModLoader::default();
+    loader.select_prepared(selected, Arc::new(program));
+    assert!(!loader.revoke_sessions(|_| true));
 }

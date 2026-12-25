@@ -1,10 +1,8 @@
 # Third-party notices
 
-This repository uses pinned, non-Mojang data and implementation references while
-building the local protocol-1001 block catalog. Published source files stay
-under the ignored `.local/assets/block-data/` directory, and the verified
-download cache stays in the ignored sibling `.local/assets/block-data.downloads/`
-directory. This notice is checked in and is not rewritten by the acquisition script.
+The checked-in protocol-1001 block registry was derived from pinned, non-Mojang data:
+PMMP BedrockData and PrismarineJS minecraft-data, whose notices appear below. The source
+files are not distributed here.
 
 ## Android dedicated-server runtime
 
@@ -44,18 +42,18 @@ the corresponding license texts are in `assets/licenses/GCC-GPL-3.0.txt` and
 ## Native Bedrock catalog facts
 
 Block hardness, ordinary-tool tags, harvest requirements and recipe item tags
-come from the shared [protocolgen catalog](https://github.com/cinnabar-mc/protocolgen/tree/2aaf70061542d2d0c7cce25653ba494a2a320842/generated/data).
-Its selected native 1.26.60 measurements are from
+come from the shared [protocolgen catalog](https://github.com/cinnabar-mc/protocolgen/tree/c88489e56a610df79aa1518c6a2bf1635047c107/generated/data).
+Its selected native 1.26.70 measurements are from
 [didntpot/bedrock-data](https://github.com/didntpot/bedrock-data), commit
-`1e041bf547b7c12e94d2b998f68d5ed146975742`, under CC0-1.0. The source lock and
+`bfd8f554a6cec60e5bdb150fd26d6da15676183f`, under CC0-1.0. The source lock and
 upstream licence are retained in protocolgen. Sword/shears speed targets still
 use the provisional Prismarine input described below; complete mining parity
 remains incomplete.
 
 ## Block property and component data
 
-`crates/assets/data/block-properties-v2225.json` and
-`crates/assets/data/block-components-v2225.tsv` contain selected metadata facts
+`crates/assets/data/block-properties-v2259.json` and
+`crates/assets/data/block-components-v2259.tsv` contain selected metadata facts
 from the sample archive pinned in `assets/vanilla-source.json`. The sample files
 carry the notice “(c) Mojang AB. All rights reserved.” and are subject to the
 [Minecraft End User License Agreement](https://www.minecraft.net/en-us/eula).
@@ -81,6 +79,12 @@ carry the notice “(c) Mojang AB. All rights reserved.” and are subject to th
 - Files: `assets/java-hud/textures/` (`hotbar_offhand_left.png`, `hotbar_offhand_right.png`,
   `cinnabar_badge.png`)
 - Provenance: original pixel art drawn for Cinnabar; not Mojang content.
+
+## Touch control icons
+
+- Files: `assets/touch/` (`cinnabar_touch_utilities.png`)
+- Provenance: original pixel art drawn for Cinnabar, with a button frame coloured to sit beside
+  the vanilla touch buttons; no Mojang pixels are copied.
 
 ## Window and installer icon
 
@@ -149,32 +153,6 @@ No license is asserted here for these faces.
 the OreUI face bundles. Portions of this software are copyright © 2024 The FreeType Project
 (www.freetype.org). All rights reserved. FreeType is used under the FreeType License (FTL);
 see https://freetype.org/license.html.
-
-## Optional outline-font fixtures
-
-The licenses below belong to the dormant `outline-font-assets` path and its explicit
-compatibility fixtures.
-
-- Source: https://github.com/IdreesInc/Monocraft
-- Commit: `e498bf70aeb25b4bdcff1e44d878fb2cb4f7c2a9`
-- License: OFL-1.1
-- Copyright: Copyright (c) 2022, Idrees Hassan
-- Upstream license SHA-256:
-  `f69c147003e052dbc9d96c40a9f73647e72766cfda95a597b94ed827fe25acb1`
-- Full license: `assets/licenses/Monocraft-OFL-1.1.txt`
-
-## Noto Sans CJK SC Regular
-
-- Source: https://github.com/notofonts/noto-cjk
-- Commit: `f8d157532fbfaeda587e826d4cd5b21a49186f7c`
-- Copyright: © 2014-2021 Adobe (http://www.adobe.com/).
-- License: OFL-1.1
-- Exact upstream license SHA-256:
-  `6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2`
-- Full license: `assets/licenses/NotoSansCJK-OFL-1.1.txt`
-- The optional outline-font carrier includes both source fonts' full licenses
-  and copyright notices when that path is used. Source fonts remain
-  unmodified in the local cache; upstream family names identify attribution.
 
 ## PMMP BedrockData
 
@@ -358,7 +336,7 @@ SOFTWARE.
 - Copyright: Copyright (c) 2019-2026 GeyserMC
 - Upstream license SHA-256:
   `4f49de5134b13de98672e8f870aae5d36f5b415086fb1c6fdf832b78c47c7094`
-- Use: `crates/assets/data/java-mapping-v2225.bin` is generated from its Java-to-Bedrock
+- Use: `crates/assets/data/java-mapping-v2259.bin` is generated from its Java-to-Bedrock
   block-state, biome and item mappings and from the archive's MCProtocolLib network exports
   (`mcpl/data/networkTags.nbt` block and biome tags, `mcpl/data/networkCodec.nbt` Java biome
   registry). GeyserMC licenses only its contributors' own work; it does not relicense
@@ -398,7 +376,7 @@ THE SOFTWARE.
 - Upstream license SHA-256:
   `7380cf017734f26977e907a07fd806e9dcba38023d522b7c6e56bd3a2482b08a`
 - Use: the Java entity type to Bedrock entity id pairs in
-  `crates/assets/data/java-mapping-v2225.bin` are read from its `VanillaEntities.java` and
+  `crates/assets/data/java-mapping-v2259.bin` are read from its `VanillaEntities.java` and
   `BedrockEntityDefinitions.java`.
 
 <!-- BEGIN GEYSERMC-GEYSER-MIT -->
@@ -505,6 +483,15 @@ SOFTWARE.
 - Copyright: 2021 Christopher Berner.
 - Full selected license: `assets/licenses/redb-MIT.txt`, included in packaged resources.
 
+## mimalloc
+
+- Source: https://github.com/microsoft/mimalloc and https://github.com/purpleprotocol/mimalloc_rust
+- Dependencies: `mimalloc` and `libmimalloc-sys`, pinned in `Cargo.lock`; `cinnabar-headless`
+  allocates through them.
+- License: MIT.
+- Copyright: Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen; Copyright 2019 Octavian
+  Oncescu.
+
 ## tracing subscriber stack
 
 - Source: https://github.com/tokio-rs/tracing
@@ -582,6 +569,17 @@ SOFTWARE.
 - Font SHA-256: `4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf`
 
 Authored native panels may select Inter with `font_type: "mod_panel_sans"`.
+
+## Noto Sans
+
+- File: `assets/fonts/NotoSans-Regular.ttf`
+- Source: https://github.com/notofonts/noto-fonts, commit `ffebf8c1ee449e544955a7e813c54f9b73848eac`, path `hinted/ttf/NotoSans/NotoSans-Regular.ttf`
+- Copyright 2018 The Noto Project Authors (github.com/googlei18n/noto-fonts)
+- License: SIL Open Font License 1.1; full text in `assets/licenses/NotoSans-OFL-1.1.txt`.
+- Font SHA-256: `b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5`
+
+JSON-UI labels with `font_type: "smooth"` select this face; Bedrock's smooth
+font is Noto Sans. The pin lives in `assets/noto-sans-source.json`.
 The cosmetic regression geometry and textures in `crates/render-model/src/hats/` are original Cinnabar artwork, distributed under the repository license. Editable projects and production catalog assets are maintained in cinnabar-mc/cinnabar-api.
 
 ## pp-rs shader preprocessor

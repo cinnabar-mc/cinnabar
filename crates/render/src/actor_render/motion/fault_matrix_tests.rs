@@ -51,19 +51,26 @@ fn draw_motion(
     };
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         pipeline
-            .prewarm(world.resource::<PipelineCache>(), msaa, false, false)
+            .prewarm(world.resource::<PipelineCache>(), msaa, false)
             .unwrap();
     });
     let pipeline = world.resource::<ActorPipeline>();
     let material = assets::EntityRenderMaterial::Default as u32;
     let ids = [
-        pipeline.draw_variant(msaa, false, false, material).unwrap(),
+        pipeline
+            .draw_variant(
+                msaa,
+                false,
+                material,
+                assets::entity::material::UNAUTHORED_RENDER_STATE,
+            )
+            .unwrap(),
         pipeline
             .motion_variant(ActorPipelineKey {
                 msaa,
                 hdr: false,
-                enhanced: false,
                 material,
+                raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             })
             .unwrap(),
     ];
@@ -82,7 +89,6 @@ fn draw_motion(
         camera,
         true,
         depth,
-        false,
         false,
         &device,
         &queue,

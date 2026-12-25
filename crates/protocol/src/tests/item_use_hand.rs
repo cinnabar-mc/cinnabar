@@ -3,7 +3,8 @@
 use protocol::{
     BlockAction, BlockActionKind, BlockActions, BlockItemInteraction, BlockUseRequest,
     HeldItemRequest, ItemUseHand, NetworkItemStack, PlayerAuthInputInteractions,
-    PlayerAuthInputSnapshot, PlayerInputFlags, PlayerInputMode, VerifiedNetworkItemStack,
+    PlayerAuthInputSnapshot, PlayerInputFlags, PlayerInputMode, PlayerInteractionModel,
+    VerifiedNetworkItemStack,
 };
 
 /// Supplies different authoritative stack identities for the two logical hands.
@@ -155,6 +156,7 @@ fn movement() -> PlayerAuthInputSnapshot {
         interact_rotation: [0.0, 0.0],
         flags: PlayerInputFlags::NONE,
         input_mode: PlayerInputMode::Mouse,
+        interaction_model: PlayerInteractionModel::Crosshair,
         vehicle: None,
     }
 }
@@ -177,13 +179,13 @@ fn item_use_hand_embedded_bytes_preserve_hand_stack_and_following_fields() {
                     block_interaction: Some(if action == 0 {
                         BlockItemInteraction::Use(request)
                     } else {
-                        BlockItemInteraction::Destroy(request)
+                        BlockItemInteraction::Destroy(request, None)
                     }),
                 },
             )
             .unwrap();
             let mut expected = vec![0; 32]; // Rotation, position, movement and head yaw.
-            expected.extend([2, 68, 70, 1, 0, 2]); // Flags, mouse, normal, crosshair.
+            expected.extend([2, 68, 70, 1, 2, 2]); // Flags, mouse, screen, crosshair.
             floats(&mut expected, &[0.0; 2]); // Interaction rotation.
             expected.push(41);
             floats(&mut expected, &[0.0; 3]); // Position delta.

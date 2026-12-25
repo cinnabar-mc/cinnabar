@@ -456,7 +456,7 @@ impl<'a> Canvas<'a> {
     ) -> Result<Arc<ui::TextLayout>, PaintError> {
         let mut request = self.text_request(value, layout_width(width, 1.0), style)?;
         let pitch = (request.line_height_64 as f32 * request.scale.get()
-            + request.wrap.line_padding_64 as f32)
+            + request.wrap.line_padding_65536 as f32 / 1_024.0)
             .max(1.0);
         request.wrap.align = ui::TextLineAlign::Center;
         request.wrap.max_lines = Some(
@@ -602,7 +602,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// `value`'s unwrapped width and layout in `style`.
-    fn measured(
+    pub(super) fn measured(
         &mut self,
         value: &str,
         style: Type,
@@ -722,7 +722,12 @@ impl<'a> Canvas<'a> {
 
     pub(super) fn hit(&mut self, action: MenuAction, b: Bounds) -> Result<(), PaintError> {
         self.focus_target(action, b)?;
-        let b = match self.clip {
+        self.pointer_hit(action, b)
+    }
+
+    /// Intersects window bounds with the current scroll viewport.
+    pub(super) fn clipped(&self, b: Bounds) -> Bounds {
+        match self.clip {
             Some((_, c)) => [
                 b[0].max(c[0]),
                 b[1].max(c[1]),
@@ -730,7 +735,12 @@ impl<'a> Canvas<'a> {
                 b[3].min(c[3]),
             ],
             None => b,
-        };
+        }
+    }
+
+    /// Publishes a clipped pointer target without changing the authored focus order.
+    pub(super) fn pointer_hit(&mut self, action: MenuAction, b: Bounds) -> Result<(), PaintError> {
+        let b = self.clipped(b);
         if b[2] <= b[0] || b[3] <= b[1] {
             return Ok(());
         }
@@ -784,7 +794,7 @@ impl<'a> Canvas<'a> {
         let (mut track, mut thumb) = (None, None);
         if max > 0.0 {
             let width = self.r(if self.settings_scrollbars { 1.2 } else { 0.6 });
-            let side = (height * height / content).max(self.r(2.0));
+            let side = (height * height / content).max(self.r(2.0)).min(height);
             let top = v[1] + offset / max * (height - side);
             let bar = [v[2] - width, top, v[2], top + side];
             if self.settings_scrollbars {
@@ -800,7 +810,12 @@ impl<'a> Canvas<'a> {
                     super::theme::NEUTRAL20.fill,
                 )?;
                 self.fill(
-                    [bar[0] + e, bar[3] - self.r(0.4) - e, bar[2] - e, bar[3] - e],
+                    [
+                        bar[0] + e,
+                        (bar[3] - self.r(0.4) - e).max(bar[1] + e),
+                        bar[2] - e,
+                        bar[3] - e,
+                    ],
                     [88, 88, 90, 255],
                 )?;
             } else {
@@ -853,4 +868,60 @@ fn cover(mut icon: IconRef, bounds: Bounds) -> IconRef {
 /// unit to float error, or a word that exactly fits wraps mid-word.
 fn layout_width(width: f32, min: f32) -> u32 {
     (width.max(min) * 64.0).ceil() as u32
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::super::review_tests::paint;
+    use std::collections::HashMap;
+
+    #[test]
+    fn end_scroll_keeps_thumb_inside_tiny_and_zero_height_viewports() {
+        let (areas, _, _) = paint(HashMap::new(), |canvas| {
+            let empty = canvas
+                .begin_scroll("empty", [10.0, 20.0, 200.0, 20.0])
+                .unwrap();
+            canvas.end_scroll(empty, 500.0).unwrap();
+
+            for settings in [false, true] {
+                canvas.settings_scrollbars = settings;
+                let tiny = canvas
+                    .begin_scroll(
+                        if settings { "tiny-settings" } else { "tiny" },
+                        [10.0, 20.0, 200.0, 28.0],
+                    )
+                    .unwrap();
+                canvas.end_scroll(tiny, 500.0).unwrap();
+            }
+        });
+        assert_eq!(areas.len(), 3);
+        assert_eq!(areas[0].key, "empty");
+        for area in &areas {
+            let thumb = area.thumb.expect("overflowing viewport has a thumb");
+            let track = area.track.expect("overflowing viewport has a track");
+            assert!(thumb.min().y() >= area.viewport.min().y());
+            assert!(thumb.max().y() <= area.viewport.max().y());
+            assert_eq!(track.min().y(), area.viewport.min().y());
+            assert_eq!(track.max().y(), area.viewport.max().y());
+        }
+    }
+
+    #[test]
+    fn end_scroll_paints_settings_thumb_inside_a_short_viewport() {
+        let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+            canvas.settings_scrollbars = true;
+            let short = canvas
+                .begin_scroll("short", [10.0, 20.0, 200.0, 22.0])
+                .unwrap();
+            canvas.end_scroll(short, 500.0).unwrap();
+        });
+        assert!(nodes.len() > 1);
+        for node in &nodes {
+            let bounds = node.bounds();
+            assert!(
+                bounds.min().y() >= 20.0 && bounds.max().y() <= 22.0,
+                "{bounds:?} paints outside the viewport"
+            );
+        }
+    }
 }

@@ -43,6 +43,10 @@ pub(crate) fn draw_ui_view(
     gpu: &UiGpu,
     batches: &[UiRenderBatch],
 ) -> Result<(), BevyError> {
+    // Screen-only UI, a static HUD's usual case, has nothing to project.
+    if !batches.iter().any(|batch| batch.world_projection != 0) {
+        return Ok(());
+    }
     let Some(pipeline_cache) = world.get_resource::<PipelineCache>() else {
         return Ok(());
     };
@@ -116,18 +120,17 @@ pub(crate) fn draw_ui_view(
         });
     let mut batches = batches
         .filter_map(|(_, batch, location)| {
-            pipeline(batch, share_depth).map(|(id, pipeline)| {
+            pipeline(batch, share_depth).map(|material| {
                 (
                     batch,
                     location,
-                    id,
-                    pipeline,
+                    material,
                     share_depth || batch.depth_test != 0 || batch.depth_write != 0,
                 )
             })
         })
         .peekable();
-    while let Some(needs_depth) = batches.peek().map(|batch| batch.4) {
+    while let Some(needs_depth) = batches.peek().map(|batch| batch.3) {
         #[cfg(test)]
         gpu.world_passes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -163,35 +166,38 @@ pub(crate) fn draw_ui_view(
         }
         pass.set_vertex_buffer(0, vertices.slice(..));
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        let extent = crate::render_bounds::extent(scene_target.color_view(false));
+        let draws = std::iter::from_fn(|| batches.next_if(|batch| batch.3 == needs_depth))
+            .filter_map(|(batch, location, (id, _), _)| {
+                let scissor = match output {
+                    Some(output) => {
+                        super::layer::scaled_scissor(batch.scissor, output.0.to_array(), extent)
+                    }
+                    None => crate::render_bounds::scissor(batch.scissor, extent),
+                }?;
+                let state = UiDrawState {
+                    bucket: location.bucket,
+                    scissor,
+                    // Skinned models draw only in the screen layer.
+                    palette_base: 0,
+                };
+                Some((
+                    (id, state),
+                    batch.first_index..batch.first_index + batch.index_count,
+                ))
+            });
         let mut bound = None;
-        while let Some((batch, location, id, pipeline, _)) =
-            batches.next_if(|batch| batch.4 == needs_depth)
-        {
+        for ((id, state), range) in merge_draws(draws) {
             if bound != Some(id) {
-                pass.set_render_pipeline(pipeline);
+                // `ready` admitted only compiled pipelines.
+                pass.set_render_pipeline(pipeline_cache.get_render_pipeline(id).unwrap());
                 bound = Some(id);
             }
-            pass.set_bind_group(
-                0,
-                gpu.textures
-                    .page_binding(batch.texture_page as usize)
-                    .unwrap(),
-                &[],
-            );
-            let extent = crate::render_bounds::extent(scene_target.color_view(false));
-            let scissor = match output {
-                Some(output) => {
-                    super::layer::scaled_scissor(batch.scissor, output.0.to_array(), extent)
-                }
-                None => crate::render_bounds::scissor(batch.scissor, extent),
-            };
-            let Some(scissor) = scissor else {
-                continue;
-            };
+            let binding = gpu.textures.bucket_binding(state.bucket).unwrap();
+            pass.set_bind_group(0, binding, &[]);
+            let scissor = state.scissor;
             pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
-            for range in retained_batch_ranges(batch, None).into_iter().flatten() {
-                pass.draw_indexed(range, 0, location.layer..location.layer + 1);
-            }
+            pass.draw_indexed(range, 0, 0..1);
         }
     }
     Ok(())

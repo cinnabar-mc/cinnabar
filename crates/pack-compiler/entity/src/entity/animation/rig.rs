@@ -2,8 +2,8 @@ use std::{collections::BTreeMap, path::Path};
 
 use assets::{
     AssetError, EntityAssetKind, EntityAssetSource, EntityAssetSymbol, EntityGeometry,
-    EntityGeometryScalar, EntityRigAnimationBinding, EntityRigBinding, EntityRigControllerBinding,
-    EntityRigFallback, EntityRigGeometryBinding,
+    EntityGeometryScalar, EntityOffscreenUpdate, EntityRigAnimationBinding, EntityRigBinding,
+    EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
 };
 use serde_json::{Map, Value};
 
@@ -43,6 +43,8 @@ struct PendingRig {
     scale: EntityGeometryScalar,
     scale_expressions: Option<[u32; 4]>,
     held_item_scale: Option<u32>,
+    hide_held_items: Option<u32>,
+    offscreen: EntityOffscreenUpdate,
 }
 
 /// `(alias, target, weight, authored order)` of one root binding.
@@ -118,6 +120,8 @@ impl PendingRigPayload {
                 scale: rig.scale,
                 scale_expressions: rig.scale_expressions,
                 held_item_scale: rig.held_item_scale,
+                hide_held_items: rig.hide_held_items,
+                offscreen: rig.offscreen,
             });
         }
         Ok(FinalRigPayload {
@@ -222,6 +226,8 @@ pub(super) fn compile_rigs(
                 scale: EntityGeometryScalar::new(1.0).expect("unit scale is valid"),
                 scale_expressions: None,
                 held_item_scale: None,
+                hide_held_items: None,
+                offscreen: EntityOffscreenUpdate::Hold,
             });
             index
         });
@@ -259,6 +265,7 @@ pub(super) fn compile_rigs(
         };
         let mut ambiguous_animation = false;
         let mut static_fallback = false;
+        let mut dropped_animation_root = false;
         let mut geometry_candidates = vec![(geometry, None)];
         match geometry_selections.get(&(render_name.into(), entity_symbol as u32)) {
             Some(GeometrySelection::Supported(selectable)) => geometry_candidates.extend(
@@ -324,7 +331,7 @@ pub(super) fn compile_rigs(
                     Some(condition) => match molang.compile(&condition) {
                         Ok(weight) => Some(weight),
                         Err(_) => {
-                            static_fallback = true;
+                            dropped_animation_root = true;
                             continue;
                         }
                     },
@@ -348,8 +355,8 @@ pub(super) fn compile_rigs(
                 {
                     animation_bindings.push((name.clone(), clip, weight, root_order(name)));
                 } else {
-                    // A reference the pack never defines leaves the rig static.
-                    static_fallback = true;
+                    // One missing root must not disable independently compiled roots.
+                    dropped_animation_root = true;
                 }
             }
             animation_bindings.sort_by(|left, right| (left.3, &left.0).cmp(&(right.3, &right.0)));
@@ -362,6 +369,10 @@ pub(super) fn compile_rigs(
                 controllers: controller_bindings,
             });
         }
+        static_fallback |= dropped_animation_root
+            && pending_geometries
+                .iter()
+                .all(|geometry| geometry.animations.is_empty() && geometry.controllers.is_empty());
         if ambiguous_animation {
             // Keep the body, but never select an arbitrary duplicate or run a controller
             // that could indirectly read it. This remains an incomplete rest-pose fallback.
@@ -374,7 +385,7 @@ pub(super) fn compile_rigs(
         static_fallback |= optional_condition
             .is_some_and(|expression| MolangCompiler::default().compile(expression).is_err());
         let scripts = RigScripts::compile(description, molang)?;
-        if static_fallback || scripts.dropped > 0 {
+        if static_fallback || dropped_animation_root || scripts.dropped > 0 {
             outcomes.push(CompileReferenceOutcome::OptionalStaticFallback {
                 source: entity.source_index,
                 symbol: entity_symbol as u32,
@@ -408,6 +419,8 @@ pub(super) fn compile_rigs(
             scale: scripts.scale,
             scale_expressions: scripts.scale_expressions,
             held_item_scale: scripts.held_item_scale,
+            hide_held_items: scripts.hide_held_items,
+            offscreen: scripts.offscreen,
         };
         let rig_index = match selection_rig {
             Some(index) => {
@@ -430,6 +443,8 @@ struct RigScripts {
     scale: EntityGeometryScalar,
     scale_expressions: Option<[u32; 4]>,
     held_item_scale: Option<u32>,
+    hide_held_items: Option<u32>,
+    offscreen: EntityOffscreenUpdate,
     dropped: usize,
 }
 
@@ -513,14 +528,50 @@ impl RigScripts {
                 compiled
             }
         };
+        let hide_held_items = match description.get("hide_held_items") {
+            None => None,
+            Some(value) => {
+                let expression = match value {
+                    Value::Bool(value) => Some(u8::from(*value).to_string()),
+                    Value::Number(number) => Some(number.to_string()),
+                    Value::String(text) => Some(text.clone()),
+                    _ => None,
+                };
+                let compiled = expression.and_then(|text| molang.compile(&text).ok());
+                dropped += usize::from(compiled.is_none());
+                compiled
+            }
+        };
         Ok(Self {
             initialize,
             pre_animation,
             scale,
             scale_expressions,
             held_item_scale,
+            hide_held_items,
+            offscreen: offscreen_update(scripts),
             dropped,
         })
+    }
+}
+
+/// What the flags of a description's scripts keep updating out of view. Any nonzero Molang number
+/// sets a flag; queries and variables read as zero here.
+fn offscreen_update(scripts: Option<&Map<String, Value>>) -> EntityOffscreenUpdate {
+    let set = |flag: &str| match scripts.and_then(|scripts| scripts.get(flag)) {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::Number(number)) => number.as_f64() != Some(0.0),
+        Some(Value::String(text)) => {
+            MolangCompiler::evaluate_default(text).is_some_and(|value| value != 0.0)
+        }
+        _ => false,
+    };
+    if set("should_update_bones_and_effects_offscreen") {
+        EntityOffscreenUpdate::BonesAndEffects
+    } else if set("should_update_effects_offscreen") {
+        EntityOffscreenUpdate::Effects
+    } else {
+        EntityOffscreenUpdate::Hold
     }
 }
 
@@ -573,4 +624,43 @@ pub(super) fn unique_symbol_indices(
             .map(|(identifier, entry)| (identifier, entry.map(|(index, _)| index)))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offscreen_flags_read_any_nonzero_molang_number() {
+        use EntityOffscreenUpdate::{BonesAndEffects, Effects, Hold};
+        const EFFECTS: &str = "should_update_effects_offscreen";
+        const BONES: &str = "should_update_bones_and_effects_offscreen";
+        for (scripts, expected) in [
+            (serde_json::json!({}), Hold),
+            (serde_json::json!({EFFECTS: "1.0"}), Effects),
+            (serde_json::json!({EFFECTS: "true"}), Effects),
+            (serde_json::json!({EFFECTS: "2.0 - 1.0"}), Effects),
+            (serde_json::json!({EFFECTS: 1}), Effects),
+            (serde_json::json!({EFFECTS: true}), Effects),
+            (serde_json::json!({EFFECTS: "0.0"}), Hold),
+            (serde_json::json!({EFFECTS: 0.0}), Hold),
+            (serde_json::json!({EFFECTS: "false"}), Hold),
+            (serde_json::json!({EFFECTS: "query.is_baby"}), Hold),
+            (serde_json::json!({EFFECTS: "not molang ("}), Hold),
+            (serde_json::json!({BONES: "1.0"}), BonesAndEffects),
+            (
+                serde_json::json!({BONES: "1.0", EFFECTS: "1.0"}),
+                BonesAndEffects,
+            ),
+            (serde_json::json!({BONES: "0.0", EFFECTS: "1.0"}), Effects),
+        ] {
+            let description = serde_json::json!({"scripts": scripts});
+            let compiled = RigScripts::compile(
+                description.as_object().unwrap(),
+                &mut MolangCompiler::default(),
+            )
+            .unwrap();
+            assert_eq!(compiled.offscreen, expected, "{scripts}");
+        }
+    }
 }

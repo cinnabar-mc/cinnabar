@@ -2,11 +2,43 @@
 use super::*;
 
 mod cosmetic_particles;
+mod trims;
 use crate::test_support::fixture_hud;
 pub use cosmetic_particles::cosmetic_particle_preview;
 #[cfg(test)]
 pub(super) use cosmetic_particles::particle_fixture_assets;
+pub use trims::trim_gallery;
 use ui_engine::test_support::fixture_font;
+
+impl UiPresentationRuntime {
+    /// Whether the frame being prepared captured the live local actor for a player model.
+    pub fn live_model_captured(&self) -> bool {
+        self.gui_models.live_player.fresh
+    }
+}
+
+/// Loads server sheets that fill their whole allowance, then rebuilds.
+#[cfg(test)]
+pub(super) fn fill_native_sheets(ui: &mut UiPresentationRuntime) {
+    let side = render_model::MAX_UI_TEXTURE_SIDE;
+    let sheets = [[side, side], [side, side / 2]].map(|[width, height]| {
+        let pixels = vec![90; (width * height * 4) as usize];
+        render_model::UiTexturePage::owned([width, height], pixels.into()).unwrap()
+    });
+    assert_eq!(
+        sheets.iter().map(|page| page.byte_len()).sum::<usize>(),
+        render_model::MAX_UI_NATIVE_SHEET_BYTES
+    );
+    ui.engine.as_mut().unwrap().server_sheet_pages = sheets.into();
+    ui.rebuild_dynamic_textures();
+}
+
+/// Whether the published catalog holds the loaded server sheets.
+#[cfg(test)]
+pub(super) fn native_sheets_published(ui: &UiPresentationRuntime) -> bool {
+    let first = ui.images.textures.dynamic_start() + render_model::UI_NATIVE_SHEET_PAGE_OFFSET;
+    ui.images.textures.pages()[first..].starts_with(ui.server_ui_sheet_pages())
+}
 
 /// Checks installed geometry admission and diagnostic fallback without owning asset paths.
 pub fn assert_installed_geometry(
@@ -19,7 +51,14 @@ pub fn assert_installed_geometry(
         UiPresentationRuntime::with_hud_and_icons(fixture_font(), fixture_hud(), icons).unwrap();
     presentation.set_equipment_catalog(equipment);
     presentation.set_gui_models(world, entities).unwrap();
-    let icons = presentation.icon_catalog.as_deref().unwrap();
+    let flame = assets::ParticleTexture {
+        path: assets::ACTOR_FLAME_TEXTURE.into(),
+        width: 16,
+        height: 32,
+        rgba8: [31, 47, 59, 255].repeat(16 * 32).into(),
+    };
+    presentation.set_gui_fire_texture(Some(&flame));
+    let icons = presentation.images.icon_catalog.as_deref().unwrap();
     for identifier in ["minecraft:dirt", "minecraft:grass_block"] {
         let icon = presentation.item_icon(identifier, 0).unwrap();
         assert!(
@@ -43,7 +82,7 @@ pub fn assert_installed_geometry(
             player_preview::PreviewHeldPlacement::Block
         ));
     }
-    if presentation.equipment_catalog.is_some() {
+    if presentation.preview.equipment_catalog.is_some() {
         let shield = presentation
             .gui_models
             .sources
@@ -85,14 +124,16 @@ pub fn assert_installed_geometry(
         }
     }
     let modelled = presentation
+        .images
         .icon_catalog
         .as_deref()
         .is_some_and(|icons| !icons.block_models().is_empty());
     if modelled {
-        for identifier in [
-            "minecraft:oak_stairs",
-            "minecraft:cobblestone_wall",
-            "minecraft:oak_fence",
+        use assets::gui_item::BlockModelOrder::{Depth, Paint};
+        for (identifier, order) in [
+            ("minecraft:oak_stairs", Depth),
+            ("minecraft:cobblestone_wall", Depth),
+            ("minecraft:oak_fence", Paint),
         ] {
             let icon = presentation.item_icon(identifier, 0).unwrap();
             let mesh = presentation
@@ -101,16 +142,16 @@ pub fn assert_installed_geometry(
                 .models
                 .get(&icon_key(icon))
                 .unwrap_or_else(|| panic!("{identifier} draws at the control's size"));
-            assert!(mesh.batches().iter().all(|batch| batch.depth_test));
+            assert_block_model_order(mesh, order);
         }
     }
     assert_installed_blended_thumbnails(&presentation, world, entities, icons);
-    let dynamic = presentation.textures.dynamic_start();
+    let dynamic = presentation.images.textures.dynamic_start();
     assert_eq!(
-        presentation.textures.pages()[dynamic + MODEL_PAGE].dimensions(),
+        presentation.images.textures.pages()[dynamic + MODEL_PAGE].dimensions(),
         [render_model::UI_MODEL_ATLAS_SIDE; 2]
     );
-    assert!(presentation.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
+    assert!(presentation.images.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
     presentation
         .set_gui_models(&RuntimeAssets::diagnostic(), entities)
         .unwrap();
@@ -122,6 +163,24 @@ pub fn assert_installed_geometry(
             .models
             .contains_key(&icon_key(grass))
     );
+}
+
+/// Checks depth state and flat paint depth for admitted block geometry.
+pub(super) fn assert_block_model_order(
+    mesh: &ui::UiMesh,
+    order: assets::gui_item::BlockModelOrder,
+) {
+    let depth = order == assets::gui_item::BlockModelOrder::Depth;
+    assert!(!mesh.batches().is_empty());
+    assert!(
+        mesh.batches()
+            .iter()
+            .all(|batch| batch.depth_test == depth && batch.depth_write == depth)
+    );
+    assert!(mesh.vertices().iter().all(|vertex| vertex.terrain_mips));
+    if !depth {
+        assert!(mesh.vertices().iter().all(|vertex| vertex.clip_z == 0.0));
+    }
 }
 
 /// Checks fractional blended faces using the installed carrier's material and alpha data.

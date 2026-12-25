@@ -426,9 +426,9 @@ fn synthetic_pointer_click_activates_the_production_menu_hit() {
         .unwrap();
     app.insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(menu)
-        .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+        .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .add_systems(Update, drive_menu_input);
     input::apply(
         app.world_mut(),
@@ -485,4 +485,41 @@ fn virtual_pointer_outside_the_viewport_survives_a_later_resize() {
         Some(Vec2::new(31.0, 47.0))
     );
     assert_eq!(app.world().resource::<NativeFacing>().cursor_updates, 0);
+}
+
+/// A host-requested move survives virtual frame boundaries without moving the physical cursor.
+#[test]
+fn requested_pointer_position_persists_for_driven_input() {
+    fn request_once(
+        mut once: Local<bool>,
+        mut window: Single<&mut Window, With<PrimaryWindow>>,
+        mut isolation: ResMut<super::Isolation>,
+    ) {
+        if !*once {
+            super::position_pointer(
+                &mut window,
+                Some(&mut isolation),
+                true,
+                Vec2::new(120.0, 90.0),
+            );
+            *once = true;
+        }
+    }
+    fn observe(window: Single<&Window, With<PrimaryWindow>>, mut sample: ResMut<UiSample>) {
+        sample.0.push(window.cursor_position());
+    }
+    let (mut app, entity) = harness();
+    app.insert_resource(DrivenInput).init_resource::<UiSample>();
+    app.add_systems(Update, request_once);
+    app.add_systems(PostUpdate, observe);
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world().resource::<UiSample>().0,
+        vec![Some(Vec2::new(120.0, 90.0)); 2]
+    );
+    assert_eq!(
+        app.world().get::<Window>(entity).unwrap().cursor_position(),
+        Some(Vec2::new(31.0, 47.0))
+    );
 }

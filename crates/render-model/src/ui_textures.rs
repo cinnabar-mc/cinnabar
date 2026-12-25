@@ -6,34 +6,79 @@ use assets::RuntimeFontCatalog;
 use sha2::{Digest, Sha256};
 
 use crate::ui::{
-    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_SIDE,
-    UiRenderRejectReason,
+    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_PAGES,
+    MAX_UI_TEXTURE_SIDE, UiRenderRejectReason,
+};
+
+mod glyph_sheets;
+mod mipmaps;
+mod server_images;
+use mipmaps::{UiMip, storage_bytes};
+pub use server_images::{
+    UI_SERVER_IMAGE_BYTES, UI_SERVER_IMAGE_GROUPS, UI_SERVER_IMAGE_PAGES, UI_SERVER_IMAGE_SIDE,
+    UiServerImageGroup, ui_server_image_group,
 };
 
 /// Buckets bind independently; page count and byte limits bound their residency.
-pub const MAX_UI_TEXTURE_BUCKETS: usize = MAX_UI_TEXTURE_LAYERS as usize;
+pub const MAX_UI_TEXTURE_BUCKETS: usize = MAX_UI_TEXTURE_PAGES as usize;
 /// Replaceable pages after static UI: models, session glyphs, server UI, local font and particles.
-pub const MAX_UI_DYNAMIC_PAGES: usize = UI_SHIELD_PAGE_OFFSET + MAX_UI_SHIELD_PAGES;
+pub const MAX_UI_DYNAMIC_PAGES: usize = UI_PACK_EQUIPMENT_PAGE_OFFSET + MAX_UI_PACK_EQUIPMENT_PAGES;
 /// Side length shared by general dynamic UI pages outside original-resolution model slots.
 pub const UI_DYNAMIC_PAGE_SIDE: u32 = 256;
 /// Fixed dynamic slot carrying the original player skin, not a projected thumbnail.
 pub const UI_PLAYER_SKIN_PAGE_OFFSET: usize = 1;
 pub const UI_MODEL_ATLAS_PAGE_OFFSET: usize = UI_PLAYER_SKIN_PAGE_OFFSET + 1;
-pub const MAX_UI_MODEL_ATLAS_PAGES: usize = 7;
+/// Model-source pages for item cubes, equipment, held artwork and actor flames. Version-matched
+/// vanilla carriers fill nine pages with mip-aligned item sources and a tenth with flames; the
+/// remainder is headroom for optional block meshes before they fall back to thumbnails.
+pub const MAX_UI_MODEL_ATLAS_PAGES: usize = 16;
 pub const UI_SESSION_ICON_PAGE_OFFSET: usize =
     UI_MODEL_ATLAS_PAGE_OFFSET + MAX_UI_MODEL_ATLAS_PAGES;
-/// Bounded session-font allocation, shared by the default and named bitmap fonts.
+/// Bounded session-font pages, shared by the default and named bitmap fonts.
 pub const UI_SESSION_GLYPH_PAGE_OFFSET: usize = UI_SESSION_ICON_PAGE_OFFSET + 1;
-pub const UI_SESSION_GLYPH_PAGES: usize = 8;
-pub const UI_SESSION_GLYPH_PAGE_SIDE: u32 = 512;
+pub const UI_SESSION_GLYPH_PAGES: usize = 2;
+const UI_SESSION_GLYPH_SLOTS: std::ops::Range<usize> =
+    UI_SESSION_GLYPH_PAGE_OFFSET..UI_SESSION_GLYPH_PAGE_OFFSET + UI_SESSION_GLYPH_PAGES;
+/// Dynamic pages reserved for server resource-pack UI textures.
+pub const UI_SERVER_UI_PAGES: usize = 8;
+/// Dynamic pages reserved for a client part's modal textures.
+pub const UI_MODAL_UI_PAGES: usize = 4;
+/// Dynamic pages reserved for a player mod's screen textures.
+pub const UI_MOD_UI_PAGES: usize = 4;
+/// The largest GPU atlas one session-font page fills on demand; its source page can be larger.
+pub const UI_SESSION_GLYPH_PAGE_SIDE: u32 = crate::FONT_ATLAS_SIDE;
 pub const UI_MODEL_ATLAS_SIDE: u32 = 512;
+/// Model-atlas residency includes every prepared terrain level.
+const fn model_atlas_texels() -> usize {
+    let mut level = 0;
+    let mut texels = 0;
+    while level < assets::texture::VANILLA_TERRAIN_MIP_COUNT {
+        texels += (UI_MODEL_ATLAS_SIDE >> level).pow(2) as usize;
+        level += 1;
+    }
+    texels
+}
 /// Dedicated bounded local-font slot, outside the server glyph and UI allocations.
-pub const UI_LOCAL_FONT_PAGE_OFFSET: usize = 34;
+pub const UI_LOCAL_FONT_PAGE_OFFSET: usize = UI_SESSION_GLYPH_PAGE_OFFSET
+    + UI_SESSION_GLYPH_PAGES
+    + UI_SERVER_UI_PAGES
+    + UI_MODAL_UI_PAGES
+    + UI_MOD_UI_PAGES;
 /// Dedicated original-resolution atlas for particles in player previews.
 pub const UI_PARTICLE_PAGE_OFFSET: usize = UI_LOCAL_FONT_PAGE_OFFSET + 1;
 /// Recoverable per-stack shield artwork follows the other fixed dynamic producers.
 pub const UI_SHIELD_PAGE_OFFSET: usize = UI_PARTICLE_PAGE_OFFSET + 1;
 pub const MAX_UI_SHIELD_PAGES: usize = 8;
+/// Per-stack trim icons and worn preview sheets share one recoverable atlas.
+pub const UI_TRIM_PAGE_OFFSET: usize = UI_SHIELD_PAGE_OFFSET + MAX_UI_SHIELD_PAGES;
+pub const MAX_UI_TRIM_PAGES: usize = 4;
+/// Session art of the worn armor and held items, apart from the model atlas that base items
+/// can fill. Four armor slots and two hands each get a whole page.
+pub const UI_PACK_EQUIPMENT_PAGE_OFFSET: usize = UI_TRIM_PAGE_OFFSET + MAX_UI_TRIM_PAGES;
+pub const MAX_UI_PACK_EQUIPMENT_PAGES: usize = 6;
+/// Shield artwork and pack equipment: whole model-atlas pages that resize within their capacity.
+const UI_SESSION_MODEL_PAGES: std::ops::Range<usize> =
+    UI_SHIELD_PAGE_OFFSET..UI_PACK_EQUIPMENT_PAGE_OFFSET + MAX_UI_PACK_EQUIPMENT_PAGES;
 pub const UI_LOCAL_FONT_PAGE_SIDE: u32 = 512;
 /// Dense local icon fonts use coverage texels, keeping the ordinary RGBA page's byte budget.
 pub const UI_LOCAL_ICON_FONT_PAGE_SIDE: u32 = UI_LOCAL_FONT_PAGE_SIDE * 2;
@@ -44,13 +89,34 @@ pub const UI_ART_PAGE_SIDE: u32 = 1024;
 /// Original-resolution UI images occupy independent, bounded logical slots.
 pub const UI_NATIVE_SHEET_PAGE_OFFSET: usize = MAX_UI_DYNAMIC_PAGES + MAX_UI_ART_PAGES;
 pub const MAX_UI_NATIVE_SHEET_PAGES: usize = 8;
+/// Dedicated slots for server images the shared server pages cannot hold.
+pub const UI_SERVER_IMAGE_PAGE_OFFSET: usize =
+    UI_NATIVE_SHEET_PAGE_OFFSET + MAX_UI_NATIVE_SHEET_PAGES;
+/// Selected model sources follow fixed producers and share the catalog's layer budget.
+pub const UI_SELECTED_MODEL_PAGE_OFFSET: usize =
+    UI_SERVER_IMAGE_PAGE_OFFSET + UI_SERVER_IMAGE_PAGES;
+/// Growth limit of the original-image sheets, and separately of the selected model sources.
 pub const MAX_UI_NATIVE_SHEET_BYTES: usize = 96 * 1024 * 1024;
+/// Bytes a page of `byte_len` takes from its producer's [`MAX_UI_NATIVE_SHEET_BYTES`]. A blank
+/// slot's bytes are reserved already.
+pub const fn ui_native_sheet_growth(byte_len: usize) -> usize {
+    byte_len.saturating_sub(
+        UI_DYNAMIC_PAGE_SIDE as usize
+            * UI_DYNAMIC_PAGE_SIDE as usize
+            * UiTextureFormat::Rgba8.bytes_per_texel(),
+    )
+}
+// Static artwork and selected model sources need the catalog's other half.
+const _: () = assert!(UI_SELECTED_MODEL_PAGE_OFFSET <= MAX_UI_TEXTURE_PAGES as usize / 2);
+const UI_SERVER_IMAGE_SLOTS: std::ops::Range<usize> =
+    UI_SERVER_IMAGE_PAGE_OFFSET..UI_SELECTED_MODEL_PAGE_OFFSET;
 /// Virtual sheets are tiled into ordinary device-supported texture extents.
 pub const MAX_UI_NATIVE_SHEET_SIDE: u32 = MAX_UI_TEXTURE_SIDE * 4;
-/// Growth beyond blank extents of bounded skin, model, session-icon and UI-image slots.
+/// Growth beyond blank extents of bounded skin, model, session-icon, sheet and selected model
+/// slots, plus every server image slot, whose empty pages the fixed budget leaves out.
 pub const MAX_UI_NATIVE_TEXTURE_GROWTH_BYTES: usize = (render_api::MAX_STANDARD_SKIN_SIDE as usize
     * render_api::MAX_STANDARD_SKIN_SIDE as usize
-    + MAX_UI_MODEL_ATLAS_PAGES * UI_MODEL_ATLAS_SIDE as usize * UI_MODEL_ATLAS_SIDE as usize
+    + MAX_UI_MODEL_ATLAS_PAGES * model_atlas_texels()
     + MAX_UI_TEXTURE_SIDE as usize * MAX_UI_TEXTURE_SIDE as usize
     + UI_SESSION_GLYPH_PAGES
         * UI_SESSION_GLYPH_PAGE_SIDE as usize
@@ -59,10 +125,14 @@ pub const MAX_UI_NATIVE_TEXTURE_GROWTH_BYTES: usize = (render_api::MAX_STANDARD_
         * UI_DYNAMIC_PAGE_SIDE as usize
         * UI_DYNAMIC_PAGE_SIDE as usize)
     * UiTextureFormat::Rgba8.bytes_per_texel()
-    + MAX_UI_NATIVE_SHEET_BYTES
-    + MAX_UI_SHIELD_PAGES
+    + 2 * MAX_UI_NATIVE_SHEET_BYTES
+    + UI_SERVER_IMAGE_BYTES
+    + (MAX_UI_SHIELD_PAGES + MAX_UI_TRIM_PAGES)
         * (UI_MODEL_ATLAS_SIDE as usize * UI_MODEL_ATLAS_SIDE as usize
             - UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize)
+        * UiTextureFormat::Rgba8.bytes_per_texel()
+    + MAX_UI_PACK_EQUIPMENT_PAGES
+        * (model_atlas_texels() - UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize)
         * UiTextureFormat::Rgba8.bytes_per_texel()
     + (MAX_UI_TEXTURE_SIDE as usize * MAX_UI_TEXTURE_SIDE as usize
         - UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize)
@@ -75,6 +145,8 @@ enum Pixels {
         catalog: Arc<RuntimeFontCatalog>,
         page: usize,
     },
+    /// Packed server glyphs, uploaded on demand like a font page.
+    Sheet(Arc<[u8]>),
 }
 
 /// How a page's texels are stored, and so the format of the bucket it uploads to.
@@ -104,6 +176,7 @@ pub struct UiTexturePage {
     /// Every texel is zero, as in an unused reserved slot.
     blank: bool,
     repeat_content: Option<[u32; 4]>,
+    mips: Arc<[UiMip]>,
 }
 
 impl UiTexturePage {
@@ -123,6 +196,7 @@ impl UiTexturePage {
             blank: pixels.iter().all(|&byte| byte == 0),
             pixels: Pixels::Owned(pixels),
             repeat_content: None,
+            mips: Arc::from([]),
         })
     }
     pub fn owned(dimensions: [u32; 2], pixels: Arc<[u8]>) -> Result<Self, UiRenderRejectReason> {
@@ -140,6 +214,7 @@ impl UiTexturePage {
             blank: pixels.iter().all(|&byte| byte == 0),
             pixels: Pixels::Owned(pixels),
             repeat_content: None,
+            mips: Arc::from([]),
         })
     }
 
@@ -173,6 +248,7 @@ impl UiTexturePage {
             pixels: Pixels::Font { catalog, page },
             blank: false,
             repeat_content: None,
+            mips: Arc::from([]),
         })
     }
 
@@ -182,6 +258,7 @@ impl UiTexturePage {
             || bounds[1] >= bounds[3]
             || bounds[2] > self.dimensions[0]
             || bounds[3] > self.dimensions[1]
+            || self.font_atlas_side().is_some()
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
@@ -200,9 +277,10 @@ impl UiTexturePage {
         self.repeat_content
     }
 
-    /// Font pages reserve a bounded demand atlas; source texels remain in catalog coordinates.
+    /// Font and glyph-sheet pages reserve a bounded demand atlas; source texels remain in
+    /// catalog coordinates.
     pub fn font_atlas_side(&self) -> Option<u32> {
-        matches!(self.pixels, Pixels::Font { .. }).then(|| {
+        matches!(self.pixels, Pixels::Font { .. } | Pixels::Sheet(_)).then(|| {
             self.dimensions[0]
                 .max(self.dimensions[1])
                 .next_power_of_two()
@@ -218,9 +296,52 @@ impl UiTexturePage {
 
     pub fn pixels(&self) -> &[u8] {
         match &self.pixels {
-            Pixels::Owned(pixels) => pixels,
+            Pixels::Owned(pixels) | Pixels::Sheet(pixels) => pixels,
             Pixels::Font { catalog, page } => catalog.pages()[*page].pixels.bytes(),
         }
+    }
+
+    /// Adds independently averaged terrain levels while retaining the original source pixels.
+    pub fn with_terrain_mips(mut self) -> Result<Self, UiRenderRejectReason> {
+        if !self.mips.is_empty() {
+            return Ok(self);
+        }
+        if self.format != UiTextureFormat::Rgba8 || self.font_atlas_side().is_some() {
+            return Err(UiRenderRejectReason::InvalidTextureExtent);
+        }
+        self.mips = mipmaps::terrain_levels(self.pixels(), self.dimensions)?;
+        if self.mips.is_empty() {
+            return Ok(self);
+        }
+        let mut identity = Sha256::new();
+        identity.update(self.identity);
+        for mip in self.mips.iter() {
+            for side in mip.dimensions {
+                identity.update(side.to_le_bytes());
+            }
+            identity.update(&mip.pixels);
+        }
+        self.identity = identity.finalize().into();
+        Ok(self)
+    }
+
+    /// Includes the source level and every prepared smaller level, in upload order.
+    pub fn mip_levels(&self) -> impl Iterator<Item = ([u32; 2], &[u8])> {
+        std::iter::once((self.dimensions, self.pixels())).chain(
+            self.mips
+                .iter()
+                .map(|mip| (mip.dimensions, mip.pixels.as_ref())),
+        )
+    }
+
+    /// Number of levels that the GPU texture must retain.
+    pub fn mip_level_count(&self) -> u32 {
+        self.mips.len() as u32 + 1
+    }
+
+    /// Total upload storage across every source level.
+    pub fn byte_len(&self) -> usize {
+        self.pixels().len() + self.mips.iter().map(|mip| mip.pixels.len()).sum::<usize>()
     }
 
     pub const fn dimensions(&self) -> [u32; 2] {
@@ -266,6 +387,7 @@ pub struct UiTextureBucket {
     pub dimensions: [u32; 2],
     pub format: UiTextureFormat,
     pub layers: u32,
+    pub mip_level_count: u32,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -289,15 +411,26 @@ impl UiTexturePlan {
     pub fn with_formats(
         pages: &[([u32; 2], UiTextureFormat)],
     ) -> Result<Self, UiRenderRejectReason> {
-        if pages.is_empty() || pages.len() > MAX_UI_TEXTURE_LAYERS as usize {
+        let levels = pages
+            .iter()
+            .map(|&(dimensions, format)| (dimensions, format, 1))
+            .collect::<Vec<_>>();
+        Self::with_levels(&levels)
+    }
+
+    /// Groups only pages whose extents, format and complete mip storage agree.
+    fn with_levels(
+        pages: &[([u32; 2], UiTextureFormat, u32)],
+    ) -> Result<Self, UiRenderRejectReason> {
+        if pages.is_empty() || pages.len() > MAX_UI_TEXTURE_PAGES as usize {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
         let mut buckets = Vec::<UiTextureBucket>::new();
         let mut locations = Vec::with_capacity(pages.len());
         let mut bytes = 0usize;
-        for &(dimensions, format) in pages {
+        for &(dimensions, format, mip_level_count) in pages {
             bytes = bytes
-                .checked_add(page_bytes_in(dimensions, format)?)
+                .checked_add(storage_bytes(dimensions, format, mip_level_count)?)
                 .ok_or(UiRenderRejectReason::InvalidTextureExtent)?;
             if bytes > MAX_UI_TEXTURE_BYTES {
                 return Err(UiRenderRejectReason::TextureByteLimitExceeded {
@@ -305,10 +438,12 @@ impl UiTexturePlan {
                     limit: MAX_UI_TEXTURE_BYTES,
                 });
             }
-            let bucket = if let Some(index) = buckets
-                .iter()
-                .position(|b| b.dimensions == dimensions && b.format == format)
-            {
+            let bucket = if let Some(index) = buckets.iter().position(|b| {
+                b.dimensions == dimensions
+                    && b.format == format
+                    && b.mip_level_count == mip_level_count
+                    && b.layers < MAX_UI_TEXTURE_LAYERS
+            }) {
                 index
             } else {
                 if buckets.len() == MAX_UI_TEXTURE_BUCKETS {
@@ -318,6 +453,7 @@ impl UiTexturePlan {
                     dimensions,
                     format,
                     layers: 0,
+                    mip_level_count,
                 });
                 buckets.len() - 1
             };
@@ -395,15 +531,7 @@ impl UiTexturePlan {
                 ..*bucket
             })
             .collect();
-        let bytes = buckets
-            .iter()
-            .map(|bucket| {
-                bucket.dimensions[0] as usize
-                    * bucket.dimensions[1] as usize
-                    * bucket.layers as usize
-                    * bucket.format.bytes_per_texel()
-            })
-            .sum();
+        let bytes = buckets.iter().map(|bucket| bucket.byte_len()).sum();
         Self {
             buckets,
             locations,
@@ -451,7 +579,7 @@ impl UiTextureCatalog {
     ) -> Result<Self, UiRenderRejectReason> {
         if dynamic_start > pages.len()
             || pages.is_empty()
-            || pages.len() > MAX_UI_TEXTURE_LAYERS as usize
+            || pages.len() > MAX_UI_TEXTURE_PAGES as usize
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
@@ -464,35 +592,53 @@ impl UiTextureCatalog {
                     && page.dimensions == [UI_ART_PAGE_SIDE; 2]
             })
             .count();
-        let native = dynamic.len().saturating_sub(UI_NATIVE_SHEET_PAGE_OFFSET);
-        let small = dynamic.len() - art - native;
+        let small = dynamic.len().min(UI_NATIVE_SHEET_PAGE_OFFSET) - art;
         if small > MAX_UI_DYNAMIC_PAGES
             || art > MAX_UI_ART_PAGES
-            || native > MAX_UI_NATIVE_SHEET_PAGES
-            || dynamic.iter().enumerate().any(|(offset, page)| {
-                (matches!(&page.pixels, Pixels::Font { .. }) && offset != UI_LOCAL_FONT_PAGE_OFFSET)
-                    || !valid_dynamic_dimensions(offset, page.dimensions, page.format)
-            })
+            || pages[..dynamic_start]
+                .iter()
+                .any(UiTexturePage::is_glyph_sheet)
+            || dynamic
+                .iter()
+                .enumerate()
+                .any(|(offset, page)| match page.pixels {
+                    Pixels::Sheet(_) => !UI_SESSION_GLYPH_SLOTS.contains(&offset),
+                    Pixels::Font { .. } if offset != UI_LOCAL_FONT_PAGE_OFFSET => true,
+                    _ => !valid_dynamic_dimensions(offset, page.dimensions, page.format),
+                })
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
-        let blank_bytes = UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize * 4;
-        let native_bytes = dynamic
-            .iter()
-            .skip(UI_NATIVE_SHEET_PAGE_OFFSET)
-            .map(|page| page.pixels().len().saturating_sub(blank_bytes))
-            .sum::<usize>();
-        if native_bytes > MAX_UI_NATIVE_SHEET_BYTES {
-            return Err(UiRenderRejectReason::TextureByteLimitExceeded {
-                actual: native_bytes,
-                limit: MAX_UI_NATIVE_SHEET_BYTES,
-            });
+        // Server sheets and selected player art each keep their own allowance, so neither can
+        // make the catalog reject the other. Server image slots are bounded by their extents.
+        for group in [
+            UI_NATIVE_SHEET_PAGE_OFFSET..UI_SERVER_IMAGE_PAGE_OFFSET,
+            UI_SELECTED_MODEL_PAGE_OFFSET..dynamic.len(),
+        ] {
+            let growth = dynamic
+                .iter()
+                .take(group.end)
+                .skip(group.start)
+                .map(|page| ui_native_sheet_growth(page.byte_len()))
+                .sum::<usize>();
+            if growth > MAX_UI_NATIVE_SHEET_BYTES {
+                return Err(UiRenderRejectReason::TextureByteLimitExceeded {
+                    actual: growth,
+                    limit: MAX_UI_NATIVE_SHEET_BYTES,
+                });
+            }
         }
         let planned = pages
             .iter()
-            .map(|page| (page.resident_dimensions(), page.format))
+            .map(|page| {
+                (
+                    page.resident_dimensions(),
+                    page.format,
+                    page.mip_level_count(),
+                )
+            })
             .collect::<Vec<_>>();
-        let plan = UiTexturePlan::with_formats(&planned)?;
+        let plan = UiTexturePlan::with_levels(&planned)?;
         let fixed_bytes = fixed_budget_bytes(&pages, dynamic_start);
         if fixed_bytes > MAX_UI_FIXED_TEXTURE_BYTES {
             return Err(UiRenderRejectReason::TextureByteLimitExceeded {
@@ -508,7 +654,12 @@ impl UiTextureCatalog {
         static_pages.update((dynamic_start as u64).to_le_bytes());
         // Reserved logical slots keep their identity when model or session icon pages resize.
         all.update((pages.len() as u64).to_le_bytes());
-        static_pages.update((pages.len() as u64).to_le_bytes());
+        // Selected sources may enter and leave after admission. Their count belongs to the
+        // full catalog identity; the fixed identity describes only the retained producers.
+        let fixed_pages = pages
+            .len()
+            .min(dynamic_start + UI_SELECTED_MODEL_PAGE_OFFSET);
+        static_pages.update((fixed_pages as u64).to_le_bytes());
         for (index, page) in pages.iter().enumerate() {
             for side in page.dimensions {
                 all.update(side.to_le_bytes());
@@ -537,7 +688,9 @@ impl UiTextureCatalog {
         &self,
         replacement: Vec<UiTexturePage>,
     ) -> Result<Self, UiRenderRejectReason> {
-        if replacement.len() != self.pages.len() - self.dynamic_start
+        let fixed = UI_SELECTED_MODEL_PAGE_OFFSET;
+        let old_len = self.pages.len() - self.dynamic_start;
+        if (replacement.len() != old_len && (replacement.len() < fixed || old_len < fixed))
             || replacement
                 .iter()
                 .zip(&self.pages[self.dynamic_start..])
@@ -562,6 +715,7 @@ impl UiTextureCatalog {
         &self.resident
     }
     /// Native slots are charged at their blank extent; only their growth uses reserved capacity.
+    /// Server image slots are all growth, so they never take room from static artwork.
     pub fn fixed_budget_bytes(&self) -> usize {
         fixed_budget_bytes(&self.pages, self.dynamic_start)
     }
@@ -583,29 +737,24 @@ fn fixed_budget_bytes(pages: &[UiTexturePage], dynamic_start: usize) -> usize {
     pages
         .iter()
         .enumerate()
-        .map(|(index, page)| {
-            if index >= dynamic_start
-                && index - dynamic_start != UI_LOCAL_FONT_PAGE_OFFSET
-                && is_resizable_slot(index - dynamic_start)
-            {
+        .map(|(index, page)| match index.checked_sub(dynamic_start) {
+            Some(offset) if UI_SERVER_IMAGE_SLOTS.contains(&offset) => 0,
+            Some(offset) if offset != UI_LOCAL_FONT_PAGE_OFFSET && is_resizable_slot(offset) => {
                 blank
-            } else {
-                page.pixels().len()
             }
+            _ => page.byte_len(),
         })
         .sum()
 }
 
 /// Original sources can resize within reserved capacity without changing logical slots.
 fn is_resizable_slot(offset: usize) -> bool {
-    offset == UI_LOCAL_FONT_PAGE_OFFSET
-        || (UI_SHIELD_PAGE_OFFSET..UI_SHIELD_PAGE_OFFSET + MAX_UI_SHIELD_PAGES).contains(&offset)
+    offset >= UI_NATIVE_SHEET_PAGE_OFFSET
+        || offset == UI_LOCAL_FONT_PAGE_OFFSET
+        || UI_SESSION_MODEL_PAGES.contains(&offset)
         || offset == UI_PARTICLE_PAGE_OFFSET
         || (UI_PLAYER_SKIN_PAGE_OFFSET..=UI_SESSION_ICON_PAGE_OFFSET).contains(&offset)
-        || (UI_SESSION_GLYPH_PAGE_OFFSET..UI_SESSION_GLYPH_PAGE_OFFSET + UI_SESSION_GLYPH_PAGES)
-            .contains(&offset)
-        || (UI_NATIVE_SHEET_PAGE_OFFSET..UI_NATIVE_SHEET_PAGE_OFFSET + MAX_UI_NATIVE_SHEET_PAGES)
-            .contains(&offset)
+        || UI_SESSION_GLYPH_SLOTS.contains(&offset)
 }
 
 /// Accepts only the dimensions supported by each reserved dynamic page's producer.
@@ -614,9 +763,14 @@ fn valid_dynamic_dimensions(
     [width, height]: [u32; 2],
     format: UiTextureFormat,
 ) -> bool {
-    if (UI_NATIVE_SHEET_PAGE_OFFSET..UI_NATIVE_SHEET_PAGE_OFFSET + MAX_UI_NATIVE_SHEET_PAGES)
-        .contains(&offset)
-    {
+    if UI_SERVER_IMAGE_SLOTS.contains(&offset) {
+        return format == UiTextureFormat::Rgba8
+            && server_images::valid_dimensions(
+                offset - UI_SERVER_IMAGE_PAGE_OFFSET,
+                [width, height],
+            );
+    }
+    if offset >= UI_NATIVE_SHEET_PAGE_OFFSET {
         return width > 0
             && height > 0
             && width <= MAX_UI_TEXTURE_SIDE
@@ -630,13 +784,13 @@ fn valid_dynamic_dimensions(
     if [width, height] == [UI_DYNAMIC_PAGE_SIDE; 2] {
         return true;
     }
-    if (UI_SHIELD_PAGE_OFFSET..UI_SHIELD_PAGE_OFFSET + MAX_UI_SHIELD_PAGES).contains(&offset) {
+    if UI_SESSION_MODEL_PAGES.contains(&offset) {
         return [width, height] == [UI_MODEL_ATLAS_SIDE; 2];
     }
-    if (UI_SESSION_GLYPH_PAGE_OFFSET..UI_SESSION_GLYPH_PAGE_OFFSET + UI_SESSION_GLYPH_PAGES)
-        .contains(&offset)
-    {
-        return [width, height] == [UI_SESSION_GLYPH_PAGE_SIDE; 2];
+    if UI_SESSION_GLYPH_SLOTS.contains(&offset) {
+        return width == height
+            && width.is_power_of_two()
+            && (UI_DYNAMIC_PAGE_SIDE..=UI_SESSION_GLYPH_PAGE_SIDE).contains(&width);
     }
     if offset == UI_PLAYER_SKIN_PAGE_OFFSET {
         let classic = render_api::CLASSIC_SKIN_SIDE as u32;
@@ -672,6 +826,21 @@ mod tests {
         assert_eq!(left.repeat_content(), Some([0, 0, 1, 2]));
         for bounds in [[0, 0, 3, 2], [2, 0, 1, 2], [0, 1, 2, 1]] {
             assert!(page.clone().with_repeat_content(bounds).is_err());
+        }
+    }
+
+    /// Pack equipment takes whole model-atlas pages, resizing within the native growth budget.
+    #[test]
+    fn pack_equipment_slots_hold_model_atlas_pages() {
+        for offset in UI_PACK_EQUIPMENT_PAGE_OFFSET
+            ..UI_PACK_EQUIPMENT_PAGE_OFFSET + MAX_UI_PACK_EQUIPMENT_PAGES
+        {
+            assert!(valid_dynamic_dimensions(
+                offset,
+                [UI_MODEL_ATLAS_SIDE; 2],
+                UiTextureFormat::Rgba8
+            ));
+            assert!(is_resizable_slot(offset));
         }
     }
 

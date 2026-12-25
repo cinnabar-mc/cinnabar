@@ -1,5 +1,6 @@
 //! Frozen interaction selection, targets and pick reach shared by mining and block use.
 
+use inventory::inventory_ledger::PlayerInventorySlot;
 use protocol::identity::FifoSequence;
 
 use render_api::PoseGeneration;
@@ -85,6 +86,8 @@ pub struct FrozenMiningFrame {
 pub struct FrozenMiningRay {
     pub origin: [f32; 3],
     pub direction: [f32; 3],
+    /// A finger aims this ray instead of the crosshair.
+    pub freeform: bool,
     pub movement_world_identity: WorldCollisionIdentity,
     pub world_identity: WorldCollisionIdentity,
 }
@@ -110,6 +113,9 @@ pub struct FrozenMiningTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedMiningInteraction {
     pub creative_destroy: Option<crate::survival_mining::CreativeDestroyBlock>,
+    pub requested_breaks: bool,
+    pub requested_destroys: Vec<protocol::BlockUseRequest>,
+    pub requested_creative_destroys: Vec<crate::survival_mining::CreativeDestroyBlock>,
     pub interactions: PlayerAuthInputInteractions,
     pub mining_request: Option<protocol::MineBlockRequest>,
 }
@@ -117,14 +123,66 @@ pub struct QueuedMiningInteraction {
 impl QueuedMiningInteraction {
     /// Moves a carried item interaction to the replayed position of the tick that carries it.
     pub(crate) fn replay_at(&mut self, player_position: [f32; 3]) {
+        for request in &mut self.requested_destroys {
+            request.player_position = player_position;
+        }
         if let Some(
             protocol::BlockItemInteraction::Use(request)
-            | protocol::BlockItemInteraction::Destroy(request),
+            | protocol::BlockItemInteraction::Destroy(request, _),
         ) = self.interactions.block_interaction.as_mut()
         {
             request.player_position = player_position;
         }
     }
+}
+
+/// Freezes selected player backing when its inventory slot is known.
+pub fn verified_selection(player: &player_state::PlayerState) -> Option<FrozenMiningSelection> {
+    let selected = player
+        .inventory
+        .selected_backing_stack_snapshot(player.facts.player_game_mode())?;
+    let stack = match selected.state {
+        PlayerInventorySlot::Unknown => return None,
+        PlayerInventorySlot::Empty => protocol::NetworkItemStack::empty(),
+        PlayerInventorySlot::Present(stack) => stack.clone(),
+    };
+    let item = VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()?;
+    Some(FrozenMiningSelection {
+        slot: selected.slot,
+        item,
+    })
+}
+
+/// Selection for bare-hand interactions (mining, melee): an unknown or empty
+/// selected slot resolves to an empty hand, matching vanilla (assume empty
+/// until restated), so hand actions work before the inventory arrives. Block
+/// placement must not use this — it stays fail-closed via `verified_selection`.
+/// Unsent backing mutations and hotbar announcements defer hand actions.
+pub fn hand_interaction_selection(
+    player: &player_state::PlayerState,
+) -> Option<FrozenMiningSelection> {
+    let selected = player
+        .inventory
+        .selected_backing_stack_snapshot(player.facts.player_game_mode())?;
+    if player.inventory.pending_hotbar_selection().is_some()
+        || player
+            .inventory
+            .ledger()
+            .slot_backing_transport_pending(selected.slot)
+    {
+        return None;
+    }
+    let stack = match selected.state {
+        PlayerInventorySlot::Unknown | PlayerInventorySlot::Empty => {
+            protocol::NetworkItemStack::empty()
+        }
+        PlayerInventorySlot::Present(stack) => stack.clone(),
+    };
+    let item = VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()?;
+    Some(FrozenMiningSelection {
+        slot: selected.slot,
+        item,
+    })
 }
 
 pub const fn protocol_input_mode(input_mode: InputMode) -> PlayerInputMode {
@@ -149,6 +207,9 @@ pub const fn creative_reach(input_mode: PlayerInputMode) -> f64 {
         PlayerInputMode::Touch => CREATIVE_TOUCH_REACH_BLOCKS,
     }
 }
+
+#[cfg(test)]
+mod selection_tests;
 
 #[cfg(test)]
 mod reach_tests {

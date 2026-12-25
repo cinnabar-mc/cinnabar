@@ -1,8 +1,12 @@
 use render_model::{ChestModel, ChestPair, ChestVariant, Facing};
 
+use super::super::super::describe::{HeldItem, PlantBlock};
 use super::*;
 
 const GENERATION: u64 = 7;
+
+/// Cave culling whose terrain lookup is a plain function.
+type KnownCulling<'a> = CaveCulling<'a, fn(SubChunkKey) -> bool>;
 
 /// A section key in the fixture dimension.
 fn key(x: i32, y: i32, z: i32) -> SubChunkKey {
@@ -45,7 +49,8 @@ fn admit_all(
 ) -> BlockEntityWork {
     let mut work = BlockEntityWork::default();
     for template in templates() {
-        work.admit(culling, clip_from_world, &template, block);
+        let bounds = bounds(&BlockEntityScene::default(), &template, block);
+        work.admit(culling, clip_from_world, bounds);
     }
     work
 }
@@ -87,57 +92,175 @@ fn stale_or_unknown_results_prepare_every_candidate() {
     let culling = CaveCulling::new(&unpublished, key(0, 4, 0), GENERATION, known);
     assert_eq!(admit_all(Some(&culling), None, hidden).prepared, 4);
     assert_eq!(
-        admit_all(
-            None::<&CaveCulling<'_, fn(SubChunkKey) -> bool>>,
-            None,
-            hidden
-        )
-        .prepared,
+        admit_all(None::<&KnownCulling<'_>>, None, hidden).prepared,
         4
     );
 }
 
-/// A beacon's beam crosses sections, so its own section never hides it.
-#[test]
-fn beacons_are_prepared_from_hidden_sections() {
-    let cave = cave();
-    let culling = CaveCulling::new(&cave, key(0, 4, 0), GENERATION, |_: SubChunkKey| true);
+/// A held stack without decorations.
+fn stack(identifier: &str) -> HeldItem {
+    HeldItem {
+        shield_pattern: None,
+        trim: None,
+        identifier: identifier.into(),
+        metadata: 0,
+    }
+}
+
+/// The decorations that fill lobbies and housing plots, each with its largest contents.
+fn decorations() -> Vec<Template> {
+    let skull = |kind, mount| {
+        Template::Static(BlockEntityKind::Skull(render_model::SkullModel {
+            kind,
+            mount,
+        }))
+    };
+    let bed = |head| {
+        Template::Static(BlockEntityKind::Bed(render_model::BedModel {
+            color: "red",
+            head,
+            direction: 1,
+        }))
+    };
+    vec![
+        skull(
+            render_model::SkullKind::Player,
+            render_model::SkullMount::Floor {
+                rotation_degrees: 45.0,
+            },
+        ),
+        skull(
+            render_model::SkullKind::Dragon,
+            render_model::SkullMount::Wall(Facing::East),
+        ),
+        bed(true),
+        bed(false),
+        Template::Static(BlockEntityKind::Statue(render_model::StatueModel {
+            pose: render_model::StatuePose::Star,
+            oxidation: render_model::Oxidation::Exposed,
+            facing: Facing::West,
+        })),
+        Template::FlowerPot {
+            plant: PlantBlock {
+                identifier: "minecraft:bamboo".into(),
+                states: serde_json::Map::new(),
+            },
+        },
+        Template::ItemFrame {
+            model: render_model::ItemFrameModel {
+                glow: false,
+                outward: 2,
+                full_face: false,
+                map: None,
+            },
+            item: Some(stack("minecraft:apple")),
+            rotation_degrees: 45.0,
+            map_id: None,
+        },
+        Template::Campfire {
+            yaw_degrees: 90.0,
+            items: std::array::from_fn(|_| Some(stack("minecraft:beef"))),
+        },
+    ]
+}
+
+/// An active beacon.
+const BEACON: Template = Template::Beacon {
+    levels_reported: true,
+};
+
+/// Admits each of `templates` at `block` against one view and cave result.
+fn admitted(
+    culling: Option<&KnownCulling<'_>>,
+    clip_from_world: Option<Mat4>,
+    templates: &[Template],
+    block: [i32; 3],
+) -> BlockEntityWork {
+    let scene = BlockEntityScene::default();
     let mut work = BlockEntityWork::default();
-    assert!(work.admit(Some(&culling), None, &Template::Beacon, [56, 70, 56]));
+    for template in templates {
+        work.admit(culling, clip_from_world, bounds(&scene, template, block));
+    }
+    work
+}
+
+/// A beacon's beam crosses sections, so hidden sections never hide it; decorations do hide.
+#[test]
+fn hidden_sections_hide_decorations_but_not_beacons() {
+    let cave = cave();
+    let known: fn(SubChunkKey) -> bool = |_| true;
+    let culling = CaveCulling::new(&cave, key(0, 4, 0), GENERATION, known);
+    let hidden = [56, 70, 56];
     assert_eq!(
-        work,
+        admitted(Some(&culling), None, &[BEACON], hidden),
         BlockEntityWork {
             candidates: 1,
             prepared: 1,
         }
     );
+    let decorations = decorations();
+    assert_eq!(
+        admitted(Some(&culling), None, &decorations, hidden),
+        BlockEntityWork {
+            candidates: decorations.len() as u32,
+            prepared: 0,
+        }
+    );
+    // One block past the reached section, each may still draw into it.
+    assert_eq!(
+        admitted(Some(&culling), None, &decorations, [16, 70, 8]).prepared,
+        decorations.len() as u32
+    );
 }
 
-/// Installed skull geometry can extend beyond the authored block reach.
+/// Decorations behind the camera cost nothing and return whole as soon as they touch the view.
 #[test]
-fn unbounded_pack_geometry_is_prepared_even_in_hidden_sections() {
-    let cave = cave();
-    let culling = CaveCulling::new(&cave, key(0, 4, 0), GENERATION, |_: SubChunkKey| true);
-    let template = Template::Static(render_model::BlockEntityKind::Skull(
-        render_model::SkullModel {
-            kind: render_model::SkullKind::Dragon,
-            mount: render_model::SkullMount::Floor {
-                rotation_degrees: 0.0,
-            },
-        },
-    ));
-    let mut work = BlockEntityWork::default();
-    assert!(work.admit(Some(&culling), None, &template, [56, 70, 56]));
-    assert_eq!(work.prepared, 1);
+fn decorations_are_prepared_only_while_they_touch_the_view() {
+    let decorations = decorations();
+    let all = decorations.len() as u32;
+    let prepared = |matrix, block| admitted(None, Some(matrix), &decorations, block).prepared;
+    let matrix = projection();
+    let turned = matrix * Mat4::from_rotation_y(std::f32::consts::PI);
+    assert_eq!(prepared(matrix, [0, 0, 20]), 0);
+    assert_eq!(prepared(turned, [0, 0, 20]), all);
+    assert_eq!(prepared(matrix, [0, 0, -20]), all);
+    // At z=-20 the view planes are 20 blocks from its axis, so these cells lie just outside.
+    for edge in [[21, 0, -20], [-22, 0, -20], [0, 21, -20], [0, -22, -20]] {
+        assert_eq!(prepared(matrix, edge), all, "{edge:?}");
+        let outside = edge.map(|axis| if axis == -20 { axis } else { axis * 2 });
+        assert_eq!(prepared(matrix, outside), 0, "{outside:?}");
+    }
+}
+
+/// The beam rises into views that hold nothing of the beacon block or its surroundings.
+#[test]
+fn a_beacon_below_the_view_stays_prepared_while_its_beam_crosses_it() {
+    let beacon = [0, 64, -40];
+    // Level views from inside the world, and from above the overworld's top.
+    for height in [200.0, 1_500.0] {
+        let matrix = projection() * Mat4::from_translation(bevy::math::Vec3::Y * -height);
+        let (low, high) = block_reach_box(beacon, BLOCK_ENTITY_REACH_BLOCKS);
+        assert!(!render_model::visibility_bounds::box_intersects_view(
+            matrix, low, high
+        ));
+        assert_eq!(
+            admitted(None, Some(matrix), &[BEACON], beacon).prepared,
+            1,
+            "{height}"
+        );
+        for outside in [[0, 64, 40], [90, 64, -40]] {
+            assert_eq!(
+                admitted(None, Some(matrix), &[BEACON], outside).prepared,
+                0,
+                "{height} {outside:?}"
+            );
+        }
+    }
 }
 
 /// Counts the fixture templates with only camera visibility deciding admission.
 fn view_work(matrix: Option<Mat4>, block: [i32; 3]) -> BlockEntityWork {
-    admit_all(
-        None::<&CaveCulling<'_, fn(SubChunkKey) -> bool>>,
-        matrix,
-        block,
-    )
+    admit_all(None::<&KnownCulling<'_>>, matrix, block)
 }
 
 /// The camera looks down negative Z with a reverse-depth near plane.
@@ -190,19 +313,12 @@ fn missing_or_invalid_camera_transforms_fail_open() {
     }
 }
 
+/// Effects between two points and server-sized overlay items have no box, so they always draw.
 #[test]
-fn extended_effects_and_unknown_item_bounds_fail_open_behind_the_camera() {
-    use super::super::super::describe::{HeldItem, PlantBlock};
-    use render_model::{BlockEntityKind, CrystalBeamModel, DragonDeathModel, ItemFrameModel};
-    use std::sync::Arc;
+fn extended_effects_and_overlay_items_fail_open_behind_the_camera() {
+    use render_model::{CrystalBeamModel, DragonDeathModel};
 
-    let item = HeldItem {
-        shield_pattern: None,
-        identifier: Arc::from("minecraft:apple"),
-        metadata: 0,
-    };
     let templates = [
-        Template::Beacon,
         Template::Static(BlockEntityKind::CrystalBeam(CrystalBeamModel {
             target: [0.0, 0.0, -20.0],
             crystal: [0.0, 0.0, 20.0],
@@ -215,37 +331,25 @@ fn extended_effects_and_unknown_item_bounds_fail_open_behind_the_camera() {
             seed: 17,
             duration_ticks: 200.0,
         })),
-        Template::FlowerPot {
-            plant: PlantBlock {
-                identifier: Arc::from("minecraft:dandelion"),
-                states: serde_json::Map::new(),
+        Template::OverlayItems(Box::new([(
+            2,
+            world::OverlayItem {
+                name: "minecraft:diamond".into(),
+                damage: 0,
+                size: 6.4,
+                x: 0.0,
+                y: 0.8,
             },
-        },
-        Template::ItemFrame {
-            model: ItemFrameModel {
-                glow: false,
-                outward: 2,
-                full_face: false,
-                map: None,
-            },
-            item: Some(item.clone()),
-            rotation_degrees: 0.0,
-            map_id: None,
-        },
-        Template::Campfire {
-            yaw_degrees: 0.0,
-            items: [Some(item), None, None, None],
-        },
+        )])),
     ];
-    let mut work = BlockEntityWork::default();
     for template in &templates {
-        assert!(bounds(template, [0, 0, 20]).is_none());
-        assert!(work.admit(
-            None::<&CaveCulling<'_, fn(SubChunkKey) -> bool>>,
-            Some(projection()),
-            template,
-            [0, 0, 20],
-        ));
+        assert_eq!(
+            bounds(&BlockEntityScene::default(), template, [0, 0, 20]),
+            None
+        );
     }
-    assert_eq!(work.prepared, templates.len() as u32);
+    assert_eq!(
+        admitted(None, Some(projection()), &templates, [0, 0, 20]).prepared,
+        templates.len() as u32
+    );
 }

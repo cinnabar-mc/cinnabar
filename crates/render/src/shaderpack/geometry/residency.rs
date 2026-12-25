@@ -1,10 +1,12 @@
 //! Where each resident section's expanded faces live: vertex pages within the memory budget,
 //! the expansion queue, and the origin that positions are relative to.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::log::debug;
 use bevy::math::{DVec3, IVec3};
 use bevy::prelude::Entity;
@@ -44,10 +46,12 @@ pub(crate) const ORIGIN_GRID: i32 = 1024;
 /// re-expands. f32 positions within this range keep sub-millimetre precision.
 pub(crate) const ORIGIN_REBASE_DISTANCE: f64 = 4096.0;
 /// Distance from a section's centre to its farthest corner, in blocks.
-pub(crate) const SECTION_RADIUS: f64 = 8.0 * 1.732_050_807_568_877_2;
+const SECTION_RADIUS: f64 = 8.0 * 1.732_050_807_568_877_2;
 /// Frames in a row without a section arriving, changing or leaving before a page may start
 /// draining ([`Residency::observe_frame`]).
 pub(crate) const DRAIN_SETTLED_FRAMES: u32 = 120;
+/// Blocks a second the budget horizon may move outwards.
+const HORIZON_RELEASE: f32 = 8.0;
 
 /// Squared distance from `eye` to the centre of the section at block `origin`.
 pub(crate) fn section_distance(origin: [i32; 3], eye: DVec3) -> f64 {
@@ -70,8 +74,8 @@ pub(crate) struct ResidentFaces {
     pub(crate) epoch: u64,
     /// Expansion input generation used to bake atlas coordinates and material attributes.
     pub(crate) generation: u64,
-    /// Unique to this placement: a draw list built from it stays valid while the section
-    /// keeps this stamp.
+    /// Unique to this placement within its residency: a draw list built from it stays valid
+    /// while the section keeps this stamp.
     pub(crate) stamp: u64,
     /// The section's entry in the per-draw origin table, which its draws select as their
     /// first instance.
@@ -94,25 +98,68 @@ pub(crate) struct Placement {
     pub(crate) new_page: bool,
 }
 
-/// Resident sections by distance from the camera, nearest first, built on the first eviction
-/// of a frame and consumed from the far end.
+/// Resident sections by the bits of their squared distance from the camera, farthest first,
+/// built on the first eviction of a frame.
 #[derive(Debug, Default)]
 pub(crate) struct Eviction {
-    residents: Option<Vec<(f64, Entity)>>,
+    residents: Option<BinaryHeap<(u64, Entity)>>,
+}
+
+/// A section asking for room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Request {
+    /// Bits of the squared eye distance, which order like the distance as it is never negative.
+    distance: u64,
+    pub(crate) entity: Entity,
+    pub(crate) origin: [i32; 3],
+    /// Listed in [`Residency::waiting`], where it stays until it is placed.
+    waited: bool,
+}
+
+impl Request {
+    /// Squared distance from the eye.
+    pub(crate) fn distance(&self) -> f64 {
+        f64::from_bits(self.distance)
+    }
+}
+
+/// One frame's requests, nearest first.
+pub(crate) type Requests = BinaryHeap<Reverse<Request>>;
+
+/// The horizon that follows `held` after `seconds`, given the horizon of the nearest section
+/// left out now. It moves inwards at once, so the pack's fog always covers missing terrain, but
+/// only gradually outwards: packs fade terrain steeply towards it, so jumping out and back shows
+/// as terrain blinking. `None` once nothing is left out and it has passed `reach`.
+pub(crate) fn settled_horizon(
+    held: Option<f32>,
+    nearest: Option<f32>,
+    reach: f32,
+    seconds: f32,
+) -> Option<f32> {
+    let Some(held) = held else {
+        return nearest;
+    };
+    let released = held + HORIZON_RELEASE * seconds;
+    match nearest {
+        Some(nearest) => Some(nearest.min(released)),
+        None => (released < reach).then_some(released),
+    }
 }
 
 /// CPU bookkeeping of the expanded arena.
 #[derive(Debug)]
 pub(crate) struct Residency {
     pub(crate) pages: Vec<PageSpace>,
-    pub(crate) sections: HashMap<Entity, ResidentFaces>,
+    pub(crate) sections: EntityHashMap<ResidentFaces>,
     queue: VecDeque<Entity>,
-    queued: HashSet<Entity>,
-    /// Sections that did not fit the budget and that nothing farther could make room for;
-    /// they are tried again once faces are freed or the camera moves.
-    waiting: HashSet<Entity>,
+    queued: EntityHashSet,
+    /// Sections that did not fit the budget and that nothing farther could make room for, with
+    /// their block origins; they are tried again once faces are freed or the camera moves.
+    waiting: EntityHashMap<[i32; 3]>,
+    /// The next requests include the waiting sections.
+    retrying: bool,
     /// Requests that cannot fit any page even after evicting all its faces.
-    unplaceable: HashSet<Entity>,
+    unplaceable: EntityHashSet,
     /// Faces one page may hold.
     page_faces: u32,
     /// Faces all pages together may hold.
@@ -157,11 +204,12 @@ impl Residency {
         let page_faces = (page_bytes / face_bytes).min(u64::from(u32::MAX / 4)) as u32;
         Self {
             pages: Vec::new(),
-            sections: HashMap::new(),
+            sections: EntityHashMap::default(),
             queue: VecDeque::new(),
-            queued: HashSet::new(),
-            waiting: HashSet::new(),
-            unplaceable: HashSet::new(),
+            queued: EntityHashSet::default(),
+            waiting: EntityHashMap::default(),
+            retrying: false,
+            unplaceable: EntityHashSet::default(),
             page_faces,
             budget_faces: budget_bytes / face_bytes,
             face_bytes,
@@ -215,15 +263,15 @@ impl Residency {
         !self.unplaceable.is_empty()
     }
 
-    /// Undoes an uncommitted `placement` of `entity` whose new page could not be allocated:
-    /// the page is dropped and the section waits without faces.
-    pub(crate) fn revoke(&mut self, entity: Entity, placement: &Placement) {
+    /// Undoes an uncommitted `placement` of `entity`, the section at block `origin`, whose new
+    /// page could not be allocated: the page is dropped and the section waits without faces.
+    pub(crate) fn revoke(&mut self, entity: Entity, origin: [i32; 3], placement: &Placement) {
         debug_assert!(
             placement.new_page && placement.page + 1 == self.pages.len(),
             "only a new page, the last one, can fail to allocate"
         );
         self.pages.pop();
-        self.wait(entity);
+        self.wait(entity, origin);
     }
 
     pub(crate) fn capacity_faces(&self) -> u64 {
@@ -266,7 +314,28 @@ impl Residency {
 
     /// Every section queued or waiting for room.
     pub(crate) fn pending(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.queue.iter().chain(&self.waiting).copied()
+        self.queue.iter().chain(self.waiting.keys()).copied()
+    }
+
+    /// Whether any pending section has no drawable faces.
+    fn has_undrawn(&self) -> bool {
+        self.pending().any(|entity| !self.drawable(entity))
+    }
+
+    /// Whether a queued section has no drawable faces yet.
+    pub(crate) fn queues_undrawn(&self) -> bool {
+        self.queue.iter().any(|entity| !self.drawable(*entity))
+    }
+
+    /// Whether a section without drawable faces is still to be tried for room; sections waiting
+    /// for room count only while a retry is due.
+    pub(crate) fn awaiting_expansion(&self) -> bool {
+        self.queues_undrawn() || (self.retrying && self.has_undrawn())
+    }
+
+    /// Whether no section has faces or waits for room, as when a world's terrain was retired.
+    pub(crate) fn holds_nothing(&self) -> bool {
+        self.sections.is_empty() && self.waiting.is_empty()
     }
 
     /// Empties the queue, in arrival order.
@@ -275,19 +344,96 @@ impl Residency {
         self.queue.drain(..).collect()
     }
 
-    /// Parks `entity` until faces are freed or [`Self::retry_waiting`].
-    pub(crate) fn wait(&mut self, entity: Entity) {
-        if !self.queued.contains(&entity) {
-            self.waiting.insert(entity);
+    /// Empties the queue into this frame's requests, with every waiting section when a retry is
+    /// due. `origin_of` gives a queued section's block origin, or `None` when it has left.
+    pub(crate) fn take_requests(
+        &mut self,
+        eye: Option<DVec3>,
+        origin_of: impl Fn(Entity) -> Option<[i32; 3]>,
+    ) -> Requests {
+        let request = |entity: Entity, origin: [i32; 3], waited: bool| {
+            let distance = eye.map_or(0.0, |eye| section_distance(origin, eye));
+            Reverse(Request {
+                distance: distance.to_bits(),
+                entity,
+                origin,
+                waited,
+            })
+        };
+        let mut requests: Vec<_> = self
+            .take_queue()
+            .into_iter()
+            .filter_map(|entity| Some(request(entity, origin_of(entity)?, false)))
+            .collect();
+        if std::mem::take(&mut self.retrying) {
+            requests.extend(
+                self.waiting
+                    .iter()
+                    .map(|(entity, origin)| request(*entity, *origin, true)),
+            );
+        }
+        requests.into()
+    }
+
+    /// Leaves `requests` for the next frame.
+    pub(crate) fn defer(&mut self, requests: Requests) {
+        for Reverse(request) in requests {
+            if request.waited {
+                self.retrying = true;
+            } else {
+                self.enqueue(request.entity);
+            }
         }
     }
 
-    /// Queues every waiting section again.
-    pub(crate) fn retry_waiting(&mut self) {
-        let waiting: Vec<_> = self.waiting.drain().collect();
-        for entity in waiting {
+    /// Parks `requests`, which nothing farther could make room for.
+    pub(crate) fn refuse(&mut self, requests: Requests) {
+        for Reverse(request) in requests {
+            if !request.waited {
+                self.wait(request.entity, request.origin);
+            }
+        }
+    }
+
+    /// Parks `entity`, the section at block `origin`, until faces are freed or
+    /// [`Self::retry_waiting`].
+    pub(crate) fn wait(&mut self, entity: Entity, origin: [i32; 3]) {
+        if !self.queued.contains(&entity) {
+            self.waiting.insert(entity, origin);
+        }
+    }
+
+    /// Drops a waiting section that has nothing to expand until its allocation changes.
+    pub(crate) fn stop_waiting(&mut self, entity: Entity) {
+        self.waiting.remove(&entity);
+    }
+
+    /// Queues every waiting section as a new arrival, which nothing has refused room yet.
+    pub(crate) fn requeue_waiting(&mut self) {
+        for (entity, _) in std::mem::take(&mut self.waiting) {
             self.enqueue(entity);
         }
+        self.retrying = false;
+    }
+
+    /// Lets every waiting section ask for room again.
+    pub(crate) fn retry_waiting(&mut self) {
+        self.retrying = !self.waiting.is_empty();
+    }
+
+    /// Distance from `eye` that clears every section left undrawn for want of room, or `None`
+    /// when there is none.
+    pub(crate) fn nearest_left_out(&self, eye: DVec3) -> Option<f32> {
+        let mut nearest = f64::INFINITY;
+        for (entity, origin) in &self.waiting {
+            let distance = section_distance(*origin, eye);
+            if distance < nearest && !self.drawable(*entity) && !self.unplaceable.contains(entity) {
+                nearest = distance;
+            }
+        }
+        nearest
+            .is_finite()
+            .then(|| (nearest.sqrt() - SECTION_RADIUS).max(0.0) as f32)
     }
 
     /// Frees a removed section's faces.
@@ -307,7 +453,7 @@ impl Residency {
     pub(crate) fn evict(&mut self, entity: Entity) {
         if let Some(resident) = self.sections.remove(&entity) {
             self.release(&resident);
-            self.wait(entity);
+            self.wait(entity, resident.origin);
             self.revision += 1;
         }
     }
@@ -408,17 +554,14 @@ impl Residency {
             }
             let (eye, distance) = near?;
             let residents = eviction.residents.get_or_insert_with(|| {
-                let mut residents: Vec<_> = self
-                    .sections
+                self.sections
                     .iter()
-                    .map(|(entity, faces)| (section_distance(faces.origin, eye), *entity))
-                    .collect();
-                residents.sort_by(|a, b| a.0.total_cmp(&b.0));
-                residents
+                    .map(|(entity, faces)| (section_distance(faces.origin, eye).to_bits(), *entity))
+                    .collect()
             });
             let victim = loop {
-                let &(farthest, candidate) = residents.last()?;
-                if farthest <= distance {
+                let &(farthest, candidate) = residents.peek()?;
+                if farthest <= distance.to_bits() {
                     return None;
                 }
                 residents.pop();
@@ -575,6 +718,7 @@ impl Residency {
         plan: &SectionPlan,
         origin: [i32; 3],
     ) -> u32 {
+        self.waiting.remove(&entity);
         let slot = self.free_slots.pop().unwrap_or_else(|| {
             self.slot_count += 1;
             self.slot_count - 1
@@ -606,6 +750,7 @@ impl Residency {
         self.queue.clear();
         self.queued.clear();
         self.waiting.clear();
+        self.retrying = false;
         self.unplaceable.clear();
         self.origin = None;
         self.free_slots.clear();
@@ -631,14 +776,13 @@ impl ResidencyLog {
         &mut self,
         residency: &Residency,
         expanded: u32,
-        complete_radius: Option<f32>,
+        budget_horizon: Option<f32>,
     ) {
         let now = Instant::now();
         self.expanded_faces += u64::from(expanded);
         self.frames += 1;
-        let pending = residency.undrawn_len();
-        match (pending, self.filling_since) {
-            (0, Some(since)) => {
+        match (residency.has_undrawn(), self.filling_since) {
+            (false, Some(since)) => {
                 self.filling_since = None;
                 debug!(
                     target: "cinnabar::shaderpack",
@@ -647,7 +791,7 @@ impl ResidencyLog {
                     "shader-pack terrain complete"
                 );
             }
-            (1.., None) => self.filling_since = Some(now),
+            (true, None) => self.filling_since = Some(now),
             _ => {}
         }
         let start = *self.window_start.get_or_insert(now);
@@ -664,9 +808,9 @@ impl ResidencyLog {
             sections = residency.sections.len(),
             resident_mib = (resident_faces * residency.face_bytes()) >> 20,
             allocated_mib = (residency.capacity_faces() * residency.face_bytes()) >> 20,
-            pending,
+            pending = residency.undrawn_len(),
             waiting = residency.waiting_len(),
-            complete_radius,
+            budget_horizon,
             expanded_faces = self.expanded_faces,
             frames = self.frames,
             "shader-pack terrain residency"

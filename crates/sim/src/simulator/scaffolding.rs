@@ -79,6 +79,9 @@ pub(super) fn finish_tick(
     result: &mut TickResult,
 ) -> Result<(), WorldQueryError> {
     result.environment.climber_unsampled = true;
+    if input.terrain_wait {
+        return Ok(());
+    }
     if input.spectator {
         state.climber = None;
         state.on_climbable = false;
@@ -380,6 +383,30 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
     /// Preserves the underlying terrain availability requirement for movement origins.
     fn ensure_movement_origin(&self, feet: crate::Vec3) -> Result<(), WorldQueryError> {
         self.inner.ensure_movement_origin(feet)
+    }
+
+    fn begin_tick(&self, tick: u64) {
+        self.inner.begin_tick(tick);
+    }
+
+    fn settle_pistons(&self) {
+        self.inner.settle_pistons();
+    }
+
+    fn piston_pushes(
+        &self,
+        query: Aabb,
+        tick: u64,
+    ) -> Result<Option<CollisionQuery<Vec<crate::PistonPush>>>, WorldQueryError> {
+        self.inner.piston_pushes(query, tick)
+    }
+
+    fn actor_ejection_limit(&self, mover: crate::ActorMover, body: Aabb) -> [f32; 3] {
+        self.inner.actor_ejection_limit(mover, body)
+    }
+
+    fn is_one_way(&self, runtime_id: u64) -> bool {
+        self.inner.is_one_way(runtime_id)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {

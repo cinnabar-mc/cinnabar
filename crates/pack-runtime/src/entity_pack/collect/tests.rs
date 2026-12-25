@@ -234,15 +234,18 @@ fn changing_mob_geometry_keeps_both_owner_armour_variants() {
     }
 }
 
-fn archive(id: u128, material: serde_json::Value) -> protocol::ResourcePackArchive {
+/// A resource pack archive holding a manifest and `value` at `path`.
+fn archive_with(id: u128, path: &str, value: serde_json::Value) -> protocol::ResourcePackArchive {
+    archive_files(id, vec![(path, value)])
+}
+
+/// A resource pack archive holding a manifest and each `(path, value)` file.
+fn archive_files(id: u128, files: Vec<(&str, serde_json::Value)>) -> protocol::ResourcePackArchive {
     let id = format!("00000000-0000-0000-0000-{id:012x}");
     let manifest = json!({"format_version":2,"header":{"uuid":id,"version":[1,0,0]},
         "modules":[{"type":"resources"}]});
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (path, value) in [
-        ("manifest.json", manifest),
-        ("materials/entity.material", material),
-    ] {
+    for (path, value) in std::iter::once(("manifest.json", manifest)).chain(files) {
         zip.start_file(path, zip::write::SimpleFileOptions::default())
             .unwrap();
         zip.write_all(&serde_json::to_vec(&value).unwrap()).unwrap();
@@ -253,46 +256,6 @@ fn archive(id: u128, material: serde_json::Value) -> protocol::ResourcePackArchi
         String::new(),
         zip.finish().unwrap().into_inner(),
     )
-}
-
-#[test]
-fn actor_material_collector_retains_custom_inheritance_and_highest_layer_child() {
-    let lower = archive(
-        1,
-        json!({"materials":{
-            "version":"1.0.0",
-            "fixture:entity_alphatest":{"+states":["Blending"]},
-            "unchanged:entity_alphatest":{"-defines":["FANCY"]}
-        }}),
-    );
-    let upper = archive(
-        2,
-        json!({"materials":{
-            "version":"1.0.0",
-            "fixture:entity_alphatest_one_sided":{"+states":["DisableDepthWrite"]}
-        }}),
-    );
-    let view = resource_pack::LayeredPackView::new(resource_pack::validate_handoff(
-        protocol::ResourcePackHandoff::from_archives(vec![upper, lower]),
-    ));
-    let files = super::collect_files(&view, None, None);
-    let definitions = files
-        .iter()
-        .find_map(|(path, bytes)| {
-            path.starts_with("materials/").then(|| {
-                serde_json::from_slice::<serde_json::Value>(bytes).unwrap()["materials"].clone()
-            })
-        })
-        .expect("authored material definitions must reach entity compilation");
-    assert_eq!(
-        definitions["fixture:entity_alphatest_one_sided"],
-        json!({"+states":["DisableDepthWrite"]})
-    );
-    assert_eq!(
-        definitions["unchanged:entity_alphatest"],
-        json!({"-defines":["FANCY"]})
-    );
-    assert!(definitions.get("fixture:entity_alphatest").is_none());
 }
 
 #[test]
@@ -443,7 +406,15 @@ fn vanilla_texture_lookup_does_not_leave_the_pack_root() {
     std::fs::create_dir_all(base.join("textures")).unwrap();
     std::fs::write(parent.path().join("outside.png"), b"outside").unwrap();
     let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&[]));
-    assert!(super::texture_file(&view, Some(&base), "textures/../../outside").is_none());
+    assert!(
+        super::texture_file(
+            &view,
+            Some(&base),
+            "textures/../../outside",
+            &mut super::TextureSetColours::default(),
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -530,7 +501,7 @@ fn artwork_only_checks_installed_material_parents_and_skinning_variants() {
     std::fs::write(
         root.path().join("materials/fixture.material"),
         json!({"materials": {
-            "coat:coat_parent": {}, "coat_parent:armor_leather": {}
+            "version": "1.0.0", "coat:coat_parent": {}, "coat_parent:armor_leather": {}
         }})
         .to_string(),
     )
@@ -554,11 +525,15 @@ fn artwork_only_checks_installed_material_parents_and_skinning_variants() {
         ("unrelated:entity", json!({"defines": []}), true),
     ] {
         let mut materials = serde_json::Map::new();
+        materials.insert("version".into(), json!("1.0.0"));
         materials.insert(declaration.into(), fields);
-        let authored = json!({"materials": materials});
+        let authored = (
+            "materials/entity.material".to_owned(),
+            json!({"materials": materials}),
+        );
         let inputs = pack_entity_compiler::EquipmentBindingDependencies::load(
             Some(root.path()),
-            Some(&authored),
+            std::slice::from_ref(&authored),
         )
         .unwrap();
         assert_eq!(
@@ -674,6 +649,44 @@ fn many_file_collection_is_identical_on_one_and_four_threads() {
 }
 
 #[test]
+fn merged_animations_beyond_the_source_bound_reach_the_compiler_in_admissible_files() {
+    let filler = "x".repeat(1024 * 1024);
+    let files = (0..12)
+        .map(|index| {
+            (
+                format!("animations/pack_{index}.json"),
+                json!({"animations":{format!("animation.fixture.{index}"):{"f":filler}}})
+                    .to_string()
+                    .into_bytes(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let entries = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect::<Vec<_>>();
+    let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&entries));
+    let mut names = Vec::new();
+    for (path, bytes) in super::collect_files(&view, None, None) {
+        if path.starts_with("animations/") {
+            assert!(
+                bytes.len() <= assets::MAX_ENTITY_SOURCE_BYTES,
+                "{path} is {} bytes, so the compiler skips it as oversized",
+                bytes.len()
+            );
+            let root: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            names.extend(root["animations"].as_object().unwrap().keys().cloned());
+        }
+    }
+    names.sort();
+    let mut expected = (0..12)
+        .map(|index| format!("animation.fixture.{index}"))
+        .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(names, expected);
+}
+
+#[test]
 fn superseded_definition_documents_are_released_between_batches() {
     let files = (0..64).map(|index| (
         format!("animations/model_{index:03}.json"),
@@ -704,16 +717,17 @@ fn superseded_definition_documents_are_released_between_batches() {
 
 #[test]
 fn entity_collection_memory_releases_superseded_payloads() {
-    let files =
-        (0..64)
-            .map(|index| {
-                (
-        format!("entity/model_{index:03}.json"),
-        json!({"minecraft:client_entity":{"description":{"identifier":"fixture:shared"}},
-            "value":index,"padding":"x".repeat(1024)}).to_string().into_bytes(),
-    )
-            })
-            .collect::<Vec<_>>();
+    let files = (0..64)
+        .map(|index| {
+            (
+                format!("entity/model_{index:03}.json"),
+                json!({"format_version":"1.10.0","minecraft:client_entity":{"description":{
+            "identifier":"fixture:shared","value":index,"padding":"x".repeat(1024)}}})
+                .to_string()
+                .into_bytes(),
+            )
+        })
+        .collect::<Vec<_>>();
     let largest = files.iter().map(|(_, bytes)| bytes.len()).max().unwrap();
     let entries = files
         .iter()
@@ -727,11 +741,17 @@ fn entity_collection_memory_releases_superseded_payloads() {
         .install(|| {
             super::PEAK_ENTITY_PAYLOAD_BYTES.set(0);
             let view = resource_pack::LayeredPackView::new(stack);
-            let collected = super::unique_entities(&view);
+            let collected = super::entities::layered_entities(
+                &view,
+                &super::entities::VanillaEntities::new(&view, None, None),
+            );
             assert_eq!(collected.files.len(), 1);
             let document: serde_json::Value =
                 serde_json::from_slice(&collected.files[0].1).unwrap();
-            assert_eq!(document["value"], 63);
+            assert_eq!(
+                document["minecraft:client_entity"]["description"]["value"],
+                63
+            );
             assert!(
                 (collected.files[0].1.len()..=5 * largest)
                     .contains(&super::PEAK_ENTITY_PAYLOAD_BYTES.get()),
@@ -776,3 +796,405 @@ fn geometry_collection_bounds_parallel_parse_input() {
             );
         });
 }
+
+#[test]
+fn declared_entity_images_use_pack_relative_paths_with_base_definitions() {
+    macro_rules! source {
+        ($path:literal) => {
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tools/localserver/testdata/player-preview-layers/",
+                $path
+            ))
+            .as_slice()
+        };
+    }
+    for image in [
+        "artwork/ui/stripes",
+        "models/ui/stripes",
+        "models/entity/stripes",
+        "attachables/ui/stripes",
+    ] {
+        let image_file = format!("{image}.png");
+        let mut entity: serde_json::Value =
+            serde_json::from_slice(source!("entity/player.json")).unwrap();
+        let description = &mut entity["minecraft:client_entity"]["description"];
+        description["geometry"]["default"] = json!("geometry.fixture.avatar");
+        description["textures"]["panel"] = json!(image);
+        description["render_controllers"][0] = json!("controller.render.fixture.avatar");
+        let mut geometry: serde_json::Value =
+            serde_json::from_slice(source!("models/entity/preview.geo.json")).unwrap();
+        let mut avatar = geometry["minecraft:geometry"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        avatar["description"]["identifier"] = json!("geometry.fixture.avatar");
+        let mut controllers: serde_json::Value =
+            serde_json::from_slice(source!("render_controllers/preview.json")).unwrap();
+        let body = controllers["render_controllers"]
+            .as_object_mut()
+            .unwrap()
+            .remove("controller.render.preview.body")
+            .unwrap();
+        controllers["render_controllers"]["controller.render.preview.panel"]["textures"] =
+            json!(["Texture.panel"]);
+        let mut vanilla = assets::VanillaEntityRefs::new();
+        vanilla
+            .render_controllers
+            .insert("controller.render.fixture.avatar".into(), body);
+        vanilla
+            .geometry_index
+            .insert("geometry.fixture.avatar".into(), 0);
+        vanilla.geometry_files.push(assets::VanillaGeometryFile {
+            path: "models/entity/avatar.json".into(),
+            text: json!({"format_version":"1.12.0","minecraft:geometry":[avatar]}).to_string(),
+        });
+        let files = [
+            ("entity/player.json", serde_json::to_vec(&entity).unwrap()),
+            (
+                "models/entity/panel.json",
+                serde_json::to_vec(&geometry).unwrap(),
+            ),
+            (
+                "render_controllers/panel.json",
+                serde_json::to_vec(&controllers).unwrap(),
+            ),
+            (
+                "animations/preview.json",
+                source!("animations/preview.json").to_vec(),
+            ),
+            (
+                "textures/entity/preview_layers.png",
+                source!("textures/entity/preview_layers.png").to_vec(),
+            ),
+            (
+                image_file.as_str(),
+                source!("textures/entity/preview_layers.png").to_vec(),
+            ),
+        ];
+        let borrowed = files
+            .iter()
+            .map(|(path, bytes)| (*path, bytes.as_slice()))
+            .collect::<Vec<_>>();
+        let view = resource_pack::LayeredPackView::tracked(crate::test_support::stack(&borrowed));
+        let collected = super::collect_files(&view, Some(&vanilla), None);
+        assert!(
+            collected
+                .iter()
+                .any(|(path, _)| path.as_ref() == image_file),
+            "a declared image must not require the conventional texture directory"
+        );
+        let compiled = pack_entity_compiler::compile_actor_pack(collected)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            compiled.entities.rig_bindings.len(),
+            1,
+            "partial entity resolves its base geometry and renderer"
+        );
+        assert_eq!(compiled.entities.render.layers.len(), 2);
+        assert!(compiled.textures.iter().any(|texture| {
+            compiled.entities.sources[texture.source as usize]
+                .path
+                .as_ref()
+                == image_file
+        }));
+        assert!(!compiled.bindings.is_empty());
+    }
+}
+
+#[test]
+fn declared_entity_image_paths_stay_inside_the_resource_root() {
+    for path in [
+        "../image",
+        "/image",
+        "folder/../image",
+        "folder//image",
+        "C:/image",
+        "folder\\image",
+        "",
+    ] {
+        assert!(super::declared_texture_stem(path).is_none(), "{path}");
+    }
+    assert_eq!(
+        super::declared_texture_stem("artwork/ui/image.tga"),
+        Some("artwork/ui/image".into())
+    );
+}
+
+#[test]
+fn inert_vanilla_entity_overrides_keep_the_vanilla_animations() {
+    let vanilla = tempfile::tempdir().unwrap();
+    std::fs::create_dir(vanilla.path().join("entity")).unwrap();
+    std::fs::write(
+        vanilla.path().join("entity/player.entity.json"),
+        json!({
+            "format_version": "1.10.0",
+            "minecraft:client_entity": {"description": {
+                "identifier": "minecraft:player",
+                "geometry": {"default": "geometry.humanoid.custom", "cape": "geometry.cape"},
+                "scripts": {"animate": ["root"]},
+                "animations": {"root": "controller.animation.player.root"}
+            }}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let emote = json!({
+        "format_version": "1.8.0",
+        "minecraft:client_entity": {"description": {
+            "identifier": "minecraft:player",
+            "geometry": {"default": "geometry.server"},
+            "animations": {"emote": "animation.server.emote"}
+        }}
+    })
+    .to_string();
+    let view = resource_pack::LayeredPackView::tracked(crate::test_support::stack(&[(
+        "entity/player.entity.json",
+        emote.as_bytes(),
+    )]));
+    let files = super::collect_files(&view, None, Some(vanilla.path()));
+    let (_, bytes) = files
+        .iter()
+        .find(|(path, _)| path.as_ref() == "entity/player.entity.json")
+        .unwrap();
+    let description: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let description = &description["minecraft:client_entity"]["description"];
+    assert_eq!(description["scripts"]["animate"], json!(["root"]));
+    assert_eq!(
+        description["animations"],
+        json!({"root": "controller.animation.player.root", "emote": "animation.server.emote"})
+    );
+    assert_eq!(
+        description["geometry"],
+        json!({"default": "geometry.server", "cape": "geometry.cape"})
+    );
+
+    // Without an installed vanilla source the inert override is dropped, keeping the compiled
+    // vanilla definition.
+    let sourceless = tempfile::tempdir().unwrap();
+    let files = super::collect_files(&view, None, Some(sourceless.path()));
+    assert!(
+        !files
+            .iter()
+            .any(|(path, _)| path.as_ref() == "entity/player.entity.json")
+    );
+
+    // A server's own animate list replaces vanilla's and still names vanilla's animations.
+    let active = json!({
+        "format_version": "1.10.0",
+        "minecraft:client_entity": {"description": {
+            "identifier": "minecraft:player",
+            "scripts": {"animate": ["emote", "root"]},
+            "animations": {"emote": "animation.server.emote"}
+        }}
+    })
+    .to_string();
+    let view = resource_pack::LayeredPackView::tracked(crate::test_support::stack(&[(
+        "entity/player.entity.json",
+        active.as_bytes(),
+    )]));
+    let files = super::collect_files(&view, None, Some(vanilla.path()));
+    let (_, bytes) = files
+        .iter()
+        .find(|(path, _)| path.as_ref() == "entity/player.entity.json")
+        .unwrap();
+    let description: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let description = &description["minecraft:client_entity"]["description"];
+    assert_eq!(description["scripts"]["animate"], json!(["emote", "root"]));
+    assert_eq!(
+        description["animations"]["root"],
+        "controller.animation.player.root"
+    );
+}
+
+#[test]
+fn legacy_controller_overrides_stay_animated_over_the_vanilla_definition() {
+    let vanilla = tempfile::tempdir().unwrap();
+    std::fs::create_dir(vanilla.path().join("entity")).unwrap();
+    std::fs::write(
+        vanilla.path().join("entity/player.entity.json"),
+        json!({
+            "format_version": "1.10.0",
+            "minecraft:client_entity": {"description": {
+                "identifier": "minecraft:player",
+                "scripts": {"animate": ["base"]},
+                "animations": {"base": "animation.fixture.base"}
+            }}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut replacement = json!({
+        "format_version": "1.8.0",
+        "minecraft:client_entity": {"description": {
+            "identifier": "minecraft:player",
+            "geometry": {"default": "geometry.fixture.replacement"},
+            "animations": {"move": "animation.fixture.move"},
+            "animation_controllers": [{"move": "controller.animation.fixture.move"}]
+        }}
+    });
+    let source = replacement.to_string();
+    let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&[(
+        "entity/player.entity.json",
+        source.as_bytes(),
+    )]));
+    for root in [None, Some(vanilla.path())] {
+        let files = super::collect_files(&view, None, root);
+        let (_, bytes) = files
+            .iter()
+            .find(|(path, _)| path.as_ref() == "entity/player.entity.json")
+            .expect("an active legacy replacement must survive collection");
+        let collected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        if root.is_none() {
+            assert_eq!(collected, replacement);
+        } else {
+            let description = &collected["minecraft:client_entity"]["description"];
+            assert_eq!(
+                description["scripts"]["animate"],
+                json!(["controller__move"])
+            );
+            assert_eq!(
+                description["animations"],
+                json!({
+                    "base": "animation.fixture.base",
+                    "move": "animation.fixture.move",
+                    "controller__move": "controller.animation.fixture.move"
+                })
+            );
+        }
+        assert!(pack_entity_compiler::has_entity_animation_roots(&collected));
+    }
+
+    replacement["format_version"] = json!("1.10.0");
+    let source = replacement.to_string();
+    let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&[(
+        "entity/player.entity.json",
+        source.as_bytes(),
+    )]));
+    let files = super::collect_files(&view, None, Some(vanilla.path()));
+    let (_, bytes) = files
+        .iter()
+        .find(|(path, _)| path.as_ref() == "entity/player.entity.json")
+        .unwrap();
+    let collected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(
+        collected["minecraft:client_entity"]["description"]["scripts"]["animate"],
+        json!(["base"]),
+        "modern schemas do not activate the legacy controller list"
+    );
+}
+
+#[test]
+fn inert_overrides_find_installed_entities_by_identifier_and_compatible_version() {
+    let vanilla = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vanilla.path().join("entity/nested")).unwrap();
+    for (path, identifier, minimum, animation) in [
+        (
+            "entity/experience_orb.entity.json",
+            "minecraft:xp_orb",
+            json!(null),
+            "orb",
+        ),
+        (
+            "entity/experience_bottle.entity.json",
+            "minecraft:xp_bottle",
+            json!(null),
+            "bottle",
+        ),
+        (
+            "entity/horse_v1.entity.json",
+            "minecraft:horse",
+            json!(null),
+            "old",
+        ),
+        (
+            "entity/nested/horse_v2.entity.json",
+            "minecraft:horse",
+            json!([1, 17, 10]),
+            "current",
+        ),
+        (
+            "entity/horse_v3.entity.json",
+            "minecraft:horse",
+            json!("99.0.0"),
+            "future",
+        ),
+    ] {
+        std::fs::write(
+            vanilla.path().join(path),
+            json!({
+                "format_version": "1.10.0",
+                "minecraft:client_entity": {"description": {
+                    "identifier": identifier,
+                    "min_engine_version": minimum,
+                    "scripts": {"animate": ["base"]},
+                    "animations": {"base": format!("animation.fixture.{animation}")},
+                    "geometry": {"default": "geometry.fixture.base"},
+                    "textures": {"default": "textures/fixture/base"}
+                }}
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    for (ceiling, horse_minimum, horse_animation) in [
+        (json!([1, 20, 0]), json!("1.17.10"), "current"),
+        (json!([1, 0, 0]), json!(null), "old"),
+    ] {
+        std::fs::write(
+            vanilla.path().join("manifest.json"),
+            json!({"header": {"min_engine_version": ceiling}}).to_string(),
+        )
+        .unwrap();
+        let overrides = [
+            ("xp_orb", json!(null)),
+            ("xp_bottle", json!(null)),
+            ("horse", horse_minimum),
+        ]
+        .map(|(name, minimum)| {
+            (
+                format!("entity/server_{name}.json"),
+                json!({"format_version": "1.10.0", "minecraft:client_entity": {"description": {
+                    "identifier": format!("minecraft:{name}"),
+                    "min_engine_version": minimum,
+                    "geometry": {"default": "geometry.fixture.server"},
+                    "textures": {"default": "textures/fixture/server"}
+                }}})
+                .to_string(),
+            )
+        });
+        let sources = overrides
+            .iter()
+            .map(|(path, source)| (path.as_str(), source.as_bytes()))
+            .collect::<Vec<_>>();
+        let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&sources));
+        let files = super::collect_files(&view, None, Some(vanilla.path()));
+        for ((path, _), animation) in overrides.iter().zip(["orb", "bottle", horse_animation]) {
+            let (_, bytes) = files
+                .iter()
+                .find(|(candidate, _)| candidate.as_ref() == path)
+                .expect("the installed identifier must supply the base definition");
+            let collected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            let description = &collected["minecraft:client_entity"]["description"];
+            assert_eq!(description["scripts"]["animate"], json!(["base"]));
+            assert_eq!(
+                description["animations"]["base"],
+                format!("animation.fixture.{animation}")
+            );
+            assert_eq!(
+                description["geometry"]["default"],
+                "geometry.fixture.server"
+            );
+            assert_eq!(
+                description["textures"]["default"],
+                "textures/fixture/server"
+            );
+        }
+    }
+}
+
+#[path = "entity_layer_tests.rs"]
+mod entity_layers;
+#[path = "material_tests.rs"]
+mod material;

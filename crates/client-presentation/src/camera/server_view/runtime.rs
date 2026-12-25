@@ -10,6 +10,7 @@ use protocol::{
     CameraShakeEvent, CameraShakeType, CameraSpline,
 };
 use semantic_input::PerspectiveMode;
+use session_scope::SessionScoped;
 
 use super::{
     fade::FadeState,
@@ -203,6 +204,18 @@ pub struct ServerCameraView {
     camera_reanchor_epoch: u64,
 }
 
+impl SessionScoped for ServerCameraView {
+    /// Counters and the reanchor epoch keep rising, so consumers see the server's camera go.
+    fn next_session(&mut self) -> Self {
+        Self {
+            skips: self.skips,
+            seen_resets: self.seen_resets,
+            camera_reanchor_epoch: self.camera_reanchor_epoch.wrapping_add(1),
+            ..Self::default()
+        }
+    }
+}
+
 impl ServerCameraView {
     #[must_use]
     pub const fn skips(&self) -> ServerCameraSkips {
@@ -219,7 +232,7 @@ impl ServerCameraView {
         self.camera_reanchor_epoch
     }
 
-    /// Restarts sequence tracking and drops state when the retained queue was reset upstream.
+    /// Restarts sequence tracking and restores the player camera after an instruction reset.
     pub fn observe_resets(&mut self, resets: u64) {
         if resets != self.seen_resets {
             self.seen_resets = resets;
@@ -249,6 +262,11 @@ impl ServerCameraView {
     #[must_use]
     pub fn has_pose_override(&self) -> bool {
         self.pose.is_some()
+    }
+
+    /// Whether a server pose or entity attachment owns the view.
+    pub fn controls_view_pose(&self) -> bool {
+        self.has_pose_override() || self.active_attachment().is_some()
     }
 
     #[must_use]
@@ -579,6 +597,19 @@ impl ServerCameraView {
             .map_or(fallback, |name| name == "minecraft:first_person")
     }
 
+    /// Whether the view is the player's own third-person camera: no server camera, or a native
+    /// third-person preset. Free, follow-orbit and fixed-boom rigs are detached server cameras.
+    pub fn renders_native_third_person(&self) -> bool {
+        self.active_base_preset_name.as_deref().is_none_or(|name| {
+            [
+                PerspectiveMode::ThirdPersonBack,
+                PerspectiveMode::ThirdPersonFront,
+            ]
+            .into_iter()
+            .any(|perspective| name == perspective_camera_name(perspective))
+        })
+    }
+
     /// Free cameras retain the FOV option without gameplay-driven zoom or widening.
     pub fn gameplay_fov_enabled(&self) -> bool {
         self.active_base_preset_name.as_deref() != Some("minecraft:free")
@@ -890,7 +921,7 @@ fn axis(explicit: Option<f32>, preset: Option<f32>, current: f32) -> f32 {
 }
 
 /// Converts Bedrock yaw and pitch into the render camera axes.
-pub(super) fn bedrock_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
+pub(in crate::camera) fn bedrock_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
     Quat::from_euler(
         EulerRot::YXZ,
         (180.0 - yaw_degrees).to_radians(),

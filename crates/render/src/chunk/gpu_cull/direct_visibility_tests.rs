@@ -151,7 +151,9 @@ fn adaptive_visibility_requests_fresh_depth_and_resets_masks_on_fallback() {
     assert!(world.resource::<DirectOcclusion>().same_frame());
     {
         let mut occlusion = world.resource_mut::<DirectOcclusion>();
-        occlusion.admission.observe(2, 128, 0);
+        for sample in [2, 1 + super::super::visibility_admission::PROBE_INTERVAL] {
+            occlusion.admission.observe(sample, 128, 0);
+        }
         occlusion.frame = 3;
     }
     world.run_system_once(select_visibility).unwrap();

@@ -1,5 +1,5 @@
 // Package lanworlds browses the local network for worlds while the launcher lists them, and keeps
-// the browser open while a listed NetherNet world is joined through it.
+// the browser open while a listed world is joined through it.
 package lanworlds
 
 import (
@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,40 +17,17 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 )
 
-// Wire transports reported in LANWorld.Transport.
-const (
-	TransportNetherNet = "nethernet"
-	TransportRakNet    = "raknet"
-)
-
-// rakNetTargetPrefix follows the LAN target prefix for a RakNet world's host:port.
-const rakNetTargetPrefix = "raknet/"
-
-// RakNetTarget returns the LAN target joining the RakNet world at hostPort directly, without the
-// address probe servers added by hand get.
-func RakNetTarget(hostPort string) string {
-	return bridgecontract.LANTargetPrefix + rakNetTargetPrefix + hostPort
-}
-
-// ParseTarget splits a LAN target value, after its prefix, into a NetherNet network ID or a RakNet
-// host:port; ok is false when it is neither.
-func ParseTarget(value string) (networkID uint64, hostPort string, ok bool) {
-	if rest, found := strings.CutPrefix(value, rakNetTargetPrefix); found {
-		host, port, err := net.SplitHostPort(rest)
-		number, portErr := strconv.ParseUint(port, 10, 16)
-		if err != nil || portErr != nil || number == 0 || host == "" {
-			return 0, "", false
-		}
-		return 0, rest, true
-	}
+// ParseTarget reads a LAN target value, after its prefix, as a NetherNet network ID; ok is false
+// when it is not one.
+func ParseTarget(value string) (networkID uint64, ok bool) {
 	id, err := strconv.ParseUint(value, 10, 64)
-	return id, "", err == nil && id != 0
+	return id, err == nil && id != 0
 }
 
 // idleTimeout closes the browser once the launcher stops listing worlds and no join holds it.
 const idleTimeout = 30 * time.Second
 
-// ErrNotFound reports a NetherNet world that no longer answers on the local network.
+// ErrNotFound reports a world that no longer answers on the local network.
 var ErrNotFound = errors.New("lanworlds: world is no longer on the local network")
 
 // Browser is the part of minecraft.LANBrowser the service uses.
@@ -62,7 +37,7 @@ type Browser interface {
 	Close() error
 }
 
-// Service lists LAN worlds on demand and resolves listed NetherNet worlds for joining.
+// Service lists LAN worlds on demand and resolves listed worlds for joining.
 type Service struct {
 	open func() (Browser, error)
 	log  *slog.Logger
@@ -103,7 +78,7 @@ func (s *Service) Worlds() ([]bridgecontract.LANWorld, error) {
 	return worlds, nil
 }
 
-// Find waits until the NetherNet world with networkID is listed and returns it with the signaling
+// Find waits until the world with networkID is listed and returns it with the signaling
 // that reaches it. The browser stays open until release is called. It fails once ctx ends without
 // the world answering.
 func (s *Service) Find(ctx context.Context, networkID uint64) (world minecraft.LANWorld, signaling nethernet.Signaling, release func(), err error) {
@@ -128,7 +103,7 @@ func (s *Service) Find(ctx context.Context, networkID uint64) (world minecraft.L
 	defer ticker.Stop()
 	for {
 		for _, world := range browser.Worlds() {
-			if world.NetherNet && world.NetworkID == networkID {
+			if world.NetworkID == networkID {
 				return world, browser.NetherNet(), release, nil
 			}
 		}
@@ -199,7 +174,8 @@ func (s *Service) closeLocked() error {
 
 // wireWorld maps a found world to its control-plane row; Address joins it from the menu.
 func wireWorld(world minecraft.LANWorld) bridgecontract.LANWorld {
-	wire := bridgecontract.LANWorld{
+	return bridgecontract.LANWorld{
+		Address:    bridgecontract.LANTargetPrefix + strconv.FormatUint(world.NetworkID, 10),
 		LevelName:  world.LevelName,
 		ServerName: world.ServerName,
 		GameMode:   world.GameMode,
@@ -208,14 +184,4 @@ func wireWorld(world minecraft.LANWorld) bridgecontract.LANWorld {
 		MaxPlayers: uint32(max(world.MaxPlayerCount, 0)),
 		Version:    world.Version,
 	}
-	if world.NetherNet {
-		wire.Transport = TransportNetherNet
-		wire.Address = bridgecontract.LANTargetPrefix + strconv.FormatUint(world.NetworkID, 10)
-		return wire
-	}
-	wire.Transport = TransportRakNet
-	if world.Address != nil {
-		wire.Address = RakNetTarget(net.JoinHostPort(world.Address.IP.String(), strconv.Itoa(world.Address.Port)))
-	}
-	return wire
 }

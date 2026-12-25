@@ -99,10 +99,20 @@ fn loading_gap_clears_actor_presentation_before_deferred_destination_callbacks()
                     a: 1.,
                 };
                 state
-                    .set_actor_tints(vec![wit::ActorTint {
-                        runtime_id: 42,
-                        color: white,
-                    }])?
+                    .set_actor_tints(vec![
+                        wit::ActorTint {
+                            actors: wit::ActorSelector::Actor(42),
+                            state: wit::TintState::NotHurt,
+                            body: Some(white),
+                            armor: Some(white),
+                        },
+                        wit::ActorTint {
+                            actors: wit::ActorSelector::All,
+                            state: wit::TintState::Hurt,
+                            body: Some(white),
+                            armor: None,
+                        },
+                    ])?
                     .unwrap();
                 state
                     .set_annotations(vec![wit::Annotation {
@@ -116,13 +126,12 @@ fn loading_gap_clears_actor_presentation_before_deferred_destination_callbacks()
                         roster_position: wit::AnnotationPosition::Before,
                     }])?
                     .unwrap();
-                state.set_hurt_overlay(Some(white), None)?.unwrap();
                 Ok(())
             })
             .unwrap();
         let before = host.instance.store.data().presentation.output().1;
         let budget = crate::CallbackBudget::new(0);
-        host.set_frame_authority(budget, false, false, 0);
+        host.set_frame_authority(budget, false, false);
         if gap {
             host.bind_drawing_world(session(), false);
             assert!(
@@ -143,7 +152,7 @@ fn loading_gap_clears_actor_presentation_before_deferred_destination_callbacks()
         host.frame(false).unwrap();
         let (output, revision) = host.instance.store.data().presentation.output();
         assert!(host.is_active());
-        assert!(output.tints.is_empty());
+        assert!(output.tint_rules.is_empty());
         assert!(output.annotations.is_empty());
         assert!(output.is_empty());
         assert_ne!(revision, before);
@@ -174,7 +183,6 @@ fn stage_world_output(state: &mut State) -> Result<()> {
         pitch: 0.,
         attack_held: true,
         frame_seconds: 0.016,
-        players: Vec::new(),
     });
     state.gameplay_facts.use_held = true;
     state.controls.frame.focused = true;
@@ -209,7 +217,6 @@ fn stage_world_output(state: &mut State) -> Result<()> {
             fov_delta: 1.,
         }))?
         .unwrap();
-    state.set_preserve_teleport_rotation(true)?.unwrap();
     state.set_view_scale(0.8, 0.8)?.unwrap();
     state
         .set_view_tilt(Some(camera::ViewTilt {
@@ -220,19 +227,22 @@ fn stage_world_output(state: &mut State) -> Result<()> {
         .unwrap();
     state.set_attack_reach(Some(4.))?.unwrap();
     state.pulse_attack()?.unwrap();
+    state.set_block_mining(true)?.unwrap();
     state.pulse_use()?.unwrap();
     state.fill_recipe(7)?.unwrap();
     state.request_command("/fixture".into())?.unwrap();
     state.emit("fixture".into(), vec![1.])?.unwrap();
     state
         .set_actor_tints(vec![presentation::ActorTint {
-            runtime_id: 42,
-            color: Rgba {
+            actors: presentation::ActorSelector::Actor(42),
+            state: presentation::TintState::NotHurt,
+            body: Some(Rgba {
                 r: 1.,
                 g: 1.,
                 b: 1.,
                 a: 1.,
-            },
+            }),
+            armor: None,
         }])?
         .unwrap();
     Ok(())
@@ -250,7 +260,6 @@ fn assert_no_world_output(host: &mut crate::ModHost) {
     assert!(!host.take_jump_pulse());
     assert!(host.take_camera_delta().is_none());
     assert!(host.camera_rig().is_none());
-    assert!(!host.preserves_teleport_rotation());
     assert!(host.camera_view_scale().is_none());
     assert!(host.camera_view_tilt().is_none());
     assert_eq!(host.take_interaction(), crate::InteractionOutput::default());
@@ -351,7 +360,7 @@ fn loading_gap_invalidates_world_projections_but_keeps_local_hud_and_panel_conte
         state
             .set_content(
                 serde_json::json!({
-                    "surface": surface, "toggle_key": "ShiftRight", "controls": []
+                    "surface": surface, "controls": []
                 })
                 .to_string(),
             )?

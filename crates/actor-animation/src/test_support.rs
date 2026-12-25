@@ -93,6 +93,7 @@ pub fn compiled_fixture() -> CompiledEntityAssets {
                 reset: None,
                 cubes: Box::new([]),
                 texture_meshes: Box::new([]),
+                poly_mesh: None,
             }]
             .into_boxed_slice(),
         }]
@@ -172,6 +173,8 @@ pub fn compiled_fixture() -> CompiledEntityAssets {
             scale: scalar(1.0),
             scale_expressions: None,
             held_item_scale: None,
+            hide_held_items: None,
+            offscreen: Default::default(),
         }]
         .into_boxed_slice(),
         rig_geometries: vec![EntityRigGeometryBinding {
@@ -190,6 +193,7 @@ pub fn compiled_fixture() -> CompiledEntityAssets {
             order: 0,
         }]
         .into_boxed_slice(),
+        clip_schedules: Box::new([]),
         rig_controllers: Box::new([]),
         item_visuals: Box::new([]),
         item_visual_aliases: Box::new([]),
@@ -198,6 +202,8 @@ pub fn compiled_fixture() -> CompiledEntityAssets {
             layers: vec![EntityRenderLayer {
                 material: Default::default(),
                 material_state: None,
+                material_definition: None,
+                material_masks: None,
                 hurt_color: None,
                 rig: 0,
                 condition: None,
@@ -333,6 +339,7 @@ pub fn initialized_pose_compiled() -> assets::CompiledEntityAssets {
     compiled.render.visibility = vec![EntityRenderVisibility {
         pattern: "rightitem".into(),
         condition: visibility,
+        hide_only: false,
     }]
     .into_boxed_slice();
     compiled.render.layers[0].visibility_count = 1;

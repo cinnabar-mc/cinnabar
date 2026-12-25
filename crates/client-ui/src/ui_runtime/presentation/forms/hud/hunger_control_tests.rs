@@ -101,6 +101,7 @@ fn draw_with_factory(
         player,
         runtime,
         &HudFrame::default(),
+        &crate::ui_runtime::presentation::frame_clock::FrameClock::default(),
         None,
         &Default::default(),
     );
@@ -128,6 +129,8 @@ fn draw_with_factory(
                     hud: &paint,
                     hunger_update: Some(&advance_hunger),
                     bounds: None,
+                    effect_bounds: None,
+                    cursors: None,
                 }],
             },
             |env, root| {

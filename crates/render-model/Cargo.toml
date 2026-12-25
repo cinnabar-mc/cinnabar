@@ -13,7 +13,6 @@ reads = [
 
 [features]
 test-support = []
-enhanced-diagnostics = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -29,6 +28,7 @@ tracing.workspace = true
 assets = { path = "../assets" }
 bytemuck = { version = "1", features = ["derive"] }
 glam.workspace = true
+half = "2.7.1"
 render-api = { path = "../render-api" }
 sha2.workspace = true
 world = { path = "../world" }
@@ -39,6 +39,7 @@ sha2 = { workspace = true, features = ["asm"] }
 
 [dev-dependencies]
 test-alloc = { path = "../test-alloc" }
+test-instructions = { path = "../test-instructions" }
 pack-compiler = { path = "../pack-compiler" }
 pack-entity-compiler = { path = "../pack-compiler/entity" }
 tempfile = "3"

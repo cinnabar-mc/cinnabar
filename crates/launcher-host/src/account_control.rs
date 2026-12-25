@@ -1,5 +1,7 @@
 //! Account feed requests and replies shared by host workers and menu adapters.
 
+use std::sync::Arc;
+
 use launcher::menu::{
     auth::AuthState,
     view::{
@@ -21,6 +23,9 @@ pub enum AccountEvent {
 /// A request ticket, acceptance flag, and result from the Realm membership worker.
 pub type RealmMembershipResponse = (u64, bool, Result<(String, MenuRealmCard), ()>);
 
+/// A request ticket and whether the account left the Realm.
+pub type RealmLeaveResponse = (u64, Result<(), ()>);
+
 /// What the play and sign-in screens need from the core.
 pub trait AccountControl {
     /// `account_status.v1`: the current sign-in state, when known.
@@ -39,6 +44,8 @@ pub trait AccountControl {
     fn lan_worlds(&mut self) -> Option<Vec<MenuLanCard>> {
         None
     }
+    /// Whether a menu that can show the realm and friend lists is open, which keeps them fresh.
+    fn set_catalogs_shown(&mut self, _shown: bool) {}
     /// `sign_out.v1`; `true` once the core accepted it.
     fn sign_out(&mut self) -> bool;
     /// The next pending account event, if any.
@@ -61,8 +68,8 @@ pub trait AccountControl {
     }
     /// Reports an inbox interaction through the core messaging session.
     fn report_message(&mut self, _event: bridge::MessageEvent) {}
-    /// The server rows `ping.v1` keeps fresh while the launcher shows them.
-    fn set_ping_targets(&mut self, _targets: Vec<String>) {}
+    /// The server rows `ping.v1` keeps fresh while the launcher shows them, sent every frame.
+    fn set_ping_targets(&mut self, _targets: Arc<[String]>) {}
     /// Pongs from the latest ping round, keyed by address.
     fn pings(&mut self) -> Option<Vec<(String, PingInfo)>> {
         None
@@ -95,6 +102,14 @@ pub trait AccountControl {
     fn cancel_realm_membership(&mut self) {}
     /// Delivers one request generation's result.
     fn realm_membership(&mut self) -> Option<RealmMembershipResponse> {
+        None
+    }
+    /// Queues leaving a joined Realm on the account worker; `false` when it cannot be sent.
+    fn request_realm_leave(&mut self, _ticket: u64, _realm_id: u32) -> bool {
+        false
+    }
+    /// Delivers one leave request's outcome.
+    fn realm_leave(&mut self) -> Option<RealmLeaveResponse> {
         None
     }
 }

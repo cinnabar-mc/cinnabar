@@ -29,12 +29,12 @@ fn environment_packages_use_worker_admission() {
     let mut app = App::new();
     super::super::install(&mut app, vec![host]);
     assert!(app.world().contains_resource::<Loader>());
-    app.insert_resource(UiPresentationResource(
+    app.insert_resource(UiPresentationResource(Box::new(
         client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
             ui_engine::test_support::fixture_font(),
         )
         .unwrap(),
-    ));
+    )));
     let digest = app
         .world()
         .resource::<ModRuntime>()
@@ -108,7 +108,7 @@ fn panel_surface(name: &str) -> serde_json::Value {
 /// A guest keeps its panel in the host; the bundle and font never enter linear memory.
 fn component(title: &str, font: Option<&[u8]>) -> Vec<u8> {
     let mut bytes = executable();
-    let bundle = serde_json::json!({"panel":{"toggle_key":"ShiftRight","controls":[],
+    let bundle = serde_json::json!({"panel":{"controls":[],
         "surface":panel_surface(title)},"surfaces":{}})
     .to_string();
     section(&mut bytes, mod_api::PANEL_BUNDLE_SECTION, bundle.as_bytes());
@@ -145,12 +145,12 @@ fn world(prepared: admission::PreparedMod) -> World {
     metadata.font = prepared.font;
     metadata.branding = prepared.branding;
     let mut world = World::new();
-    world.insert_resource(UiPresentationResource(
+    world.insert_resource(UiPresentationResource(Box::new(
         client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
             ui_engine::test_support::fixture_font(),
         )
         .unwrap(),
-    ));
+    )));
     world.insert_resource(ModRuntime::new(prepared.host, metadata));
     world
 }
@@ -282,7 +282,7 @@ fn repairing_an_explicit_ui_override_retries_the_same_changed_component() {
         assert!(prepare(candidate(digest), &mut attempted, Instant::now()).is_none());
 
         let repaired = serde_json::json!({
-            "panel":{"toggle_key":"ShiftRight","controls":[],"surface":panel_surface("Repaired")},
+            "panel":{"controls":[],"surface":panel_surface("Repaired")},
             "surfaces":{}
         });
         std::fs::write(&ui, repaired.to_string()).unwrap();

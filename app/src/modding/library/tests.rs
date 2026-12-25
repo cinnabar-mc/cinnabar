@@ -1,5 +1,6 @@
 mod batch_grants;
-mod native_import;
+mod marketplace;
+
 use super::backend::AppBackend;
 use super::*;
 use crate::modding::registration::{
@@ -1033,6 +1034,7 @@ fn bevy_adapter_consumes_menu_actions_and_publishes_the_service_selection() {
     fs::write(mods.join("zoom.wasm"), b"fixture").unwrap();
     let watcher = registration::Watcher::start(config.clone()).unwrap();
     let removal = watcher.removal_client();
+    let authority = watcher.marketplace.clone();
     let layout = launcher::test_support::scratch_at(
         if cfg!(windows) {
             launcher::install_layout::Platform::Windows
@@ -1050,30 +1052,46 @@ fn bevy_adapter_consumes_menu_actions_and_publishes_the_service_selection() {
     );
     let mut app = App::new();
     app.insert_resource(menu).insert_resource(watcher);
-    configure(&mut app, mods, config.clone(), removal);
+    configure(&mut app, mods, config.clone(), removal, authority);
     test_time::eventually("library worker publishes its initial card", || {
         app.update();
         app.world()
             .resource::<MenuRuntime>()
+            .content
             .mods
             .library
             .installed
             .len()
             == 1
     });
-    let id = app.world().resource::<MenuRuntime>().mods.library.installed[0].id;
+    let id = app
+        .world()
+        .resource::<MenuRuntime>()
+        .content
+        .mods
+        .library
+        .installed[0]
+        .id;
     app.world_mut()
         .resource_mut::<MenuRuntime>()
+        .content
         .mod_actions
         .push(Action::Enable(id));
     app.update();
-    assert!(app.world().resource::<MenuRuntime>().mod_actions.is_empty());
+    assert!(
+        app.world()
+            .resource::<MenuRuntime>()
+            .content
+            .mod_actions
+            .is_empty()
+    );
     test_time::eventually(
         "the adapter publishes the service's persisted selection",
         || {
             app.update();
             app.world()
                 .resource::<MenuRuntime>()
+                .content
                 .mods
                 .library
                 .active

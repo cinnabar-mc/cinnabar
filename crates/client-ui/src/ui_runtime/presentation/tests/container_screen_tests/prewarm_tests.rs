@@ -284,7 +284,7 @@ fn late_inventory_contents_prepare_newly_visible_controls_before_first_open() {
                 "bindings":[
                     {"binding_type":"collection", "binding_collection_name":"hotbar_items",
                         "binding_name":"#hover_text", "binding_name_override":"#caption"},
-                    {"binding_type":"view", "source_property_name":"(#caption = '200')",
+                    {"binding_type":"view", "source_property_name":"(#caption = '§f200§r§r§r')",
                         "target_property_name":"#visible"}
                 ],
                 "controls":fixed_labels()
@@ -306,6 +306,10 @@ fn late_inventory_contents_prepare_newly_visible_controls_before_first_open() {
     runtime.toggle_inventory(&mut player, None);
     let expected = draw(&mut cold, &runtime, &player, 100);
     let opened = draw(&mut warm, &runtime, &player, 100);
+    assert!(
+        !opened.vertices.is_empty(),
+        "the named cell shows its labels"
+    );
     assert_eq!(opened.vertices, expected.vertices);
     let rebuilt = warm.engine_inventory_rebuilt() - prepared;
     assert!(
@@ -442,7 +446,7 @@ fn image_residency_keeps_prepared_inventory_measurements() {
     let (mut presentation, runtime, player) = inventory_fixture(definition);
     draw(&mut presentation, &runtime, &player, 0);
 
-    let width = ui_engine::pages::WHOLE_ART_PAGE + 1;
+    let width = render_model::UI_SERVER_IMAGE_SIDE + 1;
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(width, 2, image::Rgba([20, 40, 60, 255]))
         .write_to(&mut bytes, image::ImageFormat::Png)
@@ -633,4 +637,126 @@ fn rejoining_prepares_a_fresh_inventory_lifetime_before_open() {
     );
     assert!(warm.engine_container_placed() - placed < 32);
     assert!(warm.engine_inventory_rebuilt() - bound < 16);
+}
+
+/// Closed-inventory preparation finishes during frames that would otherwise repeat, never on
+/// the frame that opens the inventory.
+#[test]
+fn inventory_preparation_finishes_while_frames_would_repeat() {
+    use crate::ui_runtime::presentation::{
+        FrameReuse, PendingUiPublication, PreviewCapture, render_prepared_ui,
+    };
+    let (mut presentation, mut runtime, mut player) = inventory_fixture(once_name_screen());
+    populate(&mut runtime, &mut player);
+    presentation.set_frame_reuse(FrameReuse::Skip);
+    let mut publish = |presentation: &mut UiPresentationRuntime, now: u64, changed| {
+        let prepared = PendingUiPublication {
+            inventory: runtime.capture_presentation_inventory(&player),
+            preview: PreviewCapture {
+                skin: None,
+                ready: false,
+                pose: Default::default(),
+                shown: false,
+                hands: false,
+            },
+            item_icons: (None, None),
+            now_millis: now,
+            physical_size: [320, 240],
+            dpi_scale: DpiScale::new(1.0).unwrap(),
+        };
+        render_prepared_ui(&player, &mut runtime, presentation, prepared, changed).unwrap()
+    };
+    let changed = render_model::UiRebuildCause::UiRuntime.into();
+    assert!(publish(&mut presentation, 0, changed).is_some());
+    let mut now = 0;
+    test_time::eventually(
+        "closed-inventory preparation under unchanged frames",
+        || {
+            now += 16;
+            publish(&mut presentation, now, Default::default());
+            !presentation.engine_inventory_preparation_pending()
+        },
+    );
+}
+
+/// The open creative grid shows a trimmed stack, so its art is requested. A prepared inventory
+/// keeps its projected inputs across opening and closing, so the projected stacks stay the same,
+/// but a closed inventory shows no creative stacks: the art the open frame requested is not
+/// requested again.
+#[test]
+fn closing_a_prepared_inventory_stops_requesting_the_open_screens_art() {
+    use protocol::{CreativeCategory, CreativeContentEvent, CreativeGroup, CreativeItem};
+    let (mut presentation, mut runtime, mut player) = inventory_fixture(once_name_screen());
+    populate(&mut runtime, &mut player);
+    player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Creative);
+    runtime
+        .inventory_ledger_mut(&mut player)
+        .apply(&InventoryEvent::Creative(CreativeContentEvent {
+            groups: vec![CreativeGroup {
+                category: CreativeCategory::Equipment,
+                name: "".into(),
+                icon: None,
+            }]
+            .into(),
+            items: vec![CreativeItem {
+                creative_network_id: 1,
+                stack: NetworkItemStack {
+                    network_id: 7,
+                    count: 1,
+                    ..NetworkItemStack::empty()
+                },
+                group: 0,
+            }]
+            .into(),
+            skipped: 0,
+        }));
+    let trim = render_api::ItemTrim {
+        material: "gold".into(),
+        pattern: "sentry".into(),
+    };
+    let resolve = |stack: &NetworkItemStack| {
+        (stack.network_id == 7).then(|| client_world::CanonicalItemStack {
+            trim: Some(trim.clone()),
+            identifier: Some(Arc::from("fixture:coat")),
+            ..crate::test_support::fixture_item("fixture:coat")
+        })
+    };
+    let observe = |presentation: &mut UiPresentationRuntime,
+                   runtime: &UiRuntime,
+                   player: &player_state::PlayerState| {
+        crate::ui_runtime::presentation::publish::prepare_shield_art(
+            player,
+            runtime,
+            presentation,
+            None,
+            resolve,
+        );
+        presentation
+            .hud
+            .inventory_cache
+            .as_ref()
+            .unwrap()
+            .requested_trims()
+    };
+    // Prewarming prepares the closed inventory, which keeps its projected inputs.
+    draw(&mut presentation, &runtime, &player, 0);
+    assert!(
+        presentation.inventory_inputs_needed(&player, &runtime),
+        "the prepared inventory keeps its inputs"
+    );
+    observe(&mut presentation, &runtime, &player);
+    runtime.toggle_inventory(&mut player, None);
+    assert_eq!(
+        observe(&mut presentation, &runtime, &player),
+        std::slice::from_ref(&trim),
+        "the open creative grid shows the trimmed stack"
+    );
+    runtime.toggle_inventory(&mut player, None);
+    assert_eq!(
+        observe(&mut presentation, &runtime, &player),
+        [],
+        "a closed inventory shows no creative stacks"
+    );
 }

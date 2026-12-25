@@ -14,16 +14,19 @@ members = [
     "crates/bridge",
     "web/transport",
     "web/client",
+    "crates/block-overlay",
     "crates/block-transform",
     "crates/bootstrap-ui",
     "crates/client-world",
     "crates/client-state",
     "crates/client-shell",
     "crates/client-interaction",
+    "crates/client-packs",
     "crates/client-runtime",
     "crates/client-extensions",
     "crates/gameplay",
     "crates/client-session",
+    "crates/headless",
     "crates/chunk-pipeline",
     "crates/pack-json",
     "crates/pack-compiler",
@@ -40,6 +43,7 @@ members = [
     "examples/dragonfly-extension/client",
     "crates/input",
     "crates/developer-control",
+    "crates/video-encode",
     "crates/json-ui",
     "crates/oreui",
     "crates/meshing",
@@ -56,15 +60,21 @@ members = [
     "examples/mods/screen-probe",
     "crates/protocol",
     "crates/protocol-ids",
+    "crates/java-resource-pack",
     "crates/resource-pack",
     "crates/server-experience",
+    "crates/session-scope",
+    "crates/session-world",
     "crates/shaderpack",
+    "crates/shaderpack-worker",
     "crates/zip-footer",
     "crates/render",
     "crates/render-api",
     "crates/cosmetics",
     "crates/test-alloc",
+    "crates/test-instructions",
     "crates/test-time",
+    "crates/render-mode",
     "crates/render-model",
     "crates/render-scene",
     "crates/inventory",
@@ -82,7 +92,6 @@ members = [
     "crates/ui-screens",
     "crates/world",
     "crates/simulation-clock",
-    "crates/env-compat",
     "crates/update-manifest",
     "crates/update-installer",
     "tools/architecture",
@@ -100,11 +109,11 @@ members = [
     "tools/release-manifest",
 ]
 # The vendored codec is generated and linted upstream; only `protocol` builds it.
-exclude = ["crates/protocol/vendor/bedrock-protocol-1-26-60"]
+exclude = ["crates/protocol/vendor/bedrock-protocol-1-26-70"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.31"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.99.0"
 
@@ -177,75 +186,91 @@ wit-parser = "=0.247.0"
 
 # Keep Metal display-link delivery, bounded submissions and indirect validation on wgpu 30.0.1,
 # plus naga GLSL frontend fixes for Java shader packs: constant `?:` and indexing,
-# missing returns, scalar swizzles, atomics and barriers, SPIR-V `fma` NoContraction.
-# A lost device is a `PollError` instead of a poll panic, and queue-write staging OOM is recoverable.
+# missing returns, scalar swizzles, atomics and barriers, SPIR-V `fma` NoContraction,
+# wrapping constant left shifts and standalone struct arrays with correct interface transfers.
+# Metal HDR colour-space globals are dereferenced before creating colour spaces,
+# GLSL structs keep one identity across macro expansions, and GLSL image atomics, including
+# `imageAtomicExchange` and `imageAtomicCompSwap`, return the texel's original value.
+# Metal runs a small compute pass after each pass that binds textures for atomics, so later
+# passes read the atomics' results.
+# Queue writes reuse staging buffers, and empty transit lists and submissions are skipped.
+# A lost device is a `PollError` instead of a poll panic, and queue-write staging OOM is recoverable,
+# as is out-of-memory while creating bind groups and bind group layouts.
 # FXC (DX12) gets `[loop]` on loops with implicit-derivative operations instead of failing to unroll them.
-# Vulkan keeps logical allocation layouts separate and accepts either native image-robustness feature.
+# Vulkan keeps logical allocation layouts separate, accepts either native image-robustness feature,
+# and gives empty descriptor pools one entry for drivers before Vulkan 1.3.215.
+# Mali, affected PowerVR and Qualcomm's proprietary Adreno drivers compile one shader or
+# pipeline per device at a time.
+# Qualcomm's proprietary Adreno and Arm's proprietary Mali drivers get SPIR-V 1.3, which has no
+# `OpCopyLogical`.
+# Android Adreno GLES contexts skip robust buffer access, whose out-of-bounds pass makes the linker assert.
 # Every wgpu crate comes from the same rev so wgpu and the shaderpack crate share one naga.
 [patch.crates-io]
 # Keep Linux crash dumps when a thread's stack cannot be read.
 minidump-writer = { git = "https://github.com/cinnabar-mc/minidump-writer", rev = "389d34092fb3323f2253010615eda402212e534f" }
-naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "060bd0bdbc5975dc9e48840b391e276d5ccb4355" }
-wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "060bd0bdbc5975dc9e48840b391e276d5ccb4355" }
-wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "060bd0bdbc5975dc9e48840b391e276d5ccb4355" }
-wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "060bd0bdbc5975dc9e48840b391e276d5ccb4355" }
-wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "060bd0bdbc5975dc9e48840b391e276d5ccb4355" }
+# Mobile input support; patches live on `cinnabar-v0.30`.
+winit = { git = "https://github.com/cinnabar-mc/winit", rev = "06434978ab6110d74c8308c17b548aa49765f388" }
+naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
+wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
+wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
+wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
+wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
 
-wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "060bd0bdbc5975dc9e48840b391e276d5ccb4355" }
+wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
 
 # Keep every Bevy crate on the same renderer fork revision. CI checks the locked graph.
-bevy = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_a11y = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_android = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_anti_alias = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_app = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_asset = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_asset_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_camera = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_clipboard = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_color = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_core_pipeline = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_curve = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_diagnostic = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_ecs = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_ecs_macro_logic = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_ecs_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_encase_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_extract = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_extract_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_gilrs = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_gizmos = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_gizmos_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_image = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_input = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_input_focus = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_internal = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_light = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_log = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_macro_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_material = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_material_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_math = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_mesh = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_pbr = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_platform = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_post_process = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_ptr = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_reflect = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_reflect_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_render = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_render_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_shader = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_shape = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_state = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_state_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_tasks = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_time = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_transform = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_window = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
-bevy_winit = { git = "https://github.com/cinnabar-mc/bevy", rev = "a55f971f1deb7a069fac3cab1e3e62518bfa0efb" }
+bevy = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_a11y = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_android = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_anti_alias = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_app = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_asset = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_asset_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_camera = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_clipboard = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_color = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_core_pipeline = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_curve = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_diagnostic = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_ecs = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_ecs_macro_logic = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_ecs_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_encase_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_extract = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_extract_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_gilrs = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_gizmos = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_gizmos_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_image = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_input = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_input_focus = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_internal = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_light = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_log = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_macro_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_material = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_material_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_math = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_mesh = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_pbr = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_platform = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_post_process = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_ptr = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_reflect = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_reflect_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_render = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_render_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_shader = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_shape = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_state = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_state_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_tasks = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_time = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_transform = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_window = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_winit = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
 
 [profile.dev]
 opt-level = 1
@@ -254,6 +279,8 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+# Dependency line tables cost link time and disk; workspace crates keep theirs for backtraces.
+debug = false
 
 # Shipped binaries carry no debug info; line tables go to a split file per binary (a PDB on
 # Windows, a `.dSYM` on macOS) that package.yml publishes as a release symbol archive. MSVC writes
@@ -276,7 +303,27 @@ lto = false
 incremental = true
 debug = false
 
+# `devtool instruction-budgets`: release code generation for the counted hot paths. LTO stays off
+# because CI's cache drops linked binaries, so thin LTO would redo its codegen on every run.
+# Callgrind needs symbols to find the counted region and line tables to attribute a change.
+[profile.perf]
+inherits = "release"
+lto = false
+split-debuginfo = "off"
+strip = "none"
+
+[profile.perf.package."*"]
+debug = false
+
 [workspace.lints.clippy]
 # Diagnostics go through `tracing`; stdout/stderr contracts carry a reasoned `#[expect]`.
 print_stderr = "warn"
 print_stdout = "warn"
+# Leftover debugging and stubs never merge.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Every unsafe block and impl says why it is sound.
+undocumented_unsafe_blocks = "warn"
+# Bevy systems and borrowed render contexts take one parameter per resource.
+too_many_arguments = "allow"

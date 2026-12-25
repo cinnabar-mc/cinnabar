@@ -26,28 +26,21 @@ use client_world::ingestion::{
 };
 use crossbeam_channel::{Receiver, Sender, bounded};
 use render_api::sub_chunk_requests::{
-    MAX_SUB_CHUNK_COLUMN_HEIGHT, MAX_SUB_CHUNK_REQUESTS, SubChunkRequestMember,
-    SubChunkRequestReceipt, sub_chunk_request_offset,
+    MAX_SUB_CHUNK_COLUMN_HEIGHT, SubChunkRequestMember, SubChunkRequestReceipt,
 };
 use thiserror::Error;
 use world::{
-    BiomeStorage, BlockEntityKey, BlockIds, BlockPos, BlockUpdate, BoundaryLightSample, ChunkKey,
-    ChunkStore, DecodeError, DecodedBiomeColumn, DecodedBlockEntities, DimensionLightProfile,
-    LightBlockAccess, LightBlockSample, LightBounds, LightChannel,
-    LightProperties as SolverLightProperties, LightReadAccess, LightSolveError, LightSolveOutput,
-    LightStore, LightStoreSnapshot, LightSubChunkKind, MeshDependencyMask, MeshNeighbourhood,
-    NeighbourReach, PreparedSubChunkMutation, SectionSnapshot, SolverLimits, SubChunk, SubChunkKey,
-    SubChunkLight, chunk_in_view,
+    BiomeStorage, BlockEntityKey, BlockIds, BlockPos, BlockUpdate, BoundaryLightSample,
+    BoundaryLightSection, ChunkKey, ChunkStore, DecodeError, DecodedBiomeColumn,
+    DecodedBlockEntities, DimensionLightProfile, LightBlockAccess, LightBlockSample, LightBounds,
+    LightChannel, LightProperties as SolverLightProperties, LightReadAccess, LightSolveError,
+    LightSolveOutput, LightStore, LightStoreSnapshot, LightSubChunkKind, MeshDependencyMask,
+    MeshNeighbourhood, NeighbourReach, PreparedSubChunkMutation, SectionSnapshot, SolverLimits,
+    SubChunk, SubChunkKey, SubChunkLight, chunk_in_view,
 };
-
-#[cfg(test)]
-use world::solve_light;
 
 use client_world::LocalPlayerFeed;
 use client_world::ResolvedServerPosition;
-use client_world::{
-    BackingBlockIdentity, BlockEntityVisualDiagnostics, adjudicate_block_entity_visual,
-};
 
 mod actor_block_sync;
 pub use actor_block_sync::ActorBlockSyncFence;
@@ -74,7 +67,7 @@ mod far_summaries;
 mod full_detail;
 #[cfg(feature = "publication-test-support")]
 pub use far_summaries::FarSummaryFixture;
-pub use far_summaries::{FarColumnSummary, FarSummaryInbox};
+pub use far_summaries::{FarColumnSummary, FarSummaryInbox, far_terrain_form, far_tiles};
 pub use full_detail::FULL_DETAIL_HYSTERESIS_CHUNKS;
 mod helpers;
 mod light_diagnostics;
@@ -84,7 +77,7 @@ mod map_data;
 mod meshing;
 mod model;
 mod near_drawn;
-pub use near_drawn::TerrainPublicationCursor;
+pub use near_drawn::{TerrainPublicationCursor, TerrainTargetMaps};
 mod particle_events;
 mod polling;
 mod prediction;
@@ -110,6 +103,7 @@ mod sign_edit;
 mod transfer_priority;
 pub(crate) mod workers;
 pub use workers::world_worker_threads;
+use workers::{Mailbox, MailboxSender, result_mailbox};
 #[cfg(not(target_arch = "wasm32"))]
 pub use workers::{logical_cores, on_idle_world_cores};
 
@@ -121,15 +115,14 @@ use client_world::ingestion::{
 use column_set::ColumnSubChunkSet;
 use helpers::*;
 use lighting::types::*;
+use meshing::admission::MeshJob;
 use meshing::biome_records::pack_biome_record;
+use meshing::removals::AirRemovals;
+use meshing::sections::MeshSections;
 use meshing::types::*;
 use request_queue::RequestQueue;
 
-pub use diagnostics::{
-    BuildProfileIdentity, CohortManifestIdentity, MAX_LOCAL_RESET_DISPATCH_EVIDENCE,
-    PresentModeIdentity, PresentationSnapshot, PublicationSnapshot, PublicationStageCounters,
-    RequestClass, RequestClassDepth, RequestQueueEvidence, StageDurations, SubChunkOutcomeCounters,
-};
+pub use diagnostics::{PublicationStageCounters, SubChunkOutcomeCounters};
 #[cfg(feature = "publication-test-support")]
 pub use publication_test_support::{PublicationFixtureIdentity, PublicationFixtureSnapshot};
 use render_api::PublicationAllowance;
@@ -149,7 +142,7 @@ pub const SUB_CHUNK_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const SUB_CHUNK_RECOVERY_DELAY: Duration = Duration::from_secs(2);
 const MAX_SUB_CHUNK_RECOVERY_DELAY: Duration = Duration::from_secs(16);
 pub const MAX_PENDING_MESH_CHANGES: usize = 512;
-/// Quiet wait after local relevance or new publisher-cohort progress.
+/// How long a mesh waits for an unsent column after the last new column arrived near it.
 const UNSENT_COLUMN_GRACE: Duration = Duration::from_secs(1);
 /// Completed meshes held for a publication permit rather than remeshed.
 const MAX_STAGED_MESH_COMPLETIONS: usize = 256;
@@ -354,83 +347,82 @@ use model::{
 pub use block_cracks::MAX_ACTIVE_BLOCK_CRACKS;
 use client_world::{ActiveBlockCrack, BlockCrackSnapshot, BlockCrackStatus};
 pub use model::{
-    CohortProgress, ForcedRemeshManifest, ForcedRemeshManifestState, PendingSubChunkRequest,
-    SubChunkRequestBatch, ViewCohortStatus, WorldMeshChange, WorldStreamFatalError,
-    WorldStreamNormalizationStats, WorldStreamPoll, WorldStreamStats,
+    CohortProgress, PendingSubChunkRequest, SubChunkRequestBatch, ViewCohortStatus,
+    WorldMeshChange, WorldStreamFatalError, WorldStreamNormalizationStats, WorldStreamPoll,
+    WorldStreamStats,
 };
 
-/// Ordered Bedrock world ingestion and bounded background meshing.
-pub struct WorldStream {
-    authority: client_world::WorldAuthority,
-    light_diagnostics: light_diagnostics::LightingDiagnostics,
-    order: client_world::ingestion::OrderedCommitState,
-    block_cracks: block_cracks::BlockCracks,
-    block_entity_visuals: BlockEntityVisualDiagnostics,
+/// Settings and tables every mesh job captures.
+struct MeshInputs {
     classifier: BlockClassifier,
     mesh_render_settings: ::meshing::MeshRenderSettings,
+    surface_rules: Arc<[::meshing::surface::SurfaceRule]>,
     mesh_render_revision: u64,
-    /// Whether the server sent terrain before spawn; when it did not, startup
-    /// has no view to wait for until the server publishes one.
-    startup_terrain_announced: bool,
     /// Java meshing for shader packs, with the sorted network values of the blocks Java fills
     /// with water; see [`WorldStream::set_java_meshing`].
     java_meshing: Option<Arc<[u32]>>,
     seasonal_foliage: seasonal_foliage::SeasonalFoliage,
+    biome_records: Option<Arc<meshing::biome_records::BiomeRecordCache>>,
+}
+
+/// Admitted terrain waiting on or running in decode workers.
+struct DecodeQueue {
     /// Dimension at the newest admitted wire position; commits may still lag behind it.
     ingress_dimension: i32,
     /// Terrain ordered behind full decode admission, prepared once capacity frees.
     deferred_ingress: VecDeque<(u64, WorldEvent, Option<Bytes>)>,
     pending_decode: VecDeque<QueuedDecodeJob>,
     in_flight_decode_jobs: usize,
-    predictions: prediction::DeferredPredictions,
-    decode_tx: Sender<DecodeCompletion>,
-    decode_rx: Receiver<DecodeCompletion>,
-    biome_records: Option<Arc<meshing::biome_records::BiomeRecordCache>>,
-    mesh_tx: Sender<MeshCompletion>,
-    mesh_rx: Receiver<MeshCompletion>,
-    lighting: lighting::Lighting,
-    fatal_error: Option<WorldStreamFatalError>,
+    decode_tx: MailboxSender<DecodeCompletion>,
+    decode_rx: Mailbox<DecodeCompletion>,
+}
+
+/// Mesh scheduling, worker results and publication, from dirty revisions to queued changes.
+struct MeshWork {
+    mesh_tx: MailboxSender<MeshCompletion>,
+    mesh_rx: Mailbox<MeshCompletion>,
     revisions: RevisionTracker,
-    applied_mesh_generations: HashMap<SubChunkKey, u64>,
-    /// Sections whose last acknowledged mesh withdrew them, as past full detail, so none is drawn.
-    withdrawn_meshes: HashSet<SubChunkKey>,
-    actor_block_syncs: actor_block_sync::ActorBlockSyncs,
-    mesh_dependency_masks: HashMap<SubChunkKey, dirty::RegisteredMeshDependencies>,
-    mesh_jobs: scheduler::KeyedJobs<PendingMesh, u64, 2>,
+    sections: MeshSections,
+    mesh_jobs: scheduler::KeyedJobs<PendingMesh, MeshJob, 2>,
+    admitted_mesh_jobs: Arc<AtomicUsize>,
+    mesh_memory: meshing::memory::MeshMemoryBudget,
+    air_removals: AirRemovals,
+    staged_mesh_completions: VecDeque<MeshCompletion>,
+    staged_mesh_bytes: u64,
+    publication_allowance: Option<PublicationAllowance>,
+    mesh_changes: MeshChangeQueue,
+}
+
+/// Camera, startup and transfer facts that order light and mesh work.
+struct ViewPriority {
+    /// Whether the server sent terrain before spawn; when it did not, startup
+    /// has no view to wait for until the server publishes one.
+    startup_terrain_announced: bool,
     /// Unit view direction the schedulers favour; `None` orders by distance alone.
     view_forward: Option<[f32; 3]>,
     /// Orders the spawn columns and their light halo first until local terrain is ready.
     startup_priority: bool,
     dimension_transfer_priority: Option<transfer_priority::DimensionTransferPriority>,
-    admitted_mesh_jobs: Arc<AtomicUsize>,
-    mesh_memory: meshing::memory::MeshMemoryBudget,
-    mesh_cancellations: HashMap<SubChunkKey, Arc<AtomicBool>>,
-    /// Queued sections found to be air, by their pending revision; drained under removal credit.
-    air_removals: BTreeMap<SubChunkKey, u64>,
-    /// Last air entry examined, so bounded passes over `air_removals` rotate through it.
-    air_removal_cursor: Option<SubChunkKey>,
-    /// Sections the air pass returned to the worker queue, by revision, until a dispatch pops them.
-    air_requeued: BTreeMap<SubChunkKey, u64>,
-    /// Last `air_requeued` entry pruned, so bounded passes rotate through it.
-    air_requeue_cursor: Option<SubChunkKey>,
-    urgent_mesh_in_flight: HashSet<SubChunkKey>,
-    staged_mesh_completions: VecDeque<MeshCompletion>,
-    staged_mesh_bytes: u64,
+    /// Camera the last poll ordered work by, reused by urgent passes between polls.
+    last_camera_position: [f32; 3],
+}
+
+/// Loaded columns, their resident and known-air sections, and cave connectivity.
+struct Residency {
     resident: ColumnSubChunkSet,
     known_air: ColumnSubChunkSet,
     loaded_columns: BTreeSet<ChunkKey>,
     connectivity: crate::culling::ConnectivityGrid,
     connectivity_generation: u64,
-    requests: requests::SubChunkRequests,
-    unsent_column_deadlines: BTreeMap<ChunkKey, Instant>,
-    arrival_cohort: Option<residency::ArrivalCohort>,
+}
+
+/// Time allocations, yield requests and progress counters for polls and urgent passes.
+struct PollBudget {
     poll_deadline: Option<Instant>,
     /// Test allocation for exercising an expired urgent pass without timing assertions.
     #[cfg(test)]
     urgent_pass_budget: Duration,
     frame_deadline: Option<Instant>,
-    /// Camera the last poll ordered work by, reused by urgent passes between polls.
-    last_camera_position: [f32; 3],
     /// A live block change left urgent light or mesh work to dispatch.
     urgent_work_due: bool,
     /// Per-frame ingress, commit and scheduling allocation.
@@ -448,10 +440,6 @@ pub struct WorldStream {
     between_frames_service: bool,
     /// Polling time credited by a loan that advanced commits, excluding idle waits.
     service_poll_time: Duration,
-    /// A deferred retention re-evaluation awaits the next poll.
-    retention_due: bool,
-    /// Last column visited by the current retention change.
-    retention_cursor: Option<ChunkKey>,
     /// Maintenance items completed since construction, including interior row skips.
     maintenance_items: u64,
     /// Maximum elapsed time of a maintenance item, commit or worker-result acceptance.
@@ -465,15 +453,46 @@ pub struct WorldStream {
     chunk_data_offloaded: bool,
     /// Ordered commit steps applied so far, so a poll can report commit progress.
     commit_steps: u64,
-    publication_allowance: Option<PublicationAllowance>,
-    mesh_changes: MeshChangeQueue,
-    publisher: cohort::PublisherScope,
+}
+
+/// View radii and the bounded pass that retires columns outside them.
+struct Retention {
+    unsent_column_deadlines: BTreeMap<ChunkKey, Instant>,
+    /// A deferred retention re-evaluation awaits the next poll.
+    retention_due: bool,
+    /// Last column visited by the current retention change.
+    retention_cursor: Option<ChunkKey>,
+    /// Resident columns due to retire when unfinished retention retired one beside them, so left
+    /// unmarked. A restarted pass keeps them; any that outlive its scan are marked whole.
+    unmarked_neighbours: BTreeSet<ChunkKey>,
     chunk_radius: Option<i32>,
     /// The view radius the player asked the server for; it sets the render distance.
     requested_radius: Option<i32>,
     last_retention_center: Option<ChunkKey>,
     last_retention_radius: Option<i32>,
     local_player_chunk: Option<ChunkKey>,
+}
+
+/// Ordered Bedrock world ingestion and bounded background meshing.
+pub struct WorldStream {
+    authority: client_world::WorldAuthority,
+    light_diagnostics: light_diagnostics::LightingDiagnostics,
+    order: client_world::ingestion::OrderedCommitState,
+    block_cracks: block_cracks::BlockCracks,
+    mesh_inputs: MeshInputs,
+    // Field order closes the decode, mesh and light result queues in turn on drop.
+    decode: DecodeQueue,
+    predictions: prediction::DeferredPredictions,
+    mesh: MeshWork,
+    lighting: lighting::Lighting,
+    fatal_error: Option<WorldStreamFatalError>,
+    actor_block_syncs: actor_block_sync::ActorBlockSyncs,
+    priority: ViewPriority,
+    residency: Residency,
+    requests: requests::SubChunkRequests,
+    budget: PollBudget,
+    retention: Retention,
+    publisher: cohort::PublisherScope,
     far_terrain: far_summaries::FarTerrainFeed,
     full_detail: full_detail::FullDetail,
     near_drawn: near_drawn::NearDrawn,

@@ -124,13 +124,29 @@ fn hidden_elements_are_retained_until_replaced() {
 }
 
 #[test]
+fn the_position_line_is_a_hidden_element_like_the_others() {
+    let (_dir, mut host) = load("call $hide-two call $hide-position", "call $show-all", true);
+    assert_eq!(
+        host.hidden_hud_elements().iter().collect::<Vec<_>>(),
+        [VanillaElement::Position],
+        "each list replaces the retained set"
+    );
+    host.frame(false).unwrap();
+    assert!(host.hidden_hud_elements().is_empty());
+    let (_dir, mut host) = load("", "call $hide-position", false);
+    host.frame(false).unwrap();
+    assert!(host.hidden_hud_elements().is_empty());
+}
+
+#[test]
 fn viewport_reads_report_the_last_observed_root() {
     let (_dir, mut host) = load("call $require-no-viewport", "call $require-viewport", true);
-    host.observe_hud(Some(VIEWPORT), [ElementState::default(); 4]);
+    let none = [ElementState::default(); VanillaElement::ALL.len()];
+    host.observe_hud(Some(VIEWPORT), none);
     host.frame(false).unwrap();
     assert!(host.is_active(), "the guest read the observed root");
     let (_dir, mut host) = load("", "call $require-no-viewport", false);
-    host.observe_hud(Some(VIEWPORT), [ElementState::default(); 4]);
+    host.observe_hud(Some(VIEWPORT), none);
     host.frame(false).unwrap();
     assert!(host.is_active(), "denied mods read no root");
 }
@@ -168,7 +184,7 @@ fn frame_fuel_overrun_keeps_the_last_published_hud_surface_and_hidden_elements()
     budget
         .reserve(server_experience::runtime::LOAD_FUEL)
         .unwrap();
-    host.set_frame_authority(budget, false, false, 0);
+    host.set_frame_authority(budget, false, false);
     host.frame(false).unwrap();
     let (retained, retained_revision) = host.hud_surface().unwrap();
     assert!(Arc::ptr_eq(retained, &surface));

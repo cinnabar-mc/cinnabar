@@ -31,34 +31,35 @@ impl WorldStream {
         let _zone = tracing::info_span!(
             "mesh.dispatch",
             budget,
-            pending = self.mesh_jobs.pending.len()
+            pending = self.mesh.mesh_jobs.pending.len()
         )
         .entered();
-        if (budget == 0 && removal_budget == 0) || self.mesh_jobs.pending.is_empty() {
+        if (budget == 0 && removal_budget == 0) || self.mesh.mesh_jobs.pending.is_empty() {
             return 0;
         }
 
         let view = self.scheduler_view(camera_position);
         self.dispatch_mesh_removals(view, removal_budget);
-        if self.mesh_jobs.pending.is_empty() {
+        if self.mesh.mesh_jobs.pending.is_empty() {
             return 0;
         }
-        let occupied = self.admitted_mesh_jobs.load(Ordering::Acquire);
+        let occupied = self.mesh.admitted_mesh_jobs.load(Ordering::Acquire);
         let mesh_worker_cap = super::admission::mesh_worker_cap();
         let regular_budget = budget.min(mesh_worker_cap.saturating_sub(occupied));
         let worker_budget = budget.min((mesh_worker_cap + urgent_reserve).saturating_sub(occupied));
         // Keep wakeups and retries queued until preparation can produce a worker job.
-        if worker_budget == 0 || self.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES {
+        if worker_budget == 0 || self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES {
             return 0;
         }
         let mut woken = Vec::new();
         let probe_near = {
-            let (resident, known_air) = (&self.resident, &self.known_air);
+            let (resident, known_air) = (&self.residency.resident, &self.residency.known_air);
             let terrain = self.authority.terrain();
-            let classifier = self.classifier;
+            let classifier = self.mesh_inputs.classifier;
             let detail = &self.full_detail;
-            self.mesh_jobs
-                .ingress(view, self.poll_deadline, |key, _, pending| {
+            self.mesh
+                .mesh_jobs
+                .ingress(view, self.budget.poll_deadline, |key, _, pending| {
                     let needs_geometry =
                         requires_geometry(detail, resident, known_air, terrain, classifier, key);
                     let lane = if needs_geometry {
@@ -72,12 +73,12 @@ impl WorldStream {
                     (lane, pending.urgent)
                 })
         };
-        woken.append(&mut self.mesh_jobs.refresh.take_woken());
+        woken.append(&mut self.mesh.mesh_jobs.refresh.take_woken());
         let probe = |key| {
-            let pending = self.mesh_jobs.pending.get(&key).copied()?;
+            let pending = self.mesh.mesh_jobs.pending.get(&key).copied()?;
             (self.mesh_requires_geometry(key)
-                && !self.mesh_jobs.in_flight.contains_key(&key)
-                && self.revisions.is_current(key, pending.revision))
+                && !self.mesh.mesh_jobs.in_flight.contains_key(&key)
+                && self.mesh.revisions.is_current(key, pending.revision))
             .then_some((
                 PendingSchedulerCandidate::new(key, pending.revision, view, pending.urgent),
                 pending,
@@ -135,7 +136,7 @@ impl WorldStream {
         let mut seen = HashSet::new();
         loop {
             if dispatched < worker_budget && (!examined || !self.poll_budget_exhausted()) {
-                let other_best = self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                let other_best = self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                     .ready
                     .peek()
                     .copied()
@@ -152,19 +153,18 @@ impl WorldStream {
             // The ready lane yields in rank order beside the probed candidates, one pop at a
             // time, so work this call cannot dispatch stays queued rather than cycling through.
             let ready_first = ready_pops < MAX_PENDING_SCHEDULER_SCANS_PER_POLL
-                && self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                && self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                     .ready
                     .peek()
                     .is_some_and(|ready| probed.peek().is_none_or(|(next, _, _)| ready > next));
             let (candidate, pending, origin) = if ready_first {
                 ready_pops += 1;
-                let mut candidate = self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                let mut candidate = self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                     .ready
                     .pop()
                     .expect("a peeked ready candidate");
                 let key = candidate.key;
-                self.air_requeued.remove(&key);
-                let Some(pending) = self.mesh_jobs.pending.get(&key).copied() else {
+                let Some(pending) = self.mesh.mesh_jobs.pending.get(&key).copied() else {
                     continue;
                 };
                 if pending.revision != candidate.revision {
@@ -173,29 +173,29 @@ impl WorldStream {
                 // A rank queued under an earlier view yields only if it still leads under this one.
                 candidate.refresh_rank(view);
                 if probed.peek().is_some_and(|(next, _, _)| *next > candidate)
-                    || self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                    || self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .ready
                         .peek()
                         .is_some_and(|next| *next > candidate)
                 {
-                    self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .ready
                         .push(candidate);
                     continue;
                 }
-                if !self.revisions.is_current(key, pending.revision) {
-                    self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                if !self.mesh.revisions.is_current(key, pending.revision) {
+                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .deferred
                         .push(candidate);
                     continue;
                 }
                 // Air needs no worker, so its removal never waits for an older build in flight.
                 if !self.mesh_requires_geometry(key) {
-                    self.air_removals.insert(key, pending.revision);
+                    self.mesh.air_removals.insert(key, pending.revision);
                     continue;
                 }
-                if self.mesh_jobs.in_flight.contains_key(&key) || seen.contains(&key) {
-                    self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                if self.mesh.mesh_jobs.in_flight.contains_key(&key) || seen.contains(&key) {
+                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .deferred
                         .push(candidate);
                     continue;
@@ -209,13 +209,13 @@ impl WorldStream {
             let key = candidate.key;
             if !seen.insert(key) {
                 if origin == MeshCandidateOrigin::Queued {
-                    self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .deferred
                         .push(candidate);
                 }
                 continue;
             }
-            let exhausted = self.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
+            let exhausted = self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
                 || dispatched >= worker_budget
                 || (examined && self.poll_budget_exhausted());
             if exhausted || (dispatched >= regular_budget && !candidate.urgent) {
@@ -229,77 +229,74 @@ impl WorldStream {
                 }
                 break;
             }
-            if !self.revisions.is_current(key, pending.revision)
-                || self.mesh_jobs.in_flight.contains_key(&key)
+            if !self.mesh.revisions.is_current(key, pending.revision)
+                || self.mesh.mesh_jobs.in_flight.contains_key(&key)
             {
                 if origin == MeshCandidateOrigin::Queued {
-                    self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .deferred
                         .push(candidate);
                 }
                 continue;
             }
             examined = true;
-            self.mesh_jobs.retries.enqueue(key, pending.revision);
+            self.mesh.mesh_jobs.retries.enqueue(key, pending.revision);
             if self.mesh_neighbour_is_due(key, now) {
-                self.mesh_jobs.retries.block(key, pending.revision);
+                self.mesh.mesh_jobs.retries.block(key, pending.revision);
                 if origin == MeshCandidateOrigin::Queued {
-                    self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .deferred
                         .push(candidate);
                 }
                 continue;
             }
             let Some(center) = self.authority.terrain().sub_chunk(key) else {
-                self.mesh_jobs.retries.block(key, pending.revision);
+                self.mesh.mesh_jobs.retries.block(key, pending.revision);
                 if origin == MeshCandidateOrigin::Queued {
-                    self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .deferred
                         .push(candidate);
                 }
                 continue;
             };
             let Some(light_halo) = self.mesh_light_halo(key) else {
-                self.mesh_jobs.retries.block(key, pending.revision);
+                self.mesh.mesh_jobs.retries.block(key, pending.revision);
                 if origin == MeshCandidateOrigin::Queued {
-                    self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .deferred
                         .push(candidate);
                 }
                 continue;
             };
             let overlays = self.overlay_hosts(key);
-            let Some(mut output_permit) = self.mesh_memory.try_admit(
+            let Some(mut output_permit) = self.mesh.mesh_memory.try_admit(
                 &center,
                 self.authority.runtime_assets(),
                 self.authority.network_id_mode(),
                 overlays.count(),
             ) else {
-                self.mesh_jobs.retries.block(key, pending.revision);
+                self.mesh.mesh_jobs.retries.block(key, pending.revision);
                 if origin == MeshCandidateOrigin::Queued {
-                    self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                         .deferred
                         .push(candidate);
                 }
                 continue;
             };
             let snapshot = self.mesh_snapshot_with_overlays(key, center, light_halo, overlays);
-            self.mesh_jobs.remove_pending(&key);
-            self.mesh_jobs.in_flight.insert(key, pending.revision);
-            if pending.urgent {
-                self.urgent_mesh_in_flight.insert(key);
-            }
-            let job_permit = super::admission::MeshJobPermit::new(&self.admitted_mesh_jobs);
-            let cancelled = Arc::new(AtomicBool::new(false));
-            self.mesh_cancellations.insert(key, Arc::clone(&cancelled));
-            let tx = self.mesh_tx.clone();
-            let classifier = self.classifier;
+            self.mesh.mesh_jobs.remove_pending(&key);
+            let job = MeshJob::new(pending.revision, pending.urgent);
+            let cancelled = job.cancellation();
+            self.mesh.mesh_jobs.in_flight.insert(key, job);
+            let job_permit = super::admission::MeshJobPermit::new(&self.mesh.admitted_mesh_jobs);
+            let tx = self.mesh.mesh_tx.clone();
+            let classifier = self.mesh_inputs.classifier;
             let network_id_mode = self.authority.network_id_mode();
             let runtime_assets = Arc::clone(self.authority.runtime_assets());
             let biome_records = self.biome_record_cache(key.dimension);
             let tint_identity = self.biome_tint_identity();
             let dispatched_at = Instant::now();
-            dispatch.spawn(pending.urgent, move || {
+            dispatch.spawn_with_scratch(pending.urgent, move |scratch| {
                 #[cfg(feature = "tracy")]
                 let _zone =
                     tracing::info_span!("mesh.build", key = ?key, revision = pending.revision)
@@ -314,7 +311,7 @@ impl WorldStream {
                 let mesh = if cancelled.load(Ordering::Acquire) {
                     ChunkMesh::default()
                 } else {
-                    snapshot.mesh(classifier, &runtime_assets, network_id_mode, &biome)
+                    snapshot.mesh(classifier, &runtime_assets, network_id_mode, &biome, &mut scratch.mesh)
                 };
                 let dependency_mask = if cancelled.load(Ordering::Acquire) {
                     MeshDependencyMask::default()
@@ -363,10 +360,10 @@ impl WorldStream {
     pub(in crate::stream) fn mesh_requires_geometry(&self, key: SubChunkKey) -> bool {
         requires_geometry(
             &self.full_detail,
-            &self.resident,
-            &self.known_air,
+            &self.residency.resident,
+            &self.residency.known_air,
             self.authority.terrain(),
-            self.classifier,
+            self.mesh_inputs.classifier,
             key,
         )
     }
@@ -377,10 +374,10 @@ impl WorldStream {
         origin: MeshCandidateOrigin,
     ) {
         match origin {
-            MeshCandidateOrigin::Queued => self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+            MeshCandidateOrigin::Queued => self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                 .ready
                 .push(candidate),
-            MeshCandidateOrigin::Probe => self.mesh_jobs.refresh.requeue_woken(candidate.key),
+            MeshCandidateOrigin::Probe => self.mesh.mesh_jobs.refresh.requeue_woken(candidate.key),
             MeshCandidateOrigin::Retry => {}
         }
     }
@@ -425,6 +422,7 @@ impl WorldStream {
         overlays: super::overlays::OverlayHosts,
     ) -> MeshSnapshot {
         let mut adjacent = std::array::from_fn(|_| None);
+        let mut empty_section = None;
         for offset @ [dx, dy, dz] in MeshNeighbourhood::adjacent_offsets() {
             let neighbour = key
                 .x
@@ -432,14 +430,29 @@ impl WorldStream {
                 .zip(key.y.checked_add(i32::from(dy)))
                 .zip(key.z.checked_add(i32::from(dz)))
                 .and_then(|((x, y), z)| {
-                    self.authority
-                        .terrain()
-                        .sub_chunk(SubChunkKey::new(key.dimension, x, y, z))
+                    let neighbour = SubChunkKey::new(key.dimension, x, y, z);
+                    self.authority.terrain().sub_chunk(neighbour).or_else(|| {
+                        (!self.mesh_inputs.surface_rules.is_empty()
+                            && self.residency.known_air.contains(&neighbour))
+                        .then(|| {
+                            empty_section
+                                .get_or_insert_with(|| {
+                                    Arc::new(SubChunk::decode(
+                                        &[8, 0],
+                                        &world::RawBlockIds {
+                                            air: self.mesh_inputs.classifier.air_network_id(),
+                                        },
+                                    ))
+                                })
+                                .clone()
+                        })
+                    })
                 });
             adjacent[mesh_offset_index(offset)] = neighbour;
         }
         MeshSnapshot {
-            rendering: self.mesh_render_settings,
+            surface_rules: self.mesh_inputs.surface_rules.clone(),
+            rendering: self.mesh_inputs.mesh_render_settings,
             center,
             biomes: self.biome_neighbourhood(key),
             adjacent,
@@ -450,7 +463,7 @@ impl WorldStream {
                 .map(world::Chunk::shared_sub_chunks),
             center_y: key.y,
             light_halo,
-            java_meshing: self.java_meshing.clone(),
+            java_meshing: self.mesh_inputs.java_meshing.clone(),
             overlays,
         }
     }
@@ -536,13 +549,14 @@ impl WorldStream {
         urgent: bool,
     ) {
         let Some(dirty) = self
+            .mesh
             .revisions
             .dirty(key)
             .filter(|dirty| dirty.revision == revision)
         else {
             return;
         };
-        if !self.mesh_jobs.pending.contains_key(&key) {
+        if !self.mesh.mesh_jobs.pending.contains_key(&key) {
             self.enqueue_mesh_revision(
                 key,
                 PendingMesh {
@@ -566,10 +580,14 @@ impl WorldStream {
             .saturating_add(1);
         self.stats
             .observe_mesh_queue_wait(completion.queue_wait, completion.dispatch_wait);
-        if self.mesh_jobs.in_flight.get(&completion.key) == Some(&completion.revision) {
-            self.mesh_jobs.in_flight.remove(&completion.key);
-            self.mesh_cancellations.remove(&completion.key);
-            self.urgent_mesh_in_flight.remove(&completion.key);
+        if self
+            .mesh
+            .mesh_jobs
+            .in_flight
+            .get(&completion.key)
+            .is_some_and(|job| job.revision == completion.revision)
+        {
+            self.mesh.mesh_jobs.in_flight.remove(&completion.key);
         }
         if let Some(denied) = self.publish_mesh_completion(completion) {
             self.stage_denied_mesh_completion(denied);
@@ -577,10 +595,10 @@ impl WorldStream {
     }
     /// Retries at most `limit` permit-denied completions in arrival order.
     pub(in crate::stream) fn retry_staged_mesh_completions(&mut self, limit: usize) {
-        let count = self.staged_mesh_completions.len().min(limit);
+        let count = self.mesh.staged_mesh_completions.len().min(limit);
         for index in 0..count {
             if self.service_yield_requested()
-                || self.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
+                || self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
                 || (index != 0 && self.poll_budget_exhausted())
                 || !self.retry_staged_front()
             {
@@ -592,8 +610,9 @@ impl WorldStream {
     /// Retries at most `limit` urgent staged completions, which staging keeps at the front.
     pub(in crate::stream) fn retry_urgent_staged_mesh_completions(&mut self, limit: usize) {
         for _ in 0..limit {
-            if self.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
+            if self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
                 || !self
+                    .mesh
                     .staged_mesh_completions
                     .front()
                     .is_some_and(|completion| completion.urgent)
@@ -606,14 +625,14 @@ impl WorldStream {
 
     /// Publishes the front staged completion; false when it is denied again or none is staged.
     fn retry_staged_front(&mut self) -> bool {
-        let Some(completion) = self.staged_mesh_completions.pop_front() else {
+        let Some(completion) = self.mesh.staged_mesh_completions.pop_front() else {
             return false;
         };
         let bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        self.staged_mesh_bytes -= bytes;
+        self.mesh.staged_mesh_bytes -= bytes;
         if let Some(denied) = self.publish_mesh_completion(completion) {
-            self.staged_mesh_bytes += bytes;
-            self.staged_mesh_completions.push_front(denied);
+            self.mesh.staged_mesh_bytes += bytes;
+            self.mesh.staged_mesh_completions.push_front(denied);
             return false;
         }
         true
@@ -622,8 +641,8 @@ impl WorldStream {
     /// past the staging bound it falls back to rescheduling.
     fn stage_denied_mesh_completion(&mut self, completion: MeshCompletion) {
         let bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        if self.staged_mesh_completions.len() >= MAX_STAGED_MESH_COMPLETIONS
-            || self.staged_mesh_bytes.saturating_add(bytes) > MAX_STAGED_MESH_BYTES
+        if self.mesh.staged_mesh_completions.len() >= MAX_STAGED_MESH_COMPLETIONS
+            || self.mesh.staged_mesh_bytes.saturating_add(bytes) > MAX_STAGED_MESH_BYTES
         {
             self.requeue_current_mesh_completion(
                 completion.key,
@@ -632,11 +651,11 @@ impl WorldStream {
             );
             return;
         }
-        self.staged_mesh_bytes += bytes;
+        self.mesh.staged_mesh_bytes += bytes;
         if completion.urgent {
-            self.staged_mesh_completions.push_front(completion);
+            self.mesh.staged_mesh_completions.push_front(completion);
         } else {
-            self.staged_mesh_completions.push_back(completion);
+            self.mesh.staged_mesh_completions.push_back(completion);
         }
     }
     /// Publishes a current completion; returns it when no permit is available.
@@ -655,6 +674,7 @@ impl WorldStream {
             },
         );
         if !self
+            .mesh
             .revisions
             .is_current(completion.key, completion.revision)
             || !self.wants_mesh(completion.key.chunk())
@@ -674,11 +694,12 @@ impl WorldStream {
         self.stats.max_mesh_duration = self.stats.max_mesh_duration.max(completion.duration);
         self.stats.last_mesh_completion_at = Some(Instant::now());
         let dirty = self
+            .mesh
             .revisions
             .dirty(completion.key)
             .expect("current mesh completion has a dirty revision");
         let publication_bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        let permit = match &self.publication_allowance {
+        let permit = match &self.mesh.publication_allowance {
             Some(allowance) if publication_bytes == 0 => {
                 let Some(permit) = allowance.try_admit_zero_byte_with_priority(completion.urgent)
                 else {
@@ -695,7 +716,7 @@ impl WorldStream {
             None => None,
         };
         self.set_connectivity(completion.key, Some(completion.mesh.connectivity()));
-        if self.resident.contains(&completion.key) {
+        if self.residency.resident.contains(&completion.key) {
             let registered = self.register_mesh_dependency_mask(
                 completion.key,
                 completion.revision,

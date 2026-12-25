@@ -34,7 +34,26 @@ impl BedModel {
             offset
         }
     }
+
+    /// Maps the upright authored bed onto this half's block, head end along `direction`.
+    pub(super) fn world_from_model(self, block: [i32; 3]) -> Mat4 {
+        model_matrix(block, [0.5, 0.0, 0.5], yaw_degrees(self.direction))
+            * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
+            * Mat4::from_translation(Vec3::new(8.0, -24.0, -9.0))
+    }
 }
+
+/// Height of a bed's top surface in blocks, the extent of its break-crack overlay.
+pub const BED_HEIGHT_BLOCKS: f32 = 9.0 / 16.0;
+
+/// The surface a bed block's break-crack covers: the cell up to the top of the mattress.
+#[must_use]
+pub fn bed_crack_shape() -> super::CrackShape {
+    super::CrackShape::cuboid([0.0; 3], [1.0, BED_HEIGHT_BLOCKS, 1.0])
+}
+
+/// The dye id of a bed that no block entity has coloured yet (red).
+pub const DEFAULT_BED_DYE: i64 = 14;
 
 /// The texture stem for a bed block entity's `color` (dye id, white first).
 #[must_use]
@@ -89,10 +108,7 @@ pub(super) fn emit(
     ) else {
         return;
     };
-    let base = model_matrix(block, [0.5, 0.0, 0.5], yaw_degrees(model.direction));
-    let frame = base
-        * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
-        * Mat4::from_translation(Vec3::new(8.0, -24.0, -9.0));
+    let frame = model.world_from_model(block);
     for part in &geometry.boxes {
         builder.cuboid(
             Layer::Solid,
@@ -116,6 +132,24 @@ mod tests {
         assert_eq!(bed_color(8), Some("silver"));
         assert_eq!(bed_color(15), Some("black"));
         assert_eq!(bed_color(16), None);
+        assert_eq!(bed_color(DEFAULT_BED_DYE), Some("red"));
+    }
+
+    #[test]
+    fn the_crack_covers_the_bed_up_to_its_mattress_with_outward_faces() {
+        let super::super::CrackShape::Quads(quads) = bed_crack_shape() else {
+            panic!("a bed crack follows its own faces");
+        };
+        assert_eq!(quads.len(), 6);
+        let center = Vec3::new(0.5, BED_HEIGHT_BLOCKS / 2.0, 0.5);
+        let mut top = 0.0_f32;
+        for quad in quads.iter() {
+            let corners = quad.corners.map(Vec3::from_array);
+            let normal = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+            assert!(normal.dot(corners[0] - center) > 0.0, "{quad:?}");
+            top = corners.iter().fold(top, |top, corner| top.max(corner.y));
+        }
+        assert!((top - BED_HEIGHT_BLOCKS).abs() < 1.0e-6);
     }
 
     #[test]

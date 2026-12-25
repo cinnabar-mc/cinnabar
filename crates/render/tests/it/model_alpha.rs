@@ -44,86 +44,66 @@ fn displaced_models_preserve_opaque_texels_and_cutout_thresholds() {
     let sampler = gpu
         .device
         .create_sampler(&material_shader::native_leaf_sampler_descriptor());
-    for (enhanced, shadow) in [(false, false), (true, false), (false, true)] {
-        let definitions: &[&str] = if shadow {
-            &["OPAQUE_OVERDRAW", "ENHANCED_SHADOW"]
-        } else if enhanced {
-            &["OPAQUE_OVERDRAW", "ENHANCED"]
-        } else {
-            &["OPAQUE_OVERDRAW"]
-        };
-        let mut production =
-            shader_source::standalone(include_str!("../../src/model.wesl"), definitions);
-        if shadow {
-            production = production.replace("@fragment\nfn fragment_shadow(", "fn sampled_shadow(");
-            production.push_str("\n@fragment fn shadow_colour(in: VertexOutput) -> @location(0) vec4<f32> { sampled_shadow(in); return vec4(1.0); }\n");
-        }
-        let source = format!(
-            "{}\n{}",
-            production,
-            VERTEX
-                .replace(
-                    "ALPHA_FLAG",
-                    &format!("{}u", assets::MATERIAL_FLAG_ALPHA_CUTOUT)
-                )
-                .replace(
-                    "PAGE_ONE_REFERENCE",
-                    &format!("{}u", assets::TextureRef::new(1, 0).unwrap().raw())
-                )
-        );
-        let bindings = if enhanced {
-            material_shader::SAMPLED_TEXTURE_BINDINGS.to_vec()
-        } else {
-            material_shader::NATIVE_LEAF_TEXTURE_BINDINGS.to_vec()
-        };
-        let mut entries: Vec<wgpu::BindGroupEntry> = bindings
-            .iter()
-            .map(|binding| wgpu::BindGroupEntry {
-                binding: *binding,
-                resource: wgpu::BindingResource::TextureView(&view),
-            })
-            .collect();
-        entries.push(wgpu::BindGroupEntry {
-            binding: 6,
-            resource: wgpu::BindingResource::Sampler(&sampler),
-        });
-        entries.push(wgpu::BindGroupEntry {
-            binding: material_shader::NATIVE_LEAF_SAMPLER_BINDING,
-            resource: wgpu::BindingResource::Sampler(&sampler),
-        });
-        let actual = gpu.render(
-            &source,
-            "alpha_vertex",
-            &[Draw {
-                fragment: if shadow { "shadow_colour" } else { "fragment" },
-                vertices: 0..48,
-                bindings: &entries,
-                blend: None,
-                write_depth: true,
-            }],
-        );
-        let clear_offset = ((SNAPSHOT_SIDE as usize / 2) * SNAPSHOT_SIDE as usize
-            + 9 * SNAPSHOT_SIDE as usize / 16)
+    let source = format!(
+        "{}\n{}",
+        shader_source::standalone(include_str!("../../src/model.wesl"), &["OPAQUE_OVERDRAW"],),
+        VERTEX
+            .replace(
+                "ALPHA_FLAG",
+                &format!("{}u", assets::MATERIAL_FLAG_ALPHA_CUTOUT)
+            )
+            .replace(
+                "PAGE_ONE_REFERENCE",
+                &format!("{}u", assets::TextureRef::new(1, 0).unwrap().raw())
+            )
+    );
+    let mut entries: Vec<wgpu::BindGroupEntry> = material_shader::NATIVE_LEAF_TEXTURE_BINDINGS
+        .iter()
+        .map(|binding| wgpu::BindGroupEntry {
+            binding: *binding,
+            resource: wgpu::BindingResource::TextureView(&view),
+        })
+        .collect();
+    entries.push(wgpu::BindGroupEntry {
+        binding: 6,
+        resource: wgpu::BindingResource::Sampler(&sampler),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: material_shader::NATIVE_LEAF_SAMPLER_BINDING,
+        resource: wgpu::BindingResource::Sampler(&sampler),
+    });
+    let actual = gpu.render(
+        &source,
+        "alpha_vertex",
+        &[Draw {
+            fragment: "fragment",
+            vertices: 0..48,
+            bindings: &entries,
+            blend: None,
+            write_depth: true,
+        }],
+    );
+    let clear_offset = ((SNAPSHOT_SIDE as usize / 2) * SNAPSHOT_SIDE as usize
+        + 9 * SNAPSHOT_SIDE as usize / 16)
+        * 4;
+    let clear = &actual[clear_offset..clear_offset + 3];
+    assert_ne!(
+        clear, &[255; 3],
+        "cutout alpha0 leaves the clear colour untouched"
+    );
+    for case in 0..8usize {
+        let offset = ((SNAPSHOT_SIDE as usize / 2) * SNAPSHOT_SIDE as usize
+            + (case * 2 + 1) * SNAPSHOT_SIDE as usize / 16)
             * 4;
-        let clear = &actual[clear_offset..clear_offset + 3];
-        assert_ne!(
-            clear, &[255; 3],
-            "cutout alpha0 leaves the clear colour untouched"
+        assert_eq!(
+            &actual[offset..offset + 3],
+            if case == 4 || case == 5 {
+                clear
+            } else {
+                &[255; 3]
+            },
+            "case={case}: opaque alpha always draws; cutout discards only below128"
         );
-        for case in 0..8usize {
-            let offset = ((SNAPSHOT_SIDE as usize / 2) * SNAPSHOT_SIDE as usize
-                + (case * 2 + 1) * SNAPSHOT_SIDE as usize / 16)
-                * 4;
-            assert_eq!(
-                &actual[offset..offset + 3],
-                if case == 4 || case == 5 {
-                    clear
-                } else {
-                    &[255; 3]
-                },
-                "Enhanced={enhanced} shadow={shadow} case={case}: opaque alpha always draws; cutout discards only below128"
-            );
-        }
     }
     // Isolate colour conversion while retaining production sampling, discard and output alpha.
     let mut production = shader_source::standalone(include_str!("../../src/model.wesl"), &[])
@@ -131,7 +111,7 @@ fn displaced_models_preserve_opaque_texels_and_cutout_thresholds() {
             "fn ordinary_world_model_colour(",
             "fn original_world_model_colour(",
         );
-    production.push_str("\nfn ordinary_world_model_colour(in: VertexOutput, sampled: vec4<f32>) -> vec4<f32> { return sampled; }\n");
+    production.push_str("\nfn ordinary_world_model_colour(in: VertexOutput, sampled: vec4<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> { return sampled; }\n");
     let source = format!(
         "{production}\n{}",
         VERTEX
@@ -206,10 +186,9 @@ const VERTEX: &str = r#"
     var out: VertexOutput;
     out.clip_position = vec4((vec2(f32(cell),0.0)+corner) / vec2(8.0,1.0)*vec2(2.0,-2.0)+vec2(-1.0,1.0),0.5,1.0);
     out.uv = vec2(0.5);
-    out.current_texture = PAGE_ONE_REFERENCE | (cell % 4u);
-    out.next_texture = out.current_texture;
-    out.visibility.x = 1u;
-    out.visibility.y = 1u;
+    out.textures.x = PAGE_ONE_REFERENCE | (cell % 4u);
+    out.textures.y = out.textures.x;
+    out.visibility = model_visibility(MODEL_VISIBLE | MODEL_TWO_SIDED, vec3(0u));
     out.material_flags = select(0u, ALPHA_FLAG, cell >= 4u);
     return out;
 }

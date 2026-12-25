@@ -2,7 +2,7 @@
 
 use crate::{
     AdmissionError, LibraryError, MAX_ARCHIVE_BYTES, MAX_DECLARED_BYTES_PER_PACK,
-    MAX_ENTRIES_PER_PACK, MAX_FILE_BYTES,
+    MAX_ENTRIES_PER_PACK,
 };
 use std::{
     fs,
@@ -13,14 +13,13 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 
 /// Rejects links and non-regular files while preserving each pack's relative paths.
 pub(super) fn archive(root: &Path) -> Result<Vec<u8>, LibraryError> {
-    let mut writer = ZipWriter::new(BoundedArchive(Cursor::new(Vec::new())));
+    let mut writer = ZipWriter::new(BoundedArchive::default());
     let mut entries = 0usize;
     let mut total = 0u64;
     append(root, root, 0, &mut writer, &mut entries, &mut total)?;
     Ok(writer
         .finish()
         .map_err(|_| AdmissionError::MalformedZip)?
-        .0
         .into_inner())
 }
 
@@ -54,9 +53,6 @@ fn append(
             append(root, &path, depth + 1, writer, entries, total)?;
             continue;
         }
-        if metadata.len() > MAX_FILE_BYTES {
-            return Err(AdmissionError::FileTooLarge.into());
-        }
         let relative = path
             .strip_prefix(root)
             .map_err(|_| AdmissionError::InvalidFileData)?;
@@ -67,14 +63,18 @@ fn append(
         if crate::parser::canonical_path(name.as_bytes()).is_none() {
             return Err(AdmissionError::InvalidFileData.into());
         }
+        let limit = crate::parser::import_file_limit(&name);
+        if metadata.len() > limit {
+            return Err(AdmissionError::FileTooLarge.into());
+        }
         writer
             .start_file(
                 name,
                 SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
             )
             .map_err(|_| AdmissionError::MalformedZip)?;
-        let bytes = io::copy(&mut fs::File::open(path)?.take(MAX_FILE_BYTES + 1), writer)?;
-        if bytes > MAX_FILE_BYTES {
+        let bytes = io::copy(&mut fs::File::open(path)?.take(limit + 1), writer)?;
+        if bytes > limit {
             return Err(AdmissionError::FileTooLarge.into());
         }
         *total = total
@@ -86,7 +86,15 @@ fn append(
 }
 
 /// Caps output as compression runs, including ZIP metadata written at finalization.
-struct BoundedArchive(Cursor<Vec<u8>>);
+#[derive(Default)]
+pub(super) struct BoundedArchive(Cursor<Vec<u8>>);
+
+impl BoundedArchive {
+    /// The archive bytes written so far.
+    pub(super) fn into_inner(self) -> Vec<u8> {
+        self.0.into_inner()
+    }
+}
 
 impl Write for BoundedArchive {
     /// Refuses writes past the archive ceiling before the buffer can grow.

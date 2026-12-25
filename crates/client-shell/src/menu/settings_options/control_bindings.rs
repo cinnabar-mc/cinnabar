@@ -23,7 +23,7 @@ pub fn named_control(
 ) -> Option<PhysicalControl> {
     menu.map_or_else(
         || launcher::menu::settings_options::SettingsOptions::default().named_key_control(name),
-        |menu| menu.settings_options.named_key_control(name),
+        |menu| menu.preferences.settings_options.named_key_control(name),
     )
 }
 
@@ -50,7 +50,11 @@ pub fn binding_keyboard_key(
                     launcher::menu::settings_options::SettingsOptions::default()
                         .secondary_key_control(name)
                 },
-                |menu| menu.settings_options.secondary_key_control(name),
+                |menu| {
+                    menu.preferences
+                        .settings_options
+                        .secondary_key_control(name)
+                },
             ) == Some(control)
     })
 }
@@ -62,10 +66,22 @@ pub fn binding_pressed(
     keys: &bevy::prelude::ButtonInput<bevy::prelude::KeyCode>,
     mouse: &bevy::prelude::ButtonInput<bevy::prelude::MouseButton>,
 ) -> bool {
-    if keys
-        .get_just_pressed()
-        .any(|key| binding_key(menu, name, *key))
-    {
+    binding_pressed_unless_typing(menu, name, keys, mouse, false)
+}
+
+/// Like [`binding_pressed`], but while `typing` a key that enters text into the focused box
+/// doesn't count; keys that type nothing, such as F2, and mouse buttons still do.
+pub fn binding_pressed_unless_typing(
+    menu: Option<&crate::menu::MenuRuntime>,
+    name: BindingId,
+    keys: &bevy::prelude::ButtonInput<bevy::prelude::KeyCode>,
+    mouse: &bevy::prelude::ButtonInput<bevy::prelude::MouseButton>,
+    typing: bool,
+) -> bool {
+    if keys.get_just_pressed().any(|key| {
+        binding_key(menu, name, *key)
+            && !(typing && crate::physical_input::keyboard_key(*key).types_text())
+    }) {
         return true;
     }
     match named_control(menu, name) {
@@ -93,7 +109,7 @@ pub fn binding_macro_command(
     control: PhysicalControl,
     modifiers: semantic_input::ModifierChord,
 ) -> Option<String> {
-    let settings = &menu?.settings_options;
+    let settings = &menu?.preferences.settings_options;
     if !settings.macro_modifier().is_held(modifiers) {
         return None;
     }
@@ -175,7 +191,7 @@ pub fn binding_gamepad(
     };
     let control = menu.map_or_else(
         || launcher::menu::settings_options::SettingsOptions::default().key_control(row),
-        |menu| menu.settings_options.key_control(row),
+        |menu| menu.preferences.settings_options.key_control(row),
     );
     pads.iter().any(|pad| match control {
         Some(PhysicalControl::GamepadButton(code)) => {

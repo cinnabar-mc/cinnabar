@@ -15,6 +15,9 @@ use launcher::menu::MenuScreen;
 const BED_SCREEN: &str = "bed.in_bed_screen";
 const SERVER_FORM_SCREEN: &str = "server_form.third_party_server_screen";
 
+/// User-selected distance for entity-backed storage screens.
+const ENTITY_STORAGE_CLOSE_DISTANCE: f64 = 11.5;
+
 /// A screen the host can have up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
@@ -33,6 +36,7 @@ pub enum Scene {
     /// Client-owned cover while an in-session global resource-pack replacement publishes.
     ResourcePackLoading,
     SignEditor,
+    CommandBlock,
     ServerForm,
     /// A script form shown through data-driven UI.
     DataDriven,
@@ -43,6 +47,27 @@ pub enum Scene {
 }
 
 impl Scene {
+    /// Whether this scene's screen draws only from revisioned inputs and the frame clock, so a
+    /// frame of such scenes may repeat without being built. Other screens are built every frame.
+    pub const fn repeats_from_inputs(self) -> bool {
+        match self {
+            Self::Gameplay | Self::Crosshair | Self::Hud | Self::ServerForm => true,
+            Self::Bed
+            | Self::Container
+            | Self::Chat
+            | Self::Emote
+            | Self::MobEffects
+            | Self::Loading
+            | Self::ResourcePackLoading
+            | Self::SignEditor
+            | Self::CommandBlock
+            | Self::DataDriven
+            | Self::Menu(_)
+            | Self::ServerSettingsForm
+            | Self::Credits => false,
+        }
+    }
+
     /// Whether a touchscreen reaches this scene only through an emulated mouse pointer.
     /// Gameplay and its overlays take touch controls; menus and chat read touches themselves.
     pub const fn reads_only_pointer(self) -> bool {
@@ -53,6 +78,7 @@ impl Scene {
             | Self::MobEffects
             | Self::ResourcePackLoading
             | Self::SignEditor
+            | Self::CommandBlock
             | Self::ServerForm
             | Self::DataDriven
             | Self::ServerSettingsForm
@@ -66,9 +92,32 @@ impl Scene {
         }
     }
 
+    /// This scene's place in the stack, bottom first, which [`UiRuntime::scenes`] visits in order.
+    pub const fn layer(self) -> u8 {
+        match self {
+            Self::Gameplay => 0,
+            Self::Crosshair => 1,
+            Self::Hud => 2,
+            Self::Bed => 3,
+            Self::Container => 4,
+            Self::Chat => 5,
+            Self::Emote => 6,
+            Self::MobEffects => 7,
+            Self::Loading => 8,
+            Self::SignEditor => 9,
+            Self::CommandBlock => 10,
+            Self::ServerForm => 11,
+            Self::DataDriven => 12,
+            Self::Menu(_) => 13,
+            Self::ServerSettingsForm => 14,
+            Self::Credits => 15,
+            Self::ResourcePackLoading => 16,
+        }
+    }
+
     /// Whether both draw one vanilla screen (menu tabs share theirs).
     fn same_screen(self, other: Self) -> bool {
-        use launcher::menu::menu_reference;
+        use launcher::menu::flow::menu_reference;
         match (self, other) {
             (Self::Menu(a), Self::Menu(b)) => {
                 a == b || menu_reference(a).is_some_and(|r| menu_reference(b) == Some(r))
@@ -79,7 +128,7 @@ impl Scene {
 }
 
 /// What the host shows beyond [`UiRuntime`]'s own state.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneHost {
     /// The visible menu screen.
     pub menu: Option<MenuScreen>,
@@ -141,6 +190,33 @@ impl ScreenSettingsTable {
 }
 
 impl UiRuntime {
+    /// Closes an entity-backed storage window beyond the configured distance from its owner.
+    pub fn close_distant_entity_storage(
+        &mut self,
+        player: &mut player_state::PlayerState,
+        player_position: [f64; 3],
+        entity_position: Option<[f32; 3]>,
+    ) {
+        let ledger = player.inventory.ledger();
+        if !self.inventory_open()
+            || ledger.window_kind() != Some(protocol::WindowKind::Storage)
+            || ledger.window_actor().is_none()
+        {
+            return;
+        }
+        let Some(entity_position) = entity_position else {
+            return;
+        };
+        let distance_squared: f64 = player_position
+            .into_iter()
+            .zip(entity_position)
+            .map(|(player, entity)| (player - f64::from(entity)).powi(2))
+            .sum();
+        if distance_squared > ENTITY_STORAGE_CLOSE_DISTANCE.powi(2) {
+            self.close_inventory(player);
+        }
+    }
+
     #[cfg(test)]
     pub fn set_screen_settings(&mut self, table: Arc<ScreenSettingsTable>) {
         self.screen_settings = table;
@@ -151,11 +227,13 @@ impl UiRuntime {
         &mut self,
         loading: Option<ui::LoadingStage>,
         table: Arc<ScreenSettingsTable>,
-    ) {
-        self.loading_screen = loading;
+    ) -> bool {
+        let mut changed = std::mem::replace(&mut self.loading_screen, loading) != loading;
         if !Arc::ptr_eq(&table, &self.screen_settings) {
             self.screen_settings = table;
+            changed = true;
         }
+        changed
     }
 
     /// The screens up this frame, bottom first.
@@ -194,6 +272,23 @@ impl UiRuntime {
             .rev()
             .take_while(|scene| scene.key != Scene::Gameplay)
             .all(|scene| !scene.settings.absorbs_input)
+    }
+
+    /// The scene that takes keyboard and pointer input: the top of the stack. Gameplay stands for
+    /// its overlays, and for a stack with nothing up.
+    pub fn input_scene(
+        &self,
+        player_runtime: &player_state::PlayerState,
+        host: SceneHost,
+    ) -> Scene {
+        let mut top = Scene::Gameplay;
+        self.visit_scenes_in(
+            player_runtime,
+            host,
+            &ScreenSettingsTable::default(),
+            |scene, _| top = scene,
+        );
+        top
     }
 
     /// Whether a screen other than `own` is up over the world, whatever its pack input policy:
@@ -263,6 +358,17 @@ impl UiRuntime {
             .is_showing_menu
     }
 
+    /// Whether the command block editor, open or asked for earlier in the server's order, counts
+    /// as a menu, by the same rule as a container.
+    pub(super) fn command_block_shows_menu(&self) -> bool {
+        (self.command_block().is_open() || self.command_block().requested())
+            && self
+                .screen_settings
+                .get(ui_screens::command_block_screen::COMMAND_BLOCK_SCREEN)
+                .unwrap_or_default()
+                .is_showing_menu
+    }
+
     pub fn note_player_hurt(&mut self) {
         self.session.hurt_pending = true;
     }
@@ -279,8 +385,9 @@ pub struct SceneClocks {
 }
 
 impl SceneClocks {
-    /// Notes `stack` (bottom first) as this frame's scenes at `now` seconds.
-    pub fn observe(&mut self, stack: &[Scene], now: f64) {
+    /// Notes `stack` (bottom first) as this frame's scenes, at `now` seconds, which is read only
+    /// when a screen enters.
+    pub fn observe(&mut self, stack: &[Scene], now: impl Fn() -> f64) {
         if !std::mem::replace(&mut self.started, true) {
             self.previous.clear();
             self.previous.extend_from_slice(stack);
@@ -300,7 +407,7 @@ impl SceneClocks {
             };
             self.entered
                 .retain(|(open, name, _)| !(open.same_screen(*scene) && *name == event));
-            self.entered.push((*scene, event, now));
+            self.entered.push((*scene, event, now()));
         }
         self.entered.retain_mut(|(open, _, _)| {
             match stack.iter().find(|scene| scene.same_screen(*open)) {
@@ -333,8 +440,12 @@ fn form_screen(entry: &super::ServerFormEntry) -> &'static str {
 }
 
 impl UiRuntime {
-    /// Closes the top scene when the player is hurt and its screen asks for it. Chat stays
-    /// open: vanilla keeps typing uninterrupted when hit, though its chat screen sets the flag.
+    /// Whether damage waits for [`Self::close_scenes_on_player_hurt`].
+    pub const fn hurt_pending(&self) -> bool {
+        self.session.hurt_pending
+    }
+
+    /// Closes eligible top scenes when the player is hurt. Chat and containers stay open.
     pub fn close_scenes_on_player_hurt(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
@@ -345,9 +456,6 @@ impl UiRuntime {
         }
         let host = SceneHost::of(menu, self);
         match self.scenes(player_runtime, host).closes_on_hurt() {
-            Some(Scene::Container) => {
-                self.close_inventory(player_runtime);
-            }
             Some(Scene::SignEditor) => self.sign_editor_mut().close_on_hurt(),
             Some(Scene::MobEffects) => self.close_mob_effect_screen(),
             _ => {}

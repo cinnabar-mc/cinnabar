@@ -207,6 +207,7 @@ pub(super) fn configure_replacement(
         .is_some_and(|pack| replacement_ready(pack, cameras.iter(), geometry.as_deref(), &states));
     drawn.set_if_neq(ShaderPackDrawnCategories {
         terrain: replaces,
+        far_terrain: replaces && !pack.far_terrain,
         actors: replaces,
         block_entities: replaces,
         hand: replaces,
@@ -266,7 +267,7 @@ fn prepare_views(
         .map(|profiler| profiler.time(RuntimeStage::ShaderpackUniforms));
     let hand_fov = hand
         .as_ref()
-        .and_then(|hand| hand.frame.as_ref())
+        .and_then(|hand| hand.frame())
         .map_or(DEFAULT_HAND_FOV_DEGREES.to_radians(), |frame| {
             frame.fov_radians
         });
@@ -400,8 +401,10 @@ impl TerrainDraws for ViewTerrain<'_> {
         pass: &mut TrackedRenderPass<'w>,
         category: GeometryCategory,
         shadow: bool,
+        reads_draw_indices: bool,
     ) -> u32 {
-        self.geometry.draw(pass, category, self.view, shadow)
+        self.geometry
+            .draw(pass, category, self.view, shadow, reads_draw_indices)
     }
 
     fn emulation_inputs<'a>(
@@ -681,6 +684,7 @@ pub(super) fn build(app: &mut App) {
     app.init_resource::<ShaderPackRequest>()
         .init_resource::<ShaderPackStatus>()
         .init_resource::<render_scene::shaderpack::ShaderPackWarnings>()
+        .init_resource::<render_scene::shaderpack::ShaderPackFarTerrain>()
         .init_resource::<ShaderPackLoadProgress>()
         .init_resource::<ShaderPackSettledRevision>()
         .init_resource::<ShaderPackFrameInputs>()

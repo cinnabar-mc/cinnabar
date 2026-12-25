@@ -1,18 +1,29 @@
 //! Gameplay touch controls: each finger keeps the control it pressed until it lifts.
 
+use std::time::Duration;
+
 use bevy::{
-    ecs::message::{MessageCursor, Messages},
+    ecs::{
+        message::{MessageCursor, Messages},
+        system::SystemParam,
+    },
     input::touch::{TouchInput, TouchPhase, Touches},
-    prelude::{Local, Query, Res, ResMut, With},
+    prelude::{Local, Query, Real, Res, ResMut, Time, With},
     window::{PrimaryWindow, Window},
 };
 use semantic_input::{TouchContact, TouchControlRegion, TouchControlState, touch};
 
-use crate::semantic_controls::SemanticTouchTargets;
+use crate::{
+    camera::freeform_pick::FreeformPickPoint,
+    semantic_controls::{SemanticTouchTargets, TouchFood},
+};
 use client_shell::{
     menu::MenuRuntime,
     ui_resources::{UiPresentationResource, UiRuntimeResource},
 };
+
+pub(crate) mod world_gestures;
+use world_gestures::{WorldTarget, WorldTouches};
 
 /// Look strength per viewport fraction dragged, wider across for a landscape screen.
 /// Provisional until measured against the native touch look curve.
@@ -27,6 +38,8 @@ struct TouchFrame {
     pressed: Vec<u16>,
     /// Mod buttons whose finger lifted inside them, in completion order.
     mod_taps: Vec<u16>,
+    /// Fingers cancelled this frame, whose ids may already carry a new press.
+    cancelled: Vec<u64>,
 }
 
 /// Dropdown choices retain their contact for pressed feedback until a completed tap.
@@ -115,10 +128,93 @@ fn apply_touch_events(
                     frame.lifted.push(sample);
                 }
             }
-            TouchPhase::Canceled => state.release(id),
+            TouchPhase::Canceled => {
+                state.release(id);
+                frame.cancelled.push(id);
+            }
         }
     }
     Ok(frame)
+}
+
+/// Return the selected food only when a world touch can start eating it.
+fn edible_food(
+    held: &[TouchContact],
+    player: &client_state::PlayerRuntime,
+    stream: &chunk_pipeline::WorldStream,
+) -> Option<TouchFood> {
+    if !held
+        .iter()
+        .any(|sample| sample.hit_id == Some(touch::LOOK_SURFACE))
+    {
+        return None;
+    }
+    let item = player.selected_stack()?.network_id;
+    let profile = stream.authority().item_use_profile(item);
+    if profile.consumption != assets::item_use::ItemConsumption::Eat {
+        return None;
+    }
+    let creative = player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Creative);
+    if !creative
+        && !gameplay::item_use::selection::needs_met(
+            player,
+            stream.authority(),
+            profile.requirement,
+        )
+    {
+        return None;
+    }
+    Some(TouchFood {
+        slot: player.selected_hotbar_slot()?,
+        item,
+    })
+}
+
+fn scale_touch_look(sample: TouchContact) -> TouchContact {
+    if sample.hit_id.is_some_and(touch::is_look_source) {
+        TouchContact {
+            delta: [
+                sample.delta[0] * LOOK_GAIN[0],
+                sample.delta[1] * LOOK_GAIN[1],
+            ],
+            ..sample
+        }
+    } else {
+        sample
+    }
+}
+
+/// What world touches read and publish.
+#[derive(SystemParam)]
+pub(crate) struct WorldTouchContext<'w, 's> {
+    touches: Local<'s, WorldTouches>,
+    melee: Option<Res<'w, crate::melee::MeleeTarget>>,
+    time: Option<Res<'w, Time<Real>>>,
+    point: Option<ResMut<'w, FreeformPickPoint>>,
+}
+
+impl WorldTouchContext<'_, '_> {
+    /// Forgets the world fingers and their pick when gameplay loses input.
+    fn forget(&mut self) {
+        self.touches.clear();
+        self.publish_point(None);
+    }
+
+    fn publish_point(&mut self, point: Option<[f32; 2]>) {
+        if let Some(published) = self.point.as_mut() {
+            published.0 = point;
+        }
+    }
+
+    /// What the previous frame's ray found, which a finger still on it points at.
+    fn target(&self) -> WorldTarget {
+        use gameplay::melee::Crosshair;
+        match self.melee.as_ref().and_then(|melee| melee.crosshair) {
+            Some(Crosshair::Actor(_)) => WorldTarget::Actor,
+            Some(Crosshair::Block) => WorldTarget::Block,
+            Some(Crosshair::Miss) | None => WorldTarget::Nothing,
+        }
+    }
 }
 
 #[allow(
@@ -138,7 +234,8 @@ pub(crate) fn drive_gameplay_touch_targets(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut state: Local<TouchControlState>,
     mut mod_button_epoch: Local<u64>,
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    world: Option<Res<session_world::ClientWorld>>,
+    mut world_touches: WorldTouchContext,
 ) {
     targets.release_all();
     // Every event is consumed each frame, so none replays once gameplay regains input.
@@ -148,6 +245,7 @@ pub(crate) fn drive_gameplay_touch_targets(
         .unwrap_or_default();
     let Some(mut presentation) = presentation.filter(|view| view.touch_controls_enabled()) else {
         state.clear();
+        world_touches.forget();
         return;
     };
     let gameplay = match (player.as_deref(), windows.single()) {
@@ -159,8 +257,10 @@ pub(crate) fn drive_gameplay_touch_targets(
     };
     let (Some(window), Some(mut player)) = (gameplay, player) else {
         state.clear();
-        presentation.set_touch_contacts(Vec::new());
-        presentation.close_touch_utilities();
+        world_touches.forget();
+        client_shell::ui_resources::update(&mut presentation, |presentation| {
+            presentation.set_touch_contacts(Vec::new()) | presentation.close_touch_utilities()
+        });
         return;
     };
     // Panels and modals over the world own touches, so mod buttons beneath them never fire.
@@ -191,9 +291,10 @@ pub(crate) fn drive_gameplay_touch_targets(
             (event.id, event.phase, position)
         });
     let TouchFrame {
-        lifted,
+        mut lifted,
         pressed,
         mod_taps,
+        cancelled,
     } = match apply_touch_events(&mut state, events, |position| {
         presentation.gameplay_touch_region(position, size)
     }) {
@@ -203,7 +304,7 @@ pub(crate) fn drive_gameplay_touch_targets(
                 touch::INVENTORY => {
                     let authority = world
                         .as_deref()
-                        .and_then(|world| world.stream.as_ref())
+                        .and_then(|world| world.stream())
                         .map(|stream| stream.authority());
                     let _ = ui
                         .toggle_inventory(&mut player, authority.map(|world| world.inventory_ui()));
@@ -220,7 +321,9 @@ pub(crate) fn drive_gameplay_touch_targets(
                     ui.toggle_touch_player_list();
                     presentation.close_touch_utilities();
                 }
-                touch::DISMISS_UTILITIES => presentation.close_touch_utilities(),
+                touch::DISMISS_UTILITIES => {
+                    presentation.close_touch_utilities();
+                }
                 touch::EMOTE => {
                     ui.emotes_mut().open();
                     presentation.close_touch_utilities();
@@ -240,6 +343,7 @@ pub(crate) fn drive_gameplay_touch_targets(
                 touches.clear_just_pressed(id);
             }
             state.clear();
+            world_touches.forget();
             presentation.set_touch_contacts(Vec::new());
             return;
         }
@@ -254,31 +358,47 @@ pub(crate) fn drive_gameplay_touch_targets(
             presentation.complete_mod_touch_tap(hit_id);
         }
     }
-    let held = state.sample();
-    presentation.set_touch_contacts(held.clone());
-    let look_scaled = |sample: TouchContact| {
-        if sample.hit_id == Some(touch::LOOK_SURFACE) {
-            TouchContact {
-                delta: [
-                    sample.delta[0] * LOOK_GAIN[0],
-                    sample.delta[1] * LOOK_GAIN[1],
-                ],
-                ..sample
-            }
-        } else {
-            sample
+    let mut held = state.sample();
+    if presentation.touch_control_mode().interacts_by_touch() {
+        let now = world_touches
+            .time
+            .as_ref()
+            .map_or(Duration::ZERO, |time| time.elapsed());
+        let target = world_touches.target();
+        for id in cancelled {
+            world_touches.touches.cancel(id);
         }
-    };
+        let food = world
+            .as_deref()
+            .and_then(|world| edible_food(&held, &player, world.stream()?));
+        let frame = world_touches
+            .touches
+            .apply(&mut held, &mut lifted, now, size, target, food);
+        targets.food_hold = frame.food_hold;
+        for hit_id in frame.pressed {
+            targets.press(hit_id);
+        }
+        for pulse in frame.pulses {
+            targets.pulse(pulse);
+        }
+        world_touches.publish_point(frame.point);
+    } else {
+        world_touches.forget();
+    }
+    // Fingers that rest keep the presentation unchanged, so publication may repeat the last frame.
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        presentation.set_touch_contacts(held.clone())
+    });
     for sample in held
         .iter()
         .filter(|sample| !sample.hit_id.is_some_and(completes_on_release))
         .cloned()
-        .map(look_scaled)
+        .map(scale_touch_look)
     {
         targets.set_sample(&sample);
     }
     // A lifted contact whose id already carries a new press routes as that press instead.
-    for sample in lifted.into_iter().map(look_scaled) {
+    for sample in lifted.into_iter().map(scale_touch_look) {
         if !held
             .iter()
             .any(|other| other.contact_id == sample.contact_id)
@@ -301,6 +421,66 @@ mod tests {
                 max: [1.0; 2],
             },
         })
+    }
+
+    #[test]
+    fn lifted_idle_look_finger_leaves_the_first_button_drag_delta_intact() {
+        use semantic_input::{DeviceFrame, SemanticInputRouter};
+
+        let bounds = TouchBounds {
+            min: [0.0; 2],
+            max: [1.0; 2],
+        };
+        let mut state = TouchControlState::default();
+        assert!(state.begin(
+            1,
+            [0.2, 0.8],
+            1,
+            Some(TouchControlRegion {
+                hit_id: touch::ATTACK,
+                bounds,
+            })
+        ));
+        assert!(state.begin(
+            2,
+            [0.6, 0.4],
+            2,
+            Some(TouchControlRegion {
+                hit_id: touch::LOOK_SURFACE,
+                bounds,
+            })
+        ));
+        let lifted = state.end(2).unwrap();
+        assert!(state.move_to(1, [0.3, 0.8], 3));
+
+        let mut targets = SemanticTouchTargets::default();
+        targets.pulse(scale_touch_look(lifted));
+        let mut touches: Vec<_> = state.sample().into_iter().map(scale_touch_look).collect();
+        touches.extend(targets.take_pulses());
+        let mut router = SemanticInputRouter::default();
+        router
+            .route(DeviceFrame {
+                touches,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(router.finalize().unwrap().look_delta[0] > 0.0);
+    }
+
+    /// A cancellation is reported even when the id presses again in the same frame.
+    #[test]
+    fn a_cancelled_id_that_presses_again_is_reported() {
+        let mut state = TouchControlState::default();
+        let at = [0.5, 0.5];
+        apply_touch_events(&mut state, [(3, TouchPhase::Started, at)], stick).unwrap();
+        let frame = apply_touch_events(
+            &mut state,
+            [(3, TouchPhase::Canceled, at), (3, TouchPhase::Started, at)],
+            stick,
+        )
+        .unwrap();
+        assert_eq!(frame.cancelled, [3]);
+        assert_eq!(state.sample().len(), 1);
     }
 
     /// Android may end a finger and reuse its id for a new press before the next update.
@@ -616,5 +796,145 @@ mod tests {
         let lifted =
             apply_touch_events(&mut state, [(2, TouchPhase::Ended, inside)], controls).unwrap();
         assert!(lifted.mod_taps.is_empty());
+    }
+
+    #[test]
+    fn action_button_drag_look_routes_through_gameplay_touch_with_deadzone_and_release() {
+        use semantic_input::{
+            ACTION_BUTTON_DRAG_DEADZONE, Action, DeviceFrame, SemanticInputRouter,
+        };
+
+        let controls = |position: [f32; 2]| {
+            let (hit_id, min, max) = if position[0] < 0.3 {
+                (touch::JOYSTICK, [0.0, 0.0], [0.3, 1.0])
+            } else if position[0] > 0.7 {
+                (touch::ATTACK, [0.7, 0.5], [1.0, 1.0])
+            } else {
+                (touch::LOOK_SURFACE, [0.0, 0.0], [1.0, 1.0])
+            };
+            Some(TouchControlRegion {
+                hit_id,
+                bounds: TouchBounds { min, max },
+            })
+        };
+
+        let mut state = TouchControlState::default();
+        let mut router = SemanticInputRouter::default();
+        let mut seq = 1_u64;
+        let mut route_samples = |samples: Vec<TouchContact>| {
+            let touches = samples
+                .into_iter()
+                .map(scale_touch_look)
+                .map(|mut contact| {
+                    contact.activity_sequence = seq;
+                    seq += 1;
+                    contact
+                })
+                .collect();
+            router
+                .route(DeviceFrame {
+                    touches,
+                    ..DeviceFrame::default()
+                })
+                .unwrap();
+            router.finalize().unwrap()
+        };
+
+        // 1. Start on ATTACK and jitter inside deadzone -> held, zero look_delta.
+        let attack_origin = [0.85, 0.75];
+        apply_touch_events(
+            &mut state,
+            [
+                (1, TouchPhase::Started, attack_origin),
+                (
+                    1,
+                    TouchPhase::Moved,
+                    [
+                        attack_origin[0] + ACTION_BUTTON_DRAG_DEADZONE * 0.5,
+                        attack_origin[1],
+                    ],
+                ),
+            ],
+            controls,
+        )
+        .unwrap();
+        let within_deadzone = route_samples(state.sample());
+        assert!(within_deadzone.phases[Action::Attack as usize].held);
+        assert_eq!(within_deadzone.look_delta, [0.0; 2]);
+
+        // 2. Drag past deadzone -> ATTACK stays held AND camera pans.
+        apply_touch_events(
+            &mut state,
+            [(
+                1,
+                TouchPhase::Moved,
+                [attack_origin[0] + 0.06, attack_origin[1] - 0.04],
+            )],
+            controls,
+        )
+        .unwrap();
+        let past_deadzone = route_samples(state.sample());
+        assert!(past_deadzone.phases[Action::Attack as usize].held);
+        assert!(past_deadzone.look_delta[0] > 0.0 && past_deadzone.look_delta[1] < 0.0);
+
+        // 3. Cancel contact -> releases both ATTACK and look stream.
+        apply_touch_events(
+            &mut state,
+            [(1, TouchPhase::Canceled, [0.9, 0.7])],
+            controls,
+        )
+        .unwrap();
+        let canceled = route_samples(state.sample());
+        assert!(!canceled.phases[Action::Attack as usize].held);
+        assert_eq!(canceled.look_delta, [0.0; 2]);
+
+        // 4. Dragging JOYSTICK moves player without emitting look_delta.
+        apply_touch_events(
+            &mut state,
+            [
+                (2, TouchPhase::Started, [0.15, 0.5]),
+                (2, TouchPhase::Moved, [0.25, 0.25]),
+            ],
+            controls,
+        )
+        .unwrap();
+        let stick = route_samples(state.sample());
+        assert!(stick.movement[0] > 0.0 && stick.movement[1] > 0.0);
+        assert_eq!(stick.look_delta, [0.0; 2]);
+        apply_touch_events(&mut state, [(2, TouchPhase::Ended, [0.25, 0.25])], controls).unwrap();
+
+        // 5. Ending ATTACK releases both ATTACK and look stream cleanly.
+        apply_touch_events(
+            &mut state,
+            [(3, TouchPhase::Started, attack_origin)],
+            controls,
+        )
+        .unwrap();
+        apply_touch_events(
+            &mut state,
+            [(
+                3,
+                TouchPhase::Moved,
+                [attack_origin[0] + 0.05, attack_origin[1]],
+            )],
+            controls,
+        )
+        .unwrap();
+        let dragged = route_samples(state.sample());
+        assert!(dragged.phases[Action::Attack as usize].held);
+        assert!(dragged.look_delta[0] > 0.0);
+        apply_touch_events(
+            &mut state,
+            [(
+                3,
+                TouchPhase::Ended,
+                [attack_origin[0] + 0.05, attack_origin[1]],
+            )],
+            controls,
+        )
+        .unwrap();
+        let ended = route_samples(state.sample());
+        assert!(!ended.phases[Action::Attack as usize].held);
+        assert_eq!(ended.look_delta, [0.0; 2]);
     }
 }

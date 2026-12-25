@@ -10,6 +10,8 @@ mod control_locked;
 mod cosmetic_particles;
 #[cfg(feature = "test-support")]
 mod crafting;
+mod creative_delete;
+mod crosshair_coverage;
 #[cfg(feature = "test-support")]
 mod data_driven;
 mod edit_selection;
@@ -17,16 +19,18 @@ mod edit_selection;
 mod form_overlap;
 #[cfg(feature = "test-support")]
 mod menu_keyboard;
+#[cfg(feature = "test-support")]
+mod npc_dialogue;
 mod panorama;
-mod saturation_overlap;
 #[cfg(feature = "test-support")]
 mod settings_draft;
-mod sprite_outline;
 mod tiled_image;
 #[cfg(feature = "test-support")]
 mod touch_editor;
 #[cfg(feature = "test-support")]
 mod touch_utilities;
+#[cfg(feature = "test-support")]
+mod trims;
 
 use std::{
     collections::HashMap,
@@ -84,12 +88,17 @@ impl RemoteSource for Offline {
 /// Paints a named state at fixed times and encodes deterministic RGBA PNG bytes.
 #[cfg(test)]
 pub fn png(state: &State, dir: &Path) -> Result<Vec<u8>, Error> {
-    png_at(state, dir, CAPTURE_SECONDS)
+    png_at(state, dir, CAPTURE_SECONDS, None)
 }
 
 /// Samples caller-owned UI and cosmetic animation time without reading the clock.
-pub fn png_at(state: &State, dir: &Path, seconds: f64) -> Result<Vec<u8>, Error> {
-    png_fixture(state, (state.fixture)(), dir, seconds, None)
+pub fn png_at(
+    state: &State,
+    dir: &Path,
+    seconds: f64,
+    resource_pack: Option<&Path>,
+) -> Result<Vec<u8>, Error> {
+    png_fixture(state, (state.fixture)(), dir, seconds, resource_pack)
 }
 
 /// Renders an authored panel at an explicit animation sample without creating a window.
@@ -125,14 +134,12 @@ fn png_fixture(
     seconds: f64,
     resource_pack: Option<&Path>,
 ) -> Result<Vec<u8>, Error> {
-    if let Fixture::MaskRegression = &fixture {
-        return saturation_overlap::regression_png(state.size);
+    #[cfg(feature = "test-support")]
+    if let Fixture::ArmorTrims { trimmed } = &fixture {
+        return trims::png(state.size, dir, resource_pack, *trimmed);
     }
-    if let Fixture::SpriteOutline { outline } = &fixture {
-        return sprite_outline::png(state.size, *outline);
-    }
-    if let Fixture::SaturationOverlap { crop, source_alpha } = &fixture {
-        return saturation_overlap::png(state.size, *crop, *source_alpha);
+    if let Fixture::CrosshairCoverage { fixed } = &fixture {
+        return crosshair_coverage::png(state.size, *fixed, resource_pack);
     }
     if let Fixture::TiledImage { scale } = &fixture {
         return tiled_image::png(state.size, *scale);
@@ -152,6 +159,10 @@ fn png_fixture(
     #[cfg(feature = "test-support")]
     if matches!(&fixture, Fixture::FormOverlap) {
         return form_overlap::png(state, dir);
+    }
+    #[cfg(feature = "test-support")]
+    if matches!(&fixture, Fixture::NpcDialogue) {
+        return npc_dialogue::png(state, dir);
     }
     #[cfg(feature = "test-support")]
     if let Fixture::DataDriven(screen) = &fixture {
@@ -174,25 +185,28 @@ fn png_fixture(
         return touch_utilities::png(state, dir, *view);
     }
     #[cfg(feature = "test-support")]
-    if let Fixture::BedrockHotbar { raised } = &fixture {
-        return bedrock_hotbar::png(state, dir, *raised);
+    if let Fixture::BedrockHotbar { raised, touch } = &fixture {
+        return bedrock_hotbar::png(state, dir, *raised, *touch);
     }
     let menu = matches!(
         &fixture,
-        Fixture::Menu(_) | Fixture::Loading(_) | Fixture::ResourcePackLoading
+        Fixture::Menu(_)
+            | Fixture::Loading(_)
+            | Fixture::ResourcePackLoading
+            | Fixture::ReplayEditor(_)
     );
     let show_panorama = match &fixture {
         Fixture::Menu(view) => view.out_of_game(),
         Fixture::Loading(stage) => stage.is_world_entry(),
         Fixture::ResourcePackLoading => false,
         Fixture::Chat { .. }
-        | Fixture::TabList(_)
+        | Fixture::TabList(..)
         | Fixture::EditSelection
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::SpriteOutline { .. }
+        | Fixture::ReplayEditor(_)
+        | Fixture::CrosshairCoverage { .. }
         | Fixture::Toast { .. }
         | Fixture::BackupFont
+        | Fixture::CreativeCatalogDelete
         | Fixture::TiledImage { .. }
         | Fixture::ModPanel(..)
         | Fixture::HudSurface(..) => false,
@@ -201,20 +215,22 @@ fn png_fixture(
         | Fixture::TouchUtilities(..)
         | Fixture::BedrockHotbar { .. }
         | Fixture::CraftOverlap { .. }
-        | Fixture::CursorDurability
+        | Fixture::CursorDurability { .. }
         | Fixture::FormOverlap
         | Fixture::FormHandoff { .. }
+        | Fixture::NpcDialogue
         | Fixture::DataDriven(_)
         | Fixture::SettingsDraft
         | Fixture::MenuKeyboard
         | Fixture::ControlLocked
-        | Fixture::CosmeticParticles { .. } => false,
+        | Fixture::CosmeticParticles { .. }
+        | Fixture::ArmorTrims { .. } => false,
     };
     let mut carriers = carriers::load(dir, menu || matches!(&fixture, Fixture::BackupFont))?;
     #[cfg(feature = "test-support")]
     let craft_icons = matches!(
         &fixture,
-        Fixture::CraftOverlap { .. } | Fixture::CursorDurability
+        Fixture::CraftOverlap { .. } | Fixture::CursorDurability { .. }
     )
     .then(|| crafting::icons(&mut carriers.pages))
     .transpose()?;
@@ -243,20 +259,24 @@ fn png_fixture(
         renderers: &mut [],
     };
     match fixture {
+        Fixture::CreativeCatalogDelete => {
+            let mut engine = json_engine(&carriers)?;
+            creative_delete::paint(&engine, &mut frame)?;
+            add_server_pages(&mut engine, &mut carriers.pages);
+        }
         Fixture::BackupFont => {
             let engine = json_engine(&carriers)?;
             backup_font::paint(&engine, &mut frame)?;
         }
-        Fixture::SpriteOutline { .. }
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::TiledImage { .. } => {
+        Fixture::CrosshairCoverage { .. } | Fixture::TiledImage { .. } => {
             unreachable!("asset-free capture returned above")
         }
         #[cfg(feature = "test-support")]
         Fixture::CosmeticParticles { .. }
+        | Fixture::ArmorTrims { .. }
         | Fixture::FormOverlap
         | Fixture::FormHandoff { .. }
+        | Fixture::NpcDialogue
         | Fixture::DataDriven(_)
         | Fixture::SettingsDraft
         | Fixture::MenuKeyboard
@@ -265,9 +285,15 @@ fn png_fixture(
             unreachable!("specialized capture returned above")
         }
         #[cfg(feature = "test-support")]
-        Fixture::CursorDurability => {
+        Fixture::CursorDurability { controller } => {
             let mut engine = json_engine(&carriers)?;
-            crafting::paint_cursor(&engine, &carriers.lang, &craft_icons.unwrap(), &mut frame)?;
+            crafting::paint_cursor(
+                &engine,
+                &carriers.lang,
+                &craft_icons.unwrap(),
+                controller,
+                &mut frame,
+            )?;
             add_server_pages(&mut engine, &mut carriers.pages);
         }
         #[cfg(feature = "test-support")]
@@ -380,8 +406,15 @@ fn png_fixture(
         }
         Fixture::Menu(view) => {
             carriers::validate_oreui(dir)?;
-            let images = oreui::images::load_optional_oreui_images(dir)
+            let mut images = oreui::images::load_optional_oreui_images(dir)
                 .ok_or_else(|| Error::Invalid("OreUI artwork is unusable; make assets".into()))?;
+            oreui::images::panorama::install(
+                &mut images,
+                Some(&carriers.ui),
+                render_model::MAX_UI_FIXED_TEXTURE_BYTES.saturating_sub(
+                    carriers::fixed_texture_bytes(&carriers.font, &carriers.pages),
+                ),
+            );
             let first = carriers.pages.len() as u16;
             let mut artwork: HashMap<_, _> = images
                 .sprites
@@ -420,7 +453,7 @@ fn png_fixture(
                 rgba: logo.into_raw().into(),
             });
             cosmetic_icons(&mut artwork, &mut carriers.pages, seconds);
-            mod_icons(&view, &mut artwork, &mut carriers.pages)?;
+            menu_icons(&view, &mut artwork, &mut carriers.pages)?;
             let character_page = (view.screen == launcher::menu::MenuScreen::Home)
                 .then(|| character::texture(dir, &mut carriers.pages))
                 .transpose()?;
@@ -491,10 +524,11 @@ fn png_fixture(
                 }
             }
         }
-        Fixture::TabList(rows) => {
+        Fixture::TabList(rows, header) => {
             carriers::install_default_skin(dir)?;
             let mut engine = json_engine(&carriers)?;
             let mut list = PlayerList::default();
+            list.set_header(header);
             for now in [0.0, seconds] {
                 frame.nodes.clear();
                 *frame.next = 1;
@@ -503,6 +537,23 @@ fn png_fixture(
                     .map_err(|error| error.to_string())?;
             }
             add_server_pages(&mut engine, &mut carriers.pages);
+        }
+        Fixture::ReplayEditor(editor) => {
+            carriers::validate_oreui(dir)?;
+            let images = oreui::images::load_optional_oreui_images(dir)
+                .ok_or_else(|| Error::Invalid("OreUI artwork is unusable; make assets".into()))?;
+            let first = carriers.pages.len() as u16;
+            carriers.pages.extend(images.pages.iter().map(|page| Page {
+                repeat_content: None,
+                width: page.dimensions[0],
+                height: page.dimensions[1],
+                rgba: Arc::clone(&page.pixels),
+            }));
+            let view = launcher::menu::MenuView::new(true, String::new());
+            frame.now = seconds;
+            oreui_screen(first, images)
+                .paint_replay_editor(&view, &editor, size, &mut frame)
+                .map_err(|error| error.to_string())?;
         }
         Fixture::Loading(stage) => {
             carriers::validate_oreui(dir)?;
@@ -579,9 +630,10 @@ fn png_fixture(
         Fixture::Chat {
             draft,
             suggestions,
-            messages,
+            mut messages,
             options,
             server_hover,
+            receive_while_scrolled,
         } => {
             let mut engine = json_engine(&carriers)?;
             #[cfg(feature = "test-support")]
@@ -595,7 +647,7 @@ fn png_fixture(
             frame.now = seconds;
             let mut screen = ChatScreen::default();
             screen.settings.set_snapshot((options, None));
-            for now in [0.0, seconds, seconds] {
+            for (step, now) in [0.0, seconds, seconds].into_iter().enumerate() {
                 frame.nodes.clear();
                 *frame.next = 1;
                 frame.now = now;
@@ -606,6 +658,7 @@ fn png_fixture(
                             local_player: "Alex",
                             editor: &editor,
                             messages: &messages,
+                            first_message_id: 1,
                             suggestions: &suggestions,
                             usage: None,
                             selected_suggestion: Some(0),
@@ -616,6 +669,20 @@ fn png_fixture(
                         &mut frame,
                     )
                     .map_err(|error| error.to_string())?;
+                if receive_while_scrolled {
+                    if step == 0 {
+                        screen.scroll(120.0, true);
+                    } else if step == 1 {
+                        messages.push_back(ui::ChatMessage {
+                            fifo_sequence: messages.back().map_or(1, |row| row.fifo_sequence + 1),
+                            received_millis: 0,
+                            kind: ui::ChatMessageKind::System,
+                            source: None,
+                            message: "NEW incoming message: this longer row wraps while the reader is looking at older messages.".into(),
+                            parameters: Arc::from([]),
+                        });
+                    }
+                }
                 if server_hover == Some(true)
                     && let Some(caption) = screen.nodes().iter().find(|node| node.name == "caption")
                 {
@@ -769,51 +836,56 @@ fn collect_textures(value: &serde_json::Value, paths: &mut std::collections::BTr
 
 /// Appends the server atlas pages after painting; page order comes from the atlas.
 fn add_server_pages(engine: &mut FormEngine, pages: &mut Vec<Page>) {
+    if engine.take_server_pages().is_none() {
+        return;
+    }
     let first = pages.len();
-    if let Some(server) = engine.take_server_pages() {
-        let server = server
-            .iter()
-            .map(|page| {
-                let [width, height] = page.dimensions();
-                Page {
-                    repeat_content: page.repeat_content(),
-                    width,
-                    height,
-                    rgba: page.pixels().into(),
-                }
-            })
-            .collect::<Vec<_>>();
-        pages.resize_with(first + ui_engine::pages::SERVER_UI_PAGE, Page::white);
-        pages.extend(server);
-        if !engine.server_sheet_pages.is_empty() {
-            pages.resize_with(
-                first + render_model::UI_NATIVE_SHEET_PAGE_OFFSET,
-                Page::white,
-            );
-            pages.extend(engine.server_sheet_pages.iter().map(|page| {
-                let [width, height] = page.dimensions();
-                Page {
-                    repeat_content: page.repeat_content(),
-                    width,
-                    height,
-                    rgba: page.pixels().into(),
-                }
-            }));
+    for (offset, server) in [
+        (ui_engine::pages::SERVER_UI_PAGE, &engine.server_pages),
+        (
+            render_model::UI_NATIVE_SHEET_PAGE_OFFSET,
+            &engine.server_sheet_pages,
+        ),
+        (
+            render_model::UI_SERVER_IMAGE_PAGE_OFFSET,
+            &engine.server_slot_pages,
+        ),
+    ] {
+        if server.is_empty() {
+            continue;
         }
+        pages.resize_with(first + offset, Page::white);
+        pages.extend(server.iter().map(|page| {
+            let [width, height] = page.dimensions();
+            Page {
+                repeat_content: page.repeat_content(),
+                width,
+                height,
+                rgba: page.pixels().into(),
+            }
+        }));
     }
 }
 
-/// Gives each Mods-tab icon its own page under the key its card draws, as the client's
-/// artwork worker does.
-fn mod_icons(
+/// Gives each inline menu thumbnail its own page, as the client's artwork worker does.
+fn menu_icons(
     view: &launcher::menu::MenuView,
     artwork: &mut HashMap<String, ui::IconRef>,
     pages: &mut Vec<Page>,
 ) -> Result<(), Error> {
-    for item in &view.mods.library.installed {
-        let (Some(key), Some(png)) = (item.icon_key(), &item.metadata.icon) else {
-            continue;
-        };
+    let icons = view
+        .mods
+        .library
+        .installed
+        .iter()
+        .filter_map(|item| Some((item.icon_key()?, item.metadata.icon.as_ref()?)))
+        .chain(
+            view.storage
+                .cached
+                .iter()
+                .filter_map(|item| Some((item.icon_key(), item.icon.as_ref()?))),
+        );
+    for (key, png) in icons {
         let image = image::load_from_memory(png)
             .map_err(|error| error.to_string())?
             .to_rgba8();

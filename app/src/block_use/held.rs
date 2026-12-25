@@ -8,12 +8,17 @@ pub(super) fn maintain_block_use(
     mut runtime: ResMut<BlockUseRuntime>,
     mut swings: ResMut<SwingTracker>,
     mut item_use: ResMut<client_interaction::item_use::ItemUseRuntime>,
-    movement: Res<MovementTicker>,
+    mut movement: ResMut<MovementTicker>,
     physics: Option<Res<client_interaction::movement::LocalPhysicsController>>,
 ) {
     let pick = runtime.pick(&movement);
     let simulates_tick = physics.as_deref().is_some_and(|physics| {
-        gameplay::movement::frame_simulates_tick(physics, &movement, context.time.delta())
+        gameplay::movement::frame_simulates_tick(
+            physics,
+            &movement,
+            &context.locomotion,
+            context.time.delta(),
+        )
     });
     // The native hit buffer is cleared by the tick, including ticks without a due build.
     let picks = if simulates_tick {
@@ -65,6 +70,22 @@ pub(super) fn maintain_block_use(
         use_phase.pressed = false;
         use_phase.released = false;
     }
+    // Eating or another item use ignores block and actor use, held repeats included. A press
+    // it ignores does nothing at all: it stops no held action and is never kept for later.
+    let vetoed = item_use.vetoes_build_action(
+        &player_runtime,
+        context
+            .client_world
+            .stream()
+            .map(|stream| stream.authority()),
+    );
+    if context.food_hold.captured().is_some() {
+        runtime.clear_press();
+        use_phase = Default::default();
+    }
+    if vetoed {
+        use_phase.pressed = false;
+    }
     let attacking = crate::ordered_interactions::build_held(
         context.ordered.as_deref(),
         &context.input,
@@ -86,6 +107,10 @@ pub(super) fn maintain_block_use(
         attacking,
         movement.accepts_block_interactions(),
     ) {
+        return;
+    }
+    if vetoed {
+        runtime.clear_press();
         return;
     }
     // An attack in the same frame is handled first: the use waits until melee resolves it,
@@ -156,7 +181,7 @@ pub(super) fn maintain_block_use(
             trigger,
             &state,
         ) else {
-            runtime.record(trigger, due, tick, LocalUse::Nothing, clock);
+            runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
             continue;
         };
         let mut attempt =
@@ -167,7 +192,7 @@ pub(super) fn maintain_block_use(
             &mut runtime,
             &mut item_use,
             &mut swings,
-            &movement,
+            &mut movement,
             &mut attempt,
         );
     }
@@ -177,11 +202,12 @@ pub(super) fn maintain_block_use(
 pub(super) fn discard_tick_picks(
     time: Res<Time<Real>>,
     movement: Res<MovementTicker>,
+    locomotion: Res<client_interaction::movement::LocomotionState>,
     physics: Option<Res<client_interaction::movement::LocalPhysicsController>>,
     mut runtime: ResMut<BlockUseRuntime>,
 ) {
     if physics.as_deref().is_some_and(|physics| {
-        gameplay::movement::frame_simulates_tick(physics, &movement, time.delta())
+        gameplay::movement::frame_simulates_tick(physics, &movement, &locomotion, time.delta())
     }) {
         runtime.discard_pending_picks();
     }

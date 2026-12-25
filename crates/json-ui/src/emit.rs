@@ -90,6 +90,9 @@ pub enum Draw {
     Sprite {
         texture: String,
         uv: UvRect,
+        /// Whole image bounds relative to this piece's origin, for a shared pixel grid.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slice: Option<RectOut>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repeat: Option<SpriteRepeat>,
         color: [u8; 4],
@@ -147,13 +150,18 @@ pub struct StateGate {
     pub mask: u8,
 }
 
+impl StateGate {
+    /// Whether the controlling component shows this state child in the current view.
+    pub(crate) fn shown(&self, state: &crate::state::ViewState) -> bool {
+        self.mask & (1 << crate::widgets::state_index(state, &self.key)) != 0
+    }
+}
+
 impl DrawNode {
     /// Whether the node shows under `state`: every state child it sits under is
     /// the one its control shows.
     pub fn shown(&self, state: &crate::state::ViewState) -> bool {
-        self.gates
-            .iter()
-            .all(|gate| gate.mask & (1 << crate::widgets::state_index(state, &gate.key)) != 0)
+        self.gates.iter().all(|gate| gate.shown(state))
     }
 }
 
@@ -173,26 +181,28 @@ pub fn emit(root: &LaidOut, env: &LayoutEnv) -> Vec<DrawNode> {
 pub fn emit_gated(root: &LaidOut, env: &LayoutEnv) -> Vec<DrawNode> {
     let mut nodes = Vec::new();
     let mut order = 0usize;
-    let mut gates = Vec::new();
-    collect_gated(
-        root,
-        env,
-        &mut nodes,
-        &mut order,
-        &mut gates,
-        &mut Vec::new(),
-    );
+    visit_gated(root, |node, gates| {
+        let first = nodes.len();
+        emit_own(node, env, &mut nodes, &mut order);
+        for (_, _, drawn) in &mut nodes[first..] {
+            drawn.gates = gates.to_vec();
+        }
+    });
     nodes.sort_by_key(|(layer, index, _)| (*layer, *index));
     nodes.into_iter().map(|(_, _, node)| node).collect()
 }
 
+/// Visits every potentially shown control with the same inherited interaction gates as paint.
+pub(crate) fn visit_gated(root: &LaidOut, mut visit: impl FnMut(&LaidOut, &[StateGate])) {
+    collect_gated(root, &mut Vec::new(), &mut Vec::new(), &mut visit);
+}
+
+/// Carries state-target overrides through controls, including those without draw primitives.
 fn collect_gated(
     node: &LaidOut,
-    env: &LayoutEnv,
-    out: &mut Vec<(i32, usize, DrawNode)>,
-    order: &mut usize,
     gates: &mut Vec<StateGate>,
     pending: &mut Vec<(usize, StateGate)>,
+    visit: &mut impl FnMut(&LaidOut, &[StateGate]),
 ) {
     let gate = pending
         .iter()
@@ -206,11 +216,7 @@ fn collect_gated(
     }
     let gated = gate.is_some();
     gates.extend(gate);
-    let first = out.len();
-    emit_own(node, env, out, order);
-    for (_, _, drawn) in &mut out[first..] {
-        drawn.gates.clone_from(gates);
-    }
+    visit(node, gates);
     let before = pending.len();
     pending.extend(
         node.state_targets
@@ -227,7 +233,7 @@ fn collect_gated(
             }),
     );
     for child in &node.children {
-        collect_gated(child, env, out, order, gates, pending);
+        collect_gated(child, gates, pending, visit);
     }
     pending.truncate(before);
     if gated {
@@ -288,8 +294,7 @@ pub(crate) fn emit_own(
             .transform
             .map_or(paint, |transform| transform.bounds(paint));
         let clipped = painted.intersect(clip);
-        let floats =
-            matches!(&draw, Draw::Custom { renderer, .. } if renderer == "hover_text_renderer");
+        let floats = matches!(&draw, Draw::Custom { renderer, .. } if matches!(renderer.as_str(), "hover_text_renderer" | "paper_doll_renderer" | "hud_player_renderer" | "live_player_renderer"));
         let moves_geometry = node
             .anim
             .as_ref()
@@ -333,19 +338,13 @@ fn draws_for(node: &LaidOut, env: &LayoutEnv) -> Vec<(Rect, Draw)> {
             .is_none_or(|anim| anim.clip_direction.is_none())
     });
     match control.control_type.as_deref() {
-        Some("image") => match control.properties.get("texture").and_then(Value::as_str) {
+        Some("image") => match (sprite_texture(control), control.properties.get("texture")) {
+            (Some(path), _) => sprite_draws(control, rect, path, clip_ratio, env),
             // An empty texture (an unset binding) draws nothing, as in vanilla.
-            Some("") => Vec::new(),
-            Some(path) => sprite_draws(control, rect, path, clip_ratio, env),
-            None => solid_or_empty(control, rect),
+            (None, Some(Value::String(_))) => Vec::new(),
+            (None, _) => solid_or_empty(control, rect),
         },
-        // An `image_cycler` shows its first `images` entry until it cycles.
-        Some("image_cycler") => control
-            .properties
-            .get("images")
-            .and_then(Value::as_array)
-            .and_then(|images| images.first()?.get("texture_path")?.as_str())
-            .filter(|path| !path.is_empty())
+        Some("image_cycler") => sprite_texture(control)
             .map(|path| sprite_draws(control, rect, path, clip_ratio, env))
             .unwrap_or_default(),
         _ if crate::label::is_label(control) => vec![(rect, text_draw(control, node.enabled))],
@@ -354,6 +353,18 @@ fn draws_for(node: &LaidOut, env: &LayoutEnv) -> Vec<(Rect, Draw)> {
             .unwrap_or_default(),
         _ => Vec::new(),
     }
+}
+
+/// The texture path `control` draws as a sprite, if any.
+pub(crate) fn sprite_texture(control: &ResolvedControl) -> Option<&str> {
+    let path = match control.control_type.as_deref()? {
+        "image" => control.properties.get("texture")?.as_str(),
+        "image_cycler" => crate::component::current_entry(control)?
+            .get("texture_path")?
+            .as_str(),
+        _ => None,
+    };
+    path.filter(|path| !path.is_empty())
 }
 
 fn sprite_draws(
@@ -376,7 +387,9 @@ fn sprite_draws(
     {
         return Vec::new();
     }
-    crate::sprite::quads(control, rect, meta.as_ref(), clip_ratio)
+    let quads = crate::sprite::quads(control, rect, meta.as_ref(), clip_ratio);
+    let sliced = quads.len() > 1;
+    quads
         .into_iter()
         .map(|(dest, uv, repeat)| {
             (
@@ -384,6 +397,12 @@ fn sprite_draws(
                 Draw::Sprite {
                     texture: path.to_owned(),
                     uv,
+                    slice: sliced.then_some(RectOut {
+                        x: rect.x - dest.x,
+                        y: rect.y - dest.y,
+                        w: rect.w,
+                        h: rect.h,
+                    }),
                     repeat,
                     color,
                     filter,
@@ -403,9 +422,11 @@ fn image_color(control: &ResolvedControl) -> [u8; 4] {
 
 fn text_draw(control: &ResolvedControl, enabled: bool) -> Draw {
     let mut text = crate::label::text(control);
+    let mut options = crate::label::options(control);
     // A selected edit box's text target draws its blinking caret after the text.
     if crate::widgets::bound_bool(control, crate::component::CARET_PROPERTY) == Some(true) {
         text.push(crate::component::CARET_GLYPH);
+        options.caret = true;
     }
     Draw::Text {
         text,
@@ -414,7 +435,7 @@ fn text_draw(control: &ResolvedControl, enabled: bool) -> Draw {
         align: alignment(control),
         scale: crate::label::font_scale(control) as f32,
         localize: crate::label::localizes(control),
-        options: crate::label::options(control),
+        options,
     }
 }
 

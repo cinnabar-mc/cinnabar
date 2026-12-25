@@ -20,8 +20,8 @@ impl RemoteSource for Offline {
     }
 }
 
-/// Supplies the carrier labels while retaining the production chat panel and factory.
-fn engine(server_content: bool) -> FormEngine {
+/// The production HUD layers over a carrier whose HUD screen file is `hud_screen`.
+pub(super) fn engine_over(hud_screen: &[u8]) -> FormEngine {
     let bytes = encode_ui_catalog(
         [1; 32],
         &[UiAtlasPage {
@@ -40,29 +40,32 @@ fn engine(server_content: bool) -> FormEngine {
             "ui/_ui_defs.json",
             br#"{"ui_defs":["ui/hud_screen.json"]}"#.as_slice(),
         ),
-        (
-            "ui/hud_screen.json",
-            br##"{"namespace":"hud",
-        "hud_screen":{"type":"screen","size":["100%","100%"],"controls":[
-            {"additional@$additional_screen_content":{}},
-            {"unrelated":{"type":"label","text":"Other HUD text","size":["default",12]}}
-        ]},
-        "chat_label":{"type":"label","text":"#text","size":["default",12],"localize":false}
-    }"##
-            .as_slice(),
-        ),
+        ("ui/hud_screen.json", hud_screen),
     ])
     .unwrap();
     let mut registry = ScreenRegistry::new(Context::desktop());
     register(&mut registry);
     registry.screen(Reference::HudHudScreen.as_str());
-    let mut engine = FormEngine::new(
+    FormEngine::new(
         Arc::new(RuntimeUiAssets::decode(&bytes).unwrap()),
         catalog,
         1,
         Box::leak(Box::new(registry)),
         Arc::new(Offline),
         ImageWork::inline(),
+    )
+}
+
+/// Supplies the carrier labels while retaining the production chat panel and factory.
+pub(super) fn engine(server_content: bool) -> FormEngine {
+    let mut engine = engine_over(
+        br##"{"namespace":"hud",
+        "hud_screen":{"type":"screen","size":["100%","100%"],"controls":[
+            {"additional@$additional_screen_content":{}},
+            {"unrelated":{"type":"label","text":"Other HUD text","size":["default",12]}}
+        ]},
+        "chat_label":{"type":"label","text":"#text","size":["default",12],"localize":false}
+    }"##,
     );
     if server_content {
         engine.set_server_pack(&[crate::test_support::hover_chat::files()]);
@@ -98,13 +101,15 @@ fn factory_notifications_paint_selected_colors_after_message_parsing() {
                 ..Default::default()
             };
             let mut layouts = TextLayoutCache::new(32, 1024 * 1024);
-            for (index, (color, local_player)) in [
-                (0, "Alex"),
-                (1, "Alex"),
-                (0, "Alex"),
-                (0, "Steve"),
-                (0, "Alex"),
-                (0, ""),
+            for (index, (color, local_player, only_self)) in [
+                (0, "Alex", true),
+                (1, "Alex", true),
+                (0, "Alex", true),
+                (0, "Steve", true),
+                (0, "Alex", true),
+                (0, "", true),
+                (0, "", false),
+                (0, "", true),
             ]
             .into_iter()
             .enumerate()
@@ -119,6 +124,7 @@ fn factory_notifications_paint_selected_colors_after_message_parsing() {
                 model.chat_local_player = Arc::from(local_player);
                 let mut options = SettingsOptions::default();
                 options.set(SettingId::ChatColor.index(), color);
+                options.set(SettingId::MentionsTarget.index(), i32::from(only_self));
                 options.set(
                     SettingId::MentionsColor.index(),
                     if index == 1 { 0 } else { 5 },
@@ -195,7 +201,9 @@ fn factory_notifications_paint_selected_colors_after_message_parsing() {
                     let mention = glyphs.iter().find(|glyph| glyph.codepoint == '@').unwrap();
                     assert_eq!(
                         mention.style.color,
-                        if local_player.is_empty() || !caption.contains(&format!("@{local_player}"))
+                        if only_self
+                            && (local_player.is_empty()
+                                || !caption.contains(&format!("@{local_player}")))
                         {
                             selected
                         } else if index == 1 {

@@ -9,13 +9,13 @@ use std::{
     sync::Arc,
 };
 
-#[cfg(test)]
-#[path = "artwork/color_mask_tests.rs"]
-mod color_mask_tests;
 #[path = "artwork/multitexture.rs"]
 mod multitexture;
 #[path = "artwork/page_budget.rs"]
 mod page_budget;
+#[path = "artwork/page_pixels.rs"]
+mod page_pixels;
+pub use page_pixels::PagePixels;
 #[cfg(test)]
 #[path = "artwork/page_capacity_tests.rs"]
 mod page_capacity_tests;
@@ -33,6 +33,9 @@ mod render_coverage;
 #[cfg(test)]
 #[path = "artwork/retained_equipment_tests.rs"]
 mod retained_equipment_tests;
+#[cfg(test)]
+#[path = "artwork/shared_layers_tests.rs"]
+mod shared_layers_tests;
 
 /// CPU draw routing selects an artwork page independently of the shader's texture layer.
 pub type ActorArtworkPageId = u16;
@@ -67,15 +70,6 @@ impl EquipmentRaster {
     }
 }
 
-/// Copies ordered texture layers into one allocation without a per-byte iterator.
-fn concatenate_layers<'a>(layers: impl Iterator<Item = &'a [u8]> + Clone) -> Vec<u8> {
-    let mut pixels = Vec::with_capacity(layers.clone().map(<[u8]>::len).sum());
-    for layer in layers {
-        pixels.extend_from_slice(layer);
-    }
-    pixels
-}
-
 const fn player_page_bytes() -> usize {
     crate::PLAYER_SKIN_BUDGET_BYTES
 }
@@ -104,9 +98,7 @@ pub struct ActorTexturePage {
     pub width: u16,
     pub height: u16,
     pub layers: u32,
-    pub rgba8: Arc<[u8]>,
-    /// Native USE_COLOR_MASK rasters cannot share a neutral-opacity material binding.
-    pub color_mask: bool,
+    pub rgba8: PagePixels,
     pub multitexture: bool,
 }
 impl ActorTexturePage {
@@ -116,18 +108,29 @@ impl ActorTexturePage {
     pub fn layers(&self) -> u32 {
         self.layers
     }
-    pub fn pixels(&self) -> &[u8] {
-        &self.rgba8
+    /// Every layer's bytes in one slice; copies the whole page when layers keep separate
+    /// allocations, so per-texel readers use `rgba8.range` and size checks use `rgba8.len`.
+    pub fn pixels(&self) -> std::borrow::Cow<'_, [u8]> {
+        self.rgba8.joined()
     }
-    pub fn shared_pixels(&self) -> Arc<[u8]> {
-        Arc::clone(&self.rgba8)
+    pub fn shared_pixels(&self) -> PagePixels {
+        self.rgba8.clone()
     }
 
     /// This page box-filtered down by the smallest power of two that fits `limit` per side.
     pub fn fit_within(&self, limit: u32) -> std::borrow::Cow<'_, Self> {
-        let Some(([width, height], rgba8)) =
-            crate::fit_rgba_within(self.width, self.height, &self.rgba8, limit)
-        else {
+        let mut fitted: Option<([u16; 2], Vec<u8>)> = None;
+        for part in self.rgba8.parts() {
+            let Some((size, pixels)) = crate::fit_rgba_within(self.width, self.height, part, limit)
+            else {
+                return std::borrow::Cow::Borrowed(self);
+            };
+            match &mut fitted {
+                Some((_, joined)) => joined.extend_from_slice(&pixels),
+                None => fitted = Some((size, pixels)),
+            }
+        }
+        let Some(([width, height], rgba8)) = fitted else {
             return std::borrow::Cow::Borrowed(self);
         };
         std::borrow::Cow::Owned(Self {
@@ -135,7 +138,6 @@ impl ActorTexturePage {
             height,
             layers: self.layers,
             rgba8: rgba8.into(),
-            color_mask: self.color_mask,
             multitexture: self.multitexture,
         })
     }
@@ -167,6 +169,8 @@ pub struct ActorArtworkPages {
     /// Session pack textures by pack-catalog source index, a separate index space.
     pack_source_locations: Arc<BTreeMap<u32, ActorArtworkLocation>>,
     pack_locations: Arc<BTreeSet<(ActorArtworkPageId, u32)>>,
+    /// Layer of each pack mask source on every page that holds a copy of it.
+    pack_mask_copies: Arc<BTreeMap<(ActorArtworkPageId, u32), u32>>,
     rejected_bindings: usize,
 }
 impl ActorArtworkPages {
@@ -214,7 +218,7 @@ impl ActorArtworkPages {
 
     pub fn new(catalog: &RuntimeActorCatalog) -> Self {
         let dimensions = multitexture::page_dimensions(catalog);
-        let mut groups = BTreeMap::<(u16, u16, bool, bool), Vec<usize>>::new();
+        let mut groups = BTreeMap::<(u16, u16, bool), Vec<usize>>::new();
         for (index, texture) in catalog.textures().iter().enumerate() {
             let multitexture = catalog.texture_uses_multitexture(index);
             let (width, height) = if multitexture {
@@ -223,12 +227,7 @@ impl ActorArtworkPages {
                 (texture.width, texture.height)
             };
             groups
-                .entry((
-                    width,
-                    height,
-                    catalog.texture_uses_color_mask(index),
-                    multitexture,
-                ))
+                .entry((width, height, multitexture))
                 .or_default()
                 .push(index);
         }
@@ -236,20 +235,22 @@ impl ActorArtworkPages {
         let mut locations = BTreeMap::new();
         // The existing player page retains all 128 layers and its full byte budget.
         let mut gpu_bytes = player_page_bytes();
-        for ((width, height, color_mask, multitexture), indices) in groups {
+        for ((width, height, multitexture), indices) in groups {
             push_group(
                 &mut pages,
                 &mut gpu_bytes,
                 &indices,
                 [width, height],
                 multitexture,
-                |indices| {
+                |_| None,
+                |indices, limit| {
+                    let [page_width, page_height] = crate::fitted_dimensions(width, height, limit);
                     let page = ActorTexturePage {
-                        width,
-                        height,
+                        width: page_width,
+                        height: page_height,
                         layers: indices.len() as u32,
-                        rgba8: multitexture::page_pixels(catalog, indices, width, height).into(),
-                        color_mask,
+                        rgba8: multitexture::page_pixels(catalog, indices, width, height, limit)
+                            .into(),
                         multitexture,
                     };
                     (page, ())
@@ -308,6 +309,7 @@ impl ActorArtworkPages {
             equipment_artwork: Arc::default(),
             pack_source_locations: Arc::default(),
             pack_locations: Arc::default(),
+            pack_mask_copies: Arc::default(),
             rejected_bindings,
         }
     }
@@ -348,11 +350,10 @@ impl ActorArtworkPages {
         let page = self
             .pages
             .get(usize::from(retained.location.page.checked_sub(1)?))?;
-        (Arc::ptr_eq(&page.rgba8, &retained.page.rgba8)
+        (page.rgba8.ptr_eq(&retained.page.rgba8)
             && page.width == retained.page.width
             && page.height == retained.page.height
             && page.layers == retained.page.layers
-            && page.color_mask == retained.page.color_mask
             && page.multitexture == retained.page.multitexture
             && self
                 .equipment
@@ -367,26 +368,21 @@ impl ActorArtworkPages {
         self,
         rasters: &[EquipmentRaster],
     ) -> (Self, Vec<Option<ActorArtworkLocation>>) {
-        self.with_raster_materials(rasters, &[])
+        self.with_rasters(rasters)
     }
 
-    fn with_raster_materials(
+    fn with_rasters(
         mut self,
         rasters: &[EquipmentRaster],
-        color_masks: &[bool],
     ) -> (Self, Vec<Option<ActorArtworkLocation>>) {
-        let mut groups = BTreeMap::<(u16, u16, bool), Vec<usize>>::new();
+        let mut groups = BTreeMap::<(u16, u16), Vec<usize>>::new();
         for (index, raster) in rasters.iter().enumerate() {
             if raster.width != 0
                 && raster.height != 0
                 && raster.rgba8.len() == usize::from(raster.width) * usize::from(raster.height) * 4
             {
                 groups
-                    .entry((
-                        raster.width,
-                        raster.height,
-                        color_masks.get(index).copied().unwrap_or(false),
-                    ))
+                    .entry((raster.width, raster.height))
                     .or_default()
                     .push(index);
             }
@@ -400,14 +396,15 @@ impl ActorArtworkPages {
         let mut equipment = (*self.equipment).clone();
         let mut hasher = Sha256::new();
         hasher.update(self.identity);
-        for ((width, height, color_mask), indices) in groups {
+        for ((width, height), indices) in groups {
             push_group(
                 &mut pages,
                 &mut gpu_bytes,
                 &indices,
                 [width, height],
                 false,
-                |indices| {
+                |_| None,
+                |indices, _| {
                     hasher.update(width.to_le_bytes());
                     hasher.update(height.to_le_bytes());
                     hasher.update((indices.len() as u32).to_le_bytes());
@@ -416,7 +413,6 @@ impl ActorArtworkPages {
                         .map(|index| rasters[*index].rgba8.len())
                         .sum();
                     hasher.update((bytes as u64).to_le_bytes());
-                    hasher.update([u8::from(color_mask)]);
                     hasher.update([0u8]); // Equipment/overrides are never three-sampler pages.
                     let (key, pixels) = pixel_cache::pack(
                         indices.iter().map(|index| &rasters[*index].rgba8),
@@ -427,7 +423,6 @@ impl ActorArtworkPages {
                         height,
                         layers: indices.len() as u32,
                         rgba8: pixels,
-                        color_mask,
                         multitexture: false,
                     };
                     (page, key)
@@ -456,36 +451,59 @@ impl ActorArtworkPages {
         (self, locations)
     }
     /// Appends session artwork under pack rig IDs, replacing its previous variant table.
+    /// Textures whose pack source is in `sharing.multitexture` share three-sampler pages, and
+    /// same-size companions in `sharing.companions` share one page; a group too large for one
+    /// page repeats its `sharing.masks` on each of its pages.
     /// Call on startup pages so removed packs release their routes and pixel budget.
     #[must_use]
     pub fn with_pack_artwork(
         mut self,
         textures: &[assets::ActorTexture],
         bindings: &[assets::ActorArtworkBinding],
+        sharing: &assets::ActorPageSharing,
     ) -> Self {
-        let mut groups = BTreeMap::<(u16, u16), Vec<usize>>::new();
+        let multitexture = &sharing.multitexture;
+        let companion = |index: usize| {
+            let source = textures[index].source;
+            let copied = sharing.masks.contains(&source);
+            let group = *sharing.companions.get(&source)?;
+            Some(page_budget::Companion { group, copied })
+        };
+        let mut single = BTreeMap::<(u16, u16, bool), Vec<usize>>::new();
         for (index, texture) in textures.iter().enumerate() {
-            groups
-                .entry((texture.width, texture.height))
-                .or_default()
-                .push(index);
+            if !multitexture.contains(&texture.source) {
+                single
+                    .entry((texture.width, texture.height, false))
+                    .or_default()
+                    .push(index);
+            }
         }
+        // Each multitexture page holds whole sets of textures that draws sample together.
+        let groups = single.into_iter().chain(
+            multitexture::pack_pages(textures, multitexture)
+                .into_iter()
+                .map(|((width, height), indices)| ((width, height, true), indices)),
+        );
         let mut pages = self.pages.to_vec();
         let mut shared = Vec::new();
         let mut gpu_bytes = pages
             .iter()
             .fold(player_page_bytes(), |total, page| total + page.rgba8.len());
         let mut locations = BTreeMap::new();
+        let mut mask_copies = BTreeMap::new();
         let mut hasher = Sha256::new();
         hasher.update(self.identity);
-        for ((width, height), indices) in groups {
+        for ((width, height, multitexture), mut indices) in groups {
+            page_budget::gather_companions(&mut indices, companion);
             push_group(
                 &mut pages,
                 &mut gpu_bytes,
                 &indices,
                 [width, height],
-                false,
-                |indices| {
+                multitexture,
+                companion,
+                |indices, limit| {
+                    let [page_width, page_height] = crate::fitted_dimensions(width, height, limit);
                     hasher.update(width.to_le_bytes());
                     hasher.update(height.to_le_bytes());
                     hasher.update((indices.len() as u32).to_le_bytes());
@@ -494,19 +512,20 @@ impl ActorArtworkPages {
                         .map(|index| textures[*index].rgba8.len())
                         .sum();
                     hasher.update((bytes as u64).to_le_bytes());
-                    hasher.update([0u8]); // Pack pages use literal RGBA, like unmasked rasters.
-                    hasher.update([0u8]); // No native three-sampler contract for arbitrary packs.
-                    let (key, pixels) = pixel_cache::pack(
-                        indices.iter().map(|index| &textures[*index].rgba8),
-                        &mut hasher,
-                    );
+                    hasher.update([u8::from(multitexture)]);
+                    let layers: Vec<_> = indices
+                        .iter()
+                        .map(|index| {
+                            multitexture::replicated(&textures[*index], width, height, limit)
+                        })
+                        .collect();
+                    let (key, pixels) = pixel_cache::pack(layers.iter(), &mut hasher);
                     let page = ActorTexturePage {
-                        width,
-                        height,
+                        width: page_width,
+                        height: page_height,
                         layers: indices.len() as u32,
                         rgba8: pixels,
-                        color_mask: false,
-                        multitexture: false,
+                        multitexture,
                     };
                     (page, key)
                 },
@@ -515,15 +534,19 @@ impl ActorArtworkPages {
                         shared.push((key, usize::from(page) - 1));
                     }
                     for (layer, index) in indices.iter().enumerate() {
-                        locations.insert(
-                            *index as u32,
-                            ActorArtworkLocation {
+                        let source = textures[*index].source;
+                        if sharing.masks.contains(&source) {
+                            mask_copies.insert((page, source), layer as u32);
+                        }
+                        // A repeated mask's first page is its own location.
+                        locations
+                            .entry(*index as u32)
+                            .or_insert(ActorArtworkLocation {
                                 page,
                                 layer: layer as u32,
                                 pose_mode: assets::ActorPoseMode::CompiledLiteral,
                                 multitexture: None,
-                            },
-                        );
+                            });
                     }
                 },
             );
@@ -542,6 +565,7 @@ impl ActorArtworkPages {
                 .collect(),
         );
         self.pack_source_locations = Arc::new(pack_source_locations);
+        self.pack_mask_copies = Arc::new(mask_copies);
         let mut routes = (*self.routes).clone();
         let mut accepted = 0;
         for binding in bindings {
@@ -568,14 +592,7 @@ impl ActorArtworkPages {
             .filter(|(source, _)| self.source_locations.contains_key(source))
             .collect();
         let rasters: Vec<_> = overrides.iter().map(|(_, raster)| raster.clone()).collect();
-        let color_masks: Vec<_> = overrides
-            .iter()
-            .map(|(source, _)| {
-                let location = self.source_locations[source];
-                self.pages[usize::from(location.page) - 1].color_mask
-            })
-            .collect();
-        let (mut pages, locations) = self.with_raster_materials(&rasters, &color_masks);
+        let (mut pages, locations) = self.with_rasters(&rasters);
         let mut sources = (*pages.source_locations).clone();
         let mut routes = (*pages.routes).clone();
         let mut variants = (*pages.entity_locations).clone();
@@ -614,6 +631,19 @@ impl ActorArtworkPages {
         location.pose_mode = route.pose_mode;
         Some(location)
     }
+    /// Where catalog source `source` lives for a body without its own artwork route, such as a
+    /// player wearing a runtime skin whose controller also names a catalog texture. `pack`
+    /// selects the session pack catalog. The location poses with the body's animated bones.
+    pub fn source_location(&self, pack: bool, source: u32) -> Option<ActorArtworkLocation> {
+        let sources = if pack {
+            &self.pack_source_locations
+        } else {
+            &self.source_locations
+        };
+        let mut location = sources.get(&source).copied()?;
+        location.pose_mode = assets::ActorPoseMode::CompiledLiteral;
+        Some(location)
+    }
     pub fn rejected_bindings(&self) -> usize {
         self.rejected_bindings
     }
@@ -637,6 +667,12 @@ impl ActorArtworkPages {
             && Arc::ptr_eq(&self.equipment_artwork, &other.equipment_artwork)
             && Arc::ptr_eq(&self.pack_source_locations, &other.pack_source_locations)
             && Arc::ptr_eq(&self.pack_locations, &other.pack_locations)
+            && Arc::ptr_eq(&self.pack_mask_copies, &other.pack_mask_copies)
+    }
+
+    /// The layer of pack mask `source`'s copy on `page`, if that page holds one.
+    pub fn pack_mask_layer(&self, page: ActorArtworkPageId, source: u32) -> Option<u32> {
+        self.pack_mask_copies.get(&(page, source)).copied()
     }
 
     pub fn pages(&self) -> &[ActorTexturePage] {
@@ -645,6 +681,15 @@ impl ActorArtworkPages {
     pub fn valid(&self, rig: EntityRigId, location: ActorArtworkLocation) -> bool {
         if !self.valid_multitexture(location) {
             return false;
+        }
+        // A skin's own model wears the runtime skin, and its animated layers' images live in
+        // equipment pages; its controllers may also name any entity texture of either catalog,
+        // as a vanilla player's do.
+        if crate::is_skin_rig_id(rig) {
+            let texture = (location.page, location.layer);
+            return self.equipment.contains(&texture)
+                || self.pack_locations.contains(&texture)
+                || self.entity_locations.contains(&texture);
         }
         if crate::is_equipment_rig_id(rig) {
             return self.equipment.contains(&(location.page, location.layer));
@@ -670,273 +715,5 @@ impl ActorArtworkPages {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::page_budget::within_page_budget;
-    use super::*;
-    use crate::MAX_RENDERED_PLAYERS;
-
-    /// Route-only changes can retain the pixel identity but must invalidate prepared artwork.
-    #[test]
-    fn shared_artwork_snapshot_checks_routes_as_well_as_pixels() {
-        let original = ActorArtworkPages::default();
-        let mut changed = original.clone();
-        assert!(original.shares_storage_with(&changed));
-        Arc::make_mut(&mut changed.routes).insert(
-            EntityRigId(0),
-            ActorArtworkLocation {
-                page: 1,
-                layer: 0,
-                pose_mode: assets::ActorPoseMode::CompiledLiteral,
-                multitexture: None,
-            },
-        );
-        assert_eq!(original.identity(), changed.identity());
-        assert!(Arc::ptr_eq(&original.pages, &changed.pages));
-        assert!(!original.shares_storage_with(&changed));
-    }
-
-    #[test]
-    fn page_budget_reserves_player_capacity_and_checks_exact_boundaries() {
-        assert_eq!(MAX_RENDERED_PLAYERS, 128);
-        assert!(player_page_bytes() < MAX_ACTOR_GPU_PIXEL_BYTES);
-        assert_eq!(assets::MAX_ACTOR_TEXTURES, 2048);
-        assert!(within_page_budget(
-            MAX_ACTOR_TEXTURE_PAGES - 1,
-            MAX_ACTOR_GPU_PIXEL_BYTES
-        ));
-        assert!(!within_page_budget(
-            MAX_ACTOR_TEXTURE_PAGES,
-            MAX_ACTOR_GPU_PIXEL_BYTES
-        ));
-        assert!(!within_page_budget(
-            MAX_ACTOR_TEXTURE_PAGES - 1,
-            MAX_ACTOR_GPU_PIXEL_BYTES + 1
-        ));
-    }
-
-    #[test]
-    fn base_source_override_retargets_variants_and_releases_replaced_pixels() {
-        // Keep common pack pixels live across the override's release assertion.
-        let unrelated = ActorArtworkPages::default().with_pack_artwork(
-            &[assets::ActorTexture {
-                source: 0,
-                width: 2,
-                height: 2,
-                pixel_sha256: Sha256::digest([7; 16]).into(),
-                rgba8: Arc::from([7; 16]),
-            }],
-            &[],
-        );
-        let route = ActorArtworkLocation {
-            page: 1,
-            layer: 0,
-            pose_mode: assets::ActorPoseMode::CompiledLiteral,
-            multitexture: None,
-        };
-        let base = ActorArtworkPages {
-            pages: vec![ActorTexturePage {
-                width: 1,
-                height: 1,
-                layers: 1,
-                rgba8: vec![3; 4].into(),
-                color_mask: false,
-                multitexture: false,
-            }]
-            .into(),
-            routes: Arc::new(BTreeMap::from([(EntityRigId(0), route)])),
-            source_locations: Arc::new(BTreeMap::from([(5, route)])),
-            entity_locations: Arc::new(BTreeSet::from([(1, 0)])),
-            ..Default::default()
-        };
-        // Distinct bytes give the lifetime assertion its own allocation.
-        let replacement_pixels = *b"override pixels!";
-        let replacement = EquipmentRaster {
-            width: 2,
-            height: 2,
-            rgba8: replacement_pixels.into(),
-        };
-        let applied = base
-            .clone()
-            .with_source_texture_overrides(&[(5, replacement)]);
-        let new_route = applied.variant_location(EntityRigId(0), 5).unwrap();
-        assert_eq!(applied.route(EntityRigId(0)), Some(new_route));
-        assert_ne!(new_route.page, route.page);
-        let page = &applied.pages()[usize::from(new_route.page) - 1];
-        assert_eq!((page.width, page.height), (2, 2));
-        assert_eq!(&page.rgba8[..], &replacement_pixels);
-        let pixels = Arc::downgrade(&page.rgba8);
-        drop(applied);
-        assert!(pixels.upgrade().is_none());
-        assert_eq!(base.route(EntityRigId(0)), Some(route));
-        assert_eq!(unrelated.pages()[0].pixels(), &[7; 16]);
-    }
-
-    #[test]
-    /// Different pixel and alpha values stay in their assigned texture layers.
-    fn packed_artwork_preserves_layer_pixels_and_equipment_locations() {
-        let first: Arc<[u8]> = Arc::from([1, 2, 3, 4]);
-        let second: Arc<[u8]> = Arc::from([5, 6, 7, 8]);
-        let textures = [first.clone(), second.clone()].map(|rgba8| assets::ActorTexture {
-            source: 0,
-            width: 1,
-            height: 1,
-            pixel_sha256: [0; 32],
-            rgba8,
-        });
-        let pages = ActorArtworkPages::default().with_pack_artwork(&textures, &[]);
-        assert_eq!(pages.pages()[0].pixels(), &[1, 2, 3, 4, 5, 6, 7, 8]);
-        assert_eq!(pages.pages()[0].layers(), 2);
-        let rasters = [first, second].map(|rgba8| EquipmentRaster {
-            width: 1,
-            height: 1,
-            rgba8,
-        });
-        let (equipment, locations) = ActorArtworkPages::default().with_equipment_rasters(&rasters);
-        assert_eq!(equipment.pages()[0].pixels(), &[1, 2, 3, 4, 5, 6, 7, 8]);
-        assert_eq!(locations[0].unwrap().layer(), 0);
-        assert_eq!(locations[1].unwrap().layer(), 1);
-        assert_eq!(locations[0].unwrap().page(), locations[1].unwrap().page());
-        assert_eq!(pages.identity(), equipment.identity());
-    }
-
-    #[test]
-    fn fitting_a_page_halves_until_it_fits_and_averages_texels() {
-        let page = ActorTexturePage {
-            width: 2,
-            height: 6,
-            layers: 1,
-            rgba8: [[0u8, 0, 0, 255], [255, 255, 255, 255]]
-                .repeat(6)
-                .concat()
-                .into(),
-            color_mask: true,
-            multitexture: false,
-        };
-        let fitted = page.fit_within(4);
-        assert_eq!((fitted.width, fitted.height), (1, 3));
-        assert_eq!(&fitted.rgba8[..4], &[127, 127, 127, 255]);
-        assert!(
-            fitted.color_mask,
-            "downscaling retains the material contract"
-        );
-        assert!(matches!(page.fit_within(6), std::borrow::Cow::Borrowed(_)));
-    }
-
-    #[test]
-    fn pack_artwork_routes_bindings_under_pack_rig_ids() {
-        let texture = |side: u16| assets::ActorTexture {
-            source: 0,
-            width: side,
-            height: side,
-            pixel_sha256: [1; 32],
-            rgba8: vec![7; usize::from(side) * usize::from(side) * 4].into(),
-        };
-        let binding = |candidate: u32, texture: u32| assets::ActorArtworkBinding {
-            rig: 0,
-            geometry_candidate: candidate,
-            entity_symbol: 0,
-            geometry: 0,
-            render_controller: 0,
-            texture,
-            material: "entity".into(),
-            pose_mode: assets::ActorPoseMode::CompiledLiteral,
-        };
-        let pages = ActorArtworkPages::default()
-            .with_pack_artwork(&[texture(2)], &[binding(5, 0), binding(6, 9)]);
-        assert_eq!(pages.pages().len(), 1);
-        let location = pages.route(crate::pack_rig_id(5)).unwrap();
-        assert!(pages.valid(crate::pack_rig_id(5), location));
-        assert_eq!(pages.route(crate::pack_rig_id(6)), None);
-        assert!(!crate::is_equipment_rig_id(crate::pack_rig_id(5)));
-        assert!(crate::is_pack_rig_id(crate::pack_rig_id(5)));
-        assert_eq!(pages.rejected_bindings(), 1);
-        assert_ne!(pages.identity(), [0; 32]);
-    }
-
-    // Pack render layers name pack-catalog sources, never vanilla ones.
-    #[test]
-    fn pack_rig_variants_resolve_in_the_pack_source_space() {
-        let texture = |source: u32, fill: u8| assets::ActorTexture {
-            source,
-            width: 2,
-            height: 2,
-            pixel_sha256: [fill; 32],
-            rgba8: vec![fill; 16].into(),
-        };
-        let binding = assets::ActorArtworkBinding {
-            rig: 0,
-            geometry_candidate: 0,
-            entity_symbol: 0,
-            geometry: 0,
-            render_controller: 0,
-            texture: 0,
-            material: "entity".into(),
-            pose_mode: assets::ActorPoseMode::CompiledLiteral,
-        };
-        let pages = ActorArtworkPages::default()
-            .with_pack_artwork(&[texture(4, 1), texture(9, 2)], &[binding]);
-        let rig = crate::pack_rig_id(0);
-        let variant = pages.variant_location(rig, 9).unwrap();
-        assert_eq!((variant.page(), variant.layer()), (1, 1));
-        assert!(pages.valid(rig, variant));
-        assert_eq!(pages.variant_location(rig, 5), None);
-        assert_eq!(pages.variant_location(EntityRigId(0), 9), None);
-    }
-
-    #[test]
-    fn equipment_rasters_group_by_size_and_validate_by_location() {
-        let raster = |side: u16| EquipmentRaster {
-            width: side,
-            height: side,
-            rgba8: vec![9; usize::from(side) * usize::from(side) * 4].into(),
-        };
-        let bad = EquipmentRaster {
-            width: 2,
-            height: 2,
-            rgba8: vec![0; 3].into(),
-        };
-        let (pages, locations) = ActorArtworkPages::default().with_equipment_rasters(&[
-            raster(2),
-            bad,
-            raster(4),
-            raster(2),
-        ]);
-        assert_eq!(pages.pages().len(), 2);
-        assert_ne!(pages.identity(), [0; 32]);
-        assert_eq!(locations[1], None);
-        let (first, second) = (locations[0].unwrap(), locations[3].unwrap());
-        assert_eq!((first.page(), second.page()), (1, 1));
-        assert_eq!((first.layer(), second.layer()), (0, 1));
-        assert_eq!(locations[2].unwrap().page(), 2);
-        let equipment_rig = crate::equipment_rig_id(3);
-        assert!(pages.valid(equipment_rig, first));
-        let unknown = ActorArtworkLocation { layer: 9, ..first };
-        assert!(!pages.valid(equipment_rig, unknown));
-    }
-    #[test]
-    fn review_render_artwork_identity_distinguishes_page_boundaries() {
-        let marker = EquipmentRaster {
-            width: 1,
-            height: 1,
-            rgba8: Arc::from([2, 0, 1, 0]),
-        };
-        let pair = EquipmentRaster {
-            width: 2,
-            height: 1,
-            rgba8: Arc::from([9; 8]),
-        };
-        let pixel = EquipmentRaster {
-            width: 1,
-            height: 1,
-            rgba8: Arc::from([9; 4]),
-        };
-        let (a, _) = ActorArtworkPages::default().with_equipment_rasters(&[marker.clone(), pair]);
-        let (b, _) = ActorArtworkPages::default().with_equipment_rasters(&[
-            marker.clone(),
-            marker,
-            pixel.clone(),
-            pixel,
-        ]);
-        assert_ne!(a.identity(), b.identity());
-    }
-}
+#[path = "artwork/tests.rs"]
+mod tests;

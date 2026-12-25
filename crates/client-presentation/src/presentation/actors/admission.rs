@@ -1,8 +1,48 @@
 /// Admits non-player actors inside vanilla's camera-centred candidate cube, including its edge.
 pub fn within_actor_candidate_cube(position: [f32; 3], camera: [f32; 3]) -> bool {
-    !(0..3).any(|axis| {
-        (position[axis] - camera[axis]).abs() > render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS
-    })
+    within_cube(
+        position,
+        camera,
+        render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS,
+    )
+}
+
+/// Whether the Entity Distance setting draws a non-player at `position`. The full distance adds
+/// no limit, so callers keep their own.
+pub fn within_entity_distance(
+    position: [f32; 3],
+    camera: [f32; 3],
+    distance: render_api::EntityDistance,
+) -> bool {
+    distance.is_full()
+        || within_cube(
+            position,
+            camera,
+            distance.scale(render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS),
+        )
+}
+
+fn within_cube(position: [f32; 3], camera: [f32; 3], radius: f32) -> bool {
+    !(0..3).any(|axis| (position[axis] - camera[axis]).abs() > radius)
+}
+
+/// [`within_entity_distance`] at an actor's drawn feet; players are always within it.
+pub(crate) fn actor_within_entity_distance(
+    actor: &client_world::ActorSnapshot,
+    partial_tick: f32,
+    view: Option<render_model::ActorCullView>,
+    distance: render_api::EntityDistance,
+) -> bool {
+    if distance.is_full() || matches!(actor.kind, protocol::ActorKind::Player { .. }) {
+        return true;
+    }
+    let (Some(view), Some(feet)) = (
+        view,
+        super::interpolated_position(actor, partial_tick.clamp(0.0, 1.0)),
+    ) else {
+        return true;
+    };
+    within_entity_distance(feet, view.camera_position.to_array(), distance)
 }
 
 /// Rejects distant actors before frame model sampling, including the non-player candidate cube.
@@ -23,6 +63,28 @@ pub(crate) fn actor_is_render_candidate(
         && view.contains_distance(feet)
 }
 
+/// Orders bodies for admission: the local player, then nearest to the camera, then runtime id.
+pub(crate) fn admission_order(
+    actor: &client_world::ActorSnapshot,
+    local_runtime_id: u64,
+    partial_tick: f32,
+    view: Option<render_model::ActorCullView>,
+) -> (bool, u32, u64) {
+    let distance_squared = view.map_or(0.0, |view| {
+        super::interpolated_position(actor, partial_tick.clamp(0.0, 1.0))
+            .map_or(f32::INFINITY, |feet| {
+                view.camera_position.distance_squared(feet.into())
+            })
+    });
+    // Non-negative floats order by their bits.
+    let distance = distance_squared.to_bits();
+    (
+        actor.runtime_id != local_runtime_id,
+        distance,
+        actor.runtime_id,
+    )
+}
+
 /// Rejects ineligible remote bodies before invoking their authored scale sampler.
 pub(crate) fn sample_candidate_scale<'a>(
     rig: actor_animation::ActorRigSnapshot<'a>,
@@ -32,6 +94,17 @@ pub(crate) fn sample_candidate_scale<'a>(
     sample: impl FnOnce(actor_animation::ActorRigSnapshot<'a>) -> actor_animation::ActorRigSnapshot<'a>,
 ) -> Option<actor_animation::ActorRigSnapshot<'a>> {
     actor_is_render_candidate(actor, partial_tick, view).then(|| sample(rig))
+}
+
+/// The base model's box joined with every persona layer's; `None` when a layer authors no box.
+pub(super) fn layered_culling_bounds(
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+) -> Option<assets::SkinGeometryBounds> {
+    rig.skin_layers
+        .iter()
+        .try_fold(rig.culling_bounds(), |bounds, layer| {
+            Some(bounds.union(layer.geometry.visible_bounds?))
+        })
 }
 
 /// Reads cached geometry choices without evaluating controllers or spending their frame budget.
@@ -50,9 +123,11 @@ pub(crate) fn rig_may_replace_geometry(
 pub(crate) fn admit_frame_bounds(
     presentation: &mut super::ActorRigPresentation,
     rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
     view: Option<render_model::ActorCullView>,
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
 ) -> bool {
+    use actor_animation::actor_culling_bounds;
     use render_model::actor_rig_submission_is_visible;
 
     if view.is_none() {
@@ -62,6 +137,7 @@ pub(crate) fn admit_frame_bounds(
     if view.is_some_and(|view| !view.contains_distance(feet)) {
         return false;
     }
+    let scale = presentation.submission.culling_scale();
     let mut visible = actor_rig_submission_is_visible(&presentation.submission, view);
     let mut bounds = presentation.submission.culling_bounds;
     for layer in rig.skin_layers {
@@ -69,27 +145,34 @@ pub(crate) fn admit_frame_bounds(
             presentation.submission.culling_bounds = bounds;
             return true;
         };
-        let selected = presentation.model_frame.culling_bounds(selected);
+        let selected = presentation
+            .model_frame
+            .culling_bounds(actor_culling_bounds(selected, actor, scale));
         presentation.submission.culling_bounds = selected;
         visible |= actor_rig_submission_is_visible(&presentation.submission, view);
-        bounds = union(bounds, selected);
+        bounds = bounds.union(selected);
     }
     presentation.submission.culling_bounds = bounds;
-    // The layer resolver ignores catalog geometry choices for a runtime player skin.
-    if presentation.artwork.is_none() || !rig_may_replace_geometry(rig, frame.as_deref()) {
+    // A runtime player skin also draws its controllers' own models beside the body.
+    if (presentation.artwork.is_none() && presentation.skin_rgba8.is_none())
+        || !rig_may_replace_geometry(rig, frame.as_deref())
+    {
         return visible;
     }
     let Some((assets, _)) = rig.geometry_source() else {
         return true;
     };
-    let layers = match frame {
+    let sampled = match frame {
         Some(frame) => match frame.layers_with_skin(rig.actor.runtime_id) {
-            Some(layers) => layers.render,
+            Some(layers) => Some(layers),
             None => return true,
         },
-        None => std::borrow::Cow::Borrowed(rig.render),
+        None => None,
     };
-    for layer in layers.iter() {
+    let layers = sampled
+        .as_ref()
+        .map_or(rig.render, |sampled| &*sampled.render);
+    for layer in layers {
         let Some(geometry) = layer.geometry else {
             continue;
         };
@@ -97,28 +180,13 @@ pub(crate) fn admit_frame_bounds(
             presentation.submission.culling_bounds = bounds;
             return true;
         };
-        let selected = presentation.model_frame.culling_bounds(selected);
+        let selected = presentation
+            .model_frame
+            .culling_bounds(actor_culling_bounds(selected, actor, scale));
         presentation.submission.culling_bounds = selected;
         visible |= actor_rig_submission_is_visible(&presentation.submission, view);
-        bounds = union(bounds, selected);
+        bounds = bounds.union(selected);
     }
     presentation.submission.culling_bounds = bounds;
     visible
-}
-
-/// Covers both admitted model boxes without overflow when their finite offsets are far apart.
-fn union(
-    a: assets::SkinGeometryBounds,
-    b: assets::SkinGeometryBounds,
-) -> assets::SkinGeometryBounds {
-    let low: [f32; 3] = std::array::from_fn(|axis| {
-        (a.center[axis] - a.half_extents[axis]).min(b.center[axis] - b.half_extents[axis])
-    });
-    let high: [f32; 3] = std::array::from_fn(|axis| {
-        (a.center[axis] + a.half_extents[axis]).max(b.center[axis] + b.half_extents[axis])
-    });
-    assets::SkinGeometryBounds {
-        center: std::array::from_fn(|axis| low[axis] * 0.5 + high[axis] * 0.5),
-        half_extents: std::array::from_fn(|axis| high[axis] * 0.5 - low[axis] * 0.5),
-    }
 }

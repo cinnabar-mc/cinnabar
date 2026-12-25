@@ -50,20 +50,20 @@ fn preview_projects_body_once_for_base_and_session_items() {
         }
         presentation.set_player_preview_gear([None; 4], Some((ITEM, 0)));
         let custom = render_model::standard_biped_vertices().repeat(3);
-        presentation.menu_preview_model.vertices = Some(custom.clone().into());
+        presentation.preview.menu_preview_model.vertices = Some(custom.clone().into());
         let preview = IconRef {
             color_mask: None,
             page: u16::MAX,
             uv: [0, 0, 96, 112],
             glint: false,
         };
-        presentation.player_preview_icon = Some(preview);
+        presentation.preview.player_preview_icon = Some(preview);
         let bounds = crate::ui_runtime::presentation::rect(0.0, 0.0, 96.0, 112.0).unwrap();
         for view in [
             player_preview::PreviewView::Hud,
             player_preview::PreviewView::Live { offset: [0.0; 2] },
         ] {
-            presentation.player_preview_view = view;
+            presentation.preview.player_preview_view = view;
             let body_vertices = if view == player_preview::PreviewView::Hud {
                 render_model::standard_biped_vertices().len()
                     + render_model::standard_biped_overlay_vertices().len()
@@ -72,7 +72,7 @@ fn preview_projects_body_once_for_base_and_session_items() {
             };
             for surrounding in [0, UiLimits::MAX_DRAW_BATCHES] {
                 for frame in 0..2 {
-                    presentation.player_preview_bob = frame as f32;
+                    presentation.preview.player_preview_bob = frame as f32;
                     let mut nodes = (0..surrounding)
                         .map(|index| {
                             UiNode::new(UiNodeId::new(index as u32 + 1), None, bounds).with_visual(
@@ -168,21 +168,22 @@ fn preview_session_variants_and_both_hands_share_inventory_regions_and_cached_ed
     );
     for metadata in [7, 29] {
         presentation.set_player_preview_gear([None; 4], Some((ITEM, metadata)));
-        presentation.player_preview_gear.hands[1] =
-            presentation.player_preview_gear.hands[0].clone();
+        presentation.preview.player_preview_gear.hands[1] =
+            presentation.preview.player_preview_gear.hands[0].clone();
         let icon = presentation.item_icon(ITEM, metadata).unwrap();
         let (_, first) = presentation
+            .images
             .session_icons
             .held_sprite(ITEM, metadata)
             .unwrap();
-        let textures = Arc::clone(&presentation.textures);
+        let textures = Arc::clone(&presentation.images.textures);
         for view in [
             player_preview::PreviewView::Hud,
             player_preview::PreviewView::Live {
                 offset: [4.0, -2.0],
             },
         ] {
-            presentation.player_preview_view = view;
+            presentation.preview.player_preview_view = view;
             let mesh = presentation.gui_player_mesh().unwrap();
             let held = &mesh.batches()[mesh.batches().len() - 2..];
             for batch in held {
@@ -203,12 +204,14 @@ fn preview_session_variants_and_both_hands_share_inventory_regions_and_cached_ed
         }
         session_icons::observe(&mut presentation, Some(&icons));
         let (_, again) = presentation
+            .images
             .session_icons
             .held_sprite(ITEM, metadata)
             .unwrap();
         assert!(Arc::ptr_eq(&first, &again));
-        assert!(Arc::ptr_eq(&textures, &presentation.textures));
+        assert!(Arc::ptr_eq(&textures, &presentation.images.textures));
         let pixels = &presentation
+            .images
             .session_icons
             .sprite(ITEM, metadata)
             .unwrap()
@@ -229,7 +232,11 @@ fn preview_session_replacement_removal_and_transparency_retire_old_meshes() {
     let base = presentation.gui_player_mesh().unwrap();
     let base_icon = presentation.item_icon(ITEM, 0).unwrap();
     install(&mut presentation, vec![sword(0, [12, 38, 96])]);
-    let (_, first_mesh) = presentation.session_icons.held_sprite(ITEM, 0).unwrap();
+    let (_, first_mesh) = presentation
+        .images
+        .session_icons
+        .held_sprite(ITEM, 0)
+        .unwrap();
     let first = Arc::downgrade(&first_mesh);
     drop(first_mesh);
     let changed = presentation.gui_player_mesh().unwrap();
@@ -247,14 +254,17 @@ fn preview_session_replacement_removal_and_transparency_retire_old_meshes() {
     transparent.rgba8.fill(0);
     install(&mut presentation, vec![transparent]);
     assert!(first.upgrade().is_none());
-    let (source, transparent_mesh) = presentation.session_icons.held_sprite(ITEM, 0).unwrap();
-    assert_eq!(
-        transparent_mesh.len(),
-        12,
-        "transparent art retains only alpha-tested front/back faces"
+    assert!(
+        presentation
+            .images
+            .session_icons
+            .held_sprite(ITEM, 0)
+            .is_none(),
+        "transparent art has no held geometry"
     );
     assert!(
         presentation
+            .images
             .session_icons
             .sprite(ITEM, 0)
             .unwrap()
@@ -263,10 +273,10 @@ fn preview_session_replacement_removal_and_transparency_retire_old_meshes() {
             .all(|byte| *byte == 0)
     );
     let empty = presentation.gui_player_mesh().unwrap();
-    assert_eq!(empty.batches().last().unwrap().texture_page, source.page);
     assert_eq!(
-        empty.batches().last().unwrap().index_range.len(),
-        transparent_mesh.len()
+        empty.batches().len() + 1,
+        base.batches().len(),
+        "transparent art hides the held item without borrowing the base sprite"
     );
     session_icons::observe(&mut presentation, None);
     assert_eq!(presentation.item_icon(ITEM, 0), Some(base_icon));
@@ -284,6 +294,7 @@ fn preview_custom_session_identity_and_cpu_fallback_use_admitted_pixels() {
     install(&mut presentation, vec![art]);
     assert!(
         presentation
+            .images
             .icon_catalog
             .as_ref()
             .unwrap()
@@ -296,12 +307,17 @@ fn preview_custom_session_identity_and_cpu_fallback_use_admitted_pixels() {
         mesh.batches().last().unwrap().texture_page,
         presentation.item_icon(identifier, 42).unwrap().page
     );
-    let cpu = presentation.player_preview_gear.held.as_ref().unwrap();
+    let cpu = presentation
+        .preview
+        .player_preview_gear
+        .held
+        .as_ref()
+        .unwrap();
     assert_eq!([cpu.width, cpu.height], [8, 12]);
     assert_eq!(&cpu.rgba[..3], [220, 80, 12]);
     session_icons::observe(&mut presentation, None);
     presentation.set_player_preview_gear([None; 4], Some((identifier, 42)));
-    assert!(presentation.player_preview_gear.held.is_none());
+    assert!(presentation.preview.player_preview_gear.held.is_none());
     assert_eq!(
         presentation.gui_player_mesh().unwrap().batches().len() + 1,
         mesh.batches().len()
@@ -349,7 +365,12 @@ fn preview_rejects_invalid_duplicate_session_sprite_before_the_valid_source() {
         vec![bad, sword(0, [12, 38, 96]), sword(0, [220, 80, 12])],
     );
     assert_eq!(
-        &presentation.session_icons.sprite(ITEM, 0).unwrap().rgba8[..3],
+        &presentation
+            .images
+            .session_icons
+            .sprite(ITEM, 0)
+            .unwrap()
+            .rgba8[..3],
         [12, 38, 96]
     );
     presentation.set_player_preview_gear([None; 4], Some((ITEM, 0)));
@@ -370,15 +391,35 @@ fn session_preview_cpu_pixels_are_reused_between_dress_updates() {
     let mut presentation = presentation();
     install(&mut presentation, vec![sword(0, [12, 38, 96])]);
     presentation.set_player_preview_gear([None; 4], Some((ITEM, 0)));
-    let first = Arc::clone(&presentation.player_preview_gear.held.as_ref().unwrap().rgba);
+    let first = Arc::clone(
+        &presentation
+            .preview
+            .player_preview_gear
+            .held
+            .as_ref()
+            .unwrap()
+            .rgba,
+    );
     presentation.set_player_preview_gear([None; 4], Some((ITEM, 0)));
     assert!(Arc::ptr_eq(
         &first,
-        &presentation.player_preview_gear.held.as_ref().unwrap().rgba
+        &presentation
+            .preview
+            .player_preview_gear
+            .held
+            .as_ref()
+            .unwrap()
+            .rgba
     ));
     install(&mut presentation, vec![sword(0, [220, 80, 12])]);
     presentation.set_player_preview_gear([None; 4], Some((ITEM, 0)));
-    let changed = &presentation.player_preview_gear.held.as_ref().unwrap().rgba;
+    let changed = &presentation
+        .preview
+        .player_preview_gear
+        .held
+        .as_ref()
+        .unwrap()
+        .rgba;
     assert!(!Arc::ptr_eq(&first, changed));
     assert_eq!(&changed[..3], [220, 80, 12]);
 }
@@ -411,16 +452,30 @@ fn session_preview_dense_hands_preserve_the_player_within_ui_budgets() {
         let mut presentation = presentation();
         install(&mut presentation, vec![dense_sprite(side)]);
         presentation.set_player_preview_gear([None; 4], Some((ITEM, 0)));
-        presentation.player_preview_gear.hands[1] =
-            presentation.player_preview_gear.hands[0].clone();
+        presentation.preview.player_preview_gear.hands[1] =
+            presentation.preview.player_preview_gear.hands[0].clone();
         if side == 192 {
             assert!(
-                presentation.session_icons.held_sprite(ITEM, 0).is_none(),
+                presentation
+                    .images
+                    .session_icons
+                    .held_sprite(ITEM, 0)
+                    .is_none(),
                 "impossible UI geometry is rejected before retention"
             );
-            assert!(presentation.session_icons.held_sprite(ITEM, 0).is_none());
+            assert!(
+                presentation
+                    .images
+                    .session_icons
+                    .held_sprite(ITEM, 0)
+                    .is_none()
+            );
         } else {
-            let (_, held) = presentation.session_icons.held_sprite(ITEM, 0).unwrap();
+            let (_, held) = presentation
+                .images
+                .session_icons
+                .held_sprite(ITEM, 0)
+                .unwrap();
             assert!(
                 held.len() <= ui::UiLimits::MAX_UI_VERTICES
                     && held.len() * 2 > ui::UiLimits::MAX_UI_VERTICES
@@ -433,7 +488,7 @@ fn session_preview_dense_hands_preserve_the_player_within_ui_budgets() {
         assert_eq!(mesh.batches().len(), if side == 192 { 1 } else { 2 });
         assert_eq!(
             mesh.batches()[0].texture_page,
-            (presentation.textures.dynamic_start() + super::super::SKIN_PAGE) as u16
+            (presentation.images.textures.dynamic_start() + super::super::SKIN_PAGE) as u16
         );
     }
 }
@@ -459,7 +514,7 @@ fn preview_dense_sprite_reserves_surrounding_controls_and_repeated_player_nodes(
             uv: [0, 0, 96, 112],
             glint: false,
         };
-        presentation.player_preview_icon = Some(region);
+        presentation.preview.player_preview_icon = Some(region);
         let bounds = UiRect::new(
             UiPoint::new(0.0, 0.0).unwrap(),
             UiPoint::new(96.0, 112.0).unwrap(),
@@ -536,15 +591,21 @@ fn preview_session_mesh_cache_retires_old_items_under_aggregate_storage_pressure
     test_time::eventually("admitted original cache-pressure icons", || {
         session_icons::observe(&mut presentation, Some(&icons));
         presentation
+            .images
             .session_icons
             .sprite(ITEM, (count - 1) as u32)
             .is_some()
     });
-    let (_, first) = presentation.session_icons.held_sprite(ITEM, 0).unwrap();
+    let (_, first) = presentation
+        .images
+        .session_icons
+        .held_sprite(ITEM, 0)
+        .unwrap();
     let old = Arc::downgrade(&first);
     drop(first);
     for metadata in 1..count {
         presentation
+            .images
             .session_icons
             .held_sprite(ITEM, metadata as u32)
             .unwrap();
@@ -554,10 +615,12 @@ fn preview_session_mesh_cache_retires_old_items_under_aggregate_storage_pressure
         "unused source meshes must not accumulate beyond the storage budget"
     );
     let (_, last) = presentation
+        .images
         .session_icons
         .held_sprite(ITEM, (count - 1) as u32)
         .unwrap();
     let (_, again) = presentation
+        .images
         .session_icons
         .held_sprite(ITEM, (count - 1) as u32)
         .unwrap();
@@ -582,6 +645,7 @@ fn preview_batch_admission_includes_surrounding_sprite_batches() {
     )
     .unwrap();
     let vertices = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|position| UiMeshVertex {
+        terrain_mips: false,
         position,
         clip_z: 0.5,
         clip_w: 1.0,
@@ -627,7 +691,7 @@ fn preview_batch_admission_includes_surrounding_sprite_batches() {
         uv: [0, 0, 96, 112],
         glint: false,
     };
-    presentation.player_preview_icon = Some(preview);
+    presentation.preview.player_preview_icon = Some(preview);
     nodes.push(
         UiNode::new(UiNodeId::new(count as u32 + 2), None, bounds).with_visual(UiVisual::Sprite {
             texture_page: preview.page,
@@ -711,7 +775,55 @@ fn custom_content_preview_uses_authored_mesh_and_matching_sheet() {
             .all(|placement| matches!(placement, player_preview::PreviewHeldPlacement::Block))
     );
     assert!(
-        presentation.session_icons.models.is_empty(),
+        presentation.images.session_icons.models.is_empty(),
         "shaped items keep their authored thumbnail instead of drawing as cubes"
     );
+}
+
+#[test]
+fn session_block_previews_keep_material_alpha_in_both_hands_and_on_head() {
+    use render_model::HandItemAlphaMode::{Blend, Cutout, Opaque};
+    let mut presentation = presentation();
+    let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from);
+    for (flags, expected) in [
+        (0, Opaque),
+        (assets::MATERIAL_FLAG_ALPHA_CUTOUT, Cutout),
+        (assets::MATERIAL_FLAG_ALPHA_BLEND, Blend),
+        (
+            assets::MATERIAL_FLAG_ALPHA_BLEND | assets::MATERIAL_FLAG_ALPHA_CUTOUT,
+            Blend,
+        ),
+    ] {
+        let icons = Arc::new(SessionIcons {
+            block_sheets: vec![SessionIcon {
+                identifier: Arc::from(ITEM),
+                metadata: 0,
+                width,
+                height,
+                rgba8: vec![255; (width * height * 4) as usize].into(),
+            }],
+            block_models: BTreeMap::from([(
+                Arc::from(ITEM),
+                render_model::textured_cube_vertices(render_model::equipment::blocks::face_rects(
+                    [0.0, 0.0, 1.0, 1.0],
+                ))
+                .into(),
+            )]),
+            block_material_flags: BTreeMap::from([(Arc::from(ITEM), flags)]),
+            ..Default::default()
+        });
+        session_icons::observe(&mut presentation, Some(&icons));
+        presentation.set_player_preview_gear([None; 4], Some((ITEM, 7)));
+        presentation.preview.player_preview_gear.hands[1] =
+            presentation.preview.player_preview_gear.hands[0].clone();
+        presentation.preview.player_preview_gear.head =
+            presentation.preview.player_preview_gear.hands[0].clone();
+        for held in presentation.preview_held_models([true; 2]) {
+            assert_eq!(held.unwrap().alpha_mode, expected);
+        }
+        assert_eq!(
+            presentation.preview_head_block().unwrap().alpha_mode,
+            expected
+        );
+    }
 }

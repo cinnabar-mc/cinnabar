@@ -119,7 +119,7 @@ fn freelook_orbits_without_turning_gameplay_and_restores_on_release_or_focus_los
         app.update();
         let view = *app.world().resource::<LocalViewPose>();
         assert_eq!(view.rotation(), initial);
-        assert!(view.camera_rotation().angle_between(initial) > 0.1);
+        assert!(view.player_camera_rotation().angle_between(initial) > 0.1);
         assert_eq!(
             app.world()
                 .resource::<CameraSettingsAuthority>()
@@ -136,7 +136,7 @@ fn freelook_orbits_without_turning_gameplay_and_restores_on_release_or_focus_los
         app.update();
         let view = *app.world().resource::<LocalViewPose>();
         assert_eq!(view.rotation(), initial);
-        assert_eq!(view.camera_rotation(), initial);
+        assert_eq!(view.player_camera_rotation(), initial);
         assert_eq!(
             app.world()
                 .resource::<CameraSettingsAuthority>()
@@ -161,7 +161,7 @@ fn session_reset_clears_camera_orbit_without_turning_the_actor() {
         &mut view,
         &mut LocalAvatarPresentation::default(),
     );
-    assert_eq!(view.camera_rotation(), view.rotation());
+    assert_eq!(view.player_camera_rotation(), view.rotation());
     assert_eq!(settings.perspective(), PerspectiveMode::FirstPerson);
 }
 
@@ -396,7 +396,7 @@ fn presented_view_release_preserves_only_admitted_held_user_freelook() {
     for (user_held, admitted) in [(true, true), (false, true), (true, false)] {
         let mut settings = super::CameraSettingsAuthority::default();
         let mut view = crate::local_player::LocalViewPose::default();
-        let body = view.camera_rotation();
+        let body = view.player_camera_rotation();
         settings.apply_presented_view(&mut view, Some(presented), false);
         assert!(settings.captures_look());
         settings.freelook = admitted;
@@ -405,9 +405,214 @@ fn presented_view_release_preserves_only_admitted_held_user_freelook() {
         assert_eq!(view.rotation(), body, "captured look never turns the body");
         settings.apply_presented_view(&mut view, None, user_held);
         assert_eq!(
-            view.camera_rotation(),
+            view.player_camera_rotation(),
             if user_held && admitted { heading } else { body }
         );
         assert!(settings.presented_view().is_none());
+    }
+}
+
+/// A server's denial ends a held freelook at once; the binding stays held and works again once
+/// allowed.
+#[test]
+fn a_denied_freelook_stops_while_held_and_resumes_when_allowed() {
+    let initial = Quat::from_rotation_y(0.4);
+    let mut app = App::new();
+    app.insert_resource(CameraSettingsAuthority::default())
+        .insert_resource(LocalViewPose::new(Vec3::Y * 70.0, initial))
+        .insert_resource(AutoFly::new(false))
+        .init_resource::<Time>()
+        .init_resource::<look::LookSmoother>()
+        .add_systems(Update, drive);
+    let freelook_key = semantic_input::ControlSettings::builtin()
+        .bindings()
+        .iter()
+        .find_map(|binding| match binding.chord.control {
+            semantic_input::PhysicalControl::KeyboardUsage(key)
+                if binding.action == Action::Freelook =>
+            {
+                Some(key)
+            }
+            _ => None,
+        })
+        .expect("Freelook has a default key");
+    let mut router = SemanticInputRouter::default();
+    for (sequence, denied) in [(1, false), (2, true), (3, false)] {
+        router
+            .route(DeviceFrame {
+                keyboard_mouse: Some(KeyboardMouseFrame {
+                    activity_sequence: sequence,
+                    keys: vec![freelook_key],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        let snapshot = router.finalize().unwrap();
+        assert!(snapshot.phases[Action::Freelook as usize].held);
+        app.insert_resource(Routed(snapshot));
+        app.world_mut()
+            .resource_mut::<CameraSettingsAuthority>()
+            .set_freelook_denied(denied);
+        app.update();
+        let view = app.world().resource::<LocalViewPose>();
+        assert_eq!(view.freelook_held(), !denied);
+        assert_eq!(view.rotation(), initial);
+        let settings = app.world().resource::<CameraSettingsAuthority>();
+        assert_eq!(
+            settings.perspective(),
+            if denied {
+                PerspectiveMode::FirstPerson
+            } else {
+                PerspectiveMode::ThirdPersonBack
+            }
+        );
+        if denied {
+            assert_eq!(view.player_camera_rotation(), initial);
+        }
+    }
+}
+
+/// Denied freelook no longer claims the perspective key, and outlives a perspective reset.
+#[test]
+fn a_denied_freelook_leaves_the_perspective_cycle_free() {
+    use semantic_input::ActionPhase;
+    for (denied, expected) in [
+        (false, PerspectiveMode::FirstPerson),
+        (true, PerspectiveMode::ThirdPersonBack),
+    ] {
+        let mut settings = CameraSettingsAuthority::default();
+        settings.set_freelook_denied(denied);
+        settings.reset_perspective();
+        assert_eq!(settings.freelook_denied(), denied);
+        let mut router = SemanticInputRouter::default();
+        router.route(DeviceFrame::default()).unwrap();
+        let mut snapshot = router.finalize().unwrap();
+        snapshot.phases[Action::Freelook as usize] = ActionPhase {
+            held: true,
+            ..Default::default()
+        };
+        snapshot.phases[Action::CyclePerspective as usize] = ActionPhase {
+            pressed: true,
+            held: true,
+            ..Default::default()
+        };
+        let mut app = App::new();
+        app.insert_resource(settings)
+            .insert_resource(Routed(snapshot))
+            .add_systems(
+                Update,
+                |routed: Res<Routed>, settings: ResMut<CameraSettingsAuthority>| {
+                    update_perspective(
+                        crate::observations::InputObservation(Some(&routed.0)),
+                        false,
+                        Quat::IDENTITY,
+                        settings,
+                    );
+                },
+            );
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<CameraSettingsAuthority>()
+                .player_perspective(),
+            expected
+        );
+    }
+}
+
+/// Yaw and pitch degrees the view turns in a tenth of a second of `frames` equal frames that all
+/// route `input`.
+fn degrees_in_a_tenth_second(
+    controls: &semantic_input::ControlSettings,
+    frames: u32,
+    input: impl Fn(u64) -> DeviceFrame,
+) -> Vec2 {
+    let mut settings = CameraSettingsAuthority::default();
+    let configured = ui::UserSettings {
+        controls: controls.clone(),
+        ..Default::default()
+    };
+    settings.replace(1, &configured).unwrap();
+    let mut router = SemanticInputRouter::default();
+    router.replace_bindings(controls.clone()).unwrap();
+    let mut app = App::new();
+    app.insert_resource(settings)
+        .insert_resource(LocalViewPose::new(Vec3::Y * 70.0, Quat::IDENTITY))
+        .insert_resource(AutoFly::new(false))
+        .init_resource::<Time>()
+        .init_resource::<look::LookSmoother>()
+        .add_systems(Update, drive);
+    for frame in 1..=frames {
+        router.route(input(u64::from(frame))).unwrap();
+        app.insert_resource(Routed(router.finalize().unwrap()));
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f64(0.1 / f64::from(frames)));
+        app.update();
+    }
+    let (yaw, pitch, _) = app
+        .world()
+        .resource::<LocalViewPose>()
+        .look_rotation()
+        .to_euler(EulerRot::YXZ);
+    Vec2::new(yaw, pitch).abs() * 180.0 / std::f32::consts::PI
+}
+
+/// A stick held over turns at vanilla's rate for the sensitivity option at any frame rate.
+#[test]
+fn full_stick_turns_at_the_vanilla_rate_whatever_the_frame_rate() {
+    let mut fastest = semantic_input::ControlSettings::default();
+    fastest.gamepad_look_sensitivity = 1.0;
+    for (controls, yaw, pitch) in [
+        (semantic_input::ControlSettings::default(), 13.263, 18.947),
+        (fastest, 26.705, 38.150),
+    ] {
+        for frames in [3, 6, 24] {
+            for (axes, expected) in [
+                ([1.0, 0.0], Vec2::new(yaw, 0.0)),
+                ([0.0, 1.0], Vec2::new(0.0, pitch)),
+            ] {
+                let turned = degrees_in_a_tenth_second(&controls, frames, |sequence| DeviceFrame {
+                    controllers: vec![semantic_input::ControllerFrame {
+                        activity_sequence: sequence,
+                        axes: [0.0, 0.0, axes[0], axes[1], 0.0, 0.0, 0.0, 0.0],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                });
+                assert!(
+                    (turned - expected).length() < 0.02,
+                    "{axes:?} over {frames} frames turned {turned}, expected {expected}"
+                );
+            }
+        }
+    }
+}
+
+/// Touch look follows the drag distance alone, apart from the controller's timed turn.
+#[test]
+fn touch_drag_turns_by_distance_whatever_the_frame_rate() {
+    for frames in [3, 6, 24] {
+        let turned = degrees_in_a_tenth_second(
+            &semantic_input::ControlSettings::default(),
+            frames,
+            |sequence| DeviceFrame {
+                touches: vec![semantic_input::TouchContact {
+                    contact_id: 1,
+                    activity_sequence: sequence,
+                    position: [0.0; 2],
+                    delta: [0.01, 0.005],
+                    hit_id: Some(semantic_input::touch::LOOK_SURFACE),
+                }],
+                ..Default::default()
+            },
+        );
+        let routed = Vec2::new(0.01, 0.005) * semantic_input::MAX_LOOK_DELTA_PER_FRAME;
+        let expected = routed * 0.15 * frames as f32;
+        assert!(
+            (turned - expected).length() < 0.02,
+            "{frames} drags turned {turned}, expected {expected}"
+        );
     }
 }

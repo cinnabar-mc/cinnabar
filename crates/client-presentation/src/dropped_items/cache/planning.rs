@@ -85,6 +85,22 @@ impl ModelCache {
         Some(cost)
     }
 
+    /// Continues a drawing pass as the cube plan from its charges so far, and withdraws the spawn
+    /// poses it captured because the prepared plan may omit those items.
+    fn continue_as_plan(&mut self) {
+        self.settling = false;
+        self.planning = true;
+        for entry in self.residents.iter().flatten() {
+            if entry.admitted == self.frame {
+                self.planned_pixels += self.costs[&entry.key].pixels;
+                self.planned.insert(entry.key.clone());
+            }
+        }
+        for lifetime in self.captured_poses.drain(..) {
+            self.spawn_poses.remove(&lifetime);
+        }
+    }
+
     /// Charges cached costs atomically and remembers refusals until their capacity changes.
     pub(super) fn charge_cost(
         &mut self,
@@ -98,13 +114,16 @@ impl ModelCache {
             layers,
             pixels,
         };
-        let rejection_key = (key.clone(), self.planning, self.sprite_only);
+        let mut rejection_key = (key.clone(), self.planning, self.sprite_only);
         if self
             .budget_rejections
             .get(&rejection_key)
             .is_some_and(|cached| cached.capacity == context)
         {
             self.budget_refusals = self.budget_refusals.saturating_add(1);
+            if self.settling {
+                self.continue_as_plan();
+            }
             return false;
         }
         #[cfg(test)]
@@ -119,6 +138,10 @@ impl ModelCache {
                 .is_none()
         {
             self.budget_refusals = self.budget_refusals.saturating_add(1);
+            if self.settling {
+                self.continue_as_plan();
+                rejection_key.1 = true;
+            }
             self.budget_rejections.insert(
                 rejection_key,
                 RejectionBudget {
@@ -160,6 +183,9 @@ impl ModelCache {
     ) -> Option<u32> {
         self.request(&key);
         let cost = self.measure_cost(&key, measure)?;
+        if self.settling {
+            self.continue_as_plan();
+        }
         self.plan_cost(&key, cost)
     }
 }

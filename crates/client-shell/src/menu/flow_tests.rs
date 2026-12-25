@@ -9,7 +9,7 @@ fn quit_cancel_and_close_dismiss_without_exiting_and_preserve_cancel_navigation(
     for action in [MenuAction::DismissDialog, MenuAction::CloseExitDialog] {
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
         menu.activate(MenuAction::OpenExitDialog);
-        menu.hovered = Some(action);
+        menu.nav.hovered = Some(action);
         menu.focus_pointer(action);
         let view = menu.view();
         assert_eq!(view.hovered, Some(action));
@@ -17,15 +17,15 @@ fn quit_cancel_and_close_dismiss_without_exiting_and_preserve_cancel_navigation(
         menu.move_focus(-1);
         assert_eq!(menu.view().focused_action, Some(MenuAction::ConfirmExit));
         menu.activate(action);
-        assert!(menu.dialog.is_none());
+        assert!(menu.nav.dialog.is_none());
         assert!(menu.is_visible());
-        assert!(!menu.intents.exit);
+        assert!(!menu.play.intents.exit);
 
         menu.activate(MenuAction::OpenExitDialog);
         menu.move_focus(1);
         menu.activate_focused();
-        assert!(menu.dialog.is_none());
-        assert!(!menu.intents.exit);
+        assert!(menu.nav.dialog.is_none());
+        assert!(!menu.play.intents.exit);
     }
 }
 
@@ -261,16 +261,28 @@ fn server_draft_joins_the_separate_port_box() {
     assert_eq!(menu.draft_endpoint(), "", "an empty host stays empty");
     menu.activate(MenuAction::AddPort);
     assert_eq!(menu.view().field, Some(launcher::menu::MenuField::Port));
-    menu.address.set_text("play.example");
-    menu.port.set_text("19133");
+    menu.text.address.set_text("play.example");
+    menu.text.port.set_text("19133");
     assert_eq!(menu.draft_endpoint(), "play.example:19133");
-    menu.address.set_text("play.example:25565");
+    menu.text.address.set_text("play.example:25565");
     assert_eq!(menu.draft_endpoint(), "play.example:25565");
-    menu.address.set_text("::1");
+    menu.text.address.set_text("::1");
     assert_eq!(menu.draft_endpoint(), "[::1]:19133");
-    menu.address.set_text("play.example");
-    menu.port.clear();
+    menu.text.address.set_text("play.example");
+    menu.text.port.clear();
     assert_eq!(menu.draft_endpoint(), "play.example");
+}
+
+// A raw NetherNet target has no port: the prefilled port box must not be appended to its ID.
+#[test]
+fn server_draft_keeps_a_raw_nethernet_target_without_the_port() {
+    use bridge::contract::{NETHERNET_SIGNALING_JSONRPC, NETHERNET_TARGET_PREFIX};
+    let target = format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_JSONRPC}/1234567890");
+    let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
+    menu.activate(MenuAction::PlayAddServer);
+    assert_eq!(menu.view().port, launcher::menu::DEFAULT_PORT);
+    menu.text.address.set_text(&target);
+    assert_eq!(menu.draft_endpoint(), target);
 }
 
 #[test]
@@ -286,8 +298,8 @@ fn add_server_focus_skips_disabled_actions_and_tracks_the_footer_order() {
             MenuAction::AddBack,
         ]
     );
-    menu.name.set_text("My server");
-    menu.address.set_text("example.test");
+    menu.text.name.set_text("My server");
+    menu.text.address.set_text("example.test");
     assert_eq!(
         menu.focus_actions(),
         vec![
@@ -305,13 +317,13 @@ fn add_server_focus_skips_disabled_actions_and_tracks_the_footer_order() {
 fn device_code_focus_starts_on_open_link_and_error_focus_starts_on_retry() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
     for mode in [
-        super::input::MenuInputMode::Keyboard,
-        super::input::MenuInputMode::Gamepad,
+        super::input::mode::MenuInputMode::Keyboard,
+        super::input::mode::MenuInputMode::Gamepad,
     ] {
-        menu.input_mode = mode;
+        menu.nav.input_mode = mode;
         for screen in [MenuScreen::Home, MenuScreen::Settings] {
-            menu.screen = screen;
-            menu.settings_input.actions = vec![MenuAction::Navigate(MenuScreen::Home)];
+            menu.nav.screen = screen;
+            menu.preferences.settings_input.actions = vec![MenuAction::Navigate(MenuScreen::Home)];
             let bounds = ui::UiRect::new(
                 ui::UiPoint::new(0.0, 0.0).unwrap(),
                 ui::UiPoint::new(100.0, 100.0).unwrap(),
@@ -332,12 +344,12 @@ fn device_code_focus_starts_on_open_link_and_error_focus_starts_on_retry() {
                 }],
             );
             for dialog in [None, Some(launcher::menu::MenuDialog::Accounts)] {
-                menu.dialog = dialog;
-                menu.feeds.account_adding = dialog.is_some();
-                menu.sign_in_requested = true;
-                menu.control_auth = Some(launcher::menu::auth::AuthState::Checking);
+                menu.nav.dialog = dialog;
+                menu.catalog.feeds.account_adding = dialog.is_some();
+                menu.account.sign_in_requested = true;
+                menu.account.control_auth = Some(launcher::menu::auth::AuthState::Checking);
                 assert_eq!(menu.focus_actions(), vec![MenuAction::CancelSignIn]);
-                menu.control_auth = Some(launcher::menu::auth::AuthState::AwaitingCode {
+                menu.account.control_auth = Some(launcher::menu::auth::AuthState::AwaitingCode {
                     uri: "https://example.invalid".into(),
                     code: "TEST-CODE".into(),
                 });
@@ -345,12 +357,12 @@ fn device_code_focus_starts_on_open_link_and_error_focus_starts_on_retry() {
                 assert!(menu.view().navigation_focus_visible);
                 assert_eq!(
                     menu.view().gamepad_input,
-                    matches!(mode, super::input::MenuInputMode::Gamepad)
+                    matches!(mode, super::input::mode::MenuInputMode::Gamepad)
                 );
                 menu.move_directional_focus(launcher::menu::view::SettingsFocusAxis::Vertical, 1);
                 assert_eq!(menu.view().focused_action, Some(MenuAction::CancelSignIn));
                 menu.move_directional_focus(launcher::menu::view::SettingsFocusAxis::Vertical, -1);
-                menu.control_auth = Some(launcher::menu::auth::AuthState::Failed(
+                menu.account.control_auth = Some(launcher::menu::auth::AuthState::Failed(
                     "Your sign-in code expired. Try again.".into(),
                 ));
                 assert_eq!(menu.view().focused_action, Some(MenuAction::StartSignIn));
@@ -362,11 +374,11 @@ fn device_code_focus_starts_on_open_link_and_error_focus_starts_on_retry() {
 #[test]
 fn disconnect_controls_keep_focus_over_a_pending_sign_in() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.control_auth = Some(launcher::menu::auth::AuthState::AwaitingCode {
+    menu.account.control_auth = Some(launcher::menu::auth::AuthState::AwaitingCode {
         uri: "https://example.invalid".into(),
         code: "TEST-CODE".into(),
     });
-    menu.disconnect_message = Some("Offline error".into());
+    menu.play.disconnect_message = Some("Offline error".into());
     assert!(!menu.focus_actions().contains(&MenuAction::OpenSignInLink));
     assert!(!menu.view().sign_in_prompt_open());
 }
@@ -374,14 +386,17 @@ fn disconnect_controls_keep_focus_over_a_pending_sign_in() {
 #[test]
 fn back_cancels_the_device_prompt_before_screen_navigation() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.control_auth = Some(launcher::menu::auth::AuthState::AwaitingCode {
+    menu.account.control_auth = Some(launcher::menu::auth::AuthState::AwaitingCode {
         uri: "https://example.invalid".into(),
         code: "TEST-CODE".into(),
     });
     menu.go_back();
-    assert_eq!(menu.view().auth_state, super::AuthState::SignedOut);
+    assert_eq!(
+        menu.view().auth_state,
+        launcher::menu::auth::AuthState::SignedOut
+    );
     assert_eq!(menu.screen(), MenuScreen::Home);
-    assert!(!menu.auth_restart_requested);
+    assert!(!menu.account.auth_restart_requested);
 }
 
 const KICK: &str =
@@ -403,8 +418,8 @@ fn death_respawn_requests_cannot_cross_session_replacement() {
         }
         menu.advance_death_controls(10.0);
         assert!(!menu.send_respawn_request(|| panic!("stale session request")));
-        assert!(!menu.death_shown);
-        assert!(!menu.death_loading);
+        assert!(!menu.death.death_shown);
+        assert!(!menu.death.death_loading);
     }
 }
 
@@ -460,18 +475,18 @@ fn adding_a_server_selects_it_over_the_previous_selection() {
     menu.activate(MenuAction::Navigate(MenuScreen::Servers));
     for (name, address) in [("First", "127.0.0.1"), ("Second", "127.0.0.2")] {
         menu.activate(MenuAction::PlayAddServer);
-        menu.name.set_text(name);
-        menu.address.set_text(address);
+        menu.text.name.set_text(name);
+        menu.text.address.set_text(address);
         menu.activate(MenuAction::AddSave);
     }
-    menu.feeds.select_saved(0);
+    menu.catalog.feeds.select_saved(0);
     menu.activate(MenuAction::PlayAddServer);
-    menu.name.set_text("Third");
-    menu.address.set_text("127.0.0.3");
+    menu.text.name.set_text("Third");
+    menu.text.address.set_text("127.0.0.3");
     menu.activate(MenuAction::AddSave);
-    assert_eq!(menu.servers[2].name, "Third");
+    assert_eq!(menu.catalog.servers[2].name, "Third");
     assert_eq!(menu.view().feeds.selected_saved, Some(2));
-    menu.saves.flush();
+    menu.catalog.saves.flush();
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -501,22 +516,22 @@ fn server_form_returns_to_the_servers_tab() {
     );
     menu.activate(MenuAction::Navigate(MenuScreen::Servers));
     menu.activate(MenuAction::PlayAddServer);
-    menu.name.set_text("Local");
-    menu.address.set_text("127.0.0.1");
+    menu.text.name.set_text("Local");
+    menu.text.address.set_text("127.0.0.1");
     menu.activate(MenuAction::AddSave);
     assert_eq!(menu.screen(), MenuScreen::Servers, "add returns to Servers");
-    assert_eq!(menu.servers.len(), 1);
-    assert_eq!(menu.servers[0].name, "Local");
+    assert_eq!(menu.catalog.servers.len(), 1);
+    assert_eq!(menu.catalog.servers[0].name, "Local");
 
     menu.activate(MenuAction::EditSaved(0));
-    menu.name.set_text("Renamed");
+    menu.text.name.set_text("Renamed");
     menu.activate(MenuAction::AddSave);
     assert_eq!(
         menu.screen(),
         MenuScreen::Servers,
         "edit returns to Servers"
     );
-    assert_eq!(menu.servers[0].name, "Renamed");
+    assert_eq!(menu.catalog.servers[0].name, "Renamed");
 
     menu.activate(MenuAction::PlayAddServer);
     menu.activate(MenuAction::AddBack);
@@ -533,8 +548,8 @@ fn server_form_returns_to_the_servers_tab() {
         MenuScreen::Servers,
         "delete stays on Servers"
     );
-    assert!(menu.servers.is_empty());
-    menu.saves.flush();
+    assert!(menu.catalog.servers.is_empty());
+    menu.catalog.saves.flush();
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -564,11 +579,11 @@ fn death_cancels_a_pending_settings_key_capture() {
     menu.show_world();
     menu.open_pause();
     menu.activate(MenuAction::Navigate(MenuScreen::Settings));
-    menu.settings.key_remap = Some(0);
+    menu.preferences.settings.key_remap = Some(0);
     menu.open_death();
     assert_eq!(menu.screen(), MenuScreen::Death);
     assert!(
-        menu.settings.key_remap.is_none(),
+        menu.preferences.settings.key_remap.is_none(),
         "death input cannot change a hidden binding"
     );
 }
@@ -645,7 +660,7 @@ fn death_game_menu_returns_to_the_same_ready_death() {
 fn death_hardcore_exit_retains_progress_and_never_queues_respawn() {
     let mut menu = MenuRuntime::new(false, 2, "Steve".into());
     menu.open_death();
-    menu.death_presentation.hardcore = true;
+    menu.death.death_presentation.hardcore = true;
     menu.activate(MenuAction::DeathExitWorld);
     assert!(!menu.take_disconnect_request());
     menu.advance_death_controls(super::death::DEATH_CONTROLS_DELAY_SECONDS);
@@ -665,13 +680,15 @@ fn death_hardcore_exit_retains_progress_and_never_queues_respawn() {
 fn pointer_opened_dialogs_accept_keyboard_confirmation_and_navigation() {
     for remove_saved in [false, true] {
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
-        menu.servers.push(launcher::menu::view::SavedServer {
-            name: "Local".to_owned(),
-            address: "127.0.0.1:19132".to_owned(),
-            favorite: false,
-            last_joined_unix: 0,
-        });
-        menu.focused = 6;
+        menu.catalog
+            .servers
+            .push(launcher::menu::view::SavedServer {
+                name: "Local".to_owned(),
+                address: "127.0.0.1:19132".to_owned(),
+                favorite: false,
+                last_joined_unix: 0,
+            });
+        menu.nav.focused = 6;
         let (open, confirm) = if remove_saved {
             (
                 MenuAction::RemoveSavedDialog(0),
@@ -686,11 +703,11 @@ fn pointer_opened_dialogs_accept_keyboard_confirmation_and_navigation() {
         assert_eq!(menu.view().focused_action, Some(MenuAction::DismissDialog));
         menu.move_focus(-1);
         menu.activate_focused();
-        assert!(menu.dialog.is_none());
+        assert!(menu.nav.dialog.is_none());
         if remove_saved {
-            assert!(menu.servers.is_empty());
+            assert!(menu.catalog.servers.is_empty());
         } else {
-            assert!(menu.intents.exit);
+            assert!(menu.play.intents.exit);
         }
     }
 }

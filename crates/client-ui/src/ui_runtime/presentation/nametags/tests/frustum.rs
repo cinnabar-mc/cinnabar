@@ -33,7 +33,7 @@ fn unchanged_full_projection_reuses_on_and_off_screen_text_without_allocating() 
             text.recycle_anchors(presentation.set_nametag_anchors(tags));
         };
     project(&mut text, &mut presentation);
-    let expected = presentation.nametag_anchors.clone();
+    let expected = presentation.nametags.nametag_anchors.clone();
     assert!(!expected.is_empty() && expected.len() < 6);
     let cached: Vec<_> = text
         .entries
@@ -41,12 +41,12 @@ fn unchanged_full_projection_reuses_on_and_off_screen_text_without_allocating() 
         .map(|entry| Arc::clone(&entry.lines))
         .collect();
     assert_eq!(cached.len(), 6);
-    let built = presentation.layouts.built_layout_count();
+    let built = presentation.text.layouts.built_layout_count();
     let (_, allocations) = test_alloc::count(|| project(&mut text, &mut presentation));
-    assert_eq!(expected, presentation.nametag_anchors);
+    assert_eq!(expected, presentation.nametags.nametag_anchors);
     assert!(rejected != 0);
     assert_eq!(allocations, 0);
-    assert_eq!(presentation.layouts.built_layout_count(), built);
+    assert_eq!(presentation.text.layouts.built_layout_count(), built);
     assert!(
         text.entries
             .values()
@@ -106,7 +106,7 @@ fn candidate_bounds_stay_warm_beyond_the_shared_layout_cache() {
         presentation.nametag_scene().records.len(),
         MAX_NAMETAG_RECORDS
     );
-    let built = presentation.layouts.built_layout_count();
+    let built = presentation.text.layouts.built_layout_count();
     let (_, allocations) = test_alloc::count(|| {
         presentation.prepare_nametag_layout(&runtime);
         for tag in &tags {
@@ -114,7 +114,7 @@ fn candidate_bounds_stay_warm_beyond_the_shared_layout_cache() {
         }
         presentation.set_nametag_anchors(Vec::new());
     });
-    assert_eq!(presentation.layouts.built_layout_count(), built);
+    assert_eq!(presentation.text.layouts.built_layout_count(), built);
     assert_eq!(allocations, 0);
 }
 
@@ -130,13 +130,8 @@ fn clip(position: Vec3, rotation: Quat) -> Mat4 {
 /// Sets every styling field so additions require an explicit bounds-test choice.
 fn extended_style() -> ui::mod_presentation::NametagStyle {
     ui::mod_presentation::NametagStyle {
-        hide: false,
-        hide_players: false,
         opacity: 1.0,
         shadow: true,
-        show_self: true,
-        show_when_hud_hidden: true,
-        hide_passengers: false,
         own_text_color: Some([1.0; 4]),
         border_width: 3.0,
         border_color: Some([1.0; 4]),

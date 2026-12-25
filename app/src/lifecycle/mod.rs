@@ -4,9 +4,14 @@ use anyhow::{Context, Result};
 use launcher_host::lifecycle::{crash, update};
 
 mod client_logs;
+#[cfg(any(windows, test))]
+pub mod dx12_shaders;
 pub(crate) mod heartbeat;
 
-use launcher::install_layout::InstallLayout;
+use launcher::{
+    install_layout::InstallLayout,
+    menu::settings_options::{SETTINGS_FILE, SettingsOptions},
+};
 use launcher_host::lifecycle::crash::protocol::Stage;
 use std::{
     sync::{
@@ -66,30 +71,36 @@ pub fn run_crash_monitor() -> i32 {
 
 /// Runs pre-window duties for a packaged install; a no-op for development checkouts.
 /// `assets_overridden` skips asset preparation when the caller supplied its own carrier path.
+/// `replay` names the offline viewer, which may run beside the client that opened it.
 /// Returns `false` when the user quit first-time setup, so the client should exit quietly.
-pub fn before_run(assets_overridden: bool) -> Result<bool> {
+pub fn before_run(assets_overridden: bool, replay: bool) -> Result<bool> {
     record_launch();
-    let layout = start_session()?;
+    let layout = start_session(replay)?;
     if !layout.is_installed() {
         return Ok(true);
     }
+    update::on_next_release(first_run::prepare_next_release);
     update::check_in_background(&layout);
 
-    if !assets_overridden {
-        // An update helper waiting on this start must not mistake a long asset download for a
-        // hang.
-        let outcome = update::while_preparing(
-            &layout,
-            &first_run::progress_file(&layout),
-            first_run::awaiting_user,
-            || first_run::ensure_prepared(&layout),
-        )?;
-        match outcome {
-            first_run::Outcome::Quit => return Ok(false),
-            // Preparation rewrote carriers that a preload may already hold.
-            first_run::Outcome::Prepared => crate::app::startup::discard_preloaded(),
-            first_run::Outcome::NotNeeded => {}
-        }
+    // An update helper waiting on this start must not mistake a long asset download, or a
+    // player answering the ownership gate, for a hang. Supplied carriers skip only preparation.
+    let outcome = update::while_preparing(
+        &layout,
+        &first_run::progress_file(&layout),
+        first_run::awaiting_user,
+        || {
+            if assets_overridden {
+                first_run::ensure_owned(&layout)
+            } else {
+                first_run::ensure_prepared(&layout)
+            }
+        },
+    )?;
+    match outcome {
+        first_run::Outcome::Quit => return Ok(false),
+        // Preparation rewrote carriers that a preload may already hold.
+        first_run::Outcome::Prepared => crate::app::startup::discard_preloaded(),
+        first_run::Outcome::NotNeeded => {}
     }
     Ok(true)
 }
@@ -102,21 +113,29 @@ pub fn before_run(assets_overridden: bool) -> Result<bool> {
 /// `rewritten` says setup has rewritten the carriers since.
 pub fn preload(rewritten: bool) {
     record_launch();
-    let Ok(layout) = start_session() else {
+    let Ok(layout) = start_session(false) else {
         return;
     };
     crate::thread_budget::ThreadBudget::configure_global_rayon();
     crate::app::startup::preload(&layout, rewritten);
 }
 
+/// Starts client logging and this session's log files, so Android's setup activity records its
+/// ownership check even when the player quits before [`preload`].
+pub fn start_logging() {
+    let _ = start_session(false);
+}
+
 /// Starts client logging, crash capture and this session's log files on the first call in the
-/// process, then resolves the install layout on every call.
-fn start_session() -> Result<InstallLayout> {
+/// process, then resolves the install layout on every call. The offline viewer logs to its own
+/// directory, as a second session in the client's would archive the running client's files.
+fn start_session(replay: bool) -> Result<InstallLayout> {
     static LOGGING: Once = Once::new();
     static SESSION_FILES: Once = Once::new();
     LOGGING.call_once(|| crate::app::logging::install(crate::app::logging::Process::Client));
     let layout = InstallLayout::discover().context("resolve install layout")?;
     SESSION_FILES.call_once(|| {
+        seed_settings(&layout);
         crate::app::logging::apply_saved_verbose_setting(&layout);
         crash::prune_reports(&layout);
         // The monitor starts first, so it can report even a failure of the rest of startup. Android
@@ -126,12 +145,28 @@ fn start_session() -> Result<InstallLayout> {
         } else {
             crash::monitor::MonitorCommand::current_exe().ok()
         };
-        client_logs::install_crash_capture(&layout, monitor.as_ref());
-        client_logs::capture(&layout);
-        client_logs::capture_core(&layout);
+        let mut log_dir = layout.log_dir();
+        if replay {
+            log_dir.push("replay");
+        }
+        client_logs::install_crash_capture(&layout, &log_dir, monitor.as_ref());
+        client_logs::capture(&log_dir);
+        client_logs::capture_core(&log_dir);
         crash::logs_ready();
     });
     Ok(layout)
+}
+
+/// Writes a missing settings file before the renderer or a join leaves the files that mark an
+/// existing install, so a new player is not mistaken for one on the next launch.
+fn seed_settings(layout: &InstallLayout) {
+    let root = &layout.user_data_root;
+    let existing_install = launcher_host::renderer_startup::has_started(root)
+        || launcher_host::client_random_id::is_saved(root);
+    let path = layout.user_config_root.join(SETTINGS_FILE);
+    if let Err(error) = SettingsOptions::create_missing(&path, existing_install) {
+        bevy::log::warn!("could not create the settings file: {error}");
+    }
 }
 
 /// Shows why `main` failed when this build has no console for it: the crash monitor shows it
@@ -202,6 +237,30 @@ mod tests {
         mut acknowledgements: ResMut<Acknowledgements>,
     ) {
         acknowledge_if_presented(&presented, &mut sent, || acknowledgements.0 += 1);
+    }
+
+    /// Either file an earlier launch leaves behind keeps the old world resolution.
+    #[test]
+    fn only_a_new_install_starts_without_a_saved_world_resolution() {
+        use launcher::menu::settings_options::SettingId;
+        use launcher_host::{client_random_id, renderer_startup::StartupGuard};
+        let index = SettingId::RenderResolution.index();
+        let saved = |leave_files: fn(&std::path::Path)| {
+            let layout = launcher::test_support::scratch("seed-settings");
+            leave_files(&layout.user_data_root);
+            seed_settings(&layout);
+            SettingsOptions::load(&layout.user_config_root.join(SETTINGS_FILE))
+                .option_preference(index)
+        };
+        let unset = SettingsOptions::default().option_preference(index);
+        assert_eq!(saved(|_| {}), unset);
+        assert_ne!(saved(|root| drop(StartupGuard::open(root).unwrap())), unset);
+        assert_ne!(
+            saved(|root| {
+                client_random_id::load(root).unwrap();
+            }),
+            unset
+        );
     }
 
     #[test]

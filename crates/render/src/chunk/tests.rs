@@ -15,7 +15,7 @@ use meshing::{ChunkMesh, PackedBiomeRecord};
 use render_model::TransparentSortMetricsSnapshot;
 use render_scene::{
     ChunkRenderQueue, ChunkTextureAssetIdentity, ChunkUploadPriority, RenderViewCohort,
-    TransparentSortMetrics, TransparentWitnessEvidence, chunk::build_presented_frame_ack,
+    TransparentSortMetrics, chunk::build_presented_frame_ack,
 };
 
 fn target_expectation(
@@ -26,7 +26,6 @@ fn target_expectation(
         cohort: RenderViewCohort::new(0, [65, 65], 16),
         source_cohort: Some(RenderViewCohort::new(0, [0, 0], 16)),
         target_columns: None,
-        target_keys: None,
         manifest: Arc::from(manifest.into_iter().collect::<Vec<_>>()),
         view_generation: 1,
         render_ready_at: now,
@@ -90,7 +89,7 @@ pub(super) fn opaque_runtime_assets() -> &'static Arc<RuntimeAssets> {
                         rgba8: vec![0xff; size as usize * size as usize * 4].into_boxed_slice(),
                     })
                     .collect::<Vec<_>>()
-                    .into_boxed_slice(),
+                    .into(),
             })]
             .into_boxed_slice(),
             biomes: CompiledBiomeAssets::diagnostic(),
@@ -132,7 +131,8 @@ fn committed_transparent_state(
     state
 }
 
-fn retirement_test_allocation() -> ArenaAllocation {
+/// Supplies one resident with cube, liquid, lighting, biome and origin addresses for retirement tests.
+pub(in crate::chunk) fn retirement_test_allocation() -> ArenaAllocation {
     ArenaAllocation {
         generation: 7,
         tint_identity: ChunkBiomeTintIdentity::new(2, 2),
@@ -182,6 +182,8 @@ mod gpu_arena;
 mod gpu_biome_ranges;
 #[path = "gpu/growth_tests.rs"]
 mod gpu_growth;
+#[path = "gpu/memory_tests.rs"]
+mod gpu_memory;
 #[path = "gpu/model_tests.rs"]
 mod gpu_models;
 #[path = "gpu/publication_tests.rs"]
@@ -192,12 +194,12 @@ mod gpu_queue;
 mod gpu_queue_biomes;
 #[path = "gpu/session_tests.rs"]
 mod gpu_session;
+#[path = "transparent/liquid_evidence_tests.rs"]
+mod liquid_draw_evidence;
 #[path = "presentation/tests.rs"]
 mod presentation;
 #[path = "presentation/command_tests.rs"]
 mod presentation_commands;
-#[path = "presentation/model_witness_tests.rs"]
-mod presentation_model_witness;
 #[path = "presentation/required_column_tests.rs"]
 mod presentation_required_columns;
 #[path = "transparent/tests.rs"]

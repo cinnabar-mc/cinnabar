@@ -4,7 +4,7 @@ use super::super::{
     CompiledEntityAssets, EntityAssetKind, effective_geometry_bone_counts, invalid,
 };
 use super::{
-    EntityControllerAnimationTarget, MAX_ENTITY_CONTROLLER_NESTING, MAX_ENTITY_RIG_ANIMATIONS,
+    EntityControllerAnimationTarget, MAX_ENTITY_ANIMATION_ENTRIES, MAX_ENTITY_CONTROLLER_NESTING,
     MAX_ENTITY_RIG_BINDINGS, MAX_ENTITY_RIG_CONTROLLERS, MAX_ENTITY_RIG_GEOMETRIES, MolangOp,
     MolangSymbolKind, index_has_kind, molang_symbol_has_kind, range_in_bounds,
     validate_flattened_ranges,
@@ -13,7 +13,7 @@ use super::{
 pub(super) fn validate_rig_payload(compiled: &CompiledEntityAssets) -> Result<(), AssetError> {
     if compiled.rig_bindings.len() > MAX_ENTITY_RIG_BINDINGS
         || compiled.rig_geometries.len() > MAX_ENTITY_RIG_GEOMETRIES
-        || compiled.rig_animations.len() > MAX_ENTITY_RIG_ANIMATIONS
+        || compiled.rig_animations.len() > MAX_ENTITY_ANIMATION_ENTRIES
         || compiled.rig_controllers.len() > MAX_ENTITY_RIG_CONTROLLERS
     {
         return Err(invalid("entity rig binding count exceeds bound"));
@@ -78,16 +78,9 @@ pub(super) fn validate_rig_payload(compiled: &CompiledEntityAssets) -> Result<()
                 EntityAssetKind::Attachable,
             ))
             || (binding.geometry_count > 0 && binding.render_controller.is_none())
-            || [
-                binding.initialize,
-                binding.pre_animation,
-                binding.item_condition,
-            ]
-            .into_iter()
-            .flatten()
-            .chain(binding.scale_expressions.into_iter().flatten())
-            .chain(binding.held_item_scale)
-            .any(|index| index as usize >= compiled.molang_expressions.len())
+            || binding
+                .expressions()
+                .any(|index| index as usize >= compiled.molang_expressions.len())
             || !binding.scale.get().is_finite()
             || binding.scale.get() <= 0.0
         {
@@ -160,10 +153,17 @@ pub(super) fn validate_rig_payload(compiled: &CompiledEntityAssets) -> Result<()
     Ok(())
 }
 
+/// Whether `expression` yields 0 or 1: it ends in a comparison or logical test, or folded to
+/// one of those constants.
 fn is_boolean_expression(compiled: &CompiledEntityAssets, expression: u32) -> bool {
     let Some(expression) = compiled.molang_expressions.get(expression as usize) else {
         return false;
     };
+    if expression.op_count == 1
+        && let Some(MolangOp::Push(value)) = compiled.molang_ops.get(expression.first_op as usize)
+    {
+        return value.get() == 0.0 || value.get() == 1.0;
+    }
     let last = expression
         .first_op
         .checked_add(u32::from(expression.op_count))

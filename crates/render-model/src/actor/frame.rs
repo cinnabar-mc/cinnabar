@@ -5,6 +5,8 @@ use assets::RuntimeEntityAssets;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4};
 
+#[path = "frame/admission.rs"]
+mod admission;
 #[path = "frame/bone_arena.rs"]
 mod bone_arena;
 #[path = "frame/eligibility.rs"]
@@ -16,7 +18,7 @@ mod catalog;
 mod pack;
 use crate::{
     ActorRigGeometry, ActorRigGeometryError, ActorRigVertex, DIAGNOSTIC_RIG_ID, EntityRigId,
-    MAX_RENDER_BONES_PER_ACTOR, MAX_RENDERED_PLAYERS, RenderBoneTransform, diagnostic_geometry,
+    MAX_PLAYER_SKIN_SLOTS, MAX_RENDER_BONES_PER_ACTOR, RenderBoneTransform, diagnostic_geometry,
     equipment_rig_id, geometry_from_geometry_index, geometry_from_runtime_assets,
     is_pack_equipment_rig_id, is_pack_rig_id, layer_geometries,
 };
@@ -26,9 +28,12 @@ pub use catalog::{ActorRigVertexSegments, share_identical_vertices};
 use super::{ActorArtworkLocation, ActorArtworkPageId, ActorCullView};
 
 pub const ACTOR_BONE_MATRIX_BYTES: usize = 48;
-/// Body/equipment allowance, world flames and every animated skin layer per selected player.
-pub const MAX_ACTOR_RENDER_INSTANCES: usize =
-    MAX_RENDERED_PLAYERS * (5 + render_api::MAX_SKIN_ANIMATION_LAYERS);
+/// One fully dressed player: body, two held items, four armour pieces, a cape, flames, every
+/// animated skin layer and every cosmetic slot.
+const INSTANCES_PER_PLAYER: usize =
+    9 + render_api::MAX_SKIN_ANIMATION_LAYERS + cosmetics::SLOT_COUNT;
+/// Every distinct-skin player fully dressed; other actors share the same arena.
+pub const MAX_ACTOR_RENDER_INSTANCES: usize = MAX_PLAYER_SKIN_SLOTS * INSTANCES_PER_PLAYER;
 /// Shared previous/current pose storage, independent of one model's bone limit.
 pub const MAX_ACTOR_BONE_ARENA_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_ACTOR_POSE_BONES: usize = MAX_ACTOR_BONE_ARENA_BYTES / (2 * ACTOR_BONE_MATRIX_BYTES);
@@ -104,20 +109,43 @@ pub struct ActorRigSubmission {
     pub light: u32,
 }
 
+impl ActorRigSubmission {
+    /// The largest model axis scale used to grow this submission's culling box.
+    #[must_use]
+    pub fn culling_scale(&self) -> f32 {
+        (0..3)
+            .map(|axis| {
+                Vec3::new(
+                    self.world_from_actor[0][axis],
+                    self.world_from_actor[1][axis],
+                    self.world_from_actor[2][axis],
+                )
+                .length()
+            })
+            .fold(1.0_f32, f32::max)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActorMaterial {
-    /// Alpha weights leather dye independently of the page's other materials.
+    /// Alpha weights leather dye independently of the page's other materials. Authored
+    /// `USE_COLOR_MASK` states mask through their own state bit, outside worn leather rules.
     pub color_mask: bool,
     /// Animated glint factors. Item glint overlays preserve the base material's coverage.
     pub glint: super::ActorGlint,
     pub kind: assets::EntityRenderMaterial,
+    /// Shading features of the authored material; `None` when the layer names none.
     pub state: Option<assets::EntityRenderMaterialState>,
+    /// Raster state of the authored material; `None` draws as a layer without one.
+    pub render_state: Option<render_api::render_state::RenderState>,
     /// Suppresses overlays without changing whether raster state was authored.
     pub suppress_overlay: bool,
     /// Alpha-test multiplier remains a float because authored dissolve values exceed one.
     pub dissolve_multiplier: f32,
     /// RGB illumination multiplier; applies to lit and unlit draws without clamping.
     pub light_color_multiplier: f32,
+    /// Cinnabar material masks on the draw's artwork page.
+    pub masks: super::ActorMaterialMasks,
 }
 
 impl ActorMaterial {
@@ -147,9 +175,11 @@ impl Default for ActorMaterial {
             glint: Default::default(),
             kind: Default::default(),
             state: None,
+            render_state: None,
             suppress_overlay: false,
             dissolve_multiplier: 1.0,
             light_color_multiplier: 1.0,
+            masks: super::ActorMaterialMasks::NONE,
         }
     }
 }
@@ -199,12 +229,18 @@ pub struct ActorGpuInstance {
     pub dissolve_multiplier: f32,
     pub light_color_multiplier: f32,
     pub glint: [f32; 6],
+    /// Index into [`ActorRigRenderFrame::rasters`].
+    pub raster: u32,
+    /// Glow and emissive mask layers on the instance's page; MAX names no mask.
+    pub mask_layers: [u32; 2],
+    pub mask_strength: f32,
 }
 
 impl Default for ActorGpuInstance {
     fn default() -> Self {
         Self {
             light_color_multiplier: 1.0,
+            mask_layers: [u32::MAX; 2],
             ..Self::zeroed()
         }
     }
@@ -270,6 +306,8 @@ pub struct ActorRigRenderFrame {
     pub geometry_vertices: ActorRigVertexSegments,
     pub geometry_spans: Arc<[ActorRigGeometrySpan]>,
     pub manifest: Arc<[ActorDrawManifestEntry]>,
+    /// Distinct raster states this frame draws, indexed by [`ActorGpuInstance::raster`].
+    pub rasters: Arc<[render_api::render_state::RenderState]>,
     pub maximum_vertex_count: u32,
     pub rejects: ActorRigRejects,
 }
@@ -285,6 +323,7 @@ impl Default for ActorRigRenderFrame {
             geometry_vertices: ActorRigVertexSegments::default(),
             geometry_spans: Arc::from([]),
             manifest: Arc::from([]),
+            rasters: Arc::from([]),
             maximum_vertex_count: 0,
             rejects: ActorRigRejects::default(),
         }
@@ -300,14 +339,21 @@ pub struct ActorRigFrameBuilder {
     scratch: BuildScratch,
 }
 
+/// An actor layer: session, dimension, runtime id and layer.
+type LayerKey = (u64, i32, u64, u8);
+
 /// Buffers a build fills, kept so steady frames reuse their capacity.
 #[derive(Debug, Default)]
 struct BuildScratch {
     submissions: Vec<ActorRigSubmission>,
     /// Artwork location of each submission.
     locations: Vec<Option<ActorArtworkLocation>>,
+    /// Each submission's actor layer and index, copied out so sorting rarely reaches into it.
+    layer_keys: Vec<(LayerKey, u32)>,
     /// Submission indices in identity order, then without superseded identities.
     order: Vec<u32>,
+    /// Whether each submission in `order` is valid and in view.
+    drawable: Vec<bool>,
     draw_order: Vec<DrawKey>,
     /// Artwork location of each instance the last build drew.
     instance_locations: Vec<Option<ActorArtworkLocation>>,
@@ -315,12 +361,14 @@ struct BuildScratch {
     previous_bones: Vec<[[f32; 4]; 3]>,
     current_bones: Vec<[[f32; 4]; 3]>,
     manifest: Vec<ActorDrawManifestEntry>,
+    rasters: Vec<render_api::render_state::RenderState>,
 }
 
-/// Where one admitted submission draws: by layer, texture page and geometry, then in identity
-/// order (`rank`) among equals.
-#[derive(Clone, Copy, Debug)]
+/// Where one admitted submission draws: untested materials first, then by layer, texture page and
+/// geometry, then in identity order (`rank`) among equals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct DrawKey {
+    after_untested: bool,
     layer: u8,
     page: ActorArtworkPageId,
     rig: EntityRigId,
@@ -521,7 +569,8 @@ impl ActorRigFrameBuilder {
         )
     }
 
-    /// Builds paged draws with carried artwork and multitexture locations.
+    /// Builds paged draws with carried artwork and multitexture locations. Actors must arrive in
+    /// draw priority order: past either arena's capacity the later ones are dropped whole.
     /// Calls page_of once per deduplicated submission and publishes per-instance locations.
     #[must_use]
     pub fn build_located(
@@ -552,87 +601,81 @@ impl ActorRigFrameBuilder {
         };
         self.matrices.begin_frame();
         let mut scratch = std::mem::take(&mut self.scratch);
-        // The newest identity of each actor layer wins; equal identities keep the first.
-        let key = |submission: &ActorRigSubmission| {
-            let identity = submission.input.identity;
-            (
-                identity.session_id,
-                identity.dimension,
-                identity.runtime_id,
-                identity.layer,
-            )
-        };
         let mut ordered = std::mem::take(&mut scratch.submissions);
         let mut locations = std::mem::take(&mut scratch.locations);
-        for (submission, location) in submissions {
+        let mut layer_keys = std::mem::take(&mut scratch.layer_keys);
+        layer_keys.clear();
+        for (index, (submission, location)) in submissions.into_iter().enumerate() {
+            let id = submission.input.identity;
+            let layer = (id.session_id, id.dimension, id.runtime_id, id.layer);
+            layer_keys.push((layer, index as u32));
             ordered.push(submission);
             locations.push(location);
         }
-        // Sorting indices with their position as the last tie-break gives exactly the order a
-        // stable sort of the submissions themselves would.
+        // The newest identity of each actor layer wins; equal identities keep the first. Position
+        // as the last tie-break gives exactly the order a stable sort of the submissions would.
+        let identity = |index: u32| ordered[index as usize].input.identity;
+        layer_keys.sort_unstable_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| identity(b.1).cmp(&identity(a.1)))
+                .then(a.1.cmp(&b.1))
+        });
+        layer_keys.dedup_by_key(|key| key.0);
         let mut order = std::mem::take(&mut scratch.order);
         order.clear();
-        order.extend(0..ordered.len() as u32);
-        order.sort_unstable_by(|&a, &b| {
-            let (left, right) = (&ordered[a as usize], &ordered[b as usize]);
-            key(left)
-                .cmp(&key(right))
-                .then(right.input.identity.cmp(&left.input.identity))
-                .then(a.cmp(&b))
-        });
-        order.dedup_by_key(|index| key(&ordered[*index as usize]));
+        order.extend(layer_keys.iter().map(|key| key.1));
+        let mut rejects = ActorRigRejects::default();
+        admission::admit_whole_actors(&mut order, &ordered, view, &mut rejects);
+        // Each survivor is validated and culled once, for staged admission and drawing alike.
+        let mut drawable = std::mem::take(&mut scratch.drawable);
+        drawable.clear();
+        drawable.extend(order.iter().map(|&index| {
+            let submission = &ordered[index as usize];
+            eligibility::validate_input(submission)
+                .map_err(|error| error.count(&mut rejects))
+                .is_ok_and(|()| actor_rig_submission_is_visible(submission, view))
+        }));
         self.admit_staged(
             order
                 .iter()
-                .map(|&index| &ordered[index as usize])
-                .filter(|submission| {
-                    eligibility::validate_input(submission).is_ok()
-                        && actor_rig_submission_is_visible(submission, view)
-                }),
+                .zip(&drawable)
+                .filter(|(_, drawable)| **drawable)
+                .map(|(&index, _)| &ordered[index as usize]),
             frame_generation,
         );
         let mut instances = std::mem::take(&mut scratch.instances);
         let mut previous_bones = std::mem::take(&mut scratch.previous_bones);
         let mut current_bones = std::mem::take(&mut scratch.current_bones);
         let mut manifest = std::mem::take(&mut scratch.manifest);
+        let mut rasters = std::mem::take(&mut scratch.rasters);
         let mut instance_locations = std::mem::take(&mut scratch.instance_locations);
         instances.clear();
         previous_bones.clear();
         current_bones.clear();
         manifest.clear();
+        rasters.clear();
         let mut maximum_vertex_count = 0;
-        let mut rejects = ActorRigRejects::default();
-
-        // Bodies first so equipment can never crowd a body out of the instance arena; layers in
-        // ascending order so a coplanar overlay draws after the layers beneath it.
+        // Layers in ascending order: of two coplanar ones, the depth test decides which stays.
         let mut draw_order = std::mem::take(&mut scratch.draw_order);
         draw_order.clear();
-        draw_order.extend(order.iter().enumerate().map(|(rank, &index)| {
-            let submission = &ordered[index as usize];
-            let identity = submission.input.identity;
-            DrawKey {
-                layer: identity.layer,
-                page: page_of(&identity, locations[index as usize]),
-                rig: submission.input.rig,
-                rank: rank as u32,
-                index,
-            }
-        }));
-        draw_order.sort_unstable_by_key(|draw| (draw.layer, draw.page, draw.rig, draw.rank));
+        draw_order.extend(order.iter().zip(&drawable).enumerate().filter_map(
+            |(rank, (&index, &drawable))| {
+                let submission = &ordered[index as usize];
+                let identity = submission.input.identity;
+                drawable.then_some(DrawKey {
+                    after_untested: !submission.material.draws_untested(),
+                    layer: identity.layer,
+                    page: page_of(&identity, locations[index as usize]),
+                    rig: submission.input.rig,
+                    rank: rank as u32,
+                    index,
+                })
+            },
+        ));
+        draw_order.sort_unstable();
         for draw in &draw_order {
             let submission = &ordered[draw.index as usize];
             let location = locations[draw.index as usize];
-            if let Err(error) = eligibility::validate_input(submission) {
-                error.count(&mut rejects);
-                continue;
-            }
-            if !actor_rig_submission_is_visible(submission, view) {
-                continue;
-            }
-            if instances.len() == MAX_ACTOR_RENDER_INSTANCES {
-                rejects.actor_capacity = rejects.actor_capacity.saturating_add(1);
-                continue;
-            }
             let previous = &submission.input.previous_bones;
             let current = &submission.input.current_bones;
             let (geometry_id, geometry) =
@@ -643,14 +686,6 @@ impl ActorRigFrameBuilder {
                         continue;
                     }
                 };
-            let Some(next_bone_count) = previous_bones.len().checked_add(previous.len()) else {
-                rejects.bone_capacity = rejects.bone_capacity.saturating_add(1);
-                continue;
-            };
-            if next_bone_count > MAX_ACTOR_POSE_BONES {
-                rejects.bone_capacity = rejects.bone_capacity.saturating_add(1);
-                continue;
-            }
             let previous_bone_base = previous_bones.len() as u32;
             let current_bone_base = current_bones.len() as u32;
             let previous_valid = self.matrices.append(
@@ -692,6 +727,15 @@ impl ActorRigFrameBuilder {
                 continue;
             };
             let instance_index = instances.len() as u32;
+            let raster = submission.material.raster();
+            // A frame draws few distinct states, so a linear search beats hashing.
+            let raster = match rasters.iter().position(|existing| *existing == raster) {
+                Some(index) => index as u32,
+                None => {
+                    rasters.push(raster);
+                    rasters.len() as u32 - 1
+                }
+            };
             instances.push(ActorGpuInstance {
                 world_from_actor: submission.world_from_actor,
                 previous_bone_base,
@@ -719,6 +763,16 @@ impl ActorRigFrameBuilder {
                 } else {
                     1.0
                 },
+                raster,
+                mask_layers: [
+                    submission.material.masks.glow_layer,
+                    submission.material.masks.emissive_layer,
+                ],
+                mask_strength: if submission.material.masks.strength.is_finite() {
+                    submission.material.masks.strength
+                } else {
+                    0.0
+                },
             });
             manifest.push(ActorDrawManifestEntry {
                 identity: submission.input.identity,
@@ -735,7 +789,7 @@ impl ActorRigFrameBuilder {
         }
         ordered.clear();
         locations.clear();
-
+        debug_assert!(instances.len() <= MAX_ACTOR_RENDER_INSTANCES);
         debug_assert!(
             previous_bones.len() * ACTOR_BONE_MATRIX_BYTES * 2 <= MAX_ACTOR_BONE_ARENA_BYTES
         );
@@ -748,19 +802,23 @@ impl ActorRigFrameBuilder {
             geometry_vertices: self.catalog.vertices.clone(),
             geometry_spans: Arc::clone(&self.catalog.published_spans),
             manifest: Arc::from(manifest.as_slice()),
+            rasters: Arc::from(rasters.as_slice()),
             maximum_vertex_count,
             rejects,
         };
         self.scratch = BuildScratch {
             submissions: ordered,
             locations,
+            layer_keys,
             order,
+            drawable,
             draw_order,
             instance_locations,
             instances,
             previous_bones,
             current_bones,
             manifest,
+            rasters,
         };
         frame
     }
@@ -777,16 +835,7 @@ pub fn actor_rig_submission_is_visible(
     view: Option<ActorCullView>,
 ) -> bool {
     // The culling box grows with the instance's scale so scaled models are not cut early.
-    let scale = (0..3)
-        .map(|axis| {
-            Vec3::new(
-                submission.world_from_actor[0][axis],
-                submission.world_from_actor[1][axis],
-                submission.world_from_actor[2][axis],
-            )
-            .length()
-        })
-        .fold(1.0_f32, f32::max);
+    let scale = submission.culling_scale();
     let feet = submission.world_from_actor.map(|row| row[3]);
     actor_bounds_are_visible(feet, scale, submission.culling_bounds, view)
 }
@@ -905,9 +954,33 @@ mod material_tests;
 mod culling_tests;
 
 impl ActorMaterial {
-    /// Shader kind and independently admitted raster states in the shared instance word.
+    /// The raster state this material draws with.
+    #[must_use]
+    pub fn raster(self) -> render_api::render_state::RenderState {
+        self.render_state
+            .unwrap_or(assets::entity::material::UNAUTHORED_RENDER_STATE)
+    }
+
+    /// Shader kind and shading flags in the shared instance word. An authored material's cull
+    /// and blend bits, which the shader reads, follow its raster state.
     pub fn gpu_word(self) -> u32 {
+        let raster = self.raster();
+        let flag = |enabled: bool, flag: u32| {
+            if enabled && self.state.is_some() {
+                flag
+            } else {
+                0
+            }
+        };
         self.kind.word(self.state)
+            | flag(
+                raster.cull == render_api::render_state::CullMode::Back,
+                assets::EntityRenderMaterialState::CULL,
+            )
+            | flag(
+                raster.blend.is_some(),
+                assets::EntityRenderMaterialState::BLEND,
+            )
             | if self.suppress_overlay {
                 assets::EntityRenderMaterialState::DISABLE_OVERLAY
             } else {

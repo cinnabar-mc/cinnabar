@@ -65,11 +65,7 @@ fn render(
         ..Default::default()
     });
     let sampler = gpu.device.create_sampler(&Default::default());
-    let frame = render_scene::AtmosphereFrame::default();
-    let atmosphere = gpu.buffer(
-        bytemuck::cast_slice(std::slice::from_ref(&frame)),
-        wgpu::BufferUsages::UNIFORM,
-    );
+    let atmosphere = gpu.atmosphere(render_scene::AtmosphereFrame::default());
     let table = render_model::LightmapInputs::default()
         .build()
         .map(|_| [1.0_f32; 4]);
@@ -272,8 +268,8 @@ const WITNESS: &str = r#"
     out.clip_position = view.clip_from_world * vec4(world, 1.0);
     out.world_position = world;
     out.uv = vec2(0.5);
-    out.current_texture = 0u;
-    out.next_texture = 0u;
+    out.textures.x = 0u;
+    out.textures.y = 0u;
     out.frame_blend = 0.0;
     out.water_tint = vec4(0.2 + 0.6 * shade, 0.9 - 0.6 * shade, 0.5, 0.5);
     out.lighting = vec3(1.0);

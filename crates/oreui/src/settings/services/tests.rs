@@ -42,7 +42,7 @@ fn french_storage_keeps_world_and_cache_names_verbatim() {
         assert!(labels.iter().any(|label| label == name), "{labels:?}");
     }
     assert!(actions.contains(&MenuAction::SettingsStorage(StorageAction::SelectWorld(0))));
-    assert!(actions.contains(&MenuAction::SettingsStorage(StorageAction::Select(0))));
+    assert!(actions.contains(&MenuAction::SettingsStorage(StorageAction::DeletePack(0))));
 }
 
 /// Draws one settings panel and returns its visible text and available actions.
@@ -116,6 +116,14 @@ fn account_settings_follow_profile_saved_account_and_local_fallback() {
     view.auth_state = AuthState::SignedOut;
     view.feeds.profile = Default::default();
     view.feeds.account_active_id = None;
+    let (_, in_world_actions) = account_panel(&view);
+    assert!(in_world_actions.contains(&MenuAction::StartSignIn));
+    view.over_world = false;
+    let (_, saved_actions) = account_panel(&view);
+    assert!(saved_actions.contains(&MenuAction::OpenAccounts));
+    assert!(!saved_actions.contains(&MenuAction::SignOut));
+
+    view.feeds.accounts.clear();
     let (labels, actions) = account_panel(&view);
     assert!(!labels.iter().any(|label| label == launcher::PRODUCT_NAME));
     assert!(actions.contains(&MenuAction::StartSignIn));

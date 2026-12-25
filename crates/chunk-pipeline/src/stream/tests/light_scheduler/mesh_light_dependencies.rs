@@ -47,14 +47,17 @@ fn mesh_dispatch_waits_for_every_known_light_halo_slot() {
     stream.mark_light_dirty_exact(corner);
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);
-    assert_eq!(stream.mesh_jobs.pending[&center].revision, mesh_revision);
-    assert!(!stream.mesh_jobs.in_flight.contains_key(&center));
+    assert_eq!(
+        stream.mesh.mesh_jobs.pending[&center].revision,
+        mesh_revision
+    );
+    assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&center));
 
     install_current_light(&mut stream, corner, 0, 0, false);
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     assert_eq!(
-        stream.mesh_jobs.in_flight.get(&center),
-        Some(&mesh_revision)
+        stream.mesh.mesh_jobs.in_flight[&center].revision,
+        mesh_revision
     );
 }
 
@@ -80,6 +83,7 @@ fn mid_flight_light_halo_load_rejects_preload_mesh_completion() {
     let revision = stream.mark_dirty_exact(center, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     let completion = stream
+        .mesh
         .mesh_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("preload mesh worker completion");
@@ -89,7 +93,7 @@ fn mid_flight_light_halo_load_rejects_preload_mesh_completion() {
 
     assert_eq!(stream.stats().stale_mesh_jobs, 1);
     assert!(stream.take_mesh_changes().is_empty());
-    assert_eq!(stream.mesh_jobs.pending[&center].revision, revision);
+    assert_eq!(stream.mesh.mesh_jobs.pending[&center].revision, revision);
 }
 
 #[test]
@@ -100,7 +104,7 @@ fn light_change_invalidation_only_dirties_renderable_dependents_once() {
         .authority
         .commit_sub_chunk(source, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(source);
+    stream.residency.resident.insert(source);
     let known_air = SubChunkKey::new(0, 5, 5, 6);
     stream.record_known_air(known_air);
     let first = Instant::now();
@@ -110,6 +114,7 @@ fn light_change_invalidation_only_dirties_renderable_dependents_once() {
 
     assert_eq!(
         stream
+            .mesh
             .mesh_jobs
             .pending
             .keys()
@@ -117,9 +122,10 @@ fn light_change_invalidation_only_dirties_renderable_dependents_once() {
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([source])
     );
-    assert!(!stream.mesh_jobs.pending.contains_key(&known_air));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&known_air));
     assert!(
         stream
+            .mesh
             .mesh_jobs
             .pending
             .values()
@@ -140,7 +146,7 @@ fn changed_light_faces_scope_mesh_invalidation_to_sampling_dependents() {
             .authority
             .commit_sub_chunk(key, super::uniform_sub_chunk(1))
             .unwrap();
-        stream.resident.insert(key);
+        stream.residency.resident.insert(key);
     }
 
     stream.mark_changed_light_mesh_dependents(
@@ -150,6 +156,7 @@ fn changed_light_faces_scope_mesh_invalidation_to_sampling_dependents() {
         false,
     );
     let revisions = stream
+        .mesh
         .mesh_jobs
         .pending
         .iter()
@@ -164,6 +171,7 @@ fn changed_light_faces_scope_mesh_invalidation_to_sampling_dependents() {
 
     assert_eq!(
         stream
+            .mesh
             .mesh_jobs
             .pending
             .keys()
@@ -173,6 +181,7 @@ fn changed_light_faces_scope_mesh_invalidation_to_sampling_dependents() {
     );
     assert_eq!(
         stream
+            .mesh
             .mesh_jobs
             .pending
             .iter()
@@ -200,17 +209,22 @@ fn mesh_dispatch_waits_for_current_light() {
         .authority
         .commit_level_chunk(key.chunk(), decoded)
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);
-    assert!(!stream.mesh_jobs.in_flight.contains_key(&key));
+    assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&key));
 
     complete_one_light(&mut stream, [0.0; 3]);
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     assert_eq!(
-        stream.mesh_jobs.in_flight.get(&key).copied(),
-        stream.revisions.dirty(key).map(|dirty| dirty.revision)
+        stream
+            .mesh
+            .mesh_jobs
+            .in_flight
+            .get(&key)
+            .map(|job| job.revision),
+        stream.mesh.revisions.dirty(key).map(|dirty| dirty.revision)
     );
 }
 
@@ -222,7 +236,7 @@ fn dirty_or_stale_boundary_light_is_untrusted() {
         .authority
         .commit_sub_chunk(boundary, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(boundary);
+    stream.residency.resident.insert(boundary);
     stream.mark_changed(boundary, Instant::now());
     complete_one_light(&mut stream, [-8.0, 8.0, 8.0]);
     let target = SubChunkKey::new(0, 0, 0, 0);
@@ -263,7 +277,7 @@ fn changed_light_levels_dirty_a_renderable_mesh_generation() {
         .authority
         .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(emitter);
+    stream.residency.resident.insert(emitter);
     stream.mark_changed(emitter, Instant::now());
     complete_one_light(&mut stream, [-8.0, 8.0, 8.0]);
 
@@ -272,12 +286,12 @@ fn changed_light_levels_dirty_a_renderable_mesh_generation() {
         .authority
         .commit_sub_chunk(target, super::uniform_sub_chunk(3))
         .unwrap();
-    stream.resident.insert(target);
+    stream.residency.resident.insert(target);
     stream.mark_changed(target, Instant::now());
     complete_one_light(&mut stream, [-8.0, 8.0, 8.0]);
     assert_eq!(stream.dispatch_light_jobs([8.0, 8.0, 8.0], 1), 1);
-    stream.mesh_jobs.pending.clear();
-    stream.revisions.entries.clear();
+    stream.mesh.mesh_jobs.pending.clear();
+    stream.mesh.revisions.entries.clear();
     let previous_light = Arc::clone(stream.lighting.store.light(target).unwrap());
     stream.stats.accepted_light_jobs = 0;
     stream.stats.noop_light_jobs = 0;
@@ -305,16 +319,16 @@ fn changed_light_levels_dirty_a_renderable_mesh_generation() {
         stream.lighting.store.light(target).unwrap(),
         &previous_light
     ));
-    assert!(stream.mesh_jobs.pending.contains_key(&target));
-    assert!(stream.revisions.dirty(target).is_some());
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&target));
+    assert!(stream.mesh.revisions.dirty(target).is_some());
     assert_eq!(
         target
             .mesh_neighbourhood_dependents()
-            .filter(|dependent| stream.mesh_jobs.pending.contains_key(dependent))
+            .filter(|dependent| stream.mesh.mesh_jobs.pending.contains_key(dependent))
             .count(),
         2
     );
-    assert!(stream.mesh_jobs.pending.contains_key(&emitter));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&emitter));
     assert_eq!(stream.stats().accepted_light_jobs, 1);
     assert_eq!(stream.stats().noop_light_jobs, 0);
     assert_eq!(stream.stats().value_changed_light_jobs, 1);
@@ -335,7 +349,7 @@ fn changed_light_face_requeues_exact_resident_neighbour() {
         .authority
         .commit_sub_chunk(source, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(source);
+    stream.residency.resident.insert(source);
     stream.mark_changed(source, Instant::now());
     assert_eq!(stream.dispatch_light_jobs([8.0, 8.0, 8.0], 1), 1);
     stream.lighting.revisions.entries.remove(&neighbour);

@@ -249,7 +249,7 @@ fn nested_package_literals_keep_real_parent_reads_without_inventing_inputs() {
 #[test]
 fn policy_selected_identifier_sources_require_architecture_read_declarations() {
     let vocabulary =
-        include_str!("../../../../crates/assets/data/vanilla-pack-vocabulary-1.26.60.tsv");
+        include_str!("../../../../crates/assets/data/vanilla-pack-vocabulary-1.26.70.tsv");
     for declared in [false, true] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -295,4 +295,48 @@ fn policy_selected_identifier_sources_require_architecture_read_declarations() {
             );
         }
     }
+}
+
+/// Changing a plan, evidence or budgeted document must select the architecture crate that checks it.
+#[test]
+fn policy_selected_documents_require_architecture_read_declarations() {
+    let findings = |declared: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(
+            &root.join("Cargo.toml"),
+            "[workspace]\nmembers=['tools/architecture']\n",
+        );
+        write(
+            &root.join("tools/architecture/Cargo.toml"),
+            &format!(
+                "[package]\nname='architecture'\nversion='0.1.0'\n[package.metadata.cinnabar]\nreads=[{declared}]\n"
+            ),
+        );
+        write(&root.join("tools/architecture/src/lib.rs"), "");
+        for document in [
+            "AGENTS.md",
+            "plan.md",
+            "docs/gates.toml",
+            "docs/a.tsv",
+            "docs/b.tsv",
+        ] {
+            write(&root.join(document), "# Document\n");
+        }
+        write(
+            &root.join("policy.toml"),
+            "production_rust_max=1000\nmodule_root_max=300\npowershell_max=800\ntest_max=1200\n[completion_plan]\nroadmap='plan.md'\nledger='docs/gates.toml'\n[material_evidence]\nmatrix='docs/a.tsv'\ninventory='docs/b.tsv'\n[[doc_budgets]]\npath='AGENTS.md'\nmax_bytes=100\n[[crates]]\nname='architecture'\npath='tools/architecture'\n",
+        );
+        check_repository(root, &root.join("policy.toml"))
+            .unwrap()
+            .into_iter()
+            .filter(|line| line.contains("reads `") || line.contains("declared read"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(findings("'AGENTS.md','plan.md','docs'"), [""; 0]);
+    let missing = findings("");
+    assert_eq!(missing.len(), 5, "{missing:?}");
+    assert!(missing[0].contains("policy.completion_plan reads `docs/gates.toml`"));
+    assert!(missing[2].contains("policy.doc_budgets reads `AGENTS.md`"));
+    assert!(missing[3].contains("policy.material_evidence reads `docs/a.tsv`"));
 }

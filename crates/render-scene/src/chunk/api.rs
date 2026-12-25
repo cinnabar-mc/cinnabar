@@ -1,5 +1,4 @@
 use crate::chunk::*;
-use crate::{ModelWitnessFrameAck, ModelWitnessManifestRecord, ModelWitnessRequest};
 use std::collections::hash_map::Entry;
 pub const DEFAULT_ACKNOWLEDGEMENT_CAPACITY: usize = 512;
 pub const DEFAULT_PRESENTED_FRAME_ACK_CAPACITY: usize = 8;
@@ -11,6 +10,9 @@ pub struct ChunkUploadBudget {
     pub max_per_frame: usize,
     pub max_bytes_per_frame: u64,
     pub max_zero_byte_operations_per_frame: usize,
+    /// Elapsed preparation time after which the render thread defers the remaining uploads;
+    /// unbounded unless the publication service sets its allowance.
+    pub max_preparation_time: std::time::Duration,
 }
 
 impl Default for ChunkUploadBudget {
@@ -26,7 +28,18 @@ impl ChunkUploadBudget {
             max_per_frame,
             max_bytes_per_frame,
             max_zero_byte_operations_per_frame: DEFAULT_ZERO_BYTE_OPERATIONS_PER_FRAME,
+            max_preparation_time: std::time::Duration::MAX,
         }
+    }
+
+    /// Sets the elapsed upload-preparation allowance, allowing at least one eligible upload.
+    #[must_use]
+    pub const fn with_preparation_time(
+        mut self,
+        max_preparation_time: std::time::Duration,
+    ) -> Self {
+        self.max_preparation_time = max_preparation_time;
+        self
     }
 
     #[must_use]
@@ -123,55 +136,97 @@ pub struct PendingRemoval {
 
 #[derive(Clone)]
 pub struct PublicationPermitSlot {
-    inner: Arc<Mutex<Option<PublicationPermit>>>,
+    inner: Arc<Mutex<PublicationPermitState>>,
+}
+
+struct PublicationPermitState {
+    permit: Option<PublicationPermit>,
+    completed: bool,
 }
 
 impl PublicationPermitSlot {
+    /// Shares a pending permit and its eventual completion across extracted copies.
     pub fn new(permit: PublicationPermit) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(Some(permit))),
+            inner: Arc::new(Mutex::new(PublicationPermitState {
+                permit: Some(permit),
+                completed: false,
+            })),
         }
     }
 
+    /// Takes the pending permit without marking the payload as uploaded.
     pub fn take(&self) -> Option<PublicationPermit> {
         self.inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+            .permit
             .take()
     }
 
+    /// Returns a failed upload's permit unless this slot is occupied or completed.
     pub fn restore(&self, permit: PublicationPermit) -> Result<(), PublicationPermit> {
         let mut slot = self
             .inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if slot.is_some() {
+        if slot.permit.is_some() || slot.completed {
             return Err(permit);
         }
-        *slot = Some(permit);
+        slot.permit = Some(permit);
         Ok(())
     }
 
+    /// Retires a prepared permit and remembers successful upload in every shared copy.
+    pub fn complete(&self, permit: PublicationPermit) -> bool {
+        let mut slot = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if slot.permit.is_some()
+            || slot.completed
+            || permit.stage() != Some(PublicationPermitStage::GpuPrepared)
+        {
+            return false;
+        }
+        slot.completed = permit.retire();
+        slot.completed
+    }
+
+    /// Distinguishes successfully uploaded payloads from cancelled or pending permits.
+    pub fn is_completed(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .completed
+    }
+
+    /// Returns the pending permit's stage, or none after it has been taken.
     pub fn stage(&self) -> Option<PublicationPermitStage> {
         self.inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+            .permit
             .as_ref()
             .and_then(PublicationPermit::stage)
     }
 
+    /// Returns the byte charge of the pending permit.
     pub fn bytes(&self) -> Option<u64> {
         self.inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+            .permit
             .as_ref()
             .and_then(PublicationPermit::bytes)
     }
 
+    /// Whether the pending permit admits a removal instead of geometry.
     pub fn is_zero_byte(&self) -> bool {
         self.inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+            .permit
             .as_ref()
             .is_some_and(PublicationPermit::is_zero_byte)
     }
@@ -389,118 +444,9 @@ pub struct TargetRenderExpectation {
     pub source_cohort: Option<RenderViewCohort>,
     /// Optional exact required-column scope for full-view presentation proof.
     pub target_columns: Option<Arc<[world::ChunkKey]>>,
-    /// Optional exact-key scope reserved for bounded model-witness proof.
-    pub target_keys: Option<Arc<[SubChunkKey]>>,
     pub manifest: Arc<[(SubChunkKey, u64)]>,
     pub view_generation: u64,
     pub render_ready_at: Instant,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelWitnessFrameEvaluation {
-    pub revision: u64,
-    pub request_hash: [u8; 32],
-    pub total_model_ref_count: usize,
-    pub manifest: Arc<[ModelWitnessManifestRecord]>,
-    pub missing_key_count: usize,
-    pub stale_generation_count: usize,
-    pub wrong_stream_count: usize,
-    pub zero_model_ref_count: usize,
-    pub draw_mismatch_count: usize,
-}
-
-impl ModelWitnessFrameEvaluation {
-    #[cfg(any(test, feature = "publication-test-support"))]
-    pub fn is_exact(&self) -> bool {
-        !self.manifest.is_empty()
-            && self.total_model_ref_count != 0
-            && self.missing_key_count == 0
-            && self.stale_generation_count == 0
-            && self.wrong_stream_count == 0
-            && self.zero_model_ref_count == 0
-            && self.draw_mismatch_count == 0
-    }
-}
-
-pub fn evaluate_model_witness_frame(
-    request: &ModelWitnessRequest,
-    _frame_sequence: u64,
-    _view_generation: u64,
-    expected: &[(SubChunkKey, u64)],
-    allocations: &[(SubChunkKey, u64, ChunkStreamMask, usize)],
-    drawn: &[(SubChunkKey, u64, ChunkStreamMask)],
-) -> ModelWitnessFrameEvaluation {
-    let expected = expected.iter().copied().collect::<BTreeMap<_, _>>();
-    let allocations = allocations
-        .iter()
-        .copied()
-        .map(|(key, generation, streams, model_ref_count)| {
-            ((key, generation), (streams, model_ref_count))
-        })
-        .collect::<BTreeMap<_, _>>();
-    let drawn = drawn
-        .iter()
-        .copied()
-        .map(|(key, generation, streams)| ((key, generation), streams))
-        .collect::<BTreeMap<_, _>>();
-    let mut manifest = Vec::with_capacity(request.keys().len());
-    let mut missing_key_count = 0;
-    let mut stale_generation_count = 0;
-    let mut wrong_stream_count = 0;
-    let mut zero_model_ref_count = 0;
-    let mut draw_mismatch_count = 0;
-
-    for &key in request.keys() {
-        let Some(&generation) = expected.get(&key) else {
-            missing_key_count += 1;
-            continue;
-        };
-        let Some(&(streams, model_ref_count)) = allocations.get(&(key, generation)) else {
-            if allocations
-                .keys()
-                .any(|(allocation_key, allocation_generation)| {
-                    *allocation_key == key && *allocation_generation != generation
-                })
-            {
-                stale_generation_count += 1;
-            } else {
-                missing_key_count += 1;
-            }
-            continue;
-        };
-        if !streams.contains(ChunkStreamMask::MODEL) {
-            wrong_stream_count += 1;
-            continue;
-        }
-        if model_ref_count == 0 {
-            zero_model_ref_count += 1;
-            continue;
-        }
-        if !drawn
-            .get(&(key, generation))
-            .is_some_and(|streams| streams.contains(ChunkStreamMask::MODEL))
-        {
-            draw_mismatch_count += 1;
-            continue;
-        }
-        manifest.push(ModelWitnessManifestRecord {
-            key,
-            generation,
-            model_ref_count,
-        });
-    }
-    let total_model_ref_count = manifest.iter().map(|record| record.model_ref_count).sum();
-    ModelWitnessFrameEvaluation {
-        revision: request.revision,
-        request_hash: request.request_hash,
-        total_model_ref_count,
-        manifest: Arc::from(manifest),
-        missing_key_count,
-        stale_generation_count,
-        wrong_stream_count,
-        zero_model_ref_count,
-        draw_mismatch_count,
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -517,7 +463,6 @@ pub struct CompletedFrameProbe {
     pub stale_generation_instances: usize,
     pub orphan_allocations: usize,
     pub transparent_sort_generation: u64,
-    pub model_witness: Option<ModelWitnessFrameEvaluation>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -549,21 +494,9 @@ pub struct PresentedFrameAck {
     pub stale_generation_instances: usize,
     pub orphan_allocations: usize,
     pub transparent_sort_generation: u64,
-    pub model_witness: Option<ModelWitnessFrameAck>,
 }
 
 impl PresentedFrameAck {
-    #[must_use]
-    pub fn is_model_witness_compatible(&self) -> bool {
-        self.visible_allocation_manifest == self.drawn_manifest
-            && self.missing_target_instances == 0
-            && self.unexpected_target_instances == 0
-            && self.source_instances == 0
-            && self.foreign_instances == 0
-            && self.stale_generation_instances == 0
-            && self.orphan_allocations == 0
-    }
-
     #[must_use]
     pub fn is_exact(&self) -> bool {
         !self.allocation_manifest.is_empty()

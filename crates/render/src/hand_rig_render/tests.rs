@@ -34,7 +34,7 @@ fn compact_hand_uploads_both_pose_endpoints_with_four_storage_buffers() {
     let mut state =
         bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(&mut world);
     let uploads = state.get(&world).unwrap();
-    let frame = scene.frame.as_ref().unwrap();
+    let frame = scene.frame().unwrap();
     assert!(upload_pose(&mut gpu, &uploads, frame));
     assert_eq!(
         gpu.previous_bones.as_ref().unwrap().size() as usize,
@@ -55,6 +55,86 @@ fn compact_hand_uploads_both_pose_endpoints_with_four_storage_buffers() {
         &crate::shader_source::standalone(&source, &["COMPACT_BONES"]),
         0,
         &gpu.layout,
+    );
+}
+
+/// A different pose published under the caller's previous revision still uploads, since the
+/// buffers follow the scene's own publication token.
+#[test]
+fn changed_pose_under_a_reused_revision_uploads() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+        required_limits: wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 4,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut world = World::new();
+    world.insert_resource(RenderDevice::from(device));
+    world.insert_resource(RenderQueue::new(queue));
+    world.run_system_once(init_gpu).unwrap();
+    let mut gpu = world.remove_resource::<HandRigGpu>().unwrap();
+    let mut state =
+        bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(&mut world);
+    let mut scene = HandRigScene::default();
+    for value in [1.0, 2.0] {
+        let mut rig = single_instance_frame();
+        Arc::make_mut(&mut rig.current_bones)[0][0][0] = value;
+        assert!(scene.publish(rig, skin(), light(), 1.2, 7));
+        let uploads = state.get(&world).unwrap();
+        let frame = scene.frame().unwrap();
+        assert!(upload_pose(&mut gpu, &uploads, frame));
+        assert_eq!(
+            gpu.publication,
+            Some(frame.publication),
+            "each published pose uploads, whatever revision the caller reused"
+        );
+    }
+}
+
+/// A publication that keeps the pose allocations, such as new artwork, rewrites no pose stream;
+/// a changed stream rewrites only itself.
+#[test]
+fn scene_only_publications_keep_unchanged_pose_streams() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+        required_limits: wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 4,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut world = World::new();
+    world.insert_resource(RenderDevice::from(device));
+    world.insert_resource(RenderQueue::new(queue));
+    world.run_system_once(init_gpu).unwrap();
+    let mut gpu = world.remove_resource::<HandRigGpu>().unwrap();
+    let mut state =
+        bevy::ecs::system::SystemState::<crate::upload_staging::FrameUploads>::new(&mut world);
+    let mut scene = HandRigScene::default();
+    let rig = single_instance_frame();
+    let mut upload = |gpu: &mut HandRigGpu, scene: &HandRigScene| {
+        let uploads = state.get(&world).unwrap();
+        assert!(upload_pose(gpu, &uploads, scene.frame().unwrap()));
+    };
+    assert!(scene.publish(rig.clone(), skin(), light(), 1.2, 1));
+    upload(&mut gpu, &scene);
+    let writes = gpu.pose_writes;
+    assert!(scene.publish(rig.clone(), skin(), light(), 1.2, 2));
+    upload(&mut gpu, &scene);
+    assert_eq!(
+        gpu.pose_writes, writes,
+        "the same pose allocations need no writes"
+    );
+    let mut moved = rig.clone();
+    Arc::make_mut(&mut moved.current_bones)[0][0][0] = 2.0;
+    assert!(scene.publish(moved, skin(), light(), 1.2, 3));
+    upload(&mut gpu, &scene);
+    assert_eq!(
+        gpu.pose_writes,
+        writes + 1,
+        "only the changed stream is written"
     );
 }
 
@@ -117,7 +197,7 @@ fn reshaped_hand_glint_reuploads_shared_pixels_and_retains_unchanged_shapes() {
             height,
             rgba8: Arc::clone(&pixels),
         }));
-        upload_glint(&mut gpu, &device, &queue, scene.frame.as_ref().unwrap());
+        upload_glint(&mut gpu, &device, &queue, scene.frame().unwrap());
         let texture = &gpu.glint.as_ref().unwrap()._texture;
         let size = [texture.width(), texture.height()];
         assert_eq!(size, [u32::from(width), u32::from(height)]);
@@ -148,7 +228,7 @@ fn oversized_hand_glint_is_fitted_and_unchanged_uploads_are_retained() {
         height: 1,
         rgba8: Arc::clone(&pixels),
     }));
-    let frame = scene.frame.as_ref().unwrap();
+    let frame = scene.frame().unwrap();
     upload_glint(&mut gpu, &device, &queue, frame);
     let glint = gpu.glint.as_ref().unwrap();
     assert_eq!(
@@ -165,6 +245,7 @@ fn oversized_hand_glint_is_fitted_and_unchanged_uploads_are_retained() {
 
 fn single_instance_frame() -> ActorRigRenderFrame {
     ActorRigRenderFrame {
+        rasters: Arc::from([]),
         frame_generation: 1,
         geometry_revision: 1,
         instances: Arc::from([ActorGpuInstance::default()]),
@@ -223,7 +304,7 @@ fn recurring_hand_pose_updates_allocate_no_gpu_staging_buffers() {
     assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 1));
     world.insert_resource(scene);
     world.run_system_once(prepare).unwrap();
-    assert_eq!(world.resource::<HandRigGpu>().revision, Some(1));
+    assert_eq!(world.resource::<HandRigGpu>().publication, Some(1));
     let initial_buffers = crate::upload_allocation_tests::buffers(world);
     for revision in 2..=4 {
         let mut rig = single_instance_frame();
@@ -234,7 +315,7 @@ fn recurring_hand_pose_updates_allocate_no_gpu_staging_buffers() {
                 .publish(rig, skin(), light(), 1.2, revision,)
         );
         world.run_system_once(prepare).unwrap();
-        assert_eq!(world.resource::<HandRigGpu>().revision, Some(revision));
+        assert_eq!(world.resource::<HandRigGpu>().publication, Some(revision));
         assert_eq!(
             crate::upload_allocation_tests::buffers(world),
             initial_buffers,
@@ -287,11 +368,11 @@ fn failed_pose_resize_skips_the_hand_draw_and_retries() {
     let gpu = world.resource::<HandRigGpu>();
     assert_eq!(gpu.instance_count, 0);
     assert!(gpu.bind_group.is_none());
-    assert_eq!(gpu.revision, None);
+    assert_eq!(gpu.publication, None);
 
     world.run_system_once(prepare).unwrap();
     let gpu = world.resource::<HandRigGpu>();
-    assert_eq!(gpu.revision, Some(2));
+    assert_eq!(gpu.publication, Some(2));
     assert_eq!(gpu.instance_count, 2);
 }
 
@@ -427,7 +508,7 @@ fn item_atlas_is_kept_only_when_its_pixel_count_matches_and_a_frame_is_active() 
         width: 2,
         height: 2,
         layers: 2,
-        rgba8: Arc::from(vec![0u8; bytes]),
+        rgba8: vec![0u8; bytes].into(),
     };
     let mut scene = HandRigScene::default();
     scene.set_item_atlases([Some(atlas(32)), None]);
@@ -435,22 +516,22 @@ fn item_atlas_is_kept_only_when_its_pixel_count_matches_and_a_frame_is_active() 
 
     assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 7));
     scene.set_item_atlases([Some(atlas(31)), Some(atlas(32))]);
-    let frame = scene.frame.as_ref().unwrap();
+    let frame = scene.frame().unwrap();
     assert!(frame.item_atlases[0].is_none());
     assert!(frame.item_atlases[1].is_some());
     scene.set_item_atlases([Some(atlas(32)), None]);
-    assert!(scene.frame.as_ref().unwrap().item_atlases[0].is_some());
-    assert!(scene.frame.as_ref().unwrap().item_atlases[1].is_none());
+    assert!(scene.frame().unwrap().item_atlases[0].is_some());
+    assert!(scene.frame().unwrap().item_atlases[1].is_none());
     scene.set_item_atlases([
         Some(HandItemAtlas {
             width: u16::MAX,
             height: u16::MAX,
             layers: u32::MAX,
-            rgba8: Arc::from([]),
+            rgba8: Vec::new().into(),
         }),
         None,
     ]);
-    assert!(scene.frame.as_ref().unwrap().item_atlases[0].is_none());
+    assert!(scene.frame().unwrap().item_atlases[0].is_none());
 }
 
 /// A per-frame pose rewrites the same buffers instead of reallocating them and the bind group.
@@ -501,39 +582,66 @@ fn pose_updates_reuse_their_buffers() {
     let mut buffers = Vec::new();
     for revision in 1..=3 {
         assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, revision));
-        assert!(upload_pose(
-            &mut gpu,
-            &uploads,
-            scene.frame.as_ref().unwrap()
-        ));
+        assert!(upload_pose(&mut gpu, &uploads, scene.frame().unwrap()));
         buffers.push(gpu.instances.as_ref().unwrap().id());
     }
     assert!(buffers.windows(2).all(|pair| pair[0] == pair[1]));
 
     // Main and offhand pages may have unrelated dimensions and layer counts.
-    let main_pixels: Arc<[u8]> = vec![255; 16].into();
-    let off_pixels: Arc<[u8]> = vec![127; 48].into();
+    let main_pixels: render_model::PagePixels = vec![255; 16].into();
+    let off_pixels: render_model::PagePixels = vec![127; 48].into();
     scene.set_item_atlases([
         Some(HandItemAtlas {
             width: 2,
             height: 2,
             layers: 1,
-            rgba8: Arc::clone(&main_pixels),
+            rgba8: main_pixels.clone(),
         }),
         Some(HandItemAtlas {
             width: 4,
             height: 1,
             layers: 3,
-            rgba8: Arc::clone(&off_pixels),
+            rgba8: off_pixels.clone(),
         }),
     ]);
-    upload_atlas(&mut gpu, &device, &queue, scene.frame.as_ref().unwrap());
+    upload_atlas(&mut gpu, &device, &queue, scene.frame().unwrap());
     assert_eq!(gpu.atlases[0].as_ref().unwrap().size, [2, 2, 1]);
     assert_eq!(gpu.atlases[1].as_ref().unwrap().size, [4, 1, 3]);
-    assert!(Arc::ptr_eq(
-        &gpu.atlases[1].as_ref().unwrap().pixels,
-        &off_pixels
-    ));
+    assert!(gpu.atlases[1].as_ref().unwrap().pixels.ptr_eq(&off_pixels));
+
+    // Switching animation settings preserves the artwork but changes its sampling format.
+    let frame = &mut scene.frame().unwrap().clone();
+    for light in [light().with_java_lighting(Mat4::IDENTITY), light()] {
+        let previous = gpu.atlases[0].as_ref().unwrap()._texture.id();
+        frame.light = light;
+        upload_atlas(&mut gpu, &device, &queue, frame);
+        let atlas = gpu.atlases[0].as_ref().unwrap();
+        assert_ne!(atlas._texture.id(), previous);
+        assert_eq!(
+            atlas._texture.format(),
+            bindings::hand_artwork_format(&light)
+        );
+        let uploaded = atlas._texture.id();
+        upload_atlas(&mut gpu, &device, &queue, frame);
+        assert_eq!(gpu.atlases[0].as_ref().unwrap()._texture.id(), uploaded);
+    }
+
+    // Switching animation settings preserves the artwork but changes its sampling format.
+    let frame = &mut scene.frame().unwrap().clone();
+    for light in [light().with_java_lighting(Mat4::IDENTITY), light()] {
+        let previous = gpu.atlases[0].as_ref().unwrap()._texture.id();
+        frame.light = light;
+        upload_atlas(&mut gpu, &device, &queue, frame);
+        let atlas = gpu.atlases[0].as_ref().unwrap();
+        assert_ne!(atlas._texture.id(), previous);
+        assert_eq!(
+            atlas._texture.format(),
+            bindings::hand_artwork_format(&light)
+        );
+        let uploaded = atlas._texture.id();
+        upload_atlas(&mut gpu, &device, &queue, frame);
+        assert_eq!(gpu.atlases[0].as_ref().unwrap()._texture.id(), uploaded);
+    }
 
     // The same pixel allocation with new dimensions is not the same texture.
     scene.set_item_atlases([
@@ -547,10 +655,10 @@ fn pose_updates_reuse_their_buffers() {
             width: 4,
             height: 1,
             layers: 3,
-            rgba8: Arc::clone(&off_pixels),
+            rgba8: off_pixels.clone(),
         }),
     ]);
-    upload_atlas(&mut gpu, &device, &queue, scene.frame.as_ref().unwrap());
+    upload_atlas(&mut gpu, &device, &queue, scene.frame().unwrap());
     assert_eq!(gpu.atlases[0].as_ref().unwrap().size, [1, 4, 1]);
     assert_eq!(gpu.atlases[1].as_ref().unwrap().size, [4, 1, 3]);
     scene.set_item_atlases([
@@ -562,9 +670,57 @@ fn pose_updates_reuse_their_buffers() {
             rgba8: off_pixels,
         }),
     ]);
-    upload_atlas(&mut gpu, &device, &queue, scene.frame.as_ref().unwrap());
+    upload_atlas(&mut gpu, &device, &queue, scene.frame().unwrap());
     assert!(gpu.atlases[0].is_none());
     assert!(gpu.atlases[1].is_some());
+}
+
+/// Switching between hotbar items, or to an empty hand and back, uploads each item once.
+#[test]
+fn switching_back_to_a_held_item_reuses_its_texture() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let device = RenderDevice::from(device);
+    let queue = RenderQueue::new(queue);
+    let mut world = World::new();
+    world.insert_resource(device.clone());
+    world.run_system_once(init_gpu).unwrap();
+    let mut gpu = world.remove_resource::<HandRigGpu>().unwrap();
+    let mut scene = HandRigScene::default();
+    assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 1));
+    let mut hold = |gpu: &mut HandRigGpu, pixels: Option<&Arc<[u8]>>, width: u16| {
+        let atlas = pixels.map(|pixels| HandItemAtlas {
+            width,
+            height: (pixels.len() / 4 / usize::from(width)) as u16,
+            layers: 1,
+            rgba8: Arc::clone(pixels).into(),
+        });
+        scene.set_item_atlases([atlas, None]);
+        upload_atlas(gpu, &device, &queue, scene.frame().unwrap());
+        gpu.atlases[0].as_ref().map(|atlas| atlas._texture.id())
+    };
+    let layer = |value: u8| Arc::<[u8]>::from(vec![value; 16]);
+    let (sword, bow) = (layer(1), layer(2));
+    let first = hold(&mut gpu, Some(&sword), 2);
+    let second = hold(&mut gpu, Some(&bow), 2);
+    assert!(first.is_some() && second.is_some());
+    assert_ne!(first, second);
+    assert_eq!(hold(&mut gpu, Some(&sword), 2), first);
+    assert_eq!(hold(&mut gpu, None, 2), None);
+    assert_eq!(hold(&mut gpu, Some(&bow), 2), second);
+    // Equal pixels in new storage are the same artwork; the same storage reshaped is not.
+    assert_eq!(hold(&mut gpu, Some(&layer(2)), 2), second);
+    assert_ne!(hold(&mut gpu, Some(&bow), 4), second);
+
+    // Retired textures stay bounded by count and by size.
+    for value in 10..40 {
+        hold(&mut gpu, Some(&layer(value)), 2);
+        assert!(gpu.idle_atlases.len() <= MAX_IDLE_ATLASES);
+    }
+    let large = Arc::<[u8]>::from(vec![5; MAX_IDLE_ATLAS_BYTES + 4096 * 4]);
+    hold(&mut gpu, Some(&large), 4096);
+    hold(&mut gpu, None, 2);
+    assert!(gpu.idle_atlases.is_empty());
 }
 
 #[test]
@@ -591,7 +747,7 @@ fn review_render_hand_atlas_rejects_device_dimension_and_layer_limits() {
             }),
             None,
         ]);
-        upload_atlas(&mut gpu, &device, &queue, scene.frame.as_ref().unwrap());
+        upload_atlas(&mut gpu, &device, &queue, scene.frame().unwrap());
         assert!(gpu.atlases[0].is_none());
     }
 }
@@ -610,7 +766,7 @@ fn native_skin_hand_uploads_match_source_dimensions_and_reuse_textures() {
         let pixels = vec![73; side * side * 4].into();
         let mut scene = HandRigScene::default();
         assert!(scene.publish(single_instance_frame(), pixels, light(), 1.2, 7));
-        let frame = scene.frame.as_ref().unwrap();
+        let frame = scene.frame().unwrap();
         upload_skin(&mut gpu, &device, &queue, frame);
         let texture = &gpu.skin.as_ref().unwrap()._texture;
         assert_eq!(
@@ -625,13 +781,31 @@ fn native_skin_hand_uploads_match_source_dimensions_and_reuse_textures() {
             1.2
         ));
     }
+    let mut scene = HandRigScene::default();
+    assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 1));
+    let frame = &mut scene.frame().unwrap().clone();
+    upload_skin(&mut gpu, &device, &queue, frame);
+    for light in [light().with_java_lighting(Mat4::IDENTITY), light()] {
+        let previous = gpu.skin.as_ref().unwrap()._texture.id();
+        frame.light = light;
+        upload_skin(&mut gpu, &device, &queue, frame);
+        let skin = gpu.skin.as_ref().unwrap();
+        assert_ne!(skin._texture.id(), previous);
+        assert_eq!(
+            skin._texture.format(),
+            bindings::hand_artwork_format(&light)
+        );
+        let uploaded = skin._texture.id();
+        upload_skin(&mut gpu, &device, &queue, frame);
+        assert_eq!(gpu.skin.as_ref().unwrap()._texture.id(), uploaded);
+    }
 }
 
 #[test]
 fn animated_hand_pipeline_matches_every_scene_sample_count_and_format() {
     for samples in [1, 2, 4, 8] {
         for hdr in [false, true] {
-            let descriptor = specialized_pipeline(hand_rig_layout(), samples, hdr);
+            let descriptor = specialized_pipeline(hand_rig_layout(), samples, hdr, false);
             assert_eq!(descriptor.multisample.count, samples);
             assert_eq!(
                 descriptor.depth_stencil.unwrap().format,
@@ -652,7 +826,7 @@ fn animated_hand_pipeline_matches_every_scene_sample_count_and_format() {
     }
 }
 
-/// Hand artwork allows the pack's raw view only while a pack draws; switching recreates it.
+/// Bedrock artwork is already raw; Java artwork and glint gain raw views for packs.
 #[test]
 fn hand_artwork_allows_raw_views_only_while_a_pack_draws() {
     use crate::actor::gpu::{ArtworkRawViews, permits_raw_view};
@@ -677,7 +851,7 @@ fn hand_artwork_allows_raw_views_only_while_a_pack_draws() {
     ]);
     for pack in [false, true, false] {
         gpu.raw_views = ArtworkRawViews(pack);
-        let frame = scene.frame.as_ref().unwrap();
+        let frame = scene.frame().unwrap();
         upload_skin(&mut gpu, &device, &queue, frame);
         upload_atlas(&mut gpu, &device, &queue, frame);
         upload_glint(&mut gpu, &device, &queue, frame);
@@ -687,7 +861,50 @@ fn hand_artwork_allows_raw_views_only_while_a_pack_draws() {
             &gpu.glint.as_ref().unwrap()._texture,
         ];
         for texture in textures {
-            assert_eq!(permits_raw_view(device.wgpu_device(), texture), pack);
+            assert_eq!(
+                permits_raw_view(device.wgpu_device(), texture),
+                pack || texture.format() == TextureFormat::Rgba8Unorm
+            );
         }
     }
+}
+
+#[test]
+fn bedrock_sdr_hands_use_gamma_blending_independently_of_java_and_hdr() {
+    for java in [false, true] {
+        let light = if java {
+            light().with_java_lighting(Mat4::IDENTITY)
+        } else {
+            light()
+        };
+        for hdr in [false, true] {
+            assert_eq!(
+                bindings::hand_uses_encoded_color(&light, hdr),
+                !java && !hdr
+            );
+        }
+    }
+    let mut entries = std::array::from_fn(|_| None);
+    let mut created = 0;
+    for encoded in [false, true, false, true] {
+        let id = memoized_pipeline(&mut entries, 1, false, encoded, || {
+            created += 1;
+            created
+        })
+        .unwrap();
+        assert_eq!(id, if encoded { 2 } else { 1 });
+        let descriptor = specialized_pipeline(hand_rig_layout(), 1, false, encoded);
+        assert_eq!(
+            descriptor.fragment.unwrap().targets[0]
+                .as_ref()
+                .unwrap()
+                .format,
+            if encoded {
+                TextureFormat::Rgba8Unorm
+            } else {
+                render_scene::SCENE_COLOR_FORMAT
+            }
+        );
+    }
+    assert_eq!(created, 2);
 }

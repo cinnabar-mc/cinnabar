@@ -19,6 +19,8 @@ use crate::revision::{AtlasRevision, Revision};
 use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
 use ui::IconRef;
 
+mod resolved;
+
 /// The start screen's title texture, which Cinnabar's own logo replaces.
 pub const TITLE_KEY: &str = "textures/ui/title";
 /// Prepared local branding has its own original-art key; base/server title ownership stays distinct.
@@ -26,7 +28,6 @@ pub const MOD_MENU_TITLE_KEY: &str = "local-mod:menu-title";
 
 /// Texture sources a form engine owns across frames.
 pub struct TextureSet {
-    pub(crate) masks: Mutex<crate::engine::masks::MaskCache>,
     /// A lock only because renders borrow the engine shared.
     atlas: Mutex<ServerAtlas>,
     /// Preserves metadata revision changes across atlas replacement.
@@ -44,14 +45,14 @@ pub struct TextureSet {
     pub remote: Arc<dyn RemoteSource>,
     /// The host's clock and threads every installed atlas runs its image work on.
     work: ImageWork,
-    /// Full-resolution art-page copies of server textures too big for a server page.
-    full_res: HashMap<String, IconRef>,
-    /// Source ownership for the installed full-resolution mapping across atlas moves.
-    full_res_sources: crate::atlas::OversizedTextures,
     /// A client part's screen: only portable `textures/` paths, never a URL.
     confined: bool,
-    /// Changes whenever the icons, full-resolution art or installed atlas change.
+    /// Whether active resource packs may override vanilla hotbar textures.
+    custom_pack_hotbar: bool,
+    /// Changes whenever the icons or installed atlas change.
     revision: Revision,
+    /// What recent paints resolved, kept while [`Self::revision`] holds.
+    resolved: Mutex<resolved::Resolutions>,
 }
 
 /// Identifies everything a paint resolves textures from; any change yields a new value.
@@ -69,7 +70,6 @@ impl TextureSet {
     pub fn new(first_page: u16, remote: Arc<dyn RemoteSource>, work: ImageWork) -> Self {
         let pages = crate::pages::SERVER_UI_PAGES;
         Self {
-            masks: Default::default(),
             atlas: Mutex::new(
                 ServerAtlas::new(&[], None, pages)
                     .with_native_sheets(true)
@@ -84,10 +84,10 @@ impl TextureSet {
             builtin: &[],
             remote,
             work,
-            full_res: HashMap::new(),
-            full_res_sources: Default::default(),
             confined: false,
+            custom_pack_hotbar: true,
             revision: Default::default(),
+            resolved: Default::default(),
         }
     }
 
@@ -118,16 +118,10 @@ impl TextureSet {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Where oversized server textures' full-resolution copies sit, by texture key.
-    pub fn set_full_res(&mut self, full_res: HashMap<String, IconRef>) {
-        self.full_res = full_res;
-        self.full_res_sources = self.oversized();
-        self.revision.bump();
-    }
-
     /// A package screen's sources: its `files` over the carrier, the icon atlas and the local
     /// vanilla pack, packed into the `pages` dynamic pages from `page`. The server pack, remote
-    /// URLs and paths that leave `textures/` are out of reach.
+    /// URLs and paths that leave `textures/` are out of reach. The custom pack hotbar setting governs
+    /// resource packs, so it never hides these files.
     pub fn confined(&self, files: &[(String, Vec<u8>)], page: u16, pages: usize) -> Self {
         let atlas = ServerAtlas::new(files, None, pages)
             .with_fallbacks(self.vanilla.clone(), None)
@@ -135,7 +129,6 @@ impl TextureSet {
             .with_builtin_images(self.builtin)
             .with_image_work(self.work.clone());
         Self {
-            masks: Default::default(),
             atlas: Mutex::new(atlas),
             metadata_base: self.metadata_revision().wrapping_add(1),
             icons: self.icons.clone(),
@@ -146,34 +139,42 @@ impl TextureSet {
             builtin: self.builtin,
             remote: Arc::clone(&self.remote),
             work: self.work.clone(),
-            full_res: HashMap::new(),
-            full_res_sources: Default::default(),
             confined: true,
+            custom_pack_hotbar: true,
             revision: Default::default(),
+            resolved: Default::default(),
         }
     }
-    /// Drawn textures too big for a server page, with their source bytes.
-    pub fn oversized(&self) -> crate::atlas::OversizedTextures {
-        self.lock().oversized()
+
+    /// Whether active packs may override vanilla hotbar sprites.
+    #[must_use]
+    pub fn custom_pack_hotbar(&self) -> bool {
+        self.custom_pack_hotbar
+    }
+
+    /// Toggles pack overrides for vanilla hotbar sprites and invalidates cached paints/layouts.
+    pub fn set_custom_pack_hotbar(&mut self, enabled: bool) -> bool {
+        if self.custom_pack_hotbar == enabled {
+            return false;
+        }
+        self.custom_pack_hotbar = enabled;
+        self.metadata_base = self.metadata_revision().wrapping_add(1);
+        self.atlas_mut().set_skip_hotbar_pack_overrides(!enabled);
+        self.revision.bump();
+        true
     }
 
     /// Install a server atlas, wired to the vanilla and remote fallbacks.
     pub fn set_atlas(&mut self, atlas: ServerAtlas, server_page: u16) {
-        *self
-            .masks
-            .get_mut()
-            .unwrap_or_else(|poison| poison.into_inner()) = Default::default();
         self.metadata_base = self.metadata_revision().wrapping_add(1);
-        let atlas = atlas
+        let mut atlas = atlas
             .with_native_sheets(!self.confined)
             .with_fallbacks(self.vanilla.clone(), Some(self.remote.clone()))
             .with_carrier(self.carrier.clone())
             .with_builtin_images(self.builtin)
             .with_image_work(self.work.clone());
-        if !self.full_res_sources.same(&atlas.oversized()) {
-            self.full_res.clear();
-            self.full_res_sources = Default::default();
-        }
+        atlas.set_skip_hotbar_pack_overrides(!self.custom_pack_hotbar);
+        atlas.continue_frame(self.atlas_mut());
         self.atlas = Mutex::new(atlas);
         self.server_page = server_page;
         self.revision.bump();
@@ -250,12 +251,12 @@ impl<'a> Textures<'a> {
     }
 
     fn image(&self, path: &str) -> Option<IconRef> {
+        let images = self.images?;
         // Cinnabar's shipped logo is a base-pack replacement. Actual server
         // titles still win, including while their pixels decode asynchronously.
         if texture_key(path) == TITLE_KEY && self.atlas.has_image(texture_key(path)) {
             return None;
         }
-        let images = self.images?;
         images
             .get(path)
             .or_else(|| images.get(texture_key(path)))
@@ -278,19 +279,34 @@ impl<'a> Textures<'a> {
     /// Whether no source has `path`; a URL still loading, or a local file the artwork atlas has not
     /// packed, is not missing, so it draws nothing instead of white.
     pub fn missing(&self, path: &str) -> bool {
+        if self.known_missing(path) {
+            return true;
+        }
         let key = texture_key(path);
-        !self.admits(path)
+        let missing = !self.admits(path)
             || !is_remote(key)
                 && !std::path::Path::new(path).is_absolute()
                 && self.images.is_none_or(|images| !images.contains_key(path))
                 && !self.atlas.has_image(key)
                 && self.assets.texture(key).is_none()
                 && self.icon(key).is_none()
-                && self.atlas.fallback_size(key).is_none()
+                && self.atlas.fallback_size(key).is_none();
+        if missing {
+            self.remember_missing(path);
+        }
+        missing
     }
 
     /// The texture page and pixel rect `path` draws from.
     pub fn sprite(&self, path: &str) -> Option<(u16, [f32; 4])> {
+        match self.resolved(path) {
+            Some(found) => found.sprite,
+            None => self.find_sprite(path, self.find_native_sheet(path)),
+        }
+    }
+
+    /// Looks up [`Self::sprite`], given whether `path` draws from a native sheet.
+    fn find_sprite(&self, path: &str, native: bool) -> Option<(u16, [f32; 4])> {
         if !self.admits(path) {
             return None;
         }
@@ -299,15 +315,9 @@ impl<'a> Textures<'a> {
             return Some((image.page, [u0, v0, u1 - u0, v1 - v0]));
         }
         let key = self.canonical(path);
-        if self.native_sheet(path)
-            && let Some((offset, rect)) = self.atlas.native_sprite(&key)
-        {
+        if native && let Some((offset, rect)) = self.atlas.native_sprite(&key) {
             let page = self.native_first_page()?.checked_add(offset)?;
             return Some((u16::try_from(page).ok()?, rect));
-        }
-        if let Some(art) = self.set.full_res.get(key.as_ref()) {
-            let [u0, v0, u1, v1] = art.uv.map(f32::from);
-            return Some((art.page, [u0, v0, u1 - u0, v1 - v0]));
         }
         if let Some(server) = self.atlas.placement(&key) {
             return Some((
@@ -328,12 +338,9 @@ impl<'a> Textures<'a> {
         None
     }
 
-    /// Frame strips wait for artwork rather than a preview that merges adjacent frames.
+    /// Frame strips draw only at their source size, never from a shrunk copy that merges frames.
     pub fn animation_sprite(&self, path: &str) -> Option<(u16, [f32; 4])> {
         let sprite = self.sprite(path)?;
-        if self.set.full_res.contains_key(texture_key(path)) {
-            return Some(sprite);
-        }
         let pixels = self.texture(path)?.pixels;
         ([f64::from(sprite.1[2]), f64::from(sprite.1[3])] == pixels).then_some(sprite)
     }
@@ -349,6 +356,14 @@ impl<'a> Textures<'a> {
 
     /// Original images bypass fitted previews while their worker prepares exact texels.
     pub fn native_sheet(&self, path: &str) -> bool {
+        match self.resolved(path) {
+            Some(found) => found.native,
+            None => self.find_native_sheet(path),
+        }
+    }
+
+    /// Looks up [`Self::native_sheet`] in every source.
+    fn find_native_sheet(&self, path: &str) -> bool {
         let key = self.canonical(path);
         !self.set.confined
             && self.image(path).is_none()
@@ -387,9 +402,20 @@ impl TextureSource for Textures<'_> {
             .wrapping_add(self.atlas.metadata_revision())
     }
 
-    fn aseprite_frames(&self, path: &str) -> Option<Arc<[json_ui::AsepriteFrame]>> {
+    fn loading(&self, path: &str) -> bool {
+        if !self.admits(path) || self.image(path).is_some() {
+            return false;
+        }
+        let key = self.canonical(path);
+        if self.native_sheet(path) {
+            return !self.atlas.native_sheet_ready(&key);
+        }
+        self.sprite(path).is_none() && self.atlas.image_loading(&key)
+    }
+
+    fn aseprite_sheet(&self, path: &str) -> Option<Arc<json_ui::AsepriteSheet>> {
         self.admits(path).then_some(())?;
-        self.atlas.aseprite_frames(&self.canonical(path))
+        self.atlas.aseprite_sheet(&self.canonical(path))
     }
 
     fn texture(&self, path: &str) -> Option<TextureMeta> {
@@ -399,8 +425,8 @@ impl TextureSource for Textures<'_> {
         let key = self.canonical(path);
         let key = key.as_ref();
         // The image and its sidecar each come from the highest layer that has
-        // them: the server pack, then the carrier. An image promoted to the art
-        // pages keeps its source size and sidecar.
+        // them: the server pack, then the carrier. A downscaled image keeps its
+        // source size and sidecar.
         let size = self
             .image(path)
             .map(|image| {
@@ -451,17 +477,17 @@ impl TextureSource for Textures<'_> {
 }
 
 /// Ui json sometimes spells a texture with its file extension; sources key it
-/// without one. A URL keeps its whole spelling.
+/// without one. A mixed-case hotbar path takes its vanilla spelling, and a URL keeps its own.
 pub fn texture_key(path: &str) -> &str {
     if is_remote(path) {
         return path;
     }
     for extension in [".png", ".jpg", ".jpeg", ".tga"] {
         if let Some(stem) = path.strip_suffix(extension) {
-            return stem;
+            return crate::atlas::gui_sheet::canonical_key(stem);
         }
     }
-    path
+    crate::atlas::gui_sheet::canonical_key(path)
 }
 
 /// Downloads that never resolve.
@@ -498,239 +524,13 @@ fn test_carrier() -> Arc<RuntimeUiAssets> {
 #[cfg(test)]
 #[path = "textures/animation_tests.rs"]
 mod animation_tests;
+#[cfg(test)]
+#[path = "textures/hotbar_tests.rs"]
+mod hotbar_tests;
 
 #[cfg(test)]
 mod review_tests {
     use {super::*, ui::IconRef};
-    #[test]
-    fn outline_cache_reuses_source_alpha_when_unrelated_atlas_art_changes() {
-        let path = "textures/ui/mask_source";
-        let mut png = Vec::new();
-        image::RgbaImage::from_pixel(9, 9, image::Rgba([30, 50, 70, 128]))
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .unwrap();
-        let assets = test_carrier();
-        let set = TextureSet::new(0, Arc::new(NoDownloads), ImageWork::inline());
-        let mut atlas = ServerAtlas::new(&[(format!("{path}.png"), png)], None, 1)
-            .with_image_work(ImageWork::inline());
-        atlas.require([path]);
-        atlas.prepare_outline(path, [9, 9]);
-        let first = Textures {
-            assets: &assets,
-            set: &set,
-            atlas: &atlas,
-            images: None,
-        }
-        .outline_mask(path, [9, 9])
-        .unwrap();
-        let other = "client-raster:other/test";
-        atlas.set_client_rasters(
-            "client-raster:other/",
-            &std::collections::BTreeMap::from([(
-                other.into(),
-                render_model::UiTexturePage::owned([8; 2], vec![255; 8 * 8 * 4].into()).unwrap(),
-            )]),
-        );
-        atlas.require([path, other]);
-        let second = Textures {
-            assets: &assets,
-            set: &set,
-            atlas: &atlas,
-            images: None,
-        }
-        .outline_mask(path, [9, 9])
-        .unwrap();
-        assert!(
-            Arc::ptr_eq(&first, &second),
-            "unchanged source alpha must not be derived again"
-        );
-    }
-
-    #[test]
-    fn outline_uses_original_pixels_when_the_drawn_sprite_is_a_fitted_preview() {
-        use render_api::sprite_mask::{MaskLayout, MaskPatch};
-        let path = "textures/ui/large_mask";
-        let mut png = Vec::new();
-        image::RgbaImage::from_pixel(512, 512, image::Rgba([255; 4]))
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .unwrap();
-        let assets = test_carrier();
-        let set = TextureSet::new(0, Arc::new(NoDownloads), ImageWork::inline());
-        let mut atlas = ServerAtlas::new(&[(format!("{path}.png"), png)], None, 1)
-            .with_image_work(ImageWork::inline());
-        atlas.require([path]);
-        assert_eq!(atlas.placement(path).unwrap().rect[2..], [256, 256]);
-        atlas.prepare_outline(path, [512, 512]);
-        let view = Textures {
-            assets: &assets,
-            set: &set,
-            atlas: &atlas,
-            images: None,
-        };
-        let source = view.outline_mask(path, [512, 512]).unwrap();
-        assert!(Arc::ptr_eq(
-            &source,
-            &view.outline_mask(path, [512, 512]).unwrap()
-        ));
-        let pixels = MaskLayout {
-            source,
-            extent: [512.; 2],
-            size: [512; 2],
-            patches: vec![MaskPatch {
-                bounds: [0., 0., 512., 512.],
-                uv: [0., 0., 1., 1.],
-                opacity: 255,
-            }],
-        }
-        .rasterize()
-        .unwrap();
-        assert_eq!(pixels[(10 * 512) * 4 + 3], 255);
-        assert_eq!(
-            pixels[(10 * 512 + 1) * 4 + 3],
-            0,
-            "a fitted preview would incorrectly double the border width"
-        );
-    }
-
-    #[test]
-    fn outline_paint_waits_for_worker_completion_without_generating_source_pixels() {
-        use render_api::sprite_mask::{MaskLayout, MaskPatch};
-        let path = "textures/ui/worker_mask";
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(4096, 9, image::Rgba([255; 4]))
-            .write_to(&mut png, image::ImageFormat::Png)
-            .unwrap();
-        let assets = test_carrier();
-        let set = TextureSet::new(0, Arc::new(NoDownloads), ImageWork::default());
-        let mut atlas = ServerAtlas::new(&[(format!("{path}.png"), png.into_inner())], None, 1)
-            .with_native_sheets(true)
-            .with_image_work(ImageWork::inline());
-        atlas.require([path]);
-        assert!(atlas.native_sheet_ready(path));
-        atlas = atlas.with_image_work(ImageWork::default());
-        atlas.prepare_outline(path, [4096, 9]);
-        let paint = |atlas: &ServerAtlas| {
-            Textures {
-                assets: &assets,
-                set: &set,
-                atlas,
-                images: None,
-            }
-            .outline_mask(path, [4096, 9])
-        };
-        for _ in 0..3 {
-            assert!(
-                paint(&atlas).is_none(),
-                "paint must skip a source whose worker result has not been collected"
-            );
-        }
-        test_time::eventually("source outline worker", || {
-            atlas.poll_native_images();
-            paint(&atlas).is_some()
-        });
-        let pixels = MaskLayout {
-            source: paint(&atlas).unwrap(),
-            extent: [4096., 9.],
-            size: [4096, 9],
-            patches: vec![MaskPatch {
-                bounds: [0., 0., 4096., 9.],
-                uv: [0., 0., 1., 1.],
-                opacity: 255,
-            }],
-        }
-        .rasterize()
-        .unwrap();
-        assert_eq!(pixels[(4 * 4096) * 4 + 3], 255);
-        assert_eq!(pixels[(4 * 4096 + 1) * 4 + 3], 0);
-        let boundary = render_model::MAX_UI_TEXTURE_SIDE - 2;
-        for x in [boundary - 1, boundary] {
-            assert_eq!(pixels[((4 * 4096 + x) * 4 + 3) as usize], 0);
-        }
-    }
-
-    #[test]
-    fn outline_preparation_reads_carrier_bounds_and_retires_replaced_sources() {
-        use render_api::sprite_mask::{MaskLayout, MaskPatch};
-        let path = "textures/ui/carrier_mask";
-        let make_carrier = |alpha| {
-            let page = assets::UiAtlasPage {
-                width: 8,
-                height: 8,
-                rgba8: [10, 20, 30, alpha].repeat(64).into(),
-            };
-            let slot = assets::UiTexturePlacement {
-                path: path.into(),
-                page: 0,
-                x: 2,
-                y: 3,
-                width: 3,
-                height: 3,
-            };
-            let bytes = assets::encode_ui_catalog([alpha; 32], &[page], &[slot], &[], &[]).unwrap();
-            Arc::new(RuntimeUiAssets::decode(&bytes).unwrap())
-        };
-        let assets = make_carrier(128);
-        let mut atlas = ServerAtlas::new(&[], None, 1)
-            .with_carrier(Some(assets.clone()))
-            .with_image_work(ImageWork::inline());
-        assert!(atlas.original_outline(path, [3, 3]).is_none());
-        atlas.prepare_outline(path, [3, 3]);
-        let source = atlas.original_outline(path, [3, 3]).unwrap();
-        let pixels = MaskLayout {
-            source: source.clone(),
-            extent: [3.; 2],
-            size: [3; 2],
-            patches: vec![MaskPatch {
-                bounds: [0., 0., 3., 3.],
-                uv: [0., 0., 1., 1.],
-                opacity: 255,
-            }],
-        }
-        .rasterize()
-        .unwrap();
-        assert_eq!(pixels[3], 128, "the crop edge is a source edge");
-        assert_eq!(pixels[4 * 4 + 3], 0);
-        atlas = atlas.with_carrier(Some(assets));
-        assert!(Arc::ptr_eq(
-            &source,
-            &atlas.original_outline(path, [3, 3]).unwrap()
-        ));
-        atlas = atlas.with_carrier(Some(make_carrier(255)));
-        assert!(atlas.original_outline(path, [3, 3]).is_none());
-        atlas.prepare_outline(path, [3, 3]);
-        assert!(!Arc::ptr_eq(
-            &source,
-            &atlas.original_outline(path, [3, 3]).unwrap()
-        ));
-    }
-
-    #[test]
-    fn outline_draw_size_changes_wait_for_their_own_prepared_coverage() {
-        let path = "textures/ui/resized_mask";
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(72, 72, image::Rgba([255; 4]))
-            .write_to(&mut png, image::ImageFormat::Png)
-            .unwrap();
-        let mut atlas = ServerAtlas::new(&[(format!("{path}.png"), png.into_inner())], None, 1)
-            .with_image_work(ImageWork::inline());
-        atlas.prepare_outline(path, [18; 2]);
-        let first = atlas.original_outline(path, [18; 2]).unwrap();
-        assert!(atlas.original_outline(path, [36; 2]).is_none());
-        assert!(
-            atlas.poll_native_images(),
-            "inline completion must also invalidate retained frames"
-        );
-        assert!(!atlas.poll_native_images());
-        atlas.prepare_outline(path, [36; 2]);
-        assert!(!Arc::ptr_eq(
-            &first,
-            &atlas.original_outline(path, [36; 2]).unwrap()
-        ));
-        assert!(Arc::ptr_eq(
-            &first,
-            &atlas.original_outline(path, [18; 2]).unwrap()
-        ));
-    }
 
     #[test]
     fn review_texture_metadata_uses_the_drawn_artwork_dimensions() {

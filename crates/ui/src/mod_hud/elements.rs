@@ -7,15 +7,18 @@ pub enum VanillaElement {
     StatusEffects,
     Sidebar,
     Hunger,
+    /// The position line the `showcoordinates` rule or a held filled map shows.
+    Position,
 }
 
 impl VanillaElement {
     /// Every element, in enum order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Crosshair,
         Self::StatusEffects,
         Self::Sidebar,
         Self::Hunger,
+        Self::Position,
     ];
 
     /// This element's position in [`Self::ALL`].
@@ -27,6 +30,8 @@ impl VanillaElement {
 /// A set of vanilla elements, such as those mods hide.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct HiddenElements(u8);
+
+const _: () = assert!(VanillaElement::ALL.len() <= u8::BITS as usize);
 
 impl HiddenElements {
     /// Collects `elements`, ignoring repeats.
@@ -115,6 +120,23 @@ pub struct PanelLayout {
     pub offset: [f32; 2],
 }
 
+/// The panel control the pointer last pressed and where it was laid out at that press, so a mod
+/// can follow a press, drag and release relative to its own control: a panel point `p` maps
+/// through `to_local` to `l`, which lies at `(l - [x, y]) / [width, height]` of the box.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelPress {
+    /// The pressed control's declared identifier.
+    pub id: String,
+    /// The pressed control's laid-out box in its own layout coordinates: `[x, y, width, height]`.
+    pub rect: [f32; 4],
+    /// The affine map `[a, b, c, d, e, f]` from drawn panel units to the box's layout
+    /// coordinates, undoing the control's paint transform: `x' = a x + c y + e` and
+    /// `y' = b x + d y + f`. The identity for an untransformed control.
+    pub to_local: [f32; 6],
+    /// Whether the press is still held; false from its release until the next press.
+    pub held: bool,
+}
+
 impl PanelLayout {
     /// Finite positive size and scale, and a finite offset.
     pub fn valid(self) -> bool {
@@ -176,6 +198,17 @@ mod tests {
         );
         assert!(!both.contains(VanillaElement::StatusEffects));
         assert!(HiddenElements::default().is_empty());
+    }
+
+    /// Every element, the last included, round-trips through the set.
+    #[test]
+    fn hidden_elements_hold_every_element() {
+        let all = HiddenElements::from_elements(VanillaElement::ALL);
+        assert_eq!(all.iter().collect::<Vec<_>>(), VanillaElement::ALL);
+        assert!(all.contains(VanillaElement::Position));
+        for (index, element) in VanillaElement::ALL.into_iter().enumerate() {
+            assert_eq!(element.index(), index);
+        }
     }
 
     #[test]

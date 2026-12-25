@@ -99,6 +99,11 @@ pub(super) struct VariableLayout {
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub(super) struct PresentationReads {
     pub frame: bool,
+    /// The part of `frame` that advances even for an actor standing still.
+    pub time: bool,
+    /// The parts of `frame` that move only while the actor walks or turns.
+    pub walk: bool,
+    pub rotation: bool,
     pub camera: bool,
     pub swing: bool,
 }
@@ -118,12 +123,15 @@ pub(super) struct EngineSlots {
     /// The native brandish pose and the charge it raises the held spear by.
     pub(super) is_brandishing_spear: Option<usize>,
     pub(super) charge_amount: Option<usize>,
+    /// The native brushing pose of an actor using a brush.
+    pub(super) is_using_brush: Option<usize>,
     pub(super) damage_nearby_mobs: Option<usize>,
     /// The eat/drink arm raise and bob the pack's `use_item_progress` pose reads.
     pub(super) use_item_startup_progress: Option<usize>,
     pub(super) use_item_interval_progress: Option<usize>,
     /// Refreshed per tick so the root controller tracks live perspective, not only its seed.
     pub(super) is_first_person: Option<usize>,
+    pub(super) is_paperdoll: Option<usize>,
     pub(super) context_first_person: Option<usize>,
     pub(super) context_paperdoll: Option<usize>,
     pub(super) context_item_slot: Option<usize>,
@@ -143,6 +151,7 @@ pub(super) struct EngineSlots {
     pub(super) left_arm_swim_amount: Option<usize>,
     pub(super) right_arm_swim_amount: Option<usize>,
     pub(super) has_target: Option<usize>,
+    pub(super) has_trim: Option<usize>,
     pub(super) fish_animation_amount: Option<usize>,
     pub(super) fish_animation_amount_previous: Option<usize>,
     pub(super) tropical_fish_base: Option<usize>,
@@ -150,6 +159,7 @@ pub(super) struct EngineSlots {
     pub(super) horse_stand_anim: Option<usize>,
     pub(super) horse_shake_tail: Option<usize>,
     pub(super) horse_open_mouth: Option<usize>,
+    pub(super) ocelot_state: Option<usize>,
     pub(super) shulker_peek_amount: Option<usize>,
     pub(super) shulker_facing_direction: Option<usize>,
     /// Dense slots for each requested dragon historical frame's yaw or height.
@@ -245,10 +255,12 @@ impl VariableLayout {
                 is_blocking: slot(V::IsBlocking.name()),
                 is_brandishing_spear: slot(V::IsBrandishingSpear.name()),
                 charge_amount: slot(V::ChargeAmount.name()),
+                is_using_brush: slot(V::IsUsingBrush.name()),
                 damage_nearby_mobs: slot(V::DamageNearbyMobs.name()),
                 use_item_startup_progress: slot(V::UseItemStartupProgress.name()),
                 use_item_interval_progress: slot(V::UseItemIntervalProgress.name()),
                 is_first_person: slot(V::IsFirstPerson.name()),
+                is_paperdoll: slot(V::IsPaperdoll.name()),
                 context_first_person: slot("context.is_first_person"),
                 context_paperdoll: slot("context.is_paperdoll"),
                 context_item_slot: slot("context.item_slot"),
@@ -263,6 +275,7 @@ impl VariableLayout {
                 left_arm_swim_amount: slot(V::LeftArmSwimAmount.name()),
                 right_arm_swim_amount: slot(V::RightArmSwimAmount.name()),
                 has_target: slot(V::HasTarget.name()),
+                has_trim: slot(V::HasTrim.name()),
                 fish_animation_amount: slot(V::Animationamount.name()),
                 fish_animation_amount_previous: slot(V::Animationamountprev.name()),
                 tropical_fish_base: slot(V::TropicalfishBase.name()),
@@ -270,6 +283,7 @@ impl VariableLayout {
                 horse_stand_anim: slot(V::StandAnim.name()),
                 horse_shake_tail: slot(V::ShakeTail.name()),
                 horse_open_mouth: slot(V::OpenMouth.name()),
+                ocelot_state: slot(V::State.name()),
                 shulker_peek_amount: slot(V::ShulkerPeekAmount.name()),
                 shulker_facing_direction: slot(V::ShulkerFacingDirection.name()),
                 dragon_history: symbols[variable_base..variable_base + variable_count]
@@ -378,6 +392,14 @@ impl VariableLayout {
         }
     }
 
+    /// The persistent variable slot `symbol` names, if it is a variable of this layout.
+    pub(crate) fn variable_slot(&self, symbol: u32) -> Option<usize> {
+        match self.place(symbol) {
+            Some(Place::Variable(slot)) => Some(slot),
+            _ => None,
+        }
+    }
+
     fn place(&self, symbol: u32) -> Option<Place> {
         let symbol = symbol as usize;
         if let Some(slot) = symbol.checked_sub(self.variable_base)
@@ -416,6 +438,8 @@ pub(super) struct Evaluator<'a> {
     /// The posed skeleton's bones and lowercase names, for bone queries.
     pub(super) bones: &'a [RuntimeBone],
     pub(super) bone_names: &'a [Box<str>],
+    /// Set when an expression reads the camera, for callers that reuse results across frames.
+    pub(super) camera_read: Option<&'a std::cell::Cell<bool>>,
 }
 
 impl Evaluator<'_> {
@@ -552,6 +576,11 @@ impl Evaluator<'_> {
         let Some(binding) = binding else {
             return MolangValue::Number(0.0);
         };
+        if let Some(read) = self.camera_read
+            && binding.descriptor().sampling == assets::MolangQuerySampling::Camera
+        {
+            read.set(true);
+        }
         let inputs = query::QueryInputs {
             actor: self.actor,
             input: self.input,

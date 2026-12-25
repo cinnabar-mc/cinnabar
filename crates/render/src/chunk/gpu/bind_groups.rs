@@ -1,13 +1,5 @@
 use super::resource_geometry::PreparedResourceGeometry;
-use super::texture_upload::build_carrier_texture_assets;
-#[cfg(test)]
 use super::texture_upload::build_chunk_texture_assets;
-#[cfg(feature = "enhanced")]
-use super::{authored_upload, authored_upload::AuthoredUpload};
-#[cfg(feature = "enhanced")]
-use render_scene::EnhancedTextureAssets;
-#[cfg(all(test, feature = "enhanced"))]
-mod carrier_tests;
 
 mod reload;
 use crate::chunk::*;
@@ -46,6 +38,7 @@ pub(in crate::chunk) struct ChunkBindGroupBuffers {
     pub(in crate::chunk) atmosphere: BufferId,
     pub(in crate::chunk) biome_tint_table: ChunkBiomeTintResourceIdentity,
     pub(in crate::chunk) textures: ChunkTextureBindingIdentity,
+    pub(in crate::chunk) tint_cache: Option<BufferId>,
 }
 
 #[repr(C)]
@@ -57,6 +50,12 @@ pub(in crate::chunk) struct MaterialGpu {
     pub(in crate::chunk) variation_start: u32,
     pub(in crate::chunk) variation_count: u32,
     pub(in crate::chunk) variation_weight: u32,
+    /// GPU texture references of Cinnabar masks; [`assets::NO_MASK`] names none.
+    pub(in crate::chunk) glow_mask: u32,
+    pub(in crate::chunk) emissive_mask: u32,
+    pub(in crate::chunk) mask_strength: u32,
+    /// f32 bits of the material's AO exponent.
+    pub(in crate::chunk) ao_exponent: u32,
 }
 
 const _: () = assert!(std::mem::size_of::<MaterialGpu>() == assets::MATERIAL_BYTES);
@@ -212,9 +211,6 @@ pub(in crate::chunk) fn prepare_chunk_biome_tints(
 
 #[derive(Clone)]
 pub(in crate::chunk) struct PreparedChunkTextureAssets {
-    /// Retains the authored source represented by the current GPU bindings.
-    #[cfg(feature = "enhanced")]
-    pub(super) authored_source: Option<Arc<EnhancedTextureAssets>>,
     pub(in crate::chunk) identity: ChunkTextureBindingIdentity,
     pub(in crate::chunk) material_buffer: Buffer,
     pub(in crate::chunk) animation_buffer: Buffer,
@@ -222,21 +218,6 @@ pub(in crate::chunk) struct PreparedChunkTextureAssets {
     pub(in crate::chunk) model_template_buffer: Buffer,
     pub(in crate::chunk) _textures: [Texture; assets::MAX_TEXTURE_PAGES],
     pub(in crate::chunk) views: [TextureView; assets::MAX_TEXTURE_PAGES],
-    /// Neutral normal and MER pages that stand in for detached authored maps.
-    #[cfg(feature = "enhanced")]
-    pub(in crate::chunk) _pbr_textures: [Texture; 4],
-    #[cfg(feature = "enhanced")]
-    pub(in crate::chunk) pbr_views: [TextureView; 4],
-    #[cfg(feature = "enhanced")]
-    pub(in crate::chunk) _enhanced_textures: [Texture; 6],
-    #[cfg(feature = "enhanced")]
-    pub(in crate::chunk) enhanced_views: [TextureView; 6],
-    #[cfg(feature = "enhanced")]
-    pub(in crate::chunk) enhanced_texture_refs: Buffer,
-    #[cfg(feature = "enhanced")]
-    pub(in crate::chunk) authored_bytes: u64,
-    #[cfg(feature = "enhanced")]
-    pub(in crate::chunk) authored_upload_bytes: u64,
     pub(in crate::chunk) native_leaf_views: [TextureView; assets::MAX_TEXTURE_PAGES],
     pub(in crate::chunk) sampler: Sampler,
     pub(in crate::chunk) native_leaf_sampler: Sampler,
@@ -293,8 +274,6 @@ pub(in crate::chunk) struct ChunkGpuTextureAssets {
     pending: Option<PendingTextures>,
     staged: Option<StagedTextures>,
     bootstrap: Option<reload::BootstrapTextures>,
-    #[cfg(feature = "enhanced")]
-    authored_pending: Option<AuthoredUpload>,
 }
 
 impl crate::pipeline_warmup::PendingPipelines for ChunkGpuTextureAssets {
@@ -381,7 +360,14 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
     biome_tints: Res<ChunkGpuBiomeTints>,
     atmosphere: Res<AtmosphereGpu>,
     mut arena: ResMut<ChunkGpuArena>,
+    tint_bake: Option<Res<super::tint_cache::TintBakePipeline>>,
 ) {
+    if compact.release_if_idle(&arena) {
+        arena.bind_group = None;
+        arena.transparent_bind_group = None;
+        arena.bind_group_buffers = None;
+        return;
+    }
     let Some(texture_assets) = texture_assets.prepared.as_ref() else {
         arena.bind_group = None;
         arena.transparent_bind_group = None;
@@ -400,7 +386,7 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
         arena.bind_group_buffers = None;
         return;
     };
-    let buffers = ChunkBindGroupBuffers {
+    let mut buffers = ChunkBindGroupBuffers {
         view: view_buffer.id(),
         quads: arena.quad_buffer.id(),
         origins: arena.origin_buffer.id(),
@@ -416,18 +402,54 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
         atmosphere: atmosphere.buffer.id(),
         biome_tint_table: biome_tints.identity,
         textures: texture_assets.identity,
+        tint_cache: None,
     };
-    if !bind_group_needs_rebuild(
+    if pipeline.tint_cache {
+        let quad_capacity = arena.quad_capacity;
+        arena.tint_cache.prepare(
+            &render_device,
+            quad_capacity,
+            super::tint_cache::TintInputs {
+                materials: buffers.materials,
+                biome_tints: buffers.biome_tints,
+                biome_tint_table: buffers.biome_tint_table,
+            },
+        );
+        buffers.tint_cache = arena.tint_cache.id();
+    }
+    let rebuilding = bind_group_needs_rebuild(
         arena.bind_group.is_some() && arena.transparent_bind_group.is_some(),
         arena.bind_group_buffers.as_ref(),
         &buffers,
-    ) && !biome_tint_bind_group_needs_rebuild(
+    ) || biome_tint_bind_group_needs_rebuild(
         arena
             .bind_group_buffers
             .as_ref()
             .map(|buffers| buffers.biome_tint_table),
         biome_tints.identity,
-    ) {
+    );
+    if pipeline.tint_cache
+        && let Some(tint_bake) = &tint_bake
+    {
+        let layouts = tint_bake.layouts(&pipeline_cache);
+        let arena = &mut *arena;
+        arena.tint_cache.prepare_bake(
+            &render_device,
+            rebuilding,
+            (&layouts.0, &layouts.1),
+            &super::tint_cache::BakeSources {
+                quads: &arena.quad_buffer,
+                origins: &arena.origin_buffer,
+                materials: &texture_assets.material_buffer,
+                biome_records: &arena.biome_buffer,
+                biome_tints: &biome_tints.buffer,
+                query_tables: &biome_tints.query_tables,
+            },
+        );
+        // A refused bake binding releases the cache; this rebuild then binds the alias.
+        buffers.tint_cache = arena.tint_cache.id();
+    }
+    if !rebuilding {
         return;
     }
     let Some(view_binding) = view_uniforms.uniforms.binding() else {
@@ -465,6 +487,10 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
     let opaque_entries: Vec<_> = entries
         .into_iter()
         .filter(|entry| entry.binding != TRANSPARENT_REFS_BINDING)
+        .chain(pipeline.tint_cache.then(|| BindGroupEntry {
+            binding: crate::material_shader::TERRAIN_TINT_CACHE_BINDING,
+            resource: arena.tint_cache.binding(&arena.biome_buffer),
+        }))
         .collect();
     let bind_group = render_device.create_bind_group(
         "opaque packed chunk bind group",

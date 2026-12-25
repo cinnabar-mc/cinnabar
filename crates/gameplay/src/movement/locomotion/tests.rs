@@ -738,9 +738,13 @@ fn sprint_starts_swimming_and_continuation_survives_sprint_clear() {
 }
 
 #[test]
-fn a_swimmer_retains_its_horizontal_pose_until_standing_fits() {
+fn a_stranded_swimmer_crawls_until_standing_fits() {
     let mut tracker = ModeTracker {
         mode: MovementMode::Swimming,
+        poses: crate::movement::PoseFlags {
+            swimming: true,
+            ..Default::default()
+        },
         ..ModeTracker::default()
     };
     let observed = ModeObservation {
@@ -751,7 +755,7 @@ fn a_swimmer_retains_its_horizontal_pose_until_standing_fits() {
     let low = tracker
         .select(ModeIntent::default(), observed, &Ceiling(Some(1.0)))
         .unwrap();
-    assert_eq!(low.mode, MovementMode::Swimming);
+    assert_eq!(low.mode, MovementMode::Crawling);
     let open = tracker
         .select(ModeIntent::default(), observed, &Ceiling(None))
         .unwrap();
@@ -789,23 +793,37 @@ fn a_gap_that_fits_a_sneak_but_not_a_stand_forces_the_sneak_pose() {
     assert!(choice.forced_sneak);
 }
 
-/// A level older than base game version 1.20.10 sneaks at standing height, so
-/// the same gap skips the sneak pose and crawls; resets keep that profile.
+/// A level older than 1.20.20 never crawls into a gap: the sneak control can start there but
+/// not end, and resets keep the rule.
 #[test]
-fn a_legacy_sneak_profile_crawls_where_the_current_one_forces_a_sneak() {
-    let mut tracker = ModeTracker::default();
-    tracker.set_sneak_profile(SneakProfile::Legacy);
-    tracker.reset();
+fn an_older_level_stays_upright_in_a_gap_only_a_crawl_fits() {
     let observed = ModeObservation {
         on_ground: true,
         feet: Vec3::new(0.0, 0.0, 0.0),
         ..airborne()
     };
+    for (version, ceiling) in [([1, 20, 19], 1.0), ([1, 19, 80], 1.6)] {
+        let mut tracker = ModeTracker::default();
+        tracker.set_base_game_version(Some(version));
+        tracker.reset();
+        for (held, sneaking) in [(false, false), (true, true), (false, true)] {
+            let observed = ModeObservation {
+                sneaking: held,
+                ..observed
+            };
+            let choice = tracker
+                .select(ModeIntent::default(), observed, &Ceiling(Some(ceiling)))
+                .unwrap();
+            assert_eq!(choice.mode, MovementMode::Walking);
+            assert_eq!(choice.sneaking, sneaking);
+        }
+    }
+    let mut tracker = ModeTracker::default();
+    tracker.set_base_game_version(Some([1, 20, 20]));
     let choice = tracker
-        .select(ModeIntent::default(), observed, &Ceiling(Some(1.6)))
+        .select(ModeIntent::default(), observed, &Ceiling(Some(1.0)))
         .unwrap();
     assert_eq!(choice.mode, MovementMode::Crawling);
-    assert!(!choice.forced_sneak);
 }
 
 /// Shallow water with the head above the surface never starts a swim; a swimmer keeps going.
@@ -826,10 +844,208 @@ fn a_swim_starts_only_with_the_head_in_water() {
 
     let mut swimmer = ModeTracker {
         mode: MovementMode::Swimming,
+        poses: crate::movement::PoseFlags {
+            swimming: true,
+            ..Default::default()
+        },
         ..ModeTracker::default()
     };
     let choice = swimmer
         .select(ModeIntent::default(), sprinting, &shallow)
         .unwrap();
     assert_eq!(choice.mode, MovementMode::Swimming);
+}
+
+/// Live strict-server case: a sprinting swimmer rises with jump held until its
+/// swimming body's liquid probe clears the surface. That tick ends the swim and
+/// the sprint together, so travel uses the unsprinted air acceleration.
+#[test]
+fn a_swimmer_leaving_the_water_stops_sprinting_with_the_swim() {
+    let pool = Pool(10.0);
+    let swimmer = ModeTracker {
+        mode: MovementMode::Swimming,
+        poses: crate::movement::PoseFlags {
+            swimming: true,
+            ..Default::default()
+        },
+        sprinting: true,
+        previous_jumping: true,
+        ..ModeTracker::default()
+    };
+    let rising = |depth: f64| ModeObservation {
+        feet: Vec3::new(0.5, 10.0 - depth, 0.5),
+        in_water: true,
+        sprinting: true,
+        sprint_down: true,
+        move_forward: 1.0,
+        pitch: 3.31,
+        liquid_attach_height: sim::PLAYER_WIDTH as f32 * 0.9,
+        liquid_contact_height: Some(sim::PLAYER_WIDTH),
+        jump_down: true,
+        ..airborne()
+    };
+
+    // The probe collapses to the swimming body's centre; still below the surface.
+    let mut wet = swimmer;
+    let choice = wet
+        .select(ModeIntent::default(), rising(0.4), &pool)
+        .unwrap();
+    assert_eq!(choice.mode, MovementMode::Swimming);
+    assert!(choice.sprinting);
+
+    // Feet 0.258 below the surface put that centre above it.
+    let mut surfacing = swimmer;
+    let choice = surfacing
+        .select(ModeIntent::default(), rising(0.258), &pool)
+        .unwrap();
+    assert_eq!(choice.mode, MovementMode::Walking);
+    assert!(!choice.sprinting);
+
+    // The held sprint control starts again on the next dry tick.
+    let airborne_again = ModeObservation {
+        feet: Vec3::new(0.5, 10.2, 0.5),
+        liquid_contact_height: Some(sim::PLAYER_HEIGHT),
+        ..rising(0.0)
+    };
+    let choice = surfacing
+        .select(ModeIntent::default(), airborne_again, &pool)
+        .unwrap();
+    assert_eq!(choice.mode, MovementMode::Walking);
+    assert!(choice.sprinting);
+}
+
+/// A wet non-swimmer stops sprinting when the previous tick held jump. The swim
+/// trigger still reads the sprint intent from before that stop.
+#[test]
+fn a_wet_non_swimmer_stops_sprinting_after_a_held_jump() {
+    let sprint = ModeObservation {
+        in_water: true,
+        sprinting: true,
+        sprint_down: true,
+        move_forward: 1.0,
+        ..airborne()
+    };
+    let shallow = Pool(10.9);
+    for (previous, jumping, expected) in [
+        (MovementMode::Walking, false, true),
+        (MovementMode::Walking, true, false),
+        // Flight clears the native jumping state.
+        (MovementMode::Flying, true, true),
+    ] {
+        let mut tracker = ModeTracker {
+            mode: previous,
+            sprinting: true,
+            previous_jumping: jumping,
+            ..ModeTracker::default()
+        };
+        let choice = tracker
+            .select(ModeIntent::default(), sprint, &shallow)
+            .unwrap();
+        assert_eq!(choice.mode, MovementMode::Walking, "{previous:?} {jumping}");
+        assert_eq!(choice.sprinting, expected, "{previous:?} {jumping}");
+    }
+    // Out of the water a held jump keeps the sprint.
+    let mut dry = ModeTracker {
+        sprinting: true,
+        previous_jumping: true,
+        ..ModeTracker::default()
+    };
+    let choice = dry
+        .select(ModeIntent::default(), sprint, &Ceiling(None))
+        .unwrap();
+    assert!(choice.sprinting);
+
+    let mut diver = ModeTracker {
+        sprinting: true,
+        previous_jumping: true,
+        ..ModeTracker::default()
+    };
+    let choice = diver
+        .select(ModeIntent::default(), sprint, &Pool(20.0))
+        .unwrap();
+    assert_eq!(choice.mode, MovementMode::Swimming);
+    assert!(!choice.sprinting);
+    // Swimming in water skips the stop, so the held control restarts the sprint.
+    let choice = diver
+        .select(ModeIntent::default(), sprint, &Pool(20.0))
+        .unwrap();
+    assert_eq!(choice.mode, MovementMode::Swimming);
+    assert!(choice.sprinting);
+}
+
+/// After a liquid stop, a held sprint control whose start is refused does not
+/// re-arm the stale latched request; only an actual restart does.
+#[test]
+fn a_refused_restart_keeps_the_stale_sprint_request_released() {
+    let mut tracker = ModeTracker {
+        mode: MovementMode::Swimming,
+        poses: crate::movement::PoseFlags {
+            swimming: true,
+            ..Default::default()
+        },
+        sprinting: true,
+        ..ModeTracker::default()
+    };
+    let dry = ModeObservation {
+        sprinting: true,
+        move_forward: 1.0,
+        liquid_contact_height: Some(sim::PLAYER_WIDTH),
+        ..airborne()
+    };
+    assert!(
+        !tracker
+            .select(ModeIntent::default(), dry, &Ceiling(None))
+            .unwrap()
+            .sprinting
+    );
+    let refused = ModeObservation {
+        sprint_down: true,
+        move_forward: 0.5,
+        ..dry
+    };
+    assert!(
+        !tracker
+            .select(ModeIntent::default(), refused, &Ceiling(None))
+            .unwrap()
+            .sprinting
+    );
+    assert!(
+        !tracker
+            .select(ModeIntent::default(), dry, &Ceiling(None))
+            .unwrap()
+            .sprinting
+    );
+}
+
+/// A retained swim flag controls the liquid sprint stop even when flight owns travel.
+#[test]
+fn a_swim_surface_stop_uses_the_pose_flag_during_flight() {
+    for swimming in [false, true] {
+        let mut tracker = ModeTracker {
+            mode: MovementMode::Flying,
+            poses: crate::movement::PoseFlags {
+                swimming,
+                ..Default::default()
+            },
+            sprinting: true,
+            ..Default::default()
+        };
+        let choice = tracker
+            .select(
+                ModeIntent {
+                    flight: FlightAuthority::Fixed(true),
+                    ..Default::default()
+                },
+                ModeObservation {
+                    sprinting: true,
+                    sprint_down: true,
+                    move_forward: 1.0,
+                    ..airborne()
+                },
+                &Ceiling(None),
+            )
+            .unwrap();
+        assert_eq!(choice.mode, MovementMode::Flying);
+        assert_eq!(choice.sprinting, !swimming);
+    }
 }

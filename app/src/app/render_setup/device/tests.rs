@@ -1,5 +1,48 @@
 use super::*;
 
+/// The shipping default leaves indirect validation off on every backend, including DX12.
+#[test]
+fn only_debug_builds_validate_indirect_calls_by_default() {
+    let configured = wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL
+        | wgpu::InstanceFlags::DEBUG
+        | wgpu::InstanceFlags::GPU_BASED_VALIDATION;
+    assert_eq!(
+        default_instance_flags(configured, false),
+        configured - wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL
+    );
+    assert_eq!(default_instance_flags(configured, true), configured);
+}
+
+/// `WGPU_VALIDATION_INDIRECT_CALL` wins over both build defaults, read by a child process so no
+/// other test sees the variable.
+#[test]
+fn the_environment_overrides_indirect_validation() {
+    const CHILD: &str = "CINNABAR_TEST_INDIRECT_VALIDATION_CHILD";
+    let validation = wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL;
+    if let Ok(expected) = std::env::var(CHILD) {
+        for debug in [false, true] {
+            let flags = instance_flags(validation, debug);
+            assert_eq!(flags.contains(validation), expected == "1");
+        }
+        return;
+    }
+    let module = module_path!().split_once("::").unwrap().1;
+    let test = format!("{module}::the_environment_overrides_indirect_validation");
+    for value in ["0", "1"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test])
+            .env(CHILD, value)
+            .env("WGPU_VALIDATION_INDIRECT_CALL", value)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{value}: {stdout}"
+        );
+    }
+}
+
 #[test]
 fn vulkan_minimum_storage_limit_is_accepted() {
     assert!(meets_requirements(capabilities(REQUIRED_DOWNLEVEL_FLAGS, 4)).is_ok());
@@ -55,24 +98,30 @@ fn configured_storage_limits_cover_the_renderer_without_lowering_existing_limits
     }
 }
 
-/// A window wider than 8192 px must not fail target creation on an adapter that supports it.
+/// Window targets use the adapter's full dimensions without requesting unsupported limits.
 #[test]
-fn window_texture_limits_rise_to_the_adapter_and_never_fall() {
+fn window_texture_limits_match_the_adapter_even_for_oversized_requests() {
     let adapter = wgpu::Limits {
         max_texture_dimension_1d: 16384,
         max_texture_dimension_2d: 16384,
         ..wgpu::Limits::default()
     };
-    let mut limits = wgpu::Limits::default();
-    raise_window_texture_limits(&mut limits, &adapter);
-    assert_eq!(limits.max_texture_dimension_1d, 16384);
-    assert_eq!(limits.max_texture_dimension_2d, 16384);
-    let requested = limits.clone();
-    raise_window_texture_limits(&mut limits, &wgpu::Limits::downlevel_webgl2_defaults());
-    assert_eq!(
-        limits.max_texture_dimension_2d,
-        requested.max_texture_dimension_2d
-    );
+    for initial in [4096, 16384, u32::MAX] {
+        let mut limits = wgpu::Limits {
+            max_texture_dimension_1d: initial,
+            max_texture_dimension_2d: initial,
+            ..Default::default()
+        };
+        use_adapter_texture_limits(&mut limits, &adapter);
+        assert_eq!(
+            limits.max_texture_dimension_1d,
+            adapter.max_texture_dimension_1d
+        );
+        assert_eq!(
+            limits.max_texture_dimension_2d,
+            adapter.max_texture_dimension_2d
+        );
+    }
 }
 
 /// wgpu drops the DX12 backend when its DXC cannot load; only that case retries with FXC.

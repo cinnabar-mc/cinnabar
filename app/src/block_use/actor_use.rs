@@ -1,5 +1,4 @@
 //! Actor use shares the pre-physics pick and press admission with block use.
-use client_world::game_mode_capabilities::SURVIVAL_ATTACK_REACH;
 use gameplay::block_use::PickResult;
 use simulation_clock::identity::SessionGeneration;
 use {
@@ -11,6 +10,7 @@ use {
 /// Current actor-use packet and the local effects committed on successful admission.
 pub(crate) struct ActorUse {
     packet: protocol::Packet,
+    actor_runtime_id: u64,
     local_use: LocalUse,
     tick: u64,
     due: std::time::Duration,
@@ -30,9 +30,9 @@ pub(super) fn prepare(
     due: std::time::Duration,
     clock: RepeatClock,
 ) -> Option<ActorUse> {
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     let ray = origin.outbound_ray()?;
-    if !crate::interaction_authority::ray_is_current(
+    if !session_world::interaction_authority::ray_is_current(
         ray,
         SessionGeneration::new(context.ui.session_id()),
         stream,
@@ -52,23 +52,7 @@ pub(super) fn prepare(
     };
     let actor = super::pick::live_actor(stream.authority(), identity)?;
     let runtime_id = identity.runtime_id;
-    let cap = player
-        .facts
-        .game_mode_capabilities()
-        .map_or(SURVIVAL_ATTACK_REACH, |caps| caps.attack_reach);
-    let hit = gameplay::melee::ActorHit {
-        runtime_id,
-        point,
-        distance: f64::from(gameplay::melee::pick_distance(
-            pick.origin.to_array(),
-            point,
-        )),
-    };
-    if !matches!(
-        gameplay::melee::classify(Some(hit), None, cap),
-        gameplay::melee::Crosshair::Actor(_)
-    ) || matches!(refreshed.trimmed(state.position, reach), PickResult::Miss)
-    {
+    if matches!(refreshed.trimmed(state.position, reach), PickResult::Miss) {
         return None;
     }
     let packet = protocol::use_actor_packet(protocol::ActorUseRequest {
@@ -89,6 +73,7 @@ pub(super) fn prepare(
     );
     Some(ActorUse {
         packet,
+        actor_runtime_id: runtime_id,
         local_use,
         tick: state.tick.saturating_add(1),
         due,
@@ -137,18 +122,24 @@ pub(crate) fn advance(
         .send_inventory_packets(vec![attempt.packet.clone()])
     {
         Ok(()) => {
+            runtime.record_actor_use(
+                context.ui.session_id(),
+                attempt.actor_runtime_id,
+                context.time.elapsed(),
+            );
             runtime.admit(
                 ItemUseTrigger::PlayerInput,
                 attempt.due,
                 attempt.tick,
                 attempt.local_use,
+                attempt.local_use == LocalUse::Interact,
                 attempt.clock,
                 true,
             );
             true
         }
-        Err(client_session::BatchSendError::Full) => false,
-        Err(client_session::BatchSendError::Closed) => {
+        Err(protocol::BatchSendError::Full) => false,
+        Err(protocol::BatchSendError::Closed) => {
             runtime.clear_press();
             true
         }

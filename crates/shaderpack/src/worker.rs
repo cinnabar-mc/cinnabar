@@ -1,6 +1,7 @@
 //! Bounded CPU translation, isolated in a child process where the platform permits it.
 
 use crate::{Environment, OptionValues, PackTranslation, ShaderPack, TranslateConfig};
+use assets::facts::java_mapping::JavaDimension;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -16,8 +17,6 @@ mod result;
 pub use allocator::{BudgetAllocator, disable_for_host};
 use result::Decoder;
 
-/// Internal compiler entry point; it starts no window, renderer or account services.
-pub const FLAG: &str = "--shaderpack-compiler-worker";
 /// Maximum elapsed time for CPU translation; hosts also supply elapsed time to [`Running::poll`].
 pub const TIME_LIMIT: Duration = Duration::from_secs(60);
 /// Maximum live heap in a compiler process, also checked cooperatively across the iOS app.
@@ -88,6 +87,10 @@ pub struct Output {
     pub ids: crate::IdMaps,
     pub block_ids: Option<Vec<i32>>,
     pub options_warning: Option<String>,
+    /// Which dimensions, in [`JavaDimension::ALL`] order, share the translated folder. `None`
+    /// when they were not compared, so the output serves only the dimension it was built for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matching_dimensions: Option<[bool; JavaDimension::ALL.len()]>,
 }
 
 /// One compiler, polled and retired the same way on every platform.
@@ -152,7 +155,7 @@ fn request_bytes(request: &Request) -> Result<Vec<u8>, String> {
 }
 
 impl Process {
-    /// Starts `executable` in compiler mode and transfers the bounded request over stdin.
+    /// Starts the compiler `executable` and transfers the bounded request over stdin.
     fn start(executable: &Path, input: &[u8]) -> Result<Self, String> {
         let output = tempfile::tempfile().map_err(|error| error.to_string())?;
         let mut command = Command::new(executable);
@@ -162,7 +165,6 @@ impl Process {
             command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         }
         let child = command
-            .arg(FLAG)
             .stdin(Stdio::piped())
             .stdout(output.try_clone().map_err(|error| error.to_string())?)
             .stderr(Stdio::null())
@@ -246,7 +248,7 @@ impl Drop for Process {
     }
 }
 
-/// Runs compiler mode before normal host startup; every failure exits unsuccessfully.
+/// Translates the request on stdin within the compiler limits; every failure exits unsuccessfully.
 /// Executables that call this must install [`BudgetAllocator`] as their global allocator.
 pub fn run_stdio() -> i32 {
     let result = (|| -> Result<(), String> {
@@ -304,8 +306,12 @@ fn translate(request: Request, cancelled: &(impl Fn() -> bool + Sync)) -> Result
         check_translation(cancelled)?;
         return Ok(Response::Options(Box::new(session)));
     }
+    let dimensions = pack.dimensions(&request.environment);
+    let folder = dimensions.folder(&request.dimension);
+    let matching_dimensions =
+        JavaDimension::ALL.map(|id| dimensions.folder(id.identifier()) == folder);
     let config = TranslateConfig {
-        folder: pack.dimension_folder(&request.dimension, &request.environment),
+        folder,
         options: crate::normalize_values(pack.options(), &saved),
         environment: request.environment,
         software_fused_dot: request.software_fused_dot,
@@ -317,6 +323,7 @@ fn translate(request: Request, cancelled: &(impl Fn() -> bool + Sync)) -> Result
     let mut compiled = prepare_translation(pack, config, translation);
     check_translation(cancelled)?;
     compiled.options_warning = options_warning;
+    compiled.matching_dimensions = Some(matching_dimensions);
     Ok(Response::Render(Box::new(compiled)))
 }
 
@@ -348,6 +355,7 @@ pub fn prepare_translation(
         ids,
         block_ids,
         options_warning: None,
+        matching_dimensions: None,
     }
 }
 

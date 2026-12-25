@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::model::{
     MODEL_QUAD_FLAG_TWO_SIDED, covered_grass_variant_is_valid, model_template_flags_are_valid,
-    unit_cube_quad_geometry_is_valid,
+    terrain_marker_variant_is_valid, unit_cube_quad_geometry_is_valid,
 };
 use crate::{
     AssetError, BlockFlags, CompiledAssets, DIAGNOSTIC_MATERIAL, MATERIAL_FLAG_ALPHA_BLEND,
@@ -29,7 +29,7 @@ use crate::{
 // their native upper-left crop. Model texture arrays require explicit state selectors, and
 // texture references carry three page bits so a session palette can shard across several
 // device-limited arrays; reject earlier carriers.
-pub const BLOB_VERSION: u32 = 19;
+pub const BLOB_VERSION: u32 = 21;
 pub const BLOB_MAGIC: [u8; 8] = {
     let mut magic = *b"MCBEAS00";
     magic[6] += (BLOB_VERSION / 10) as u8;
@@ -177,6 +177,10 @@ pub fn encode_blob(compiled: &CompiledAssets) -> Result<Box<[u8]>, AssetError> {
         push_u32(&mut bytes, material.variation_start);
         push_u32(&mut bytes, material.variation_count);
         push_u32(&mut bytes, material.variation_weight);
+        push_u32(&mut bytes, material.glow_mask);
+        push_u32(&mut bytes, material.emissive_mask);
+        push_u32(&mut bytes, material.mask_strength);
+        push_u32(&mut bytes, material.ao_exponent);
     }
     for template in &compiled.model_templates {
         push_u32(&mut bytes, template.quad_start);
@@ -322,6 +326,11 @@ fn validate_compiled(compiled: &CompiledAssets) -> Result<(), AssetError> {
         if !material_flags_are_valid(material.flags) {
             return Err(invalid(format!("material {index} has unsupported flags")));
         }
+        if !f32::from_bits(material.ao_exponent).is_finite() {
+            return Err(invalid(format!(
+                "material {index} has a non-finite AO exponent"
+            )));
+        }
         optional_id(
             material.animation,
             compiled.animations.len(),
@@ -338,6 +347,11 @@ fn validate_compiled(compiled: &CompiledAssets) -> Result<(), AssetError> {
         if !covered_grass_variant_is_valid(visual.kind, visual.variant, compiled.materials.len()) {
             return Err(invalid(format!(
                 "visual {index} has invalid covered-grass material"
+            )));
+        }
+        if !terrain_marker_variant_is_valid(visual.kind, visual.variant) {
+            return Err(invalid(format!(
+                "visual {index} has an invalid terrain marker"
             )));
         }
         if BlockFlags::from_bits(visual.flags.bits())
@@ -520,6 +534,14 @@ fn validate_compiled(compiled: &CompiledAssets) -> Result<(), AssetError> {
             ));
         }
         if !model_template_flags_are_valid(template.flags)
+            || !crate::model::sheet_tile_template_pair_is_valid(
+                template.flags,
+                template.quad_count,
+                compiled
+                    .model_templates
+                    .get(index + 1)
+                    .map(|next| (next.flags, next.quad_count)),
+            )
             || template.quad_start as usize != expected_quad
             || template.quad_count as usize > crate::MAX_MODEL_TEMPLATE_QUADS
             || (template.flags & MODEL_TEMPLATE_FLAG_KELP != 0 && template.quad_count != 6)
@@ -628,11 +650,13 @@ pub(crate) fn compiled_compound_tails(
         }
         let gate_axis =
             template.flags & (MODEL_TEMPLATE_FLAG_GATE_AXIS_X | MODEL_TEMPLATE_FLAG_GATE_AXIS_Z);
-        if template.flags != MODEL_TEMPLATE_FLAG_COMPOUND_NEXT | gate_axis
-            || !matches!(
-                gate_axis,
-                0 | MODEL_TEMPLATE_FLAG_GATE_AXIS_X | MODEL_TEMPLATE_FLAG_GATE_AXIS_Z
-            )
+        if template.flags
+            != MODEL_TEMPLATE_FLAG_COMPOUND_NEXT | crate::MODEL_TEMPLATE_FLAG_SCAFFOLDING
+            && (template.flags != MODEL_TEMPLATE_FLAG_COMPOUND_NEXT | gate_axis
+                || !matches!(
+                    gate_axis,
+                    0 | MODEL_TEMPLATE_FLAG_GATE_AXIS_X | MODEL_TEMPLATE_FLAG_GATE_AXIS_Z
+                ))
         {
             return Err(invalid("compound template head has incompatible flags"));
         }
@@ -664,7 +688,8 @@ pub(crate) fn compiled_stair_bases(
             index += 1;
             continue;
         }
-        let Some(group) = templates.get(index..index + 5) else {
+        let Some(group) = templates.get(index..index + crate::model::STAIR_TEMPLATE_COUNT as usize)
+        else {
             return Err(invalid("stair template group is truncated"));
         };
         if group
@@ -674,7 +699,7 @@ pub(crate) fn compiled_stair_bases(
             return Err(invalid("stair template group is noncanonical"));
         }
         bases.push(index);
-        index += 5;
+        index += crate::model::STAIR_TEMPLATE_COUNT as usize;
     }
     Ok(bases)
 }
@@ -701,21 +726,26 @@ pub(crate) fn compiled_connected_bases(
             bases.push((index, flag));
             index += crate::door::TEMPLATE_COUNT as usize;
         } else if flag == MODEL_TEMPLATE_FLAG_PANE {
-            let Some(group) = templates.get(index..index + 16) else {
+            let Some(group) =
+                templates.get(index..index + crate::model::PANE_TEMPLATE_COUNT as usize)
+            else {
                 return Err(invalid("pane template group is truncated"));
             };
-            if group.iter().enumerate().any(|(mask, template)| {
-                template.flags != flag || template.quad_count != 6 + (mask as u32).count_ones() * 4
+            if group.iter().any(|template| {
+                template.flags != flag
+                    || !crate::model::PANE_TEMPLATE_QUADS.contains(&template.quad_count)
             }) {
                 return Err(invalid("pane template group is noncanonical"));
             }
             bases.push((index, flag));
-            index += 16;
+            index += crate::model::PANE_TEMPLATE_COUNT as usize;
         } else if matches!(
             flag,
             MODEL_TEMPLATE_FLAG_FENCE_WOOD | MODEL_TEMPLATE_FLAG_FENCE_NETHER
         ) {
-            let Some(group) = templates.get(index..index + 17) else {
+            let Some(group) =
+                templates.get(index..index + crate::model::FENCE_TEMPLATE_COUNT as usize)
+            else {
                 return Err(invalid("fence template group is truncated"));
             };
             if group.iter().enumerate().any(|(offset, template)| {
@@ -729,7 +759,7 @@ pub(crate) fn compiled_connected_bases(
                 return Err(invalid("fence template group is noncanonical"));
             }
             bases.push((index, flag));
-            index += 17;
+            index += crate::model::FENCE_TEMPLATE_COUNT as usize;
         } else if flag == MODEL_TEMPLATE_FLAG_BUBBLE_COLUMN {
             let Some(group) =
                 templates.get(index..index + crate::BUBBLE_COLUMN_TEMPLATE_COUNT as usize)

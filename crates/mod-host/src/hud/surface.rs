@@ -170,6 +170,7 @@ fn element(element: wit::VanillaElement) -> VanillaElement {
         wit::VanillaElement::StatusEffects => VanillaElement::StatusEffects,
         wit::VanillaElement::Sidebar => VanillaElement::Sidebar,
         wit::VanillaElement::Hunger => VanillaElement::Hunger,
+        wit::VanillaElement::Position => VanillaElement::Position,
     }
 }
 
@@ -180,5 +181,6 @@ fn wire(element: VanillaElement) -> wit::VanillaElement {
         VanillaElement::StatusEffects => wit::VanillaElement::StatusEffects,
         VanillaElement::Sidebar => wit::VanillaElement::Sidebar,
         VanillaElement::Hunger => wit::VanillaElement::Hunger,
+        VanillaElement::Position => wit::VanillaElement::Position,
     }
 }

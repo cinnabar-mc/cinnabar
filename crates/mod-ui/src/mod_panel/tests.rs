@@ -351,7 +351,9 @@ fn close_button_resets_scroll_and_feedback_before_reopening() {
                 current
                     .motion
                     .advance(&current.panel, &mut current.view, Some(0), 1.0, true);
-                current.motion.scroll("list", 40.0, 30.0, 100.0);
+                current
+                    .motion
+                    .scroll("list", 40.0, 30.0, 100.0, motion::SCROLL_SECONDS);
                 current
                     .motion
                     .advance(&current.panel, &mut current.view, Some(0), 1.03, true);
@@ -420,7 +422,9 @@ fn closed_and_settled_panels_reuse_feedback_data() {
             current
                 .motion
                 .advance(&current.panel, &mut current.view, None, 1.0, true);
-            current.motion.scroll("list", 0.0, 30.0, 100.0);
+            current
+                .motion
+                .scroll("list", 0.0, 30.0, 100.0, motion::SCROLL_SECONDS);
             current
                 .motion
                 .advance(&current.panel, &mut current.view, None, 1.03, true);
@@ -673,7 +677,7 @@ fn panels_without_an_exit_to_play_close_at_once() {
 }
 
 /// A binding update keeps an exit going; a route change ends it, so a closed panel never
-/// shows a route it did not display.
+/// shows a route it did not display, and clears its scroll like any completed close.
 #[test]
 fn route_changes_end_an_exit_and_binding_updates_continue_it() {
     use ui::mod_panel::SurfaceValue;
@@ -702,6 +706,11 @@ fn route_changes_end_an_exit_and_binding_updates_continue_it() {
         .unwrap();
     assert!(!ui.mod_panel_painting());
     assert!(!ui.mod_panel_motion_active());
+    ui.set_mod_panel_open(true);
+    assert_eq!(
+        ui.mod_panel.as_ref().unwrap().view.scroll_offset("list"),
+        0.0
+    );
 }
 
 /// Host-authored fallback controls retain only their admitted schema between packet updates.
@@ -769,7 +778,7 @@ fn gameplay_hud_policy_updates_without_replacing_panel_or_capture() {
 /// A packet menu output changing only the gameplay HUD flag stays on its prepared route and
 /// keeps a captured gesture.
 #[test]
-fn packet_menu_gameplay_hud_policy_updates_on_the_prepared_route() {
+fn session_panel_gameplay_hud_policy_updates_on_the_prepared_route() {
     let ([mut settings, _], prepared) = prepared_panels("Packet HUD");
     let owner = prepared::PanelUiOwner::PacketSession(1);
     let mut ui = ModUi::default();

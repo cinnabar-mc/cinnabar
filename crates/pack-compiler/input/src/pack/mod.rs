@@ -1,6 +1,7 @@
 mod block;
 mod component_cross;
 mod component_models;
+mod crystal_texture;
 mod fixed_tint;
 mod flipbook;
 mod model_selectors;
@@ -12,7 +13,9 @@ pub use fixed_tint::{apply_atlas_tint, parse_atlas_tint};
 use std::path::Path;
 
 use assets::{AssetError, texture::flipbook::FlipbookSource};
-pub use block::{BlockTextureMap, TextureKey, facing_cube_face, resolve_texture_key};
+pub use block::{
+    BlockTextureMap, MISSING_TILE_TEXTURE_KEY, TextureKey, facing_cube_face, resolve_texture_key,
+};
 pub use block::{
     has_runtime_cube_face_mapping, resolve_carried_down_key, resolve_carried_face_key,
     resolve_carried_fallback_key, runtime_binding_identity,
@@ -52,16 +55,26 @@ pub fn read_pack(root: &Path) -> Result<PackSources, AssetError> {
     })
 }
 
-/// Adds supported behavior-pack cross materials before validating their terrain keys.
+/// Adds supported cross and full-block materials before validating their terrain keys.
 pub fn read_pack_with_behavior(
     root: &Path,
     behavior: &Path,
     records: &[assets::RegistryRecord],
 ) -> Result<PackSources, AssetError> {
-    let mut pack = read_pack(root)?;
+    let mut pack = read_pack_for_registry(root, records)?;
     component_cross::install(&mut pack.blocks, behavior, records)?;
     component_models::install(root, behavior, &mut pack, records)?;
     validate_block_keys(&pack.blocks, &pack.terrain)?;
+    Ok(pack)
+}
+
+/// Applies native block textures shared by the world and inventory compilers.
+pub fn read_pack_for_registry(
+    root: &Path,
+    records: &[assets::RegistryRecord],
+) -> Result<PackSources, AssetError> {
+    let mut pack = read_pack(root)?;
+    crystal_texture::install(&mut pack.blocks, &pack.terrain, records)?;
     Ok(pack)
 }
 

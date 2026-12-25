@@ -4,8 +4,18 @@
 //! prediction follows.
 
 use protocol::ActorMoveEvent;
+use protocol_ids::ActorFlag;
 
-use super::{ActorPose, ActorStore};
+use super::{ActorPose, ActorSnapshot, ActorStore};
+
+impl ActorSnapshot {
+    /// Whether only the server moves riders off this vehicle, so a rider leaving it waits for
+    /// the server instead of placing itself.
+    #[must_use]
+    pub fn server_owns_dismount(&self) -> bool {
+        self.flag(ActorFlag::DoesServerAuthOnlyDismount.wire_value())
+    }
+}
 
 /// Server changes to the predicted vehicle that prediction follows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -45,9 +55,78 @@ pub(super) struct LocalVehicle {
     render: Option<(u64, ActorPose)>,
     /// Passengers held on the boat's render pose, released with it.
     held_passengers: Vec<u64>,
+    /// The local player after it got off its vehicle on the client, until the server's links
+    /// for it change: the client's one record of that leave, which
+    /// [`ActorStore::ridden_unique_id`] applies for every reader. Its committed link stays,
+    /// so the server's unlink still commits.
+    pub(super) left_rider: Option<i64>,
+    /// The `(rider, vehicle)` the local player got off on the client, while movement
+    /// collision still passes through that vehicle. Unverified against vanilla: a rider left at
+    /// its seat inside the vehicle's box would otherwise be lifted out on top of it. The
+    /// caller releases it once the player's box no longer overlaps the vehicle.
+    pub(super) passed_through: Option<(i64, i64)>,
 }
 
 impl ActorStore {
+    /// Takes the linked local player `local` off its vehicle as getting off does on the
+    /// client: it rides nothing until the server's links for it change.
+    /// Movement collision passes through that vehicle until the caller releases it.
+    pub(crate) fn leave_local_vehicle(&mut self, local: i64) {
+        if let Some(&vehicle) = self.riding.rider_to_ridden.get(&local) {
+            self.riding.local_vehicle.left_rider = Some(local);
+            self.riding.local_vehicle.passed_through = Some((local, vehicle));
+        }
+    }
+
+    /// Ends a client-side leave once the server's links for `rider` change.
+    pub(super) fn forget_left_rider(&mut self, rider: i64) {
+        if self.riding.local_vehicle.left_rider == Some(rider) {
+            self.riding.local_vehicle.left_rider = None;
+        }
+    }
+
+    /// Ends movement's pass through a vehicle once `rider` boards one or `vehicle` goes.
+    pub(super) fn forget_passed_through(&mut self, rider: Option<i64>, vehicle: Option<i64>) {
+        if self
+            .riding
+            .local_vehicle
+            .passed_through
+            .is_some_and(|(left, left_vehicle)| {
+                Some(left) == rider || Some(left_vehicle) == vehicle
+            })
+        {
+            self.riding.local_vehicle.passed_through = None;
+        }
+    }
+
+    /// The vehicle movement collision passes through for `rider`, which got off it on the
+    /// client.
+    pub(super) fn passed_through_vehicle(&self, rider: i64) -> Option<i64> {
+        self.riding
+            .local_vehicle
+            .passed_through
+            .filter(|(left, _)| *left == rider)
+            .map(|(_, vehicle)| vehicle)
+    }
+
+    /// Collision bounds of the vehicle movement passes through for `rider`.
+    pub(crate) fn passed_through_bounds(&self, rider: i64) -> Option<super::ActorCollisionBounds> {
+        self.snapshot_by_unique(self.passed_through_vehicle(rider)?)?
+            .movement_collision_bounds()
+    }
+
+    /// Makes movement collide with the vehicle `rider` got off again.
+    pub(crate) fn release_passed_through(&mut self, rider: i64) {
+        self.forget_passed_through(Some(rider), None);
+    }
+
+    /// Whether the local player `local` got off its vehicle on the client while the server's
+    /// link for it still stands.
+    pub(crate) fn left_local_vehicle(&self, local: i64) -> bool {
+        self.riding.local_vehicle.left_rider == Some(local)
+            && self.riding.rider_to_ridden.contains_key(&local)
+    }
+
     /// The boat the local player currently steers, from the current links; the client
     /// predicts it while this holds.
     pub(crate) fn local_steered_boat(&self) -> Option<u64> {
@@ -55,7 +134,7 @@ impl ActorStore {
             .actors
             .get(&self.remote_state_excluded_runtime_id?)?
             .unique_id;
-        let vehicle = *self.rider_to_ridden.get(&local)?;
+        let vehicle = self.ridden_unique_id(local)?;
         if !self.rider_controls_vehicle(local) {
             return None;
         }
@@ -78,12 +157,12 @@ impl ActorStore {
                 .chain(&[feed.yaw, feed.render_yaw])
                 .all(|value| value.is_finite())
         }) else {
-            self.local_vehicle.predicted = None;
+            self.riding.local_vehicle.predicted = None;
             return;
         };
-        self.local_vehicle.predicted = Some(feed.runtime_id);
+        self.riding.local_vehicle.predicted = Some(feed.runtime_id);
         if self.local_steered_boat() != Some(feed.runtime_id)
-            || feed.revision != self.local_vehicle.revision
+            || feed.revision != self.riding.local_vehicle.revision
         {
             return;
         }
@@ -104,14 +183,15 @@ impl ActorStore {
         let ticks_per_second = 1.0 / simulation_clock::TICK_DURATION.as_secs_f32();
         actor.velocity = feed.velocity.map(|axis| axis * ticks_per_second);
         actor.status.native_velocity = feed.velocity;
-        self.local_vehicle.render =
+        self.riding.local_vehicle.render =
             Some((feed.runtime_id, pose(feed.render_position, feed.render_yaw)));
         self.show_local_vehicle_render();
     }
 
     /// The yaw the predicted boat `runtime_id` renders at this frame, from its latest feed.
     pub(super) fn local_vehicle_render_yaw(&self, runtime_id: u64) -> Option<f32> {
-        self.local_vehicle
+        self.riding
+            .local_vehicle
             .render
             .filter(|(predicted, _)| *predicted == runtime_id)
             .map(|(_, pose)| pose.yaw)
@@ -120,7 +200,7 @@ impl ActorStore {
     /// Holds the predicted boat at its fed render pose, whatever the actor clock's point
     /// between ticks.
     pub(super) fn show_local_vehicle_render(&mut self) {
-        let Some((runtime_id, pose)) = self.local_vehicle.render else {
+        let Some((runtime_id, pose)) = self.riding.local_vehicle.render else {
             return;
         };
         if let Some(actor) = self.actors.get_mut(&runtime_id) {
@@ -130,18 +210,18 @@ impl ActorStore {
             self.effect_members.collidable.update(actor);
         }
         // Riders who left since the last hold return to their own heading.
-        for runtime_id in std::mem::take(&mut self.local_vehicle.held_passengers) {
+        for runtime_id in std::mem::take(&mut self.riding.local_vehicle.held_passengers) {
             if let Some(actor) = self.actors.get_mut(&runtime_id) {
                 actor.status.predicted_render_yaw = None;
             }
         }
-        self.local_vehicle.held_passengers = self.hold_passengers_on(runtime_id);
+        self.riding.local_vehicle.held_passengers = self.hold_passengers_on(runtime_id);
     }
 
     /// Holds the predicted boat's pick state at its fed render pose, as each actor tick holds
     /// the live boat, so picks seat its passengers where they are drawn.
     pub(super) fn hold_local_vehicle_pick(&mut self) {
-        let Some((runtime_id, pose)) = self.local_vehicle.render else {
+        let Some((runtime_id, pose)) = self.riding.local_vehicle.render else {
             return;
         };
         if let Ok(index) = self
@@ -157,11 +237,12 @@ impl ActorStore {
     /// Returns a boat no longer fed to its ticked pose and body yaw.
     fn release_local_vehicle_render(&mut self) {
         let boat = self
+            .riding
             .local_vehicle
             .render
             .take()
             .map(|(runtime_id, _)| runtime_id);
-        let passengers = std::mem::take(&mut self.local_vehicle.held_passengers);
+        let passengers = std::mem::take(&mut self.riding.local_vehicle.held_passengers);
         for runtime_id in boat.into_iter().chain(passengers) {
             if let Some(actor) = self.actors.get_mut(&runtime_id) {
                 actor.status.predicted_render_yaw = None;
@@ -173,7 +254,7 @@ impl ActorStore {
     /// client predicts apply only when they teleport or are forced; until prediction feeds
     /// it, the boat keeps its streamed movement.
     pub(super) fn admit_local_vehicle_move(&mut self, movement: &ActorMoveEvent) -> bool {
-        if self.local_vehicle.predicted == Some(movement.runtime_id)
+        if self.riding.local_vehicle.predicted == Some(movement.runtime_id)
             && self.local_steered_boat() == Some(movement.runtime_id)
             && !movement.teleported
             && !movement.force_local_move
@@ -188,7 +269,8 @@ impl ActorStore {
     /// predicted boat, so prediction restarts from the change.
     pub(super) fn note_local_vehicle_pose(&mut self, runtime_id: u64) {
         if self.tracks_local_vehicle(runtime_id) {
-            self.local_vehicle.revision.pose = self.local_vehicle.revision.pose.wrapping_add(1);
+            self.riding.local_vehicle.revision.pose =
+                self.riding.local_vehicle.revision.pose.wrapping_add(1);
             self.release_local_vehicle_render();
         }
     }
@@ -197,17 +279,18 @@ impl ActorStore {
     /// motion, so prediction takes it without losing its pose.
     pub(super) fn note_local_vehicle_motion(&mut self, runtime_id: u64) {
         if self.tracks_local_vehicle(runtime_id) {
-            self.local_vehicle.revision.motion = self.local_vehicle.revision.motion.wrapping_add(1);
+            self.riding.local_vehicle.revision.motion =
+                self.riding.local_vehicle.revision.motion.wrapping_add(1);
         }
     }
 
     fn tracks_local_vehicle(&self, runtime_id: u64) -> bool {
-        self.local_vehicle.predicted == Some(runtime_id)
+        self.riding.local_vehicle.predicted == Some(runtime_id)
             || self.local_steered_boat() == Some(runtime_id)
     }
 
     /// Counts server changes to the predicted vehicle.
     pub(crate) const fn local_vehicle_revision(&self) -> VehicleRevision {
-        self.local_vehicle.revision
+        self.riding.local_vehicle.revision
     }
 }

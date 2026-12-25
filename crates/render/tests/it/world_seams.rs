@@ -264,9 +264,11 @@ impl Fixture {
         let gpu = Gpu::for_fixture(name)?;
         let storage = wgpu::BufferUsages::STORAGE;
         let uniform = wgpu::BufferUsages::UNIFORM;
-        let frame = render_scene::AtmosphereFrame::default();
         Some(Self {
-            materials: gpu.words(&[0, 0, assets::NO_ANIMATION, 0, 0, 0], storage),
+            materials: gpu.words(
+                &crate::material_records::plain_material(0, 0, assets::NO_ANIMATION),
+                storage,
+            ),
             zeros: gpu.words(&UNUSED, storage),
             clock: gpu.words(&[0; 4], uniform),
             tints: gpu.buffer(
@@ -277,7 +279,7 @@ impl Fixture {
                 &meshing::biome_lattice::query_table_words(),
                 wgpu::BufferUsages::UNIFORM,
             ),
-            atmosphere: gpu.buffer(bytemuck::cast_slice(std::slice::from_ref(&frame)), uniform),
+            atmosphere: gpu.atmosphere(render_scene::AtmosphereFrame::default()),
             lightmap: gpu.lightmap(bytemuck::cast_slice(
                 &render_model::LightmapInputs::default().build(),
             )),

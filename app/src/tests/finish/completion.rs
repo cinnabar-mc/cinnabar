@@ -93,7 +93,6 @@ fn world_ready_binds_announced_columns_without_rewriting_raw_radius_identity() {
         cohort: raw_cohort,
         source_cohort: None,
         target_columns: Some(Arc::from([inside.chunk(), announced_outside.chunk()])),
-        target_keys: None,
         manifest: Arc::from([(inside, 7), (announced_outside, 8)]),
         view_generation: 0,
         render_ready_at: started,
@@ -211,7 +210,7 @@ fn start_game_anchor_tracks_fifo_move_correction_and_dimension_before_surface_re
             surface_anchor: None,
         },
     };
-    let mut acceptance = AcceptanceRun::new(Some(900), None, false, false);
+    let mut acceptance = AcceptanceRun::new(Some(900), None, false);
     // This is the StartGame bootstrap anchor; production must not freeze it
     // while later FIFO-authoritative controls are still committing.
     acceptance.set_mutation_surface_anchor([0, 0]);
@@ -227,6 +226,7 @@ fn start_game_anchor_tracks_fifo_move_correction_and_dimension_before_surface_re
             position: movement.position,
             surface_anchor: None,
         },
+        riding_actor_resolved: false,
         source_cohort: None,
     };
     let change = protocol::ChangeDimensionEvent {
@@ -255,6 +255,7 @@ fn start_game_anchor_tracks_fifo_move_correction_and_dimension_before_surface_re
             &mut view,
             &mut camera_settings,
             &mut pending_surface_spawn,
+            &mut |_| None,
         );
     }
     assert_eq!(acceptance.mutation_surface_anchor(), Some([240, -18]));
@@ -273,64 +274,11 @@ fn start_game_anchor_tracks_fifo_move_correction_and_dimension_before_surface_re
             },
         },
     ));
-    assert_eq!(acceptance.source_mutation_coordinate(), Some(coordinate));
+    assert_eq!(acceptance.mutation_coordinate(), Some(coordinate));
 }
 
-#[test]
-fn model_gallery_camera_marker_only_reports_committed_move_player() {
-    let movement = protocol::MovePlayerEvent {
-        runtime_id: 1,
-        position: [27.0, 87.62, 43.0],
-        pitch: 12.5,
-        yaw: -45.0,
-        ..Default::default()
-    };
-    let control = CommittedControlEvent::MovePlayer {
-        sequence: 19,
-        movement,
-        resolved: client_world::ResolvedServerPosition {
-            position: movement.position,
-            surface_anchor: None,
-        },
-        source_cohort: None,
-    };
-    let expected_marker = format!(
-        "{CAMERA_COMMITTED} sequence=19 position=27.00000,87.62000,43.00000 yaw=-45.00000 pitch=12.50000"
-    );
-    assert_eq!(
-        model_gallery_camera_committed_marker(true, &control).as_deref(),
-        Some(expected_marker.as_str())
-    );
-    assert!(model_gallery_camera_committed_marker(false, &control).is_none());
-
-    let correction = protocol::PlayerMovementCorrectionEvent {
-        position: movement.position,
-        delta: [0.0; 3],
-        pitch: movement.pitch,
-        yaw: movement.yaw,
-        subject: protocol::MovementCorrectionSubject::Player,
-        on_ground: false,
-        tick: 1,
-        vehicle_angular_velocity: None,
-    };
-    assert!(
-        model_gallery_camera_committed_marker(
-            true,
-            &CommittedControlEvent::PlayerMovementCorrection {
-                sequence: 20,
-                correction,
-                resolved: client_world::ResolvedServerPosition {
-                    position: correction.position,
-                    surface_anchor: None,
-                },
-            },
-        )
-        .is_none()
-    );
-}
-
-#[test]
-fn relative_socket_dir_falls_back_to_the_development_project_root() {
+#[tokio::test]
+async fn relative_socket_dir_falls_back_to_the_development_project_root() {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -346,8 +294,7 @@ fn relative_socket_dir_falls_back_to_the_development_project_root() {
     let expected = root.join("project/.local/run");
     std::fs::create_dir_all(&current_dir).unwrap();
     std::fs::create_dir_all(&expected).unwrap();
-    let project_endpoint = bridge_endpoint_path(&expected);
-    std::fs::write(&project_endpoint, "endpoint").unwrap();
+    let listener = bridge::SessionListener::bind(&expected).await.unwrap();
 
     assert_eq!(
         resolve_socket_dir_from(
@@ -358,12 +305,12 @@ fn relative_socket_dir_falls_back_to_the_development_project_root() {
         expected
     );
 
-    let _ = std::fs::remove_file(project_endpoint);
+    drop(listener);
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[test]
-fn bridge_endpoint_exists_only_for_the_platform_marker() {
+#[tokio::test]
+async fn bridge_endpoint_exists_only_for_the_platform_marker() {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -397,10 +344,11 @@ fn bridge_endpoint_exists_only_for_the_platform_marker() {
     preflight_bridge_endpoint(&root)
         .expect_err("a wrong-platform marker must not pass startup preflight");
 
-    std::fs::write(&expected, "expected platform").unwrap();
+    let listener = bridge::SessionListener::bind(&root).await.unwrap();
+    assert!(expected.exists());
     assert!(bridge_endpoint_exists(&root));
 
-    let _ = std::fs::remove_file(expected);
+    drop(listener);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -440,8 +388,8 @@ fn missing_bridge_endpoint_returns_an_actionable_error() {
     assert!(error.contains("make core UPSTREAM=host:port"));
 }
 
-#[test]
-fn clearing_a_stale_bridge_endpoint_lets_the_wait_observe_a_fresh_bind() {
+#[tokio::test]
+async fn clearing_a_stale_bridge_endpoint_lets_the_wait_observe_a_fresh_bind() {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -451,7 +399,7 @@ fn clearing_a_stale_bridge_endpoint_lets_the_wait_observe_a_fresh_bind() {
         std::process::id()
     ));
     std::fs::create_dir_all(&socket_dir).unwrap();
-    std::fs::write(bridge_endpoint_path(&socket_dir), "stale publication").unwrap();
+    let listener = bridge::SessionListener::bind(&socket_dir).await.unwrap();
     assert!(bridge_endpoint_exists(&socket_dir));
 
     launcher_host::core_process::clear_stale_bridge_endpoint(&socket_dir)
@@ -464,6 +412,7 @@ fn clearing_a_stale_bridge_endpoint_lets_the_wait_observe_a_fresh_bind() {
     launcher_host::core_process::clear_stale_bridge_endpoint(&socket_dir)
         .expect("clearing an absent publication must succeed");
 
+    drop(listener);
     let _ = std::fs::remove_dir_all(socket_dir);
 }
 
@@ -515,8 +464,8 @@ fn a_long_session_failure_shows_vanilla_text() {
     );
 }
 
-#[test]
-fn existing_platform_endpoint_passes_preflight() {
+#[tokio::test]
+async fn existing_platform_endpoint_passes_preflight() {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -526,10 +475,11 @@ fn existing_platform_endpoint_passes_preflight() {
         std::process::id()
     ));
     std::fs::create_dir_all(&socket_dir).unwrap();
-    std::fs::write(bridge_endpoint_path(&socket_dir), "endpoint").unwrap();
+    let listener = bridge::SessionListener::bind(&socket_dir).await.unwrap();
 
     preflight_bridge_endpoint(&socket_dir)
         .expect("an existing platform endpoint must continue startup");
 
+    drop(listener);
     let _ = std::fs::remove_dir_all(socket_dir);
 }

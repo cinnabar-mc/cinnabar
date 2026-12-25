@@ -1,6 +1,10 @@
 use assets::facts::entity::NativeEntityClass;
-use protocol::{ActorMetadataValue, ActorStatusEvent, ActorStatusKind, ActorTakeItemEvent};
-use protocol_ids::{ActorDataKey, Attribute};
+use std::sync::Arc;
+
+use protocol::{
+    ActorKind, ActorMetadataValue, ActorStatusEvent, ActorStatusKind, ActorTakeItemEvent,
+};
+use protocol_ids::{ActorDataKey, ActorFlag, Attribute};
 
 use super::{ActorApplyResult, ActorSnapshot, ActorStore};
 
@@ -23,7 +27,7 @@ const KNOCKBACK_FRESH_SEQUENCES: u64 = 32;
 pub const MAX_STATUS_NOTICES: usize = 256;
 
 /// A decoded actor status event with the actor's pose at the time, for particle and sound consumers.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ActorStatusNotice {
     pub runtime_id: u64,
     pub kind: ActorStatusKind,
@@ -34,6 +38,8 @@ pub struct ActorStatusNotice {
     pub height: Option<f32>,
     /// Eating attachment for Feed; actor feet for other kinds.
     pub eating_position: [f32; 3],
+    /// The hook's state for fishing events on a fishing hook; `None` otherwise.
+    pub fishing: Option<FishingHookPose>,
 }
 
 /// A dropped item flying to the actor that collected it.
@@ -72,8 +78,12 @@ impl ActorDamageState {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ActorStatus {
     pub(crate) creeper_swell: super::creeper::CreeperSwell,
+    /// A shulker's lid-open fraction as its box shows it.
+    pub(super) shulker_peek: f32,
     pub(super) terrain_interlock: super::terrain_interlock::TerrainInterlock,
     pub(super) movement_interpolation: super::movement_interpolation::MovementInterpolation,
+    /// Teleports applied over this lifetime; later ordinary moves never hide one.
+    pub teleports: u64,
     /// Vanilla velocity per tick, distinct from query-derived movement speed.
     pub(crate) native_velocity: [f32; 3],
     /// Consecutive gliding ticks; vanilla advances them only for the input-driven local player.
@@ -275,8 +285,8 @@ impl ActorStore {
         let Some(actor) = self.actors.get_mut(&event.runtime_id) else {
             return ActorApplyResult::MissingActor;
         };
-        if self.status_notices.len() < MAX_STATUS_NOTICES {
-            self.status_notices.push(ActorStatusNotice {
+        if self.notices.status_notices.len() < MAX_STATUS_NOTICES {
+            self.notices.status_notices.push(ActorStatusNotice {
                 runtime_id: event.runtime_id,
                 kind: event.kind,
                 data: event.data,
@@ -287,6 +297,7 @@ impl ActorStore {
                 } else {
                     actor.position
                 },
+                fishing: FishingHookPose::for_event(actor, event.kind),
             });
         }
         match event.kind {
@@ -338,24 +349,85 @@ impl ActorStore {
 
     /// Drains the status events decoded since the last call, in arrival order.
     pub(crate) fn take_status_notices(&mut self) -> Vec<ActorStatusNotice> {
-        std::mem::take(&mut self.status_notices)
+        std::mem::take(&mut self.notices.status_notices)
     }
 
     /// Remembers the latest horizontal knockback impulse the local player received.
     pub(crate) fn note_local_knockback(&mut self, sequence: u64, motion: [f32; 3]) {
         if motion[0].hypot(motion[2]) > f32::EPSILON {
-            self.local_knockback = Some((sequence, [motion[0], motion[2]]));
+            self.vitals.local_knockback = Some((sequence, [motion[0], motion[2]]));
         }
     }
 
     /// Direction toward the damage source: opposite the recent knockback, if one is fresh.
     pub(crate) fn hurt_source_direction(&self, sequence: u64) -> Option<[f32; 2]> {
-        let (noted, [x, z]) = self.local_knockback?;
+        let (noted, [x, z]) = self.vitals.local_knockback?;
         let length = x.hypot(z);
         (sequence.saturating_sub(noted) <= KNOCKBACK_FRESH_SEQUENCES && length > f32::EPSILON)
             .then(|| [-x / length, -z / length])
     }
 }
+
+/// A fishing hook's state at the moment one of its fishing events was applied, kept with the
+/// event so its effects still play when the hook is removed in the same packet batch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FishingHookPose {
+    /// The hook's entity identifier, which selects its sounds.
+    pub identifier: Arc<str>,
+    /// Bottom of the hook's collision box.
+    pub bottom: f32,
+    /// Width of the hook's collision box.
+    pub width: f32,
+    /// Synced offset of the approaching fish from the hook, on x and z.
+    pub fish_offset: [f32; 2],
+    /// Synced approach angle of the fish, in radians.
+    pub fish_angle: f32,
+    /// The hook's silent flag, which mutes its sounds.
+    pub silent: bool,
+}
+
+impl FishingHookPose {
+    /// Captures a hook's state for a fishing event; `None` for other kinds and actors, which
+    /// ignore these event ids.
+    pub(super) fn for_event(actor: &ActorSnapshot, kind: ActorStatusKind) -> Option<Self> {
+        if !matches!(
+            kind,
+            ActorStatusKind::FishHookPosition
+                | ActorStatusKind::FishHookBite
+                | ActorStatusKind::FishHookTease
+        ) || actor.entity_fact.native_class != NativeEntityClass::FishingHook
+        {
+            return None;
+        }
+        let ActorKind::Entity { identifier } = &actor.kind else {
+            return None;
+        };
+        let (min, max) = actor.bounding_box()?;
+        Some(Self {
+            identifier: identifier.clone(),
+            bottom: min[1],
+            width: max[0] - min[0],
+            fish_offset: [
+                synced_float(actor, ActorDataKey::FishX),
+                synced_float(actor, ActorDataKey::FishZ),
+            ],
+            fish_angle: synced_float(actor, ActorDataKey::FishAngle),
+            silent: actor.flag(ActorFlag::Silent.wire_value()),
+        })
+    }
+}
+
+/// A synced float, reading 0 when the server has not sent it as a float.
+fn synced_float(actor: &ActorSnapshot, key: ActorDataKey) -> f32 {
+    match actor.metadata.get(&key.wire_value()) {
+        Some(ActorMetadataValue::Float(value)) => *value,
+        _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+#[path = "fishing_tests.rs"]
+mod fishing_tests;
 
 #[cfg(test)]
 mod tests {

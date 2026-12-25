@@ -50,6 +50,9 @@ type event struct {
 	Method          string `json:"method,omitempty"`
 	Stage           string `json:"stage,omitempty"`
 	Message         string `json:"message,omitempty"`
+	Result          string `json:"result,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	Account         string `json:"account,omitempty"`
 }
 
 // Run validates or acquires a token, persists it through authcache, emits a
@@ -71,24 +74,41 @@ func Run(ctx context.Context, config Config) error {
 	}
 	acquired := false
 	request := func(ctx context.Context, _ io.Writer) (*oauth2.Token, error) {
-		token, err := (DeviceFlow{Authorize: config.DeviceAuth, Token: config.DeviceToken}).Request(ctx, func(response *oauth2.DeviceAuthResponse) error {
-			return emit(writer, event{
+		config.logStep("sign-in requesting device code")
+		flow := DeviceFlow{Authorize: config.DeviceAuth, Token: config.DeviceToken, Pending: config.Path, Logger: config.Logger}
+		token, err := flow.Request(ctx, func(response *oauth2.DeviceAuthResponse) error {
+			if err := emit(writer, event{
 				Version: 1, Kind: "device_code", VerificationURI: response.VerificationURI,
 				UserCode: response.UserCode,
-			})
+			}); err != nil {
+				return err
+			}
+			config.logStep("sign-in waiting for browser approval")
+			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
+		config.logStep("sign-in approved in browser")
 		acquired = true
 		return token, nil
 	}
+	// This step waits for the saved account's lock, which a leftover core process can hold.
+	config.logStep("sign-in checking saved account")
 	source := config.CachedSource
 	if source == nil {
 		source = authcache.Source
 	}
+	var refreshErr error
 	signedIn, err := source(ctx, authcache.Config{
-		Path: config.Path, Writer: io.Discard, Request: request, Refresh: refresh,
+		Path: config.Path, Writer: io.Discard, Request: request, Logger: config.Logger,
+		Refresh: func(token *oauth2.Token, writer io.Writer) oauth2.TokenSource {
+			saved := refresh(token, writer)
+			if saved == nil {
+				return nil
+			}
+			return recordingSource{source: saved, failure: &refreshErr}
+		},
 	})
 	if err != nil {
 		stage := "cache"
@@ -105,7 +125,7 @@ func Run(ctx context.Context, config Config) error {
 			stage, message = "cancelled", "Sign-in was cancelled."
 		}
 		if config.Logger != nil {
-			config.Logger.Error("authentication failed", "stage", stage, "diagnostic", authcache.FailureDiagnostic(err))
+			config.Logger.Error("authentication failed", "stage", stage, "diagnostic", failureDiagnostic(err))
 		}
 		return fail(writer, stage, message)
 	}
@@ -113,12 +133,31 @@ func Run(ctx context.Context, config Config) error {
 	if acquired {
 		method = "device_code"
 	}
-	if config.CompleteSignIn != nil {
+	config.logStep("sign-in token ready")
+	// Microsoft was just unreachable for the saved sign-in, so the first join completes it instead.
+	if config.CompleteSignIn != nil && (acquired || refreshErr == nil) {
+		config.logStep("sign-in completing Xbox sign-in")
 		if err := completeXboxSignIn(ctx, config, signedIn, writer); err != nil {
 			return err
 		}
 	}
 	return emit(writer, event{Version: 1, Kind: "authenticated", Method: method})
+}
+
+// logStep records how far sign-in has got, so a log from a stuck attempt shows what it waits on.
+func (c Config) logStep(step string) {
+	if c.Logger != nil {
+		c.Logger.Info(step)
+	}
+}
+
+// failureDiagnostic reports the credential-free reason sign-in failed.
+func failureDiagnostic(err error) string {
+	var device *deviceFailure
+	if errors.As(err, &device) {
+		return device.reason
+	}
+	return authcache.FailureDiagnostic(err)
 }
 
 func validatePrompt(response *oauth2.DeviceAuthResponse) error {

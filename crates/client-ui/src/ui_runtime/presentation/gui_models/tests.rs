@@ -1,8 +1,24 @@
 use {super::*, ui::IconRef};
 
 mod cubes;
+mod held_routes;
 mod short_models;
 mod world_models;
+
+#[test]
+fn emissive_cube_faces_keep_their_texture_brightness() {
+    let identifier = "minecraft:sea_lantern";
+    let (mut presentation, entities) = cubes::catalog_for(identifier, 255, 255);
+    let world = short_models::world(entities.source_manifest_sha256(), 256, 255);
+    presentation.set_gui_models(&world, &entities).unwrap();
+    let icon = presentation.item_icon(identifier, 0).unwrap();
+    let mesh = &presentation.gui_models.sources.models[&icon_key(icon)];
+    assert!(
+        mesh.vertices()
+            .iter()
+            .all(|vertex| vertex.color == [255; 4])
+    );
+}
 
 #[test]
 fn source_atlas_keeps_original_pixels_and_deduplicates_sources() {
@@ -24,6 +40,28 @@ fn source_atlas_keeps_original_pixels_and_deduplicates_sources() {
                 &pages[0].pixels()[target..target + 4],
                 &pixels[source..source + 4]
             );
+        }
+    }
+}
+
+#[test]
+fn minified_source_edges_do_not_pick_up_neighboring_textures() {
+    let mut atlas = atlas::Atlas::new(8, MODEL_PAGES);
+    let sources = [[255, 0, 0, 255], [0, 0, 255, 255]].map(|color| {
+        let pixels = color.repeat(16 * 16);
+        (atlas.insert([16; 2], &pixels).unwrap(), color)
+    });
+    let (pages, _) = atlas.finish().unwrap();
+    for (icon, color) in sources {
+        for (level, (dimensions, pixels)) in pages[0].mip_levels().enumerate() {
+            let [left, top, right, bottom] =
+                icon.uv.map(|coordinate| usize::from(coordinate) >> level);
+            for y in top..bottom {
+                for x in left..right {
+                    let offset = (y * dimensions[0] as usize + x) * 4;
+                    assert_eq!(&pixels[offset..offset + 4], &color);
+                }
+            }
         }
     }
 }
@@ -65,12 +103,13 @@ fn mesh_modulation_preserves_geometry_and_adds_glint_without_baking() {
         uv: [0, 0, 16, 16],
         glint: false,
     };
-    let mesh = item_gui::cube([icon; 6]).unwrap();
+    let mesh = item_gui::cube([icon; 6], Default::default()).unwrap();
     assert!(Arc::ptr_eq(
         &mesh,
         &modulated(&mesh, [255; 4], false).unwrap()
     ));
     let faded = modulated(&mesh, [255, 255, 255, 127], true).unwrap();
+    assert!(faded.uses_compact_block_vertices());
     for (original, result) in mesh.vertices().iter().zip(faded.vertices()) {
         assert_eq!(original.position, result.position);
         assert_eq!(result.color[3], 127);
@@ -89,7 +128,7 @@ fn geometry_replacement_preserves_json_control_state_and_flat_sprites() {
         uv: [0, 0, 16, 16],
         glint: false,
     };
-    let mesh = item_gui::cube([icon; 6]).unwrap();
+    let mesh = item_gui::cube([icon; 6], Default::default()).unwrap();
     presentation.gui_models.enabled = true;
     presentation
         .gui_models
@@ -145,7 +184,7 @@ fn the_player_preview_mesh_is_built_only_for_a_shown_preview() {
         uv: [0, 0, 16, 16],
         glint: false,
     };
-    let mesh = item_gui::cube([other; 6]).unwrap();
+    let mesh = item_gui::cube([other; 6], Default::default()).unwrap();
     let bounds = UiRect::new(
         UiPoint::new(0.0, 0.0).unwrap(),
         UiPoint::new(16.0, 16.0).unwrap(),
@@ -210,16 +249,16 @@ fn live_pose_changes_only_geometry_and_original_skin_keeps_its_density() {
     let mut skin = vec![255; 128 * 128 * 4];
     skin[4..8].copy_from_slice(&[12, 34, 56, 255]);
     presentation.set_player_preview_skin(Some(&skin), Default::default());
-    let textures = Arc::clone(&presentation.textures);
+    let textures = Arc::clone(&presentation.images.textures);
     let source = &textures.pages()[textures.dynamic_start() + SKIN_PAGE];
     assert_eq!(source.dimensions(), [128; 2]);
     assert_eq!(source.pixels(), skin);
-    presentation.player_preview_view = player_preview::PreviewView::Live {
+    presentation.preview.player_preview_view = player_preview::PreviewView::Live {
         offset: [13.123, -7.321],
     };
-    presentation.player_preview_bob = 2.345;
+    presentation.preview.player_preview_bob = 2.345;
     presentation.set_player_preview_skin(Some(&skin), Default::default());
-    assert!(Arc::ptr_eq(&textures, &presentation.textures));
+    assert!(Arc::ptr_eq(&textures, &presentation.images.textures));
     let mesh = presentation.gui_player_mesh().unwrap();
     assert!(mesh.indices().len() > 6);
     assert!(
@@ -229,12 +268,14 @@ fn live_pose_changes_only_geometry_and_original_skin_keeps_its_density() {
     );
     // Equal allocations reuse the frame; changed bytes at the same address refresh it.
     presentation.set_player_preview_skin(Some(&skin.clone()), Default::default());
-    assert!(Arc::ptr_eq(&textures, &presentation.textures));
+    assert!(Arc::ptr_eq(&textures, &presentation.images.textures));
     skin[4..8].copy_from_slice(&[65, 43, 21, 255]);
     presentation.set_player_preview_skin(Some(&skin), Default::default());
-    assert!(!Arc::ptr_eq(&textures, &presentation.textures));
+    assert!(!Arc::ptr_eq(&textures, &presentation.images.textures));
     assert_eq!(
-        presentation.textures.pages()[presentation.textures.dynamic_start() + SKIN_PAGE].pixels(),
+        presentation.images.textures.pages()
+            [presentation.images.textures.dynamic_start() + SKIN_PAGE]
+            .pixels(),
         skin
     );
     super::super::dynamic_textures::observe_session(&mut presentation, 1);
@@ -269,11 +310,16 @@ fn review_faded_block_models_keep_single_layer_thumbnail_opacity() {
         })
         .into();
     presentation.gui_models.enabled = true;
-    presentation
-        .gui_models
-        .sources
-        .models
-        .insert(icon_key(icon), item_gui::block_model(&quads).unwrap());
+    presentation.gui_models.sources.models.insert(
+        icon_key(icon),
+        item_gui::block_model(
+            &quads,
+            assets::gui_item::GuiShading::Inventory,
+            Default::default(),
+            assets::gui_item::BlockModelOrder::Depth,
+        )
+        .unwrap(),
+    );
     presentation
         .gui_models
         .sources
@@ -330,9 +376,7 @@ fn menu_avatar_is_available_before_item_geometry_and_survives_its_publication() 
         .expect("menu avatar does not need item geometry");
     assert!(presentation.gui_models.sources.models.is_empty());
     let page = presentation.gui_models.skin.as_ref().unwrap().clone();
-    presentation
-        .install_gui_model_sources(PreparedGuiModels::default())
-        .unwrap();
+    presentation.install_gui_model_sources(PreparedGuiModels::default());
     assert_eq!(
         presentation.gui_models.skin.as_ref().unwrap().identity(),
         identity

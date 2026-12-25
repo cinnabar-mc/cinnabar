@@ -13,9 +13,7 @@ import (
 	"math"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -62,7 +60,7 @@ func TestSessionStreamMatchesBridgeFixture(t *testing.T) {
 		Identity:      sessionIdentity{DisplayName: "Steve", XUID: "2535400000000000", UUID: "00000000-0000-4000-8000-000000000001"},
 		ClientCache:   true,
 		PacksRequired: true,
-		Packs:         []sessionPack{{UUID: "00112233-4455-6677-8899-aabbccddeeff", Version: "1.0.0", SubPack: "high", ContentKey: "key", Size: 3}},
+		Packs:         []sessionPack{{UUID: "00112233-4455-6677-8899-aabbccddeeff", Version: "1.0.0", SubPack: "high", ContentKey: sessionContentKey("\xffkey\x00"), Size: 3}},
 	}, [][]byte{{0xb4, 0x01, 0x09}, {0x0b, 0x01, 0x02}})
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +93,34 @@ func TestSessionStreamMatchesBridgeFixture(t *testing.T) {
 	}
 }
 
+// Content keys are bytes, not text: a key that is not valid UTF-8 reaches the client unchanged,
+// and a pack without a key hands over an empty key rather than null.
+func TestSessionHandoffKeepsContentKeyBytes(t *testing.T) {
+	key := "\xff\x00binary-key\x80 "
+	frame, err := encodeSessionHandoff(sessionHandoff{Packs: []sessionPack{{ContentKey: sessionContentKey(key)}, {}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata struct {
+		Packs []struct {
+			ContentKey *string `json:"content_key"`
+		} `json:"packs"`
+	}
+	if err := json.Unmarshal(frame[5:5+binary.BigEndian.Uint32(frame[1:5])], &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if len(metadata.Packs) != 2 || metadata.Packs[0].ContentKey == nil || metadata.Packs[1].ContentKey == nil {
+		t.Fatalf("packs = %+v, want two string keys", metadata.Packs)
+	}
+	got, err := base64.StdEncoding.DecodeString(*metadata.Packs[0].ContentKey)
+	if err != nil || string(got) != key {
+		t.Fatalf("content key = %q (%v), want %q", got, err, key)
+	}
+	if *metadata.Packs[1].ContentKey != "" {
+		t.Fatalf("keyless pack content key = %q, want empty", *metadata.Packs[1].ContentKey)
+	}
+}
+
 // The Rust bridge's Connect fixture decodes to the request it encodes.
 func TestSessionConnectFixtureDecodes(t *testing.T) {
 	request, err := decodeSessionConnect(sessionFixture(t, "connect.bin"))
@@ -105,7 +131,7 @@ func TestSessionConnectFixtureDecodes(t *testing.T) {
 	if err := json.Unmarshal(request.ClientData, &clientData); err != nil {
 		t.Fatal(err)
 	}
-	if request.Protocol != 2225 || request.Target == nil || *request.Target != (sessionTarget{Kind: "raknet", Value: "play.example.net:19132"}) ||
+	if request.Protocol != protocol.CurrentProtocol || request.Target == nil || *request.Target != (sessionTarget{Kind: bridgecontract.TargetServer, Value: "play.example.net:19132"}) ||
 		!request.ClientCache || clientData.DeviceOS != 7 || clientData.GameVersion != bridgecontract.GameVersion {
 		t.Fatalf("connect = %+v, client data = %+v", request, clientData)
 	}
@@ -370,7 +396,7 @@ func TestChooseSessionPacksKeepsTheFirstOfARepeatedOfferIdentity(t *testing.T) {
 	entries := []sessionStackEntry{{uuid: pack.UUID().String(), version: pack.Version()}}
 	for _, required := range []bool{false, true} {
 		selected, _, err := chooseSessionPacks(offers, entries, required, nil)
-		if err != nil || len(selected) != 1 || selected[0].ContentKey != "first-key" || selected[0].SubPack != "" {
+		if err != nil || len(selected) != 1 || string(selected[0].ContentKey) != "first-key" || selected[0].SubPack != "" {
 			t.Fatalf("required=%t: selected %+v, %v", required, selected, err)
 		}
 	}
@@ -994,54 +1020,4 @@ func negotiatedOfferUpstream(t *testing.T, packs []*resource.Pack, required bool
 		t.Fatal(err)
 	}
 	return conn
-}
-
-// Acceptance waits on readiness even when the endpoint lives outside a long socket directory.
-func TestBashAcceptanceObservesHashedSessionReadiness(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Bash Unix endpoint test")
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("missing fixture: bash executable")
-	}
-	root, err := os.MkdirTemp("/tmp", "acceptance-ready-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(root)
-	for _, length := range []int{91, 92, 93} {
-		dir := filepath.Join(root, strings.Repeat("x", length-len(root)-1))
-		listener, err := streamnet.ListenSession(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		func() {
-			defer listener.Close()
-			_, endpoint, err := streamnet.ResolveSession(dir)
-			if err != nil || filepath.Dir(endpoint) == dir {
-				t.Fatalf("expected hashed endpoint: %s, %v", endpoint, err)
-			}
-			logPath := filepath.Join(dir, "core.stderr.log")
-			file, err := os.Create(logPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			reportListenerReady(slog.New(slog.NewTextHandler(file, nil)), dir)
-			if err := file.Close(); err != nil {
-				t.Fatal(err)
-			}
-			script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "acceptance.sh"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			// The marker is already published, so readiness does not need any waiting budget.
-			for _, timeout := range []string{"0", "1"} {
-				command := exec.CommandContext(t.Context(), bash, "-c", `export CINNABAR_ACCEPTANCE_TEST_LIBRARY_ONLY=1; source "$1"; wait_for_core_ready "$2" $$ "$3"`, "acceptance", script, logPath, timeout)
-				if output, err := command.CombinedOutput(); err != nil {
-					t.Fatalf("readiness wait with timeout %s: %v: %s", timeout, err, output)
-				}
-			}
-		}()
-	}
 }

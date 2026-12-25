@@ -27,7 +27,7 @@ use client_shell::ui_resources::UiRuntimeResource;
 mod offscreen;
 
 type SaveResult = Result<String, String>;
-type CaptureConsumer = Box<dyn FnOnce(&Image) + Send + Sync>;
+type CaptureConsumer = Box<dyn FnOnce(&ScreenshotCaptured) + Send + Sync>;
 
 /// Everything that wants this frame's pixels. Bevy silently drops a second capture of one
 /// window in a frame, so a single readback serves every consumer.
@@ -37,6 +37,15 @@ pub(crate) struct FrameCapture(Vec<CaptureConsumer>);
 impl FrameCapture {
     /// Queues a consumer of this frame's shared readback.
     pub(crate) fn request(&mut self, consumer: impl FnOnce(&Image) + Send + Sync + 'static) {
+        self.request_captured(move |captured| consumer(&captured.image));
+    }
+
+    /// Queues a consumer that also learns which frame the readback holds, which is later than
+    /// the requesting frame when the renderer could not capture right away.
+    pub(crate) fn request_captured(
+        &mut self,
+        consumer: impl FnOnce(&ScreenshotCaptured) + Send + Sync + 'static,
+    ) {
         self.0.push(Box::new(consumer));
     }
 
@@ -81,9 +90,14 @@ fn spawn_frame_capture(
         .spawn(screenshot)
         .observe(move |captured: On<ScreenshotCaptured>| {
             for consumer in consumers.drain(..) {
-                consumer(&captured.image);
+                consumer(captured.event());
             }
         });
+}
+
+#[cfg(feature = "developer-control")]
+pub(crate) fn has_offscreen_target(world: &bevy::prelude::World) -> bool {
+    world.resource::<offscreen::FrameTarget>().0.is_some()
 }
 
 #[derive(Resource)]
@@ -103,10 +117,17 @@ pub(super) fn configure(app: &mut App, dir: PathBuf) {
     })
     .add_systems(
         Update,
-        (capture_on_key, report_saved)
+        (
+            capture_on_key.in_set(client_shell::input_activity::RawInputReaders),
+            report_saved,
+        )
             .chain()
             .before(client_state::ClientFrameSet::UiPreparation),
     );
+    configure_env_capture(app);
+}
+
+pub(super) fn configure_env_capture(app: &mut App) {
     if let Some(path) = std::env::var_os("CINNABAR_CAPTURE_PATH") {
         let frames = std::env::var("CINNABAR_CAPTURE_AFTER_FRAMES")
             .ok()
@@ -161,17 +182,21 @@ fn capture_from_env(
 
 fn capture_on_key(
     menu: Option<Res<client_shell::menu::MenuRuntime>>,
+    ui: Res<UiRuntimeResource>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     channel: Res<ScreenshotChannel>,
     mut frames: ResMut<FrameCapture>,
 ) {
+    // A key bound to the screenshot still types its character into chat and other text boxes.
+    let typing = ui.text_entry_focused();
     if menu.as_ref().is_some_and(|menu| menu.is_visible())
-        || !client_shell::menu::settings_options::control_bindings::binding_pressed(
+        || !client_shell::menu::settings_options::control_bindings::binding_pressed_unless_typing(
             menu.as_deref(),
             BindingId::Screenshot,
             &keys,
             &mouse,
+            typing,
         )
     {
         return;
@@ -298,7 +323,11 @@ mod tests {
             true,
             Default::default(),
         );
-        capture.0.pop().unwrap()(&frame);
+        capture.0.pop().unwrap()(&ScreenshotCaptured {
+            entity: bevy::prelude::Entity::PLACEHOLDER,
+            frame_count: 0,
+            image: frame,
+        });
         let mut result = None;
         test_time::eventually("off-thread image encoding", || {
             result = receiver.try_recv().ok();

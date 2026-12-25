@@ -63,7 +63,7 @@
   "horse": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "horse_leather_armor": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "husk": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
-  "iron_golem": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
+  "iron_golem": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true,"depth_less_equal":true},
   "leash_knot": {"alpha_test":false,"cull":true,"blend":false,"depth_write":true},
   "lingering_potion_enchanted": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "llama": {"alpha_test":false,"cull":true,"blend":false,"depth_write":true},
@@ -116,12 +116,13 @@
   "turtle": {"alpha_test":false,"cull":true,"blend":false,"depth_write":true},
   "vex": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "villager": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
-  "villager_v2": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
-  "villager_v2_masked": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
+  "villager_v2": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true,"depth_less_equal":true},
+  "villager_v2_masked": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true,"depth_less_equal":true,"masked_multitexture":true},
   "vindicator": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "wandering_trader": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "warden": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "warden_bioluminescent_layer": {"alpha_test":true,"cull":false,"blend":true,"depth_write":true,"depth_equal":true},
+  "water_hole": {"alpha_test":false,"cull":true,"blend":false,"depth_write":true,"disable_color_write":true},
   "witch": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "wither_boss": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "wither_boss_armor": {"alpha_test":true,"cull":false,"blend":true,"depth_write":true,"disable_overlay":true,"additive":true},
@@ -131,6 +132,6 @@
   "zoglin": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "zombie": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "zombie_villager": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
-  "zombie_villager_v2": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
-  "zombie_villager_v2_masked": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true}
+  "zombie_villager_v2": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true,"depth_less_equal":true},
+  "zombie_villager_v2_masked": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true,"depth_less_equal":true,"masked_multitexture":true}
 }

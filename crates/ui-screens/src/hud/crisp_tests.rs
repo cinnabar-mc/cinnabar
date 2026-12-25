@@ -36,6 +36,17 @@ fn engine() -> FormEngine {
 
 /// Builds an asset-independent HUD around the supplied original control definitions.
 fn engine_with_hud(hud: &str) -> FormEngine {
+    engine_with_screens(
+        hud,
+        r#"{"namespace":"hud_crosshair","hud_crosshair_screen":{"type":"screen","controls":[
+            {"cursor":{"type":"custom","renderer":"cursor_renderer","size":[16,16],
+                "anchor_from":"center","anchor_to":"center"}}
+        ]}}"#,
+    )
+}
+
+/// [`engine_with_hud`] with the crosshair overlay's definitions too.
+pub(super) fn engine_with_screens(hud: &str, cursor: &str) -> FormEngine {
     let mut files = [
         ("ui/_global_variables.json", "{}"),
         (
@@ -43,13 +54,7 @@ fn engine_with_hud(hud: &str) -> FormEngine {
             r#"{"ui_defs":["ui/hud.json","ui/cursor.json"]}"#,
         ),
         ("ui/hud.json", hud),
-        (
-            "ui/cursor.json",
-            r#"{"namespace":"hud_crosshair","hud_crosshair_screen":{"type":"screen","controls":[
-                {"cursor":{"type":"custom","renderer":"cursor_renderer","size":[16,16],
-                    "anchor_from":"center","anchor_to":"center"}}
-            ]}}"#,
-        ),
+        ("ui/cursor.json", cursor),
     ]
     .map(|(path, text)| UiFile {
         path: path.into(),
@@ -94,64 +99,25 @@ fn texture(side: u32) -> (Vec<u8>, Vec<u8>) {
 }
 
 /// Replaces the whole atlas, as a transfer or texture-only pack reload does.
-fn replace_texture(
-    engine: &mut FormEngine,
-    side: u32,
-) -> (Vec<u8>, Option<(u16, render_model::UiTexturePage)>) {
+fn replace_texture(engine: &mut FormEngine, side: u32) -> Vec<u8> {
     let (png, pixels) = texture(side);
     engine.set_server_atlas(
         ServerAtlas::new(&[(format!("{CROSSHAIR_TEXTURE}.png"), png)], None, 1),
         server_page(),
     );
     engine.textures.atlas_mut().require([CROSSHAIR_TEXTURE]);
-    (pixels, publish_artwork(engine))
+    pixels
 }
 
-/// Publishes admitted oversized bytes through the artwork handoff that upgrades atlas previews.
-fn publish_artwork(engine: &mut FormEngine) -> Option<(u16, render_model::UiTexturePage)> {
-    let oversized = engine.textures.oversized();
-    let (key, bytes) = oversized.first()?;
-    assert_eq!(key, CROSSHAIR_TEXTURE);
-    let image = image::load_from_memory(bytes).unwrap().into_rgba8();
-    assert!(
-        image.width() <= ui_engine::pages::WHOLE_ART_PAGE
-            && image.height() <= ui_engine::pages::WHOLE_ART_PAGE,
-        "larger sources must use the original native-sheet path"
-    );
-    let gutter = ui_engine::pages::ART_PAGE_GUTTER;
-    let uv = [
-        gutter,
-        gutter,
-        gutter + image.width(),
-        gutter + image.height(),
-    ]
-    .map(|edge| u16::try_from(edge).unwrap());
-    let mut page = image::RgbaImage::new(
-        render_model::UI_ART_PAGE_SIDE,
-        render_model::UI_ART_PAGE_SIDE,
-    );
-    image::imageops::overlay(&mut page, &image, i64::from(gutter), i64::from(gutter));
-    let index = u16::try_from(
-        usize::from(engine.textures.server_page) - ui_engine::pages::SERVER_UI_PAGE
-            + render_model::MAX_UI_DYNAMIC_PAGES,
-    )
-    .unwrap();
-    engine
-        .textures
-        .set_full_res(std::collections::HashMap::from([(
-            key.clone(),
-            ui::IconRef {
-                color_mask: None,
-                page: index,
-                uv,
-                glint: false,
-            },
-        )]));
-    Some((
-        index,
-        render_model::UiTexturePage::owned([page.width(), page.height()], page.into_raw().into())
-            .unwrap(),
-    ))
+/// The texels behind texture `page`: a slot's, or a shared page's.
+fn server_image(engine: &FormEngine, page: u16) -> render_model::UiTexturePage {
+    let atlas = engine.textures.lock();
+    let page = usize::from(page - engine.textures.server_page);
+    let first_slot = render_model::UI_SERVER_IMAGE_PAGE_OFFSET - ui_engine::pages::SERVER_UI_PAGE;
+    match page.checked_sub(first_slot) {
+        Some(slot) => atlas.slot_pages()[slot].clone(),
+        None => atlas.images()[page].clone(),
+    }
 }
 
 /// Leaves room before the server atlas for all of the presentation's reserved pages.
@@ -169,9 +135,6 @@ fn paint(
     dpi: f32,
     scale: u8,
 ) -> Vec<UiNode> {
-    let font = fixture_font();
-    let mut layouts = TextLayoutCache::new(32, 1024 * 1024);
-    let metrics = TextMetrics::for_viewport(physical, DpiScale::new(dpi).unwrap(), Some(scale));
     let role = assets::HudTextureRole::Crosshair;
     let [width, height] = role.expected_size();
     let hud = HudPaint {
@@ -182,6 +145,22 @@ fn paint(
         crosshair_blend: blend,
         ..Default::default()
     };
+    paint_hud(engine, screens, crosshair, &hud, physical, dpi, scale)
+}
+
+/// Paints `hud` through the production HUD entry point or the same image screen as a menu.
+fn paint_hud(
+    engine: &FormEngine,
+    screens: Option<&mut HudScreens>,
+    crosshair: bool,
+    hud: &HudPaint,
+    physical: [u32; 2],
+    dpi: f32,
+    scale: u8,
+) -> Vec<UiNode> {
+    let font = fixture_font();
+    let mut layouts = TextLayoutCache::new(32, 1024 * 1024);
+    let metrics = TextMetrics::for_viewport(physical, DpiScale::new(dpi).unwrap(), Some(scale));
     let context = Context::desktop();
     let mut nodes = Vec::new();
     let mut next = 1;
@@ -210,7 +189,7 @@ fn paint(
                         catalog: engine.catalog(),
                         context: &context,
                         data: Arc::new(DataSource::default()),
-                        paint: &hud,
+                        paint: hud,
                         icons: &[],
                     },
                     &mut frame,
@@ -238,8 +217,8 @@ fn paint(
 fn hud_pack_swaps_keep_nearest_sampling_and_source_texels() {
     let mut engine = engine();
     let mut screens = HudScreens::default();
-    for side in [16, 128, 512, ui_engine::pages::WHOLE_ART_PAGE + 1, 16] {
-        let (pixels, artwork) = replace_texture(&mut engine, side);
+    for side in [16, 128, 512, render_model::UI_SERVER_IMAGE_SIDE + 1, 16] {
+        let pixels = replace_texture(&mut engine, side);
         for crosshair in [false, true] {
             let nodes = paint(
                 &engine,
@@ -269,14 +248,10 @@ fn hud_pack_swaps_keep_nearest_sampling_and_source_texels() {
                 other => panic!("expected a textured HUD sprite, got {other:?}"),
             };
             assert_eq!([uv[2] - uv[0], uv[3] - uv[1]], [side as f32; 2]);
-            let atlas = engine.textures.lock();
-            let image = if let Some((index, image)) = &artwork {
-                assert_eq!(page, *index, "original artwork replaces its atlas preview");
-                image
-            } else if side > ui_engine::pages::WHOLE_ART_PAGE {
-                &atlas.native_pages()[0]
+            let image = if side > render_model::UI_SERVER_IMAGE_SIDE {
+                engine.textures.lock().native_pages()[0].clone()
             } else {
-                &atlas.images()[usize::from(page - engine.textures.server_page)]
+                server_image(&engine, page)
             };
             let stride = image.dimensions()[0] as usize * 4;
             for row in 0..side as usize {
@@ -307,7 +282,7 @@ fn native_crosshair_stays_on_physical_pixels_after_pack_swaps() {
     let mut screens = HudScreens::default();
     for side in [None, Some(128), Some(16), None] {
         if let Some(side) = side {
-            let _ = replace_texture(&mut engine, side);
+            replace_texture(&mut engine, side);
         } else {
             engine.set_server_atlas(ServerAtlas::new(&[], None, 1), server_page());
         }
@@ -328,15 +303,24 @@ fn native_crosshair_stays_on_physical_pixels_after_pack_swaps() {
                     .find(|node| {
                         matches!(
                             node.visual(),
-                            UiVisual::Sprite { .. } | UiVisual::InvertedSprite { .. }
+                            UiVisual::Sprite { .. }
+                                | UiVisual::RgbCoverageSprite { .. }
+                                | UiVisual::InvertedSprite { .. }
                         )
                     })
                     .unwrap();
+                assert_eq!(
+                    matches!(node.visual(), UiVisual::RgbCoverageSprite { .. }),
+                    side.is_none() && blend == UiBlendMode::Alpha
+                );
                 let bounds = node.bounds();
                 assert!(matches!(
                     (blend, node.visual()),
                     (UiBlendMode::Invert, UiVisual::InvertedSprite { .. })
-                        | (UiBlendMode::Alpha, UiVisual::Sprite { .. })
+                        | (
+                            UiBlendMode::Alpha,
+                            UiVisual::Sprite { .. } | UiVisual::RgbCoverageSprite { .. }
+                        )
                 ));
                 let edges = [
                     bounds.min().x(),
@@ -407,5 +391,35 @@ fn combined_hotbar_renderer_paints_every_slot_from_its_anchor() {
             ],
             [left, 10.0, left + 20.0, 32.0]
         );
+    }
+}
+
+/// The jump fill spans the bar's own width, so a bar widened for the touch hotbar's inventory
+/// button still fills completely at full charge.
+#[test]
+fn mount_jump_fill_spans_a_widened_bar() {
+    let engine = engine_with_hud(
+        r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+        {"jump":{"type":"custom","renderer":"horse_jump_renderer","size":[202,5],
+            "anchor_from":"top_left","anchor_to":"top_left","offset":[10,20]}}
+    ]}}"#,
+    );
+    let sprite = SheetSprite {
+        page: 0,
+        uv: [0, 0, 182, 5],
+    };
+    for (filled, right) in [(1.0, 212.0), (0.5, 111.0)] {
+        let hud = HudPaint {
+            mount_jump: Some((sprite, sprite, filled)),
+            ..Default::default()
+        };
+        let mut screens = HudScreens::default();
+        let nodes = paint_hud(&engine, Some(&mut screens), false, &hud, [320, 200], 1.0, 1);
+        let spans = nodes
+            .iter()
+            .filter(|node| !matches!(node.visual(), UiVisual::None))
+            .map(|node| [node.bounds().min().x(), node.bounds().max().x()])
+            .collect::<Vec<_>>();
+        assert_eq!(spans, [[10.0, 212.0], [10.0, right]], "fill {filled}");
     }
 }

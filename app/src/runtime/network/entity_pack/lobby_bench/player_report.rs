@@ -9,7 +9,7 @@ use protocol::{ActorEvent, PlayerListEntry, PlayerSkin};
 use serde_json::{Value, json};
 
 use super::super::scene_report::{Frame, HEIGHT, WIDTH};
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 use {super::*, client_presentation::actor_publication::publish_actor_render_frame};
 
 /// Gives players stable anonymous labels in first PlayerList appearance order.
@@ -111,7 +111,7 @@ fn draw_body(rendered: &ActorRenderFrame, runtime_id: u64, out: &Path) -> (usize
                 continue;
             };
             let side = render_model::STANDARD_SKIN_SIDE;
-            (side, side, &**skin)
+            (side, side, std::borrow::Cow::Borrowed(&**skin))
         } else {
             let Some(page) = rendered.artwork_pages().pages().get(usize::from(*page) - 1) else {
                 continue;
@@ -119,7 +119,7 @@ fn draw_body(rendered: &ActorRenderFrame, runtime_id: u64, out: &Path) -> (usize
             let (width, height) = page.dimensions();
             let (width, height) = (usize::from(width), usize::from(height));
             let bytes = width * height * 4;
-            let Some(skin) = page.pixels().get(layer * bytes..(layer + 1) * bytes) else {
+            let Some(skin) = page.rgba8.get(layer * bytes..(layer + 1) * bytes) else {
                 continue;
             };
             (width, height, skin)
@@ -205,7 +205,7 @@ fn report_states(
     packet_index: usize,
     out: &Path,
 ) {
-    let stream = world.resource::<ClientWorld>().stream.as_ref().unwrap();
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
     let rendered = world.resource::<ActorRenderFrame>();
     for (actor, profile) in stream.authority().render_players() {
         let ActorKind::Player { uuid, .. } = &actor.kind else {
@@ -281,9 +281,9 @@ fn lobby_player_report() {
     for (index, (id, body)) in capture.packets.iter().enumerate() {
         {
             let mut client = world.resource_mut::<ClientWorld>();
-            replay.apply(client.stream.as_mut().unwrap(), *id, body);
+            replay.apply(client.stream_mut().unwrap(), *id, body);
             drain_through(
-                client.stream.as_mut().unwrap(),
+                client.stream_mut().unwrap(),
                 replay.local_position,
                 replay.sequence,
             );

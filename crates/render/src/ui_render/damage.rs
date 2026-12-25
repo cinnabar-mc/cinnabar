@@ -1,11 +1,19 @@
-//! Conservative pixel damage for a retained UI layer with an unchanged draw topology.
+//! Conservative pixel damage for a retained UI layer between two publications.
 
 use std::{mem::size_of_val, ops::Range, sync::Arc};
 
 use render_model::{
     MAX_UI_BATCHES, MAX_UI_DRAW_BYTES, MAX_UI_INDICES, MAX_UI_VERTICES, UI_BLEND_ALPHA,
-    UI_STYLE_GLINT, UiRenderInput, UiRenderVertex, UiScissor,
+    UI_STYLE_GLINT, UiRenderBatch, UiRenderInput, UiRenderVertex, UiScissor,
 };
+
+/// Bounds no vertex has extended yet, as `[left, top, right, bottom]`.
+const NO_BOUNDS: [f64; 4] = [
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+];
 
 /// The pixels that must be restored and replayed before retaining the current publication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,52 +54,79 @@ pub(super) fn plan(previous: &UiRenderInput, current: &UiRenderInput) -> UiDamag
     {
         return UiDamage::Full;
     }
-    plan_segment(previous, current, 0..current.batches.len())
+    plan_layer(
+        (previous, 0..previous.batches.len()),
+        (current, 0..current.batches.len()),
+    )
 }
 
-/// Finds changed geometry within one alpha segment; animation coverage is prepared separately.
-/// Callers restore damage and replay every intersecting batch, including unchanged models, in order.
+/// [`plan_layer`] for a segment of the same batches in both publications.
+#[cfg(test)]
 pub(super) fn plan_segment(
     previous: &UiRenderInput,
     current: &UiRenderInput,
     segment: Range<usize>,
 ) -> UiDamage {
+    plan_layer((previous, segment.clone()), (current, segment))
+}
+
+/// Finds what changed between the alpha segment a layer holds of one publication and the segment
+/// it now draws of another; animation coverage is prepared separately. Callers restore damage and
+/// replay every intersecting batch, including unchanged models, in order.
+pub(super) fn plan_layer(
+    (previous, held): (&UiRenderInput, Range<usize>),
+    (current, segment): (&UiRenderInput, Range<usize>),
+) -> UiDamage {
     if !current.models.is_empty()
+        && held == segment
         && current.shares_draw_buffers(previous)
         && segment.start <= segment.end
         && segment.end <= current.batches.len()
     {
-        return model_damage(previous, current, &segment);
+        return model_damage((previous, &held), (current, &segment));
     }
+    let resized = held != segment
+        || previous.batches.len() != current.batches.len()
+        || previous.indices.len() != current.indices.len()
+        || previous.vertices.len() != current.vertices.len();
     if previous.viewport_size != current.viewport_size
         || previous.safe_area != current.safe_area
         || !Arc::ptr_eq(&previous.textures, &current.textures)
-        || previous.indices != current.indices
-        || previous.batches.get(segment.clone()) != current.batches.get(segment.clone())
-        || previous.vertices.len() != current.vertices.len()
-        || !supported(previous, &segment)
+        || (!resized
+            && (previous.indices != current.indices
+                || previous.batches.get(segment.clone()) != current.batches.get(segment.clone())))
+        || !supported(previous, &held)
         || !supported(current, &segment)
     {
         return UiDamage::Full;
     }
-    if bytemuck::cast_slice::<_, u8>(&previous.vertices)
-        == bytemuck::cast_slice::<_, u8>(&current.vertices)
-    {
-        return model_damage(previous, current, &segment);
+    if resized {
+        return resized_damage((previous, &held), (current, &segment));
     }
-    let mut damage = model_damage(previous, current, &segment);
-    // Backdrops draw into the scene, never into a retained layer.
+    let Some(changed) = drawn_vertices(current, &segment)
+        .and_then(|drawn| changed_vertices(previous, current, drawn))
+    else {
+        return UiDamage::Full;
+    };
+    let mut damage = model_damage((previous, &held), (current, &segment));
+    if changed.is_empty() {
+        return damage;
+    }
     for batch in current.batches[segment]
         .iter()
-        .filter(|batch| batch.world_projection == 0 && !super::backdrop::is_backdrop(batch))
+        .filter(|batch| draws_in_layer(batch))
     {
         let start = batch.first_index as usize;
         let end = start + batch.index_count as usize;
         for triangle in current.indices[start..end].as_chunks::<3>().0 {
-            if triangle.iter().all(|&index| {
-                bytemuck::bytes_of(&previous.vertices[index as usize])
-                    == bytemuck::bytes_of(&current.vertices[index as usize])
-            }) {
+            if triangle
+                .iter()
+                .all(|&index| !changed.contains(&(index as usize)))
+                || triangle.iter().all(|&index| {
+                    bytemuck::bytes_of(&previous.vertices[index as usize])
+                        == bytemuck::bytes_of(&current.vertices[index as usize])
+                })
+            {
                 continue;
             }
             if triangle.iter().any(|&index| {
@@ -119,20 +154,11 @@ pub(super) fn plan_segment(
                 }
                 continue;
             }
-            let mut bounds = [
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            ];
+            let mut bounds = NO_BOUNDS;
             for input in [previous, current] {
                 for &index in triangle {
                     let vertex = &input.vertices[index as usize];
-                    for axis in 0..2 {
-                        let pixel = f64::from(vertex.position[axis]) / f64::from(vertex.clip_w);
-                        bounds[axis] = bounds[axis].min(pixel);
-                        bounds[axis + 2] = bounds[axis + 2].max(pixel);
-                    }
+                    include_vertex(&mut bounds, vertex);
                 }
             }
             if let Some(rect) = clipped(bounds, batch.scissor, current.viewport_size) {
@@ -143,18 +169,127 @@ pub(super) fn plan_segment(
     damage
 }
 
-/// Includes both retired and incoming model coverage when a palette changes in this segment.
-fn model_damage(
-    previous: &UiRenderInput,
-    current: &UiRenderInput,
-    segment: &Range<usize>,
-) -> UiDamage {
+/// A publication and the batches one layer draws of it.
+type Drawn<'a> = (&'a UiRenderInput, &'a Range<usize>);
+
+/// A drawn triangle and the batch whose state it draws under.
+type Triangle<'a> = (&'a UiRenderBatch, [&'a UiRenderVertex; 3]);
+
+/// Whether a batch draws into a retained layer; backdrops and world UI draw into the scene.
+fn draws_in_layer(batch: &UiRenderBatch) -> bool {
+    batch.world_projection == 0 && !super::backdrop::is_backdrop(batch)
+}
+
+/// Bounds the change between segments whose draw lists differ in length: the old and new coverage
+/// of the triangles between the leading and trailing ones both draw alike. Those draw in the same
+/// order and state, so pixels outside that coverage hold.
+fn resized_damage(old: Drawn<'_>, new: Drawn<'_>) -> UiDamage {
+    let (previous, current) = (old.0, new.0);
+    if drawn_vertices(previous, old.1).is_none()
+        || !drawn_vertices(current, new.1)
+            .is_some_and(|drawn| all_supported(&current.vertices[drawn], current.viewport_size))
+    {
+        return UiDamage::Full;
+    }
+    let mut damage = model_damage(old, new);
+    let (mut old, mut new) = (triangles(old), triangles(new));
+    let leading = old
+        .clone()
+        .zip(new.clone())
+        .take_while(|(old, new)| draws_alike(*old, *new))
+        .count();
+    for _ in 0..leading {
+        old.next();
+        new.next();
+    }
+    let trailing = old
+        .clone()
+        .rev()
+        .zip(new.clone().rev())
+        .take_while(|(old, new)| draws_alike(*old, *new))
+        .count();
+    for _ in 0..trailing {
+        old.next_back();
+        new.next_back();
+    }
+    for triangle in old {
+        damage = damage.union(triangle_damage(previous, triangle));
+    }
+    for triangle in new {
+        damage = damage.union(triangle_damage(current, triangle));
+    }
+    damage
+}
+
+/// The triangles a segment with in-range indices draws into its layer, in draw order.
+fn triangles<'a>(
+    (input, segment): Drawn<'a>,
+) -> impl DoubleEndedIterator<Item = Triangle<'a>> + Clone {
+    input.batches[segment.clone()]
+        .iter()
+        .filter(|batch| draws_in_layer(batch))
+        .flat_map(move |batch| {
+            let start = batch.first_index as usize;
+            let indices = &input.indices[start..start + batch.index_count as usize];
+            indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(move |triangle| (batch, triangle.map(|index| &input.vertices[index as usize])))
+        })
+}
+
+/// Whether two triangles draw the same pixels, wherever their buffers place them.
+fn draws_alike((old_batch, old): Triangle<'_>, (new_batch, new): Triangle<'_>) -> bool {
+    let new_state = UiRenderBatch {
+        first_index: old_batch.first_index,
+        index_count: old_batch.index_count,
+        ..*new_batch
+    };
+    *old_batch == new_state
+        && old
+            .iter()
+            .zip(new)
+            .all(|(old, new)| bytemuck::bytes_of(*old) == bytemuck::bytes_of(new))
+}
+
+/// What one triangle of `input` covers, or [`UiDamage::Full`] when nothing bounds it.
+fn triangle_damage(input: &UiRenderInput, (batch, vertices): Triangle<'_>) -> UiDamage {
+    let posed =
+        |vertex: &&UiRenderVertex| vertex.style_flags & render_api::UI_STYLE_MODEL_VERTEX != 0;
+    if vertices.iter().any(posed) {
+        let pose = input
+            .models
+            .iter()
+            .find(|pose| Some(pose.scope) == batch.isolated_depth_scope)
+            .filter(|_| vertices.iter().all(posed));
+        return match pose {
+            Some(pose) if pose.bounds.width == 0 || pose.bounds.height == 0 => UiDamage::Unchanged,
+            Some(pose) => UiDamage::Rect(pose.bounds),
+            None => UiDamage::Full,
+        };
+    }
+    let mut bounds = NO_BOUNDS;
+    for vertex in vertices {
+        if !supported_vertex(vertex, input.viewport_size) {
+            return UiDamage::Full;
+        }
+        include_vertex(&mut bounds, vertex);
+    }
+    clipped(bounds, batch.scissor, input.viewport_size).map_or(UiDamage::Unchanged, UiDamage::Rect)
+}
+
+/// Includes both retired and incoming model coverage when a palette changes in either segment.
+fn model_damage(old: Drawn<'_>, new: Drawn<'_>) -> UiDamage {
+    let (previous, current) = (old.0, new.0);
+    let draws = |(input, segment): Drawn<'_>, scope| {
+        input.batches[segment.clone()]
+            .iter()
+            .any(|batch| batch.isolated_depth_scope == Some(scope))
+    };
     let mut damage = UiDamage::Unchanged;
     for pose in current.models.iter().chain(previous.models.iter()) {
-        if !current.batches[segment.clone()]
-            .iter()
-            .any(|batch| batch.isolated_depth_scope == Some(pose.scope))
-        {
+        if !draws(new, pose.scope) && !draws(old, pose.scope) {
             continue;
         }
         let old = previous.models.iter().find(|old| old.scope == pose.scope);
@@ -234,18 +369,9 @@ pub(super) fn animated_batches(input: &UiRenderInput) -> Vec<UiDamage> {
                 {
                     return UiDamage::Full;
                 }
-                let mut bounds = [
-                    f64::INFINITY,
-                    f64::INFINITY,
-                    f64::NEG_INFINITY,
-                    f64::NEG_INFINITY,
-                ];
+                let mut bounds = NO_BOUNDS;
                 for vertex in vertices {
-                    for axis in 0..2 {
-                        let pixel = f64::from(vertex.position[axis]) / f64::from(vertex.clip_w);
-                        bounds[axis] = bounds[axis].min(pixel);
-                        bounds[axis + 2] = bounds[axis + 2].max(pixel);
-                    }
+                    include_vertex(&mut bounds, vertex);
                 }
                 if let Some(rect) = clipped(bounds, batch.scissor, input.viewport_size) {
                     damage = damage.union(UiDamage::Rect(rect));
@@ -256,7 +382,8 @@ pub(super) fn animated_batches(input: &UiRenderInput) -> Vec<UiDamage> {
         .collect()
 }
 
-/// Rejects inputs whose shader coverage or ordered depth lifetimes cannot be bounded safely.
+/// Rejects inputs whose limits, scissors or ordered depth lifetimes cannot be bounded safely;
+/// [`changed_vertices`] checks the vertices.
 fn supported(input: &UiRenderInput, segment: &Range<usize>) -> bool {
     let [width, height] = input.viewport_size;
     if segment.start > segment.end
@@ -276,14 +403,6 @@ fn supported(input: &UiRenderInput, segment: &Range<usize>) -> bool {
         || input.safe_area[1]
             .checked_add(input.safe_area[3])
             .is_none_or(|sum| sum > height)
-        || input
-            .vertices
-            .iter()
-            .any(|vertex| !supported_vertex(vertex, input.viewport_size))
-        || input
-            .indices
-            .iter()
-            .any(|&index| index as usize >= input.vertices.len())
     {
         return false;
     }
@@ -337,6 +456,94 @@ fn supported(input: &UiRenderInput, segment: &Range<usize>) -> bool {
     end == input.indices.len()
 }
 
+/// The span of vertices a supported `segment` draws, or none when an index has no vertex.
+fn drawn_vertices(input: &UiRenderInput, segment: &Range<usize>) -> Option<Range<usize>> {
+    let batches = &input.batches[segment.clone()];
+    let (Some(first), Some(last)) = (batches.first(), batches.last()) else {
+        return Some(0..0);
+    };
+    let indices = &input.indices
+        [first.first_index as usize..last.first_index as usize + last.index_count as usize];
+    let (low, high) = indices.iter().fold((u32::MAX, 0), |(low, high), &index| {
+        (low.min(index), high.max(index))
+    });
+    ((high as usize) < input.vertices.len()).then(|| low as usize..high as usize + 1)
+}
+
+/// The span of `drawn` vertices that differ, empty when none do, or none when either input has
+/// one whose shader coverage cannot be bounded. Shared and equal vertices are checked once.
+fn changed_vertices(
+    previous: &UiRenderInput,
+    current: &UiRenderInput,
+    drawn: Range<usize>,
+) -> Option<Range<usize>> {
+    const CHUNK: usize = 64;
+    let viewport = current.viewport_size;
+    let (old, new) = (
+        &previous.vertices[drawn.clone()],
+        &current.vertices[drawn.clone()],
+    );
+    let mut changed = 0..0;
+    for (chunk, (old, new)) in old.chunks(CHUNK).zip(new.chunks(CHUNK)).enumerate() {
+        if !all_supported(new, viewport) {
+            return None;
+        }
+        if bytemuck::cast_slice::<_, u8>(old) == bytemuck::cast_slice::<_, u8>(new) {
+            continue;
+        }
+        if !all_supported(old, viewport) {
+            return None;
+        }
+        let start = drawn.start + chunk * CHUNK;
+        if changed.is_empty() {
+            changed.start = start;
+        }
+        changed.end = start + new.len();
+    }
+    Some(changed)
+}
+
+/// Whether every vertex is supported, trying the branch-free test of ordinary ones first.
+fn all_supported(vertices: &[UiRenderVertex], viewport: [u32; 2]) -> bool {
+    vertices
+        .iter()
+        .fold(true, |plain, vertex| plain & plainly_supported(vertex))
+        || vertices
+            .iter()
+            .all(|vertex| supported_vertex(vertex, viewport))
+}
+
+/// A sufficient test for [`supported_vertex`] under any viewport: W is at least one and small,
+/// and each position is zero or far from both the subnormal and the binary16 limits, so no
+/// quotient or difference can overflow or become subnormal.
+fn plainly_supported(vertex: &UiRenderVertex) -> bool {
+    let [x, y] = vertex.position;
+    let [u, v] = vertex.uv;
+    let [r, g, b, a] = vertex.overlay_color;
+    let coordinate =
+        |value: f32| (value == 0.0) | ((value.abs() >= 1.0e-20) & (value.abs() < 65_520.0));
+    let finite = [
+        vertex.clip_z,
+        u,
+        v,
+        vertex.alpha_cutoff,
+        vertex.model_light,
+        r,
+        g,
+        b,
+        a,
+    ]
+    .iter()
+    .fold(true, |finite, value| finite & value.is_finite());
+    finite
+        & (vertex.clip_w >= 1.0)
+        & (vertex.clip_w <= 65_536.0)
+        & (vertex.alpha_cutoff <= 1.0)
+        & (vertex.model_light >= 0.0)
+        & coordinate(x)
+        & coordinate(y)
+}
+
 /// Positive homogeneous W bounds clipped triangles by their projected vertices.
 fn supported_vertex(vertex: &UiRenderVertex, viewport: [u32; 2]) -> bool {
     vertex.clip_w.is_normal()
@@ -353,12 +560,32 @@ fn supported_vertex(vertex: &UiRenderVertex, viewport: [u32; 2]) -> bool {
             let position = vertex.position[axis];
             let scaled = position / viewport[axis] as f32;
             let clip = scaled * 2.0 - vertex.clip_w;
+            // Binary16 rounds its upper midpoint and larger magnitudes to infinity.
+            let finite_xy = vertex.style_flags & render_api::UI_STYLE_HALF_FLOAT_XY == 0
+                || position.abs() < 65_520.0;
             // Shaders may flush subnormal inputs or intermediates to zero.
-            (position == 0.0 || (position.is_normal() && scaled.is_normal()))
+            finite_xy
+                && (position == 0.0 || (position.is_normal() && scaled.is_normal()))
                 && (clip == 0.0 || clip.is_normal())
                 && (position / vertex.clip_w).is_finite()
                 && (clip / vertex.clip_w).is_finite()
         })
+}
+
+/// Includes binary16 rounding error before dividing the shader's coordinates by W.
+fn include_vertex(bounds: &mut [f64; 4], vertex: &UiRenderVertex) {
+    for axis in 0..2 {
+        let position = f64::from(vertex.position[axis]);
+        let error = if vertex.style_flags & render_api::UI_STYLE_HALF_FLOAT_XY != 0 {
+            // Half a normal ULP is at most |position| / 2048; subnormals use 2^-25.
+            (position.abs() / 2048.0).max(1.0 / 33_554_432.0)
+        } else {
+            0.0
+        };
+        let w = f64::from(vertex.clip_w);
+        bounds[axis] = bounds[axis].min((position - error) / w);
+        bounds[axis + 2] = bounds[axis + 2].max((position + error) / w);
+    }
 }
 
 /// Adds a pixel for shader projection rounding, then clips outward-rounded coverage.

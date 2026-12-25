@@ -7,12 +7,14 @@ publish = false
 
 [package.metadata.cinnabar]
 reads = [
-    "crates/assets/data/block-registry-v2225.bin",
-    "crates/assets/data/vanilla-pack-vocabulary-1.26.60.tsv",
+    "AGENTS.md",
+    "assets/bedrock-target.json",
+    "crates/assets/data/vanilla-pack-vocabulary-1.26.70.tsv",
+    "crates/assets/data/vocabulary-v2259.txt",
     "crates/protocol/data/item_tags_native.tsv",
-    "crates/protocol/data/retail_actors_1_26_60.txt",
-    "crates/protocol/data/retail_biomes_1_26_60.txt",
-    "crates/protocol/data/retail_items_1_26_60.tsv",
+    "crates/protocol/data/retail_actors_1_26_70.txt",
+    "crates/protocol/data/retail_biomes_1_26_70.txt",
+    "crates/protocol/data/retail_items_1_26_70.tsv",
     "crates/diagnostics/src/console.rs",
     "crates/diagnostics/src/console/native.rs",
     "crates/diagnostics/src/console/native/raw_stderr.rs",
@@ -22,10 +24,10 @@ reads = [
 ]
 
 [dependencies]
-assets = { path = "../../crates/assets" }
 cfg-expr = "=0.20.10"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror.workspace = true
 toml = "0.9"
 workspace-declarations = { path = "../workspace-declarations" }

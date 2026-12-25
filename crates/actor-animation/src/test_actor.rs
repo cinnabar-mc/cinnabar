@@ -1,6 +1,7 @@
 //! A plain actor double for unit tests; actor authority's own derivations are tested where they live.
+use hashbrown::HashMap;
 use protocol_ids::{ActorDataKey, ActorFlag};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use protocol::{ActorAttribute, ActorKind, ActorMetadataValue, GameModeUpdate};
 
@@ -36,6 +37,7 @@ pub(super) struct TestStatus {
     pub fluid: Option<(bool, bool)>,
     pub dead: bool,
     pub on_fire: bool,
+    pub on_fire_time: Option<u32>,
     pub sleeping: bool,
     pub hurt_time: u8,
     pub shake_time: i32,
@@ -45,6 +47,8 @@ pub(super) struct TestStatus {
     pub sleep_rotation: Option<f32>,
     pub overlay_alpha: f32,
     pub network_position_offset: f32,
+    /// Collision box anchored at the actor's position.
+    pub bounding_box: Option<([f32; 3], [f32; 3])>,
     /// Creeper swell amounts at the previous and current tick.
     pub creeper_swell: [f32; 2],
     pub creeper_swelling_direction: f32,
@@ -60,6 +64,7 @@ impl Default for TestStatus {
             fluid: None,
             dead: false,
             on_fire: false,
+            on_fire_time: None,
             sleeping: false,
             hurt_time: 0,
             shake_time: 0,
@@ -69,6 +74,7 @@ impl Default for TestStatus {
             sleep_rotation: None,
             overlay_alpha: 0.0,
             network_position_offset: 0.0,
+            bounding_box: None,
             creeper_swell: [0.0; 2],
             creeper_swelling_direction: -1.0,
             dragon_flap_phase: None,
@@ -229,6 +235,10 @@ impl AnimatedActor for TestActor {
         self.status.on_fire
     }
 
+    fn on_fire_time(&self) -> Option<u32> {
+        self.status.on_fire_time
+    }
+
     fn is_sleeping(&self) -> bool {
         self.status.sleeping
     }
@@ -243,6 +253,10 @@ impl AnimatedActor for TestActor {
 
     fn network_position_offset(&self) -> f32 {
         self.status.network_position_offset
+    }
+
+    fn bounding_box(&self) -> Option<([f32; 3], [f32; 3])> {
+        self.status.bounding_box
     }
 
     fn render_scale(&self) -> f32 {

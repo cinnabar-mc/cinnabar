@@ -118,7 +118,7 @@ fn published_chat(pack: &[(String, Vec<u8>)]) -> Vec<String> {
         )
         .unwrap();
     snapshot::write(&input, "chat-trigger");
-    pack_harness::drawn_texts(&presentation.last_frame.as_ref().unwrap().nodes)
+    pack_harness::drawn_texts(&presentation.publication.last_frame.as_ref().unwrap().nodes)
 }
 
 #[test]
@@ -301,7 +301,8 @@ fn admitted_chat_pack_filters_open_chat_without_losing_translated_glyphs() {
             ui::DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    let labels = pack_harness::drawn_texts(&presentation.last_frame.as_ref().unwrap().nodes);
+    let labels =
+        pack_harness::drawn_texts(&presentation.publication.last_frame.as_ref().unwrap().nodes);
     assert!(!labels.contains(&"killf.Aster/Birch".to_owned()));
     assert!(labels.contains(&"Aster \u{e101} Birch".to_owned()));
     assert!(

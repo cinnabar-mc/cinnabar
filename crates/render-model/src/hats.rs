@@ -34,6 +34,7 @@ pub struct HatRig {
     emitters: Box<[emitters::CosmeticEmitter]>,
     cloth: Option<cloth::ClothRig>,
     companion: Option<companion::Rig>,
+    reach: f32,
 }
 
 static RIGS: RwLock<Vec<(Item, &'static HatRig)>> = RwLock::new(Vec::new());
@@ -55,6 +56,22 @@ pub fn admit(
     texture: &[u8],
     animation: &[u8],
 ) -> Option<Item> {
+    install(prepare(descriptor, geometry, texture, animation)?)
+}
+
+/// A verified catalog item whose rig is built but not yet registered.
+pub struct PreparedHat {
+    descriptor: cosmetics::Descriptor,
+    rig: Option<HatRig>,
+}
+
+/// Verifies assets and builds the rig without holding the registry; safe to run in parallel.
+pub fn prepare(
+    descriptor: cosmetics::Descriptor,
+    geometry: &[u8],
+    texture: &[u8],
+    animation: &[u8],
+) -> Option<PreparedHat> {
     if !cosmetics::supported(&descriptor)
         || !descriptor.assets.geometry.verifies(geometry)
         || !descriptor.assets.texture.verifies(texture)
@@ -66,6 +83,27 @@ pub fn admit(
     {
         return None;
     }
+    let installed = RIGS
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .any(|(item, _)| item.descriptor() == &descriptor);
+    let rig = if installed {
+        None
+    } else {
+        Some(model::build(
+            &descriptor,
+            std::str::from_utf8(geometry).ok()?,
+            texture,
+            animation,
+        )?)
+    };
+    Some(PreparedHat { descriptor, rig })
+}
+
+/// Registers a prepared rig once; call in catalog order so item indices stay deterministic.
+pub fn install(prepared: PreparedHat) -> Option<Item> {
+    let PreparedHat { descriptor, rig } = prepared;
     let mut rigs = RIGS.write().unwrap_or_else(|error| error.into_inner());
     if let Some((item, _)) = rigs
         .iter()
@@ -73,19 +111,21 @@ pub fn admit(
     {
         return Some(*item);
     }
-    let mut rig = model::build(
-        &descriptor,
-        std::str::from_utf8(geometry).ok()?,
-        texture,
-        animation,
-    )?;
+    let mut rig = rig?;
     let item = Item::admit(descriptor)?;
-    rig.geometry.id = EntityRigId(0xDFFF_FFFF - u32::from(item.index()));
+    rig.geometry.id = crate::actor::cosmetic_rig_id(item.index());
     rigs.push((item, Box::leak(Box::new(rig))));
     Some(item)
 }
 
 impl HatRig {
+    /// How far the item draws from its attachment bone at most, in blocks. Infinite for items that
+    /// leave the wearer or move freely: companions, fabric, particles and authored playback.
+    #[must_use]
+    pub fn reach(&self) -> f32 {
+        self.reach
+    }
+
     /// Ground-following controller declared by this catalog item, if present.
     pub fn companion(&self) -> Option<&companion::Rig> {
         self.companion.as_ref()

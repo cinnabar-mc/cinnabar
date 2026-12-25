@@ -1,13 +1,13 @@
 //! Block-use classification, held-repeat state and ordered packet production.
 use crate::{interaction_authority::FrozenBlockObservation, movement::PhysicsCollisionRegistries};
 use assets::{
-    facts::{BlockFact, BlockProperty as P, ItemTraits},
+    facts::{BlockFact, BlockProperty as P, ItemTraits, PlacementRule as R, SupportKind},
     registry::{BlockTraits as T, ModelFamily},
 };
 use client_world::game_mode_capabilities::GameModeCapabilities;
 use protocol::{BlockUseRequest, ItemUseTrigger, SwingSource, VerifiedNetworkItemStack};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 // Held repeats are checked on simulation ticks against a monotonic deadline.
 const SLOW_REPEAT_MILLIS: u64 = 300;
@@ -42,6 +42,14 @@ fn interaction(fact: BlockFact) -> Option<Interaction> {
     } else {
         None
     }
+}
+
+/// Whether a use press aimed at `clicked` belongs to the block rather than the held
+/// item's own use, such as opening a held book or throwing a snowball. Vanilla gives an
+/// interactive block the press unless the player sneaks, whatever the player's abilities
+/// allow and whether or not the block's own use succeeds.
+pub fn block_takes_use_press(clicked: BlockFact, sneaking: bool) -> bool {
+    !sneaking && clicked.traits.contains(T::INTERACTIVE)
 }
 
 impl Interaction {
@@ -103,11 +111,21 @@ pub(crate) fn overlaps(
 
 const FULL_CELL: BoxBounds = ([0.0; 3], [1.0; 3]);
 
-/// Empty vanilla buckets may pick liquid sources without making liquids selectable for mining.
+/// Items that use liquid sources pick them without making liquids selectable for mining.
+/// Vanilla boats and rafts pick the source they are placed on and ignore flowing liquid.
 pub fn uses_liquid_pick(item: &VerifiedNetworkItemStack, identifier: Option<&str>) -> bool {
     !item.is_empty()
-        && item.metadata() == 0
-        && identifier == Some(assets::facts::EMPTY_BUCKET_IDENTIFIER)
+        && identifier.is_some_and(|identifier| {
+            assets::facts::is_boat_item(identifier)
+                || item.metadata() == 0
+                    && [
+                        assets::facts::EMPTY_BUCKET_IDENTIFIER,
+                        assets::facts::FROG_SPAWN_IDENTIFIER,
+                        assets::facts::GLASS_BOTTLE_IDENTIFIER,
+                        assets::facts::LILY_PAD_IDENTIFIER,
+                    ]
+                    .contains(&identifier)
+        })
 }
 
 /// World facts one local use depends on.
@@ -145,6 +163,16 @@ impl UseSurroundings {
     /// The cell a placement fills: the clicked block when it is replaceable,
     /// otherwise the neighbor across the clicked face.
     pub fn destination(&self, clicked: [i32; 3], face: u8) -> ([i32; 3], bool) {
+        // Frogspawn and lily pads need the air cell above a water source.
+        if self.held.placement == R::WaterSurface
+            && self.clicked.traits.intersects(T::WATER | T::LAVA)
+        {
+            if face == 1 && self.clicked.support == SupportKind::WaterSource {
+                let cell = placement_cell(clicked, face);
+                return (cell, self.neighbor.traits.contains(T::AIR));
+            }
+            return (clicked, false);
+        }
         if self.clicked.traits.contains(T::REPLACEABLE) {
             (clicked, true)
         } else {
@@ -185,10 +213,35 @@ pub(crate) fn placed_collision_boxes(
 pub enum LocalUse {
     Interact,
     Place,
+    /// The held item's own use on the block succeeded without placing anything, as
+    /// vanilla's brush does; it starts a held use and does not swing.
+    UseItem,
     Nothing,
 }
 
 impl LocalUse {
+    /// Whether the clicked block's own use succeeds before the held item's use on it.
+    /// `held` and `clicked_state` carry the values of [`UseSurroundings::held`] and
+    /// [`UseSurroundings::clicked_canonical_state`].
+    pub fn block_takes_use(
+        item: &VerifiedNetworkItemStack,
+        clicked: BlockFact,
+        clicked_state: Option<&str>,
+        held: BlockFact,
+        sneaking: bool,
+        caps: &GameModeCapabilities,
+    ) -> bool {
+        let holding = item.network_id() != 0 && item.count() > 0;
+        // Sneaking with an item uses the item instead of the block.
+        let block_interaction = if clicked.traits.contains(T::RESPAWN_ANCHOR) {
+            respawn_anchor::uses_block(held, clicked_state).then_some(Interaction::Other)
+        } else {
+            interaction(clicked)
+        };
+        block_interaction.is_some_and(|interaction| interaction.permitted(caps))
+            && !(sneaking && holding)
+    }
+
     /// A block use the capabilities deny falls through to item use, as vanilla's does.
     pub fn resolve(
         item: &VerifiedNetworkItemStack,
@@ -197,19 +250,21 @@ impl LocalUse {
         surroundings: &UseSurroundings,
         caps: &GameModeCapabilities,
     ) -> Self {
-        let holding = item.network_id() != 0 && item.count() > 0;
-        // Sneaking with an item uses the item instead of the block.
-        let block_interaction = if surroundings.clicked.traits.contains(T::RESPAWN_ANCHOR) {
-            respawn_anchor::uses_block(surroundings).then_some(Interaction::Other)
-        } else {
-            interaction(surroundings.clicked)
-        };
-        if block_interaction.is_some_and(|interaction| interaction.permitted(caps))
-            && !(surroundings.sneaking && holding)
-        {
+        if Self::block_takes_use(
+            item,
+            surroundings.clicked,
+            surroundings.clicked_canonical_state.as_deref(),
+            surroundings.held,
+            surroundings.sneaking,
+            caps,
+        ) {
             return Self::Interact;
         }
         if !caps.can_build || item.block_runtime_id() == 0 || item.count() == 0 {
+            return Self::Nothing;
+        }
+        // `LadderBlock::mayPlace` refuses a click on a top or bottom face before any other check.
+        if surroundings.held.traits.contains(T::LADDER) && face < 2 {
             return Self::Nothing;
         }
         let (cell, free) = surroundings.destination(clicked, face);
@@ -244,11 +299,30 @@ impl LocalUse {
         }
     }
 
+    /// A held brush's use succeeds on any block that neither the block's own use nor a
+    /// placement took, as vanilla's `BrushItem::_useOn` does for every non-air block; a
+    /// clicked cell that is now air fails. Like other item use on a block, it needs the
+    /// build ability.
+    pub fn or_brush(
+        self,
+        brush: bool,
+        clicked_air: bool,
+        item: &VerifiedNetworkItemStack,
+        caps: &GameModeCapabilities,
+    ) -> Self {
+        if self == Self::Nothing && brush && !clicked_air && caps.can_build && item.count() > 0 {
+            Self::UseItem
+        } else {
+            self
+        }
+    }
+
     const fn swing(self) -> Option<SwingSource> {
         match self {
             Self::Interact => Some(SwingSource::Interact),
             Self::Place => Some(SwingSource::Build),
-            Self::Nothing => None,
+            // Vanilla swings only for a use result carrying its swing bit; the brush's has none.
+            Self::UseItem | Self::Nothing => None,
         }
     }
 }
@@ -266,12 +340,14 @@ pub struct BlockUseRuntime {
     slow_repeat: bool,
     /// Tick whose block interaction consumes the item-use press.
     interacted_tick: Option<u64>,
-    /// The latest press was resolved as a block interaction.
-    press_interacted: bool,
+    /// The latest press was consumed by a block interaction or placement.
+    press_consumed: bool,
     position_authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
     pub intention: BuildIntention,
     selected_item: Option<(u8, i32, i32)>,
     rejected_tick: Option<u64>,
+    /// Failed held targets already sent in one tick, retained across transport retries.
+    failed_repeats: Option<(u64, HashSet<PlacementTarget>)>,
 }
 
 /// One held-use repeat's timing inputs.
@@ -378,17 +454,21 @@ impl BlockUseRuntime {
     }
 
     /// Commits the use schedule after transport admission, retaining refused presses for retry.
+    /// `takes_press` says whether the target's own use owns the press, so the held item's
+    /// use skips it.
+    #[allow(clippy::too_many_arguments)]
     pub fn admit(
         &mut self,
         trigger: ItemUseTrigger,
         due: Duration,
         tick: u64,
         local_use: LocalUse,
+        takes_press: bool,
         clock: RepeatClock,
         admitted: bool,
     ) -> bool {
         if admitted {
-            self.record(trigger, due, tick, local_use, clock);
+            self.record(trigger, due, tick, local_use, takes_press, clock);
         } else if trigger == ItemUseTrigger::PlayerInput {
             self.latched_press = true;
         }
@@ -448,31 +528,34 @@ impl BlockUseRuntime {
         self.latched_press
     }
 
-    /// Whether the latest press was resolved as a block interaction, consuming it.
-    pub const fn press_interacted(&self) -> bool {
-        self.press_interacted
+    /// Whether the latest press went to the target's own use or placed something, so the held
+    /// item's use skips it.
+    pub const fn press_consumed(&self) -> bool {
+        self.press_consumed
     }
 
     /// A new press edge starts without the previous press's resolution.
     pub fn forget_press_resolution(&mut self) {
-        self.press_interacted = false;
+        self.press_consumed = false;
     }
 
     /// Records an attempt. As in vanilla, a failed repeat keeps its schedule, so it
-    /// remains eligible for the next buffered pick.
+    /// remains eligible for the next buffered pick. `takes_press` is whether the target's
+    /// own use owns a press, whether or not that use succeeds.
     pub fn record(
         &mut self,
         trigger: ItemUseTrigger,
         due: Duration,
         tick: u64,
         local_use: LocalUse,
+        takes_press: bool,
         clock: RepeatClock,
     ) {
         self.rejected_tick = None;
         self.latched_press = false;
         if trigger == ItemUseTrigger::PlayerInput {
-            self.press_interacted = local_use == LocalUse::Interact;
-            if self.press_interacted {
+            self.press_consumed = takes_press || local_use != LocalUse::Nothing;
+            if local_use == LocalUse::Interact {
                 self.interacted_tick = Some(tick);
             }
         }
@@ -491,7 +574,8 @@ impl BlockUseRuntime {
 }
 
 /// Allows failed crop attempts with empty hands, hoes and pickaxes. Other non-block
-/// uses need a predicted block interaction until their successful-use timing is modeled.
+/// uses need a predicted interaction, seed planting or item use on the block, such as a
+/// brush's, until their successful-use timing is modeled. Buckets refuse repeats.
 pub fn repeats_while_held(
     item: &VerifiedNetworkItemStack,
     bucket: bool,
@@ -504,16 +588,17 @@ pub fn repeats_while_held(
             || traits.contains(ItemTraits::HOE)
             || traits.contains(ItemTraits::PICKAXE));
     item.block_runtime_id() != 0
-        || (!bucket && (local_use == LocalUse::Interact || passive_crop_use))
+        || (!bucket && (local_use != LocalUse::Nothing || passive_crop_use))
 }
 
-/// The cell and state a switch use predicts within the observed world.
+/// The cell and state a switch use predicts within the observed world for a player facing `yaw`.
 pub fn predicted_toggle(
     collisions: &PhysicsCollisionRegistries,
     mode: assets::NetworkIdMode,
     world: &sim::PaletteWorld<'_>,
     position: [i32; 3],
     clicked: u32,
+    yaw: f32,
 ) -> Option<([i32; 3], u32)> {
     if world.primary_runtime_id(position).ok()? != clicked {
         return None;
@@ -521,6 +606,9 @@ pub fn predicted_toggle(
     let fact = collisions.block_facts(mode, clicked);
     if fact.family == ModelFamily::Door {
         return predicted_door_toggle(collisions, mode, world, position, clicked);
+    }
+    if fact.family == ModelFamily::Gate {
+        return clicked::toggled_gate(collisions, mode, clicked, yaw).map(|gate| (position, gate));
     }
     let states = toggled_states(fact, collisions.block_canonical_state(mode, clicked)?)?;
     let block = collisions.block_state_runtime_id(
@@ -585,7 +673,7 @@ fn toggle_bit(
 
 /// Trapdoors and levers flip `open_bit`; an unpressed button presses.
 /// Door use needs the paired world cells and is resolved by `predicted_toggle`.
-/// Fence gates still wait for the server's facing update.
+/// Fence gates may turn toward the player and are resolved there too.
 pub fn toggled_states(
     fact: BlockFact,
     canonical_state: &str,
@@ -694,5 +782,22 @@ pub use packets::HeldPlacementInventory;
 
 mod stopping;
 
+mod surroundings;
+pub use surroundings::UsePose;
+
 mod pick;
 pub use pick::{BlockPick, PickResult};
+
+mod clicked;
+mod vessel;
+pub(crate) use clicked::{candle_cake, eaten_cake};
+pub(crate) use vessel::{VesselUse, VesselWorld};
+
+mod seed;
+use seed::seed_planting_cell;
+
+mod paired_item;
+use paired_item::{paired_item_block, paired_item_fits};
+
+mod plan;
+pub use plan::{UseFacts, UsePlan, UseScene};

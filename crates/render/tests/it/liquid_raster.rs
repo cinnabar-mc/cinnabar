@@ -61,10 +61,7 @@ fn native_liquid_faces_admit_only_their_original_and_marked_reverse_windings() {
         frame.fog_start() > 3.0,
         "fixture must remain outside distance fog"
     );
-    let atmosphere = gpu.buffer(
-        bytemuck::cast_slice(std::slice::from_ref(&frame)),
-        wgpu::BufferUsages::UNIFORM,
-    );
+    let atmosphere = gpu.atmosphere(frame);
     let table = render_model::LightmapInputs::default()
         .build()
         .map(|_| [1.0_f32; 4]);
@@ -235,8 +232,8 @@ const WITNESS: &str = r#"
     out.clip_position = view.clip_from_world * vec4(world, 1.0);
     out.world_position = world;
     out.uv = vec2(0.5);
-    out.current_texture = 0u;
-    out.next_texture = 0u;
+    out.textures.x = 0u;
+    out.textures.y = 0u;
     out.frame_blend = 0.0;
     out.water_tint = vec4(1.0, 1.0, 1.0, 0.5);
     out.lighting = vec3(1.0);

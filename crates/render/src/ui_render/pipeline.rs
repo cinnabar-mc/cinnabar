@@ -38,7 +38,7 @@ pub(crate) fn ui_bind_group_layout() -> BindGroupLayoutDescriptor {
             },
             BindGroupLayoutEntry {
                 binding: 1,
-                visibility: ShaderStages::FRAGMENT,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
                 ty: BindingType::Texture {
                     sample_type: TextureSampleType::Float { filterable: true },
                     view_dimension: TextureViewDimension::D2Array,
@@ -182,6 +182,11 @@ pub(crate) fn ui_pipeline_descriptor(
                         format: VertexFormat::Float32x2,
                         offset: std::mem::offset_of!(FontAtlasVertex, atlas_offset) as u64,
                         shader_location: 7,
+                    },
+                    VertexAttribute {
+                        format: VertexFormat::Uint32,
+                        offset: std::mem::offset_of!(FontAtlasVertex, texture_layer) as u64,
+                        shader_location: 8,
                     },
                 ],
             }],

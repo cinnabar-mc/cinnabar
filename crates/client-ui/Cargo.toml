@@ -11,6 +11,7 @@ reads = [
     "assets/cinnangles-sans-source.json",
     "crates/mod-api/wit/extension.wit",
     "crates/protocol/fixtures/*",
+    "tools/localserver/testdata/player-preview-layers",
 ]
 
 [features]
@@ -24,7 +25,6 @@ cosmetics = { path = "../cosmetics" }
 uuid.workspace = true
 protocol-ids = { path = "../protocol-ids" }
 pack-json = { path = "../pack-json" }
-env-compat = { path = "../env-compat" }
 simulation-clock = { path = "../simulation-clock" }
 bridge = { path = "../bridge" }
 anyhow.workspace = true
@@ -74,7 +74,6 @@ wasm-bindgen-futures = "0.4.77"
 [dev-dependencies]
 mod-api = { path = "../mod-api" }
 chunk-pipeline = { path = "../chunk-pipeline" }
-update-manifest = { path = "../update-manifest" }
 cosmetics = { path = "../cosmetics", features = ["test-support"] }
 render-model = { path = "../render-model", features = ["test-support"] }
 test-alloc = { path = "../test-alloc" }

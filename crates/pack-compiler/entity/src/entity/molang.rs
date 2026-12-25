@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use assets::{
-    AssetError, CompiledMolangExpression, EntityGeometryScalar, MAX_MOLANG_EXPRESSIONS,
-    MAX_MOLANG_OPS, MAX_MOLANG_OPS_PER_EXPRESSION, MolangBranch, MolangCall, MolangOp,
-    MolangProgram, MolangSymbol, MolangSymbolKind, molang_call, molang_program_stack,
+    AssetError, CompiledMolangExpression, MAX_MOLANG_EXPRESSIONS, MAX_MOLANG_OPS,
+    MAX_MOLANG_OPS_PER_EXPRESSION, MolangBranch, MolangCall, MolangOp, MolangProgram, MolangSymbol,
+    MolangSymbolKind, molang_call, molang_program_stack,
 };
 
 use super::invalid;
@@ -18,7 +18,7 @@ use parser::{Binary, Expr, Program, Slot, Statement, Unary, parse, parse_with};
 /// Both block-state query spellings resolve the same named state.
 const BLOCK_QUERIES: &[&str] = &["query.block_property", "query.block_state"];
 /// Longest block expression accepted; bounds the depth of its tree, which is walked recursively.
-const MAX_BLOCK_MOLANG_BYTES: usize = 2048;
+pub(crate) const MAX_BLOCK_MOLANG_BYTES: usize = 2048;
 
 /// A block-state query result; integer and boolean states read as numbers.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -331,6 +331,12 @@ impl MolangCompiler {
         }
     }
 
+    /// Whether `source` compiles. Compilation depends only on the source, so this needs no
+    /// compiler state and adds no program.
+    pub fn compiles(source: &str) -> bool {
+        parse(source).is_ok_and(|program| Codegen::program(&program).is_ok())
+    }
+
     /// Evaluates a constant reading with every query and variable at zero.
     pub fn evaluate_default(source: &str) -> Option<f32> {
         match parse(source).ok()? {
@@ -469,10 +475,8 @@ fn lower(
         u16::try_from(offset).map_err(|_| invalid("Molang jump target exceeds bound"))
     };
     Ok(match op {
-        IrOp::Push(value) => MolangOp::Push(
-            EntityGeometryScalar::new(value)
-                .ok_or_else(|| invalid("non-finite Molang constant"))?,
-        ),
+        IrOp::Push(value) => MolangOp::push_number(value)
+            .ok_or_else(|| invalid("Molang constant exceeds the carrier bound"))?,
         IrOp::PushString(text) => MolangOp::PushString(index(MolangSymbolKind::String, &text)?),
         IrOp::LoadThis => MolangOp::LoadThis,
         IrOp::LoadQuery(name) => MolangOp::LoadQuery(index(MolangSymbolKind::Query, &name)?),

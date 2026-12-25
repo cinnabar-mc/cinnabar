@@ -30,6 +30,23 @@ pub(super) fn rest_bone(pivot: [f32; 3]) -> RenderBoneTransform {
     }
 }
 
+/// Java's third-person placement of `item` on the arm bone, before the owner's held item scale.
+pub(super) fn third_person_display(item: &WornItem, block: bool, grip: JavaGrip) -> ItemDisplay {
+    let kind = if block {
+        JavaHeldItem::Block
+    } else if &*item.identifier == BOW {
+        JavaHeldItem::Bow
+    } else if item.grip.upright() == Some(true) {
+        JavaHeldItem::Tool {
+            rotate_around: item.grip.mirrored_art(),
+            blocking: grip.blocking && is_java_sword(&item.identifier),
+        }
+    } else {
+        JavaHeldItem::Flat
+    };
+    ItemDisplay::from_matrix(java::third_person_item(kind, mesh_kind(block)))
+}
+
 impl EquipmentRuntime {
     /// The main-hand item in Java's third-person grip on the right arm; `false` when the body
     /// lacks the arm or the item has no drawable mesh.
@@ -61,21 +78,8 @@ impl EquipmentRuntime {
         }) else {
             return false;
         };
-        let grip_kind = if block {
-            JavaHeldItem::Block
-        } else if &*item.identifier == BOW {
-            JavaHeldItem::Bow
-        } else if item.grip.upright() == Some(true) {
-            JavaHeldItem::Tool {
-                rotate_around: item.grip.mirrored_art(),
-                blocking: grip.blocking && is_java_sword(&item.identifier),
-            }
-        } else {
-            JavaHeldItem::Flat
-        };
         // The arm frame, not the hand bone, which vanilla animations still turn.
-        let mut display =
-            ItemDisplay::from_matrix(java::third_person_item(grip_kind, mesh_kind(block)));
+        let mut display = third_person_display(item, block, grip);
         display.scale *= scale;
         let (Some(previous), Some(current)) = (
             attach_to_bone(*previous, display),
@@ -85,6 +89,7 @@ impl EquipmentRuntime {
         };
         let poses = self
             .poses
+            .memo
             .share(body, LAYER_MAIN_HAND, [&[previous], &[current]]);
         layers.push(super::push::held_glint(
             layer_presentation(body, LAYER_MAIN_HAND, mesh, poses, location, 0),
@@ -118,6 +123,7 @@ impl EquipmentRuntime {
         let rest = [rest_bone([0.0; 3])];
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&rest, &rest]);
         Some(FirstPersonItem {
             presentation: super::push::held_glint(
@@ -127,6 +133,9 @@ impl EquipmentRuntime {
             ),
             camera_space: true,
             alpha_mode: self.first_person_alpha_mode(item, block),
+            emitted_light: 0,
+            overlays: Vec::new(),
+            pack_model: false,
             java_camera: camera.is_finite().then_some(camera),
             java_normal_axis: bevy::math::Vec3::Z,
         })
@@ -146,6 +155,7 @@ impl EquipmentRuntime {
         let rest = [rest_bone([0.0; 3])];
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&rest, &rest]);
         Some(FirstPersonItem {
             presentation: super::push::held_glint(
@@ -155,6 +165,9 @@ impl EquipmentRuntime {
             ),
             camera_space: true,
             alpha_mode: self.first_person_alpha_mode(item, false),
+            emitted_light: 0,
+            overlays: Vec::new(),
+            pack_model: false,
             java_camera: camera.is_finite().then_some(camera),
             java_normal_axis: bevy::math::Vec3::Z,
         })

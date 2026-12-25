@@ -65,6 +65,7 @@ impl PlayerInventoryLedger {
             generation,
             window_id,
             window_type: open.window_type,
+            virtual_session_id: None,
         });
         self.controls.personal.desired_open = true;
         self.personal = Some(crate::inventory_ledger::PersonalWindow::Open { generation });
@@ -103,7 +104,8 @@ impl PlayerInventoryLedger {
         }
         for kind in [ControlKind::Personal, ControlKind::Storage] {
             let Some(window) = self.controls.state(kind).server_window().filter(|window| {
-                close.container.window_id == Some(window.window_id)
+                window.virtual_session_id.is_none()
+                    && close.container.window_id == Some(window.window_id)
                     && close.window_type == window.window_type
             }) else {
                 continue;

@@ -145,6 +145,7 @@ fn retirement_closes_old_ingress_and_releases_payloads_off_the_transition_thread
             server_authoritative_block_breaking: false,
             rewind_history_size: 0,
             base_game_version: protocol::BaseGameVersion::Any,
+            overworld_range: protocol::MODERN_OVERWORLD_RANGE,
             hardcore: false,
             hud_rules: Default::default(),
             death_rules: Default::default(),
@@ -152,6 +153,7 @@ fn retirement_closes_old_ingress_and_releases_payloads_off_the_transition_thread
             packs: Pack(dropped),
             terrain_before_spawn: false,
             level_identity: None,
+            level_name: Default::default(),
         })
         .unwrap_or_else(|_| panic!("fixture queue has room"));
     old.retire();
@@ -207,4 +209,23 @@ fn leave_then_immediate_rejoin_keeps_old_and_new_ingress_separate() {
         })
     ));
     assert!(network.control_events_mut().try_recv().is_err());
+}
+
+/// Only a live session can lose its worker, and its last control is delivered first.
+#[test]
+fn a_worker_has_ended_only_after_its_last_control_is_taken() {
+    let (inner, controls) = client_session::NetworkHandle::<()>::stub_with_control_sender();
+    let mut network = NetworkHandle::connected(inner, PathBuf::from("unused-test-endpoint"));
+    assert!(!network.worker_ended());
+    controls
+        .try_send(client_session::NetworkControlEvent::Stopped {
+            decode_error_count: 0,
+        })
+        .unwrap();
+    drop(controls);
+    assert!(!network.worker_ended());
+    network.control_events_mut().try_recv().unwrap();
+    assert!(network.worker_ended());
+    network.retire();
+    assert!(!network.worker_ended());
 }

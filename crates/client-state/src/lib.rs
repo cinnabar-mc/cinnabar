@@ -40,6 +40,11 @@ pub struct RuntimeSettings(pub ui::settings_state::SettingsState);
 #[derive(Clone, Debug, Default, Resource, Deref, DerefMut)]
 pub struct SemanticInputSnapshot(pub semantic_input::finalized::FinalizedInput);
 
+pub mod devices;
+pub use devices::{
+    ConnectedPhysicalDevices, DetectedGameplayInputMode, EffectiveGameplayInputMode,
+};
+
 /// Screen ownership published by the shell for the current gameplay frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Resource)]
 pub struct ScreenFocus {
@@ -51,12 +56,19 @@ pub struct ScreenFocus {
     pub absorbs_input: bool,
     /// The UI's cursor request, absent when there is no UI runtime.
     pub steals_mouse: Option<bool>,
+    /// Whether the top screen draws its own cursor in the OS pointer's place.
+    pub draws_cursor: bool,
 }
+
+/// Each frame replaces it whole from the open menu and UI, with or without a session.
+impl session_scope::ProcessScoped for ScreenFocus {}
 
 /// Menu-configured controls sampled by the shell for gameplay consumers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Resource)]
 pub struct GameplayScreenControls {
     pub pick_block_pressed: bool,
+    /// Ctrl is held, so picks without an ordered input edge request the target's data.
+    pub pick_block_with_data: bool,
     pub spyglass_mouse_damping: f32,
     pub spyglass_gamepad_damping: f32,
     /// Hide HUD (F1) is on, so gameplay overlays such as the block selection are not drawn.

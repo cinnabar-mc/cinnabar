@@ -1,7 +1,16 @@
 //! Main-pass colour retains sample coverage until the final resolve before post-processing.
 
+#[path = "scene_target/clear.rs"]
+pub(crate) mod clear;
 #[path = "scene_target/nodes.rs"]
 pub(crate) mod nodes;
+#[path = "scene_target/resolve_lut.rs"]
+pub(crate) mod resolve_lut;
+#[path = "scene_target/reuse.rs"]
+mod reuse;
+#[cfg(test)]
+#[path = "scene_target/reuse_tests.rs"]
+mod reuse_tests;
 #[cfg(test)]
 #[path = "scene_target/tests.rs"]
 mod tests;
@@ -15,7 +24,7 @@ use bevy::{
         Render, RenderApp, RenderSystems,
         camera::{CameraMainPassTextureFormats, ExtractedCamera},
         render_resource::*,
-        renderer::{RenderContext, RenderDevice},
+        renderer::{RenderAdapter, RenderContext, RenderDevice},
         view::{ExtractedView, ViewTarget},
     },
 };
@@ -28,7 +37,14 @@ pub(crate) struct SceneTarget {
     encoded: TextureView,
     linear: TextureView,
     format: TextureFormat,
+    /// Bevy's main textures when the scene draws into them; `None` when it owns `texture`.
+    main: Option<[reuse::MainColour; 2]>,
     resolved: AtomicBool,
+    /// The last opaque pass began without clearing colour; see `clear`.
+    skipped_clear: AtomicBool,
+    /// The final resolve was left for the first consumer of the resolved scene, or for a
+    /// composite that resolves the samples itself; see [`Self::ensure_resolved`].
+    pending: AtomicBool,
 }
 
 impl SceneTarget {
@@ -56,10 +72,11 @@ impl SceneTarget {
                     dimension: TextureDimension::D2,
                     format: encoded_format,
                     usage: TextureUsages::RENDER_ATTACHMENT
-                        | if samples == 1 {
-                            TextureUsages::COPY_SRC | TextureUsages::COPY_DST
-                        } else {
-                            TextureUsages::empty()
+                        | match samples {
+                            1 => TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+                            // The UI composite may resolve two samples through `resolve_lut`.
+                            2 => TextureUsages::TEXTURE_BINDING,
+                            _ => TextureUsages::empty(),
                         },
                     view_formats: view_formats.as_ref().map_or(&[], |formats| formats),
                 })
@@ -74,13 +91,17 @@ impl SceneTarget {
             encoded,
             linear,
             format,
+            main: None,
             resolved: AtomicBool::new(false),
+            skipped_clear: AtomicBool::new(false),
+            pending: AtomicBool::new(false),
         })
     }
 
-    /// Reuses the attachment until its dimensions, colour format or sample count changes.
+    /// Reuses an owned attachment until its dimensions, colour format or sample count changes.
     fn matches(&self, size: Extent3d, format: TextureFormat, samples: u32) -> bool {
-        self.texture.size() == size
+        self.main.is_none()
+            && self.texture.size() == size
             && self.format == format
             && self.texture.sample_count() == samples
     }
@@ -164,6 +185,12 @@ impl SceneTarget {
         self.resolve_attachment(destination, StoreOp::Discard)
     }
 
+    /// Whether the last opaque pass skipped its colour clear.
+    #[cfg(test)]
+    pub(crate) fn skipped_clear(&self) -> bool {
+        self.skipped_clear.load(Ordering::Relaxed)
+    }
+
     /// Lets overlays continue drawing after an effect has restored the scene colour.
     pub(crate) fn resume(&self) {
         self.resolved.store(false, Ordering::Relaxed);
@@ -172,6 +199,44 @@ impl SceneTarget {
     /// A retained attachment must resolve again even when the viewport is unchanged.
     fn begin_frame(&self) {
         self.resolved.store(false, Ordering::Relaxed);
+        self.pending.store(false, Ordering::Relaxed);
+    }
+
+    /// Ends the scene passes, leaving the final resolve pending when `lazy` and the samples are
+    /// still unresolved: every consumer of the resolved scene then calls
+    /// [`Self::ensure_resolved`] first, and the UI composite may resolve the samples itself.
+    pub(crate) fn finish_lazily(
+        &self,
+        context: &mut RenderContext,
+        world: &World,
+        target: &ViewTarget,
+        lazy: bool,
+    ) {
+        if lazy && !self.resolved.load(Ordering::Relaxed) && self.texture.sample_count() == 2 {
+            self.pending.store(true, Ordering::Relaxed);
+            return;
+        }
+        self.finish(context, world, target);
+    }
+
+    /// The two-sample scene's encoded view while its final resolve is still pending.
+    pub(crate) fn pending_samples(&self) -> Option<&TextureView> {
+        self.pending
+            .load(Ordering::Relaxed)
+            .then_some(&self.encoded)
+    }
+
+    /// Resolves a pending final resolve now, before a consumer reads or writes the view's main
+    /// texture; otherwise does nothing.
+    pub(crate) fn ensure_resolved(
+        &self,
+        context: &mut RenderContext,
+        world: &World,
+        target: &ViewTarget,
+    ) {
+        if self.pending.swap(false, Ordering::Relaxed) {
+            self.finish(context, world, target);
+        }
     }
 
     /// Makes the completed scene available to single-sample post-processing without a draw.
@@ -180,11 +245,7 @@ impl SceneTarget {
             return;
         }
         if self.texture.sample_count() == 1 {
-            context.command_encoder().copy_texture_to_texture(
-                self.texture.as_image_copy(),
-                target.main_texture().as_image_copy(),
-                self.texture.size(),
-            );
+            self.copy_to_main(context, target);
             self.resolved.store(true, Ordering::Relaxed);
             return;
         }
@@ -212,7 +273,8 @@ pub(crate) fn install(app: &mut App) {
     app.sub_app_mut(RenderApp)
         .init_resource::<WithheldSamples>()
         .init_resource::<MultisampleFallback>()
-        .add_systems(Render, render_systems());
+        .add_systems(Render, render_systems())
+        .add_systems(bevy::render::RenderStartup, resolve_lut::init);
 }
 
 #[derive(Resource)]
@@ -253,6 +315,10 @@ fn render_systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::S
         prepare_scene_targets
             .in_set(RenderSystems::PrepareResources)
             .after(prepare_view_targets),
+        resolve_lut::build
+            .in_set(RenderSystems::PrepareResources)
+            .run_if(resource_exists::<resolve_lut::ResolveLutBuilder>)
+            .run_if(not(resource_exists::<resolve_lut::ResolveLut>)),
     )
         .into_configs()
 }
@@ -300,7 +366,8 @@ fn restore_view_samples(mut withheld: ResMut<WithheldSamples>, mut views: Query<
     }
 }
 
-/// The AA-off path transfers encoded bytes into Bevy's post-processing image.
+/// The AA-off path transfers encoded bytes into Bevy's post-processing image, unless the scene
+/// draws into that image.
 /// Only cameras still missing the usage are written, so settled cameras are not marked changed.
 fn admit_copy_destination(mut cameras: Query<&mut CameraMainTextureUsages, With<Camera3d>>) {
     for mut usages in &mut cameras {
@@ -314,6 +381,17 @@ fn admit_copy_destination(mut cameras: Query<&mut CameraMainTextureUsages, With<
 /// into mismatched targets until an allocation succeeds.
 #[derive(Component)]
 pub(crate) struct SceneTargetUnavailable;
+
+/// Resolves `view`'s pending final scene resolve before a pass reads or writes its main
+/// texture. Every consumer of the resolved scene after [`ScenePass::Finish`] calls this.
+pub(crate) fn ensure_resolved(world: &World, view: Entity, context: &mut RenderContext) {
+    if let (Some(scene), Some(target)) = (
+        world.get::<SceneTarget>(view),
+        world.get::<ViewTarget>(view),
+    ) {
+        scene.ensure_resolved(context, world, target);
+    }
+}
 
 /// Whether a view's world passes must skip because its scene colour is unavailable.
 pub(crate) fn unavailable(world: &World, view: Entity) -> bool {
@@ -362,15 +440,18 @@ type SceneTargetView<'a> = (
     &'a ViewTarget,
     Option<&'a ExtractedCamera>,
     &'a Msaa,
-    Option<&'a SceneTarget>,
+    reuse::SeparateColourEffects,
+    Option<&'a mut SceneTarget>,
 );
 
-/// Keeps one bounded colour allocation per camera and drops stale camera resources.
+/// Keeps at most one bounded colour allocation per camera and drops stale camera resources.
+/// Without an adapter, no optional capability is assumed.
 pub(crate) fn prepare_scene_targets(
     mut commands: Commands,
     device: Res<RenderDevice>,
+    adapter: Option<Res<RenderAdapter>>,
     mut fallback: ResMut<MultisampleFallback>,
-    views: Query<SceneTargetView, With<Camera3d>>,
+    mut views: Query<SceneTargetView, With<Camera3d>>,
     removed: Query<Entity, (With<SceneTarget>, Without<ViewTarget>)>,
     mut failed: Local<FailedRequests<(Extent3d, TextureFormat, u32)>>,
 ) {
@@ -378,15 +459,34 @@ pub(crate) fn prepare_scene_targets(
         commands.entity(entity).remove::<SceneTarget>();
     }
     failed.retain(|view| views.contains(view));
-    for (entity, target, camera, msaa, previous) in &views {
+    let flags = adapter.map_or(wgpu::DownlevelFlags::empty(), |adapter| {
+        adapter.get_downlevel_capabilities().flags
+    });
+    for (entity, target, camera, msaa, effects, previous) in &mut views {
         let size = target.main_texture().size();
         let format = target.main_texture_format();
         let samples = msaa.samples();
-        if previous.is_some_and(|scene| scene.matches(size, format, samples)) {
-            previous.unwrap().begin_frame();
+        let in_main = reuse::allowed(target, flags, samples, effects);
+        let reused = previous.is_some_and(|mut scene| {
+            let current = if in_main {
+                scene.follow_main(target)
+            } else {
+                scene.matches(size, format, samples)
+            };
+            if current {
+                scene.begin_frame();
+            }
+            current
+        });
+        if reused {
             continue;
         }
         let mut view = commands.entity(entity);
+        if in_main {
+            view.insert(SceneTarget::in_main(target))
+                .remove::<SceneTargetUnavailable>();
+            continue;
+        }
         match failed.attempt(entity, (size, format, samples), || {
             SceneTarget::new(&device, size, format, samples)
         }) {
@@ -415,6 +515,11 @@ pub(crate) enum ScenePass {
 
 #[derive(Resource)]
 struct PassesInstalled;
+
+/// Whether [`nodes::scene_opaque`] replaces the stock opaque pass in this render world.
+pub(crate) fn opaque_pass_installed(world: &World) -> bool {
+    world.contains_resource::<PassesInstalled>()
+}
 
 /// Orders GPU submissions even when their systems only read ECS components.
 pub(crate) fn order_camera_stages(schedule: &mut bevy::ecs::schedule::Schedule) {

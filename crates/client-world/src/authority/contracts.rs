@@ -135,14 +135,15 @@ pub enum CommittedControlEvent {
         movement_received: bool,
         underwater: Option<f64>,
         lava: Option<f64>,
-        /// Finite `minecraft:air_drag_modifier` current.
-        air_drag_modifier: Option<f32>,
+        modifiers: MovementModifiers,
         /// Local input tick the server stamped; zero when unstamped.
         tick: u64,
     },
     MovePlayer {
         sequence: u64,
         movement: MovePlayerEvent,
+        /// Whether the riding ID resolved to an actor at this packet's ordered commit.
+        riding_actor_resolved: bool,
         resolved: ResolvedServerPosition,
         source_cohort: Option<ViewCohort>,
     },
@@ -170,6 +171,8 @@ pub enum CommittedControlEvent {
     LocalActorMove {
         sequence: u64,
         movement: protocol::ActorMoveEvent,
+        /// Yaw and pitch after merging the axes the move left out.
+        aim: [f32; 2],
         resolved: ResolvedServerPosition,
     },
     /// A server-predicted movement effect (firework glide boost and similar)
@@ -248,6 +251,11 @@ pub enum CommittedUiEvent {
         sequence: u64,
         dimension_epoch: u64,
         event: protocol::FormRequestEvent,
+    },
+    /// A request for the block command block editor, with the same dimension fence as a form.
+    OpenCommandBlock {
+        dimension_epoch: u64,
+        position: [i32; 3],
     },
     Ui {
         sequence: u64,

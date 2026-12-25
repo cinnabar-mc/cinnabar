@@ -1,5 +1,5 @@
 //! GPU-driven opaque terrain culling: persistent per-slot records, a compute cull with
-//! two-phase Hi-Z occlusion, and compacted multi-draw-indirect submission.
+//! two-phase current-frame occlusion, and compacted multi-draw-indirect submission.
 //!
 //! Count-capable backends consume the compacted count directly; culled pipelines fetch each
 //! command's base vertex and first instance from a vertex buffer, so DX12 count draws, which
@@ -23,8 +23,12 @@ mod order;
 #[cfg(test)]
 mod pixel_tests;
 mod prepare;
+pub(in crate::chunk) mod publication;
 mod queue;
+mod raster;
 pub(in crate::chunk) use queue::GpuCullQueue;
+#[cfg(test)]
+mod recovery_tests;
 mod slots;
 pub(in crate::chunk) mod storage;
 #[cfg(test)]
@@ -33,6 +37,7 @@ pub(in crate::chunk) mod unit_mask;
 #[cfg(test)]
 mod vendor_tests;
 mod visibility_admission;
+mod work_admission;
 
 use bevy::{
     camera::{primitives::Frustum, visibility::RenderLayers},
@@ -50,8 +55,6 @@ pub(in crate::chunk) use node::{DrawGpuCulledCommands, draw_function_ids, instal
 pub(in crate::chunk) use prepare::ChunkHiddenEntities;
 use prepare::{GpuCull, extract_hidden_chunks, prepare_gpu_cull, upload_gpu_cull};
 
-/// Forces the CPU culling path for A/B measurement.
-const CPU_CULLING_ENV: &str = "CINNABAR_CPU_CULLING";
 /// ARM's PCI vendor ID, reported by Mali adapters.
 const ARM_MALI_VENDOR_ID: u32 = 0x13B5;
 /// Imagination Technologies' PCI vendor ID, reported by PowerVR adapters.
@@ -131,7 +134,7 @@ pub(in crate::chunk) struct GpuCullFrame {
 }
 
 pub(in crate::chunk) fn install(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+    let Some(render_app) = app.get_sub_app(RenderApp) else {
         return;
     };
     let (Some(device), Some(adapter)) = (
@@ -144,7 +147,7 @@ pub(in crate::chunk) fn install(app: &mut App) {
     let unstable = gpu_cull_unstable(info.vendor);
     let forced_cpu = cpu_culling_required(
         info.vendor,
-        env_compat::var_os(CPU_CULLING_ENV).is_some_and(|value| value != "0"),
+        std::env::var_os(render_api::CPU_CULLING_ENV).is_some_and(|value| value != "0"),
         &device.limits(),
     );
     let draw_mode = select_chunk_draw_mode(
@@ -160,6 +163,12 @@ pub(in crate::chunk) fn install(app: &mut App) {
         forced_cpu,
         &device.limits(),
     );
+    let raster = std::env::var_os(raster::RASTER_ENV).is_some_and(|value| value == "1")
+        && raster::supported(
+            info.backend,
+            device.features(),
+            adapter.get_downlevel_capabilities().flags,
+        );
     let support = GpuCullSupport(submission.is_some());
     let direct = DirectOcclusionSupport(direct_occlusion_supported(
         draw_mode,
@@ -171,10 +180,24 @@ pub(in crate::chunk) fn install(app: &mut App) {
         ?draw_mode,
         gpu_cull = ?submission,
         direct_occlusion = direct.0,
+        raster_occlusion = raster,
         forced_cpu,
         gpu_cull_unstable = unstable,
         "terrain draw path"
     );
+    app.insert_resource(render_scene::TerrainDrawPath {
+        draw_mode: diagnostic_draw_mode(draw_mode),
+        culling: if support.0 {
+            render_scene::TerrainCulling::Gpu
+        } else if direct.0 {
+            render_scene::TerrainCulling::GpuReadback
+        } else {
+            render_scene::TerrainCulling::Cpu
+        },
+    });
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
     render_app
         .insert_resource(support)
         .insert_resource(direct)
@@ -193,9 +216,15 @@ pub(in crate::chunk) fn install(app: &mut App) {
         return;
     };
     let worker_device = device.clone();
-    crate::deferred_resource::install(render_app, move || GpuCull::new(&worker_device, submission));
+    crate::deferred_resource::install(render_app, move || {
+        let mut cull = GpuCull::new(&worker_device, submission);
+        if raster {
+            cull.enable_raster();
+        }
+        cull
+    });
     render_app
-        .init_resource::<feedback::GpuCullFeedback>()
+        .insert_resource(feedback::GpuCullFeedback::from_env())
         .init_resource::<ChunkHiddenEntities>()
         .add_systems(ExtractSchedule, extract_hidden_chunks)
         .add_systems(
@@ -243,15 +272,15 @@ fn reset_gpu_cull_frame(mut frame: ResMut<GpuCullFrame>, cull: Option<ResMut<Gpu
 
 /// Picks the GPU-culled view: the lowest-id unmirrored perspective view on render layer 0.
 pub(in crate::chunk) fn select_gpu_cull_view<'a>(
-    candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView, bool)>,
+    candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView)>,
     eligible: impl Fn(Entity) -> bool,
 ) -> Option<Entity> {
     candidates
         .into_iter()
-        .filter(|&(entity, _, view, enhanced)| {
-            pipeline::solid::solid_cull_camera(view, enhanced).is_some() && eligible(entity)
+        .filter(|&(entity, _, view)| {
+            pipeline::solid::solid_cull_camera(view).is_some() && eligible(entity)
         })
-        .min_by_key(|(_, main, _, _)| main.id().to_bits())
+        .min_by_key(|(_, main, _)| main.id().to_bits())
         .map(|(entity, ..)| entity)
 }
 

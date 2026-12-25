@@ -15,6 +15,7 @@
 
 mod anim;
 mod bind;
+mod bound_tree;
 mod catalog;
 mod component;
 mod context;
@@ -39,6 +40,7 @@ mod resolve;
 pub mod rounded;
 mod scene;
 mod screens;
+pub mod scrollbar;
 mod sidecar;
 mod sprite;
 mod state;
@@ -55,18 +57,19 @@ static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
 
 pub use anim::{
     AnimEvent, AnimGraph, AnimKind, AnimNode, Animated, AnimationRecord, Animator, ControlAnims,
-    Easing, FlipWrite, NodeAnim, Written,
+    Easing, FlipWrite, GeometryLayout, Motion, NodeAnim, Written,
 };
 pub use bind::{
     BindState, CUSTOM_CONTROL_INSTANCE_KEY, CollectionItem, ControlLibrary, DataSource,
     EmptyLibrary, FactoryItem, bind, bind_incremental, bind_reporting, bind_shared, bind_stateful,
-    rebind, scoped_key,
+    derives_from, rebind, scoped_key,
 };
-pub use catalog::{Catalog, ControlScope, LoadError, RawControl};
+pub use bound_tree::{BoundTree, LaidTree};
+pub use catalog::{Catalog, ControlScope, LoadError, ROOT_NAMESPACE, RawControl};
 pub use component::{
-    ButtonEvent, ButtonInput, CARET_BLINK_SECONDS, CARET_GLYPH, Components, Dispatch, Dispatcher,
-    EditMeta, PointerInput, ScreenEvent, SelectionWheelMeta, SliderMeta, SoundMeta, TextEdit,
-    TextType, ToggleManager, ToggleMeta, Widget,
+    ButtonEvent, ButtonInput, CARET_BLINK_SECONDS, CARET_GLYPH, Components, CyclerMeta, Dispatch,
+    Dispatcher, EditMeta, PointerInput, ScreenEvent, SelectionWheelMeta, SliderMeta, SoundMeta,
+    TextEdit, TextType, ToggleManager, ToggleMeta, TooltipMeta, TooltipPopup, Widget,
 };
 pub use context::Context;
 pub use emit::{
@@ -77,8 +80,8 @@ pub use env::Env;
 pub use expr::{AxisContext, Length, Resolved, Term, Unit, length_from_value, parse_length};
 pub use form::{
     ActionElement, ActionForm, BoundedCatalogLibrary, ButtonImage, CachedLibrary, CatalogLibrary,
-    CustomElement, CustomForm, FormButton, FormModel, FormRender, ModalForm, ResolveCache,
-    bind_form, bind_form_over, form_context, form_data_source, form_factory_id, form_screen_cancel,
+    CustomElement, CustomForm, FormButton, FormModel, FormRender, FormTemplates, ModalForm,
+    ResolveCache, bind_form, bind_form_over, form_context, form_data_source, form_factory_id,
     form_template, render_bound, render_bound_cached, render_bound_gated, render_form,
     render_form_with,
 };
@@ -98,7 +101,7 @@ pub use input::{
 };
 pub use label::{LabelShape, TextOptions};
 pub use layout::{
-    LaidOut, LayoutEnv, MeasureCache, Rect, SiblingKeys, TextMeasure, TextureSource, child_key,
+    LaidOut, LayoutEnv, MeasureCache, Rect, SiblingKeys, TextMeasure, child_key,
     grid_template_columns, layout, layout_with,
 };
 pub use layout_cache_key::LayoutCacheKey;
@@ -112,7 +115,8 @@ pub use screens::{
     rebind_screen, render_screen, resolve_screen, root_settings, screen_settings,
 };
 pub use sidecar::{
-    AsepriteFrame, NineSlice, TextureMeta, parse_aseprite_frames, parse_texture_meta,
+    AsepriteFrame, AsepriteSheet, NineSlice, TextureMeta, TextureSource, parse_aseprite_sheet,
+    parse_texture_meta,
 };
 pub use sprite::nine_slice;
 pub use state::{FocusMemory, LayoutReport, ScrollMetrics, ScrollRetained, ViewState};

@@ -33,7 +33,7 @@ impl UiPresentationRuntime {
     ) -> Result<(), UiPresentationError> {
         if !runtime.player_list_held()
             || runtime.ui_focused(player)
-            || self.menu_view.is_some()
+            || self.menu.menu_view.is_some()
             || self.loading_stage.is_some()
             || self
                 .screens
@@ -54,10 +54,10 @@ impl UiPresentationRuntime {
             .player_list
             .get_or_insert_with(PlayerList::default);
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &|_| None,
@@ -67,6 +67,7 @@ impl UiPresentationRuntime {
             next,
             renderers: &mut [],
         };
+        list.set_header(runtime.session.player_roster.level_name());
         list.paint(
             renderer,
             runtime.session.player_roster.rows(),

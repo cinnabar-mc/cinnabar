@@ -11,6 +11,8 @@ use protocol::{
 use sim::{BlockDestroyInfo, DestroyConditions, PaletteWorld};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
+pub mod target;
+
 /// Local effects emitted after a destroy was attached to its movement tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BlockBreakCue {
@@ -20,8 +22,17 @@ pub enum BlockBreakCue {
     },
 }
 
-/// Ticks between a completed destroy and the next start. Needs independent measurement.
-pub const DESTROY_DELAY_TICKS: u8 = 5;
+/// Time after a completed destroy before another may start.
+const DESTROY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+/// Whole ticks covering [`DESTROY_DELAY`]; the deadline falls on the last of them.
+pub const DESTROY_DELAY_TICKS: u8 =
+    (DESTROY_DELAY.as_nanos() / simulation_clock::TICK_DURATION.as_nanos()) as u8;
+const _: () = assert!(
+    DESTROY_DELAY
+        .as_nanos()
+        .is_multiple_of(simulation_clock::TICK_DURATION.as_nanos()),
+    "the destroy deadline must land on a tick",
+);
 /// Progress at which a non-instant destroy completes.
 const COMPLETION_THRESHOLD: f32 = 0.99999;
 /// Below this speed (blocks/s) a held Creative destroy waits out the delay;
@@ -75,6 +86,8 @@ pub struct DestroyTarget {
 pub struct ToolWear {
     pub current_damage: i32,
     pub break_damage: i32,
+    /// The tool breaks once its damage exceeds this; `None` when unknown.
+    pub maximum: Option<i32>,
 }
 
 /// The standalone `PlayerAction` emitted for an instant creative destroy.
@@ -110,6 +123,8 @@ pub struct SurvivalTickPayload {
     pub swing: bool,
     /// `(slot, predicted damage, stack network id)` of a worn held tool.
     pub wear: Option<(u8, i32, i32)>,
+    /// The exact held-slot change retained with a client-authoritative destroy.
+    pub destroy_change: Option<protocol::PredictedSlotChange>,
     /// The request carrying `wear`, once a request id is allocated.
     pub mine_block: Option<protocol::MineBlockRequest>,
     /// The block this tick's completion removes locally once the tick carries it.
@@ -133,23 +148,49 @@ impl SurvivalTickPayload {
         PlayerAuthInputInteractions,
         Option<protocol::MineBlockRequest>,
     ) {
+        let change = self.destroy_change;
         let block_interaction = self.destroy.map(|target| {
-            BlockItemInteraction::Destroy(BlockUseRequest {
-                hand: protocol::ItemUseHand::Mainhand,
-                block_position: target.position,
-                face: target.face,
-                selected_slot: target.selection.slot,
-                selected_item: target.selection.item,
-                player_position,
-                relative_hit: target.relative_hit,
-                block_runtime_id: u64::from(target.wire_runtime_id),
-            })
+            BlockItemInteraction::Destroy(
+                BlockUseRequest {
+                    hand: protocol::ItemUseHand::Mainhand,
+                    block_position: target.position,
+                    face: target.face,
+                    selected_slot: target.selection.slot,
+                    selected_item: target.selection.item,
+                    player_position,
+                    relative_hit: target.relative_hit,
+                    block_runtime_id: u64::from(target.wire_runtime_id),
+                },
+                change,
+            )
         });
         let interactions = PlayerAuthInputInteractions {
             block_actions: self.actions,
             block_interaction,
         };
         (interactions, self.mine_block)
+    }
+
+    /// Attaches the payload once and retains only inventory effects its carrier accepted.
+    pub(crate) fn attach(
+        self,
+        ticker: &mut MovementTicker,
+        tick: u64,
+        admitted: &mut MiningAdmission,
+    ) -> bool {
+        let change = self
+            .destroy
+            .as_ref()
+            .map(|target| target.selection.slot)
+            .zip(self.destroy_change.clone());
+        let request = self.mine_block.map(|request| request.request_id());
+        if ticker.attach_survival_mining(tick, self) {
+            admitted.slot_changes.extend(change);
+            true
+        } else {
+            admitted.cancelled_requests.extend(request);
+            false
+        }
     }
 
     /// Allocates the inventory request for valid tool wear when a tick can carry it.
@@ -180,11 +221,42 @@ impl SurvivalTickPayload {
     }
 }
 
+/// Inventory effects of mining payloads admitted to their exact movement carriers.
+#[derive(Debug, Default)]
+pub struct MiningAdmission {
+    cancelled_requests: Vec<i32>,
+    slot_changes: Vec<(u8, protocol::PredictedSlotChange)>,
+}
+
+impl MiningAdmission {
+    /// Whether [`Self::settle_inventory`] has nothing to apply.
+    pub fn is_empty(&self) -> bool {
+        self.cancelled_requests.is_empty() && self.slot_changes.is_empty()
+    }
+
+    /// Applies accepted slot changes and forgets mining requests without a carrier.
+    pub fn settle_inventory(self, ledger: &mut inventory::PlayerInventoryLedger) {
+        for request in self.cancelled_requests {
+            ledger.cancel_mining_request(request);
+        }
+        for (slot, change) in self.slot_changes {
+            ledger.settle_destroy_slot_change(slot, &change);
+        }
+    }
+
+    /// Combines effects produced by ordered presses and held mining in one frame.
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.cancelled_requests.extend(other.cancelled_requests);
+        self.slot_changes.extend(other.slot_changes);
+    }
+}
+
 /// The player's motion over one stepped tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TickMotion {
+    /// Ground contact before this tick's movement, which the destroy step precedes.
     pub on_ground: bool,
-    /// Distance moved this tick, in blocks.
+    /// Distance the previous tick moved, in blocks.
     pub moved: f32,
 }
 
@@ -224,6 +296,7 @@ impl Destroying {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DestroyMachine {
     destroying: Option<Destroying>,
+    /// Ticks left until the destroy deadline; it is reached when this steps down to zero.
     delay: u8,
     pending_abort: Option<([i32; 3], u8)>,
     /// Blocks travelled toward the next moving Creative destroy.
@@ -256,8 +329,8 @@ impl DestroyMachine {
         if let Some((position, percent)) = self.pending_abort.take() {
             payload.push(BlockActionKind::AbortDestroy, position, percent);
         }
-        let delayed = self.delay > 0;
-        self.delay = self.delay.saturating_sub(1);
+        let remaining = self.delay;
+        self.delay = remaining.saturating_sub(1);
         let target = match input {
             DestroyInput::Held(Some(target)) | DestroyInput::Continue(Some(target))
                 if !matches!(input, DestroyInput::Continue(_))
@@ -283,7 +356,7 @@ impl DestroyMachine {
                 return payload;
             }
         };
-        self.advance(&mut payload, target, motion, authority, delayed);
+        self.advance(&mut payload, target, motion, authority, remaining);
         if authority == BlockBreakingAuthority::Client && self.destroying.is_some() {
             // Every held tick that keeps a client-authoritative destroy reports its target once,
             // after any start, stop or retarget, including delay and completion ticks.
@@ -292,16 +365,24 @@ impl DestroyMachine {
         payload
     }
 
-    /// Advances a held destroy on `target`, after any pending abort.
+    /// Advances a held destroy on `target`, after any pending abort. `remaining` is the
+    /// delay counter before this tick stepped it.
     fn advance(
         &mut self,
         payload: &mut SurvivalTickPayload,
         target: &DestroyTarget,
         motion: TickMotion,
         authority: BlockBreakingAuthority,
-        delayed: bool,
+        remaining: u8,
     ) {
         let creative_continue = target.instant && self.destroying.is_some();
+        // A survival start may land on the deadline tick; a held Creative destroy repeats
+        // only once the deadline has passed.
+        let delayed = if creative_continue {
+            remaining > 0
+        } else {
+            remaining > 1
+        };
         if delayed && !creative_continue {
             return;
         }
@@ -378,8 +459,8 @@ impl DestroyMachine {
     }
 
     /// The destroy stays active on the broken block, so the next target continues it.
-    /// A server-authoritative destroy of a block with hardness requests the tool's new
-    /// durability, only when the destroy actually damages it.
+    /// A destroy that damages the held tool reports its new damage: a mining request under
+    /// server authority, the transaction's slot change under client authority.
     fn complete(
         &mut self,
         payload: &mut SurvivalTickPayload,
@@ -389,17 +470,13 @@ impl DestroyMachine {
     ) {
         match authority {
             BlockBreakingAuthority::Server => {
-                let worn = target.block.is_some_and(|block| block.hardness > 0.0);
-                payload.wear = target
-                    .wear
-                    .filter(|wear| worn && wear.break_damage > 0)
-                    .map(|wear| {
-                        (
-                            target.selection.slot,
-                            wear.current_damage.saturating_add(wear.break_damage),
-                            target.selection.item.stack_network_id(),
-                        )
-                    });
+                payload.wear = worn_damage(target).map(|damage| {
+                    (
+                        target.selection.slot,
+                        damage,
+                        target.selection.item.stack_network_id(),
+                    )
+                });
                 if continued {
                     payload.push(
                         BlockActionKind::ContinueDestroy,
@@ -416,6 +493,18 @@ impl DestroyMachine {
             BlockBreakingAuthority::Client => {
                 payload.push(BlockActionKind::StopDestroy, [0; 3], 0);
                 payload.destroy = Some(target.clone());
+                payload.destroy_change = worn_damage(target).and_then(|damage| {
+                    let legacy_request_id = protocol::next_legacy_request_id()?;
+                    Some(protocol::PredictedSlotChange {
+                        legacy_request_id,
+                        from: target.selection.item.clone(),
+                        to: target.selection.item.worn(
+                            damage,
+                            target.wear?.maximum,
+                            legacy_request_id,
+                        )?,
+                    })
+                });
             }
         }
         if target.instant {
@@ -435,8 +524,15 @@ impl DestroyMachine {
     }
 }
 
-/// Wall-clock spacing between block-diagnostic lines while an attack is held.
-const BLOCKED_MINING_LOG_THROTTLE_MILLIS: u64 = 2000;
+/// The held tool's damage after destroying `target`, when the destroy damages it: only blocks
+/// with hardness wear tools, and a spared Unbreaking roll leaves the stack unchanged.
+fn worn_damage(target: &DestroyTarget) -> Option<i32> {
+    let hard = target.block.is_some_and(|block| block.hardness > 0.0);
+    target
+        .wear
+        .filter(|wear| hard && wear.break_damage > 0)
+        .map(|wear| wear.current_damage.saturating_add(wear.break_damage))
+}
 
 /// Destroy sequencing bound to the current position authority.
 #[derive(Debug, Default)]
@@ -444,8 +540,9 @@ pub struct SurvivalMiningRuntime {
     machine: DestroyMachine,
     last_stepped_tick: Option<u64>,
     position_authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
-    last_blocked_log_millis: Option<u64>,
     break_cues: Vec<BlockBreakCue>,
+    /// A break already applied to the world, waiting for the tick that carries it.
+    predicted: Option<(u64, SurvivalTickPayload)>,
 }
 
 impl SurvivalMiningRuntime {
@@ -461,7 +558,7 @@ impl SurvivalMiningRuntime {
 
     /// Steps every unsent tick once and retains its destroy work on that sample,
     /// including silent progress or delay, so later presses cannot precede it.
-    /// Returns requests no tick carried; a break is predicted only after attachment.
+    /// Returns inventory effects for settlement; a break is predicted only after attachment.
     pub fn step_ticks(
         &mut self,
         ticker: &mut MovementTicker,
@@ -470,39 +567,49 @@ impl SurvivalMiningRuntime {
         mut swing: impl FnMut(u64),
         mut request_id: impl FnMut(u8, i32) -> Option<i32>,
         mut predict_break: impl FnMut([i32; 3]),
-    ) -> Vec<i32> {
-        let mut unsent = Vec::new();
+    ) -> MiningAdmission {
+        let mut admitted = MiningAdmission::default();
         self.synchronize(ticker.interaction_authority_identity());
         let ticks = ticker.unstepped_interaction_ticks(self.last_stepped_tick);
         let Some(&(newest, _)) = ticks.last() else {
-            return unsent;
+            return admitted;
         };
         if ticker.settling_position_authority() {
             // These ticks stay queued until earlier inputs are confirmed; step them then.
-            return unsent;
+            return admitted;
         }
         self.last_stepped_tick = Some(newest);
         if !ticker.accepts_block_interactions() {
             // Withheld ticks never reach the server, so neither may their actions.
             self.machine.interrupt();
-            return unsent;
+            self.predicted = None;
+            return admitted;
         }
         for (tick, motion) in ticks {
+            if let Some((_, mut payload)) =
+                self.predicted.take_if(|(predicted, _)| *predicted <= tick)
+            {
+                payload.assign_request(&mut request_id);
+                if payload.swing {
+                    swing(tick);
+                }
+                if payload.attach(ticker, tick, &mut admitted) {
+                    break;
+                }
+                self.machine.interrupt();
+                continue;
+            }
             let maintaining = self.machine != DestroyMachine::default();
             let mut payload = self.machine.step(input, motion, authority);
             payload.assign_request(&mut request_id);
             if payload.swing {
                 swing(tick);
             }
-            let mine_block = payload
-                .mine_block
-                .as_ref()
-                .map(|request| request.request_id());
             let broken = payload.broken;
             if payload.is_empty() && !maintaining && self.machine == DestroyMachine::default() {
                 continue;
             }
-            if ticker.attach_survival_mining(tick, payload) {
+            if payload.attach(ticker, tick, &mut admitted) {
                 broken.into_iter().for_each(&mut predict_break);
                 if let Some(position) = broken {
                     if let DestroyInput::Held(Some(target)) | DestroyInput::Continue(Some(target)) =
@@ -518,10 +625,9 @@ impl SurvivalMiningRuntime {
             } else {
                 // A tick that cannot carry its actions desynchronizes the server's view.
                 self.machine.interrupt();
-                unsent.extend(mine_block);
             }
         }
-        unsent
+        admitted
     }
 
     /// Carries existing destroy cleanup before a refusal, committing both only after attachment.
@@ -586,17 +692,52 @@ impl SurvivalMiningRuntime {
         }
     }
 
-    /// Predicts an admitted instant start between ticks; its queue entry retains the payload.
+    /// Destroys a held block ahead of the movement tick that finishes it, so that tick already
+    /// moves without the block. Ticks that finish nothing are left to [`Self::step_ticks`].
+    pub(crate) fn predict_held(
+        &mut self,
+        ticker: &MovementTicker,
+        input: DestroyInput<'_>,
+        on_ground: bool,
+        authority: BlockBreakingAuthority,
+    ) -> Option<[i32; 3]> {
+        self.synchronize(ticker.interaction_authority_identity());
+        let (DestroyInput::Held(Some(target)) | DestroyInput::Continue(Some(target))) = input
+        else {
+            return None;
+        };
+        if self.predicted.is_some()
+            || !ticker
+                .unstepped_interaction_ticks(self.last_stepped_tick)
+                .is_empty()
+        {
+            return None;
+        }
+        let tick = ticker.next_break_tick()?;
+        let mut machine = self.machine.clone();
+        let payload = machine.step(input, ticker.motion_before_tick(tick, on_ground), authority);
+        let position = payload.broken?;
+        self.machine = machine;
+        self.break_cues.push(BlockBreakCue::Break {
+            position,
+            block_runtime_id: target.runtime_id as i32,
+        });
+        self.predicted = Some((tick, payload));
+        Some(position)
+    }
+
+    /// Predicts an admitted instant start ahead of the next movement tick; its queue entry
+    /// retains the payload.
     pub(crate) fn predict_press(
         &mut self,
         ticker: &MovementTicker,
         target: &DestroyTarget,
         authority: BlockBreakingAuthority,
     ) -> Option<(u64, SurvivalTickPayload)> {
-        if self.machine.destroying.is_some() || !ticker.accepts_block_interactions() {
+        if self.machine.destroying.is_some() || self.predicted.is_some() {
             return None;
         }
-        let sample = ticker.between_ticks_sample()?;
+        let tick = ticker.next_break_tick()?;
         let (machine, payload) = self.preview_press(
             target,
             TickMotion {
@@ -613,7 +754,9 @@ impl SurvivalMiningRuntime {
             position,
             block_runtime_id: target.runtime_id as i32,
         });
-        Some((sample.tick, payload))
+        // The press follows every completed tick, so none of them mines.
+        self.last_stepped_tick = Some(ticker.completed_tick());
+        Some((tick, payload))
     }
 
     /// A predicted press's carrier already includes the break; later catch-up ticks must not repeat it.
@@ -629,6 +772,7 @@ impl SurvivalMiningRuntime {
             .filter(|previous| *previous != identity)
         {
             self.last_stepped_tick = None;
+            self.predicted = None;
             if session == identity.0 {
                 self.machine.interrupt();
             } else {
@@ -636,31 +780,6 @@ impl SurvivalMiningRuntime {
             }
         }
         self.position_authority = Some(identity);
-    }
-
-    /// Emits one throttled line naming the gate that blocked a held-attack break.
-    pub fn log_blocked_mining(
-        &mut self,
-        now_millis: u64,
-        reason: &'static str,
-        caps: Option<GameModeCapabilities>,
-        authority: Option<BlockBreakingAuthority>,
-    ) {
-        let due = self.last_blocked_log_millis.is_none_or(|last| {
-            now_millis.saturating_sub(last) >= BLOCKED_MINING_LOG_THROTTLE_MILLIS
-        });
-        if !due {
-            return;
-        }
-        self.last_blocked_log_millis = Some(now_millis);
-        tracing::debug!(
-            target: "cinnabar::survival_mining",
-            reason,
-            game_mode_known = caps.is_some(),
-            can_mine = caps.is_some_and(|caps| caps.can_mine),
-            authority = ?authority,
-            "held attack produced no block break",
-        );
     }
 }
 
@@ -673,25 +792,6 @@ pub fn mining_active(
     snapshot_present: bool,
 ) -> bool {
     focused && snapshot_present && caps.is_some_and(|caps| caps.can_mine)
-}
-
-/// Why a held attack yielded no destroy target, for the throttled diagnostic.
-pub fn blocked_mining_reason(
-    caps: Option<GameModeCapabilities>,
-    focused: bool,
-    snapshot_present: bool,
-    actor_in_front: bool,
-    target_found: bool,
-) -> Option<&'static str> {
-    match caps {
-        None => Some("game mode unknown"),
-        Some(caps) if !caps.can_mine => Some("can_mine=false for this game mode"),
-        _ if !focused => Some("window or menu not focused"),
-        _ if !snapshot_present => Some("no input snapshot yet"),
-        _ if actor_in_front => Some("an actor in front owns the press"),
-        _ if !target_found => Some("no breakable block in reach"),
-        _ => None,
-    }
 }
 
 /// Admitted attack items block local creative destroy prediction.

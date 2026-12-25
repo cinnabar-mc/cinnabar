@@ -8,10 +8,13 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use launcher::local_worlds::world::{PrefsUpdate, WorldThumbnail};
+use launcher::local_worlds::{
+    packs::{PackFile, PackKind, StagedPack, WorldPacks},
+    world::{PrefsUpdate, WorldThumbnail},
+};
 use launcher_host::desktop::picker::{self, Filter};
 use launcher_host::local_worlds::{
-    CoreLink, CoreRoute, Manager, WORLD_ARCHIVE_EXTENSION, WorldError,
+    CoreLink, CoreRoute, MAX_PACK_ARCHIVE_BYTES, Manager, WORLD_ARCHIVE_EXTENSION, WorldError,
 };
 
 use super::model::{Effect, Event};
@@ -26,6 +29,23 @@ const WORLD_FILES: Filter = Filter {
     unavailable_hint: "Drop a world file onto the Worlds tab to import it.",
     max_bytes: None,
 };
+
+/// The picker for packs of `kind`.
+const fn pack_files(kind: PackKind) -> Filter {
+    Filter {
+        title: match kind {
+            PackKind::Resource => "Add resource pack",
+            PackKind::Behaviour => "Add behaviour pack",
+        },
+        name: match kind {
+            PackKind::Resource => "Resource packs",
+            PackKind::Behaviour => "Behaviour packs",
+        },
+        extensions: &resource_pack::PACK_IMPORT_EXTENSIONS,
+        unavailable_hint: "Packs can also be copied into the world's folder and added to its pack list file.",
+        max_bytes: Some(MAX_PACK_ARCHIVE_BYTES),
+    }
+}
 
 /// Work kept on the local-world worker, including thumbnail persistence.
 enum Request {
@@ -105,7 +125,8 @@ impl WorldsClient {
             .spawn(move || {
                 manager.reclaim_abandoned_imports();
                 let mut loaded = HashSet::new();
-                while let Ok(request) = effect_rx.recv() {
+                let mut queued = None;
+                while let Ok(request) = queued.take().map_or_else(|| effect_rx.recv(), Ok) {
                     let effect = match request {
                         Request::Effect(effect) => effect,
                         Request::SaveThumbnail { id, image } => {
@@ -120,9 +141,13 @@ impl WorldsClient {
                         Effect::PollStatus => crossbeam_channel::select! {
                             recv(changes) -> _ => {}
                             recv(routed) -> _ => {}
+                            recv(effect_rx) -> request => queued = request.ok(),
                             default(poll_delay) => {}
                         },
-                        Effect::PollPrefs => thread::sleep(poll_delay),
+                        Effect::PollPrefs => crossbeam_channel::select! {
+                            recv(effect_rx) -> request => queued = request.ok(),
+                            default(poll_delay) => {}
+                        },
                         _ => {}
                     }
                     let preferences = matches!(
@@ -259,6 +284,52 @@ fn execute(
                 errors: vec![error],
             },
         },
+        Effect::LoadPacks(id) => packs_event(id.clone(), manager.packs(&id)),
+        // Android's picked file is a private copy removed once this request ends, before the world
+        // is created.
+        Effect::StagePack(_, form) if cfg!(target_os = "android") => Event::PackStageFailed(
+            form,
+            "Add packs from Edit world once the world is created.".to_owned(),
+        ),
+        Effect::StagePack(kind, form) => match picker::pick(&pack_files(kind)) {
+            Ok(Some(file)) => {
+                let path = file.as_ref().to_path_buf();
+                match manager.preview_pack(kind, &path, cancelled) {
+                    Ok(pack) => Event::PackStaged(
+                        form,
+                        Some(StagedPack {
+                            file: PackFile { kind, path },
+                            pack,
+                        }),
+                    ),
+                    Err(error) => {
+                        bevy::log::warn!(%error, "could not read a pack for a new world");
+                        Event::PackStageFailed(form, capitalized(error.public_message()))
+                    }
+                }
+            }
+            Ok(None) => Event::PackStaged(form, None),
+            Err(message) => Event::PackStageFailed(form, message),
+        },
+        Effect::AddPack { id, kind } => match picker::pick(&pack_files(kind)) {
+            Ok(Some(file)) => {
+                let result = manager.add_pack(&id, kind, file.as_ref(), cancelled);
+                packs_event(id, result)
+            }
+            // A cancelled dialog changes nothing; the answer ends the menu's wait.
+            Ok(None) => packs_event(id.clone(), manager.packs(&id)),
+            Err(message) => Event::PackFailed { id, message },
+        },
+        Effect::FindPack { id, kind, pack } => {
+            let roots = launcher_host::minecraft_import::game_data_roots();
+            packs_event(id.clone(), manager.find_pack(&id, kind, &pack, &roots))
+        }
+        Effect::RemovePack { id, kind, pack } => {
+            packs_event(id.clone(), manager.remove_pack(&id, kind, &pack))
+        }
+        Effect::MovePack { id, kind, pack, to } => {
+            packs_event(id.clone(), manager.move_pack(&id, kind, &pack, to))
+        }
         Effect::PollStatus => Event::Status(route.status(manager)),
         Effect::Close => {
             manager.close();
@@ -268,16 +339,30 @@ fn execute(
             manager.leave();
             return None;
         }
-        Effect::SetPaused(paused) => {
-            let _ = manager.set_paused(paused);
-            return None;
-        }
-        Effect::Prepare => {
-            manager.prepare();
-            return None;
-        }
         Effect::OpenUrl(_) => return None,
     })
+}
+
+/// The menu's answer to a pack request on world `id`.
+fn packs_event(id: String, result: Result<WorldPacks, WorldError>) -> Event {
+    match result {
+        Ok(packs) => Event::Packs { id, packs },
+        Err(error) => {
+            bevy::log::warn!(%error, "could not change a world's packs");
+            Event::PackFailed {
+                id,
+                message: capitalized(error.public_message()),
+            }
+        }
+    }
+}
+
+/// Refusals are written to follow a file name; shown alone they start a sentence.
+fn capitalized(mut message: String) -> String {
+    if let Some(first) = message.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    message
 }
 
 /// Imports each file in turn; a refusal names its file.
@@ -379,7 +464,7 @@ mod tests {
             .create(&NewWorld {
                 name: "w".into(),
                 generator: Generator::Flat,
-                backend: Some(bridge::Backend::Dragonfly),
+                backend: Some(bridge::Backend::Bds),
                 ..NewWorld::default()
             })
             .expect("create");
@@ -396,6 +481,35 @@ mod tests {
         assert_eq!(manager.status().state, bridge::WorldState::Idle);
     }
 
+    /// A pending poll must not hold a later settings request until its timeout.
+    #[test]
+    fn pending_polls_wake_for_queued_work() {
+        for poll in [Effect::PollStatus, Effect::PollPrefs] {
+            let worlds = tempfile::tempdir().expect("worlds folder");
+            let manager = launcher_host::local_worlds::open_store(worlds.path().to_path_buf())
+                .expect("manager");
+            let client = WorldsClient::spawn_polling(
+                manager,
+                worlds.path().join("no-core-here"),
+                Duration::from_secs(3600),
+            )
+            .expect("spawn worker");
+            client.send(poll);
+            client.send(Effect::List);
+            let mut received = Vec::new();
+            test_time::eventually_within(
+                Duration::from_secs(5),
+                "queued work after a poll",
+                || {
+                    received.extend(client.drain().into_iter().map(|reply| reply.event));
+                    received
+                        .iter()
+                        .any(|event| matches!(event, Event::Listed(_)))
+                },
+            );
+        }
+    }
+
     /// A status poll answers when the world changes instead of waiting out its delay.
     #[test]
     fn a_status_poll_answers_as_soon_as_the_world_changes() {
@@ -406,7 +520,7 @@ mod tests {
             .create(&NewWorld {
                 name: "w".into(),
                 generator: Generator::Flat,
-                backend: Some(bridge::Backend::Dragonfly),
+                backend: Some(bridge::Backend::Bds),
                 ..NewWorld::default()
             })
             .expect("create");

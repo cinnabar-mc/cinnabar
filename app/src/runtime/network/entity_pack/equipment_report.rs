@@ -90,7 +90,7 @@ fn cached_pack_custom_armor_draws_in_its_wearable_slot() {
     zips.sort();
     let (mut checked, mut drawn) = (0usize, 0usize);
     for path in zips {
-        let Some(view) = super::super::local_pack::local_pack_view_at(&path) else {
+        let Some(view) = client_packs::local_pack::local_pack_view_at(&path) else {
             continue;
         };
         let files = pack_runtime::entity_pack::collect::collect_files(&view, refs.as_ref(), None);
@@ -110,7 +110,7 @@ fn cached_pack_custom_armor_draws_in_its_wearable_slot() {
             })
             .take(8)
             .collect::<Vec<_>>();
-        // Textures past the pack's equipment texture budget leave their attachable undrawn.
+        // Textures past the pack's equipment pixel budget leave their attachable undrawn.
         let textured = |item: &str| {
             compiled.equipment_bindings.iter().any(|binding| {
                 binding.identifier.as_ref() == item
@@ -173,6 +173,7 @@ fn cached_pack_custom_armor_draws_in_its_wearable_slot() {
             runtime.set_session_items(Some(&items), None, Vec::new());
             let mut input = ActorEquipmentInput::default();
             input.armor[slot as usize] = Some(WornItem {
+                trim: None,
                 variant: Default::default(),
                 map_id: None,
                 shield_pattern: None,

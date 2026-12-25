@@ -1,6 +1,6 @@
 # Grants
 
-Every capability beyond the ungated basics is off until the player grants it. A personal mod with no grants can still run `init` and `frame`, set a HUD label, read the demo action, exchange cues and read its own remaining fuel. Gated imports check their grants, but denial is not always an error: some reads return none or an empty list. Others return an error such as `"clock capability denied"`. A personal mod can load with fewer grants than it requested and handle those denials.
+Every capability beyond the ungated basics is off until the player grants it. A personal mod with no grants can still run `init` and `frame`, set a HUD label, read the demo action, exchange cues, and read its own remaining fuel and the [server policy](how-mods-run.md#server-policy). Gated imports check their grants, but denial is not always an error: some reads return none or an empty list. Others return an error such as `"clock capability denied"`. A personal mod can load with fewer grants than it requested and handle those denials.
 
 ## How a grant is given
 
@@ -12,7 +12,7 @@ The flow is the player's, not the mod's:
 
 Some capabilities are marked sensitive in the permission list because they can change combat, movement or gameplay input: `camera`, `item_use`, `interaction`, `packet_delay`, `packets`, `controls`, `movement`, `commands`, `keys` and `inventory`. Expect players to read those twice.
 
-Server consent does not control personal-mod grants. A personal mod runs under its player's grants in local and remote worlds alike. Paired mods are different: the server offers the client part, and its permissions are declared in the project — see [Paired mods](paired-mods.md).
+Server consent does not control personal-mod grants. A personal mod runs under its player's grants in local and remote worlds alike. A server can stop a mod on its connection through its [policy](how-mods-run.md#server-policy), but it can never add, remove or change a grant. Paired mods are different: the server offers the client part, and its permissions are declared in the project — see [Paired mods](paired-mods.md).
 
 ### Declaring the request
 
@@ -30,12 +30,13 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `clock` | Clock | `clock.read-local-time` |
 | `environment` | Environment | Visual time and weather overrides, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
-| `players` | Player poses | Remote player rows in actor reads and gameplay frames; per-actor presentation rows for players |
-| `entities` | Entities | Non-player actor rows and `gameplay.read-mobs` |
-| `hud` | HUD | HUD surfaces, nametag and annotation policy, hurt overlay, tooltip lines, chat actions |
+| `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
+| `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
+| `hud` | HUD | HUD surfaces, nametag style and rules, annotation policy, actor tints, tooltip lines, chat actions |
+| `audio` | Sound filtering | Sound handlers, which observe and cancel local playback requests |
 | `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks |
-| `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, teleport aim preservation |
-| `interaction` | Attack reach | Bounded attack reach and held-attack press pulses |
+| `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, teleport handlers |
+| `interaction` | Attack reach | Bounded attack reach, held-attack press pulses and ordinary crosshair mining holds |
 | `item_use` | Item use | Item-use press pulses |
 | `movement` | Movement | Movement snapshots, jump pulses, movement intents and control modes |
 | `commands` | Commands | Requesting the named commands only; the list is part of the grant |
@@ -49,12 +50,12 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `render_through_walls` | Through walls | Elevated drawing and protected world observations |
 | `render_material` | Drawing materials | Procedural drawing materials |
 | `render_post` | Post effects | Scene post effects over retained drawing and masks |
-| `terrain` | Terrain | `terrain.read-region` and `terrain.find-blocks` |
+| `terrain` | Terrain | `terrain.read-region` and `terrain.find-blocks`; `gameplay.read-frame` and `gameplay.read-camera` |
 | `screen` | Screens | A `player-mod` package's overlay and view beside container screens |
 | `items` | Items | Reading the session's items (`player-mod` packages) |
 | `recipes` | Recipes | Reading the session's recipes (`player-mod` packages) |
 | `keys` | Keys | Delivering a package's declared keys |
-| `inventory` | Inventory requests | Creative takes and recipe fills the vanilla screens can make |
+| `inventory` | Inventory requests | Offhand exchanges, creative takes and recipe fills |
 | `block_highlights` | Block highlights | A packet mod's full-block highlights in its render frame |
 | `packets` | Session packets | A packet mod relaying every session packet |
 | `wasi` | WASI runtime | WASI clocks, randomness and captured output for a packet mod; never files or network |

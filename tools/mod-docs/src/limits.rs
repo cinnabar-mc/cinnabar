@@ -15,9 +15,18 @@ pub(super) fn render() -> String {
             page.push('\n');
         }};
     }
+    section!("Event handlers",
+        mod_api::ACTION_FILTER_FUEL => "Independent fuel for one synchronous action-filter call.",
+        mod_api::HANDLER_CALL_FUEL => "Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller.",
+        mod_api::TOTAL_SOUND_HANDLER_FUEL => "Guest fuel shared by all sound handlers per audio frame.",
+        mod_api::MAX_HANDLED_SOUNDS => "New playback requests offered per audio frame; excess requests play unhandled.",
+        mod_api::MAX_SOUND_NAME_BYTES => "Bytes in one offered sound-definition name.",
+        mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame."
+    );
     section!("Execution and packages",
-        mod_host::FRAME_FUEL => "Fuel for one personal-mod frame; also the action filter's independent fuel allowance.",
-        mod_api::TOTAL_MOD_FRAME_FUEL => "Frame fuel shared by all local mods.",
+        mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",
+        mod_api::TOTAL_MOD_FRAME_FUEL => "Frame fuel shared by all local mods, including actual world-entry use.",
+        mod_host::WORLD_ENTRY_FRAME_FUEL => "One frame callback per observed world session, subject to shared admission.",
         server_experience::runtime::CALLBACK_FUEL => "Ordinary event and client-part callback fuel.",
         server_experience::runtime::LOAD_FUEL => "Personal-mod init and data-changed fuel.",
         mod_host::MEMORY_BYTES => "Linear memory per personal mod.",
@@ -26,10 +35,14 @@ pub(super) fn render() -> String {
         mod_host::MAX_COMPONENT_SOURCE_BYTES => "Component envelope including embedded resources.",
         mod_host::package::MAX_PACKAGE_BYTES => "Indexed directory package bytes.",
         mod_host::MAX_LABEL_BYTES => "Plain label bytes.",
+        mod_api::MAX_MOD_ID_BYTES => "Declared stable mod ID bytes.",
         mod_api::MAX_SETTINGS_BYTES => "Settings JSON bytes.",
     );
+    page.push_str("After the host observes a new world session, each personal mod may run one frame callback with `WORLD_ENTRY_FRAME_FUEL`. Across all local mods, only one such callback is admitted per game update. It needs a full `FRAME_FUEL` reservation for admission and receives the full world-entry allowance. Its actual fuel use is charged to the shared frame pool; unused reservation fuel is refunded, and use beyond the pool reduces later frames' capacity. If the extra slot is busy, ordinary callbacks can continue and the mod keeps its pending allowance. A temporary missing world, dimension change, guest recovery or hot replacement does not renew a used allowance.\n\nThe guest's `budget.remaining-fuel` reports its cumulative invocation allowance across suspension. Elapsed time only schedules suspendible frames; fuel is their only execution fault limit. Host-call limits, validation, events, loading and synchronous decision-handler instances keep their separate limits. Fuel does not guarantee a wall-clock duration.\n\n");
     section!("Controls and presentation",
+        mod_api::MAX_SELECTED_SLOT_READS => "Selected-slot reads per callback, apart from the player-state read allowance.",
         mod_api::MAX_INPUT_BINDINGS_PER_READ => "Physical binding entries copied per read.",
+        mod_api::MAX_INPUT_BINDING_WRITES => "Actions whose player binding changes may await application at once.",
         mod_api::MAX_INPUT_BINDINGS => "Physical binding entries per settings snapshot.",
         mod_api::MAX_INPUT_ACTION_BYTES => "Bytes per stable binding action name.",
         mod_api::MAX_CONTROL_KEYS => "Physical keys per held/admitted/pressed list, selection or reservation. Held and admitted lists truncate independently in physical-name order; above the cap, chord resolution can differ from the host gate.",
@@ -44,7 +57,8 @@ pub(super) fn render() -> String {
         mod_api::presentation::MAX_ANNOTATIONS => "Actor annotations.",
         mod_api::presentation::MAX_ANNOTATION_SPANS => "Spans per annotation surface.",
         mod_api::presentation::MAX_ANNOTATION_SPAN_BYTES => "Bytes per annotation span.",
-        mod_api::presentation::MAX_ACTOR_TINTS => "Actor tints.",
+        mod_api::presentation::MAX_NAMETAG_RULES => "Nametag visibility rules.",
+        mod_api::presentation::MAX_TINT_RULES => "Actor tint rules.",
         mod_api::presentation::MAX_TOOLTIP_LINES => "Retained tooltip lines.",
         mod_api::presentation::MAX_ITEM_TOOLTIP_LINES => "Extra tooltip lines shown for one item.",
         mod_api::presentation::MAX_TOOLTIP_LINE_BYTES => "Bytes per tooltip line.",
@@ -64,8 +78,6 @@ pub(super) fn render() -> String {
         mod_api::MAX_ICON_BYTES => "Mods library icon bytes.",
         mod_api::MAX_ICON_SIDE => "Mods library icon side in pixels.",
         mod_api::native_frame::MAX_BYTES => "Native frame input and camera output bytes.",
-        mod_api::native_menu::MAX_INPUT_BYTES => "Native menu input bytes.",
-        mod_api::native_menu::MAX_OUTPUT_BYTES => "Native menu output bytes.",
         mod_api::native_render::MAX_BYTES => "Native drawing output bytes.",
     );
     section!("Block geometry and clipping",
@@ -83,10 +95,10 @@ pub(super) fn render() -> String {
         mod_api::drawing::MAX_CLIP_ATTACHMENT_BYTES => "Private clip attachment bytes across personal views.",
     );
     section!("World and player observations",
-        mod_api::MAX_GAMEPLAY_PLAYERS => "Remote player poses per gameplay snapshot.",
-        mod_api::MAX_GAMEPLAY_MOBS => "Nearby non-player poses.",
-        mod_api::MAX_MOB_RANGE_BLOCKS => "Non-player observation radius in blocks.",
-        mod_api::MAX_OBSERVED_ACTORS => "Actor observations per read.",
+        mod_api::MAX_GAMEPLAY_PLAYERS => "Remote player poses per native packet-mod frame.",
+        mod_api::MAX_READ_ACTORS => "Actor rows per `read-actors`.",
+        mod_api::MAX_OBSERVED_ACTORS => "Actors of each kind observed per callback, and the largest `read-actors-limited` limit.",
+        mod_api::OBSERVED_ACTOR_RANGE_BLOCKS => "Radius of actor observations around the local feet, in blocks.",
         mod_api::MAX_OBSERVED_ACTOR_BOXES => "Boxes per observed actor.",
         mod_api::MAX_ACTOR_LIFE_READS => "Actor IDs per life lookup.",
         mod_api::MAX_COMBAT_READ_EVENTS => "Combat events per incremental read.",
@@ -139,6 +151,7 @@ pub(super) fn render() -> String {
         mod_api::MAX_DRAW_VERTEX_WORK => "Submitted vertex work, including repeated instances.",
         mod_api::MAX_DRAW_GROUP_NAME_BYTES => "Frame group name bytes.",
         mod_api::MAX_DRAW_ENTITIES => "Retained actor references per owner.",
+        mod_api::MAX_DRAW_ENTITY_RANGE_BLOCKS => "Actor reference radius around the view, in blocks.",
         mod_api::MAX_DRAW_MATERIALS => "Retained materials, including retiring resources.",
         mod_api::MAX_MATERIAL_COMPILES_PER_CALLBACK => "Material validation attempts per callback.",
         mod_api::MAX_MATERIAL_PIPELINE_COMPILES_PER_FRAME => "Native material compilations per render frame across all mods.",

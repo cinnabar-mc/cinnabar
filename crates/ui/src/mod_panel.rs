@@ -34,7 +34,6 @@ pub const MAX_PANEL_CONTROLS: usize = 512;
 pub const MAX_PANEL_EVENTS: usize = 64;
 pub const MAX_PANEL_TEXT_BYTES: usize = 96;
 pub const MAX_PANEL_ID_BYTES: usize = 48;
-pub const MAX_PANEL_CHOICES: usize = 8;
 pub const FONT_NAME: &str = "mod_panel";
 /// Glyph records in one bounded private atlas, including text, punctuation and icons.
 pub const MAX_FONT_GLYPHS: usize = 512;
@@ -60,9 +59,7 @@ impl LabelFont {
     }
 }
 
-/// Opens the selected personal panel when its authored hotkey is unavailable on a keyboard.
-pub const FALLBACK_TOGGLE_KEY: &str = "F10";
-
+/// An authored personal panel. Its owner explicitly controls visibility.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
@@ -71,7 +68,6 @@ pub struct Panel {
     /// Logical authored-surface dimensions to fit within smaller viewports.
     #[serde(default)]
     pub reference_size: Option<[f32; 2]>,
-    pub toggle_key: String,
     /// Value-bearing input widgets the host routes surface actions to.
     #[serde(default)]
     pub controls: Vec<Control>,
@@ -90,18 +86,19 @@ pub struct Panel {
     pub motion: bool,
 }
 
-/// Straight RGBA colours of the host-drawn popup widgets: the slider value editor, the choice
-/// dropdown and keybind capture. Each omitted colour keeps its built-in value.
+/// Straight RGBA colours of the host-drawn value editor that slider and text fields open, with
+/// its hint. Each omitted colour keeps its built-in value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WidgetColors {
-    /// Behind the whole popup.
+    /// Accepted for compatibility; the value editor paints no separate popup background.
     pub background: Option<[f32; 4]>,
-    /// Fields and rows inside the popup.
+    /// The value field inside the popup.
     pub surface: Option<[f32; 4]>,
     pub text: Option<[f32; 4]>,
-    /// The caret, selection and highlighted row.
+    /// The caret, selection, field border and hint text.
     pub accent: Option<[f32; 4]>,
+    /// Accepted for compatibility; the value field's border uses `accent`.
     pub border: Option<[f32; 4]>,
 }
 
@@ -129,10 +126,6 @@ impl WidgetColors {
 }
 
 impl Panel {
-    /// Accepts the authored binding or the native keyboard-independent fallback.
-    pub fn is_toggle_key(&self, key: &str) -> bool {
-        key == self.toggle_key || key == FALLBACK_TOGGLE_KEY
-    }
     /// Validates before retaining any guest-controlled text or input geometry.
     pub fn validate(&self) -> Result<(), String> {
         self.validate_inner(true)
@@ -210,15 +203,6 @@ impl Panel {
                 return Err("panel surface action must reference a declared control".into());
             }
         }
-        if self.toggle_key.is_empty()
-            || self.toggle_key.len() > MAX_PANEL_ID_BYTES
-            || !self
-                .toggle_key
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric())
-        {
-            return Err("panel toggle key must be a bounded physical key name".into());
-        }
         if self.controls.len() > MAX_PANEL_CONTROLS {
             return Err("panel has too many controls".into());
         }
@@ -253,36 +237,20 @@ impl Panel {
                     max,
                     step,
                     ..
-                } => {
-                    if ![value, min, max, step]
-                        .iter()
-                        .all(|number| number.is_finite())
-                        || min >= max
-                        || value < min
-                        || value > max
-                        || *step <= 0.0
-                        || step > &(max - min)
-                        || !(max - min).is_finite()
-                        || ((max - min) / step) > 1_000_000.0
-                    {
-                        return Err(
-                            "panel slider requires finite, ordered bounds and a positive step"
-                                .into(),
-                        );
-                    }
-                }
-                Control::Choice { index, options, .. } => {
-                    if options.is_empty()
-                        || options.len() > MAX_PANEL_CHOICES
-                        || *index as usize >= options.len()
-                    {
-                        return Err(
-                            "panel choice requires bounded options and a valid index".into()
-                        );
-                    }
-                    for option in options {
-                        text(option, "choice label")?;
-                    }
+                } if ![value, min, max, step]
+                    .iter()
+                    .all(|number| number.is_finite())
+                    || min >= max
+                    || value < min
+                    || value > max
+                    || *step <= 0.0
+                    || step > &(max - min)
+                    || !(max - min).is_finite()
+                    || ((max - min) / step) > 1_000_000.0 =>
+                {
+                    return Err(
+                        "panel slider requires finite, ordered bounds and a positive step".into(),
+                    );
                 }
                 _ => {}
             }

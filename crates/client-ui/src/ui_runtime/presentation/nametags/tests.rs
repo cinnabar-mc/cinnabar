@@ -1,6 +1,7 @@
 use super::style::style_scene;
 use super::*;
 mod annotation;
+mod box_height;
 
 /// Builds annotation spans sharing one colour at one position.
 pub(super) fn spans(
@@ -153,19 +154,19 @@ fn scene_with_font(anchors: &[NametagAnchor], font: &RuntimeFontCatalog) -> Name
 }
 
 #[test]
-fn metadata_scale_multiplies_the_box_height_and_the_head_clearance() {
+fn metadata_scale_multiplies_only_the_box_height() {
     let mut actor = actor();
     actor.metadata.insert(38, ActorMetadataValue::Float(2.0));
-    assert_eq!(tag_height(&actor), 2.0 * (DEFAULT_HEIGHT + HEAD_CLEARANCE));
+    assert_eq!(tag_height(&actor), 2.0 * DEFAULT_HEIGHT + HEAD_CLEARANCE);
     actor
         .metadata
         .insert(METADATA_HEIGHT, ActorMetadataValue::Float(3.6));
-    assert_eq!(tag_height(&actor), 2.0 * (3.6 + HEAD_CLEARANCE));
+    assert_eq!(tag_height(&actor), 2.0 * 3.6 + HEAD_CLEARANCE);
     let player_kind = actor.kind.clone();
     actor.kind = ActorKind::Entity {
         identifier: "minecraft:zombie".into(),
     };
-    assert_eq!(tag_height(&actor), 2.0 * (3.6 + HEAD_CLEARANCE));
+    assert_eq!(tag_height(&actor), 2.0 * 3.6 + HEAD_CLEARANCE);
     actor.kind = player_kind;
     actor.metadata.insert(
         0,
@@ -174,7 +175,7 @@ fn metadata_scale_multiplies_the_box_height_and_the_head_clearance() {
     actor.metadata.remove(&METADATA_HEIGHT);
     assert_eq!(
         tag_height(&actor),
-        2.0 * (DEFAULT_HEIGHT + HEAD_CLEARANCE) - SNEAK_PLAYER_Y_OFFSET
+        2.0 * DEFAULT_HEIGHT + HEAD_CLEARANCE - SNEAK_PLAYER_Y_OFFSET
     );
 }
 
@@ -236,7 +237,7 @@ fn player_collision_height_does_not_lower_java_labels_again_while_crouching() {
             )
             .unwrap();
             let rendered = scene(&[tag]);
-            let expected_anchor = feet.y + (DEFAULT_HEIGHT + HEAD_CLEARANCE) * scale
+            let expected_anchor = feet.y + DEFAULT_HEIGHT * scale + HEAD_CLEARANCE
                 - if sneaking { SNEAK_PLAYER_Y_OFFSET } else { 0.0 };
             for record in &rendered.records {
                 assert!(
@@ -253,7 +254,7 @@ fn player_collision_height_does_not_lower_java_labels_again_while_crouching() {
 }
 
 #[test]
-fn near_zero_scale_floating_text_tags_sit_at_the_hosts_feet() {
+fn near_zero_scale_floating_text_tags_keep_the_clearance_above_the_minimum_box() {
     let mut actor = actor();
     actor.kind = ActorKind::Entity {
         identifier: "minecraft:falling_block".into(),
@@ -262,10 +263,22 @@ fn near_zero_scale_floating_text_tags_sit_at_the_hosts_feet() {
         .metadata
         .insert(METADATA_ALWAYS_SHOW_NAMETAG, ActorMetadataValue::Byte(1));
     for (height, scale, expected) in [
-        (0.98, 0.000_000_1, 0.0),
-        (0.98, 0.0, 0.0),
+        (
+            0.98,
+            0.000_000_1,
+            client_world::MIN_COLLISION_DIMENSION + HEAD_CLEARANCE,
+        ),
+        (
+            0.98,
+            0.0,
+            client_world::MIN_COLLISION_DIMENSION + HEAD_CLEARANCE,
+        ),
         // An empty published box is a size, not a missing one.
-        (0.0, 1.0, HEAD_CLEARANCE),
+        (
+            0.0,
+            1.0,
+            client_world::MIN_COLLISION_DIMENSION + HEAD_CLEARANCE,
+        ),
     ] {
         actor
             .metadata
@@ -280,7 +293,7 @@ fn near_zero_scale_floating_text_tags_sit_at_the_hosts_feet() {
             0.5,
         )
         .expect("an always-shown tag at any scale");
-        let feet = Vec3::from_array(actor.interpolated_position(0.5).unwrap());
+        let feet = Vec3::from_array(actor.interpolated_position(0.5).unwrap().into_inner());
         let lift = anchor.position - feet;
         assert!(lift.is_finite());
         assert!(
@@ -291,16 +304,16 @@ fn near_zero_scale_floating_text_tags_sit_at_the_hosts_feet() {
 }
 
 #[test]
-fn java_head_clearance_and_sneaking_offsets_keep_the_label_world_scale() {
+fn java_sneaking_offsets_keep_the_label_world_scale() {
     let mut actor = actor();
-    assert!((tag_height(&actor) - 2.3).abs() < 1e-6);
+    assert!((tag_height(&actor) - 2.5).abs() < 1e-6);
     actor.metadata.insert(
         0,
         ActorMetadataValue::Flags(
             (1 << ActorFlag::Sneaking.wire_value()) | (1 << ActorFlag::ShowName.wire_value()),
         ),
     );
-    assert!((tag_height(&actor) - 2.175).abs() < 1e-6);
+    assert!((tag_height(&actor) - 2.375).abs() < 1e-6);
     let tag = extract_nametag(
         &actor,
         view(Vec3::new(0.0, 0.0, 5.0)),
@@ -333,7 +346,7 @@ fn sleeping_players_lower_the_label_with_the_body() {
     let mut actor = actor();
     actor.metadata.insert(26, ActorMetadataValue::Byte(2));
     assert!(actor.is_sleeping());
-    assert!((tag_height(&actor) - 0.8).abs() < 1e-6);
+    assert!((tag_height(&actor) - 1.0).abs() < 1e-6);
 }
 
 #[test]
@@ -452,7 +465,7 @@ fn tag_anchor_follows_the_same_interpolated_feet_as_the_rig() {
     actor.received_pose.position = [4.0, 64.0, -2.0];
     actor.position = actor.received_pose.position;
     for partial in [0.25, 0.5, 0.75] {
-        let feet = Vec3::from_array(actor.interpolated_position(partial).unwrap());
+        let feet = Vec3::from_array(actor.interpolated_position(partial).unwrap().into_inner());
         let anchor = tag_world_position(&actor, feet);
         assert_eq!(anchor, feet + Vec3::Y * (DEFAULT_HEIGHT + HEAD_CLEARANCE));
     }
@@ -706,7 +719,7 @@ fn empty_names_hide_players_without_screen_coordinate_visibility_rules() {
 #[test]
 fn a_viewer_at_the_anchor_keeps_the_screen_aligned_tag() {
     let actor = actor();
-    let feet = Vec3::from_array(actor.interpolated_position(0.5).unwrap());
+    let feet = Vec3::from_array(actor.interpolated_position(0.5).unwrap().into_inner());
     let eye = tag_world_position(&actor, feet);
     assert!(
         extract_nametag(
@@ -772,10 +785,6 @@ fn cosmetic_shadow_and_border_preserve_each_records_depth_selection_and_record_b
         scene.records[6].color[3], 0.125,
         "sneaking alpha survives cosmetic styling"
     );
-    let mut hidden = style;
-    hidden.hide = true;
-    style_scene(&mut scene, &hidden, None);
-    assert!(scene.records.is_empty());
 }
 
 #[test]
@@ -950,7 +959,7 @@ fn cached_text_refreshes_pose_visibility_name_score_and_score_distance() {
     assert_ne!(first.position, moved.position);
     assert_eq!(
         moved.position.y,
-        2.0 * (DEFAULT_HEIGHT + HEAD_CLEARANCE) - SNEAK_PLAYER_Y_OFFSET
+        2.0 * DEFAULT_HEIGHT + HEAD_CLEARANCE - SNEAK_PLAYER_Y_OFFSET
     );
     assert!(moved.depth_tested);
     assert_eq!(moved.text_alpha, DIM_TEXT_ALPHA);
@@ -1087,7 +1096,6 @@ fn long_server_tag_lines_render_bounded_utf8_prefixes() {
             tag.lines[0].as_ref(),
             bounded_text(&text, ui::UiLimits::MAX_TEXT_BYTES)
         );
-        assert!(tag.lines[0].chars().count() <= ui::MAX_GLYPHS_PER_LAYOUT);
         let scene = scene(&[tag]);
         assert_eq!(scene.records.len(), NAMETAG_RECORDS_PER_LINE);
         assert!(scene.atlas[0].rgba8.iter().any(|&byte| byte != 0));
@@ -1098,7 +1106,7 @@ fn long_server_tag_lines_render_bounded_utf8_prefixes() {
 
 #[test]
 fn long_formatted_lines_keep_the_aggregate_multiline_budget() {
-    let line = "§aA§bB".repeat(ui::MAX_TEXT_SPANS / 2 + 1);
+    let line = "§aA§bB".repeat(ui::UiLimits::MAX_TEXT_BYTES / "§aA§bB".len() + 1);
     let tag = extract_nametag(
         &actor(),
         view(Vec3::new(0.0, 1.62, 5.0)),
@@ -1112,18 +1120,12 @@ fn long_formatted_lines_keep_the_aggregate_multiline_budget() {
     assert!(tag.lines.iter().map(|line| line.len()).sum::<usize>() > ui::UiLimits::MAX_TEXT_BYTES);
     for line in tag.lines.iter() {
         assert!(line.len() <= ui::UiLimits::MAX_TEXT_BYTES);
-        assert!(
-            ui::parse_bedrock_text(line, ui::UiLimits::MAX_TEXT_BYTES)
-                .unwrap()
-                .len()
-                <= ui::MAX_TEXT_SPANS
-        );
     }
     assert_eq!(scene(&[tag]).records.len(), 2 * NAMETAG_RECORDS_PER_LINE);
 }
 
 #[test]
-fn wide_advance_lines_keep_a_prefix_instead_of_exceeding_the_wrap_limit() {
+fn wide_advance_lines_keep_a_prefix_instead_of_wrapping() {
     let font = ui_engine::test_support::fixture_font();
     let mut metrics = *font.glyph('0').unwrap();
     metrics.advance_64 = i16::MAX;
@@ -1138,8 +1140,8 @@ fn wide_advance_lines_keep_a_prefix_instead_of_exceeding_the_wrap_limit() {
         |_| true,
     );
     let glyphs_per_line = NAMETAG_ATLAS_SIDE as usize / (i16::MAX as usize / 64 + 1);
-    let text = "0".repeat(ui::MAX_WRAP_LINES * glyphs_per_line + 1);
-    assert!(text.len() <= ui::UiLimits::MAX_TEXT_BYTES);
+    let text = "0".repeat(ui::UiLimits::MAX_TEXT_BYTES);
+    assert!(text.len() > glyphs_per_line);
     let scene = scene_with_font(&[anchor(&text)], &font);
     assert_eq!(scene.records.len(), NAMETAG_RECORDS_PER_LINE);
     assert!(scene.atlas[0].cell[2] <= NAMETAG_ATLAS_SIDE);

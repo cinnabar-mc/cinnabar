@@ -10,7 +10,7 @@ pub(super) fn cost_assets(cost: usize) -> Arc<RuntimeEntityAssets> {
     compiled.rig_animations = Box::new([]);
     compiled.render = assets::EntityRenderData::default();
     let scalar = crate::test_support::scalar;
-    let (mut ops, max_stack) = if cost <= assets::MAX_MOLANG_OPS_PER_EXPRESSION {
+    let (mut ops, max_stack) = if cost <= MAX_MOLANG_OPS_PER_ACTOR_TICK {
         let mut ops = vec![MolangOp::Push(scalar(0.0))];
         ops.extend(std::iter::repeat_n(
             MolangOp::Negate,
@@ -19,7 +19,7 @@ pub(super) fn cost_assets(cost: usize) -> Arc<RuntimeEntityAssets> {
         (ops, 1)
     } else {
         // Three setup operations and three operations per iteration fit costs above the
-        // per-expression storage bound without changing the exact runtime charge.
+        // ordinary actor allowance without changing the exact runtime charge.
         let iterations = ((cost - 3) / 3).min(assets::MAX_MOLANG_LOOP_ITERATIONS as usize);
         let mut ops = vec![
             MolangOp::Push(scalar(0.0)),
@@ -131,6 +131,7 @@ fn cheap_then_heavy_uses_actual_charges_and_preserves_the_partial_tail() {
             next_reset_generation: &mut generation,
             stats: &mut stats,
             starved: None,
+            clip_effects: Vec::new(),
         };
         let mut world = RESUME_WARMUP_SHARE * 2 * b;
         let failed = run_with(
@@ -165,6 +166,7 @@ fn helper_launches_use_the_existing_formula_and_a_phase_quota() {
                 next_reset_generation: &mut generation,
                 stats: &mut stats,
                 starved: None,
+                clip_effects: Vec::new(),
             };
             let mut world = RESUME_WARMUP_SHARE * RIGS_PER_HELPER * b;
             let mut launches = 0;
@@ -215,6 +217,7 @@ fn failed_and_skipped_warmups_do_not_leak_into_current_results() {
                 next_reset_generation: &mut generation,
                 stats: &mut stats,
                 starved: None,
+                clip_effects: Vec::new(),
             };
             let mut world = RESUME_WARMUP_SHARE * warm;
             let failed = run_with(

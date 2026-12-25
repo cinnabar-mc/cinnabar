@@ -668,3 +668,126 @@ fn external_companion_route_is_continuous_and_settles_after_the_owner_stops() {
         );
     }
 }
+
+const AIR: u32 = 0;
+const STONE: u32 = 1;
+/// Seconds per frame at 200 frames a second.
+const FRAME: f32 = 0.005;
+
+/// Loaded columns with ground at y 1, one block higher from z 8 on.
+fn palette_terrain() -> (world::ChunkStore, sim::CollisionRegistry) {
+    let mut registry = sim::CollisionRegistry::new();
+    registry.register(AIR, []).unwrap();
+    registry
+        .register(STONE, [bounds([0.0; 3], [1.0; 3])])
+        .unwrap();
+    let mut store = world::ChunkStore::new();
+    for x in -2..=2_i32 {
+        for z in -2..=5_i32 {
+            store
+                .mark_chunk_loaded(world::ChunkKey::new(0, x, z))
+                .unwrap();
+            let mut blocks = Vec::new();
+            for (local_x, local_z) in (0..16_u8).flat_map(|x| (0..16_u8).map(move |z| (x, z))) {
+                let top = u8::from(z * 16 + i32::from(local_z) >= 8);
+                blocks.extend(
+                    (0..=top).map(|y| world::BlockUpdate::new(local_x, y, local_z, 0, STONE)),
+                );
+            }
+            store
+                .update_sub_chunk_blocks(world::SubChunkKey::new(0, x, 0, z), &blocks, AIR)
+                .unwrap();
+        }
+    }
+    (store, registry)
+}
+
+/// Counts the terrain queries one follower makes.
+struct Counted<'a> {
+    world: &'a sim::PaletteWorld<'a>,
+    queries: std::cell::Cell<u64>,
+}
+
+impl CollisionWorld for Counted<'_> {
+    fn collision_boxes(
+        &self,
+        query: sim::Aabb,
+    ) -> Result<sim::CollisionQuery<Vec<sim::Aabb>>, sim::WorldQueryError> {
+        self.queries.set(self.queries.get() + 1);
+        self.world.collision_boxes(query)
+    }
+}
+
+/// Advances `follower` by one 200 Hz frame and returns everything it would draw, by bits.
+fn fast_frame(
+    follower: &mut hats::companion::Follower,
+    rig: &hats::companion::Rig,
+    world: &impl CollisionWorld,
+    owner: Vec3,
+) -> Option<([u32; 5], hats::companion::Gait)> {
+    let frame = follower.advance(
+        rig,
+        owner,
+        0.0,
+        FRAME,
+        |feet, rise, drop| floor(world, feet, rise, drop),
+        |feet, yaw, delta| clip_body_motion(world, feet, yaw, delta, rig.clearance()),
+        |feet, yaw| clear_body(world, feet, yaw, rig.clearance()),
+    )?;
+    let [x, y, z] = frame.feet.to_array().map(f32::to_bits);
+    let (yaw, seconds) = (frame.yaw.to_bits(), frame.pose.seconds.to_bits());
+    Some(([x, y, z, yaw, seconds], frame.pose.gait))
+}
+
+// Terrain reads must follow the distance a companion covers, not the frame rate, and reusing
+// them must not move it by a single bit through a run, a hop, a rest and a teleport.
+#[test]
+fn a_fast_frame_rate_reuses_terrain_scans_without_changing_the_route() {
+    let (store, registry) = palette_terrain();
+    let world = sim::PaletteWorld::new(&store, &registry, 0, Default::default());
+    let direct = Counted {
+        world: &world,
+        queries: Default::default(),
+    };
+    let rig = hats::rig(hats::fixture::ground_companion())
+        .companion()
+        .unwrap();
+    let mut scanned = sim::ColliderCache::default();
+    let mut actual = hats::companion::Follower::default();
+    let mut expected = hats::companion::Follower::default();
+    let mut highest = 0.0_f32;
+    let mut run = |owners: &mut dyn Iterator<Item = Vec3>| {
+        for owner in owners {
+            let nearby = Nearby {
+                world: &world,
+                scanned: RefCell::new(&mut scanned),
+            };
+            assert_eq!(
+                fast_frame(&mut actual, rig, &nearby, owner),
+                fast_frame(&mut expected, rig, &direct, owner),
+                "owner {owner:?}"
+            );
+            highest = highest.max(actual.position().unwrap().y);
+        }
+        (actual.position().unwrap(), highest, scanned.palette_scans())
+    };
+    let height = |z: f32| if z < 8.0 { 1.0 } else { 2.0 };
+    // Four seconds at sprinting speed, then three at rest.
+    let end = Vec3::new(0.5, 2.0, 0.5 + 800.0 * 0.028);
+    let (_, highest, _) = run(&mut (0..800).map(|frame| {
+        let z = 0.5 + frame as f32 * 0.028;
+        Vec3::new(0.5, height(z), z)
+    }));
+    assert!(highest > 2.0, "the companion never hopped the step");
+    let (_, _, moving) = run(&mut std::iter::repeat_n(end, 600));
+    assert!(
+        moving * 20 < direct.queries.get(),
+        "{moving} scans for {} queries",
+        direct.queries.get()
+    );
+    let (rest, _, resting) = run(&mut std::iter::repeat_n(end, 400));
+    assert_eq!(resting, moving, "a resting companion read terrain again");
+    let away = end + Vec3::new(0.0, 0.0, 30.0);
+    let (feet, _, _) = run(&mut std::iter::repeat_n(away, 10));
+    assert!(feet.distance(rest) > 8.0 && feet.distance(away) < 3.5);
+}

@@ -17,9 +17,13 @@ pub struct ChatSettings {
 
 impl ChatSettings {
     /// Keeps gameplay chat bound to current settings without opening the launcher menu.
-    pub fn set_snapshot(&mut self, snapshot: (Arc<SettingsOptions>, Option<u16>)) {
+    /// Whether the options or the open dropdown changed.
+    pub fn set_snapshot(&mut self, snapshot: (Arc<SettingsOptions>, Option<u16>)) -> bool {
+        let changed = (!Arc::ptr_eq(&self.options, &snapshot.0) && *self.options != *snapshot.0)
+            || self.dropdown != snapshot.1;
         self.options = snapshot.0;
         self.dropdown = snapshot.1;
+        changed
     }
 
     /// Opens or closes only the native chat settings popup, retaining the chat draft.
@@ -40,10 +44,7 @@ impl ChatSettings {
 
 /// Keeps font sizing visible when the carrier ties it to the removed typeface selector.
 pub(crate) fn keep_font_size_visible(catalog: &mut json_ui::Catalog) {
-    let Some(control) = catalog
-        .controls_mut()
-        .find(|control| control.owner_ns == "chat_settings" && control.name == "font_size_slider")
-    else {
+    let Some(control) = catalog.lookup_mut("chat_settings", "font_size_slider") else {
         return;
     };
     if let Some(bindings) = control
@@ -169,6 +170,7 @@ pub fn apply_hud(settings: &SettingsOptions, model: &mut HudModel) {
     model.chat_lifetime = settings.chat_lifetime();
     model.chat_color = default_color(settings);
     model.chat_mention_color = Some(settings.mentions_color_code());
+    model.chat_mentions_only_self = settings.mentions_only_self();
 }
 
 /// The saved font size and line spacing shared by closed-chat notifications and the open chat screen.
@@ -197,7 +199,7 @@ pub(crate) fn message_text(
     text: &str,
     color: Option<char>,
     mention: Option<char>,
-    local_player: &str,
+    only_self: Option<&str>,
 ) -> Option<String> {
     if !key
         .split('/')
@@ -206,16 +208,13 @@ pub(crate) fn message_text(
         return None;
     }
     if color.is_none() {
-        return match crate::text::highlight_mentions(text, local_player, mention?) {
+        return match crate::text::highlight_mentions(text, only_self, mention?) {
             std::borrow::Cow::Owned(text) => Some(text),
             std::borrow::Cow::Borrowed(_) => None,
         };
     }
     Some(crate::text::format_chat_label(
-        text,
-        color,
-        mention,
-        local_player,
+        text, color, mention, only_self,
     ))
 }
 

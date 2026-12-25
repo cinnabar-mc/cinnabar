@@ -1,9 +1,53 @@
 //! Settings screens at fixed, anonymous states.
 
 use super::*;
+use launcher::menu::settings_options::layout::{SettingsFilter, VideoTab};
 
-/// Search results, an empty result and the compact settings viewport.
+/// Opens a settings category by its registered name rather than a copied index.
+pub fn settings(section: &str) -> MenuView {
+    let mut view = MenuView::new(true, "Player".into());
+    view.screen = MenuScreen::Settings;
+    view.settings.section = launcher::menu::settings_sections::SETTINGS_SECTIONS
+        .iter()
+        .find_map(|(name, index)| (*name == section).then_some(*index))
+        .expect("registered settings category");
+    view
+}
+
+/// Global resources while applying and with an empty library, search results, an empty result
+/// and the compact settings viewport.
 pub(super) const SEARCH_STATES: &[State] = &[
+    State {
+        name: "settings-video-stars",
+        size: [1280, 920],
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut view = settings(SettingSection::Video.definition().name);
+            let options = Arc::make_mut(&mut view.settings_options);
+            options.toggle_favorite(SettingId::FieldOfView);
+            options.set(SettingId::Gamma.index(), 75);
+            view.settings.pointer = Some([500.0, 480.0]);
+            Fixture::Menu(Box::new(view))
+        },
+    },
+    State {
+        name: "settings-favorites",
+        size: [1280, 800],
+        gui_scale: GUI_SCALE,
+        fixture: || filtered(SettingsFilter::Favorites),
+    },
+    State {
+        name: "settings-modified",
+        size: [1280, 720],
+        gui_scale: GUI_SCALE,
+        fixture: || filtered(SettingsFilter::Modified),
+    },
+    State {
+        name: "settings-search-fps",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || settings_search("fps"),
+    },
     State {
         name: "settings-global-resources-applying",
         size: SIZE,
@@ -13,6 +57,16 @@ pub(super) const SEARCH_STATES: &[State] = &[
             let packs = Arc::make_mut(&mut view.global_resources);
             packs.busy = true;
             packs.message = oreui::loading_screen::RESOURCE_PACK_WORDS[0].to_owned();
+            Fixture::Menu(Box::new(view))
+        },
+    },
+    State {
+        name: "settings-global-resources-empty",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut view = settings(SettingSection::GlobalTexturePack.definition().name);
+            Arc::make_mut(&mut view.global_resources).available_expanded = true;
             Fixture::Menu(Box::new(view))
         },
     },
@@ -33,6 +87,20 @@ pub(super) const SEARCH_STATES: &[State] = &[
         fixture: || settings_search("vsync"),
     },
     State {
+        name: "settings-vsync-refresh-cap",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let Fixture::Menu(mut view) = settings_search("vsync") else {
+                unreachable!("settings search is a menu fixture");
+            };
+            view.vsync.held_at_refresh = true;
+            Arc::make_mut(&mut view.settings_options)
+                .set(SettingId::Vsync.index(), render_api::VsyncMode::Off as i32);
+            Fixture::Menu(view)
+        },
+    },
+    State {
         name: "settings-search-empty",
         size: SIZE,
         gui_scale: GUI_SCALE,
@@ -44,7 +112,82 @@ pub(super) const SEARCH_STATES: &[State] = &[
         gui_scale: GUI_SCALE,
         fixture: || settings_search("vsync"),
     },
+    State {
+        name: "settings-storage-loading",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let Fixture::Menu(mut view) = out_of_game::settings_storage() else {
+                unreachable!()
+            };
+            Arc::make_mut(&mut view.storage).loading = true;
+            Fixture::Menu(view)
+        },
+    },
+    State {
+        name: "settings-storage-search",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || storage_search("harbor"),
+    },
+    State {
+        name: "settings-storage-empty-search",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || storage_search("no matching downloaded pack"),
+    },
+    State {
+        name: "settings-storage-small",
+        size: [640, 360],
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::settings_storage,
+    },
 ];
+
+/// Restored terrain controls with the default, an explicit enabled choice and its near radius.
+pub(super) const FAR_TERRAIN_STATES: &[State] = &[
+    State {
+        name: "settings-video-far-terrain-off",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || settings_far_terrain(render_api::far_terrain::FarTerrainMode::Off, false),
+    },
+    State {
+        name: "settings-video-far-terrain-on",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || settings_far_terrain(render_api::far_terrain::FarTerrainMode::On, false),
+    },
+    State {
+        name: "settings-video-full-detail",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || settings_far_terrain(render_api::far_terrain::FarTerrainMode::On, true),
+    },
+];
+
+/// Focuses the selected terrain control using only anonymous, in-memory settings.
+fn settings_far_terrain(
+    mode: render_api::far_terrain::FarTerrainMode,
+    full_detail: bool,
+) -> Fixture {
+    let mut view = settings(SettingSection::Video.definition().name);
+    view.settings.video_tab = VideoTab::Performance;
+    let options = Arc::make_mut(&mut view.settings_options);
+    options.set(SettingId::FarTerrain.index(), mode.index());
+    let (id, value) = if full_detail {
+        let id = SettingId::FullDetailDistance;
+        options.set(
+            id.index(),
+            render_api::far_terrain::MIN_FULL_DETAIL_CHUNKS as i32,
+        );
+        (id, options.value(id))
+    } else {
+        (SettingId::FarTerrain, mode.index())
+    };
+    view.focused_action = Some(MenuAction::SettingsOption(id.index() as u16, value));
+    Fixture::Menu(Box::new(view))
+}
 
 /// Settings' Game section while the host plays their own local world, with cheats off and on.
 pub(super) const WORLD_STATES: &[State] = &[
@@ -122,7 +265,7 @@ fn settings_world_game(cheats: bool) -> Fixture {
 pub(super) const PAGE_STATES: &[State] = &[
     State {
         name: "settings-video-french-page",
-        size: [1280, 2600],
+        size: [1280, 1050],
         gui_scale: GUI_SCALE,
         fixture: settings_video_french,
     },
@@ -157,12 +300,76 @@ pub(super) const PAGE_STATES: &[State] = &[
         fixture: || settings_page(SettingSection::Account, true),
     },
     State {
+        name: "settings-appearance",
+        size: [1280, 800],
+        gui_scale: GUI_SCALE,
+        fixture: || settings_page(SettingSection::Appearance, false),
+    },
+    State {
+        name: "settings-video-display",
+        size: [1280, 720],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Display),
+    },
+    State {
+        name: "settings-video-performance",
+        size: [1280, 1100],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Performance),
+    },
+    State {
+        name: "settings-video-camera",
+        size: [1280, 1150],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Camera),
+    },
+    State {
+        name: "settings-video-graphics",
+        size: [1280, 1370],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Graphics),
+    },
+    State {
+        name: "settings-video-hud",
+        size: [1280, 1300],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Hud),
+    },
+    State {
         name: "settings-video-page",
-        size: [1280, 4600],
+        size: [1280, 950],
         gui_scale: GUI_SCALE,
         fixture: || settings_page(SettingSection::Video, false),
     },
 ];
+
+fn filtered(filter: SettingsFilter) -> Fixture {
+    let mut view = settings(SettingSection::Video.definition().name);
+    view.settings.filter = filter;
+    if filter == SettingsFilter::Modified {
+        view.hovered = Some(MenuAction::SettingsResetOption(SettingId::Gamma));
+    }
+    let options = Arc::make_mut(&mut view.settings_options);
+    for id in [
+        SettingId::FieldOfView,
+        SettingId::MaxFramerate,
+        SettingId::MainVolume,
+        SettingId::Gamma,
+    ] {
+        options.toggle_favorite(id);
+    }
+    options.set(SettingId::FieldOfView.index(), 85);
+    options.set(SettingId::MainVolume.index(), 60);
+    options.set(SettingId::Gamma.index(), 75);
+    Fixture::Menu(Box::new(view))
+}
+
+fn video_tab(tab: VideoTab) -> Fixture {
+    let mut view = settings(SettingSection::Video.definition().name);
+    view.settings.video_tab = tab;
+    view.settings.advanced_graphics = tab == VideoTab::Display;
+    Fixture::Menu(Box::new(view))
+}
 
 /// Shows French video labels and help text with their accented glyphs.
 fn settings_video_french() -> Fixture {
@@ -211,6 +418,15 @@ pub(super) fn settings_general_diagnostics_on() -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
+/// Scrolls the General section to its last row, the Copy performance report button.
+pub(super) fn settings_general_performance_report() -> Fixture {
+    let mut view = settings(SettingSection::General.definition().name);
+    view.focused_action = Some(MenuAction::SettingsSupport(
+        launcher::menu::settings_support::SupportAction::CopyPerformanceReport,
+    ));
+    Fixture::Menu(Box::new(view))
+}
+
 /// Shows the same physical hotbar binding with a fallback or an observed AZERTY label.
 pub(super) fn settings_keyboard_layout(observed: bool) -> Fixture {
     use launcher::menu::settings_options::{
@@ -240,9 +456,21 @@ fn settings_search(query: &str) -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
+/// Shows the Accessibility GUI-scale slider with a 1440p window's three modifiers, set to the
+/// middle one.
+pub(super) fn settings_gui_scale() -> Fixture {
+    let mut view = settings("accessibility_forced_index");
+    view.gui_scale_choices = ui::DesktopGuiScale::for_window([2560, 1440])
+        .choices()
+        .collect();
+    view.gui_scale_offset = view.gui_scale_choices[1].offset;
+    Fixture::Menu(Box::new(view))
+}
+
 /// Focuses the occlusion toggle at its saved value in the Video settings viewport.
 pub(super) fn settings_video_culling(enabled: bool) -> Fixture {
     let mut view = settings("video_forced_index");
+    view.settings.video_tab = VideoTab::Performance;
     Arc::make_mut(&mut view.settings_options)
         .set(SettingId::ChunkOcclusionCulling.index(), i32::from(enabled));
     view.focused_action = Some(MenuAction::SettingsOption(
@@ -250,4 +478,13 @@ pub(super) fn settings_video_culling(enabled: bool) -> Fixture {
         i32::from(!enabled),
     ));
     Fixture::Menu(Box::new(view))
+}
+
+/// Filters an anonymous cache inventory without changing its original row indices.
+fn storage_search(query: &str) -> Fixture {
+    let Fixture::Menu(mut view) = out_of_game::settings_storage() else {
+        unreachable!()
+    };
+    view.storage_query = query.into();
+    Fixture::Menu(view)
 }

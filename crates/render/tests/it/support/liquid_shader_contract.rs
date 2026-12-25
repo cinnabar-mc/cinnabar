@@ -1,7 +1,7 @@
 #[derive(Debug)]
 pub struct LiquidShaderContract {
-    face_xz: [[f32; 2]; 24],
-    base_uv: [[f32; 2]; 24],
+    face_xz: [u32; 2],
+    base_uv: [u32; 2],
     flow_angle_direction: f32,
     flow_angle_offset: f32,
     side_height_bias: f32,
@@ -18,8 +18,8 @@ impl LiquidShaderContract {
     pub fn parse(shader: &str) -> Self {
         validate_structural_wiring(shader);
         Self {
-            face_xz: parse_vec2_table(shader, "LIQUID_FACE_XZ"),
-            base_uv: parse_vec2_table(shader, "LIQUID_BASE_UV"),
+            face_xz: parse_corner_masks(shader, "LIQUID_FACE_XZ"),
+            base_uv: parse_corner_masks(shader, "LIQUID_BASE_UV"),
             flow_angle_direction: parse_f32(shader, "FLOW_ANGLE_DIRECTION"),
             flow_angle_offset: parse_f32(shader, "FLOW_ANGLE_OFFSET"),
             side_height_bias: parse_f32(shader, "SIDE_HEIGHT_BIAS"),
@@ -48,7 +48,7 @@ impl LiquidShaderContract {
         height: u8,
         top_inset: bool,
     ) -> [f32; 3] {
-        let xz = self.face_xz[face * 4 + corner];
+        let xz = corner_bits(self.face_xz, face, corner);
         let mut position = [
             origin[0] + xz[0],
             origin[1] + f32::from(height) / 255.0,
@@ -76,7 +76,7 @@ impl LiquidShaderContract {
         _falling: bool,
         _clock: [f32; 2],
     ) -> [f32; 2] {
-        let mut uv = self.base_uv[face * 4 + corner];
+        let mut uv = corner_bits(self.base_uv, face, corner);
         if self.side_face_mask & (1 << face) != 0 {
             uv[1] = self.side_height_bias
                 + self.side_scale_operator * self.side_height_scale * f32::from(height) / 255.0;
@@ -139,13 +139,13 @@ fn validate_structural_wiring(shader: &str) {
     let shader = compact(shader);
     let requirements = [
         (
-            "LIQUID_FACE_XZ[face*4u+corner]",
-            "face/corner geometry-table addressing",
+            "liquid_corner_bits(LIQUID_FACE_XZ,face,corner)",
+            "face/corner geometry addressing",
             1,
         ),
         (
-            "LIQUID_BASE_UV[face*4u+corner]",
-            "face/corner UV-table addressing",
+            "liquid_corner_bits(LIQUID_BASE_UV,face,corner)",
+            "face/corner UV addressing",
             1,
         ),
         ("((SIDE_FACE_MASK>>face)&1u)!=0u", "side-face mask test", 1),
@@ -222,37 +222,56 @@ fn parse_side_scale_operator(shader: &str) -> f32 {
     }
 }
 
-fn parse_vec2_table(shader: &str, name: &str) -> [[f32; 2]; 24] {
-    let prefix = format!("const {name}: array<vec2<f32>, 24> = array(");
-    let start = shader
-        .find(&prefix)
-        .unwrap_or_else(|| panic!("liquid shader is missing {name}"))
-        + prefix.len();
-    let end = shader[start..]
-        .find(");")
-        .map(|offset| start + offset)
-        .expect("shader table must end with );");
-    let mut values = Vec::new();
-    let mut remaining = &shader[start..end];
-    while let Some(vector) = remaining.find("vec2(") {
-        remaining = &remaining[vector + "vec2(".len()..];
-        let close = remaining.find(')').expect("vec2 literal must close");
-        let components = remaining[..close]
-            .split(',')
-            .map(str::trim)
-            .map(|component| {
-                component
-                    .parse::<f32>()
-                    .expect("vec2 component must be literal")
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(components.len(), 2, "vec2 literal must have two components");
-        values.push([components[0], components[1]]);
-        remaining = &remaining[close + 1..];
+/// Reads the coordinate masks and checks the shader's decode against the CPU for every corner.
+fn parse_corner_masks(shader: &str, name: &str) -> [u32; 2] {
+    let prefix = format!("const {name}: vec2<u32> = vec2(");
+    let (_, declaration) = shader
+        .split_once(&prefix)
+        .unwrap_or_else(|| panic!("liquid shader is missing {name}"));
+    let (values, _) = declaration
+        .split_once(");")
+        .expect("mask vector must close");
+    let (first, second) = values.split_once(',').expect("mask vector must be a pair");
+    let masks = [first, second].map(|value| {
+        let digits = value
+            .trim()
+            .strip_prefix("0x")
+            .and_then(|value| value.strip_suffix('u'))
+            .expect("mask must be a hexadecimal u32 literal");
+        u32::from_str_radix(digits, 16).expect("invalid coordinate mask")
+    });
+    let decode = shader
+        .split_once(
+            "fn liquid_corner_bits(coordinates: vec2<u32>, face: u32, corner: u32) -> vec2<f32> {",
+        )
+        .and_then(|(_, body)| body.split_once('}'))
+        .and_then(|(body, _)| body.trim().strip_prefix("return "))
+        .and_then(|expression| expression.strip_suffix(';'))
+        .expect("expected a single coordinate expression for (coordinates, face, corner)");
+    for face in meshing::Face::ALL.map(|face| face as usize) {
+        for corner in 0..4 {
+            let [x, y] = corner_bits(masks, face, corner);
+            let check = format!(
+                "const coordinates = vec2({values});
+                 const face = {face}u;
+                 const corner = {corner}u;
+                 const actual = {decode};
+                 const_assert actual.x == {x:?} && actual.y == {y:?};"
+            );
+            naga::front::wgsl::parse_str(&check).unwrap_or_else(|error| {
+                panic!(
+                    "{name} face {face} corner {corner}: {}",
+                    error.emit_to_string(&check)
+                )
+            });
+        }
     }
-    values.try_into().unwrap_or_else(|values: Vec<_>| {
-        panic!("{name} must contain 24 vec2 values, got {}", values.len())
-    })
+    masks
+}
+
+/// Decodes the coordinates for one packed face and corner.
+fn corner_bits(masks: [u32; 2], face: usize, corner: usize) -> [f32; 2] {
+    masks.map(|mask| ((mask >> (face * 4 + corner)) & 1) as f32)
 }
 
 #[cfg(test)]
@@ -303,13 +322,17 @@ mod tests {
 
     #[test]
     fn decoder_rejects_shader_address_mask_height_and_flow_wiring_mutations() {
+        assert_rejects_mutation("face: u32, corner: u32", "corner: u32, face: u32");
+        assert_rejects_mutation("face * 4u + corner", "corner * 4u + face");
+        assert_rejects_mutation("face * 4u + corner", "face * 3u + corner");
+        assert_rejects_mutation("& vec2(1u)", "& vec2(3u)");
         assert_rejects_mutation(
-            "LIQUID_FACE_XZ[face * 4u + corner]",
-            "LIQUID_FACE_XZ[corner * 4u + face]",
+            "liquid_corner_bits(LIQUID_FACE_XZ, face, corner)",
+            "liquid_corner_bits(LIQUID_FACE_XZ, corner, face)",
         );
         assert_rejects_mutation(
-            "LIQUID_BASE_UV[face * 4u + corner]",
-            "LIQUID_BASE_UV[corner * 4u + face]",
+            "liquid_corner_bits(LIQUID_BASE_UV, face, corner)",
+            "liquid_corner_bits(LIQUID_BASE_UV, corner, face)",
         );
         assert_rejects_mutation("SIDE_FACE_MASK >> face", "SIDE_FACE_MASK >> corner");
         assert_rejects_mutation("face == FLOW_FACE", "face != FLOW_FACE");

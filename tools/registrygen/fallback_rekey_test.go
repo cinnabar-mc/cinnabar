@@ -68,11 +68,11 @@ func TestRekeyFallbackRealRegistriesAreFullFidelity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	currentBytes, err := os.ReadFile(filepath.Join(root, "crates", "assets", "data", "block-registry-v2225.bin"))
+	currentBytes, err := os.ReadFile(filepath.Join(root, "crates", "assets", "data", "block-registry-v2259.bin"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, current, err := decodeBREGRecords(currentBytes, v2225BlockProtocol)
+	_, current, err := decodeBREGRecords(currentBytes, v2259BlockProtocol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestRekeyFallbackRealRegistriesAreFullFidelity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := v2225SourceRecords()
+	source, err := v2259SourceRecords()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,15 +88,15 @@ func TestRekeyFallbackRealRegistriesAreFullFidelity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Tripwire and redstone-wire states fan out to their connection variants; reserved chorus is excluded.
-	if stats.InputEntries != 2_031 || stats.OutputEntries != 3_550 || stats.ReservedExcluded != 1 || stats.ConnectedVariants != 1552 {
+	// Connection states, repeaters and scaffolding gain render variants.
+	if stats.InputEntries != 2_031 || stats.OutputEntries != 3_662 || stats.ReservedExcluded != 0 || stats.ConnectedVariants != 1712 {
 		t.Fatalf("rekey counts = in %d out %d reserved-excluded %d connected %d", stats.InputEntries, stats.OutputEntries, stats.ReservedExcluded, stats.ConnectedVariants)
 	}
 	count, err := parseFallbackInventoryHeader(output)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count != 3_550 {
+	if count != 3_662 {
 		t.Fatalf("output header count = %d", count)
 	}
 	currentByHash := make(map[uint32]Record, len(current))
@@ -124,10 +124,10 @@ func TestRekeyFallbackRealRegistriesAreFullFidelity(t *testing.T) {
 		previousHash = hash
 		record, ok := currentByHash[hash]
 		if !ok {
-			t.Fatalf("output entry %d has no v2225 registry record", index)
+			t.Fatalf("output entry %d has no v2259 registry record", index)
 		}
 		if fingerprint := fallbackIdentityFingerprint(record.Name, record.StateJSON); fingerprint != binary.LittleEndian.Uint64(entry[4:12]) {
-			t.Fatalf("output entry %d fingerprint does not match the v2225 identity %s", index, record.Name)
+			t.Fatalf("output entry %d fingerprint does not match the v2259 identity %s", index, record.Name)
 		}
 		if _, ok := inputEnvelopes[fmt.Sprintf("%x", entry[12:25])]; !ok {
 			t.Fatalf("output entry %d carries an envelope absent from the input", index)
@@ -142,10 +142,10 @@ func TestRekeyFallbackRealRegistriesAreFullFidelity(t *testing.T) {
 			t.Fatalf("payload identity %s preserved %d times, want %d", key, got, want)
 		}
 	}
-	if len(outputPayloads) != len(inputPayloads)-33 {
-		t.Fatalf("unchanged payload identities = %d, want %d", len(outputPayloads), len(inputPayloads)-33)
+	if len(outputPayloads) != len(inputPayloads)-81 {
+		t.Fatalf("unchanged payload identities = %d, want %d", len(outputPayloads), len(inputPayloads)-81)
 	}
-	if stats.DistinctNames != 334 || stats.ZeroVolume != 5 {
+	if stats.DistinctNames != 335 || stats.ZeroVolume != 5 {
 		t.Fatalf("preserved-envelope counts = names %d zero-volume %d", stats.DistinctNames, stats.ZeroVolume)
 	}
 	regenerated, regeneratedStats, err := rekeyFallbackInventory(input, legacy, current, source)
@@ -195,24 +195,24 @@ func TestRekeySidecarDigestMatchesToleratesLFAndCRLFSidecars(t *testing.T) {
 	}
 }
 
-// TestCheckedInV2225FallbackInventoryIsRekeyedAndHashBound pins the committed
-// v2225 fallback artifact in the biome-pin precedent style: its exact bytes
+// TestCheckedInV2259FallbackInventoryIsRekeyedAndHashBound pins the committed
+// v2259 fallback artifact in the biome-pin precedent style: its exact bytes
 // must match the tracked sidecar digest and must be reproducible byte-for-byte
 // by rekeying the checked-in v1001 input against both checked-in registries,
 // so a stale or hand-edited artifact fails instead of drifting silently.
-func TestCheckedInV2225FallbackInventoryIsRekeyedAndHashBound(t *testing.T) {
+func TestCheckedInV2259FallbackInventoryIsRekeyedAndHashBound(t *testing.T) {
 	root := filepath.Join("..", "..")
-	inventory, err := os.ReadFile(filepath.Join(root, "crates", "assets", "data", "vanilla-fallback-v2225.bin"))
+	inventory, err := os.ReadFile(filepath.Join(root, "crates", "assets", "data", "vanilla-fallback-v2259.bin"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	sidecar, err := os.ReadFile(filepath.Join(root, "crates", "assets", "data", "vanilla-fallback-v2225.sha256"))
+	sidecar, err := os.ReadFile(filepath.Join(root, "crates", "assets", "data", "vanilla-fallback-v2259.sha256"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := fmt.Sprintf("%x\n", sha256.Sum256(inventory))
 	if !rekeySidecarDigestMatches(sidecar, digest) {
-		t.Fatalf("checked-in v2225 fallback SHA-256 %s does not match sidecar %q", digest, sidecar)
+		t.Fatalf("checked-in v2259 fallback SHA-256 %s does not match sidecar %q", digest, sidecar)
 	}
 	// The tracked sidecar is LF inside git but may be rewritten to CRLF by an
 	// autocrlf checkout, which previously failed this pin spuriously even
@@ -229,11 +229,11 @@ func TestCheckedInV2225FallbackInventoryIsRekeyedAndHashBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	currentBytes, err := os.ReadFile(filepath.Join(root, "crates", "assets", "data", "block-registry-v2225.bin"))
+	currentBytes, err := os.ReadFile(filepath.Join(root, "crates", "assets", "data", "block-registry-v2259.bin"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, currentRecords, err := decodeBREGRecords(currentBytes, v2225BlockProtocol)
+	_, currentRecords, err := decodeBREGRecords(currentBytes, v2259BlockProtocol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestCheckedInV2225FallbackInventoryIsRekeyedAndHashBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := v2225SourceRecords()
+	source, err := v2259SourceRecords()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestCheckedInV2225FallbackInventoryIsRekeyedAndHashBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(inventory, rekeyed) {
-		t.Fatal("checked-in v2225 fallback inventory is not a fresh byte-exact rekey of the v1001 input")
+		t.Fatal("checked-in v2259 fallback inventory is not a fresh byte-exact rekey of the v1001 input")
 	}
 }
 
@@ -354,7 +354,7 @@ func TestRekeyFallbackRejectsWrongVersionBREGs(t *testing.T) {
 	if err := os.WriteFile(inputPath, rekeyTestTable(rekeyTestEntry(t, 100, "minecraft:kept", `{}`, [3]int16{}, [3]int16{16, 16, 16}, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(legacyPath, rekeyEncodeTestBREG(t, v2225BlockProtocol, legacyRecords), 0o644); err != nil {
+	if err := os.WriteFile(legacyPath, rekeyEncodeTestBREG(t, v2259BlockProtocol, legacyRecords), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(currentPath, rekeyEncodeTestBREG(t, registryProtocol, currentRecords), 0o644); err != nil {
@@ -362,13 +362,13 @@ func TestRekeyFallbackRejectsWrongVersionBREGs(t *testing.T) {
 	}
 	_, err := writeRekeyedFallback(inputPath, legacyPath, currentPath, outputPath, "")
 	if err == nil || !strings.Contains(err.Error(), "protocol-1001") {
-		t.Fatalf("v2225 bytes in the legacy slot were accepted: %v", err)
+		t.Fatalf("v2259 bytes in the legacy slot were accepted: %v", err)
 	}
 	if err := os.WriteFile(legacyPath, rekeyEncodeTestBREG(t, registryProtocol, legacyRecords), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, err = writeRekeyedFallback(inputPath, legacyPath, currentPath, outputPath, "")
-	if err == nil || !strings.Contains(err.Error(), "protocol-2225") {
+	if err == nil || !strings.Contains(err.Error(), "protocol-2259") {
 		t.Fatalf("protocol-1001 bytes in the new slot were accepted: %v", err)
 	}
 }
@@ -397,7 +397,7 @@ func TestRekeyFallbackManifestMirrorsSourceSchema(t *testing.T) {
 	if err := os.WriteFile(legacyPath, rekeyEncodeTestBREG(t, registryProtocol, legacyRecords), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(currentPath, rekeyEncodeTestBREG(t, v2225BlockProtocol, currentRecords), 0o644); err != nil {
+	if err := os.WriteFile(currentPath, rekeyEncodeTestBREG(t, v2259BlockProtocol, currentRecords), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := writeRekeyedFallback(inputPath, legacyPath, currentPath, outputPath, manifestPath); err != nil {
@@ -429,7 +429,7 @@ func TestRekeyFallbackManifestMirrorsSourceSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Schema != "cinnabar-vanilla-fallback-source-v1" || manifest.Protocol != v2225BlockProtocol ||
+	if manifest.Schema != "cinnabar-vanilla-fallback-source-v1" || manifest.Protocol != v2259BlockProtocol ||
 		manifest.Status != "provisional-vanilla-fallback" {
 		t.Fatalf("manifest identity = %+v", manifest)
 	}
@@ -495,7 +495,7 @@ func TestRekeyFallbackWritesTheOutputChecksumSidecar(t *testing.T) {
 	if err := os.WriteFile(legacyPath, rekeyEncodeTestBREG(t, registryProtocol, []Record{rekeyTestRecord(0, 100, "minecraft:kept", `{}`)}), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(currentPath, rekeyEncodeTestBREG(t, v2225BlockProtocol, []Record{rekeyTestRecord(0, 200, "minecraft:kept", `{}`)}), 0o644); err != nil {
+	if err := os.WriteFile(currentPath, rekeyEncodeTestBREG(t, v2259BlockProtocol, []Record{rekeyTestRecord(0, 200, "minecraft:kept", `{}`)}), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := writeRekeyedFallback(inputPath, legacyPath, currentPath, outputPath, ""); err != nil {
@@ -514,15 +514,55 @@ func TestRekeyFallbackWritesTheOutputChecksumSidecar(t *testing.T) {
 	}
 }
 
-func TestFallbackRekeyCommandModeIsMutuallyExclusive(t *testing.T) {
+// buildRegistrygen compiles the command so tests can check its exit statuses.
+func buildRegistrygen(t *testing.T) string {
+	t.Helper()
 	binary := filepath.Join(t.TempDir(), "registrygen")
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", binary, ".")
+	// A race-enabled program sleeps for a second as it exits, in every case below.
+	build := exec.Command("go", "build", "-race=false", "-o", binary, ".")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build registrygen: %v\n%s", err, output)
 	}
+	return binary
+}
+
+// Standalone modes must refuse a biome output they would otherwise ignore, before writing anything.
+func TestStandaloneModesRejectBiomeOutput(t *testing.T) {
+	binary := buildRegistrygen(t)
+	data := filepath.Join("..", "..", "crates", "assets", "data")
+	for _, test := range []struct {
+		name string
+		args func(output string) []string
+	}{
+		{"fallback filter", func(output string) []string {
+			return []string{
+				"-fallback-in", filepath.Join("..", "..", "crates", "pack-compiler", "data", "vanilla-fallback-v1001.bin"),
+				"-fallback-breg", filepath.Join(data, "block-registry-v1001.bin"), "-fallback-out", output,
+			}
+		}},
+		{"block items", func(output string) []string {
+			return []string{"-block-item-breg", filepath.Join(data, "block-registry-v2259.bin"), "-block-item-out", output}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			args := append(test.args(filepath.Join(dir, "output")), "-biome-out", filepath.Join(dir, "biomes.bin"))
+			command := exec.Command(binary, args...)
+			if output, err := command.CombinedOutput(); commandExitCode(err) != 2 {
+				t.Fatalf("exit = %d, want 2: %s", commandExitCode(err), output)
+			}
+			if written, err := os.ReadDir(dir); err != nil || len(written) != 0 {
+				t.Fatalf("rejected run wrote %v (%v)", written, err)
+			}
+		})
+	}
+}
+
+func TestFallbackRekeyCommandModeIsMutuallyExclusive(t *testing.T) {
+	binary := buildRegistrygen(t)
 	dir := t.TempDir()
 	inputPath := filepath.Join(dir, "input.bin")
 	legacyPath := filepath.Join(dir, "legacy.bin")
@@ -534,7 +574,7 @@ func TestFallbackRekeyCommandModeIsMutuallyExclusive(t *testing.T) {
 	if err := os.WriteFile(legacyPath, rekeyEncodeTestBREG(t, registryProtocol, []Record{rekeyTestRecord(0, 100, "minecraft:kept", `{}`)}), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(currentPath, rekeyEncodeTestBREG(t, v2225BlockProtocol, []Record{rekeyTestRecord(0, 200, "minecraft:kept", `{}`)}), 0o644); err != nil {
+	if err := os.WriteFile(currentPath, rekeyEncodeTestBREG(t, v2259BlockProtocol, []Record{rekeyTestRecord(0, 200, "minecraft:kept", `{}`)}), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rekeyArgs := []string{"-fallback-rekey-in", inputPath, "-legacy-breg", legacyPath, "-new-breg", currentPath, "-fallback-rekey-out", outputPath}
@@ -553,8 +593,8 @@ func TestFallbackRekeyCommandModeIsMutuallyExclusive(t *testing.T) {
 		{name: "lone optional flag", args: []string{"-fallback-rekey-manifest", filepath.Join(dir, "manifest.json")}, want: 2},
 		{name: "foreign block-mode output", args: withForeign("-out", filepath.Join(dir, "foreign.bin")), want: 2},
 		{name: "foreign filter-mode input", args: withForeign("-fallback-in", inputPath), want: 2},
-		{name: "foreign refresh-bindings switch", args: withForeign("-refresh-bindings"), want: 2},
-		{name: "foreign physics-mode flag", args: withForeign("-physics-breg", legacyPath), want: 2},
+		{name: "foreign physics-mode flag", args: withForeign("-physics-v2259-breg", legacyPath), want: 2},
+		{name: "no mode selected", args: nil, want: 2},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

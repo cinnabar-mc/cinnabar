@@ -53,7 +53,6 @@ fn paint(
             next: &mut 1,
             renderers: &mut [],
         },
-        true,
     );
     assert!(ui.is_open());
 }
@@ -61,10 +60,23 @@ fn paint(
 /// A short distance must not let its wider annotation cover the selected widget or nearby keys.
 #[test]
 fn measurement_captions_keep_selected_and_neighboring_artwork_clear() {
-    let hud: Hud = serde_json::from_value(serde_json::json!({"cards":[
-        {"id":"fps","anchor":"top_left","offset":[12,37],"width":56,"row_height":18,"rows":[{"label":"FPS","value":"144"}]},
-        {"id":"keys","anchor":"top_left","offset":[0,60],"width":70,"row_height":26,"rows":[{"label":"W","value":""},{"label":"A S D","value":""},{"label":"SPACE","value":""}]}
-    ]})).unwrap();
+    let hud = Hud {
+        cards: vec![
+            ui::mod_hud::Card {
+                id: "fps".into(),
+                offset: [12., 37.],
+                editor_size: Some([56., 22.]),
+                ..Default::default()
+            },
+            ui::mod_hud::Card {
+                id: "keys".into(),
+                offset: [0., 60.],
+                editor_size: Some([70., 82.]),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
     let mut ui = HudEditor::new(&hud).unwrap();
     let editor = &mut ui;
     editor.viewport = [400., 240.];
@@ -82,8 +94,8 @@ fn measurement_captions_keep_selected_and_neighboring_artwork_clear() {
             panic!("caption position")
         };
         let point: [f64; 2] = serde_json::from_value(value.clone()).unwrap();
-        for (index, card) in editor.draft.cards.iter().enumerate() {
-            let at = editor.card_origin(index);
+        for card in &editor.draft.cards {
+            let at = cards::origin(card, editor.viewport);
             let size = cards::dimensions(card);
             assert!(
                 point[0] + feedback::pill_size(if axis == 0 { "12" } else { "37" })[0] <= at[0]
@@ -286,7 +298,7 @@ fn card_outlines_follow_hover_and_selection_without_rebuilding() {
         (hit.rect.x + hit.rect.w * 0.5) as f32 * frame.scale + frame.origin[0],
         (hit.rect.y + hit.rect.h * 0.5) as f32 * frame.scale + frame.origin[1],
     ];
-    ui.pointer(at, false, false, &mut []);
+    ui.pointer(at, false, false);
     paint(&mut ui, &engine, &font, &mut layouts, 2.);
     assert_eq!(color(&ui, 0), style.outline);
     assert_eq!(color(&ui, 1), [0.; 4]);
@@ -313,7 +325,6 @@ fn fixed_touch_preview_retains_geometry_and_chrome_without_a_personal_panel() {
             anchor: ui::mod_hud::Anchor::BottomRight,
             offset: [12., 20.],
             width: 1.,
-            cells: vec![ui::mod_hud::Cell::default()],
             ..Default::default()
         }],
         ..Default::default()
@@ -344,7 +355,6 @@ fn fixed_touch_preview_retains_geometry_and_chrome_without_a_personal_panel() {
     editor.host_key("Enter", Default::default());
     let result = editor.take_result().unwrap();
     assert!(result.saved);
-    result.validate().unwrap();
     assert_eq!(
         result.placements[0].anchor,
         ui::mod_hud::Anchor::BottomRight

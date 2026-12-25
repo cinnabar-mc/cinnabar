@@ -1,16 +1,25 @@
 //! Data-driven held attachables, sharing the entity Molang/animation/controller pipeline.
 
 use actor_animation::{
-    ActorRigSnapshot, AttachableAnimationInput, AttachableBoneParent, BoneTransform,
+    ActorRigSnapshot, AttachableAnimationInput,
+    attachment::{OwnerSkeleton, compose_parent, parent_for_root},
 };
-use bevy::math::{Quat, Vec3, Vec4};
 use client_world::ActorSnapshot;
 
 use super::*;
+use crate::presentation::equipment::{HELD_OVERLAY_LAYERS, held_layer};
 
 /// Suppresses authored hand geometry only when it comes from a server pack.
 fn should_fallback_to_icon(show_custom_item_models: bool, from_pack: bool) -> bool {
     !show_custom_item_models && from_pack
+}
+
+/// One controller of an evaluated held model, before its artwork is resolved.
+pub(super) struct HeldDraw {
+    style: super::style::LayerStyle,
+    geometry: u32,
+    source: u32,
+    placed: [Arc<[RenderBoneTransform]>; 2],
 }
 
 /// A first-person definition admitted once for both hand placement and model drawing.
@@ -39,15 +48,17 @@ impl HeldSelection {
 }
 
 impl EquipmentRuntime {
-    /// Admits the first-person definition before choosing its hand and drawing its model.
+    /// Admits the first-person definition before choosing its hand and drawing its model; `java`
+    /// is Java 1.7 animation mode.
     pub(crate) fn select_held_item(
         &mut self,
         item: &WornItem,
         owner: &ActorSnapshot,
         rig: &ActorRigSnapshot<'_>,
         input: AttachableAnimationInput<'_>,
+        java: bool,
     ) -> HeldSelection {
-        let source = if self.uses_native_item_mesh(&item.identifier) {
+        let source = if self.uses_native_item_mesh(&item.identifier, java) {
             None
         } else {
             self.selected_binding_source(
@@ -79,7 +90,7 @@ impl EquipmentRuntime {
         input: AttachableAnimationInput<'_>,
         java_hand: Option<render_model::java_animation::JavaHand>,
     ) -> Option<FirstPersonItem> {
-        let selected = self.select_held_item(item, owner, owner_rig, input);
+        let selected = self.select_held_item(item, owner, owner_rig, input, java_hand.is_some());
         self.first_person_selected_attachable(
             body, item, &selected, owner, owner_rig, input, java_hand,
         )
@@ -123,6 +134,16 @@ impl EquipmentRuntime {
         input: AttachableAnimationInput<'_>,
         java_hand: Option<render_model::java_animation::JavaHand>,
     ) -> Option<FirstPersonItem> {
+        // First person samples only the hand's body pose, not its controller models, so roots
+        // bind to and follow the body alone there.
+        let owner_rig = &ActorRigSnapshot {
+            render: if input.first_person {
+                &[]
+            } else {
+                owner_rig.render
+            },
+            ..*owner_rig
+        };
         let (_, body_bones) = self.body_bones_for(body.input.rig)?;
         let pack::BindingSource {
             ref catalog,
@@ -150,19 +171,11 @@ impl EquipmentRuntime {
         };
         let evaluated =
             runtime.evaluate(binding.attachable_identifier(), owner, owner_rig, input)?;
-        // Each hand has its own item texture page. Multi-layer attachables remain
-        // explicitly incomplete rather than accidentally displaying an enchantment layer.
-        let selected = evaluated
-            .render
-            .iter()
-            .find(|layer| layer.texture_slot == 0)?;
-        let style = super::style::LayerStyle::from_layer(selected);
-        let geometry_index = selected.geometry.unwrap_or(evaluated.geometry);
-        let pose = if selected.pose.is_empty() {
-            evaluated.pose
-        } else {
-            &selected.pose
-        };
+        let layers = super::style::held_draws(evaluated.render, evaluated.geometry);
+        let undrawn = layers
+            .clone()
+            .skip(1 + usize::from(HELD_OVERLAY_LAYERS))
+            .count();
         let held_scale = AttachableAnimationInput {
             held_item_scale: owner_rig.held_item_scale,
             ..input
@@ -171,64 +184,123 @@ impl EquipmentRuntime {
         let model_scale = std::array::from_fn::<_, 3, _>(|axis| {
             evaluated.scale * evaluated.axis_scale[axis] * held_scale
         });
-        let placed = self.attachment_poses.sample(
-            body,
-            (
-                false,
-                if input.off_hand {
-                    LAYER_OFF_HAND
-                } else {
-                    LAYER_MAIN_HAND
-                },
-            ),
-            self.poses.frame,
-            placement_cache::Inputs {
-                assets: &assets,
-                bones: &body_bones,
-                owner_names: owner_rig.bone_names,
-                geometry: (geometry_index, evaluated.geometry),
-                local: pose,
-                paired: !input.first_person,
-                hidden: &selected.hidden_bones,
-                scale: model_scale,
-                alpha: input
-                    .first_person
-                    .then(|| {
-                        placement_cache::alpha(
-                            body,
-                            &evaluated,
-                            geometry_index,
-                            pose.len(),
-                            input.frame_alpha,
-                        )
-                    })
-                    .flatten(),
-            },
-            |endpoint, index| {
-                if selected.hidden_bones.contains(&(index as u32)) {
-                    return Some(hidden_bone());
-                }
-                compose_parent(
-                    parent_for_root(
-                        &body.input.previous_bones,
-                        &body.input.current_bones,
-                        &body_bones,
-                        if input.first_person {
-                            input
-                        } else {
-                            AttachableAnimationInput {
-                                frame_alpha: endpoint as f32,
-                                ..input
-                            }
+        let mut draws = std::mem::take(&mut self.poses.held);
+        draws.extend(
+            (0..=HELD_OVERLAY_LAYERS)
+                .zip(layers)
+                .filter_map(|(index, layer)| {
+                    let geometry_index = layer.geometry.unwrap_or(evaluated.geometry);
+                    let pose = if layer.pose.is_empty() {
+                        evaluated.pose
+                    } else {
+                        &layer.pose
+                    };
+                    let placed = self.poses.attachments.sample(
+                        body,
+                        (false, held_layer(input.off_hand, index)),
+                        self.poses.memo.frame,
+                        placement_cache::Inputs {
+                            assets: &assets,
+                            bones: &body_bones,
+                            owner_names: owner_rig.bone_names,
+                            owner_revision: owner_rig.presentation_revision,
+                            owner_layers: owner_rig.render,
+                            geometry: (geometry_index, evaluated.geometry),
+                            local: pose,
+                            paired: !input.first_person,
+                            hidden: &layer.hidden_bones,
+                            scale: model_scale,
+                            alpha: input
+                                .first_person
+                                .then(|| {
+                                    placement_cache::alpha(
+                                        body,
+                                        owner_rig.render,
+                                        &evaluated,
+                                        geometry_index,
+                                        pose.len(),
+                                        input.frame_alpha,
+                                    )
+                                })
+                                .flatten(),
                         },
-                        evaluated.bone_parent(geometry_index, index)?,
-                        model_scale,
-                    )?,
-                    pose[index],
-                )
-            },
-        )?;
-        let texture_source = assets.sources().get(selected.source as usize)?;
+                        |endpoint, bone| {
+                            if layer.hidden_bones.contains(&(bone as u32)) {
+                                return Some(placement_cache::Placed::Fixed(hidden_bone()));
+                            }
+                            let root = evaluated.bone_parent(geometry_index, bone)?;
+                            compose_parent(
+                                parent_for_root(
+                                    OwnerSkeleton::body(
+                                        &body.input.previous_bones,
+                                        &body.input.current_bones,
+                                        &body_bones.names,
+                                    )
+                                    .with_layers(owner_rig),
+                                    if input.first_person {
+                                        input
+                                    } else {
+                                        AttachableAnimationInput {
+                                            frame_alpha: endpoint as f32,
+                                            ..input
+                                        }
+                                    },
+                                    root,
+                                    model_scale,
+                                )?,
+                                pose[bone],
+                            )
+                            .map(|bone| placement_cache::Placed::under(root, bone))
+                        },
+                    )?;
+                    Some(HeldDraw {
+                        style: super::style::LayerStyle::from_layer(layer),
+                        geometry: geometry_index,
+                        source: layer.source,
+                        placed,
+                    })
+                }),
+        );
+        self.note_undrawn_controllers(item, undrawn);
+        // The first controller with artwork takes the hand's own layer, which other passes find.
+        let mut index = 0;
+        let mut drawn = draws.drain(..).filter_map(|draw| {
+            let drawn = self.held_layer_item(
+                body, item, source, &assets, &input, java_hand, held_scale, index, draw,
+            )?;
+            index += 1;
+            Some(drawn)
+        });
+        let mut held = drawn.next();
+        let overlays = drawn.map(|overlay| overlay.presentation).collect();
+        if let Some(held) = &mut held {
+            held.overlays = overlays;
+        }
+        self.poses.held = draws;
+        held
+    }
+
+    /// Draws one controller of a held model with its own geometry, texture and material.
+    #[allow(clippy::too_many_arguments)]
+    fn held_layer_item(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        source: &pack::BindingSource,
+        assets: &assets::RuntimeEntityAssets,
+        input: &AttachableAnimationInput<'_>,
+        java_hand: Option<render_model::java_animation::JavaHand>,
+        held_scale: f32,
+        index: u8,
+        HeldDraw {
+            style,
+            geometry: geometry_index,
+            source: texture,
+            placed,
+        }: HeldDraw,
+    ) -> Option<FirstPersonItem> {
+        let from_pack = source.from_pack;
+        let texture_source = assets.sources().get(texture as usize)?;
         let texture_identifier = texture_source
             .path
             .strip_suffix(".png")
@@ -246,11 +318,12 @@ impl EquipmentRuntime {
             .filter(|_| super::java::java_draws_attachable(&item.identifier))
             .and_then(|hand| {
                 let raster = self
+                    .rigs
                     .java_rasters
                     .entry(key)
                     .or_insert_with(|| {
                         let (image_to_rig, pivots) = render_model::attachable_raster_frame(
-                            &assets,
+                            assets,
                             geometry_index as usize,
                             texture,
                         )?;
@@ -280,23 +353,10 @@ impl EquipmentRuntime {
             }
             None => (None, placed, bevy::math::Vec3::Z),
         };
-        let rig = if let Some(rig) = self.attachable_meshes.get(&key) {
-            *rig
-        } else {
-            let rig = self.build_item_mesh(|rig| {
-                render_model::attachable_geometry(&assets, geometry_index as usize, rig, texture)
-                    .ok()
-            })?;
-            self.attachable_meshes.insert(key, rig);
-            rig
-        };
+        let rig = self.attachable_mesh(assets, key, texture)?;
         let mut presentation = layer_presentation(
             body,
-            if input.off_hand {
-                LAYER_OFF_HAND
-            } else {
-                LAYER_MAIN_HAND
-            },
+            held_layer(input.off_hand, index),
             rig,
             placed,
             location,
@@ -307,249 +367,42 @@ impl EquipmentRuntime {
             presentation: super::push::attachable_glint(presentation, item),
             camera_space: java_camera.is_some(),
             alpha_mode: render_model::HandItemAlphaMode::Cutout,
+            emitted_light: 0,
+            overlays: Vec::new(),
+            pack_model: from_pack && java_camera.is_none(),
             java_camera,
             java_normal_axis,
         })
     }
 }
 
-/// Resolves the sampled owner frame inherited by an authored attachable root.
-pub(super) fn parent_for_root(
-    previous: &[RenderBoneTransform],
-    current: &[RenderBoneTransform],
-    bones: &BodyBones,
-    input: AttachableAnimationInput<'_>,
-    root: AttachableBoneParent<'_>,
-    model_scale: [f32; 3],
-) -> Option<RenderBoneTransform> {
-    let owner = match root {
-        AttachableBoneParent::Actor => None,
-        AttachableBoneParent::OwnerNamed(name) => Some(
-            bones
-                .names
-                .iter()
-                .position(|owner| owner.eq_ignore_ascii_case(name))?,
-        ),
-        AttachableBoneParent::BindingExpression if input.worn => Some(
-            bones
-                .names
-                .iter()
-                .position(|owner| owner.eq_ignore_ascii_case(input.item_slot()))?,
-        ),
-        AttachableBoneParent::BindingExpression => Some(if input.off_hand {
-            bones.left_item?
-        } else {
-            bones.right_item?
-        }),
-    };
-    let mut parent = match owner {
-        Some(index) => interpolate_parent(
-            *previous.get(index)?,
-            *current.get(index)?,
-            input.frame_alpha,
-        )?,
-        None => RenderBoneTransform {
-            rotation: Quat::IDENTITY.to_array(),
-            translation_scale: [0.0, 0.0, 0.0, 1.0],
-            axis_scale: render_model::UNIT_AXIS_SCALE,
-        },
-    };
-    for (axis, scale) in model_scale.into_iter().enumerate() {
-        parent.axis_scale[axis] *= scale;
+impl EquipmentRuntime {
+    /// The mesh of attachable geometry `key.1` drawn with `texture`, built once per artwork
+    /// page. Its texture meshes are extruded from that texture's pixels.
+    pub(super) fn attachable_mesh(
+        &mut self,
+        assets: &assets::RuntimeEntityAssets,
+        key: AttachableMeshKey,
+        texture: &assets::EquipmentTexture,
+    ) -> Option<EntityRigId> {
+        if let Some(rig) = self.rigs.attachables.get(&key) {
+            return Some(*rig);
+        }
+        let rig = self.build_item_mesh(|rig| {
+            render_model::attachable_geometry(assets, key.1 as usize, rig, texture).ok()
+        })?;
+        self.rigs.attachables.insert(key, rig);
+        Some(rig)
     }
-    Some(parent)
-}
-
-pub(super) fn interpolate_parent(
-    previous: RenderBoneTransform,
-    current: RenderBoneTransform,
-    alpha: f32,
-) -> Option<RenderBoneTransform> {
-    let alpha = if alpha.is_finite() {
-        alpha.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let a = Quat::from_vec4(Vec4::from_array(previous.rotation).try_normalize()?);
-    let b = Quat::from_vec4(Vec4::from_array(current.rotation).try_normalize()?);
-    Some(RenderBoneTransform {
-        rotation: a.slerp(b, alpha).to_array(),
-        translation_scale: std::array::from_fn(|i| {
-            previous.translation_scale[i]
-                + (current.translation_scale[i] - previous.translation_scale[i]) * alpha
-        }),
-        axis_scale: std::array::from_fn(|i| {
-            previous.axis_scale[i] + (current.axis_scale[i] - previous.axis_scale[i]) * alpha
-        }),
-    })
-}
-
-/// Vanilla attachable setup copies the parent's complete matrix before the held
-/// model's own channels. Poses and translations here already use the mirrored rig frame.
-pub(super) fn compose_parent(
-    parent: RenderBoneTransform,
-    local: BoneTransform,
-) -> Option<RenderBoneTransform> {
-    let parent_rotation = Quat::from_vec4(Vec4::from_array(parent.rotation).try_normalize()?);
-    let rotation = Quat::from_vec4(Vec4::from_array(local.rotation).try_normalize()?);
-    let parent_scale = Vec3::from_array(std::array::from_fn(|axis| {
-        parent.axis_scale[axis] * parent.translation_scale[3]
-    }));
-    let offset = Vec3::new(
-        local.translation_scale[0],
-        local.translation_scale[1],
-        local.translation_scale[2],
-    ) / 16.0;
-    let origin = Vec3::new(
-        parent.translation_scale[0],
-        parent.translation_scale[1],
-        parent.translation_scale[2],
-    ) + parent_rotation * (offset * parent_scale);
-    let scale = parent_scale * Vec3::from_array(local.axis_scale) * local.translation_scale[3];
-    let result = RenderBoneTransform {
-        rotation: (parent_rotation * rotation).normalize().to_array(),
-        translation_scale: [origin.x, origin.y, origin.z, 1.0],
-        axis_scale: [scale.x, scale.y, scale.z, 1.0],
-    };
-    result.is_finite().then_some(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn custom_item_model_setting_downgrades_only_server_pack_models() {
         assert!(should_fallback_to_icon(false, true));
-        assert!(!should_fallback_to_icon(false, false));
         assert!(!should_fallback_to_icon(true, true));
-    }
-
-    fn owner_parents() -> (BodyBones, [RenderBoneTransform; 3]) {
-        let names = body_bones(["rightItem", "leftItem", "head"].map(Box::from).into());
-        let poses = [
-            ([3.0, 4.0, 5.0], Quat::from_rotation_x(0.7)),
-            ([-2.0, 1.0, 3.0], Quat::from_rotation_z(0.4)),
-            ([0.0, 2.0, 0.0], Quat::from_rotation_y(0.9)),
-        ]
-        .map(|(position, rotation)| RenderBoneTransform {
-            rotation: rotation.to_array(),
-            translation_scale: [position[0], position[1], position[2], 1.0],
-            axis_scale: render_model::UNIT_AXIS_SCALE,
-        });
-        (names, poses)
-    }
-
-    #[test]
-    fn unbound_attachable_root_keeps_actor_frame_instead_of_either_hand() {
-        let (names, poses) = owner_parents();
-        let local = BoneTransform {
-            rotation: Quat::IDENTITY.to_array(),
-            translation_scale: [0.0, 24.0, 20.0, 1.0],
-            axis_scale: [1.0; 3],
-        };
-        for off_hand in [false, true] {
-            let parent = parent_for_root(
-                &poses,
-                &poses,
-                &names,
-                AttachableAnimationInput {
-                    off_hand,
-                    ..Default::default()
-                },
-                AttachableBoneParent::Actor,
-                [1.0, 2.0, 0.5],
-            )
-            .unwrap();
-            let placed = compose_parent(parent, local).unwrap();
-            assert_eq!(placed.translation_scale[..3], [0.0, 3.0, 0.625]);
-            assert_eq!(placed.rotation, Quat::IDENTITY.to_array());
-            assert_eq!(placed.axis_scale, [1.0, 2.0, 0.5, 1.0]);
-        }
-    }
-
-    #[test]
-    fn named_attachable_root_follows_its_matching_owner_bone() {
-        let (names, poses) = owner_parents();
-        let parent = parent_for_root(
-            &poses,
-            &poses,
-            &names,
-            AttachableAnimationInput::default(),
-            AttachableBoneParent::OwnerNamed("HEAD"),
-            [1.0; 3],
-        )
-        .unwrap();
-        assert_eq!(parent, poses[2]);
-    }
-
-    #[test]
-    fn slot_expression_attachable_keeps_the_selected_interpolated_hand() {
-        let (names, poses) = owner_parents();
-        let previous = poses.map(|pose| RenderBoneTransform {
-            translation_scale: [0.0, 0.0, 0.0, 1.0],
-            ..pose
-        });
-        for off_hand in [false, true] {
-            let parent = parent_for_root(
-                &previous,
-                &poses,
-                &names,
-                AttachableAnimationInput {
-                    off_hand,
-                    frame_alpha: 0.5,
-                    ..Default::default()
-                },
-                AttachableBoneParent::BindingExpression,
-                [1.0; 3],
-            )
-            .unwrap();
-            let index = usize::from(off_hand);
-            assert_eq!(
-                parent,
-                interpolate_parent(previous[index], poses[index], 0.5).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn attachable_channels_follow_rotated_parent_not_third_person_grip() {
-        let parent = RenderBoneTransform {
-            rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2).to_array(),
-            translation_scale: [1.0, 2.0, 3.0, 2.0],
-            axis_scale: render_model::UNIT_AXIS_SCALE,
-        };
-        let local = BoneTransform {
-            rotation: Quat::from_rotation_z(0.3).to_array(),
-            translation_scale: [16.0, 0.0, 0.0, 1.0],
-            axis_scale: [1.0, 2.0, 3.0],
-        };
-        let placed = compose_parent(parent, local).unwrap();
-        assert!((placed.translation_scale[0] - 1.0).abs() < 1e-5);
-        assert!((placed.translation_scale[1] - 2.0).abs() < 1e-5);
-        assert!((placed.translation_scale[2] - 1.0).abs() < 1e-5);
-        assert_eq!(placed.axis_scale, [2.0, 4.0, 6.0, 1.0]);
-        assert!(Quat::from_array(placed.rotation).abs_diff_eq(
-            Quat::from_array(parent.rotation) * Quat::from_array(local.rotation),
-            1e-5
-        ));
-    }
-
-    #[test]
-    fn sampled_attachable_parent_does_not_wait_for_the_next_body_tick() {
-        let a = RenderBoneTransform {
-            rotation: Quat::IDENTITY.to_array(),
-            translation_scale: [0.0, 0.0, 0.0, 1.0],
-            axis_scale: render_model::UNIT_AXIS_SCALE,
-        };
-        let b = RenderBoneTransform {
-            translation_scale: [4.0, 0.0, 0.0, 1.0],
-            ..a
-        };
-        assert_eq!(
-            interpolate_parent(a, b, 0.25).unwrap().translation_scale[0],
-            1.0
-        );
-        assert_eq!(interpolate_parent(a, b, f32::NAN).unwrap(), a);
+        assert!(!should_fallback_to_icon(false, false));
     }
 }

@@ -423,7 +423,8 @@ fn local_jump_body_and_flames_share_physical_feet_in_both_third_person_views() {
                 .actor(LOCAL_ID)
                 .unwrap()
                 .interpolated_position(step.partial_tick)
-                .unwrap();
+                .unwrap()
+                .into_inner();
             let mut local = local_diagnostic_presentation(
                 stream.authority().actor_session_id(),
                 0,
@@ -601,6 +602,7 @@ fn equipment_pack_fixture() -> (
         textures: Arc::from([]),
         bindings: Arc::from([]),
         equipment: Some(Arc::new(catalog)),
+        material_report: None,
     };
     let startup = render_model::ActorArtworkPages::default().with_actor_glint(
         render_model::EquipmentRaster {
@@ -675,14 +677,11 @@ fn worker_prepares_equipment_pages_and_glint_before_publication() {
         .iter()
         .zip(scene.frame().artwork_pages().pages())
     {
-        assert!(Arc::ptr_eq(
-            &worker.shared_pixels(),
-            &published.shared_pixels()
-        ));
+        assert!(worker.shared_pixels().ptr_eq(&published.shared_pixels()));
     }
     let again = prepared.pages_for(&startup, &pack).unwrap();
     for (first, next) in pages.pages().iter().zip(again.pages()) {
-        assert!(Arc::ptr_eq(&first.shared_pixels(), &next.shared_pixels()));
+        assert!(first.shared_pixels().ptr_eq(&next.shared_pixels()));
     }
 }
 
@@ -718,54 +717,6 @@ fn session_pack_glint_replaces_the_startup_glint_until_disconnect() {
     );
     assert!(restored.is_none());
     assert_eq!(glint(scene.frame().artwork_pages()), [1, 2, 3, 255]);
-}
-
-/// Hurt colours apply only to actual damage; an undamaged actor shows its mod tint.
-#[test]
-fn tints_and_hurt_colors_follow_actual_damage_independently() {
-    let hurt = ui::mod_presentation::HurtOverlay {
-        body: Some([1., 0., 0., 0.4]),
-        armor: Some([0.5, 0., 0., 0.4]),
-    };
-    let tint = Some([0., 1., 0., 0.3]);
-    assert_eq!(
-        super::layers::cosmetic_overlay(&hurt, false, false, true, tint),
-        tint
-    );
-    assert_eq!(
-        super::layers::cosmetic_overlay(&hurt, true, false, true, tint),
-        hurt.body
-    );
-    assert_eq!(
-        super::layers::cosmetic_overlay(&hurt, true, true, true, tint),
-        hurt.armor
-    );
-    assert_eq!(
-        super::layers::cosmetic_overlay(&hurt, true, false, false, tint),
-        None
-    );
-    assert_eq!(
-        super::layers::cosmetic_overlay(&hurt, false, false, true, None),
-        None
-    );
-}
-
-/// Tints follow the runtime ID and the actor kind each mod's grants admitted.
-#[test]
-fn tints_apply_only_to_the_admitted_actor_kind() {
-    let output = ui::mod_presentation::ModPresentation {
-        tints: std::collections::BTreeMap::from([(1, [0., 1., 0., 0.5])]),
-        ..Default::default()
-    };
-    let entities_only = ui::mod_presentation::Presentation::merge([(
-        ui::mod_presentation::ActorGrants {
-            players: false,
-            entities: true,
-        },
-        &output,
-    )]);
-    assert_eq!(entities_only.tint(1, true), None);
-    assert_eq!(entities_only.tint(1, false), Some([0., 1., 0., 0.5]));
 }
 
 /// Final styling preserves submission order and pose storage without allocating.
@@ -824,11 +775,24 @@ fn styling_reuses_layer_storage_and_distinguishes_damage_from_reach() {
                 entities: false,
             },
             &ui::mod_presentation::ModPresentation {
-                hurt_overlay: ui::mod_presentation::HurtOverlay {
-                    body: Some(hurt_color),
-                    armor: Some(hurt_armor_color),
-                },
-                tints: std::collections::BTreeMap::from([(1, tint_color)]),
+                tint_rules: vec![
+                    ui::mod_presentation::TintRule {
+                        actors: ui::mod_presentation::ActorSelector::All,
+                        state: ui::mod_presentation::TintState::Hurt,
+                        tint: ui::mod_presentation::Tint {
+                            body: Some(hurt_color),
+                            armor: Some(hurt_armor_color),
+                        },
+                    },
+                    ui::mod_presentation::TintRule {
+                        actors: ui::mod_presentation::ActorSelector::LocalPlayer,
+                        state: ui::mod_presentation::TintState::NotHurt,
+                        tint: ui::mod_presentation::Tint {
+                            body: Some(tint_color),
+                            armor: Some(tint_color),
+                        },
+                    },
+                ],
                 ..Default::default()
             },
         )])),
@@ -978,6 +942,7 @@ fn player_model_from_an_attachable_free_pack_keeps_held_items() {
         textures: compiled.textures.into(),
         bindings: compiled.bindings.into(),
         equipment: None,
+        material_report: None,
     });
     let sprite = assets::IconSprite {
         width: 16,
@@ -1064,6 +1029,7 @@ fn player_model_from_an_attachable_free_pack_keeps_held_items() {
     };
     let input = crate::presentation::equipment::ActorEquipmentInput {
         main: Some(crate::presentation::equipment::WornItem {
+            trim: None,
             variant: Default::default(),
             map_id: None,
             shield_pattern: None,

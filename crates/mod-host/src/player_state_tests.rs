@@ -575,6 +575,7 @@ fn observed_actor(runtime_id: u64, player: bool) -> crate::ObservedActor {
             health: Some(10.),
         },
         max_health: Some(40.),
+        unique_id: -(runtime_id as i64),
     }
 }
 
@@ -827,4 +828,282 @@ fn combat_lives_follow_event_grants_bounds_order_and_callback_lifetime() {
     );
     state.player_state.clear_presentation();
     assert_eq!(state.read_combat_lives(vec![2]).unwrap().unwrap(), [None]);
+}
+
+/// Known inventory cells holding `identifier` and whether the offhand does, none when its
+/// identity is unknown: what a mod computes from `read-equipment` to match one item.
+fn equipment_matches(
+    equipment: &cinnabar::extension::player_state::Equipment,
+    identifier: &str,
+) -> (Vec<u8>, Option<bool>) {
+    let matches = |slot: &PlayerStateSlot| -> Option<bool> {
+        if !slot.known {
+            return None;
+        }
+        slot.item.as_ref().map_or(Some(false), |item| {
+            item.identifier
+                .as_deref()
+                .map(|name| name == identifier && item.count > 0)
+        })
+    };
+    let inventory = equipment
+        .inventory
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, item)| (matches(item) == Some(true)).then_some(slot as u8))
+        .collect();
+    (inventory, matches(&equipment.offhand))
+}
+
+/// Exact identifier matching stays expressible through equipment reads, and the equipment
+/// token lets a mod skip copying equipment while it is unchanged.
+#[test]
+fn equipment_reads_express_identifier_matching_and_unchanged_tokens() {
+    let mut state = State::new(
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    let mut input = snapshot();
+    let item = crate::PlayerStateItem {
+        identifier: Some("test:match".into()),
+        network_id: 6,
+        metadata: 0,
+        count: 1,
+        block: false,
+        damage: None,
+        max_durability: None,
+    };
+    input.inventory[35] = PlayerStateSlot {
+        known: true,
+        item: Some(item.clone()),
+    };
+    input.offhand = PlayerStateSlot {
+        known: false,
+        item: None,
+    };
+    state
+        .player_state
+        .set_snapshot(Some(input.clone()))
+        .unwrap();
+    let token = state.read_revisions().unwrap().unwrap().unwrap().equipment;
+    let equipment = state.read_equipment().unwrap().unwrap().unwrap();
+    assert_eq!(equipment.session, input.session);
+    assert_eq!(
+        equipment_matches(&equipment, "test:match"),
+        (vec![35], None)
+    );
+    assert_eq!(equipment_matches(&equipment, "test:mat"), (vec![], None));
+    state.player_state.begin_frame();
+    state
+        .player_state
+        .set_snapshot(Some(input.clone()))
+        .unwrap();
+    assert_eq!(
+        state.read_revisions().unwrap().unwrap().unwrap().equipment,
+        token,
+        "unchanged equipment keeps its token, so the previous matches still hold"
+    );
+    input.offhand = PlayerStateSlot {
+        known: true,
+        item: Some(item),
+    };
+    state.player_state.begin_frame();
+    state
+        .player_state
+        .set_snapshot(Some(input.clone()))
+        .unwrap();
+    assert_ne!(
+        state.read_revisions().unwrap().unwrap().unwrap().equipment,
+        token
+    );
+    let equipment = state.read_equipment().unwrap().unwrap().unwrap();
+    assert_eq!(
+        equipment_matches(&equipment, "test:match"),
+        (vec![35], Some(true))
+    );
+    input.offhand.item.as_mut().unwrap().identifier = None;
+    state.player_state.begin_frame();
+    state.player_state.set_snapshot(Some(input)).unwrap();
+    let equipment = state.read_equipment().unwrap().unwrap().unwrap();
+    assert_eq!(equipment_matches(&equipment, "test:match").1, None);
+}
+
+/// A nearer full set of player rows leaves an entities-only mod the nearest other actors,
+/// with the identity, type, health and maximum the removed mob read carried.
+#[test]
+fn entity_rows_survive_nearer_players_with_every_former_mob_fact() {
+    let mut state = State::new(
+        ModGrants {
+            entities: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    state.player_state.observations.actors = (1..=mod_api::MAX_OBSERVED_ACTORS as u64)
+        .map(|runtime_id| observed_actor(runtime_id, true))
+        .chain([observed_actor(100, false), observed_actor(101, false)])
+        .collect();
+    let rows = state
+        .read_actors_limited(mod_api::MAX_OBSERVED_ACTORS as u32)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.actor.runtime_id, row.unique_id))
+            .collect::<Vec<_>>(),
+        [(100, -100), (101, -101)]
+    );
+    let row = &rows[0];
+    assert!(!row.actor.player);
+    assert_eq!(
+        (
+            row.actor.identifier.as_str(),
+            row.actor.health,
+            row.max_health
+        ),
+        ("fixture:actor", Some(10.), Some(40.))
+    );
+    state.grants.players = true;
+    let rows = state.read_actors().unwrap().unwrap();
+    assert_eq!(rows.len(), mod_api::MAX_READ_ACTORS);
+    assert!(rows.iter().all(|row| row.player));
+}
+
+/// An entities-only mod reads as many nearby non-player actors as the removed mob read gave
+/// (64 within 64 blocks), while `read-actors` keeps its shorter prefix.
+#[test]
+fn limited_actor_reads_cover_the_former_mob_count() {
+    const FORMER_MOBS: usize = 64;
+    const FORMER_MOB_RANGE_BLOCKS: f32 = 64.;
+    const _: () = assert!(
+        mod_api::MAX_OBSERVED_ACTORS >= FORMER_MOBS
+            && mod_api::OBSERVED_ACTOR_RANGE_BLOCKS >= FORMER_MOB_RANGE_BLOCKS
+    );
+    let mut state = State::new(
+        ModGrants {
+            entities: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    state.player_state.observations.actors = (1..=FORMER_MOBS as u64)
+        .map(|runtime_id| observed_actor(runtime_id, false))
+        .collect();
+    let rows = state
+        .read_actors_limited(FORMER_MOBS as u32)
+        .unwrap()
+        .unwrap();
+    assert_eq!(rows.len(), FORMER_MOBS);
+    assert!(
+        rows.iter()
+            .all(|row| !row.actor.player && row.max_health.is_some())
+    );
+    assert!(
+        state
+            .read_actors_limited(mod_api::MAX_OBSERVED_ACTORS as u32 + 1)
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(
+        state.read_actors().unwrap().unwrap().len(),
+        mod_api::MAX_READ_ACTORS
+    );
+}
+
+/// The selection read is session-scoped, granted, and bounded by its own allowance, so it
+/// stays available after every snapshot read and leaves those reads available.
+#[test]
+fn selected_slot_reads_use_their_own_bounded_allowance() {
+    use cinnabar::extension::player_state::SelectedSlot;
+    let mut state = State::new(
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    assert_eq!(state.read_selected_slot().unwrap().unwrap(), None);
+    state.player_state.begin_frame();
+    state.player_state.set_snapshot(Some(snapshot())).unwrap();
+    for _ in 0..MAX_IMPORT_WRITES {
+        state.read_revision().unwrap().unwrap();
+    }
+    let expected = SelectedSlot {
+        session: 7,
+        dimension: 0,
+        slot: 2,
+    };
+    for _ in 0..mod_api::MAX_SELECTED_SLOT_READS {
+        assert_eq!(state.read_selected_slot().unwrap().unwrap(), Some(expected));
+    }
+    assert!(state.read_selected_slot().is_err());
+    state.player_state.begin_frame();
+    let mut unselected = snapshot();
+    unselected.selected_slot = None;
+    state.player_state.set_snapshot(Some(unselected)).unwrap();
+    assert_eq!(state.read_selected_slot().unwrap().unwrap(), None);
+    state.player_state.begin_frame();
+    state.player_state.set_snapshot(Some(snapshot())).unwrap();
+    for _ in 0..mod_api::MAX_SELECTED_SLOT_READS {
+        state.read_selected_slot().unwrap().unwrap();
+    }
+    state.read_revision().unwrap().unwrap();
+    state.player_state.begin_frame();
+    state.grants.player_state = false;
+    assert!(state.read_selected_slot().unwrap().is_err());
+}
+
+/// Consecutive callbacks in one frame each receive the full selection allowance, with or
+/// without a snapshot.
+#[test]
+fn selected_slot_allowance_renews_per_callback_within_a_frame() {
+    let mut state = State::new(
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    for snapshot in [None, Some(snapshot())] {
+        state.player_state.begin_frame();
+        state.player_state.set_snapshot(snapshot).unwrap();
+        for _ in 0..3 {
+            state.player_state.begin_callback();
+            for _ in 0..mod_api::MAX_SELECTED_SLOT_READS {
+                state.read_selected_slot().unwrap().unwrap();
+            }
+        }
+        assert!(state.read_selected_slot().is_err());
+    }
+}
+
+#[test]
+fn invocation_revision_allocation_does_not_fork_native_comparison_tokens() {
+    let mut native = State::new(
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    native.player_state.set_snapshot(Some(snapshot())).unwrap();
+    let mut transaction = native.frame_transaction();
+    let frozen = transaction.read_revisions().unwrap().unwrap().unwrap();
+    // A discarded invocation must not leave its returned identities available for reuse.
+    drop(transaction);
+    let mut newer = snapshot();
+    newer.selected_slot = Some(3);
+    native.player_state.set_snapshot(Some(newer)).unwrap();
+    let current = native.read_revisions().unwrap().unwrap().unwrap();
+    assert!(current.equipment > frozen.equipment);
+    assert!(current.effects > frozen.effects);
 }

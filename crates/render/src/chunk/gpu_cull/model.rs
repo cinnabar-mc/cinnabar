@@ -49,6 +49,14 @@ pub const MAX_SOLID_RUNS: u32 = 3;
 pub const ARGS_WORDS: u32 = 5;
 pub const STREAM_COUNT: usize = 4;
 pub const PHASE_COUNT: usize = 2;
+/// The depth-test selector for current-frame raster results instead of Hi-Z.
+pub const OCCLUSION_RASTER: u32 = 2;
+/// Complete ordered colour drawing when an experimental depth test cannot run.
+pub const OCCLUSION_ORDERED_FALLBACK: u32 = OCCLUSION_RASTER + 1;
+/// The previous frame's visibility, used only to select the early phase.
+pub const HISTORY_VISIBLE: u32 = 1;
+/// Current-frame sample coverage, reset before every raster test.
+pub const HISTORY_RASTER_VISIBLE: u32 = HISTORY_VISIBLE << 1;
 /// Draw fields follow the bits needed for the solid run count.
 pub const DECISION_CUTOUT_SHIFT: u32 = u32::BITS - MAX_SOLID_RUNS.leading_zeros();
 pub const DECISION_SOLID_MASK: u32 = (1 << DECISION_CUTOUT_SHIFT) - 1;
@@ -61,6 +69,8 @@ pub const DECISION_HIDDEN: u32 = DECISION_CANDIDATE << 1;
 pub const DECISION_DRAWS: u32 = DECISION_CANDIDATE - 1;
 /// Hi-Z boxes grow by this many blocks so rasterised depth never lands outside them.
 pub const HIZ_PADDING: f32 = 1.0 / 16.0;
+/// Extra screen coverage for rasterizer snapping at the edge of a depth footprint.
+pub const OCCLUSION_PIXEL_PADDING: f32 = 1.0;
 /// Relative and absolute slack that keeps the GPU frustum test a superset of the CPU one.
 pub const FRUSTUM_RELATIVE_SLACK: f32 = 1.0e-5;
 pub const FRUSTUM_ABSOLUTE_SLACK: f32 = 1.0e-3;
@@ -91,6 +101,34 @@ pub fn resolve_culled_args(
         base_vertex,
         first_instance + args[4],
     ]
+}
+
+/// CPU-planned `args` as command `draw` of its buffer, and that command's own offset entries: the
+/// form the cull kernels write, which [`resolve_culled_args`] reverses.
+pub fn offset_args(
+    draw: u32,
+    args: [u32; ARGS_WORDS as usize],
+) -> (
+    [u32; ARGS_WORDS as usize],
+    [[u32; 2]; OFFSET_CORNERS as usize],
+) {
+    let [
+        index_count,
+        instance_count,
+        first_index,
+        base_vertex,
+        first_instance,
+    ] = args;
+    (
+        [
+            index_count,
+            instance_count,
+            first_index,
+            draw * OFFSET_CORNERS,
+            0,
+        ],
+        std::array::from_fn(|corner| [base_vertex + corner as u32, first_instance]),
+    )
 }
 
 /// Compacted draw streams, in the order the opaque pass draws them.
@@ -163,9 +201,9 @@ pub const fn order_base(capacity: u32) -> u32 {
     capacity.div_ceil(32)
 }
 
-/// Words of the enabled-bits buffer: one bit per slot, then the slot visited at each rank.
+/// Enabled bits followed by the cube and model/liquid slot orders.
 pub const fn enabled_words(capacity: u32) -> u64 {
-    order_base(capacity) as u64 + capacity as u64
+    order_base(capacity) as u64 + 2 * capacity as u64
 }
 
 /// One resident sub-chunk's opaque draws, indexed by its arena metadata slot.
@@ -241,6 +279,31 @@ impl CullRecord {
 
     fn solid_end(&self, slot: usize) -> u32 {
         (self.solid_ends[slot / 2] >> (16 * (slot % 2))) & 0xffff
+    }
+
+    /// Submitted indices per stream for this record and eye, before occlusion.
+    pub fn submitted_indices(
+        &self,
+        camera: CullCamera,
+        indices: [u32; STREAM_COUNT],
+    ) -> [u64; STREAM_COUNT] {
+        let facing = camera.facing(self.origin);
+        let mut start = 0;
+        let mut solid = 0;
+        for slot in 0..6 {
+            let end = self.solid_end(slot);
+            if facing & (1 << solid_slot_face(slot)) != 0 {
+                solid += u64::from(end - start);
+            }
+            start = end;
+        }
+        let counts = [
+            solid,
+            self.cutout().len() as u64,
+            u64::from(self.model_count),
+            u64::from(self.liquid_count),
+        ];
+        std::array::from_fn(|stream| counts[stream] * u64::from(indices[stream]))
     }
 
     /// Most draws the kernels can emit for this record in each stream, from any eye.
@@ -394,6 +457,30 @@ pub struct CullViewInput {
     pub index_counts: [u32; STREAM_COUNT],
 }
 
+/// Opaque fog around an eye, as the main world admits it for culling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CullFog {
+    pub eye: [f32; 3],
+    /// Straight-line distance, as the fog shaders measure it, past which terrain is pure fog.
+    pub distance: f32,
+    /// Highest top of a box with only fog colour behind it.
+    pub ceiling: f32,
+}
+
+impl CullFog {
+    /// Whether every point of the box is hidden; its WGSL twin is `fogged_out`.
+    pub fn hides(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+        let mut squared = 0.0;
+        for axis in 0..3 {
+            let gap = (low[axis] - self.eye[axis])
+                .max(self.eye[axis] - high[axis])
+                .max(0.0);
+            squared += gap * gap;
+        }
+        high[1] <= self.ceiling && squared > self.distance * self.distance
+    }
+}
+
 /// The uniform both cull kernels read; its WGSL twin is `CullView`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
@@ -410,6 +497,10 @@ pub struct CullViewUniform {
     pub region_draws: [u32; 4],
     /// [`order_base`] of the slot draw order the count and emit kernels visit.
     pub order: [u32; 4],
+    /// [`CullFog`] eye and distance; a zero distance culls nothing.
+    pub fog: [f32; 4],
+    /// [`CullFog`] ceiling in x.
+    pub fog_limit: [f32; 4],
 }
 
 impl CullViewUniform {
@@ -453,8 +544,25 @@ impl CullViewUniform {
             regions: CullStream::ALL.map(|stream| args_region(capacity, phase, stream)),
             index_counts: input.index_counts,
             region_draws: CullStream::ALL.map(|stream| region_draws(capacity, stream)),
-            order: [order_base(capacity), 0, 0, 0],
+            order: [
+                order_base(capacity),
+                order_base(capacity) + capacity,
+                slots,
+                0,
+            ],
+            fog: [0.0; 4],
+            fog_limit: [0.0; 4],
         }
+    }
+
+    /// Also culls what `fog` hides.
+    pub fn with_fog(mut self, fog: Option<CullFog>) -> Self {
+        if let Some(fog) = fog {
+            let [x, y, z] = fog.eye;
+            self.fog = [x, y, z, fog.distance];
+            self.fog_limit[0] = fog.ceiling;
+        }
+        self
     }
 }
 
@@ -562,7 +670,7 @@ pub fn reference_occluded(
     let top = vp[1] + (0.5 - ndc_max[1] * 0.5) * vp[3];
     let bottom = vp[1] + (0.5 - ndc_min[1] * 0.5) * vp[3];
     let limit = [view.depth[0] as f32 - 1.0, view.depth[1] as f32 - 1.0];
-    let dilation = 1.0 + lean;
+    let dilation = OCCLUSION_PIXEL_PADDING + lean;
     let pixel = |value: f32, axis: usize| value.clamp(0.0, limit[axis]) as u32;
     let p0 = [
         pixel(left.floor() - dilation, 0),

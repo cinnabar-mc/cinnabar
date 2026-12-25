@@ -16,10 +16,13 @@ pub struct LocalMovementFacts {
     pub immobile: bool,
     pub input_locks: protocol::ClientInputLocks,
     pub vertical_physics: sim::VerticalPhysics,
+    pub push_towards_closest_space: bool,
     pub ride: Option<super::RideKind>,
     /// Runtime identity of the retained mount, when its actor is available.
     pub mount_runtime_id: Option<u64>,
     pub ride_seat: Option<[f32; 3]>,
+    /// The retained mount's placement, which places the player when it gets off.
+    pub mount: Option<MountFacts>,
     /// The boat the player steers from its controlling seat.
     pub vehicle: Option<super::vehicle::SteeredVehicle>,
     /// The current vehicle selects the local player as its controller.
@@ -45,6 +48,41 @@ pub struct LocalMovementFacts {
     pub swim_hunger_blocked: bool,
 }
 
+impl LocalMovementFacts {
+    /// Whether the client places the player when it gets off its mount, rather than leaving
+    /// that to the server.
+    #[must_use]
+    pub fn client_places_dismount(&self) -> bool {
+        self.mount.is_some_and(|mount| !mount.server_owns_dismount)
+    }
+
+    /// These facts with the player riding nothing, as [`read`] gives them once the player got
+    /// off on the client.
+    #[must_use]
+    pub fn off_mount(self) -> Self {
+        Self {
+            ride: None,
+            mount_runtime_id: None,
+            ride_seat: None,
+            mount: None,
+            vehicle: None,
+            vehicle_controlled_locally: false,
+            ..self
+        }
+    }
+}
+
+/// Where the player's mount is and how it moves, as getting off it reads them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MountFacts {
+    /// The mount's feet where the client shows it.
+    pub position: [f32; 3],
+    /// How far the mount moved over its last actor tick.
+    pub motion: [f32; 3],
+    /// Only the server moves riders off this mount.
+    pub server_owns_dismount: bool,
+}
+
 pub fn read(
     player: Option<&PlayerState>,
     stream: &impl crate::GameplayWorld,
@@ -55,20 +93,14 @@ pub fn read(
     };
     let [_, chestplate, leggings, boots] = player.inventory.local_armor();
     let chestplate_damage = player.inventory.local_armor_damage_corrections()[1];
+    let chestplate_traits = (player.inventory.item_facts())
+        .get(chestplate.network_id)
+        .traits;
     let elytra_ready = !chestplate.is_empty()
+        && chestplate_traits.contains(assets::facts::ItemTraits::GLIDER)
         && stream
             .canonical_item_stack(&chestplate)
-            .is_some_and(|stack| {
-                elytra_flies(
-                    &stack,
-                    player
-                        .inventory
-                        .item_facts()
-                        .get(chestplate.network_id)
-                        .traits,
-                    chestplate_damage,
-                )
-            });
+            .is_some_and(|stack| elytra_flies(&stack, chestplate_traits, chestplate_damage));
     let can_stand_on_snow = !boots.is_empty()
         && player
             .inventory
@@ -85,12 +117,18 @@ pub fn read(
         u32::from(hunger.current()) <= u32::from(SPRINT_HUNGER_FLOOR) * u32::from(hunger.scale())
     });
     let boots_level = |id| protocol::item_enchantment_level(&boots.extra_data, id).unwrap_or(0);
-    let ride = player.facts.mount_unique_id().map(|unique| {
+    // A mount the player got off on the client is left until the server's links change.
+    let mount_unique_id = player
+        .facts
+        .mount_unique_id()
+        .filter(|_| !stream.local_player_left_mount());
+    let ride = mount_unique_id.map(|unique| {
         stream
             .actor_by_unique_id(unique)
             .map(|actor| super::RideKind::from_native_class(actor.entity_fact.native_class))
             .unwrap_or(super::RideKind::Other)
     });
+    let modifiers = player.facts.movement_modifiers();
     LocalMovementFacts {
         spectator,
         no_clip,
@@ -99,17 +137,28 @@ pub fn read(
         vertical_physics: sim::VerticalPhysics {
             has_gravity: player.facts.has_gravity(),
             uniform_air_drag: player.facts.uses_uniform_air_drag(),
-            air_drag_modifier: player.facts.air_drag_modifier().map(f64::from),
+            legacy_friction: player.facts.uses_legacy_friction(),
+            air_drag_modifier: modifiers.air_drag.map(f64::from),
+            friction_modifier: modifiers.friction.map(f64::from),
+            bounciness: modifiers.bounciness.map(f64::from),
         },
+        push_towards_closest_space: player.facts.pushes_towards_closest_space(),
         ride,
-        mount_runtime_id: player
-            .facts
-            .mount_unique_id()
+        mount_runtime_id: mount_unique_id
             .and_then(|unique| stream.actor_by_unique_id(unique))
             .map(|actor| actor.runtime_id),
         ride_seat: ride
             .and(stream.local_rider_seat_pose())
             .map(|(position, _)| position),
+        mount: mount_unique_id
+            .and_then(|unique| stream.actor_by_unique_id(unique))
+            .map(|mount| MountFacts {
+                position: mount.position,
+                motion: std::array::from_fn(|axis| {
+                    mount.position[axis] - mount.previous_pose.position[axis]
+                }),
+                server_owns_dismount: mount.server_owns_dismount(),
+            }),
         vehicle: (ride == Some(super::RideKind::Boat))
             .then(|| steered_vehicle(stream))
             .flatten(),
@@ -233,8 +282,8 @@ mod tests {
         }
     }
 
-    /// A boat spawned at `x`, through the authority that admits it.
-    fn boat_at(x: f32) -> client_world::ActorSnapshot {
+    /// An authority holding a boat, unique id 70 and runtime id 7, spawned at `x`.
+    fn authority_with_boat_at(x: f32) -> client_world::WorldAuthority {
         use std::sync::Arc;
         let mut authority = client_world::WorldAuthority::new(
             protocol::WorldBootstrap {
@@ -276,7 +325,50 @@ mod tests {
                 Some(1),
             )
             .unwrap();
-        authority.actor(7).expect("spawn committed").clone()
+        authority
+    }
+
+    /// A boat spawned at `x`, through the authority that admits it.
+    fn boat_at(x: f32) -> client_world::ActorSnapshot {
+        authority_with_boat_at(x)
+            .actor(7)
+            .expect("spawn committed")
+            .clone()
+    }
+
+    /// The server linking the local player to its boat at `sequence`.
+    fn ride_boat(authority: &mut client_world::WorldAuthority, sequence: u64) {
+        authority
+            .apply_ordered_event(
+                protocol::WorldEvent::ActorLink(protocol::ActorLinkEvent {
+                    dimension: 0,
+                    ridden_unique_id: 70,
+                    rider_unique_id: 1,
+                    link_type: protocol::ActorLinkType::Rider,
+                    immediate: false,
+                    rider_initiated: false,
+                }),
+                Some(sequence),
+            )
+            .unwrap();
+    }
+
+    /// Movement rides nothing once the player got off on the client, and rides its boat again
+    /// when the server sends the same link again.
+    #[test]
+    fn movement_follows_the_client_mount_through_a_resent_link() {
+        let mut authority = authority_with_boat_at(0.0);
+        ride_boat(&mut authority, 2);
+        let mut player = PlayerState::new(1);
+        player.facts.set_mount(Some(70));
+        let seated = read(Some(&player), &authority, false);
+        assert_eq!(seated.ride, Some(super::super::RideKind::Boat));
+        assert_eq!(seated.mount_runtime_id, Some(7));
+        authority.leave_local_mount();
+        let left = read(Some(&player), &authority, false);
+        assert_eq!(left, seated.off_mount());
+        ride_boat(&mut authority, 3);
+        assert_eq!(read(Some(&player), &authority, false), seated);
     }
 
     #[test]
@@ -318,6 +410,7 @@ mod tests {
     #[test]
     fn elytra_flies_until_one_damage_below_its_maximum() {
         let elytra = |identifier: &str, damage| client_world::CanonicalItemStack {
+            trim: None,
             use_animation: assets::item_use::ItemUseAnimation::None,
             charged_projectile_role: assets::item_use::ItemProjectileRole::None,
             grip: assets::item::grip::ItemGrip::Unresolved,
@@ -355,6 +448,7 @@ mod tests {
             .maximum()
             .unwrap();
         let elytra = |damage| client_world::CanonicalItemStack {
+            trim: None,
             use_animation: assets::item_use::ItemUseAnimation::None,
             charged_projectile_role: assets::item_use::ItemProjectileRole::None,
             grip: assets::item::grip::ItemGrip::Unresolved,

@@ -1,9 +1,9 @@
 //! Per-category equipment layer builders for a drawn body.
 
 use {
-    super::*,
+    super::{placement_cache::Placed, *},
     render_model::equipment::{
-        BoneChannels, ItemDisplay, attach_to_bone, held_block_display_for_hand,
+        BoneChannels, ItemDisplay, SpriteGrip, attach_to_bone, held_block_display_for_hand,
         held_sprite_display_for_hand,
     },
 };
@@ -54,6 +54,7 @@ impl EquipmentRuntime {
                 )
             {
                 layers.push(animated.presentation);
+                layers.extend(animated.overlays);
                 return;
             }
             let hand = if layer == LAYER_OFF_HAND {
@@ -93,11 +94,9 @@ impl EquipmentRuntime {
         let Some((mesh, location, span)) = self.held_icon_mesh(item) else {
             return;
         };
-        let mut display = held_sprite_display_for_hand(
-            item.grip.upright().unwrap_or(false),
-            layer == LAYER_OFF_HAND,
-        );
-        display.scale *= scale;
+        let display = self.held_sprite_display(item, layer == LAYER_OFF_HAND, scale, |runtime| {
+            runtime.held_icon_dimensions(item)
+        });
         let (Some(previous), Some(current)) = (
             body.input.previous_bones.get(hand),
             body.input.current_bones.get(hand),
@@ -110,7 +109,10 @@ impl EquipmentRuntime {
         ) else {
             return;
         };
-        let poses = self.poses.share(body, layer, [&[previous], &[current]]);
+        let poses = self
+            .poses
+            .memo
+            .share(body, layer, [&[previous], &[current]]);
         layers.push(held_glint(
             layer_presentation(body, layer, mesh, poses, location, 0),
             item,
@@ -208,7 +210,10 @@ impl EquipmentRuntime {
         ) else {
             return false;
         };
-        let poses = self.poses.share(body, layer, [&[previous], &[current]]);
+        let poses = self
+            .poses
+            .memo
+            .share(body, layer, [&[previous], &[current]]);
         layers.push(attachable_glint(
             layer_presentation(body, layer, geometry.rig, poses, location, 0),
             item,
@@ -236,27 +241,28 @@ impl EquipmentRuntime {
                     (index, MeshKey::SessionBlock(index), placement, location)
                 }
                 ItemArtwork::SessionSprite => {
+                    let (identifier, metadata) = runtime.session_icon_key(item);
                     let (index, placement, location) =
-                        runtime.session_sprite(&item.identifier, item.metadata)?;
+                        runtime.session_sprite(identifier, metadata)?;
                     (index, MeshKey::Session(index), placement, location)
                 }
                 ItemArtwork::StartupCube => {
                     if let Some(&(rig, location, span)) =
                         HeldBlockEntity::from_item(&item.identifier)
-                            .and_then(|kind| runtime.held_block_entities.models.get(&kind))
+                            .and_then(|kind| runtime.block_entities.held.models.get(&kind))
                     {
                         return Some((rig, location, true, span));
                     }
-                    let HeldKind::Block(visual) = item.kind else {
-                        return None;
-                    };
+                    let visual = runtime.held_block_visual(item.kind)?;
                     let (index, placement, location) = runtime.block_placement(visual)?;
                     (index, MeshKey::Block(visual), placement, location)
                 }
                 ItemArtwork::StartupSprite => {
                     match item.kind {
                         HeldKind::Other => return None,
-                        HeldKind::Block(_) if !icon_fallback => return None,
+                        HeldKind::Block(_) | HeldKind::RetainedBlock { .. } if !icon_fallback => {
+                            return None;
+                        }
                         _ => {}
                     }
                     let (index, placement, location) = runtime.held_icon_parts(item)?;
@@ -275,9 +281,8 @@ impl EquipmentRuntime {
         &mut self,
         item: &WornItem,
     ) -> Option<(EntityRigId, ActorArtworkLocation, [f32; 2])> {
-        if let Some((index, placement, location)) =
-            self.session_sprite(&item.identifier, item.metadata)
-        {
+        let (identifier, metadata) = self.session_icon_key(item);
+        if let Some((index, placement, location)) = self.session_sprite(identifier, metadata) {
             let mesh = self.mesh_for(MeshKey::Session(index), index, placement)?;
             return Some((mesh, location, glint_span(placement.uv_rect(), false)));
         }
@@ -289,13 +294,70 @@ impl EquipmentRuntime {
     /// Resolves an item's startup sprite and its admitted atlas placement together.
     fn held_icon_parts(&self, item: &WornItem) -> Option<(usize, Placement, ActorArtworkLocation)> {
         let index = self.held_icon_index(item)?;
-        let placement = self.placements.get(index).copied().flatten()?;
+        let placement = self.artwork.placements.get(index).copied().flatten()?;
         let location = self
+            .artwork
             .atlas_locations
             .get(placement.layer)
             .copied()
             .flatten()?;
         Some((index, placement, location))
+    }
+
+    /// Third-person placement of a flat sprite on its item bone: its render offsets, or the retail
+    /// grip. `scale` is the actor's held item scale. `dimensions` is the texel size of the sprite
+    /// being drawn.
+    pub(super) fn held_sprite_display(
+        &self,
+        item: &WornItem,
+        off_hand: bool,
+        scale: f32,
+        dimensions: impl FnOnce(&Self) -> Option<[u16; 2]>,
+    ) -> ItemDisplay {
+        let placement = held_sprite_placement(item, false);
+        let grip = SpriteGrip::from(item.grip);
+        let side = if off_hand {
+            render_api::HeldItemHandSide::Off
+        } else {
+            render_api::HeldItemHandSide::Main
+        };
+        let offset = (placement != render_api::HeldItemPlacement::Retail)
+            .then(|| dimensions(self))
+            .flatten()
+            .and_then(|dimensions| {
+                render_model::equipment::offset_held_display(
+                    placement, grip, side, dimensions, scale,
+                )
+            });
+        offset.unwrap_or_else(|| {
+            let mut retail = held_sprite_display_for_hand(grip, off_hand);
+            retail.scale *= scale;
+            retail
+        })
+    }
+
+    /// Texel size of the sprite `held_icon_mesh` draws for this item.
+    pub(super) fn held_icon_dimensions(&self, item: &WornItem) -> Option<[u16; 2]> {
+        let (identifier, metadata) = self.session_icon_key(item);
+        let sprite = self
+            .session_sprite(identifier, metadata)
+            .and_then(|(index, _, _)| self.session_sprite_pixels(index))
+            .or_else(|| {
+                self.held_icon_index(item)
+                    .and_then(|index| self.icons.sprites().get(index))
+            })?;
+        Some([sprite.width, sprite.height])
+    }
+
+    /// Texel size of the sprite `held_mesh_with_use` draws for the same input: the selected native
+    /// frame when the item has native artwork.
+    pub(super) fn held_mesh_dimensions(
+        &self,
+        item: &WornItem,
+        input: actor_animation::AttachableAnimationInput<'_>,
+    ) -> Option<[u16; 2]> {
+        self.native_sprite_dimensions_with_use(item, input)
+            .or_else(|| self.held_icon_dimensions(item))
     }
 
     /// A held or worn sprite/cube on `bone`, placed by `display` or the kind's held placement.
@@ -317,17 +379,19 @@ impl EquipmentRuntime {
         else {
             return;
         };
-        let mut display = override_display.unwrap_or_else(|| {
-            if block {
-                held_block_display_for_hand(layer == LAYER_OFF_HAND)
-            } else {
-                held_sprite_display_for_hand(
-                    item.grip.upright().unwrap_or(false),
-                    layer == LAYER_OFF_HAND,
-                )
+        let display = match override_display {
+            None if !block => {
+                self.held_sprite_display(item, layer == LAYER_OFF_HAND, scale, |runtime| {
+                    runtime.held_icon_dimensions(item)
+                })
             }
-        });
-        display.scale *= scale;
+            override_display => {
+                let mut display = override_display
+                    .unwrap_or_else(|| held_block_display_for_hand(layer == LAYER_OFF_HAND));
+                display.scale *= scale;
+                display
+            }
+        };
         let (Some(previous), Some(current)) = (
             body.input.previous_bones.get(hand),
             body.input.current_bones.get(hand),
@@ -340,7 +404,10 @@ impl EquipmentRuntime {
         ) else {
             return;
         };
-        let poses = self.poses.share(body, layer, [&[previous], &[current]]);
+        let poses = self
+            .poses
+            .memo
+            .share(body, layer, [&[previous], &[current]]);
         layers.push(held_glint(
             layer_presentation(body, layer, mesh, poses, location, 0),
             item,
@@ -352,7 +419,7 @@ impl EquipmentRuntime {
     pub(super) fn push_armor(
         &mut self,
         body: &ActorRigSubmission,
-        bones: &BodyBones,
+        bones: &Arc<BodyBones>,
         body_geometry: u32,
         (slot, layer): (ArmorSlot, u8),
         item: &WornItem,
@@ -382,33 +449,34 @@ impl EquipmentRuntime {
             return;
         }
         let selected = match animation.map(|animation| {
-            self.worn_render(
+            self.worn_render_on(
                 item,
                 slot,
                 equipment,
                 animation,
                 from_pack,
-                binding.attachable_identifier(),
+                binding,
                 body,
-                bones,
+                (body_geometry, bones),
             )
         }) {
             Some(Ok(None)) => return,
             Some(Ok(selected)) => selected,
             _ => None,
         };
+        let shows_trim =
+            accepts_trim(item, binding) && selected.as_ref().is_none_or(|worn| worn.layer.trimmed);
         let texture = selected
             .as_ref()
-            .map(|selected| selected.texture.as_ref())
+            .and_then(|selected| selected.texture(binding))
             .unwrap_or(&binding.texture.identifier);
-        let Some((_, _, location)) = self.draw_artwork(texture, &source) else {
+        let Some((artwork, texture_index, location)) = self.draw_artwork(texture, &source) else {
             return;
         };
         let geometry_identifier = selected
             .as_ref()
-            .map_or(binding.geometry.identifier.as_ref(), |selected| {
-                selected.geometry.as_ref()
-            });
+            .and_then(types::WornRender::geometry)
+            .unwrap_or(&binding.geometry.identifier);
         let direct = self.armor_geometry_for(geometry_identifier, from_pack);
         let external = if direct.is_none()
             && binding.geometry.resolution == EntityDependencyResolution::External
@@ -486,7 +554,7 @@ impl EquipmentRuntime {
         };
         if selected.is_some()
             && geometry_identifier != binding.geometry.identifier.as_ref()
-            && self.selected_geometries.insert(geometry.rig)
+            && self.rigs.selected.insert(geometry.rig)
         {
             let assets = if from_pack {
                 &self.pack.as_ref().unwrap().assets
@@ -501,31 +569,29 @@ impl EquipmentRuntime {
             }
         }
         let map = Arc::clone(
-            self.armor_maps
-                .entry((
-                    body_geometry,
-                    if from_pack {
-                        format!("{}{}", pack::ARMOR_CACHE_PREFIX, geometry_identifier).into()
-                    } else {
-                        geometry_identifier.into()
-                    },
-                ))
+            self.worn
+                .armor_maps
+                .entry((body_geometry, geometry.rig))
                 .or_insert_with(|| bone_map(&geometry.names, &bones.names).into()),
         );
         let tint = binding.color_mask_rgb(item.dye_rgb).map_or(0, pack_tint);
-        let (mut previous, mut current) = (
-            remap_pose(&map, &body.input.previous_bones),
-            remap_pose(&map, &body.input.current_bones),
-        );
+        let mut remapped = std::mem::take(&mut self.poses.armor);
+        for (poses, bones) in remapped
+            .iter_mut()
+            .zip([&body.input.previous_bones, &body.input.current_bones])
+        {
+            poses.clear();
+            poses.extend(remap_pose(&map, bones));
+        }
         if let Some(selected) = selected
             .as_ref()
             .or_else(|| external.as_ref().and_then(|model| model.render.as_ref()))
         {
-            for poses in [&mut previous, &mut current] {
+            for poses in &mut remapped {
                 for (index, pose) in poses.iter_mut().enumerate() {
                     if selected.layer.hidden_bones.contains(&(index as u32)) {
                         *pose = hidden_bone();
-                    } else if map[index].is_none()
+                    } else if (map[index].is_none() || selected.off_body.contains(&(index as u32)))
                         && let Some(authored) = selected.pose.get(index)
                     {
                         *pose = *authored;
@@ -533,25 +599,19 @@ impl EquipmentRuntime {
                 }
             }
         }
-        let poses = self.poses.share(body, layer, [&previous, &current]);
+        let [previous, current] = &remapped;
+        let poses = self.poses.memo.share(body, layer, [previous, current]);
+        self.poses.armor = remapped;
         let mut presentation = layer_presentation(body, layer, geometry.rig, poses, location, tint);
-        let color_mask = profile == render_api::CombatVisuals::Legacy112
-            && binding.color_mask == assets::EquipmentColorMask::Dye;
-        presentation.submission.material.color_mask = color_mask;
-        if profile == render_api::CombatVisuals::Legacy112 {
-            presentation.submission.material.kind = if item.has_glint() {
-                assets::EntityRenderMaterial::Glint
-            } else {
-                assets::EntityRenderMaterial::Default
-            };
-            presentation.submission.material.state = Some(assets::EntityRenderMaterialState {
-                alpha_test: true,
-                cull: false,
-                ..Default::default()
-            });
+        let legacy = profile == render_api::CombatVisuals::Legacy112;
+        if legacy {
+            presentation.submission.material = presentation
+                .submission
+                .material
+                .legacy_worn(item.has_glint());
         }
-        if profile == render_api::CombatVisuals::Legacy112
-            && from_pack
+        // 1.12 gives stock armor one material; modern stock armor draws its controller's own.
+        if (from_pack || !legacy)
             && let Some(selected) = selected
         {
             presentation.submission.material.glint = render_model::ActorGlint {
@@ -561,10 +621,25 @@ impl EquipmentRuntime {
             super::style::LayerStyle::from_layer(&selected.layer)
                 .apply(&mut presentation.submission);
         }
+        // Modern authored states mask through their own bit; stock leather authors none.
+        let material = &mut presentation.submission.material;
+        material.color_mask = binding.color_mask == assets::EquipmentColorMask::Dye
+            && (legacy || material.state.is_none());
+        if shows_trim {
+            self.trims.remember_worn(
+                presentation.submission.input.identity,
+                trims::WornSource {
+                    catalog: Arc::clone(catalog),
+                    binding: index,
+                    artwork,
+                    texture: texture_index,
+                },
+            );
+        }
         layers.push(presentation);
     }
 
-    /// Returns selected worn artwork and shading; the binding supplies missing state.
+    /// [`Self::worn_render_on`] for callers that hold only the body's bones.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn worn_render(
         &mut self,
@@ -573,14 +648,47 @@ impl EquipmentRuntime {
         equipment: &ActorEquipmentInput,
         animation: EquipmentAnimation<'_>,
         from_pack: bool,
-        attachable_identifier: &str,
+        binding: &assets::EquipmentBinding,
         body: &ActorRigSubmission,
-        bones: &BodyBones,
+        bones: &Arc<BodyBones>,
     ) -> Result<Option<types::WornRender>, ()> {
-        let variables = [(
-            assets::entity::EngineVariable::IsEnchanted.name(),
-            f32::from(item.has_glint()),
-        )];
+        let (body_geometry, _) = self.body_bones_for(body.input.rig).ok_or(())?;
+        self.worn_render_on(
+            item,
+            slot,
+            equipment,
+            animation,
+            from_pack,
+            binding,
+            body,
+            (body_geometry, bones),
+        )
+    }
+
+    /// Returns selected worn artwork and shading; the binding supplies missing state.
+    /// `body_geometry` keys the armor maps of the body that owns `bones`.
+    #[allow(clippy::too_many_arguments)]
+    fn worn_render_on(
+        &mut self,
+        item: &WornItem,
+        slot: ArmorSlot,
+        equipment: &ActorEquipmentInput,
+        animation: EquipmentAnimation<'_>,
+        from_pack: bool,
+        binding: &assets::EquipmentBinding,
+        body: &ActorRigSubmission,
+        (body_geometry, bones): (u32, &Arc<BodyBones>),
+    ) -> Result<Option<types::WornRender>, ()> {
+        let variables = [
+            (
+                assets::entity::EngineVariable::IsEnchanted.name(),
+                f32::from(item.has_glint()),
+            ),
+            (
+                assets::entity::EngineVariable::HasTrim.name(),
+                f32::from(accepts_trim(item, binding)),
+            ),
+        ];
         let input = animation.worn_input(equipment, slot, &variables);
         let (assets, runtime) = if from_pack {
             let pack = self.pack.as_mut().ok_or(())?;
@@ -589,7 +697,12 @@ impl EquipmentRuntime {
             (Arc::clone(&self.assets), &mut self.attachables)
         };
         let evaluated = runtime
-            .evaluate(attachable_identifier, animation.owner, animation.rig, input)
+            .evaluate(
+                binding.attachable_identifier(),
+                animation.owner,
+                animation.rig,
+                input,
+            )
             .ok_or(())?;
         let Some(layer) = evaluated
             .render
@@ -599,27 +712,55 @@ impl EquipmentRuntime {
             return Ok(None);
         };
         let geometry_index = layer.geometry.unwrap_or(evaluated.geometry);
-        let geometry = assets
-            .geometries()
-            .get(geometry_index as usize)
-            .ok_or(())?
-            .identifier
-            .clone();
         let local = if layer.pose.is_empty() {
             evaluated.pose
         } else {
             &layer.pose
         };
+        let skeleton = if from_pack {
+            render_model::pack_equipment_rig_id(evaluated.geometry)
+        } else {
+            equipment_rig_id(evaluated.geometry)
+        };
+        let armor_maps = &mut self.worn.armor_maps;
+        // Which of the attachable's own bones the body also has, read once a placement changes.
+        let mut shared_bones: Option<ArmorBoneMap> = None;
+        let mut body_has = |index: usize| {
+            let map = shared_bones.get_or_insert_with(|| {
+                Arc::clone(
+                    armor_maps
+                        .entry((body_geometry, skeleton))
+                        .or_insert_with(|| bone_map(evaluated.bone_names, &bones.names).into()),
+                )
+            });
+            debug_assert_eq!(map.len(), evaluated.bone_names.len());
+            map.get(index).is_some_and(Option::is_some)
+        };
+        let owner_skeleton = actor_animation::attachment::OwnerSkeleton::body(
+            &body.input.previous_bones,
+            &body.input.current_bones,
+            &bones.names,
+        )
+        .with_layers(animation.rig);
+        let off_body: Vec<u32> = (0..local.len())
+            .filter(|&index| {
+                from_pack && evaluated.leaves_body(geometry_index, index, owner_skeleton)
+            })
+            .map(|index| index as u32)
+            .collect();
         let pose = self
-            .attachment_poses
+            .poses
+            .attachments
             .sample(
                 body,
                 (true, input.worn_slot),
-                self.poses.frame,
+                self.poses.memo.frame,
                 placement_cache::Inputs {
                     assets: &assets,
                     bones,
                     owner_names: animation.rig.bone_names,
+                    owner_revision: animation.rig.presentation_revision,
+                    owner_layers: animation.rig.render,
                     geometry: (geometry_index, evaluated.geometry),
                     local,
                     paired: false,
@@ -627,6 +768,7 @@ impl EquipmentRuntime {
                     scale: evaluated.axis_scale.map(|axis| axis * evaluated.scale),
                     alpha: placement_cache::alpha(
                         body,
+                        animation.rig.render,
                         &evaluated,
                         geometry_index,
                         local.len(),
@@ -637,48 +779,43 @@ impl EquipmentRuntime {
                     let local = &local[index];
                     if layer.hidden_bones.contains(&(index as u32))
                         || (geometry_index == evaluated.geometry
-                            && evaluated.bone_names.get(index).is_some_and(|name| {
-                                bones
-                                    .names
-                                    .iter()
-                                    .any(|owner| owner.eq_ignore_ascii_case(name))
-                            }))
+                            && !off_body.contains(&(index as u32))
+                            && body_has(index))
                     {
-                        return Some(hidden_bone());
+                        return Some(Placed::Fixed(hidden_bone()));
                     }
                     let Some(root) = evaluated.bone_parent(geometry_index, index) else {
-                        return Some(hidden_bone());
+                        return Some(Placed::Fixed(hidden_bone()));
                     };
-                    if root == actor_animation::AttachableBoneParent::BindingExpression {
-                        return Some(hidden_bone());
-                    }
-                    let Some(parent) = modern::parent_for_root(
-                        &body.input.previous_bones,
-                        &body.input.current_bones,
-                        bones,
+                    let Some(parent) = actor_animation::attachment::parent_for_root(
+                        owner_skeleton,
                         input,
                         root,
                         evaluated.axis_scale.map(|axis| axis * evaluated.scale),
                     ) else {
-                        return Some(hidden_bone());
+                        return Some(Placed::under(root, hidden_bone()));
                     };
-                    Some(modern::compose_parent(parent, *local).unwrap_or_else(hidden_bone))
+                    Some(Placed::under(
+                        root,
+                        actor_animation::attachment::compose_parent(parent, *local)
+                            .unwrap_or_else(hidden_bone),
+                    ))
                 },
             )
             .ok_or(())?[0]
             .clone();
-        let path = &assets.sources().get(layer.source as usize).ok_or(())?.path;
-        let texture = path
-            .strip_suffix(".png")
-            .or_else(|| path.strip_suffix(".tga"))
-            .ok_or(())?
-            .into();
-        Ok(Some(types::WornRender {
-            texture,
-            geometry,
+        let render = types::WornRender {
+            geometry: geometry_index,
             layer: layer.clone(),
             pose,
-        }))
+            off_body,
+            assets,
+        };
+        // A draw whose catalog cannot name its model or texture falls back to the binding's own.
+        if render.geometry().is_none() || render.texture(binding).is_none() {
+            return Err(());
+        }
+        Ok(Some(render))
     }
 
     /// A worn head riding the body's head bone.
@@ -690,7 +827,7 @@ impl EquipmentRuntime {
         head: Option<usize>,
         layers: &mut Vec<EquipmentPresentation>,
     ) {
-        let Some(&(rig, location)) = self.skulls.get(&kind_index(kind)) else {
+        let Some(&(rig, location)) = self.block_entities.skulls.get(&kind_index(kind)) else {
             return;
         };
         let Some(head) = head else {
@@ -702,7 +839,10 @@ impl EquipmentRuntime {
         ) else {
             return;
         };
-        let poses = self.poses.share(body, layer, [&[*previous], &[*current]]);
+        let poses = self
+            .poses
+            .memo
+            .share(body, layer, [&[*previous], &[*current]]);
         layers.push(layer_presentation(body, layer, rig, poses, location, 0));
     }
 }
@@ -768,6 +908,25 @@ fn with_glint(
         };
     }
     presentation
+}
+
+/// The item's placement when drawn as a flat sprite; a cube keeps its own retail placement.
+pub(super) fn held_sprite_placement(item: &WornItem, block: bool) -> render_api::HeldItemPlacement {
+    if block {
+        render_api::HeldItemPlacement::Retail
+    } else {
+        item.use_facts.held_placement
+    }
+}
+
+/// Whether a worn piece may show its trim. Trim patterns follow the adult layout, so the dedicated
+/// baby models draw their plain texture.
+fn accepts_trim(item: &WornItem, binding: &assets::EquipmentBinding) -> bool {
+    item.trim.is_some()
+        && !binding
+            .geometry
+            .identifier
+            .starts_with(assets::equipment::BABY_ARMOUR_GEOMETRY)
 }
 
 #[cfg(test)]

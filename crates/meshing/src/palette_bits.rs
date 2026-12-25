@@ -87,6 +87,23 @@ impl<'a, 'n> NeighbourhoodBlockBits<'a, 'n> {
             .any(|layer| self.storage_bits(slot, sub_chunk, layer, local) & SOLID_RENDER != 0)
     }
 
+    /// False only when no cell of the sub-chunk at `offset` can carry [`ENTRY_LEAF`] in its
+    /// primary storage. Unregistered values answer true, so their queries stay counted.
+    pub(crate) fn may_hold_leaf(&self, offset: [i8; 3]) -> bool {
+        self.neighbourhood
+            .sub_chunk(offset)
+            .and_then(|sub_chunk| sub_chunk.storages().first())
+            .is_some_and(|storage| {
+                storage.palette().values().iter().any(|&value| {
+                    !self.classifier.is_air(value)
+                        && self
+                            .assets
+                            .resolve_known(self.mode, value)
+                            .is_none_or(|block| block.flags().contains(BlockFlags::LEAF_MODEL))
+                })
+            })
+    }
+
     /// Snapshot slot, source sub-chunk and local coordinate, split exactly as
     /// [`MeshNeighbourhood::block_source`] splits it.
     fn locate(&self, coordinate: [i32; 3]) -> Option<(usize, &'n SubChunk, [usize; 3])> {

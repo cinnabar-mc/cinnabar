@@ -26,8 +26,7 @@ fn targeted_game_mode_updates_reach_live_hud_and_input_authority_after_fifo_comm
     };
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             2,
@@ -45,8 +44,7 @@ fn targeted_game_mode_updates_reach_live_hud_and_input_authority_after_fifo_comm
     // An update addressed to the runtime ID rather than unique ID must not change the local UI.
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             1,
@@ -85,8 +83,7 @@ fn targeted_game_mode_updates_reach_live_hud_and_input_authority_after_fifo_comm
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(3, targeted(1, GameModeUpdate::Unknown(77)))
         .unwrap();
@@ -102,8 +99,7 @@ fn targeted_game_mode_updates_reach_live_hud_and_input_authority_after_fifo_comm
     assert_eq!(runtime.gameplay_hud().diagnostics().odd_hud_packets, 1);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(4, targeted(1, GameModeUpdate::WorldDefault))
         .unwrap();
@@ -131,8 +127,7 @@ fn targeted_game_mode_updates_reach_live_hud_and_input_authority_after_fifo_comm
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             5,
@@ -157,8 +152,7 @@ fn bind_ability_fixture(app: &mut App) {
     let stream = app
         .world()
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .biome_tint_identity()
         .stream();
@@ -173,7 +167,7 @@ fn prepare_ability_control_fixture(app: &mut App) {
         .init_resource::<render_scene::ChunkUploadAcknowledgements>()
         .init_resource::<client_presentation::local_player::LocalAvatarPresentation>()
         .init_resource::<client_interaction::movement::PhysicsAuthorityGate>()
-        .insert_resource(crate::runtime::visibility::AppMetrics(
+        .insert_resource(session_world::visibility::AppMetrics(
             diagnostics::metrics::MetricsCollector::new(),
         ))
         .insert_resource(client_presentation::camera::AutoFly::new(false));
@@ -192,8 +186,7 @@ fn actual_schedule_commits_ability_fifo_once_without_changing_input_or_forms() {
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(2, WorldEvent::Abilities(ability_update(1, 0)))
         .unwrap();
@@ -207,8 +200,7 @@ fn actual_schedule_commits_ability_fifo_once_without_changing_input_or_forms() {
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(1, WorldEvent::Abilities(ability_update(42, 33)))
         .unwrap();
@@ -242,8 +234,7 @@ fn actual_schedule_commits_ability_fifo_once_without_changing_input_or_forms() {
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(3, WorldEvent::Abilities(ability_update(1, 33)))
         .unwrap();
@@ -264,8 +255,7 @@ fn actual_drain_cannot_repopulate_after_fatal_transfer_or_missing_stream() {
         bind_ability_fixture(&mut app);
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(1, WorldEvent::Abilities(ability_update(1, 0)))
             .unwrap();
@@ -279,8 +269,7 @@ fn actual_drain_cannot_repopulate_after_fatal_transfer_or_missing_stream() {
         );
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(2, WorldEvent::Abilities(ability_update(1, 33)))
             .unwrap();
@@ -289,12 +278,13 @@ fn actual_drain_cannot_repopulate_after_fatal_transfer_or_missing_stream() {
             1 => {
                 app.world_mut()
                     .resource_mut::<ClientWorld>()
-                    .transfer_notice = Some(crate::runtime::world::TransferNotice {
+                    .connection
+                    .transfer_notice = Some(session_world::TransferNotice {
                     host: "127.0.0.1".into(),
                     port: 19132,
                 })
             }
-            _ => app.world_mut().resource_mut::<ClientWorld>().stream = None,
+            _ => app.world_mut().resource_mut::<ClientWorld>().session = None,
         }
         // Exercise the actual drain alone so the unrelated transfer follower cannot reconnect.
         let mut schedule = Schedule::default();
@@ -311,6 +301,7 @@ fn actual_drain_cannot_repopulate_after_fatal_transfer_or_missing_stream() {
             app.world_mut().resource_mut::<FatalError>().0 = None;
             app.world_mut()
                 .resource_mut::<ClientWorld>()
+                .connection
                 .transfer_notice = None;
         }
         schedule.run(app.world_mut());
@@ -331,8 +322,7 @@ fn actual_drain_retains_session_scoped_evidence_across_dimension_but_rejects_old
     bind_ability_fixture(&mut app);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(1, WorldEvent::Abilities(ability_update(1, 0)))
         .unwrap();
@@ -346,8 +336,9 @@ fn actual_drain_retains_session_scoped_evidence_across_dimension_but_rejects_old
             .local_abilities(),
         Some(&ability_update(1, 0))
     );
-    app.world_mut().resource_mut::<ClientWorld>().stream =
-        Some(chunk_pipeline::WorldStream::new(WorldBootstrap {
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(chunk_pipeline::WorldStream::new(WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 42,
             local_player_unique_id: 1,
@@ -358,8 +349,7 @@ fn actual_drain_retains_session_scoped_evidence_across_dimension_but_rejects_old
         }));
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(1, WorldEvent::Abilities(ability_update(1, 33)))
         .unwrap();
@@ -403,8 +393,7 @@ fn actual_terminal_control_then_drain_retires_queued_abilities_without_rearming(
         bind_ability_fixture(&mut app);
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(1, WorldEvent::Abilities(ability_update(1, 0)))
             .unwrap();
@@ -418,8 +407,7 @@ fn actual_terminal_control_then_drain_retires_queued_abilities_without_rearming(
         );
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(2, WorldEvent::Abilities(ability_update(1, 33)))
             .unwrap();
@@ -440,8 +428,7 @@ fn actual_terminal_control_then_drain_retires_queued_abilities_without_rearming(
         assert!(
             app.world_mut()
                 .resource_mut::<ClientWorld>()
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .take_committed_ui()
                 .is_empty()
@@ -456,8 +443,7 @@ fn prebinding_queue_waits_for_identity_and_old_terminal_receiver_cannot_clear_ne
     // not a claim that StartGame contains an ability snapshot.
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(1, WorldEvent::Abilities(ability_update(1, 0)))
         .unwrap();
@@ -500,19 +486,18 @@ fn actual_stale_bootstrap_is_noop_but_current_failed_setup_retires_ability_evide
         bind_ability_fixture(&mut app);
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(1, WorldEvent::Abilities(ability_update(1, 0)))
             .unwrap();
         app.update();
         let (handle, sender) = NetworkHandle::<PackApplication>::stub_with_control_sender();
         let custom_blocks = protocol::CustomBlocks::default();
-        let base = crate::runtime::network::session_registries::RegistryBase::new(
+        let base = client_packs::session_registries::RegistryBase::new(
             &app.world().resource::<ClientWorld>().runtime_assets,
             app.world().resource::<PhysicsCollisionRegistries>(),
         );
-        let packs = crate::runtime::network::session_registries::tests::prepared_packs(
+        let packs = client_packs::test_support::prepared_packs(
             base,
             simulation_clock::identity::SessionGeneration::new(generation),
             &custom_blocks,
@@ -555,6 +540,7 @@ fn actual_stale_bootstrap_is_noop_but_current_failed_setup_retires_ability_evide
                 server_authoritative_block_breaking: true,
                 rewind_history_size: 20,
                 base_game_version: protocol::BaseGameVersion::Any,
+                overworld_range: protocol::MODERN_OVERWORLD_RANGE,
                 hardcore: false,
                 hud_rules: protocol::HudRules::default(),
                 death_rules: protocol::DeathRules::default(),
@@ -562,6 +548,7 @@ fn actual_stale_bootstrap_is_noop_but_current_failed_setup_retires_ability_evide
                 packs,
                 terrain_before_spawn: true,
                 level_identity: None,
+                level_name: Default::default(),
             })
             .unwrap();
         app.insert_resource(handle);

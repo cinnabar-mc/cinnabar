@@ -176,6 +176,7 @@ fn model_input() -> UiRenderInput {
         normal: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
         overlay: [0.; 4],
         uv_rect: [0., 0., 1., 1.],
+        uv_transform: [0., 0., 1., 1.],
         uv_cross: [0.; 4],
         tint: [1.; 4],
         styles: [0; 4],
@@ -231,7 +232,48 @@ fn animated_ui_model_updates_only_the_bone_palette() {
         let stats = world.resource::<UiRenderStatsResource>().snapshot();
         assert_eq!((stats.uploaded_vertices, stats.uploaded_indices), (0, 0));
         assert_eq!(stats.draw_calls, 1);
+        assert_eq!(stats.drawn_vertices, frame.vertices.len() as u32);
     }
+}
+
+/// An empty or rejected frame draws nothing, so F3 must not keep the last frame's counts.
+#[test]
+fn draw_counters_reset_on_empty_and_rejected_frames() {
+    let drawn = |world: &World| {
+        let stats = world.resource::<UiRenderStatsResource>().snapshot();
+        (stats.draw_calls, stats.drawn_vertices)
+    };
+    let mut world = ordered_command_tests::binding_world();
+    let mut frame = input();
+    publish(&mut world, frame.clone());
+    world.run_system_once(prepare_ui_resources).unwrap();
+    assert_eq!(drawn(&world), (1, 3));
+
+    let mut empty = frame.clone();
+    empty.revision = 2;
+    empty.vertices = Arc::from([]);
+    empty.indices = Arc::from([]);
+    empty.batches = Arc::from([]);
+    publish(&mut world, empty);
+    world.run_system_once(prepare_ui_resources).unwrap();
+    assert_eq!(drawn(&world), (0, 0), "empty frame");
+
+    frame.revision = 3;
+    publish(&mut world, frame);
+    let failure = crate::gpu_allocation::inject(|label, _| label == "UI vertex upload");
+    world.run_system_once(prepare_ui_resources).unwrap();
+    assert_eq!(drawn(&world), (0, 0), "failed upload");
+    drop(failure);
+    world.run_system_once(prepare_ui_resources).unwrap();
+    assert_eq!(drawn(&world), (1, 3), "retried upload");
+
+    let stats = world.resource::<UiRenderStatsResource>().clone();
+    let stale = world
+        .resource_mut::<UiRenderSceneResource>()
+        .publish(input(), &stats);
+    assert!(stale.is_err());
+    world.run_system_once(prepare_ui_resources).unwrap();
+    assert_eq!(drawn(&world), (0, 0), "rejected publication");
 }
 
 /// Failed palette allocation or writes retain the last baseline and retry the same publication.

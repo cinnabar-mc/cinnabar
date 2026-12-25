@@ -20,8 +20,8 @@ use std::{
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 const TRACE_CAPACITY: usize = 131_072;
-const MAX_TRACE_CAPACITY: usize = 2_097_152;
-const TRACE_CAPACITY_ENV: &str = "CINNABAR_STAGE_PROFILE_EVENTS";
+const MAX_TRACE_CAPACITY: usize = render_api::MAX_STAGE_PROFILE_EVENTS;
+const TRACE_CAPACITY_ENV: &str = render_api::STAGE_PROFILE_EVENTS_ENV;
 /// Normal play retains recent completed spans even without an export path.
 const GAMEPLAY_CAPACITY: usize = 4096;
 const HITCH_PRE_FRAMES: u64 = 4;
@@ -31,6 +31,8 @@ const MAX_PENDING_HITCHES: usize = HITCH_POST_FRAMES as usize + 1;
 /// a burst of reports, then one more per refill period of frames.
 const HITCH_REPORT_BURST: u32 = 4;
 const HITCH_REPORT_REFILL_FRAMES: u64 = 1800;
+/// Shorter spans cannot explain a hitch, so its report only counts them.
+const HITCH_MIN_SPAN: Duration = Duration::from_micros(20);
 
 /// Invalid or excessive requests retain the default bounded recording budget.
 fn trace_capacity(value: Option<&str>) -> usize {
@@ -38,6 +40,15 @@ fn trace_capacity(value: Option<&str>) -> usize {
         .and_then(|value| value.parse::<usize>().ok())
         .filter(|capacity| (1..=MAX_TRACE_CAPACITY).contains(capacity))
         .unwrap_or(TRACE_CAPACITY)
+}
+
+/// The calling thread's id, read once per thread: `std::thread::current` clones and drops the
+/// thread handle on every call, and every recorded span names its thread.
+fn current_thread() -> ThreadId {
+    thread_local! {
+        static CURRENT: ThreadId = std::thread::current().id();
+    }
+    CURRENT.with(|id| *id)
 }
 
 #[derive(Debug, Clone)]
@@ -53,7 +64,9 @@ struct TraceEvent {
 
 #[derive(Debug, Clone)]
 enum TraceArgs {
-    None,
+    Span {
+        thread_cpu: Option<Duration>,
+    },
     Focus {
         focused: bool,
         occluded: bool,
@@ -117,10 +130,24 @@ pub struct FrameTrace {
 }
 
 impl FrameTrace {
+    /// Records a workload boundary and returns its offset, shared by route sampling and export.
+    pub fn marker(&self, name: &'static str, frame_id: u64) -> Duration {
+        let started = self.epoch.elapsed();
+        self.push(TraceEvent {
+            name,
+            started,
+            elapsed: Duration::ZERO,
+            thread: current_thread(),
+            frame_id: Some(frame_id),
+            args: TraceArgs::Span { thread_cpu: None },
+        });
+        started
+    }
+
     /// Preallocates recent history, using the larger recording budget for explicit exports.
     pub fn new(path: Option<PathBuf>, epoch: Instant) -> Self {
         let capacity = if path.is_some() {
-            trace_capacity(env_compat::var(TRACE_CAPACITY_ENV).ok().as_deref())
+            trace_capacity(std::env::var(TRACE_CAPACITY_ENV).ok().as_deref())
         } else {
             GAMEPLAY_CAPACITY
         };
@@ -159,13 +186,25 @@ impl FrameTrace {
 
     /// Records a completed CPU stage with the frame captured when it began.
     pub fn record(&self, frame_id: u64, stage: RuntimeStage, started: Instant, elapsed: Duration) {
+        self.record_with_cpu(frame_id, stage, started, elapsed, None);
+    }
+
+    /// Retains same-thread CPU time alongside the span's wall duration when available.
+    pub(super) fn record_with_cpu(
+        &self,
+        frame_id: u64,
+        stage: RuntimeStage,
+        started: Instant,
+        elapsed: Duration,
+        thread_cpu: Option<Duration>,
+    ) {
         self.push(TraceEvent {
             name: stage.name(),
             started: started.saturating_duration_since(self.epoch),
             elapsed,
-            thread: std::thread::current().id(),
+            thread: current_thread(),
             frame_id: Some(frame_id),
-            args: TraceArgs::None,
+            args: TraceArgs::Span { thread_cpu },
         });
     }
 
@@ -175,7 +214,7 @@ impl FrameTrace {
             name: stage.name(),
             started: self.epoch.elapsed(),
             elapsed: Duration::ZERO,
-            thread: std::thread::current().id(),
+            thread: current_thread(),
             frame_id: None,
             args: TraceArgs::BackgroundSample {
                 nanos: nanos(elapsed),
@@ -195,7 +234,7 @@ impl FrameTrace {
             name: "frame_start",
             started: self.epoch.elapsed(),
             elapsed: Duration::ZERO,
-            thread: std::thread::current().id(),
+            thread: current_thread(),
             frame_id: Some(frame_id),
             args: TraceArgs::Focus {
                 focused,
@@ -227,7 +266,7 @@ impl FrameTrace {
             name: "slow_frame",
             started: self.epoch.elapsed(),
             elapsed: Duration::ZERO,
-            thread: std::thread::current().id(),
+            thread: current_thread(),
             frame_id: (event.frame_id != 0).then_some(event.frame_id),
             args: TraceArgs::SlowFrame(event),
         });
@@ -237,7 +276,7 @@ impl FrameTrace {
     pub fn gpu_frame(&self, frame: &crate::GpuFrameTimes) {
         let sequence = self.gpu_sequence.fetch_add(1, Ordering::Relaxed) + 1;
         let started = self.epoch.elapsed();
-        let thread = std::thread::current().id();
+        let thread = current_thread();
         for (stage, elapsed) in frame.iter() {
             self.push(TraceEvent {
                 name: stage.name(),
@@ -429,7 +468,9 @@ impl std::fmt::Display for HitchReport {
     /// Serializes the captured window without touching live recording state.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut value = self.snapshot.json();
+        let short_spans = omit_short_spans(&mut value["traceEvents"]);
         value["hitch"] = json!({
+            "omitted_short_spans": short_spans,
             "frame_id": self.frame_id, "requested_pre_frames": HITCH_PRE_FRAMES,
             "requested_post_frames": HITCH_POST_FRAMES, "pre_complete": self.pre_complete,
             "post_complete": self.post_complete, "hitch_retained": self.hitch_retained,
@@ -439,6 +480,19 @@ impl std::fmt::Display for HitchReport {
         });
         write!(f, "CINNABAR_HITCH {value}")
     }
+}
+
+/// Drops completed spans shorter than [`HITCH_MIN_SPAN`] and returns how many there were.
+fn omit_short_spans(events: &mut serde_json::Value) -> usize {
+    let Some(events) = events.as_array_mut() else {
+        return 0;
+    };
+    let recorded = events.len();
+    let shortest = HITCH_MIN_SPAN.as_secs_f64() * 1e6;
+    events.retain(|event| {
+        event["ph"] != "X" || event["dur"].as_f64().is_some_and(|dur| dur >= shortest)
+    });
+    recorded - events.len()
 }
 
 #[derive(Debug)]
@@ -504,7 +558,11 @@ impl Serialize for TraceRecords<'_> {
                 args["frame_id"] = json!(frame_id);
             }
             match &event.args {
-                TraceArgs::None => {}
+                TraceArgs::Span { thread_cpu } => {
+                    if let Some(cpu) = thread_cpu {
+                        args["thread_cpu_ns"] = json!(nanos(*cpu));
+                    }
+                }
                 TraceArgs::Focus {
                     focused,
                     occluded,
@@ -538,7 +596,7 @@ impl Serialize for TraceRecords<'_> {
                     record["cat"] = json!("background_work");
                     record["timestamp_kind"] = json!("sample_received");
                 }
-                TraceArgs::None => {}
+                TraceArgs::Span { .. } => {}
                 _ => {
                     record["ph"] = json!("i");
                     record["s"] = json!("t");

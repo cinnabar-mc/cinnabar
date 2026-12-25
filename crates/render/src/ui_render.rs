@@ -16,8 +16,8 @@ use bevy::{
     ecs::system::SystemChangeTick,
     mesh::VertexBufferLayout,
     prelude::{
-        App, BevyError, Commands, Component, Entity, FromWorld, Handle, Has, Msaa, Plugin, Query,
-        Res, ResMut, Resource, Result, Shader, World, default,
+        App, BevyError, Commands, Component, Entity, FromWorld, Handle, Msaa, Plugin, Query, Res,
+        ResMut, Resource, Result, Shader, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -67,6 +67,8 @@ mod batches;
 pub(crate) mod composite;
 #[path = "ui_render/damage.rs"]
 mod damage;
+#[path = "ui_render/deferred_invert.rs"]
+mod deferred_invert;
 #[cfg(test)]
 #[path = "ui_render/harness.rs"]
 pub(crate) mod harness;
@@ -94,7 +96,7 @@ pub(crate) mod shader;
 mod uploads;
 #[path = "ui_render/viewport.rs"]
 mod viewport;
-use batches::resolved_batches;
+use batches::{UiDrawState, draw_count, merge_draws, resolved_batches};
 
 use overlay::queue_ui_overlay;
 pub(crate) use overlay::{UiHandCoverage, UiOverlayLabel, UiWorldLabel, install_overlay_graph};
@@ -171,9 +173,14 @@ fn install_ui_render(app: &mut App) {
     app.sub_app_mut(RenderApp)
         .insert_resource(UiRenderInstalled)
         .init_resource::<presentation::UiFrameContent>()
+        .init_resource::<deferred_invert::OutputInvertPipelines>()
+        .init_resource::<composite::fused::FusedComposite>()
         .add_systems(
             Render,
-            presentation::observe_ui_frame
+            (
+                presentation::observe_ui_frame,
+                composite::fused::retire_unused_bindings,
+            )
                 .after(bevy::render::renderer::render_system)
                 .before(crate::device_poll::FrameSubmissions),
         )
@@ -270,6 +277,13 @@ pub(crate) struct UiGpu {
 #[cfg(test)]
 #[path = "ui_render/geometry_tests.rs"]
 mod geometry_tests;
+
+#[cfg(test)]
+#[path = "ui_render/culled_model_tests.rs"]
+mod culled_model_tests;
+#[cfg(test)]
+#[path = "ui_render/masked_model_tests.rs"]
+mod masked_model_tests;
 
 #[cfg(test)]
 #[path = "ui_render/ordered_command_tests.rs"]

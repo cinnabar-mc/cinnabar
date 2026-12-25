@@ -25,7 +25,7 @@ fn normalization_breakdown_distinguishes_inactive_and_malformed_world_traffic() 
         air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         block_network_ids_are_hashes: false,
     });
-    stream.chunk_radius = Some(0);
+    stream.retention.chunk_radius = Some(0);
 
     let batches = stream.snapshot_block_mutation_batches(vec![
         BlockUpdateEvent {
@@ -132,7 +132,7 @@ fn max_block_update_batch_prepares_off_thread_and_commits_atomically_in_fifo() {
     assert_eq!(committed.runtime_id(0, 0, 0, 0), Some(15_000));
     assert_eq!(committed.runtime_id(0, 15, 14, 15), Some(4_095));
     let key = SubChunkKey::new(0, 0, 0, 0);
-    assert!(stream.lighting.block_generations.contains_key(&key));
+    assert!(stream.lighting.sections.block_generation(key).is_some());
     // The urgent relight starts as soon as the batch commits.
     assert!(
         stream.lighting.jobs.pending.contains_key(&key)
@@ -151,6 +151,7 @@ fn max_block_update_batch_prepares_off_thread_and_commits_atomically_in_fifo() {
                 position: movement.position,
                 surface_anchor: None,
             },
+            riding_actor_resolved: false,
             source_cohort: None,
         }]
     );

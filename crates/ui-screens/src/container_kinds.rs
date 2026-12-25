@@ -12,7 +12,7 @@ use crate::container_actions::InventoryCellHit;
 /// One cell a collection index addresses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cell {
-    Storage(u8),
+    Storage(u16),
     /// A personal UI-inventory slot.
     Ui(u8),
     /// The screen's created output.
@@ -40,17 +40,18 @@ pub struct ContainerKind {
     pub flags: &'static [&'static str],
 }
 
-const fn storage_run<const N: usize>(first: u8) -> [Cell; N] {
+const fn storage_run<const N: usize>(first: u16) -> [Cell; N] {
     let mut cells = [Cell::Storage(0); N];
     let mut index = 0;
     while index < N {
-        cells[index] = Cell::Storage(first + index as u8);
+        cells[index] = Cell::Storage(first + index as u16);
         index += 1;
     }
     cells
 }
 
 const STORAGE_CELLS: [Cell; protocol::MAX_GENERIC_STORAGE_SLOTS] = storage_run(0);
+const VIRTUAL_CONTAINER_CELLS: [Cell; protocol::MAX_VIRTUAL_CONTAINER_SLOTS] = storage_run(0);
 const NINE: [Cell; 9] = storage_run(0);
 const FIVE: [Cell; 5] = storage_run(0);
 /// The largest chest a mount carries; smaller ones show a prefix.
@@ -226,8 +227,17 @@ pub fn window_kind(kind: WindowKind) -> Option<&'static ContainerKind> {
         "container.crafter",
         &[("container_items", &NINE)],
     );
+    const VIRTUAL_CONTAINER: ContainerKind = self::kind(
+        json_ui::vanilla::Reference::VirtualContainerVirtualContainerScreen.as_str(),
+        "container.chest",
+        &[(
+            json_ui::vanilla::Collection::VirtualContainerItems.as_str(),
+            &VIRTUAL_CONTAINER_CELLS,
+        )],
+    );
     Some(match kind {
         WindowKind::Trade { modern } => crate::trading::kind(modern),
+        WindowKind::VirtualContainer => &VIRTUAL_CONTAINER,
         WindowKind::Furnace => &FURNACE,
         WindowKind::BlastFurnace => &BLAST_FURNACE,
         WindowKind::Smoker => &SMOKER,
@@ -316,7 +326,7 @@ mod mount_tests {
 mod tests {
     use super::*;
 
-    const STATIONS: [WindowKind; 17] = [
+    const STATIONS: [WindowKind; 18] = [
         WindowKind::Furnace,
         WindowKind::BlastFurnace,
         WindowKind::Smoker,
@@ -334,6 +344,7 @@ mod tests {
         WindowKind::Cartography,
         WindowKind::Smithing,
         WindowKind::Crafter,
+        WindowKind::VirtualContainer,
     ];
 
     #[test]
@@ -357,7 +368,7 @@ mod tests {
             for index in 0..slots {
                 assert_eq!(
                     kind.cell("container_items", index),
-                    Some(Cell::Storage(index as u8))
+                    Some(Cell::Storage(index as u16))
                 );
             }
             assert_eq!(

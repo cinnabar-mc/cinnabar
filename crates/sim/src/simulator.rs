@@ -1,16 +1,20 @@
 mod boat;
 mod collision;
 mod controls;
+mod depenetration;
 mod effects;
 mod environment;
 mod fall;
 mod flight;
+mod geyser;
 mod immobile;
 mod input;
 mod inside;
 mod mode;
+mod move_limits;
 #[cfg(test)]
 mod numeric_tests;
+mod piston;
 mod powder_snow;
 mod riptide;
 pub use riptide::RiptideLaunch;
@@ -25,18 +29,20 @@ use crate::{
     Aabb, CollisionWorld, Vec3,
     math::{minecraft_cos, minecraft_sin},
 };
-use collision::{clip_sneak_edge, resolve_motion};
+use collision::{guard_sneak_edge, resolve_motion};
 use environment::sample;
 
 pub use boat::{
     BoatBody, BoatBuoyancy, BoatFloat, BoatPaddles, BoatState, BoatTick, boat_paddle_power,
     tick_boat,
 };
-pub use controls::{ControlledTickResult, ProcessedControls};
+pub use controls::{ControlledTickResult, ProcessedControls, sneak_factor};
 pub use effects::{MovementEffects, VerticalPhysics};
 pub use environment::MAX_BLOCK_SAMPLES_PER_TICK;
 pub use input::MovementInput;
-pub use mode::{MovementMode, SNEAKING_HEIGHT_CHANGE_VERSION, SneakProfile, pose_fits};
+pub use mode::{
+    MovementMode, SNEAKING_HEIGHT_CHANGE_VERSION, SneakProfile, crawls_in_low_spaces, pose_fits,
+};
 pub use state::{AxisCollisions, MovementEnvironment, PlayerState, SimulationError, TickResult};
 pub use water::{sample_actor_liquid_submersion, sample_liquid_submersion, sample_water_head};
 
@@ -48,26 +54,21 @@ const DEFAULT_JUMP_HEIGHT: f64 = 0.42;
 const DEFAULT_AIR_FRICTION: f64 = 0.91;
 const NORMAL_GRAVITY_MULTIPLIER: f64 = 0.98;
 pub const NORMAL_GRAVITY: f64 = 0.08;
+/// Height of a player's network position above its feet.
+pub const PLAYER_NETWORK_OFFSET: f32 = 1.62001;
 const STEP_HEIGHT: f64 = 0.5625;
 /// Player movement-speed attribute before any modifier.
 pub const DEFAULT_MOVEMENT_SPEED: f64 = 0.1;
 const DEFAULT_AIR_SPEED: f64 = 0.02;
-/// Largest per-tick liquid velocity whose diagonal sweep, with the standing
-/// liquid-sensing pose and up to unit vertical speed, fits the 64-cell block
-/// sampling budget beside the liquid-exit probe: 1.4 blocks per horizontal axis.
-pub const MAX_SAFE_LIQUID_VELOCITY: f64 = 1.4 * std::f64::consts::SQRT_2;
-/// Incomplete safety bound; vanilla leaves Depth Strider's blend target unbounded.
-/// The worst steady water velocity is about 1.32 targets (effective level 2,
-/// sprint drag blended to 0.664), so the target keeps a tenth of headroom.
-const MAX_DEPTH_STRIDER_WATER_TARGET: f32 = (MAX_SAFE_LIQUID_VELOCITY / (1.32 * 1.1)) as f32;
 /// Default `minecraft:underwater_movement` and `minecraft:lava_movement` value.
-const DEFAULT_LIQUID_MOVEMENT_SPEED: f64 = 0.02;
+pub const DEFAULT_LIQUID_MOVEMENT_SPEED: f64 = 0.02;
 /// Swimming with a dolphin boost doubles water travel speed.
 const DOLPHIN_SWIM_SPEED_MULTIPLIER: f32 = 2.0;
 // A boosted swimmer's speed scales by `level / 3 * 0.3 + 0.7` instead of Depth Strider's blend.
 const BOOSTED_DEPTH_STRIDER_SCALE: f32 = 0.3;
 const BOOSTED_SWIM_BASE_SCALE: f32 = 0.7;
-const SPRINT_AIR_SPEED: f64 = 0.026;
+/// One float step below `0.026_f32`, which rounds differently in the first airborne tick.
+const SPRINT_AIR_SPEED: f64 = 0.025_999_999;
 /// Native total/current sprint attribute modifier, applied once on sprint entry.
 pub const SPRINT_SPEED_MULTIPLIER: f64 = 1.3;
 const SNEAK_INPUT_MULTIPLIER: f64 = 0.3;
@@ -90,16 +91,18 @@ const DEPTH_STRIDER_MAX_LEVEL: u8 = 3;
 const WATER_DRAG: f64 = 0.8;
 /// Ground drag depth strider blends water drag toward (default ground friction times air friction).
 const DEPTH_STRIDER_TARGET_DRAG: f64 = GROUND_BASE_FRICTION as f64;
-/// Restitution ignores descents below the ordinary gravity step.
-const MIN_REBOUND_SPEED: f32 = 0.080_000_12;
-// Known modelling limitation: bedsim distinguishes `state.Sneaking` (the
-// latched sneak state, which start/stop edges can drive independently) from
-// `state.PressingSneak` (the raw held button), and `walkOnBlock` and
-// `landOnBlock` each consult both. `MovementInput` carries only one `sneaking`
-// field, so both map to it. Every conformance fixture drives sneak purely from
-// the held button, where the two are always equal, so no pinned observation
-// distinguishes them. A future input model that latches sneak across start/stop
-// edges must split this field before it can claim parity on those ticks.
+
+/// Bounds each axis to finite `f32` values, turning NaN into rest.
+fn saturated(velocity: Vec3) -> Vec3 {
+    let axis = |value: f64| {
+        if value.is_nan() {
+            0.0
+        } else {
+            value.clamp(f64::from(f32::MIN), f64::from(f32::MAX))
+        }
+    };
+    Vec3::new(axis(velocity.x), axis(velocity.y), axis(velocity.z))
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Simulator {
@@ -167,12 +170,17 @@ impl Simulator {
         world: &impl CollisionWorld,
     ) -> Result<ControlledTickResult, SimulationError> {
         let rotation = [input.pitch_degrees as f32, input.yaw_degrees as f32];
+        // Arms stand where the preceding tick left them until this tick's update moves them.
+        world.begin_tick(state.tick);
         let start = state.climber;
         let mut next = state.clone();
         let mut output = self.advance(&mut next, input, world)?;
         scaffolding::finish_tick(world, &mut next, &input, start, &mut output.tick_result)?;
-        riptide::finish(&mut next);
         next.previous_rotation = Some(rotation);
+        // Server modifiers can scale a velocity past f32, which the next tick would refuse.
+        for velocity in [&mut next.velocity, &mut output.tick_result.velocity] {
+            *velocity = saturated(*velocity);
+        }
         *state = next;
         Ok(output)
     }
@@ -186,6 +194,9 @@ impl Simulator {
         state::validate(state)?;
         input::validate(input)?;
         let controls = controls::process(input);
+        if input.terrain_wait {
+            return immobile::wait_for_terrain(state, controls, world.registry_identity());
+        }
         if input.immobile {
             if state
                 .climber
@@ -195,19 +206,22 @@ impl Simulator {
             }
             // The descent action and block climber still run in place; see
             // `scaffolding::finish_tick`. Without a move request, there is no fall check.
-            let output = immobile::tick(state, input.mode, controls, world.registry_identity())?;
+            let output =
+                immobile::tick(state, input.travel(), controls, world.registry_identity())?;
+            world.begin_tick(state.tick);
             riptide::launch(state, input, false);
+            riptide::settle(state, input.struck_mobs);
             return Ok(output);
         }
         let mut next = state.clone();
         next.position = next.position.rounded();
         next.velocity = next.velocity.rounded();
-        if input.glide_ascent && input.mode == MovementMode::Gliding {
+        if input.glide_ascent && input.travel() == MovementMode::Gliding {
             next.velocity = travel::glide_ascent(next.velocity);
         }
         next.swim_amount = water::advance_swim_amount(next.swim_amount, next.swim_pose_active);
         next.swim_pose_active = input.swim_pose_active.unwrap_or(matches!(
-            input.mode,
+            input.travel(),
             MovementMode::Swimming | MovementMode::Crawling
         ));
         next.tick = next
@@ -218,7 +232,16 @@ impl Simulator {
             next.velocity = Vec3::ZERO;
         }
 
+        // Native `_moveCollidedEntitiesHelper` stops at an actor whose
+        // `canInteractWithOtherEntitiesInGame` is false, which for a player means a spectator.
+        let pushed = if input.spectator {
+            None
+        } else {
+            piston::push(world, &mut next, input)?
+        };
+        world.begin_tick(next.tick);
         if input.spectator {
+            riptide::settle(&mut next, input.struck_mobs);
             return spectator::tick(next, state, input, world.registry_identity());
         }
 
@@ -226,13 +249,15 @@ impl Simulator {
             next.jump_delay = 0;
         }
         let grounded_at_start = next.on_ground;
-        let retained_collisions = next.collisions;
         let mut sampled = sample(
             world,
             next.position,
-            next.hitbox_height(input),
+            next.moving_height(next.hitbox_height(input)),
             input.liquid_contact_height,
         )?;
+        if let Some(pushed) = pushed {
+            sampled.identity = sampled.identity.merge(&pushed)?;
+        }
         fall::sense_liquid(&mut next.fall_distance, &sampled.movement);
         let shallow_water = if input.riptide.is_some_and(RiptideLaunch::is_supported)
             && next.on_ground
@@ -250,14 +275,15 @@ impl Simulator {
             false
         };
         riptide::launch(&mut next, input, shallow_water);
-        if input.mode != MovementMode::Riding
+        riptide::settle(&mut next, input.struck_mobs);
+        if input.travel() != MovementMode::Riding
             && input
                 .liquid_flow_enabled
-                .unwrap_or(input.mode != MovementMode::Flying)
+                .unwrap_or(input.travel() != MovementMode::Flying)
         {
             let contact_height = input
                 .liquid_contact_height
-                .unwrap_or_else(|| next.hitbox_height(input));
+                .unwrap_or_else(|| next.moving_height(next.hitbox_height(input)));
             let contact = crate::Aabb::player_with_height_at(next.position, contact_height);
             if let Some(current) = world.liquid_current(contact)? {
                 sampled.identity = sampled.identity.merge(&current.identity)?;
@@ -269,7 +295,7 @@ impl Simulator {
             }
         }
         let head_in_water = if input.jumping
-            && input.mode == MovementMode::Swimming
+            && input.travel() == MovementMode::Swimming
             && let Some(attach_height) = input.liquid_attach_height
         {
             if sampled.block_samples == MAX_BLOCK_SAMPLES_PER_TICK {
@@ -295,11 +321,20 @@ impl Simulator {
             Some(contact) => contact,
             None => scaffolding::sample_climber(
                 world,
-                next.collision_box(next.hitbox_height(input)),
+                next.collision_box(next.moving_height(next.hitbox_height(input))),
                 input.can_stand_on_snow,
                 &mut sampled,
             )?,
         };
+        if input.flight_controls() {
+            flight::apply_vertical_control(&mut next.velocity, &input, controls.move_vector);
+        }
+        if sampled.movement.in_water
+            && !matches!(input.travel(), MovementMode::Flying | MovementMode::Riding)
+            && (input.sneak_control() || input.fly_down_slow)
+        {
+            water::sink(&mut next.velocity.y);
+        }
         // Sneaking over a climbable block descends through it at a fixed speed,
         // even on a tick whose travel is suppressed.
         sampled.descend_through = scaffold.descends(&input);
@@ -308,14 +343,16 @@ impl Simulator {
             next.velocity.y = -scaffolding::CLIMB_SPEED;
             next.fall_distance = 0.0;
         }
-        let jump_suppressed = water::jump_suppressed(input.mode, next.swim_amount, head_in_water);
-        // The climbing-block ascent precedes every other jump response.
+        let jump_suppressed =
+            water::jump_suppressed(input.travel(), next.swim_amount, head_in_water);
+        // The climbing-block ascent precedes every other jump response, then the
+        // ladder climb, whichever travel follows.
         let scaffold_jump = input.jumping
-            && input.mode != MovementMode::Flying
+            && input.travel() != MovementMode::Flying
             && !jump_suppressed
             && !sampled.descend_through
             && (scaffold.inside || scaffold.ascending);
-        if input.jumping && input.mode != MovementMode::Flying {
+        if input.jumping && input.travel() != MovementMode::Flying {
             if jump_suppressed {
                 if sampled.movement.in_water {
                     next.velocity.y = 0.0;
@@ -323,19 +360,13 @@ impl Simulator {
             } else if scaffold_jump {
                 next.velocity.y = scaffolding::CLIMB_SPEED;
                 next.jump_delay = JUMP_DELAY_TICKS;
+            } else if sampled.movement.on_climbable && input.travel() != MovementMode::Riding {
+                next.velocity.y = CLIMB_SPEED;
             } else if sampled.movement.in_water || sampled.movement.in_lava {
                 water::jump(&mut next.velocity.y);
             }
         }
-        if input.skip_travel && input.mode != MovementMode::Riding {
-            if input.jumping
-                && !scaffold_jump
-                && !jump_suppressed
-                && sampled.movement.on_climbable
-                && !matches!(input.mode, MovementMode::Flying | MovementMode::Riding)
-            {
-                next.velocity.y = CLIMB_SPEED;
-            }
+        if input.skip_travel && input.travel() != MovementMode::Riding {
             let jump_initiated =
                 jump_from_ground(&mut next, &input, &sampled, scaffold_jump, jump_suppressed);
             return travel::tick_without_travel(
@@ -352,9 +383,9 @@ impl Simulator {
         // independent of the retained swimming pose on a dry low ceiling.
         // Water and lava travel also take precedence over gliding.
         let liquid = sampled.movement.in_water || sampled.movement.in_lava;
-        if matches!(input.mode, MovementMode::Flying | MovementMode::Riding)
-            || (input.mode == MovementMode::Gliding && !liquid)
-            || (input.mode == MovementMode::Swimming && sampled.movement.in_water)
+        if matches!(input.travel(), MovementMode::Flying | MovementMode::Riding)
+            || (input.travel() == MovementMode::Gliding && !liquid)
+            || (input.travel() == MovementMode::Swimming && sampled.movement.in_water)
         {
             return travel::tick_mode(
                 next,
@@ -366,12 +397,12 @@ impl Simulator {
                 world,
             );
         }
-        let friction = if grounded_at_start {
-            f64::from(DEFAULT_AIR_FRICTION as f32 * sampled.friction as f32)
+        let block_friction = if grounded_at_start {
+            sampled.friction as f32
         } else {
-            DEFAULT_AIR_FRICTION
+            1.0
         };
-        let depth_strider = depth_strider_level(input.depth_strider, grounded_at_start);
+        let hover_friction = flight::hover_friction(&input, controls.move_vector);
         // Liquid and ground speeds come from attributes and friction only; block
         // speed factors never scale the acceleration.
         let relative_speed = if sampled.movement.in_water {
@@ -388,6 +419,9 @@ impl Simulator {
             DEFAULT_AIR_SPEED
         };
 
+        let jump_initiated =
+            jump_from_ground(&mut next, &input, &sampled, scaffold_jump, jump_suppressed);
+
         apply_relative_movement(
             &mut next.velocity,
             movement_impulse(controls.move_vector[0]),
@@ -396,82 +430,54 @@ impl Simulator {
             relative_speed,
         );
 
-        // A held jump on a climbable feet cell climbs instead: no ground jump,
-        // sprint impulse, jump delay or start-jump report.
-        let climb_jump = input.jumping && !scaffold_jump && sampled.movement.on_climbable;
-        let jump_initiated =
-            jump_from_ground(&mut next, &input, &sampled, scaffold_jump, jump_suppressed);
-
-        if sampled.movement.on_climbable {
+        if sampled.movement.on_climbable && !liquid {
             next.fall_distance = 0.0;
             next.velocity.y = next.velocity.y.max(-CLIMB_SPEED);
-            // `bedsim v0.1.3` `simulateMovement` ascends a climbable block on a
-            // held jump *or* on the previous tick's horizontal collision, which
-            // is how walking into a ladder climbs it.
-            let wall_climb = retained_collisions.x || retained_collisions.z;
-            if climb_jump || wall_climb {
-                next.velocity.y = CLIMB_SPEED;
-            } else if input.sneaking && next.velocity.y < 0.0 && !snow_climb {
+            if input.sneak_control() && next.velocity.y < 0.0 && !snow_climb {
                 // Only climbable blocks carry the hold property; powder snow does not.
                 next.velocity.y = 0.0;
             }
         }
         if sampled.movement.in_water || sampled.movement.in_lava {
-            if sampled.movement.in_water && input.sneaking {
-                water::sink(&mut next.velocity.y);
-            }
             next.velocity.y =
                 f64::from(next.velocity.y as f32 * (sampled.movement.vertical_speed_factor) as f32);
         }
-        let stuck = inside::stuck_multiplier(&sampled, &input);
-        if let Some(multiplier) = stuck {
-            inside::slow_request(&mut next.velocity, multiplier);
-        }
+        let stuck = inside::stuck_multiplier(next.stuck.unwrap_or(sampled.stuck), &input);
+        let mut retained_velocity =
+            move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
         let mut identity = sampled.identity.clone();
-        let height = next.hitbox_height(input);
+        let pose_height = next.hitbox_height(input);
+        let height = next.moving_height(pose_height);
         let collision_box = next.collision_box(height);
         // The move, its auto-step and the sneak edge share one mover context.
         let view = scaffolding::ScaffoldingView::new(world, collision_box, sampled.descend_through)
             .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
-        // Edge avoidance shortens only the move request; velocity keeps each
-        // unclipped axis and loses an axis only once its clip reaches zero.
-        let mut edge_velocity = None;
-        if !input.no_clip
-            && input.sneaking
-            && input.mode != MovementMode::Crawling
-            && grounded_at_start
-        {
-            let (clipped, edge_identity) = clip_sneak_edge(
+        if input.sneak_control() && !input.no_clip && grounded_at_start {
+            guard_sneak_edge(
                 &view,
-                next.position,
-                next.velocity,
-                next.hitbox_height(input),
+                &mut next,
+                &mut retained_velocity,
+                height,
+                &mut identity,
             )?;
-            let mut retained = next.velocity;
-            for axis in [0, 2] {
-                if (clipped[axis] as f32).abs() <= COLLISION_EPSILON as f32 {
-                    retained[axis] = 0.0;
-                }
-            }
-            edge_velocity = Some(retained);
-            next.velocity = clipped;
-            if let Some(edge_identity) = edge_identity {
-                identity = identity.merge(&edge_identity)?;
-            }
         }
 
         let pre_collision_velocity = next.velocity;
         next.requested_movement = pre_collision_velocity;
+        let impact = retained_velocity.unwrap_or(pre_collision_velocity);
+        let reflected = |axis| input.vertical_physics.reflected(axis, input.sneaking);
         let motion = resolve_motion(
             &view,
             collision_box,
             next.velocity,
-            grounded_at_start,
+            input.can_step(grounded_at_start),
             input.no_clip,
+            next.depenetration.player_limit(),
         )?;
         identity = identity.merge(&motion.identity)?;
         next.position = motion.position;
         next.retain_collision_box(motion.aabb, height);
+        next.reshape_collision_box(pose_height);
         // Ground comes only from a vertical collision under a downward request,
         // so a step taken while rising leaves the ground; a free move keeps it
         // only for an exactly zero vertical request.
@@ -492,14 +498,8 @@ impl Simulator {
         )?;
 
         let landing_surface = if motion.collisions.y && pre_collision_velocity.y < 0.0 {
-            let surface = if let Some(block) = motion.support {
-                let support =
-                    environment::sample_primary(world, block, &mut sampled.block_samples)?;
-                identity = identity.merge(&support.identity)?;
-                support.value.surface_response
-            } else {
-                crate::SurfaceResponse::None
-            };
+            let surface =
+                inside::landing_surface(world, motion.support, &mut sampled, &mut identity)?;
             if !matches!(
                 sampled.movement.surface_response,
                 crate::SurfaceResponse::BubbleUp | crate::SurfaceResponse::BubbleDown
@@ -512,37 +512,25 @@ impl Simulator {
         };
 
         next.movement = motion.resolved;
-        next.velocity = motion.resolved;
-        if let Some(retained) = edge_velocity {
-            next.velocity.x = retained.x;
-            next.velocity.z = retained.z;
-        }
+        next.velocity = retained_velocity.unwrap_or(motion.resolved);
         if motion.stepped {
             next.velocity.y = 0.0;
         }
         if motion.collisions.x {
-            next.velocity.x = 0.0;
+            next.velocity.x = reflected(impact.x);
         }
         if motion.collisions.y {
-            let bounces = !input.sneaking && pre_collision_velocity.y as f32 <= -MIN_REBOUND_SPEED;
-            next.velocity.y = match landing_surface {
-                crate::SurfaceResponse::Slime if bounces => -pre_collision_velocity.y,
-                crate::SurfaceResponse::Bed if bounces => {
-                    // Vanilla bed restitution.
-                    f64::from(-0.75_f32 * pre_collision_velocity.y as f32)
-                }
-                _ => 0.0,
-            };
+            next.velocity.y = inside::rebound(landing_surface, impact.y, &input);
         }
         if motion.collisions.z {
-            next.velocity.z = 0.0;
+            next.velocity.z = reflected(impact.z);
         }
         // A slowed move leaves no residual velocity or fall distance.
         if stuck.is_some() {
             next.velocity = Vec3::ZERO;
             next.fall_distance = 0.0;
         }
-        let bounced = motion.collisions.y && next.velocity.y > f64::from(f32::EPSILON);
+        let bounced = motion.collisions.y && next.velocity.y.abs() > f64::from(f32::EPSILON);
         let bounce_corrected_gravity = |gravity| {
             if bounced {
                 effects::gravity_after_bounce(gravity, pre_collision_velocity.y, motion.resolved.y)
@@ -575,16 +563,26 @@ impl Simulator {
             // When both liquid facts overlap, the pinned v0.1.5 slice follows
             // water travel rather than composing water gravity with lava drag.
             if sampled.movement.in_water {
-                water::apply_drag(&mut next.velocity, &input, depth_strider);
+                water::apply_drag(&mut next.velocity, &input, next.on_ground);
             } else {
-                next.velocity.x = f64::from(next.velocity.x as f32 * 0.5_f32);
+                let drag = 0.5 * hover_friction.unwrap_or(1.0);
+                next.velocity.x = f64::from(next.velocity.x as f32 * drag);
                 next.velocity.y = f64::from(next.velocity.y as f32 * 0.5_f32);
-                next.velocity.z = f64::from(next.velocity.z as f32 * 0.5_f32);
+                next.velocity.z = f64::from(next.velocity.z as f32 * drag);
             }
             // Pinned v0.1.5 open-water and ledge controls distinguish water's
             // non-swimming gravity from lava's ordinary liquid gravity.
             let gravity = if sampled.movement.in_water {
                 0.005
+            } else if !vertical.has_gravity
+                && environment::blocks_above_and_below(
+                    world,
+                    next.position,
+                    pose_height,
+                    &mut identity,
+                )?
+            {
+                0.0
             } else {
                 0.02
             };
@@ -622,8 +620,10 @@ impl Simulator {
                     f64::from(vertical.vertical_drag_retention())
                 },
             );
-            next.velocity.x = effects::damp_horizontal(next.velocity.x, friction as f32);
-            next.velocity.z = effects::damp_horizontal(next.velocity.z, friction as f32);
+            let friction =
+                vertical.horizontal_retention(block_friction, hover_friction, grounded_at_start);
+            next.velocity.x = effects::damp_horizontal(next.velocity.x, friction);
+            next.velocity.z = effects::damp_horizontal(next.velocity.z, friction);
         }
         if liquid_ledge_exit {
             if motion.collisions.x {
@@ -642,26 +642,20 @@ impl Simulator {
             )?;
             identity = identity.merge(&exit.identity)?;
         }
-        if next.on_ground {
-            let standing = inside::primary(
-                world,
-                &mut sampled,
-                &mut identity,
-                environment::block_below(next.position)?,
-            )?;
-            inside::stand_on(
-                &mut next.velocity,
-                standing.surface_response,
-                input.sneaking,
-            );
-        }
         inside::after_move(
             world,
             motion.aabb,
-            &mut next.velocity,
-            &mut next.fall_distance,
+            &mut next,
             &input,
             &mut sampled,
+            &mut identity,
+        )?;
+        depenetration::finish_tick(
+            world,
+            &mut next,
+            &input,
+            motion.overlapped,
+            sampled.descend_through,
             &mut identity,
         )?;
         next.jump_delay = next.jump_delay.saturating_sub(1);
@@ -703,13 +697,13 @@ fn water_travel_speed(input: &MovementInput, grounded: bool) -> f64 {
         );
     }
     let depth_strider = depth_strider_level(input.depth_strider, grounded) as f32;
-    let ground = effective_movement_speed(input).min(MAX_DEPTH_STRIDER_WATER_TARGET);
+    let ground = effective_movement_speed(input);
     f64::from(base + ((ground - base) * depth_strider) / max_level)
 }
 
 /// Swimming with a dolphin boost doubles water speed and disables Depth Strider's drag blend.
 fn swim_speed_multiplier(input: &MovementInput) -> f32 {
-    if input.mode == MovementMode::Swimming && input.effects.dolphin_boost {
+    if input.travel() == MovementMode::Swimming && input.effects.dolphin_boost {
         DOLPHIN_SWIM_SPEED_MULTIPLIER
     } else {
         1.0
@@ -725,11 +719,11 @@ fn depth_strider_level(level: u8, grounded: bool) -> f64 {
 /// Reconstructs the attribute current from the simulator's pre-sprint input.
 /// Both land travel and Depth Strider read the same effective native speed.
 fn effective_movement_speed(input: &MovementInput) -> f32 {
-    let speed = input.movement_speed.unwrap_or(DEFAULT_MOVEMENT_SPEED) as f32;
+    let speed = input.movement_speed.unwrap_or(DEFAULT_MOVEMENT_SPEED);
     if input.sprinting {
-        speed * SPRINT_SPEED_MULTIPLIER as f32
+        (speed * f64::from(SPRINT_SPEED_MULTIPLIER as f32)) as f32
     } else {
-        speed
+        speed as f32
     }
 }
 
@@ -748,11 +742,14 @@ fn apply_relative_movement(
         return;
     }
     let force = relative_speed as f32 / force_squared.sqrt().max(1.0);
+    // Scaling both axes before rotating them keeps the last bit equal to vanilla.
+    let strafe = strafe * force;
+    let forward = forward * force;
     let yaw = (yaw_degrees as f32).to_radians();
     let sin = yaw.sin();
     let cos = yaw.cos();
-    velocity.x = f64::from((strafe * force * cos - sin * forward * force) + velocity.x as f32);
-    velocity.z = f64::from((strafe * force * sin + forward * force * cos) + velocity.z as f32);
+    velocity.x = f64::from((strafe * cos - forward * sin) + velocity.x as f32);
+    velocity.z = f64::from((strafe * sin + forward * cos) + velocity.z as f32);
 }
 
 /// Uses the current ground-speed ratio; Soul Speed removes only the terrain penalty here.
@@ -769,7 +766,7 @@ fn ground_relative_speed(input: MovementInput, sampled: &environment::SampledEnv
         GROUND_BASE_FRICTION / drag
     };
     let speed = effective_movement_speed(&input);
-    f64::from(speed * ratio * ratio * ratio)
+    f64::from(speed * (ratio * ratio * ratio))
 }
 
 /// Rounds the control impulse before the relative-movement calculation.
@@ -788,8 +785,10 @@ fn jump_from_ground(
     scaffold_jump: bool,
     jump_suppressed: bool,
 ) -> bool {
+    // A held jump on a climbable feet cell climbs instead: no ground jump,
+    // sprint impulse, jump delay or start-jump report.
     let climb_jump = input.jumping && !scaffold_jump && sampled.movement.on_climbable;
-    let jump_initiated = !matches!(input.mode, MovementMode::Flying | MovementMode::Riding)
+    let jump_initiated = !matches!(input.travel(), MovementMode::Flying | MovementMode::Riding)
         && input.jump_pressed
         && !scaffold_jump
         && !climb_jump

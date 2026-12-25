@@ -15,16 +15,17 @@ pub(super) fn drive(
     owner: Option<u64>,
     captured_touch: &mut Option<u64>,
 ) -> bool {
-    let screen = (menu.is_visible() && menu.dialog.is_none() && !menu.is_connecting())
+    let screen = (menu.is_visible() && menu.nav.dialog.is_none() && !menu.is_connecting())
         .then_some(menu.screen());
     let input =
         |presentation: &mut UiPresentationRuntime, menu: &mut MenuRuntime, point, held, pressed| {
             let (captured, action) =
                 presentation.menu_server_list_pointer(screen, point, held, pressed);
+            // The press that grabs a section sounds; its later toggle or drop does not.
+            if captured && pressed {
+                client_ui::sound_requests::ui_click();
+            }
             if let Some(action) = action {
-                if let Some(sound) = presentation.menu_sound(action) {
-                    client_ui::sound_requests::ui_control_sound(sound);
-                }
                 menu.activate_from_input(action);
             }
             captured

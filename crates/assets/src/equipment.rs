@@ -47,18 +47,27 @@ pub const EQUIPMENT_CARRIER_MAGIC: [u8; 8] = *b"MCBEEQP1";
 /// Includes authored use profiles, food nutrition, component durations and use-modifiers presence.
 /// Older carriers need a rebuild.
 pub const EQUIPMENT_CARRIER_VERSION: u32 = 5;
+/// Startup carrier bound. A server pack's catalog has no binding count limit.
 pub const MAX_EQUIPMENT_BINDINGS: usize = 1024;
 pub const MAX_EQUIPMENT_IDENTIFIER_BYTES: usize = 256;
+/// Startup carrier bound. A server pack's catalog has no texture count limit.
 pub const MAX_EQUIPMENT_TEXTURES: usize = 256;
 pub const MAX_EQUIPMENT_TEXTURE_SIDE: u16 = crate::MAX_ACTOR_TEXTURE_SIDE;
-/// Held and worn item art; entity art has its own, larger budget.
+/// Startup carrier bound on held and worn item art.
 pub const MAX_EQUIPMENT_PIXEL_BYTES: usize = 256 * 1024 * 1024;
+/// Cinnabar's ceiling on the decoded attachable art held for one server pack, matching entity art.
+/// No such native limit is known: native queues textures when first requested. Rasters past it
+/// are counted and logged by the pack compile.
+pub const MAX_PACK_EQUIPMENT_PIXEL_BYTES: usize = crate::MAX_ACTOR_PIXEL_BYTES;
 const MAX_EQUIPMENT_METADATA_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_EQUIPMENT_CARRIER_BYTES: usize =
     MAX_EQUIPMENT_PIXEL_BYTES + MAX_EQUIPMENT_METADATA_BYTES;
 
 const HEADER_BYTES: usize = 20;
 const HASH_BYTES: usize = 32;
+
+/// Identifier prefix of the pack's dedicated baby armor models, completed by the piece name.
+pub const BABY_ARMOUR_GEOMETRY: &str = "geometry.humanoid.baby.armor.";
 
 /// Material capability used by stack dye presentation.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -157,13 +166,45 @@ pub enum EquipmentCategory {
     Body,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+impl EquipmentCategory {
+    /// Whether a model of this category draws in a hand. Worn-only models (armor, elytra and
+    /// body equipment) leave a held item to its ordinary item rendering.
+    pub fn draws_in_hand(self) -> bool {
+        matches!(self, Self::Held | Self::ArmorAndHeld { .. } | Self::Shield)
+    }
+
+    /// The category an item draws with once its `minecraft:wearable` armor slot is applied: a
+    /// declared slot routes the model as armor worn there, except that elytra and shields keep
+    /// their specialized models and dual-use models keep their hand branch.
+    pub fn with_wearable_slot(self, wearable: Option<ArmorSlot>) -> Self {
+        match (self, wearable) {
+            (Self::Elytra | Self::Shield, _) | (_, None) => self,
+            (Self::ArmorAndHeld { .. }, Some(slot)) => Self::ArmorAndHeld { slot },
+            (_, Some(slot)) => Self::Armor { slot },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArmorSlot {
     Helmet,
     Chestplate,
     Leggings,
     Boots,
+}
+
+impl ArmorSlot {
+    /// The armor slot a `minecraft:wearable` slot name wears in; `None` for other slots.
+    pub fn from_wearable_slot(slot: &str) -> Option<Self> {
+        Some(match slot {
+            "slot.armor.head" => Self::Helmet,
+            "slot.armor.chest" => Self::Chestplate,
+            "slot.armor.legs" => Self::Leggings,
+            "slot.armor.feet" => Self::Boots,
+            _ => return None,
+        })
+    }
 }
 
 /// A geometry or texture identifier plus whether the entity catalog retains it.
@@ -248,6 +289,7 @@ pub struct RuntimeEquipmentCatalog {
     source_manifest_sha256: [u8; 32],
     entity_blob_sha256: [u8; 32],
     bindings: Arc<[EquipmentBinding]>,
+    items: item_index::ItemIndex,
     textures: Arc<[EquipmentTexture]>,
     texture_paths_sha256: [u8; 32],
     item_use: Arc<[ItemUseDuration]>,
@@ -257,6 +299,9 @@ pub struct RuntimeEquipmentCatalog {
 
 #[path = "equipment/decode.rs"]
 mod decode;
+mod item_index;
+mod session;
+pub(crate) use session::SessionEquipmentEncoding;
 
 impl RuntimeEquipmentCatalog {
     /// Builds a catalog in memory from a server pack's attachables, bound to `identity` (a
@@ -271,11 +316,12 @@ impl RuntimeEquipmentCatalog {
         bindings.dedup_by(|later, earlier| binding_key(later) == binding_key(earlier));
         textures.sort_by(|left, right| left.identifier.cmp(&right.identifier));
         textures.dedup_by(|later, earlier| later.identifier == earlier.identifier);
-        validate(&identity, &identity, &bindings)?;
-        validate_textures(&textures)?;
+        validate_binding_entries(&identity, &identity, &bindings)?;
+        validate_texture_entries(&textures, MAX_PACK_EQUIPMENT_PIXEL_BYTES)?;
         Ok(Self {
             source_manifest_sha256: identity,
             entity_blob_sha256: identity,
+            items: item_index::ItemIndex::new(&bindings),
             bindings: Arc::from(bindings),
             texture_paths_sha256: texture_paths_sha256(&textures),
             textures: Arc::from(textures),
@@ -363,21 +409,6 @@ impl RuntimeEquipmentCatalog {
             .binary_search_by(|texture| texture.identifier.as_ref().cmp(identifier))
             .ok()
             .map(|index| &self.textures[index])
-    }
-
-    #[must_use]
-    pub fn binding(&self, identifier: &str) -> Option<&EquipmentBinding> {
-        self.bindings_for(identifier).last()
-    }
-
-    /// Returns every owner-specific definition of an item in stable definition order.
-    pub fn bindings_for(&self, identifier: &str) -> &[EquipmentBinding] {
-        let start = self
-            .bindings
-            .partition_point(|binding| binding.identifier.as_ref() < identifier);
-        let count = self.bindings[start..]
-            .partition_point(|binding| binding.identifier.as_ref() == identifier);
-        &self.bindings[start..start + count]
     }
 }
 
@@ -513,14 +544,7 @@ pub fn encode_equipment_catalog_with_use_profiles(
     bytes.extend_from_slice(&EQUIPMENT_CARRIER_VERSION.to_le_bytes());
     bytes.extend_from_slice(&(payload_bytes.len() as u64).to_le_bytes());
     bytes.extend_from_slice(&payload_bytes);
-    bytes.extend_from_slice(&(textures.len() as u32).to_le_bytes());
-    for texture in textures {
-        bytes.extend_from_slice(&(texture.identifier.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(texture.identifier.as_bytes());
-        bytes.extend_from_slice(&texture.width.to_le_bytes());
-        bytes.extend_from_slice(&texture.height.to_le_bytes());
-        bytes.extend_from_slice(&texture.rgba8);
-    }
+    write_textures(&mut bytes, textures).expect("writing to memory cannot fail");
     let hash = Sha256::digest(&bytes);
     bytes.extend_from_slice(&hash);
     if bytes.len() > MAX_EQUIPMENT_CARRIER_BYTES {
@@ -529,16 +553,42 @@ pub fn encode_equipment_catalog_with_use_profiles(
     Ok(bytes)
 }
 
+/// Writes the texture records [`decode::read_textures`] reads back.
+fn write_textures(
+    out: &mut dyn std::io::Write,
+    textures: &[EquipmentTexture],
+) -> std::io::Result<()> {
+    out.write_all(&(textures.len() as u32).to_le_bytes())?;
+    for texture in textures {
+        out.write_all(&(texture.identifier.len() as u16).to_le_bytes())?;
+        out.write_all(texture.identifier.as_bytes())?;
+        out.write_all(&texture.width.to_le_bytes())?;
+        out.write_all(&texture.height.to_le_bytes())?;
+        out.write_all(&texture.rgba8)?;
+    }
+    Ok(())
+}
+
+/// Validates a startup carrier's bindings, including its count bound.
 fn validate(
     source_manifest_sha256: &[u8; 32],
     entity_blob_sha256: &[u8; 32],
     bindings: &[EquipmentBinding],
 ) -> Result<(), AssetError> {
-    if source_manifest_sha256 == &[0; 32]
-        || entity_blob_sha256 == &[0; 32]
-        || bindings.len() > MAX_EQUIPMENT_BINDINGS
-    {
-        return Err(invalid("equipment catalog provenance or count is invalid"));
+    if bindings.len() > MAX_EQUIPMENT_BINDINGS {
+        return Err(invalid("equipment catalog binding count is invalid"));
+    }
+    validate_binding_entries(source_manifest_sha256, entity_blob_sha256, bindings)
+}
+
+/// Validates provenance and each binding, without bounding how many there are.
+fn validate_binding_entries(
+    source_manifest_sha256: &[u8; 32],
+    entity_blob_sha256: &[u8; 32],
+    bindings: &[EquipmentBinding],
+) -> Result<(), AssetError> {
+    if source_manifest_sha256 == &[0; 32] || entity_blob_sha256 == &[0; 32] {
+        return Err(invalid("equipment catalog provenance is invalid"));
     }
     let mut previous = None;
     for binding in bindings {
@@ -581,10 +631,19 @@ fn validate_item_use(item_use: &[ItemUseDuration]) -> Result<(), AssetError> {
     Ok(())
 }
 
+/// Validates a startup carrier's textures, including its count and pixel bounds.
 fn validate_textures(textures: &[EquipmentTexture]) -> Result<(), AssetError> {
     if textures.len() > MAX_EQUIPMENT_TEXTURES {
         return Err(invalid("equipment texture count exceeds bound"));
     }
+    validate_texture_entries(textures, MAX_EQUIPMENT_PIXEL_BYTES)
+}
+
+/// Validates each texture and their total pixels, without bounding how many there are.
+fn validate_texture_entries(
+    textures: &[EquipmentTexture],
+    max_pixel_bytes: usize,
+) -> Result<(), AssetError> {
     let mut previous: Option<&str> = None;
     let mut pixel_bytes = 0usize;
     for texture in textures {
@@ -593,7 +652,7 @@ fn validate_textures(textures: &[EquipmentTexture]) -> Result<(), AssetError> {
             .ok_or_else(|| invalid("equipment texture dimensions exceed bound"))?;
         pixel_bytes = pixel_bytes
             .checked_add(bytes)
-            .filter(|total| *total <= MAX_EQUIPMENT_PIXEL_BYTES)
+            .filter(|total| *total <= max_pixel_bytes)
             .ok_or_else(|| invalid("equipment texture pixel budget exceeded"))?;
         if previous.is_some_and(|previous| previous >= texture.identifier.as_ref())
             || texture.rgba8.len() != bytes
@@ -671,6 +730,19 @@ fn invalid(detail: &str) -> AssetError {
 mod tests {
     use super::*;
 
+    #[test]
+    fn wearable_slots_map_to_armor_slots_and_others_to_none() {
+        assert_eq!(
+            ArmorSlot::from_wearable_slot("slot.armor.head"),
+            Some(ArmorSlot::Helmet)
+        );
+        assert_eq!(
+            ArmorSlot::from_wearable_slot("slot.armor.feet"),
+            Some(ArmorSlot::Boots)
+        );
+        assert_eq!(ArmorSlot::from_wearable_slot("slot.weapon.offhand"), None);
+    }
+
     fn transform(translation: [f32; 3], rotation: [f32; 3]) -> ItemDisplayTransform {
         let scalar = |value: f32| ItemDisplayScalar::new(value).unwrap();
         ItemDisplayTransform {
@@ -680,7 +752,7 @@ mod tests {
         }
     }
 
-    fn sample() -> Vec<EquipmentBinding> {
+    pub(super) fn sample() -> Vec<EquipmentBinding> {
         vec![
             EquipmentBinding {
                 identifier: "minecraft:diamond_helmet".into(),
@@ -868,6 +940,42 @@ mod tests {
         assert!(
             encode_equipment_catalog_with_textures([1; 32], [2; 32], &sample(), &unordered)
                 .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod wearable_category_tests {
+    use super::{ArmorSlot, EquipmentCategory};
+
+    #[test]
+    fn declared_wearable_slot_routes_models_as_armor_there() {
+        let head = Some(ArmorSlot::Helmet);
+        let chest = ArmorSlot::Chestplate;
+        assert_eq!(
+            EquipmentCategory::Held.with_wearable_slot(head),
+            EquipmentCategory::Armor {
+                slot: ArmorSlot::Helmet
+            }
+        );
+        assert_eq!(
+            EquipmentCategory::Armor { slot: chest }.with_wearable_slot(head),
+            EquipmentCategory::Armor {
+                slot: ArmorSlot::Helmet
+            }
+        );
+        assert_eq!(
+            EquipmentCategory::ArmorAndHeld { slot: chest }.with_wearable_slot(head),
+            EquipmentCategory::ArmorAndHeld {
+                slot: ArmorSlot::Helmet
+            }
+        );
+        for kept in [EquipmentCategory::Elytra, EquipmentCategory::Shield] {
+            assert_eq!(kept.with_wearable_slot(head), kept);
+        }
+        assert_eq!(
+            EquipmentCategory::Held.with_wearable_slot(None),
+            EquipmentCategory::Held
         );
     }
 }

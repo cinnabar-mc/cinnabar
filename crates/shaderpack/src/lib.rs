@@ -94,8 +94,9 @@ pub use programs::{
 };
 pub use properties::{
     AlphaTest, AlphaTestRule, BlendFactor, BlendMode, BlendRule, BufferSize, CompareFunction,
-    CustomImage, CustomTexture, CustomUniform, CustomUniformKind, FlipRule, ImageSize, ProgramRule,
-    PropertiesDiagnostic, ScaleRule, ShaderProperties, SizeValue, TextureSource,
+    CustomImage, CustomTexture, CustomUniform, CustomUniformKind, FAR_TERRAIN_PROPERTY, FlipRule,
+    ImageSize, ProgramRule, PropertiesDiagnostic, ScaleRule, ShaderProperties, SizeValue,
+    TextureSource,
 };
 pub use reflection::{
     BufferBinding, ColorOutput, ComputeDispatch, FIRST_OTHER_ATTRIBUTE_LOCATION,
@@ -108,4 +109,5 @@ pub use reflection::{
 };
 pub use remove::remove_pack;
 pub use source::{MAX_ARCHIVE_BYTES, PackError, PackOrigin, PackSource};
+pub use transform::ALPHA_TESTED_OUTPUT;
 pub use translate::{ProgramTranslation, StageTranslation};

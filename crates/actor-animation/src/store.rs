@@ -9,7 +9,9 @@ pub struct ActorAnimationStore {
     /// The session's server-pack entity catalog, in its own index space; its entities win.
     pub(super) pack: Option<PackCatalog>,
     pub(super) server_compiler: Option<ServerAnimationCompiler>,
-    pub(super) rigs: BTreeMap<ActorLifetimeId, ActorRigState>,
+    pub(super) rigs: RigMap,
+    /// Advances whenever the catalog snapshots and frame samples read may change.
+    pub(super) catalog_revision: super::rig_map::Stamp,
     pub(super) skin_preparation: skin::SkinPreparationQueue,
     pub(super) runtime_to_lifetime: HashMap<u64, ActorLifetimeId>,
     pub(super) mount_equipment: HashMap<u64, assets::entity::mount::MountEquipment>,
@@ -21,6 +23,8 @@ pub struct ActorAnimationStore {
     pub(super) next_reset_generation: u64,
     pub(super) next_rest_reset_generation: u64,
     pub(super) stats: ActorAnimationStats,
+    /// Scheduled sounds and particles waiting for the host.
+    pub(super) clip_effects: Vec<ActorClipEffects>,
     /// Frame samples that failed or ran out of budget and drew the completed tick pair instead.
     pub(super) frame_fallbacks: std::sync::atomic::AtomicU64,
     #[cfg(any(test, feature = "test-support"))]
@@ -29,7 +33,7 @@ pub struct ActorAnimationStore {
 
 #[derive(Debug)]
 pub(super) struct PackCatalog {
-    /// Rig geometry bindings with artwork; a pack entity without any draws as vanilla does.
+    /// Rig geometry bindings with pack artwork; players may use session skin artwork instead.
     pub(super) artwork: std::collections::BTreeSet<u32>,
     pub(super) assets: Arc<RuntimeEntityAssets>,
     pub(super) layout: Arc<VariableLayout>,
@@ -78,7 +82,8 @@ impl ActorAnimationStore {
             assets,
             pack: None,
             server_compiler: None,
-            rigs: BTreeMap::new(),
+            rigs: RigMap::default(),
+            catalog_revision: super::rig_map::next_revision(),
             skin_preparation: skin::SkinPreparationQueue::default(),
             runtime_to_lifetime: HashMap::new(),
             mount_equipment: HashMap::new(),
@@ -88,6 +93,7 @@ impl ActorAnimationStore {
             next_reset_generation: 1,
             next_rest_reset_generation: 1,
             stats: ActorAnimationStats::default(),
+            clip_effects: Vec::new(),
             frame_fallbacks: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             schedule: Default::default(),
@@ -98,6 +104,7 @@ impl ActorAnimationStore {
 
     /// Layers a server-pack entity catalog over the vanilla one for actors spawned afterwards.
     pub fn set_pack(&mut self, assets: Option<(Arc<RuntimeEntityAssets>, Vec<u32>)>) {
+        self.catalog_revision = super::rig_map::next_revision();
         self.pack = assets.map(|(assets, artwork)| {
             let mut layout = VariableLayout::new(&assets);
             if let Some(vanilla) = &self.assets {
@@ -112,15 +119,18 @@ impl ActorAnimationStore {
     }
 
     pub fn set_server_animation_compiler(&mut self, compiler: ServerAnimationCompiler) {
+        self.catalog_revision = super::rig_map::next_revision();
         self.server_compiler = Some(compiler);
     }
 
     pub fn clear(&mut self) {
+        self.catalog_revision = super::rig_map::next_revision();
         self.layout.plans.clear();
         if let Some(pack) = &self.pack {
             pack.layout.plans.clear();
         }
         self.rigs.clear();
+        self.clip_effects.clear();
         self.skin_preparation = skin::SkinPreparationQueue::default();
         self.prewarm_skin_catalog();
         self.local_motion_authority = None;
@@ -198,7 +208,9 @@ impl ActorAnimationStore {
                 identifier,
                 self.completed_tick,
             )?;
-            if !pack.artwork.contains(&state.rig.0) {
+            if !pack.artwork.contains(&state.rig.0)
+                && !matches!(actor.kind(), ActorKind::Player { .. })
+            {
                 return None;
             }
             state.pack = true;
@@ -274,28 +286,36 @@ impl ActorAnimationStore {
     }
 
     /// Installs authoritative local swing samples and requests evaluation only when they change.
+    /// A repeated sample that differs only in its frame fraction keeps the rig's revision.
     pub fn sync_local_swing(&mut self, runtime_id: u64, progress: LocalSwingProgress) -> bool {
-        let Some(state) = self
-            .runtime_to_lifetime
-            .get(&runtime_id)
-            .and_then(|id| self.rigs.get_mut(id))
-        else {
+        let Some(lifetime) = self.runtime_to_lifetime.get(&runtime_id) else {
             return false;
         };
-        let changed = state
-            .local_swing
-            .is_none_or(|old| old.bedrock != progress.bedrock || old.java != progress.java);
-        state.local_swing = Some(progress);
-        state.motion.set_local_swing(Some(progress.bedrock[1]));
-        state.java.motion.swing = progress.java;
-        state.java.motion.local_swing_alpha = progress.frame_alpha;
-        if state.java.local_body.active() {
-            state.java.motion.body_frame_alpha = progress.frame_alpha;
-        }
-        if let Some(input) = state.history.back_mut() {
-            input.attack_time = progress.bedrock[1];
-        }
-        changed
+        self.rigs
+            .update(lifetime, |state| {
+                let changed = state
+                    .local_swing
+                    .is_none_or(|old| old.bedrock != progress.bedrock || old.java != progress.java);
+                let observable = changed
+                    || state.motion.local_swing() != Some(progress.bedrock[1])
+                    || state.java.motion.swing != progress.java
+                    || state
+                        .history
+                        .back()
+                        .is_some_and(|input| input.attack_time != progress.bedrock[1]);
+                state.local_swing = Some(progress);
+                state.motion.set_local_swing(Some(progress.bedrock[1]));
+                state.java.motion.swing = progress.java;
+                state.java.motion.local_swing_alpha = progress.frame_alpha;
+                if state.java.local_body.active() {
+                    state.java.motion.body_frame_alpha = progress.frame_alpha;
+                }
+                if let Some(input) = state.history.back_mut() {
+                    input.attack_time = progress.bedrock[1];
+                }
+                (observable, changed)
+            })
+            .unwrap_or(false)
     }
 
     /// Advances tick state; only the frame's final tick evaluates visual controllers and poses.
@@ -367,6 +387,17 @@ impl ActorAnimationStore {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// The rig's [`PresentationRevision`], without building its snapshot.
+    pub fn presentation_revision(&self, runtime_id: u64) -> Option<PresentationRevision> {
+        let lifetime = self.runtime_to_lifetime.get(&runtime_id)?;
+        let state = self.rigs.get(lifetime)?;
+        Some(PresentationRevision::new(
+            *lifetime,
+            self.catalog_revision.0,
+            state.presentation_revision.0,
+        ))
+    }
+
     pub fn get(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
         let lifetime = *self.runtime_to_lifetime.get(&runtime_id)?;
         self.snapshot(lifetime, self.rigs.get(&lifetime)?)
@@ -382,6 +413,40 @@ impl ActorAnimationStore {
         }
     }
 
+    /// Borrows owner variables from the same successful evaluation as the live UI pose.
+    pub fn ui_rig(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
+        self.ui_pose(runtime_id)?;
+        let state = self.rigs.get(self.runtime_to_lifetime.get(&runtime_id)?)?;
+        let ui = state.ui_animation.as_ref()?;
+        let mut rig = self.get(runtime_id)?;
+        rig.animation_variables = rig.animation_variables.with_variables(&ui.variables);
+        rig.held_item_scale = ui.held_item_scale;
+        rig.visibility = ui.visibility;
+        Some(rig)
+    }
+
+    /// Whether a local actor's bone is `ancestor` or one of its descendants in the rig.
+    pub fn bone_descends_from(&self, runtime_id: u64, bone: usize, ancestor: usize) -> bool {
+        let Some(state) = self
+            .runtime_to_lifetime
+            .get(&runtime_id)
+            .and_then(|lifetime| self.rigs.get(lifetime))
+        else {
+            return false;
+        };
+        // UI poses index the skin's skeleton when the skin brings its own geometry.
+        let bones = state.posed_bones();
+        let mut current = Some(bone);
+        for _ in 0..=bones.len() {
+            match current {
+                Some(index) if index == ancestor => return true,
+                Some(index) => current = bones.get(index).and_then(|bone| bone.parent),
+                None => return false,
+            }
+        }
+        false
+    }
+
     /// Full-body controller output from the same UI evaluation as [`Self::ui_pose`].
     pub fn ui_layers(&self, runtime_id: u64) -> Option<ActorRenderLayers<'_>> {
         let state = self.rigs.get(self.runtime_to_lifetime.get(&runtime_id)?)?;
@@ -389,8 +454,23 @@ impl ActorAnimationStore {
         let ui = state.ui_animation.as_ref()?;
         Some(ActorRenderLayers {
             render: std::borrow::Cow::Borrowed(&ui.render),
+            visibility: ui.visibility,
             skin: std::borrow::Cow::Borrowed(&ui.skin_layers),
             held_item_scale: ui.held_item_scale,
+            head_rotation: None,
+        })
+    }
+
+    /// Completed controller layers for a paper doll drawn over the level view.
+    pub fn paper_doll_layers(&self, runtime_id: u64) -> Option<ActorRenderLayers<'_>> {
+        let state = self.rigs.get(self.runtime_to_lifetime.get(&runtime_id)?)?;
+        let ui = state.paper_doll_animation.as_ref()?;
+        Some(ActorRenderLayers {
+            render: std::borrow::Cow::Borrowed(&ui.render),
+            visibility: ui.visibility,
+            skin: std::borrow::Cow::Borrowed(&ui.skin_layers),
+            held_item_scale: ui.held_item_scale,
+            head_rotation: None,
         })
     }
 
@@ -448,6 +528,7 @@ impl ActorAnimationStore {
             previous_body_yaw: state.motion.previous_body_yaw,
             body_yaw: state.motion.body_yaw,
             render: &state.render,
+            visibility: state.visibility,
             attachments: Some(
                 state
                     .skin_skeleton()
@@ -481,6 +562,11 @@ impl ActorAnimationStore {
             .with_item_context(Some(&state.query_context), state.complete_spear_variables),
             java: state.java.motion,
             java_equipped: state.java.equipped(),
+            presentation_revision: PresentationRevision::new(
+                actor,
+                self.catalog_revision.0,
+                state.presentation_revision.0,
+            ),
         })
     }
 

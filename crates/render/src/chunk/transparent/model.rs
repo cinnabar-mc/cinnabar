@@ -219,6 +219,13 @@ impl Default for TransparentModelSortRuntime {
     }
 }
 
+impl TransparentModelSortRuntime {
+    /// Whether no model order is being sorted or uploaded; preparing a stale view starts one.
+    pub(in crate::chunk) fn is_settled(&self) -> bool {
+        self.gate.in_flight_generation().is_none() && self.staged.is_none()
+    }
+}
+
 impl Default for TransparentSortRuntime {
     fn default() -> Self {
         let (result_sender, result_receiver) = sync_channel(1);
@@ -231,11 +238,9 @@ impl Default for TransparentSortRuntime {
             requested_at: HashMap::new(),
             staged_distinct_tint_counts: HashMap::new(),
             committed_distinct_tint_count: 0,
-            last_indirect_identity: None,
             manifest: None,
             ref_ceiling: MAX_TRANSPARENT_DRAW_REFS,
             last_ceiling_log: None,
-            direct_order_independent: false,
         }
     }
 }
@@ -340,7 +345,8 @@ pub(in crate::chunk) fn transparent_model_draw_candidate(
     model_record_base: u32,
 ) -> Option<(Vec3, [u32; 2])> {
     let [chunk_x, chunk_y, chunk_z] = chunk_origin(key).map(|coordinate| coordinate as f32);
-    let [local_model_ref, quad_index] = draw_ref.words();
+    let [local_model_ref, encoded_quad] = draw_ref.words();
+    let quad_index = draw_ref.quad_index();
     let model_ref = model_refs.get(local_model_ref as usize)?.words();
     let template = model_templates.get(model_ref[1] as usize)?;
     if quad_index >= template.quad_count || model_ref[3] & (1_u32 << quad_index) == 0 {
@@ -357,6 +363,24 @@ pub(in crate::chunk) fn transparent_model_draw_candidate(
         let [x, y, z] = meshing::turn_model_position(position, turn);
         total + Vec3::new(f32::from(x), f32::from(y), f32::from(z))
     }) / (4.0 * 256.0);
+    if encoded_quad > meshing::surface::QUAD_INDEX_MASK {
+        let mid = draw_ref.surface_patch()?.centre();
+        match quad.flags & assets::MODEL_QUAD_FLAG_FACE_MASK {
+            1 | 2 => {
+                centroid.x = mid[0];
+                centroid.z = mid[1];
+            }
+            3 | 4 => {
+                centroid.z = mid[0];
+                centroid.y = mid[1];
+            }
+            5 | 6 => {
+                centroid.x = mid[0];
+                centroid.y = mid[1];
+            }
+            _ => return None,
+        }
+    }
     let has_offset = model_ref[0] & meshing::MODEL_REF_FLAG_RANDOM_OFFSET != 0;
     if bamboo {
         let transform = model_ref[0] >> 12;
@@ -381,7 +405,10 @@ pub(in crate::chunk) fn transparent_model_draw_candidate(
     );
     Some((
         Vec3::new(chunk_x, chunk_y, chunk_z) + block + centroid,
-        [local_model_ref.checked_add(model_record_base)?, quad_index],
+        [
+            local_model_ref.checked_add(model_record_base)?,
+            encoded_quad,
+        ],
     ))
 }
 
@@ -597,7 +624,7 @@ fn scan_visible_models(
 }
 
 /// Extracted cameras that have a visible-entity list to sort for.
-type SortViews<'w, 's> = Query<
+pub(super) type SortViews<'w, 's> = Query<
     'w,
     's,
     (Entity, &'static ExtractedView),
@@ -708,12 +735,16 @@ pub(in crate::chunk) fn prepare_transparent_model_sorts(
             runtime.committed = None;
         }
         for batch in batches {
-            write_geometry_stream_words(
+            if write_geometry_stream_words(
                 &arena,
                 upload_queue.uploads(),
                 u64::from(batch.draw_range.start) * GEOMETRY_STREAM_WORD_BYTES,
                 bytemuck::cast_slice(&batch.words),
-            );
+            )
+            .is_err()
+            {
+                return;
+            }
             runtime.draw_orders.publish(&staged.key.address, batch);
         }
         if !staged.batches.is_empty() {

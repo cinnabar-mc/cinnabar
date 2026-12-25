@@ -5,7 +5,6 @@ fn panel() -> Panel {
     Panel {
         surface: surface("mod.control:0"),
         reference_size: None,
-        toggle_key: "ShiftRight".into(),
         controls: vec![Control::Slider {
             id: "distance".into(),
             label: "Distance".into(),
@@ -22,7 +21,7 @@ fn panel() -> Panel {
 }
 
 #[test]
-fn finite_slider_and_physical_key_are_accepted() {
+fn finite_slider_is_accepted() {
     assert!(panel().validate().is_ok());
 }
 
@@ -228,13 +227,12 @@ fn bundled_routes_keep_sparse_capture_updates() {
 #[test]
 fn indexed_control_values_are_typed_bounded_and_unambiguous() {
     let mut original = panel();
-    original.controls.push(Control::Choice {
-        id: "choice".into(),
-        label: "Choice".into(),
-        index: 0,
-        options: vec!["A".into(), "B".into()],
+    original.controls.push(Control::Toggle {
+        id: "enabled".into(),
+        label: "Enabled".into(),
+        value: false,
     });
-    let changed = PanelPatch::parse(r#"{"control_values":[[0,4],[1,1]]}"#)
+    let changed = PanelPatch::parse(r#"{"control_values":[[0,4],[1,true]]}"#)
         .unwrap()
         .apply(&original, &Default::default())
         .unwrap();
@@ -244,15 +242,14 @@ fn indexed_control_values_are_typed_bounded_and_unambiguous() {
     ));
     assert!(matches!(
         changed.controls[1],
-        Control::Choice { index: 1, .. }
+        Control::Toggle { value: true, .. }
     ));
     for json in [
         r#"{"control_values":[[0,true]]}"#,
         r#"{"control_values":[[0,8]]}"#,
         r#"{"control_values":[[2,1]]}"#,
-        r#"{"control_values":[[1,-1]]}"#,
-        r#"{"control_values":[[1,0.5]]}"#,
-        r#"{"control_values":[[1,2]]}"#,
+        r#"{"control_values":[[1,1]]}"#,
+        r#"{"control_values":[[1,"true"]]}"#,
         r#"{"control_values":[[0,4],[0,5]]}"#,
         r#"{"controls":[{"id":"distance","value":4}],"control_values":[[0,5]]}"#,
     ] {
@@ -286,14 +283,8 @@ fn sparse_panel_updates_validate_every_change_before_replacement() {
             key: "KeyA".into(),
             capturing: false,
         },
-        Control::Choice {
-            id: "choice".into(),
-            label: "Choice".into(),
-            index: 0,
-            options: vec!["A".into(), "B".into()],
-        },
     ]);
-    let patch = PanelPatch::parse(r#"{"controls":[{"id":"enabled","value":true},{"id":"key","key":"KeyC","capturing":true},{"id":"choice","index":1}],"capture_key":true}"#).unwrap();
+    let patch = PanelPatch::parse(r#"{"controls":[{"id":"enabled","value":true},{"id":"key","key":"KeyC","capturing":true}],"capture_key":true}"#).unwrap();
     let changed = patch.apply(&original, &Default::default()).unwrap();
     assert_eq!(changed.controls[0], original.controls[0]);
     assert!(matches!(
@@ -303,17 +294,12 @@ fn sparse_panel_updates_validate_every_change_before_replacement() {
     assert!(
         matches!(&changed.controls[2], Control::Keybind { key, capturing: true, .. } if key == "KeyC")
     );
-    assert!(matches!(
-        changed.controls[3],
-        Control::Choice { index: 1, .. }
-    ));
     assert!(changed.capture_key);
     for invalid in [
         r#"{"controls":[{"id":"enabled","value":true},{"id":"missing","value":1}]}"#,
         r#"{"controls":[{"id":"enabled","value":1}]}"#,
         r#"{"controls":[{"id":"distance","value":8}]}"#,
         r#"{"controls":[{"id":"distance","key":"KeyB"}]}"#,
-        r#"{"controls":[{"id":"choice","index":9}]}"#,
         r#"{"controls":[{"id":"enabled","value":true},{"id":"enabled","value":false}]}"#,
         r#"{"surface":"missing"}"#,
     ] {
@@ -387,6 +373,27 @@ fn local_panel_bundle_checks_routes_and_replaces_custom_bindings() {
     );
 }
 
+/// Scalar binding updates fill a panel up to its binding budget and no further.
+#[test]
+fn panel_binding_updates_stop_at_the_panel_budget() {
+    let update = |count: usize| {
+        let changes: serde_json::Map<_, _> = (0..count)
+            .map(|i| (format!("#value_{i}"), serde_json::json!(i)))
+            .collect();
+        PanelPatch::parse(&serde_json::json!({ "binding_changes": changes }).to_string()).unwrap()
+    };
+    let panel = panel();
+    let full = update(MAX_SURFACE_BINDINGS)
+        .apply(&panel, &Default::default())
+        .unwrap();
+    assert_eq!(full.surface.bindings.len(), MAX_SURFACE_BINDINGS);
+    assert!(
+        update(MAX_SURFACE_BINDINGS + 1)
+            .apply(&panel, &Default::default())
+            .is_err()
+    );
+}
+
 #[test]
 fn invalid_slider_never_reaches_presentation() {
     for invalid in [f32::NAN, f32::INFINITY, -1.0, 8.0] {
@@ -422,29 +429,26 @@ fn ambiguous_identifiers_and_unbounded_text_are_rejected() {
     if let Control::Slider { label, .. } = &mut panel.controls[0] {
         *label = "Distance".into();
     }
-    panel.toggle_key = "Shift Right".into();
-    assert!(panel.validate().is_err());
+    assert!(panel.validate().is_ok());
 }
 
+/// Option lists are drawn by mods, so panels and patches carrying the former host choice
+/// control or its selected-index field are rejected rather than ignored.
 #[test]
-fn choices_require_a_valid_selection_and_bounded_options() {
-    let mut panel = panel();
-    panel.controls = vec![Control::Choice {
-        id: "mode".into(),
-        label: "Mode".into(),
-        index: 0,
-        options: vec!["Continuous".into(), "While clicking".into()],
-    }];
-    assert!(panel.validate().is_ok());
-    if let Control::Choice { index, .. } = &mut panel.controls[0] {
-        *index = 2;
-    }
-    assert!(panel.validate().is_err());
-    if let Control::Choice { index, options, .. } = &mut panel.controls[0] {
-        *index = 0;
-        options.clear();
-    }
-    assert!(panel.validate().is_err());
+fn host_choice_controls_and_index_patches_are_rejected() {
+    let bundle = |control: serde_json::Value| {
+        let mut panel = serde_json::to_value(panel()).unwrap();
+        panel["controls"] = serde_json::json!([control]);
+        PanelBundle::parse(&serde_json::json!({"panel":panel,"surfaces":{}}).to_string())
+    };
+    assert!(
+        bundle(serde_json::json!({"kind":"toggle","id":"mode","label":"Mode","value":false}))
+            .is_ok()
+    );
+    let choice = serde_json::json!({"kind":"choice","id":"mode","label":"Mode","index":0,
+        "options":["Continuous","While clicking"]});
+    assert!(bundle(choice).is_err());
+    assert!(PanelPatch::parse(r#"{"controls":[{"id":"mode","index":1}]}"#).is_err());
 }
 
 #[test]
@@ -944,3 +948,10 @@ fn route_patches_retain_motion_until_explicitly_changed() {
 
 #[path = "surface_tests.rs"]
 mod surface_tests;
+
+#[test]
+fn legacy_panel_shortcuts_are_rejected_instead_of_silently_ignored() {
+    let mut json = serde_json::to_value(panel()).unwrap();
+    json["toggle_key"] = "F10".into();
+    assert!(serde_json::from_value::<Panel>(json).is_err());
+}

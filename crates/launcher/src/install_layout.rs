@@ -14,7 +14,6 @@ pub fn vanilla_pack_relative() -> String {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(dead_code)]
 pub enum Platform {
     Windows,
     Linux,
@@ -65,6 +64,8 @@ pub struct InstallLayout {
     pub compiled_assets: PathBuf,
     pub physics_registry: PathBuf,
     pub core_executable: PathBuf,
+    /// The isolated shader-pack compiler; where it runs in-process, the app executable.
+    pub shaderpack_worker: PathBuf,
     pub user_config_root: PathBuf,
     pub user_data_root: PathBuf,
     pub runtime_root: PathBuf,
@@ -92,6 +93,7 @@ impl InstallLayout {
                     .join("assets/compiled")
                     .join(assets::carriers::physics_registry_basename()),
                 core_executable: binary_dir.join(core_filename(platform)),
+                shaderpack_worker: binary_dir.join(shaderpack_worker_filename(platform)),
                 user_config_root: config,
                 user_data_root: data,
                 runtime_root: runtime.clone(),
@@ -148,6 +150,7 @@ impl InstallLayout {
         };
         let (user_config_root, user_data_root, runtime_root) = user_roots(platform, environment)?;
         Ok(Self {
+            shaderpack_worker: executable_dir.join(shaderpack_worker_filename(platform)),
             compiled_assets: resource_root.join("assets"),
             physics_registry: resource_root
                 .join("assets")
@@ -179,7 +182,7 @@ impl InstallLayout {
                         .map(PathBuf::from)
                         .as_deref(),
                 ),
-                user_root: std::env::var_os("CINNABAR_USER_ROOT").map(PathBuf::from),
+                user_root: std::env::var_os(render_api::USER_ROOT_ENV).map(PathBuf::from),
                 home,
                 local_app_data: std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
                 xdg_config_home: std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
@@ -287,6 +290,21 @@ impl InstallLayout {
         self.auth_cache().with_file_name("device.json")
     }
 
+    /// The token cache of the Microsoft account that proves Minecraft ownership; playing accounts
+    /// never use it.
+    #[must_use]
+    pub fn license_cache(&self) -> PathBuf {
+        self.auth_cache()
+            .with_file_name("license")
+            .join("microsoft-token.json")
+    }
+
+    /// The ownership pass earned by the license account's checks.
+    #[must_use]
+    pub fn ownership_pass_file(&self) -> PathBuf {
+        self.license_cache().with_file_name("ownership.json")
+    }
+
     /// Downloaded launcher artwork, beside the auth cache with the core's persona art.
     #[must_use]
     pub fn launcher_artwork_dir(&self) -> PathBuf {
@@ -298,7 +316,7 @@ impl InstallLayout {
     /// The public keys of NetherNet servers the player trusted.
     #[must_use]
     pub fn server_trust_file(&self) -> PathBuf {
-        self.user_data_root.join("trusted_server_public_keys.json")
+        self.user_data_root.join(bridge::SERVER_TRUST_FILE)
     }
 
     /// The local vanilla resource pack (development checkouts carry it under
@@ -335,6 +353,12 @@ impl InstallLayout {
     #[must_use]
     pub fn pipeline_cache_dir(&self) -> PathBuf {
         self.user_data_root.join("cache/pipelines")
+    }
+
+    /// Bytecode DX12 compiled from shaders, reused across launches; safe to delete.
+    #[must_use]
+    pub fn dx12_shader_cache_dir(&self) -> PathBuf {
+        self.user_data_root.join("cache/dx12-shader-cache")
     }
 
     /// Translated shader-pack programs reused across launches; safe to delete.
@@ -476,7 +500,7 @@ fn isolated_user_roots(
         Platform::Linux => "Linux",
         Platform::MacOs => "macOS",
     };
-    require_absolute(root, platform, "CINNABAR_USER_ROOT", name)?;
+    require_absolute(root, platform, render_api::USER_ROOT_ENV, name)?;
     Ok(Some((
         root.join("config"),
         root.join("data"),
@@ -599,6 +623,16 @@ const fn core_filename(platform: Platform) -> &'static str {
         Platform::Windows => "bedrock-core.exe",
         Platform::Linux | Platform::MacOs => "bedrock-core",
     }
+}
+
+/// The shader-pack compiler's packaged filename, from the release runtime table.
+fn shaderpack_worker_filename(platform: Platform) -> String {
+    let os = match platform {
+        Platform::Windows => "windows",
+        Platform::Linux => "linux",
+        Platform::MacOs => "macos",
+    };
+    update_manifest::runtime::executable("SHADERPACK_WORKER", os)
 }
 
 const fn home_variable(platform: Platform) -> &'static str {

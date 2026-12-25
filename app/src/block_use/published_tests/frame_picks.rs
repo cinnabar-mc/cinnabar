@@ -25,8 +25,8 @@ pub(super) fn bridge_fixture(
 ) -> (World, client_session::CapturedPackets) {
     let (mut world, captured) = floor_fixture(eye, rotation);
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let air = stream.air_block_id();
         stream
             .submit(
@@ -109,8 +109,68 @@ fn all_frame_picks_reach_the_build_action() {
     );
 }
 
+/// A frame whose ticks wait for a dismount, as block use decides at the frame's start, keeps
+/// its buffered pick for the tick that runs.
+#[test]
+fn a_dismount_wait_keeps_buffered_picks_for_the_next_tick() {
+    let eye = [4.5, 2.620_01, 8.32];
+    let good = Quat::from_rotation_x(-0.9601);
+    let (mut world, mut captured) = bridge_fixture(eye, good);
+    warm_physics(&mut world);
+    hold_use(&mut world);
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    retain(&mut world, eye, good);
+    {
+        // A seated tick produced but not yet sent holds the frame's ticks.
+        let mut movement = world.resource_mut::<MovementTicker>();
+        let mut seated = gameplay::test_support::survival_mining::completed(movement.next_tick());
+        seated.position = [4.5, 2.620_01, 8.32];
+        movement.enqueue_completed_physics(seated).unwrap();
+        let session = movement.session_generation();
+        world
+            .resource_mut::<client_interaction::movement::LocomotionState>()
+            .testing_request_dismount(session, 9);
+    }
+    assert!(
+        world.resource::<MovementTicker>().pending_count() > 0,
+        "seated movement is still going out"
+    );
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(50));
+    world.run_system_cached(produce_block_use).unwrap();
+    assert!(
+        world
+            .resource::<client_interaction::movement::LocomotionState>()
+            .holds_ticks(),
+        "block use decides the frame's hold"
+    );
+    assert!(
+        captured
+            .drain()
+            .iter()
+            .all(|packet| successful_placement(packet).is_none()),
+        "a held tick must not place"
+    );
+    // The rider got off: the next frame runs its tick.
+    world
+        .resource_mut::<client_interaction::movement::LocomotionState>()
+        .reset();
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(50));
+    world.run_system_cached(produce_block_use).unwrap();
+    let placements: Vec<_> = captured
+        .drain()
+        .iter()
+        .filter_map(successful_placement)
+        .collect();
+    assert_eq!(placements.len(), 1, "the pick waits for the tick that runs");
+    assert_eq!(placements[0].position, [4, 0, 7]);
+}
+
 /// Observes the production target without committing packets or modifying the placement line.
-fn target(world: &mut World) -> Option<FrozenBlockObservation> {
+pub(super) fn target(world: &mut World) -> Option<FrozenBlockObservation> {
     target_for_mode(world, PlayerInputMode::Mouse, true)
 }
 
@@ -150,12 +210,12 @@ fn a_locked_line_uses_its_bounded_segment() {
     let rotation = Quat::from_rotation_x(-0.42);
     let (mut world, _) = floor_fixture(eye, rotation);
     let air = {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
-        client.stream.as_ref().unwrap().air_block_id()
+        let client = world.resource::<session_world::ClientWorld>();
+        client.stream().unwrap().air_block_id()
     };
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let updates = (3..=5)
             .flat_map(|x| (6..=9).map(move |z| [x, 0, z]))
             .filter(|position| *position != [4, 0, 6])
@@ -197,17 +257,26 @@ fn a_locked_line_uses_its_bounded_segment() {
 
 /// Applies changed world geometry without publishing another frame pick.
 pub(super) fn update(world: &mut World, position: [i32; 3], name: &str) {
+    update_state(world, position, |block| block.name.as_ref() == name);
+}
+
+/// Like [`update`], for the first registry state that `matches`.
+pub(super) fn update_state(
+    world: &mut World,
+    position: [i32; 3],
+    matches: impl Fn(&assets::RegistryRecord) -> bool,
+) {
     let block = assets::read_registry_for_protocol(
         assets::pinned_block_registry_bytes(),
         assets::active_content_registry_protocol(),
     )
     .unwrap()
     .iter()
-    .find(|block| block.name.as_ref() == name)
+    .find(|block| matches(block))
     .unwrap()
     .sequential_id;
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream
         .submit(
@@ -371,8 +440,8 @@ fn a_saved_miss_keeps_its_segment_when_the_current_reach_grows() {
     );
     update(&mut world, [4, 2, 4], "minecraft:stone");
     {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_ref().unwrap();
+        let client = world.resource::<session_world::ClientWorld>();
+        let stream = client.stream().unwrap();
         let collisions = world.resource::<PhysicsCollisionRegistries>();
         let palette = PaletteWorld::new(
             stream.collision_store(),
@@ -416,8 +485,8 @@ fn buffered_picks_and_refresh_keep_server_overlay_geometry() {
         NbtValue::List(vec![NbtValue::Compound(overlay)]),
     );
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence();
         stream
             .submit(

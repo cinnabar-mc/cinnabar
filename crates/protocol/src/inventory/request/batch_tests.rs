@@ -1,6 +1,6 @@
 use super::*;
-use bedrock_protocol_1_26_60::packets;
-use bedrock_protocol_1_26_60::wire::{Decode, Encode};
+use bedrock_protocol_1_26_70::packets;
+use bedrock_protocol_1_26_70::wire::{Decode, Encode};
 
 /// Produces a created-output consumption with a current or earlier request ID.
 fn consume(id: i32) -> [StackRequestAction; 1] {
@@ -8,7 +8,7 @@ fn consume(id: i32) -> [StackRequestAction; 1] {
         amount: 1,
         source: StackRequestSlot {
             container: StackRequestContainer::CreatedOutput,
-            slot: CREATED_OUTPUT_SLOT,
+            slot: u16::from(CREATED_OUTPUT_SLOT),
             stack_network_id: id,
         },
     }]

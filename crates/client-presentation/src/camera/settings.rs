@@ -4,6 +4,9 @@ use bevy::prelude::{EulerRot, Quat, Resource, Vec3};
 use semantic_input::PerspectiveMode;
 use ui::UserSettings;
 
+/// The server-policy feature ID of the player's freelook binding.
+pub const FREELOOK_FEATURE: &str = "cinnabar:freelook";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraSettingsError {
     StaleGeneration { previous: u64, actual: u64 },
@@ -21,15 +24,22 @@ pub struct CameraSettingsAuthority {
     smaa_mode: ui::SmaaMode,
     perspective: PerspectiveMode,
     configured_perspective: PerspectiveMode,
+    mod_perspective: Option<PerspectiveMode>,
+    view_yaw_offset: f32,
     pub(super) freelook: bool,
+    /// The connected server's policy disables the player's freelook binding.
+    pub(super) freelook_denied: bool,
     presented_view: Option<PresentedView>,
     death_rotation: Option<Quat>,
     feel: CameraFeelSettings,
     game_sensitivity: super::look::GameSensitivity,
+    gamepad_game_sensitivity: super::look::GameSensitivity,
     rig: Option<CameraRig>,
-    preserve_teleport_rotation: bool,
+    /// A developer-scripted camera is rendering the scene from outside the body.
+    scripted_view: bool,
     view_scale: [f32; 2],
     view_tilt: Option<ViewTilt>,
+    outlines_actors: bool, // A mod may currently outline drawn actors.
 }
 
 /// A packet mod's detached camera pose, presented instead of the body's camera.
@@ -91,11 +101,15 @@ pub struct CameraFeelSettings {
     pub damage_bob: f32,
     /// Java Edition 1.7 player animations, hand motion and view bob.
     pub java_animations: bool,
+    /// Attack swing, hurt, glint and view-bob rules.
+    pub combat_visuals: render_api::CombatVisuals,
     /// Whether server-pack custom held-item models are drawn.
     pub show_custom_item_models: bool,
     /// Whether other players' catalog cosmetics and their effects are drawn.
     pub show_other_player_cosmetics: bool,
-    pub gamepad_look_sensitivity: f32,
+    /// The player's chosen distance for everything but players. Actors use
+    /// [`CameraSettingsAuthority::actor_distance`] instead.
+    pub entity_distance: render_api::EntityDistance,
     pub touch_look_sensitivity: f32,
 }
 
@@ -117,9 +131,10 @@ impl CameraFeelSettings {
             camera_shake: settings.video.camera_shake,
             damage_bob: unit(settings.video.damage_bob),
             java_animations: settings.video.java_animations,
+            combat_visuals: settings.video.combat_visuals,
             show_custom_item_models: settings.video.show_custom_item_models,
             show_other_player_cosmetics: settings.video.show_other_player_cosmetics,
-            gamepad_look_sensitivity: settings.controls.gamepad_look_sensitivity,
+            entity_distance: settings.video.entity_distance,
             touch_look_sensitivity: settings.controls.touch_look_sensitivity,
         }
     }
@@ -136,15 +151,32 @@ impl Default for CameraSettingsAuthority {
             smaa_mode: settings.video.smaa_mode,
             perspective: settings.gameplay.default_perspective,
             configured_perspective: settings.gameplay.default_perspective,
+            mod_perspective: None,
+            view_yaw_offset: 0.0,
             freelook: false,
+            freelook_denied: false,
             presented_view: None,
             death_rotation: None,
             feel: CameraFeelSettings::from_settings(&settings),
             game_sensitivity: Default::default(),
+            gamepad_game_sensitivity: Default::default(),
             rig: None,
-            preserve_teleport_rotation: false,
+            scripted_view: false,
             view_scale: [1.0, 1.0],
             view_tilt: None,
+            outlines_actors: false,
+        }
+    }
+}
+
+impl session_scope::SessionScoped for CameraSettingsAuthority {
+    /// Preferences and local overrides stay; what the server or its client parts decided ends.
+    fn next_session(&mut self) -> Self {
+        Self {
+            freelook_denied: false,
+            death_rotation: None,
+            outlines_actors: false,
+            ..*self
         }
     }
 }
@@ -163,8 +195,20 @@ impl CameraSettingsAuthority {
         self.set_presented_view(presented);
         let capture = self.captures_look();
         if capture || previous {
-            view.set_freelook(capture || user_freelook && self.freelook);
+            view.set_freelook(capture || user_freelook && self.freelook && !self.freelook_denied);
         }
+    }
+
+    /// Stops the player's freelook, even while held, until the server allows it again. The
+    /// binding and saved settings are untouched, and a mod's own presented view is unaffected.
+    pub const fn set_freelook_denied(&mut self, denied: bool) {
+        self.freelook_denied = denied;
+    }
+
+    /// Whether the connected server currently denies the player's freelook.
+    #[must_use]
+    pub const fn freelook_denied(&self) -> bool {
+        self.freelook_denied
     }
 
     /// Atomically accepts newer settings after validating their FOV.
@@ -198,6 +242,8 @@ impl CameraSettingsAuthority {
         self.feel = CameraFeelSettings::from_settings(settings);
         self.game_sensitivity
             .set_sensitivity(settings.controls.mouse_sensitivity);
+        self.gamepad_game_sensitivity
+            .set_sensitivity(settings.controls.gamepad_look_sensitivity);
         Ok(())
     }
 
@@ -234,15 +280,30 @@ impl CameraSettingsAuthority {
     /// shows; a chosen third-person mode is kept.
     #[must_use]
     pub const fn perspective(&self) -> PerspectiveMode {
+        let perspective = match self.mod_perspective {
+            Some(view) => view,
+            None => self.perspective,
+        };
         if self.presented_view.is_some()
             || self.rig.is_some()
             || self.freelook
             || (self.death_rotation.is_some()
-                && matches!(self.perspective, PerspectiveMode::FirstPerson))
+                && matches!(perspective, PerspectiveMode::FirstPerson))
         {
             PerspectiveMode::ThirdPersonBack
         } else {
-            self.perspective
+            perspective
+        }
+    }
+
+    /// The perspective the local body is drawn for: `perspective`, except that a scripted camera filming
+    /// from outside the body draws it as third-person-back. Only drawing reads this; anything a server
+    /// can observe, such as aim-assist activation, keeps reading `perspective`.
+    #[must_use]
+    pub fn rendered_perspective(&self) -> PerspectiveMode {
+        match self.perspective() {
+            PerspectiveMode::FirstPerson if self.scripted_view => PerspectiveMode::ThirdPersonBack,
+            perspective => perspective,
         }
     }
 
@@ -297,16 +358,6 @@ impl CameraSettingsAuthority {
             .is_some_and(|view| view.capture_movement)
     }
 
-    /// A granted extension's current-frame policy for actual teleport yaw/pitch only.
-    pub const fn preserves_teleport_rotation(&self) -> bool {
-        self.preserve_teleport_rotation
-    }
-
-    /// Position reconciliation and teleport acknowledgment remain server-owned.
-    pub fn set_preserve_teleport_rotation(&mut self, enabled: bool) {
-        self.preserve_teleport_rotation = enabled;
-    }
-
     /// Applies ephemeral view multipliers without changing saved FOV, sensitivity or perspective.
     /// Invalid native values restore the neutral view.
     pub fn set_view_scale(&mut self, fov_scale: f32, look_scale: f32) {
@@ -359,6 +410,12 @@ impl CameraSettingsAuthority {
         }
     }
 
+    /// Marks a developer-scripted camera as active, so the local body is drawn in its shots without
+    /// changing the player's perspective; clearing stops drawing it.
+    pub fn set_scripted_view(&mut self, active: bool) {
+        self.scripted_view = active;
+    }
+
     /// Non-finite rigs are dropped; `None` restores the player's own perspective.
     pub fn set_rig(&mut self, rig: Option<CameraRig>) {
         self.rig = rig.filter(|rig| {
@@ -374,10 +431,68 @@ impl CameraSettingsAuthority {
         &self.feel
     }
 
+    /// Records whether any mod may outline actors, which keeps [`Self::actor_distance`] full.
+    pub const fn set_outlines_actors(&mut self, active: bool) {
+        self.outlines_actors = active;
+    }
+
+    /// Whether any mod may currently outline actors.
     #[must_use]
-    /// Vanilla's game sensitivity as left by every accepted sensitivity change.
+    pub const fn outlines_actors(&self) -> bool {
+        self.outlines_actors
+    }
+
+    /// How far non-player actors, paintings and effects drawn from them animate and draw.
+    /// Mods can only outline actors that are drawn, so this is full while any mod may do so.
+    /// Dropped items cannot be outlined and keep the player's choice in [`Self::feel`].
+    #[must_use]
+    pub const fn actor_distance(&self) -> render_api::EntityDistance {
+        if self.outlines_actors {
+            render_api::EntityDistance::FULL
+        } else {
+            self.feel.entity_distance
+        }
+    }
+
+    #[must_use]
+    /// Vanilla's mouse game sensitivity as left by every accepted sensitivity change.
     pub const fn game_sensitivity(&self) -> f32 {
         self.game_sensitivity.value()
+    }
+
+    #[must_use]
+    /// Vanilla's controller game sensitivity, which it keeps apart from the mouse's.
+    pub const fn gamepad_game_sensitivity(&self) -> f32 {
+        self.gamepad_game_sensitivity.value()
+    }
+
+    /// Sets a frame-local presented heading offset without mutating player look.
+    pub fn set_view_yaw_offset(&mut self, degrees: Option<f32>) {
+        self.view_yaw_offset = degrees
+            .filter(|v| v.is_finite() && (-180.0..=180.0).contains(v))
+            .unwrap_or(0.0);
+    }
+
+    /// Whether a body-aligned first-person viewmodel belongs in the presented view.
+    pub fn view_aligned(&self) -> bool {
+        self.view_yaw_offset == 0.0
+    }
+
+    /// Turns only the presented orientation around world up, leaving the camera position intact.
+    pub fn offset_view_rotation(&self, rotation: Quat) -> Quat {
+        Quat::from_rotation_y(self.view_yaw_offset.to_radians()) * rotation
+    }
+
+    /// The player's own cycled perspective, before mod, freelook, rig, scripted and death
+    /// overrides.
+    #[must_use]
+    pub const fn player_perspective(&self) -> PerspectiveMode {
+        self.perspective
+    }
+
+    /// Selects a temporary ordinary view without changing the player's perspective cycle.
+    pub fn set_mod_perspective(&mut self, view: Option<PerspectiveMode>) {
+        self.mod_perspective = view;
     }
 
     /// Advances the configured first-person and third-person camera cycle.
@@ -391,7 +506,8 @@ impl CameraSettingsAuthority {
         self.freelook = false;
         self.presented_view = None;
         self.death_rotation = None;
-        self.preserve_teleport_rotation = false;
+        self.mod_perspective = None;
+        self.view_yaw_offset = 0.0;
         self.view_scale = [1.0, 1.0];
         self.view_tilt = None;
     }
@@ -433,6 +549,60 @@ mod tests {
     }
 
     #[test]
+    fn camera_authority_publishes_the_entity_distance() {
+        let mut settings = UserSettings::default();
+        let mut camera = CameraSettingsAuthority::default();
+        assert!(camera.feel().entity_distance.is_full());
+        settings.video.entity_distance = render_api::EntityDistance::from_percent(50);
+        camera.replace(1, &settings).unwrap();
+        assert_eq!(
+            camera.feel().entity_distance,
+            settings.video.entity_distance
+        );
+        assert_eq!(camera.actor_distance(), settings.video.entity_distance);
+    }
+
+    /// Outlines lift the actor limit only while a mod may draw them, keeping the player's choice.
+    #[test]
+    fn mod_outlines_keep_actors_at_the_full_distance() {
+        let mut settings = UserSettings::default();
+        settings.video.entity_distance = render_api::EntityDistance::from_percent(50);
+        let mut camera = CameraSettingsAuthority::default();
+        camera.set_outlines_actors(true);
+        camera.replace(1, &settings).unwrap();
+        assert!(camera.actor_distance().is_full());
+        assert_eq!(
+            camera.feel().entity_distance,
+            settings.video.entity_distance
+        );
+        camera.set_outlines_actors(false);
+        assert_eq!(camera.actor_distance(), settings.video.entity_distance);
+    }
+
+    /// The server's restrictions end with its session; the player's settings do not.
+    #[test]
+    fn the_next_session_keeps_preferences_but_not_server_facts() {
+        use session_scope::SessionScoped;
+        let mut settings = UserSettings::default();
+        settings.video.entity_distance = render_api::EntityDistance::from_percent(50);
+        let mut camera = CameraSettingsAuthority::default();
+        camera.replace(3, &settings).unwrap();
+        camera.cycle_perspective();
+        let perspective = camera.player_perspective();
+        camera.set_freelook_denied(true);
+        camera.set_death_view(Some(Quat::IDENTITY));
+        camera.set_outlines_actors(true);
+
+        let next = camera.next_session();
+        assert!(!next.freelook_denied());
+        assert!(!next.death_view());
+        assert!(!next.outlines_actors());
+        assert_eq!(next.generation(), 3);
+        assert_eq!(next.player_perspective(), perspective);
+        assert_eq!(next.feel(), camera.feel());
+    }
+
+    #[test]
     fn camera_authority_publishes_the_other_player_cosmetics_preference() {
         let mut settings = UserSettings::default();
         let mut camera = CameraSettingsAuthority::default();
@@ -443,5 +613,36 @@ mod tests {
         settings.video.show_other_player_cosmetics = true;
         camera.replace(2, &settings).unwrap();
         assert!(camera.feel().show_other_player_cosmetics);
+    }
+}
+
+#[cfg(test)]
+mod perspective_tests {
+    use super::*;
+
+    /// Clearing the override reveals even a perspective cycled while it was held.
+    #[test]
+    fn temporary_perspective_preserves_player_choice() {
+        let mut camera = CameraSettingsAuthority::default();
+        camera.set_mod_perspective(Some(PerspectiveMode::ThirdPersonFront));
+        assert_eq!(camera.perspective(), PerspectiveMode::ThirdPersonFront);
+        camera.cycle_perspective();
+        assert_eq!(camera.perspective(), PerspectiveMode::ThirdPersonFront);
+        camera.set_mod_perspective(None);
+        assert_eq!(camera.perspective(), PerspectiveMode::ThirdPersonBack);
+    }
+
+    /// The player's own perspective follows only their cycle, never a temporary override.
+    #[test]
+    fn player_perspective_ignores_overrides() {
+        let mut camera = CameraSettingsAuthority::default();
+        assert_eq!(camera.player_perspective(), PerspectiveMode::FirstPerson);
+        camera.set_mod_perspective(Some(PerspectiveMode::ThirdPersonFront));
+        assert_eq!(camera.player_perspective(), PerspectiveMode::FirstPerson);
+        camera.cycle_perspective();
+        assert_eq!(
+            camera.player_perspective(),
+            PerspectiveMode::ThirdPersonBack
+        );
     }
 }

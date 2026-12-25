@@ -12,7 +12,8 @@ bitflags! {
         const BUBBLE_COLUMN = 1 << 3;
         const NEVER_PICK = 1 << 4;
         const WALL_BANNER = 1 << 5;
-        const SOLID_FLOW = 1 << 6;
+        /// Material that neither blocks motion nor is solid, so liquid falls past it.
+        const FLOW_OPEN = 1 << 6;
         const BELL = 1 << 7;
         const STONECUTTER = 1 << 8;
         const FLOWER_POT = 1 << 9;
@@ -86,5 +87,10 @@ bitflags! {
         const TRIPWIRE_HOOK = 1 << 77;
         const END_GATEWAY = 1 << 78;
         const SHELF_MUSHROOM = 1 << 79;
+        const STRAW_BED = 1 << 80;
+        /// Solid material that does not block motion.
+        const FLOW_SOLID_ONLY = 1 << 81;
+        /// Material that blocks motion without being solid.
+        const FLOW_MOTION_ONLY = 1 << 82;
     }
 }

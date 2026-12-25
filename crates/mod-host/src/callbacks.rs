@@ -4,6 +4,11 @@ use super::*;
 use anyhow::Result;
 
 impl ModHost {
+    /// Identifies this guest's scheduling account across changes in load order.
+    pub fn frame_owner(&self) -> FrameOwner {
+        self.instance.frame_owner()
+    }
+
     /// Resets frame-local outputs before input or lifecycle callbacks, preserving retained state.
     pub fn begin_frame(&mut self) {
         self.instance.begin_frame();
@@ -14,7 +19,7 @@ impl ModHost {
         self.instance.is_revoked()
     }
 
-    /// Whether a frame fuel trap is waiting for fresh guest initialization.
+    /// Whether fuel exhaustion or continuation cancellation is waiting for fresh initialization.
     pub fn is_recovering(&self) -> bool {
         self.instance.is_recovering()
     }
@@ -40,18 +45,7 @@ impl ModHost {
         snapshot: Option<GameplaySnapshot>,
         controls: ControlFrame,
     ) -> Result<()> {
-        self.frame_with_world(pressed, snapshot, Vec::new(), controls)
-    }
-
-    /// Adds nearby mobs, readable only with the entities grant and a current snapshot.
-    pub fn frame_with_world(
-        &mut self,
-        pressed: bool,
-        snapshot: Option<GameplaySnapshot>,
-        mobs: Vec<GameplayMob>,
-        controls: ControlFrame,
-    ) -> Result<()> {
-        self.frame_with_player_state(pressed, snapshot, mobs, None, controls)
+        self.frame_with_player_state(pressed, snapshot, None, controls)
     }
 
     /// Supplies read-only local facts independently of captured gameplay input.
@@ -59,23 +53,16 @@ impl ModHost {
         &mut self,
         pressed: bool,
         snapshot: Option<GameplaySnapshot>,
-        mobs: Vec<GameplayMob>,
         player_state: Option<PlayerStateSnapshot>,
         controls: ControlFrame,
     ) -> Result<()> {
-        self.frame_with_movement(pressed, snapshot, mobs, player_state, None, controls)
+        self.frame_with_movement(pressed, snapshot, player_state, None, controls)
     }
 
     /// Shares frame fuel; the booleans say whether a higher mod owns camera or time output.
-    pub fn set_frame_authority(
-        &mut self,
-        budget: CallbackBudget,
-        camera: bool,
-        environment: bool,
-        owner: usize,
-    ) {
+    pub fn set_frame_authority(&mut self, budget: CallbackBudget, camera: bool, environment: bool) {
         self.instance
-            .set_frame_authority(budget, camera, environment, owner);
+            .set_frame_authority(budget, camera, environment);
     }
 
     /// Whether this instance currently publishes exclusive camera output in this frame.
@@ -93,12 +80,12 @@ impl ModHost {
         &mut self,
         pressed: bool,
         snapshot: Option<GameplaySnapshot>,
-        mobs: Vec<GameplayMob>,
         player_state: Option<PlayerStateSnapshot>,
         movement: Option<GameplayMovementSnapshot>,
         controls: ControlFrame,
     ) -> Result<()> {
         self.begin_frame();
+        self.instance.release_unrenewable_movement(&controls);
         let result = self.recover_frame_fuel().and_then(|recovered| {
             if recovered {
                 // Input was sampled from the old UI; resume after the initialized UI is shown.
@@ -107,7 +94,7 @@ impl ModHost {
                 match self.dispatch(Vec::new()) {
                     Ok(delivery) => self
                         .instance
-                        .observe_frame(pressed, snapshot, mobs, player_state, movement, controls)
+                        .observe_frame(pressed, snapshot, player_state, movement, controls)
                         .and_then(|()| self.instance.frame(delivery)),
                     Err(error) => Err(error),
                 }
@@ -118,7 +105,7 @@ impl ModHost {
         result
     }
 
-    /// Restarts a fuel-trapped guest and restores its lifecycle context.
+    /// Restarts a fuel-trapped or cancelled guest and restores its lifecycle context.
     /// Returns true when input sampled before replacement must be discarded.
     fn recover_frame_fuel(&mut self) -> Result<bool> {
         let recovered = self.instance.recover_frame_fuel()?;
@@ -162,12 +149,17 @@ impl ModHost {
         self.instance.observe_gameplay(facts)
     }
 
-    /// Whether the last successful gameplay callback opted in to preserving teleport aim.
-    pub fn preserves_teleport_rotation(&self) -> bool {
-        self.instance.preserves_teleport_rotation()
+    /// Current-frame relative camera heading; absence restores player-aligned presentation.
+    pub fn camera_yaw_offset(&self) -> Option<f32> {
+        self.instance.camera_yaw_offset()
     }
 
-    /// Current-frame FOV and look multipliers; absence restores neutral 1/1.
+    /// Current-frame perspective; absence restores the player’s chosen view.
+    pub fn camera_perspective(&self) -> Option<mod_api::native_camera::Perspective> {
+        self.instance.camera_perspective()
+    }
+
+    /// Reads the current frame's FOV and look multipliers.
     pub fn camera_view_scale(&self) -> Option<[f32; 2]> {
         self.instance.camera_view_scale()
     }

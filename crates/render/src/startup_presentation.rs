@@ -3,7 +3,7 @@
 #[path = "startup_presentation/engine.rs"]
 mod engine;
 #[path = "startup_presentation/timing.rs"]
-mod timing;
+pub(crate) mod timing;
 
 use bevy::{
     prelude::{
@@ -11,8 +11,7 @@ use bevy::{
         With,
     },
     render::{
-        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
-        renderer::{RenderQueue, render_system},
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems, renderer::render_system,
         view::window::ExtractedWindow,
     },
     window::PrimaryWindow,
@@ -65,7 +64,7 @@ impl Plugin for StartupPresentationPlugin {
 
 /// The surface generation belonging to this extracted frame, even if main has advanced.
 #[derive(Default, Resource)]
-struct ExtractedSurfaceEpoch(Option<u64>);
+struct ExtractedSurfaceEpoch(Option<u64>, Option<u64>);
 
 /// Snapshots generation while main-world window extraction is still exclusive.
 fn extract_surface_epoch(
@@ -73,6 +72,7 @@ fn extract_surface_epoch(
     mut epoch: ResMut<ExtractedSurfaceEpoch>,
 ) {
     epoch.0 = feedback.content_epoch();
+    epoch.1 = feedback.pending_mode_change();
 }
 
 #[derive(Default, Resource)]
@@ -80,6 +80,7 @@ struct PresentationProbe {
     surface: Option<Entity>,
     submitted: u8,
     content_submitted: Option<u64>,
+    mode_submitted: Option<u64>,
     offscreen_submitted: bool,
 }
 
@@ -105,6 +106,9 @@ fn capture_surface(
 ) {
     probe.surface = if probe.submitted < StartupPresentation::REQUIRED_FRAMES
         || probe.content_submitted != epoch.0
+        || epoch
+            .1
+            .is_some_and(|mode| probe.mode_submitted != Some(mode))
     {
         windows
             .iter()
@@ -122,7 +126,7 @@ fn observe_presentation(
         &bevy::render::camera::ExtractedCamera,
         &crate::ui_render::composite::UiLayerTexture,
     )>,
-    queue: Res<RenderQueue>,
+    completion: crate::device_poll::FrameCompletion,
     feedback: Res<StartupPresentation>,
     epoch: Res<ExtractedSurfaceEpoch>,
     admission: Res<render_scene::startup_work::WorldWorkAdmission>,
@@ -138,9 +142,10 @@ fn observe_presentation(
         })
     {
         probe.offscreen_submitted = true;
+        timing.mark("content_submitted");
         let timing = timing.clone();
         let admission = admission.clone();
-        crate::device_poll::on_frame_complete(&queue, move || {
+        completion.on_frame_complete(move || {
             timing.record_offscreen_content(web_time::Instant::now());
             timing.seal_samples();
             admission.menu_presented();
@@ -152,6 +157,16 @@ fn observe_presentation(
         .filter(|(_, window)| window.swap_chain_texture.is_none())
         .map(|(main, _)| main.id());
     let consumed = presented_window.is_some();
+    if let Some(mode) = epoch.1
+        && consumed
+        && probe.mode_submitted != Some(mode)
+    {
+        probe.mode_submitted = Some(mode);
+        let feedback = feedback.clone();
+        completion.on_frame_complete(move || {
+            feedback.record_mode_frame(mode);
+        });
+    }
     if let Some(epoch) = epoch.0
         && consumed
         && probe.content_submitted != Some(epoch)
@@ -161,9 +176,12 @@ fn observe_presentation(
         })
     {
         probe.content_submitted = Some(epoch);
+        if let Some(timing) = render_scene::startup_timing::current() {
+            timing.mark("content_submitted");
+        }
         let feedback = feedback.clone();
         let admission = admission.clone();
-        crate::device_poll::on_frame_complete(&queue, move || {
+        completion.on_frame_complete(move || {
             feedback.record_content_frame(epoch, web_time::Instant::now());
             if feedback.has_presented_content() {
                 if let Some(timing) = render_scene::startup_timing::current() { timing.seal_samples(); }
@@ -173,7 +191,12 @@ fn observe_presentation(
     }
     if probe.take_presented(consumed) {
         let feedback = feedback.clone();
-        crate::device_poll::on_frame_complete(&queue, move || feedback.record_completed_frame());
+        completion.on_frame_complete(move || {
+            if let Some(timing) = render_scene::startup_timing::current() {
+                timing.mark("first_gpu_complete");
+            }
+            feedback.record_completed_frame();
+        });
     }
 }
 

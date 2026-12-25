@@ -14,18 +14,18 @@ use bevy::{
     window::{CursorMoved, CursorOptions, Ime, PrimaryWindow, WindowEvent, WindowFocused},
 };
 use developer_control::{
-    input::{Control, InputPlan, MouseButton as ControlButton, yaw_difference},
-    protocol::{InputCommand, Look, Pointer, Wheel, WheelUnit},
+    input::{Control, InputPlan, MouseButton as ControlButton, look_at_angles, yaw_difference},
+    protocol::{InputCommand, Look, LookAt, Pointer, Wheel, WheelUnit},
 };
 use semantic_input::PhysicalControl;
 use serde_json::{Value, json};
 
 use {
-    crate::runtime::telemetry::bedrock_camera_rotation,
     client_presentation::camera::FlyCameraUpdateSet, client_presentation::camera::PITCH_LIMIT,
     client_presentation::local_player::LocalPlayerFrameSet,
     client_presentation::local_player::LocalViewPose, client_shell::physical_input::DESKTOP_KEYS,
     client_shell::physical_input::mouse_button_code, client_state::DrivenInput,
+    session_world::ClientWorld, session_world::bedrock_camera_rotation,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +139,47 @@ pub(super) fn apply(world: &mut World, command: &InputCommand) -> Result<Value, 
         menu.set_transient_toggles(true);
     }
     Ok(json!({ "driven": true, "held": held }))
+}
+
+/// Resolves an actor id or world position into Bedrock angles, then turns the player's view
+/// through the same input path raw `look` uses.
+pub(super) fn look_at(world: &mut World, aim: &LookAt) -> Result<Value, String> {
+    let eye = world
+        .get_resource::<LocalViewPose>()
+        .map(|view| view.eye_translation().to_array())
+        .ok_or("look_at needs a local view pose")?;
+    let target = match (aim.unique_id, aim.position) {
+        (Some(id), None) => {
+            let stream = world
+                .get_resource::<ClientWorld>()
+                .and_then(ClientWorld::stream)
+                .ok_or("look_at by unique_id needs an active world")?;
+            stream
+                .authority()
+                .remote_actors()
+                .find(|actor| actor.unique_id == id)
+                .map(|actor| actor.position)
+                .ok_or_else(|| format!("actor {id} is not tracked"))?
+        }
+        (None, Some(position)) => position,
+        _ => return Err("look_at needs exactly one of unique_id or position".into()),
+    };
+    let mut look = look_at_angles(eye, target)?;
+    look.pitch = clamp_pitch(look.pitch);
+    look.frames = aim.frames;
+    let applied = apply(
+        world,
+        &InputCommand {
+            look: Some(look),
+            ..Default::default()
+        },
+    )?;
+    Ok(json!({
+        "driven": applied["driven"],
+        "eye": eye,
+        "target": target,
+        "view_angles_bedrock_degrees": { "yaw": look.yaw, "pitch": look.pitch },
+    }))
 }
 
 impl Driver {
@@ -259,13 +300,13 @@ fn inject(
         match event {
             InputEvent::Pointer(pointer) => {
                 let position = Vec2::new(pointer.x, pointer.y);
-                if let Some(isolation) = isolation.as_deref_mut() {
-                    isolation.set_pointer(position);
-                }
                 let delta = window.cursor_position().map(|previous| position - previous);
-                window
-                    .bypass_change_detection()
-                    .set_cursor_position(Some(position));
+                super::cursor_isolation::position_pointer(
+                    &mut window,
+                    isolation.as_deref_mut(),
+                    true,
+                    position,
+                );
                 emit(
                     CursorMoved {
                         window: entity,
@@ -364,6 +405,12 @@ pub(super) fn view_angles(view: &LocalViewPose) -> [f32; 2] {
     ]
 }
 
+/// Limits a Bedrock pitch in degrees as mouse look does.
+fn clamp_pitch(pitch: f32) -> f32 {
+    let limit = PITCH_LIMIT.to_degrees();
+    pitch.clamp(-limit, limit)
+}
+
 /// Turns the player's own view, as mouse look would, so movement and the server follow it.
 fn apply_look(mut driver: ResMut<Driver>, mut view: ResMut<LocalViewPose>) {
     if let Some(look) = driver.look.take() {
@@ -373,11 +420,7 @@ fn apply_look(mut driver: ResMut<Driver>, mut view: ResMut<LocalViewPose>) {
         } else {
             [look.yaw, look.pitch]
         };
-        let limit = PITCH_LIMIT.to_degrees();
-        let to = [
-            from[0] + yaw_difference(from[0], to[0]),
-            to[1].clamp(-limit, limit),
-        ];
+        let to = [from[0] + yaw_difference(from[0], to[0]), clamp_pitch(to[1])];
         driver.tween = Some(LookTween {
             from,
             to,
@@ -405,13 +448,77 @@ fn apply_look(mut driver: ResMut<Driver>, mut view: ResMut<LocalViewPose>) {
 #[cfg(test)]
 mod tests {
     use bevy::{
+        ecs::system::RunSystemOnce,
         input::{InputPlugin, keyboard::KeyboardFocusLost},
         prelude::*,
         window::{CursorMoved, CursorOptions, Ime, PrimaryWindow, WindowEvent, WindowFocused},
     };
 
-    use super::{Driver, Physical, apply, inject};
+    use super::{
+        Driver, LocalViewPose, Look, LookAt, PITCH_LIMIT, Physical, apply, apply_look, inject,
+        look_at, view_angles, yaw_difference,
+    };
     use client_state::DrivenInput;
+
+    /// A world whose player looks north from `eye`.
+    fn look_world(eye: Vec3) -> World {
+        let mut world = World::new();
+        world.init_resource::<Driver>();
+        world.insert_resource(LocalViewPose::new(eye, Quat::IDENTITY));
+        world
+    }
+
+    /// Runs the queued look and asserts the Bedrock angles the view ends on.
+    fn assert_view_turns_to(world: &mut World, [yaw, pitch]: [f32; 2]) {
+        world.run_system_once(apply_look).unwrap();
+        let view = view_angles(world.resource::<LocalViewPose>());
+        assert!(yaw_difference(yaw, view[0]).abs() < 0.05, "{view:?}");
+        assert!((pitch - view[1]).abs() < 0.05, "{view:?}");
+    }
+
+    #[test]
+    fn look_at_reports_the_angles_the_view_turns_to() {
+        let eye = Vec3::new(10.0, 64.0, -5.0);
+        let limit = PITCH_LIMIT.to_degrees();
+        for (offset, angles) in [
+            (Vec3::new(-8.0, -8.0, 0.0), [90.0, 45.0]),
+            (Vec3::new(0.0, 8.0, 8.0), [0.0, -45.0]),
+            (Vec3::new(0.0, -8.0, 0.0), [0.0, limit]),
+            (Vec3::new(0.0, 8.0, 0.0), [0.0, -limit]),
+        ] {
+            let mut world = look_world(eye);
+            let aim = LookAt {
+                unique_id: None,
+                position: Some((eye + offset).to_array()),
+                frames: 0,
+            };
+            let reply = look_at(&mut world, &aim).unwrap();
+            let reported = &reply["view_angles_bedrock_degrees"];
+            let reported = ["yaw", "pitch"].map(|axis| reported[axis].as_f64().unwrap() as f32);
+            assert!((reported[1] - angles[1]).abs() < 0.001, "{reported:?}");
+            assert_view_turns_to(&mut world, angles);
+            assert_view_turns_to(&mut world, reported);
+        }
+    }
+
+    #[test]
+    fn raw_look_stops_at_the_player_pitch_limit() {
+        let limit = PITCH_LIMIT.to_degrees();
+        for (pitch, expected) in [(120.0, limit), (-120.0, -limit), (60.0, 60.0)] {
+            let mut world = look_world(Vec3::ZERO);
+            let command = super::InputCommand {
+                look: Some(Look {
+                    yaw: 90.0,
+                    pitch,
+                    relative: false,
+                    frames: 0,
+                }),
+                ..default()
+            };
+            apply(&mut world, &command).unwrap();
+            assert_view_turns_to(&mut world, [90.0, expected]);
+        }
+    }
 
     #[test]
     fn driven_input_releases_cursor_once_without_native_windowing() {

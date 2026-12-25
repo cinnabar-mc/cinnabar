@@ -240,8 +240,9 @@ impl Fixture {
     fn new(name: &str) -> Option<Self> {
         let gpu = Gpu::for_fixture(name)?;
         let storage = wgpu::BufferUsages::STORAGE;
-        let mut atmosphere = [0.0; 32];
+        let mut atmosphere = [0.0; 40];
         atmosphere[16..19].copy_from_slice(&[0.6, 0.7, 0.9]);
+        atmosphere[36..39].copy_from_slice(&render_model::celestial::rgb_to_gamma([0.6, 0.7, 0.9]));
         atmosphere[19] = 1.0e6;
         atmosphere[20] = 2.0e6;
         let table = render_model::LightmapInputs::default().build();
@@ -257,7 +258,10 @@ impl Fixture {
         )
         .replace("@group(1) @binding(0)", "@group(0) @binding(27)");
         Some(Self {
-            materials: gpu.words(&[0, 0, u32::MAX, 0, 0, 0], storage),
+            materials: gpu.words(
+                &crate::material_records::plain_material(0, 0, assets::NO_ANIMATION),
+                storage,
+            ),
             animations: gpu.words(&[0; 8], storage),
             animation_frames: gpu.words(&[0; 4], storage),
             clock: gpu.words(&[0; 4], wgpu::BufferUsages::UNIFORM),
@@ -788,7 +792,9 @@ fn seam_corner(index: u32) -> u32 {
 // Shades as usual so the bindings match, then reports the quad id instead.
 /// Encodes the quad identifier in pixels while retaining the color shader as a witness.
 @fragment fn quad_id_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let colour = shade_cube(in, sample_cube_texture(in, dpdx(in.uv), dpdy(in.uv)));
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
+    let colour = shade_cube(in, sample_cube_texture(in, dx, dy), dx, dy);
     return select(unpack4x8unorm(in.biome_record | 0xff000000u), colour, colour.a < -1.0);
 }
 "#;

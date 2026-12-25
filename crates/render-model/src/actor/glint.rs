@@ -14,10 +14,12 @@ pub enum GlintTexture {
 pub const ITEM_GLINT_UV_SCALE: f32 = 0.5;
 
 /// Render-owned profile bit, above the authored material state bits.
-pub const LEGACY_COMBAT_MATERIAL_FLAG: u32 =
-    assets::EntityRenderMaterialState::DISABLE_COLOR_WRITE << 1;
+pub const LEGACY_COMBAT_MATERIAL_FLAG: u32 = assets::EntityRenderMaterialState::COLOR_MASK << 1;
 /// Per-draw dye masking keeps leather separate even when rasters share an artwork page.
 pub const ACTOR_COLOR_MASK_MATERIAL_FLAG: u32 = LEGACY_COMBAT_MATERIAL_FLAG << 1;
+// The renderer's own flags sit between the authored state bits and the define-derived ones.
+const _: () =
+    assert!(ACTOR_COLOR_MASK_MATERIAL_FLAG << 1 == assets::EntityRenderMaterialState::GLINT);
 
 /// Converts legacy raster UV through rotation and then offset.
 pub fn legacy_glint_uv(uv: [f32; 2], offsets: [f32; 2], pass: usize) -> [f32; 2] {
@@ -84,6 +86,13 @@ impl ActorGlint {
 }
 
 impl ActorGlint {
+    /// Follows the selected combat profile; item glint keeps its modern scroll in both.
+    pub fn select_profile(&mut self, profile: render_api::CombatVisuals) {
+        if self.texture == GlintTexture::Actor {
+            self.profile = profile;
+        }
+    }
+
     /// Returns profile-selected scrolls at unit UV scale and the clamped strength.
     pub fn scroll(self) -> [f32; 3] {
         let time = if self.time_seconds.is_finite() {
@@ -229,6 +238,12 @@ mod legacy_tests {
     #[test]
     fn default_and_each_legacy_clock_boundary_follow_the_shared_profile() {
         assert_eq!(ActorGlint::default().profile, DEFAULT_COMBAT_VISUALS);
+        let mut worn = ActorGlint::default();
+        worn.select_profile(CombatVisuals::Modern);
+        assert_eq!(worn.profile, CombatVisuals::Modern);
+        let mut held = ActorGlint::item(0.0, [1.0; 2]);
+        held.select_profile(CombatVisuals::Legacy112);
+        assert_eq!(held.profile, CombatVisuals::Modern);
         let [first, second] = BEDROCK_112.glint_period_ms;
         for milliseconds in [
             0,

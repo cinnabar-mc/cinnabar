@@ -109,7 +109,7 @@ pub(in crate::chunk) fn transparent_ref_growth_copies(
 }
 
 /// Grows both slots to hold `refs`, copying resident refs on the GPU so growth uploads nothing.
-/// Returns whether the buffer was replaced, which invalidates written indirect args.
+/// Returns whether the buffer was replaced.
 pub(in crate::chunk) fn ensure_transparent_ref_capacity(
     arena: &mut ChunkGpuArena,
     device: &RenderDevice,
@@ -125,7 +125,14 @@ pub(in crate::chunk) fn ensure_transparent_ref_capacity(
         .next_power_of_two()
         .clamp(INITIAL_TRANSPARENT_SLOT_REFS, MAX_TRANSPARENT_DRAW_REFS);
     let copies = transparent_ref_growth_copies(state, arena.transparent_slot_refs, slot_refs);
-    let grown = transparent_ref_buffer(device, slot_refs);
+    let Some(grown) = crate::gpu_allocation::terrain_checked(
+        device,
+        "double-buffered transparent draw refs",
+        transparent_ref_offset(2, slot_refs, 0),
+        || transparent_ref_buffer(device, slot_refs),
+    ) else {
+        return false;
+    };
     if !copies.is_empty() {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("transparent ref growth"),
@@ -148,7 +155,8 @@ pub(in crate::chunk) fn ensure_transparent_ref_capacity(
             bytes = copies.iter().map(|copy| copy.bytes).sum::<u64>(),
         )
         .entered();
-        queue.submit([command]);
+        // A resource-pack reload runs this on a worker, outside the frame's submission.
+        crate::device_poll::worker_gate::submit(queue, [command]);
     }
     arena.transparent_ref_buffer = grown;
     arena.transparent_slot_refs = slot_refs;
@@ -204,6 +212,7 @@ pub(in crate::chunk) fn transparent_liquid_phase_groups(
     Some(groups)
 }
 
+/// The single draw of every ref in `snapshot`.
 pub(in crate::chunk) fn transparent_indirect_args(
     snapshot: &TransparentOrderedSnapshot,
     slot_refs: usize,
@@ -257,27 +266,23 @@ mod manifest;
 mod prepare;
 mod state;
 
-pub(in crate::chunk) use groups::{
-    TransparentGroupInput, TransparentGroups, build_transparent_group, distinct_tint_count,
-    sort_group, spawn_transparent_sort,
-};
-pub(in crate::chunk) use layout::{
-    TransparentLayoutBase, TransparentRefPatch, TransparentSnapshotLayout, TransparentSortOutput,
-    plan_transparent_slot,
-};
-pub(in crate::chunk) use manifest::view_displaces_water;
+pub(in crate::chunk) use groups::build_transparent_group;
+#[cfg(test)]
+pub(in crate::chunk) use groups::{TransparentGroupInput, sort_group};
+pub(in crate::chunk) use layout::plan_transparent_slot;
+#[cfg(test)]
+pub(in crate::chunk) use layout::{TransparentLayoutBase, TransparentRefPatch};
 pub(in crate::chunk) use prepare::{
     prepare_transparent_sorts, transparent_snapshot_addresses_are_resident,
 };
+#[cfg(test)]
+pub(in crate::chunk) use state::TransparentSortWork;
 pub use state::{
     TransparentAllocationIdentity, TransparentOrderedSnapshot, TransparentSortError,
     TransparentSortJobGate, TransparentSortResult, TransparentSortState, TransparentUploadBatch,
     ViewSortGeneration, ViewSortKey, validate_transparent_sort_ref_count,
 };
-pub(in crate::chunk) use state::{
-    TransparentSortRuntime, TransparentSortWork, TransparentStagedSnapshot,
-    TransparentWorkerResult, changed_ref_spans,
-};
+pub(in crate::chunk) use state::{TransparentSortRuntime, changed_ref_spans};
 
 #[cfg(test)]
 mod growth_tests {

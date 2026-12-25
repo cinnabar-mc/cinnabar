@@ -83,6 +83,39 @@ fn entity_hover_held_item_change_reports_the_same_actor_again() {
 }
 
 #[test]
+fn entity_hover_actor_data_update_reports_the_same_actor_again() {
+    let (mut app, mut captured) = hover_app();
+    assert_eq!(hover_tick(&mut app, &mut captured, 102).len(), 1);
+    {
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
+        let sequence = stream.committed_sequence() + 1;
+        stream
+            .submit(
+                sequence,
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Metadata(
+                    protocol::ActorMetadataUpdateEvent {
+                        dimension: 0,
+                        runtime_id: 99,
+                        metadata: std::sync::Arc::from([]),
+                        properties: std::sync::Arc::from([]),
+                        tick: 0,
+                    },
+                )),
+            )
+            .unwrap();
+        stream.poll([4.5, 2.620_01, 8.5], 0);
+        assert_eq!(stream.committed_sequence(), sequence);
+    }
+    let point = attack_hit_position_tests::picked_point(app.world());
+    assert_eq!(
+        hover_tick(&mut app, &mut captured, 103),
+        [(99, Some(point))]
+    );
+    assert!(hover_tick(&mut app, &mut captured, 104).is_empty());
+}
+
+#[test]
 fn entity_hover_leaving_an_actor_clears_without_a_position() {
     let (mut app, mut captured) = hover_app();
     assert_eq!(hover_tick(&mut app, &mut captured, 102).len(), 1);
@@ -121,7 +154,7 @@ fn entity_hover_transport_resume_preserves_block_occlusion() {
                     player.inventory.queue_local_hotbar_selection(1, game_mode);
                     assert_eq!(player.inventory.pending_hotbar_selection(), Some(1));
                 }
-                assert!(client_interaction::mining::hand_interaction_selection(&player).is_none());
+                assert!(gameplay::mining::hand_interaction_selection(&player).is_none());
             }
             let mut app = interaction_app(world);
             ticks(app.world_mut(), 102, 103);
@@ -137,7 +170,7 @@ fn entity_hover_transport_resume_preserves_block_occlusion() {
                 .run_system_cached(crate::hotbar::flush_hotbar_selection)
                 .unwrap();
             assert!(
-                client_interaction::mining::hand_interaction_selection(
+                gameplay::mining::hand_interaction_selection(
                     app.world().resource::<client_state::PlayerRuntime>()
                 )
                 .is_some()
@@ -177,7 +210,7 @@ fn entity_hover_transport_resume_preserves_block_occlusion() {
 }
 
 #[test]
-fn entity_hover_follows_attack_and_swing_and_precedes_its_movement() {
+fn entity_hover_follows_attack_swing_before_movement() {
     let (mut app, mut captured) = hover_app();
     let point = attack_hit_position_tests::picked_point(app.world());
     buttons(app.world_mut(), vec![1]);
@@ -191,12 +224,14 @@ fn entity_hover_follows_attack_and_swing_and_precedes_its_movement() {
                 .is_some_and(|tx| tx.actor_use().is_some())
         })
         .unwrap();
-    let swing = packets
+    let swings: Vec<_> = packets
         .iter()
-        .position(|packet| {
+        .enumerate()
+        .filter(|(_, packet)| {
             packet.kind() == protocol::swing_arm_packet(42, protocol::SwingSource::Attack).kind()
         })
-        .unwrap();
+        .map(|(index, _)| index)
+        .collect();
     let hover = packets
         .iter()
         .position(|packet| entity_hover(packet).is_some())
@@ -205,7 +240,8 @@ fn entity_hover_follows_attack_and_swing_and_precedes_its_movement() {
         .iter()
         .position(|packet| protocol::player_auth_input_trace_sample(packet).is_some())
         .unwrap();
-    assert!(attack < swing && swing < hover && hover < movement);
+    assert_eq!(swings, [attack - 1, attack + 1]);
+    assert!(attack + 1 < hover && hover < movement);
     assert_eq!(entity_hover(&packets[hover]), Some((99, Some(point))));
     assert_eq!(
         protocol::test_support::transactions::observe_transaction(&packets[attack])

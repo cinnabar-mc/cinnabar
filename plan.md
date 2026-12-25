@@ -1,1800 +1,1508 @@
 # Cinnabar roadmap
 
-Implementation status and acceptance requirements live here. Change history is
-in [generated release notes and merged PRs](CHANGELOG.md). The
-[completion ledger](docs/evidence/phases-2-5-completion-ledger.md) records acceptance
-evidence; the [workspace map](docs/architecture/workspace.md) explains code ownership.
+Implementation status and acceptance requirements live here. Change history is in the [release
+notes](CHANGELOG.md). The [completion ledger](docs/evidence/gates.toml) records acceptance evidence;
+the [workspace map](docs/architecture/workspace.md) explains code ownership.
 
 ## Maintaining this plan
 
-- Update the existing section when scope, remaining work or acceptance changes.
-  Say what exists before describing a confirmed behavior gap or missing verification.
-  Keep entries short; detailed behavior belongs with its code or existing reference docs.
-- Keep provisional behavior and missing evidence explicitly incomplete. A merged PR,
-  passing unit test or refactor does not by itself close a parity or performance gate.
-- Keep each phase requirement ID consistent with the completion ledger. The architecture
-  check requires each ID exactly once in its owning phase below.
-- Write a brief imperative PR title and apply one category label for release history.
-  Do not append a PR diary here or maintain a second handwritten changelog.
-- Keep internal research and agent reports in the private maintainer checkout described
-  in [AGENTS.md](AGENTS.md). Earlier plan revisions remain in Git history.
+- Update the existing section when scope, remaining work or acceptance changes: say what exists,
+  then the confirmed gap or missing verification. Keep entries short; detailed behavior belongs with
+  its code or reference docs.
+- Keep provisional behavior and missing evidence explicitly incomplete. `Open:` marks incomplete
+  behavior, acceptance or evidence. A merged PR, passing unit test or refactor alone closes no
+  parity or performance gate.
+- The architecture check requires each phase requirement ID exactly once in its owning phase below
+  and once in the completion ledger.
+- `tools/architecture/policy.toml` caps this file's size: shorten text to make room, and add no PR
+  diary or second changelog.
 
 ## Current priorities
 
-1. Identify and resolve confirmed terrain, actor, movement and UI behavior gaps with version-matched evidence.
+1. Resolve confirmed terrain, actor, movement and UI gaps with version-matched evidence. Bedrock
+   26.70 terrain parity is incomplete for disc presses and icicles. Ice crystals project through the
+   amethyst-cluster twin; their retail rendering and interaction acceptance is incomplete. Brittle
+   ice needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
-   Windows VSync queue depth uses coarse work estimates to try one queued frame and
-   observed acquisition cadence to restore two. Failed probes back off exponentially;
-   missing GPU samples leave the cadence policy running.
-   Desktop VSync defaults to Off, preferring Immediate, then Mailbox, then FIFO, the same
-   order as the `--no-vsync` session lock; Off (no tearing) prefers Mailbox, then Immediate,
-   then FIFO. Mailbox can be bounded at refresh × frame latency on some Windows setups.
-   Android defaults to On.
-   Menus use a display-refresh ceiling. In-game frame-rate limits default to Unlimited; fixed player caps remain authoritative, and VSync or Variable Refresh Rate may lower the rate.
-   Capped input admission wakes at its own deadline before considering a later render
-   prediction, so completed rendering cannot hide the requested cadence.
-   macOS adaptive refresh capabilities leave automatic VRR unconfirmed, and native
-   Metal presentation logs expose the layer state and software cap. Fullscreen
-   VSync-off cadence still needs hardware qualification.
-   Displayed cadence, input latency and surface-reconfiguration
-   stalls still need hardware qualification; this closes no acceptance gate.
-   Startup reports the first presented menu frame and its CPU stages. Menu launches
-   defer world carriers, collision binding and static GUI item geometry until the
-   first completed menu frame; joins wait for the prepared bundle. World pipeline
-   warmup also waits for that boundary, and terrain compute owners prepare on workers.
-   Persistent built-in shader caches, background compilation of remaining world
-   pipelines and release hardware qualification remain incomplete.
+   - Vulkan has no GPU admission, unlike Metal and DX12. Open on hardware: displayed cadence, input
+     latency, surface-reconfiguration stalls, macOS automatic VRR and fullscreen VSync-off cadence.
+   - Detecting a driver or display that holds frames at the refresh rate with VSync off is untested
+     on hardware.
+   - Windowed DX12 with VSync off still hitches while DXGI holds the swap chain's latency handle.
+     The cause is unconfirmed: PresentMon must show whether Windows or the GPU retired the two
+     preceding presents late.
+   - Acquiring swap chain textures after frame preparation has no frame-time measurement on Windows
+     DX12, Vulkan or Metal hardware.
+   - Open for launch (`devtool startup`): the effect of DX12's persistent shader bytecode on Windows
+     hardware, other persistent built-in shader caches, background compilation of remaining world
+     pipelines and release hardware qualification.
 3. Verify complete session and input paths across supported platforms.
 4. Simplify existing subsystem ownership without adding unnecessary crates or adapter layers.
 
-**The unchecked boxes below describe full acceptance requirements, not absent features.**
-Terrain rendering, movement, actors, chat, HUD, inventories and forms already have
-implementations. These criteria come from the earlier plan and have not had a complete
-status audit against current code. Check the implementation and later evidence before
-treating an inherited entry as new work. Missing acceptance evidence means a feature
-is not fully qualified; it does not mean the feature is unimplemented. This cleanup
-closes no gate and provides no new runtime or performance evidence.
+**The unchecked boxes below are acceptance requirements, not absent features.** Inherited criteria
+are not fully audited against current code: check the implementation and later evidence before
+treating one as new work.
+
+## Offline gameplay replay
+
+Desktop records, edits and exports camera clips with nearby terrain as silent MP4. Incomplete: world
+changes over time, actors, chat and coordinates with their visibility options, audio, custom-pack
+fidelity, terrain beyond the saved area, saved edits, moving the free camera by touch, opening and
+exporting on mobile, and device qualification.
 
 ## Phase 0 — End-to-end acceptance
 
-- [ ] Complete a sustained streamed-world acceptance run: join, move at speed, and
-  break/place blocks to exercise live remeshing. Resolve outstanding command/protocol
-  conformance findings, classify every decode error, and qualify frame and mutation
-  latency against the current [live-testing requirements](docs/agents/live-testing.md).
-  Use the current headless client workflow for scripted tests; keep captures local.
-  Opt-in packet captures retain attack and mouseover pick geometry, input-frame identities,
-  applied packet correspondence and remote actor time. Live comparison evidence remains open.
-  Dimension definitions use an exclusive maximum Y and retain complete sub-chunks;
-  live custom-dimension transfer acceptance remains open.
+- [ ] Complete a sustained streamed-world acceptance run: join, move at speed, and break/place
+  blocks to exercise live remeshing. Resolve outstanding command/protocol conformance findings,
+  classify every decode error, and qualify frame and mutation latency against the [live-testing
+  requirements](docs/agents/live-testing.md).
+  - The renderer-free client's attack, mining, use, container and form handling is unverified
+    against BDS, Geyser and Lunar servers and retail Bedrock.
+  - Open: live comparison evidence from opt-in captures of pick geometry, input-frame identities and
+    remote actor time.
+  - Open: live custom-dimension transfer acceptance. Without an overworld definition, Overworld,
+    Flat and Void keep Y -64..320, so vanilla's 0..256 choices for them (a level flag and a
+    base-game-version gate) are incomplete.
 
 ## Phase 1 — Core service
 
-The Go core and local stream boundary are implemented. Keep authentication,
-encryption and upstream transports with the core, and client behavior with Rust.
-Changes still need current protocol conformance, bounded framing and lifecycle coverage.
-The pinned target comes from [the target manifest](assets/bedrock-target.json).
-The generated codec and Go integrations target protocol 2225. New matchmaking,
-stonecutter selection, cursor dragging, block passengers and registered audio packets
-are decoded, counted and skipped until their client features are implemented.
-The target catalog includes fire and wire connection states with empty collision;
-collision, selection and connection-rendering acceptance for those states remains incomplete.
-Chorus plants, disc presses, ice crystals and icicles remain reserved because their
-new state geometry is unverified. Their collision, selection and rendering acceptance
-remains incomplete. The official matching-protocol preview resource pack supplies
-property domains and HUD inputs, including the combined hotbar-slot renderer.
-Native acceptance of that renderer, retail resource-pack and full-client acceptance
-remain incomplete. Frostbite presentation, freezing potion facts and ice-ball targeting and use
-behavior remain unresolved until their native dispositions are verified. Aux-state
-item routing retains the legacy owner catalog and needs current-version acceptance.
-Brittle ice, chorus plants, ice balls, ice crystals and icicles retain missing-item
-presentation until their current pack routes are verified.
-Invalid saved-token contents recover through device sign-in, preserving the cache
-until authentication succeeds. Filesystem failures retain credential-free operation
-and numeric OS diagnostics. Live Windows recovery acceptance remains open.
-Login device claims report the native core's OS and detected hardware model, keeping a stable
-install ID and migrating old fabricated profiles. Browser sessions use the browser-reported
-OS through the framed control handshake, omit unavailable hardware models and keep their
-device ID through account changes, including when HTTP transport headers are absent. Xbox sign-in still uses the Android OAuth
-registration; native Windows device authentication and other platform registrations remain
-incomplete. Live acceptance of native device claims across platforms remains open.
+The Go core owns authentication, encryption and upstream transports; Rust owns client behavior.
+Changes need current protocol conformance, bounded framing and lifecycle coverage. The pinned target
+comes from [the target manifest](assets/bedrock-target.json).
+
+- Batch intake has no packet-count cap. Open: live replay seek/teleport qualification and
+  version-matched native batch-size acceptance.
+- New matchmaking, stonecutter selection, cursor dragging, block passengers and registered audio
+  packets are decoded, counted and skipped until their features exist.
+- Fire and wire connection states have empty collision. Open: their collision, selection and
+  connection-rendering acceptance.
+- Disc presses and icicles stay reserved because their new state geometry is unverified. Open: their
+  collision, selection and rendering acceptance. Reserved states, including education blocks such as
+  underwater TNT, draw full cubes of the pack's `missing_tile`; their real art in packs that
+  describe them is not mapped.
+- Open: native acceptance of the combined hotbar-slot renderer, retail resource-pack and full-client
+  acceptance, and, until their native dispositions are verified, Frostbite presentation, freezing
+  potion facts and ice-ball targeting and use. Aux-state item routing retains the legacy owner
+  catalog and needs current-version acceptance. Brittle ice, ice balls, ice crystals and icicles
+  keep missing-item presentation until their pack routes are verified.
+- A saved sign-in whose refresh fails is kept and refreshed again on its next use; only Microsoft's
+  rejection asks for a new sign-in. Open: live Windows acceptance of recovering invalid saved tokens
+  through device sign-in.
+- A login ends with its own message when the server stays silent for 90 s before accepting it or
+  300 s before offering its resource packs. Open: a server that goes silent after that offer still
+  waits without a limit, and a side-by-side comparison with the retail client.
+- Linux login claims Windows desktop because Lifeboat rejects its Linux device claim; live Linux
+  authentication through StartGame is verified. Open: Linux full-client rendering and acceptance on
+  other servers, native Windows device authentication and other platform registrations (Xbox sign-in
+  still uses the Android OAuth registration), and live acceptance of native device claims across
+  platforms.
+- Offline logins: unusable profiles stay ephemeral and earlier random UUIDs are not recovered. Open:
+  rendered pause-menu reconnect acceptance.
 
 ## Phase 2 — World rendering
 
-Implemented: [terrain meshing](crates/meshing/src/lib.rs),
-[packed biome storage](crates/world/src/biome.rs),
-[biome tint preparation](crates/meshing/src/biome.rs), and
-[cloud](crates/render/src/cloud_render.rs) and [weather](crates/render/src/weather_render.rs)
-rendering. The criteria below concern complete target coverage, native comparisons
-and resource qualification; they do not imply these systems need to be written.
+Implemented: terrain meshing, packed biome storage, biome tint preparation, and cloud and weather
+rendering.
 
-Render Resolution provides a 10-100% world-resolution slider with FSR1 EASU
-upscaling and optional RCAS sharpening. Both passes are bypassed at 100%. Bilinear
-filtering covers pending or failed FSR pipelines, which compile on first use.
-Menus, HUD and inventory previews retain native output pixels; the hand, world-space
-nametags, shader-pack targets and Enhanced world effects use the reduced world size. Screenshots retain native output dimensions.
-If native UI composition is unavailable, screen UI draws into the reduced view.
-The default is 100% on every device. Launcher, partial and shared-output views stay native.
-Displayed-frame pacing and complete resize/platform acceptance remain incomplete.
+Render Resolution and `HardwareTier`-sized Video presets, incomplete:
+
+- The tier budgets, the 50% floor and upscaling cost need frame-time and image checks on Low and Mid
+  hardware, including fullscreen transitions and moves between displays. Preset sizes need
+  frame-time and memory captures on Low, Mid and High hardware.
+- Dynamic Resolution (opt-in, Vanilla renderer only, no Bedrock parity claim), missing hardware
+  captures: the hitch of each step, HUD sharpness on the first step from 100%, and 5-minute
+  GPU-bound and CPU-bound stability on DX12, Vulkan, Metal and one Android device at 1x and 2x MSAA.
+  iOS GPU timing is unverified.
+- Displayed surface recovery on Vulkan, DX12 and Wayland, oversized native-window resize,
+  displayed-frame pacing and complete resize/platform acceptance.
+- Entity Distance needs frame-time captures in a mob farm.
 
 ### Terrain, materials and biome acceptance
 
-- [ ] Close the opaque texture slice with matched native views, full-view remesh
-  qualification, and fresh combined memory and steady-CPU measurements.
-  Furnace, blast furnace and smoker face slots follow cardinal direction and lit state;
-  native visual comparison and runtime replacement-pack acceptance remain open.
-- [ ] Close cutout-cube and leaf visual acceptance. Preserve independent geometry,
-  occlusion and cave-connectivity semantics, packed quads and coverage-preserving mips.
-- [ ] `P2.5-NATIVE-BIOME` — Qualify existing biome palettes and grass/foliage/water tinting
-  against native output while preserving packed storage and the shared quad contract.
-  Terrain particles use the dimension biome fallback until their column is published;
-  initial-join rendered colour acceptance remains incomplete.
-- [ ] Confirm or replace provisional biome blending using version-matched radius and
-  kernel evidence. Cover abrupt boundaries, special foliage, custom-biome fallback,
-  missing neighbours, replacement, teleport/eviction, GPU output and performance.
+- [ ] Close server-pack block and entity material parity, tracked in the [material evidence
+  matrix](docs/evidence/material-system.md); a row closes only when it is `implemented` with a named
+  test. The entity material declaration, definition and name bounds are unverified implementation
+  limits; past them a material draws without one. Graphics Mode changes apply only from the next
+  pack application.
+- [ ] Defer or stream server block texture-set surface layers that exceed the overlay's remaining
+  terrain byte budget or page capacity (incomplete). They are dropped and their set draws colour
+  only; that budget is not a verified native limit. No renderer reads these layers yet.
+- [ ] Render stencil state. Entity materials carry the fields, but tests and writes are not drawn;
+  the rows need a stencil-capable scene depth target.
+- [ ] Capture material performance. The join, streaming and frame-budget gates in
+  `docs/agents/live-testing.md` need release captures on the reference M3 Pro and low-end laptop;
+  none exists yet.
+- [ ] Close the opaque texture slice with matched native views, full-view remesh qualification, and
+  fresh combined memory and steady-CPU measurements, plus furnace, blast furnace and smoker native
+  visual comparison and runtime replacement-pack acceptance.
+- [ ] Close cutout-cube and leaf visual acceptance. Preserve independent geometry, occlusion and
+  cave-connectivity semantics, packed quads and coverage-preserving mips. Open: matched-background
+  and complete replacement-pack acceptance.
+- [ ] `P2.5-NATIVE-BIOME` — Qualify existing biome palettes and grass/foliage/water tinting against
+  native output while preserving packed storage and the shared quad contract. Colour at negative
+  coordinates is unverified against a retail capture. Terrain particles use the dimension biome
+  fallback until their column is published. Open: initial-join rendered colour acceptance.
+- [ ] Confirm or replace provisional biome blending using version-matched radius and kernel
+  evidence. Cover abrupt boundaries, special foliage, custom-biome fallback, missing neighbours,
+  replacement, teleport/eviction, GPU output and performance.
 
 ### Block-family and gallery acceptance
 
-- [ ] Qualify static/non-cube models, blend/water and flipbooks, including native
-  presentation and animation. Identify unsupported states before adding implementation.
-  Hopper states compile a textured hollow bowl and directional outlet as a provisional fallback;
-  matched dimensions, lighting and replacement-pack acceptance remain incomplete.
-  Held end-rod models and narrow rod selection bounds are implemented; matched final-frame
-  outlines and third-person held-item qualification remain incomplete.
-  Chests retain pack face materials for destruction and mining particles;
-  matched chest-particle presentation and custom destruction overrides remain incomplete.
-  Mining particles accept packed and face-specific block events, preserving full hashed
-  identities and the event's block material; matched in-world capture acceptance remains open.
-- [ ] Close straw-bed native-gallery and replacement-pack acceptance. Both halves
-  use pack geometry in all four directions; sleeping and picking remain unqualified.
-  Beacon base/core/shell compilation remains provisional: the base's 0.1-pixel
-  bottom offset rounds to the model grid; matched world and replacement-pack
-  captures, carried-item presentation and finer coordinate precision remain open.
-- [ ] Qualify compact templates for slabs/stairs, thin attached faces, paired doors,
-  trapdoors, connected panes/fences/gates and static chest/sign models. Check existing
-  coverage before implementing a missing case. Keep conservative culling and connectivity
-  until exact face-coverage behavior is verified separately. Inventory fences draw the
-  native two-post shape. Walls now use the custom carried two-post shape, and vanilla
-  gate item meshes turn into the custom carried axis. Native wall/gate inventory parity
-  and fresh integrated-frame acceptance remain unverified. World bamboo fences and bamboo
-  fence gates stretch their native texture regions over each piece face; the bamboo fence
-  inventory icon still uses ordinary fence UVs instead of the native bamboo GUI shape and
-  slat regions, the down/up quarter-turn direction of turned bamboo rail and slat tops is
-  unverified, and world fence rails still omit the outer end faces native tessellation draws.
-  World walls preserve the central post outside postless straight pairs, merge those pairs
-  to their lower connection height, and use outside-facing UVs. Complete wall material,
-  lighting and gallery acceptance remain open.
-- [ ] Close paired-door presentation and interaction acceptance, including lower/upper
-  state resolution, cross-subchunk neighbours, missing pairs, highlights, cracks,
-  directional replacement-pack artwork and native-server toggle/picking input.
-  Hand-use prediction resolves either clicked half against its matching partner
-  and changes the lower half's open state; matched server and artwork acceptance
-  remains incomplete.
-- [ ] Close barrel/trapdoor visual acceptance, including facing/open states, grain,
-  carried items, edge UVs, replacement materials and different texture resolutions.
-- [ ] Close directional cube face mapping. Furnace-family cubes and the loom select pack
-  faces (and the loom's top/bottom flips) from their facing, and the stonecutter turns its saw
-  plane and top art with its direction. Observers, crafters, dispensers, droppers and piston
-  bodies select each face's slot, UV turn and texture variant from their state. Piston bodies
-  remain full cubes: the native three-quarter body and its separately drawn head are
-  incomplete. Jigsaw and vault faces, carved pumpkins and native-server captures remain.
-- [ ] Close chiseled-bookshelf native-gallery acceptance with two consecutive exact
-  GPU-completed model-stream witnesses.
-- [ ] Close resin-clump native-gallery acceptance with two consecutive exact
-  GPU-completed model-stream witnesses.
-- [ ] Close selector-alias opaque-cube acceptance for axes, TNT and deprecated states,
-  with matched views and two consecutive exact GPU-completed cube-stream witnesses.
-- [ ] Close cactus overview, stacked, grazing and inset-top presentation acceptance,
-  with stable exact model-stream witnesses and zero contamination counters.
-- [ ] Close cake presentation at representative bite states, with stable exact
-  model-stream witnesses and zero contamination counters.
-- [ ] Close candle-cake flame-particle and native-world presentation acceptance;
-  isolated composite geometry and texture fixtures do not establish the full result.
-- [ ] Close farmland presentation at representative moisture states, with matched
-  native views, stable exact model-stream witnesses and zero contamination counters.
-- [ ] Close crop comparison, sub-unit sprite geometry, atlas-edge UV calibration and
-  torchflower positional variation. Earlier bounded artwork fixes do not close this scope.
+- [ ] Qualify static/non-cube models, blend/water and flipbooks, including native presentation and
+  animation. Identify unsupported states before adding implementation.
+  - Hopper geometry is a provisional fallback. Open: matched dimensions, lighting and
+    replacement-pack acceptance.
+  - Open: end-rod final-frame outlines and third-person held-item qualification, matched
+    chest-particle presentation and custom destruction overrides, and matched in-world
+    mining-particle captures.
+- [ ] Qualify legacy particle events (`LevelEvent` `0x4000 | type` and 2009), which use the native
+  `ParticleType` enum. For types without a handler, native emits one particle but Cinnabar runs the
+  pack emitter, so burst counts may differ; dragon breath (49) stays unmapped because its lingering
+  emitter needs cloud variables. Types 1, 25 and 52 have no identified native handler; the 1.26.60
+  client handlers are not yet compared.
+- [ ] Close straw-bed native-gallery and replacement-pack acceptance, sleeping and in-game breaking
+  cracks. Beacon base/core/shell compilation is provisional: the base's 0.1-pixel bottom offset
+  rounds to the model grid. Open: matched beacon world and replacement-pack captures, carried-item
+  presentation and finer coordinate precision.
+- [ ] Qualify compact templates for slabs/stairs, thin attached faces, paired doors, trapdoors,
+  connected panes/fences/gates and static chest/sign models. Keep conservative culling and
+  connectivity until exact face coverage is verified separately.
+  - Open: Acacia texture-boundary sampling of inventory fences, complete world-wall material,
+    lighting and gallery acceptance, and fresh integrated-frame acceptance. Native wall/gate
+    inventory parity is unverified.
+  - Bamboo fences and gates: exact compositing bytes and replacement-pack acceptance remain open,
+    the down/up quarter-turn direction of turned rail and slat tops is unverified, and world fence
+    rails omit the outer end faces.
+- [ ] Qualify weeping and twisting vine placement prediction. Slabs and other partial supports wait
+  for the server, and full blocks that vanilla rejects, such as invisible bedrock under twisting
+  vines, are not yet excluded.
+- [ ] Qualify ladder placement prediction. Only a side-face click on a full, non-leaf support is
+  predicted; other supports and any fallback to a different wall wait for the server. Native
+  `LadderBlock` support rules are unverified.
+- [ ] Predict bed placement. Beds are drawn only from the server's update; native places and colors
+  both halves locally. The local room check accepts any non-empty support. Unverified: stricter
+  native support and liquid rules, the red default for a bed with no known dye, and the break-crack
+  height. A foot entity in the neighbouring chunk recolours the head only after the head's own chunk
+  next changes.
+- [ ] Close paired-door presentation and interaction acceptance: lower/upper state resolution,
+  cross-subchunk neighbours, missing pairs, highlights, cracks, directional replacement-pack
+  artwork, native-server toggle/picking input, and hand-use prediction's matched server and artwork
+  acceptance.
+- [ ] Close redstone component visuals: a locked repeater's bar in place of its delay torch needs a
+  neighbour check.
+- [ ] Close barrel/trapdoor visual acceptance, including facing/open states, grain, carried items,
+  edge UVs, replacement materials and different texture resolutions.
+- [ ] Close chorus visuals. Arms follow the neighbours, as in the 26.30 reference; whether the
+  1.26.60 client instead reads the connection states, which a 1.26.61 server keeps in step, is
+  unverified.
+- [ ] Close sculk block visuals. Tendrils ignore the dimmer vertex colour of the inactive and
+  cooldown phases, and calibrated sensors keep their provisional shape without tendrils, crystal or
+  facing-mapped faces.
+- [ ] Close directional cube face mapping with native-server captures of furnace-family cubes,
+  looms, stonecutters, pumpkins, observers, crafters, dispensers, droppers, pistons, jigsaws and
+  vaults. Piston gaps:
+  - Arm collision and pushes follow simulated progress, as native does; arm rendering follows the
+    reported progress and wall time.
+  - BDS 1.26.61.1 keeps a player standing on an extending upward arm inside its head and corrects
+    the lifted client back down once; whether vanilla draws that correction is unverified.
+  - Unverified: the client tick order of arm updates against the player's move, pushes while
+    immobile or riding, chunk-resend actor lifetime and camera collision against arms.
+  - Moved-block (`MovingBlock`) collision, carrying, pushing and slime bounce are not compared
+    against a recording. A carried block collides as one box around its shapes, provisional where
+    the native box differs.
+  - Incomplete: a push of more than half a block plus half the player's height, which native starts
+    with a teleport when the way is clear, camera collision against moved blocks, and `MovingBlock`
+    rendering.
+  - The body's up and down faces keep their own UV table, not yet reconciled with the shared flips
+    for cropped spans.
+- [ ] Close gallery acceptance with matched native views of fixed-state client captures: chiseled
+  bookshelves, resin clumps, selector-alias opaque cubes for axes, TNT and deprecated states, cactus
+  overview, stacked, grazing and inset-top views, and cake and farmland at representative bite and
+  moisture states.
+- [ ] Close candle and candle-cake native-world presentation acceptance, including smoke and flame
+  placement against a native view.
+- [ ] Voice the lit candle's ambient crackle: its callback consumes the shared roll, but no ambient
+  block callback routes a sound to the audio engine yet.
+- [ ] Close crop comparison, sub-unit sprite geometry, atlas-edge UV calibration and torchflower
+  positional variation.
 - [ ] Verify nether-wart geometry and selector acceptance independently of other crops.
-- [ ] Select terrain-array entries for the remaining block classes. Pumpkins, cave vines,
-  pale hanging moss and mangrove propagules follow their native class; the families in the
-  input crate's open-array check (candles, copper bulbs, cocoa, eggs, nether wart and others)
-  still draw entry zero until each class's variant source is verified.
-- [ ] Close all fixed slab/stair gallery poses with exact GPU witnesses, matched native
-  views and a clean mutation-to-visible/performance run. Isolate backend/presentation
-  faults from geometry; do not mask them with speculative renderer changes.
-  Slab templates reverse north/east U and underside V while preserving height crops
-  and boundary culling. Their registry-wide geometry guard does not close visual acceptance.
-- [ ] Close vine attachment-mask, neighbour, connectivity and texture/UV acceptance.
-  Adjudicate glow lichen and sculk vein separately rather than assuming identical rules.
-- [ ] Close the exhaustive residual-family inventory for the pinned target. Every
-  non-air state needs an authoritative accepted visual; provisional fallback does not count.
-  Require zero diagnostic/provisional-fallback counters and current resource-cost evidence.
-  Leaf litter has state-driven ground patches and flat carried-item routing. Its focused
-  regressions, registry regeneration and Linux rendered comparison pass; matched native
-  visual and replacement-pack qualification remain incomplete.
-- [ ] Close coral-fan native placement and rendered acceptance for floor/wall orientations
-  and replacement-pack artwork.
-- [ ] Close tripwire-hook native placement and rendered acceptance across facing,
-  attachment and signal states.
-- [ ] Close shelf native-gallery, pack-pixel fidelity and live replacement-pack acceptance.
-- [ ] Close the static-sign gallery and native visual acceptance.
-- [ ] Establish exact standing/hanging sign board, post and support geometry, UVs and
-  GPU/native evidence. Provisional dimensions are not final geometry parity.
-- [ ] Complete every exact-state GPU gallery page for the pinned inventory, with exact
-  palette readback, two consecutive completed frames and matched native views. Derive
-  page/state totals from the current inventory; support fixtures do not count as targets.
-  The local server's block-gallery fixture enumerates raw palette states with neighbour
-  samples and camera views; strict GPU witnesses and complete visual acceptance remain open.
-- [ ] Verify the separately versioned block-entity inventory and renderer manifest,
-  including chunk NBT, live updates, required variants and explicit GPU/no-draw evidence.
-- [ ] Close every registered block-entity renderer route, gallery builder, required
-  NBT variant and strict-final witness without deferrals.
-  Chalkboard models use supplied runtime-pack box-UV geometry and world textures,
-  with base-owned size, rotation and ground supports. Per-face UV overrides,
-  default-pack resource coverage, text rendering, editing, placement and interaction
-  semantics, complete native galleries and Windows resource correspondence remain incomplete.
-- [ ] Qualify the provisional block-entity carrier/render pass across its supported
-  families, updates, animation and item contents; implementation alone closes no gate.
-  Banner patterns share immutable layer descriptions and retain texture-name scratch.
-  Animated layer arrays are reused only after readers release them; geometry and retained
-  frame regression checks do not replace native visual qualification.
-  Spawner preparation retains candidate, position, player and display scratch storage while
-  preserving scan order, visibility priority and tick advancement. World changes retain base
-  catalog analysis while replacing display lifetimes and server-pack bindings. Native visual
-  and hardware frame qualification remain open.
-  Shulker lids still need animated collision bounds and standing-on-open-lid acceptance;
-  accepting server actor displacement alone does not complete this behavior.
-  Local actor displacement also needs matched interpolation-timing acceptance.
-- [ ] Close protocol/content integration findings and required upstream fixes through
-  the current PR, review and acceptance workflow. Follow the current branch policy.
-- [ ] Verify invisible-block presentation, including conditional camera-facing marker
-  sprites and their display/input conditions; invisible terrain alone does not close acceptance.
-- [ ] Detail quads that native tessellation draws after a cuboid without a new vertex colour
-  or light keep the last drawn face's shade and final vertex light. Bamboo leaves, lantern
-  handles, candle-cake wicks, sea pickle caps and tips, brewing-stand panels and the
-  stonecutter saw do this. Standalone candles are not compiled yet; their wicks need the same
-  marking when they are. Inset cuboid faces, such as bamboo stems, still pick the nearest AO
-  corner instead of interpolating across the face with the stalk's random offset, so the
-  inherited light can differ from native.
+- [ ] Select terrain-array entries for the remaining block classes. The families in the input
+  crate's open-array check (copper bulbs, cocoa, eggs, nether wart and others) still draw entry zero
+  until each class's variant source is verified.
+- [ ] Draw the second crossed layer of open eyeblossoms (the orange eyes) and firefly bushes at its
+  fixed full brightness; model quads carry no fixed light, so only the first layer draws. Placed
+  eyeblossoms and pitcher plants have no side-by-side native render.
+- [ ] Close all fixed slab/stair gallery poses with matched native views and a clean
+  mutation-to-visible/performance run. Do not mask backend/presentation faults with speculative
+  renderer changes.
+- [ ] Close vine attachment-mask, neighbour, connectivity and texture/UV acceptance. Adjudicate glow
+  lichen and sculk vein separately.
+- [ ] Close the exhaustive residual-family inventory for the pinned target. Every non-air state
+  needs an authoritative accepted visual, with zero diagnostic/provisional-fallback counters and
+  current resource-cost evidence. Open: leaf litter's matched native visual and replacement-pack
+  qualification.
+- [ ] Close thin-fence native acceptance. Glass-pane rails stay unculled (native culls only already
+  hidden ones) and one-sided; native's blend-layer backface state is unread. No side-by-side native
+  render exists.
+- [ ] Close native placement and rendered acceptance for coral fans (floor/wall orientations and
+  replacement-pack artwork) and tripwire hooks (facing, attachment and signal states).
+- [ ] Close shelf acceptance: native gallery across poses and powered states, pack-pixel fidelity
+  and live replacement packs. Read the 1.26.60 client's shelf tables; bounds, front selection and
+  face regions match the 26.30 ones.
+- [ ] Close scaffolding foot-ring support: the foot ring comes from the fire top-support fallback or
+  scaffolding below, approximating the native block property across non-cube blocks. Top and bottom
+  culling against neighbouring scaffolding has no native comparison.
+- [ ] Close the static-sign gallery and native visual acceptance, and establish exact
+  standing/hanging sign board, post and support geometry, UVs and GPU/native evidence. Current
+  dimensions are provisional.
+- [ ] Complete every exact-state GPU gallery page for the pinned inventory, with exact palette
+  readback and matched native views. Derive page/state totals from the current inventory, excluding
+  support fixtures.
+- [ ] Verify the separately versioned block-entity inventory and renderer manifest, including chunk
+  NBT, live updates, required variants and explicit GPU/no-draw evidence.
+- [ ] Close every registered block-entity renderer route, gallery builder, required NBT variant and
+  strict-final witness without deferrals.
+  - Chalkboards: per-face UV overrides, default-pack resource coverage, text rendering, editing,
+    placement and interaction semantics, complete native galleries and Windows resource
+    correspondence are incomplete.
+  - Bells: native visual comparison, the frame's render layer and which server update starts a ring
+    are unverified.
+- [ ] Qualify the provisional block-entity carrier/render pass across its supported families,
+  updates, animation and item contents. Open: banner and spawner native visual and hardware frame
+  qualification, retail acceptance of standing on an opening shulker lid, and matched interpolation
+  timing of local actor displacement.
+- [ ] Close protocol/content integration findings and required upstream fixes.
+- [ ] Verify invisible-block presentation (barriers, light blocks and structure voids). Unverified
+  against native: the main-hand-only held check, the unidentified level-renderer options and
+  services that also gate or force the layers, the near-chunk limit, sprite size, alpha cutoff and a
+  frame comparison.
+- [ ] Detail quads that native tessellation draws after a cuboid without a new vertex colour or
+  light keep the last drawn face's shade and final vertex light: bamboo leaves, lantern handles,
+  candle-cake wicks, sea pickle caps and tips, brewing-stand panels, the stonecutter saw and candle
+  wicks. Inset cuboid faces, such as bamboo stems and candle sides, still pick the nearest AO
+  corner, not interpolating across the face with the stalk's random offset, so inherited light can
+  differ from native.
 
 ### Lighting, atmosphere and publication
 
-- Chunk occlusion culling remains enabled by default and can be disabled in Video
-  settings for comparison. It hides only sections proved invisible. The indirect
-  renderer samples rejection counts asynchronously and skips GPU
-  occlusion when it rejects too little terrain. Periodic probes warm GPU visibility
-  before sampling and retain the CPU command caches between paths. Compute kernels
-  fit device limits; bounded, recoverable cull storage falls back to CPU drawing
-  when a complete table cannot be prepared.
-  Matched-output frame-time and movement qualification remain incomplete.
+- Shared encoded fog, open: matched-output GPU timing, Metal acceptance, encoded attachment output
+  and material specialization.
+- Chunk occlusion culling and indirect draws, open: DX12 hardware frame-time and visual acceptance,
+  matched-output frame-time and movement qualification, and hardware cost calibration. Vulkan raster
+  occlusion (`CINNABAR_TERRAIN_RASTER_OCCLUSION=1`) stays off by default pending hardware
+  acceptance.
+- Skipping terrain sections wholly past opaque fog, pending: matched live captures and frame-time
+  measurements.
+- Open: matched-scene encoding-time and target-GPU qualification of coalesced sorted water draws.
+- [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud acceptance,
+  together with the remaining terrain publication and remesh qualification.
+  - Whether the game clears a server fog stack on a dimension change or respawn is unverified; it
+    lasts until the next stack or session.
+  - Powder snow fog and the removed freezing overlay lack a side-by-side comparison with retail.
+    Missing: the blend between media as the camera crosses a block boundary, near-plane sampling,
+    spectators in lava, and scaling water, lava and powder snow fog color by `0.5 + 0.5 * block
+    brightness`. Clouds draw through the fog, server fog is ignored in custom dimensions whose
+    camera biome has no visual profile, and shader packs always get the default powder snow
+    `fogColor`.
+  - Vanilla dynamic light (default off, on in Quality and Ultra) is a lightmap-based prototype. Its
+    2-8 block strength/radius curve is an incomplete approximation pending a version-matched
+    reference. Source color is fixed, nothing occludes or shadows it, the first-person hand keeps
+    vanilla lighting, and the shader-pack renderer lacks it. Open: rendered texture contrast, source
+    blending and performance acceptance.
+- [ ] Classify and remove moving bands/static under camera motion using coherent resident, frustum,
+  submitted and GPU-completed identities, and identical-scene release FIFO/Immediate presentation
+  comparisons. Change culling only when evidence proves a missing draw.
+- [ ] `P2-CHUNK-PUBLICATION` — Qualify initial publication, steady streaming and full-view remesh
+  against current frame/join/streaming budgets. Attribute decode, light readiness, queue wait,
+  worker time, upload, submission and present latency independently. Open:
+  - Hardware dirty-to-visible latency, matched burst-frame, streaming and join qualification,
+    saturated-producer frame and service-reclaim qualification, and matched-output preparation
+    captures.
+  - Hardware allocation, idle-memory and return-to-flight measurements for meshing workers.
+  - Terrain requests carry at most 1,024 positions, because common server software disconnects above
+    that. Request splitting and retry timing are unverified against retail.
+  - Newer SubChunk terrain replaces an older reply still waiting for blobs, for servers that answer
+    misses with new replies; vanilla discards the second reply. Unverified, with no side-by-side
+    retail run: how vanilla orders block updates and full columns behind missing bodies.
+  - The cache recovery interval is our own liveness policy. Open: recovery of a permanently missing
+    full-column body and sustained high-speed hardware qualification.
+  - On a cold first column, the one-shot loading completion can be sent after the recovery interval
+    while presentation and movement wait for terrain. A stalled writer or reader can initialize
+    early. This timing is provisional and unverified.
+  - Sparse startup without a publisher update is verified only for an empty world. Open: complete
+    server-form and gameplay acceptance.
+  - Native low-memory recovery acceptance for failed terrain generations.
+- [ ] Close far-terrain hardware and visual acceptance. It is Off by default; no capture or profile
+  exists.
+  - Required: owner-approved captures of transitions, both layers and End islands; on/off profiles
+    at 32+ chunks with quad counts, frame cost and tier budgets on UHD 620 and Metal; a hitch-free
+    flight at 128 blocks per second; a retail comparison in the Overworld and the End; and a live
+    capture under an [opted-in](docs/reference/shader-pack-far-terrain.md) shader pack, with no
+    frame-cost change under one that has not opted in.
+  - Known limits: the Nether and custom dimensions have none; a Java shader pack's `dh_*` programs
+    are not run; Overworld caves buried over 32 blocks under a column's lowest surface are not
+    stored; columns cached before ice and glass had their own kind draw them solid until seen again;
+    far water hides more of its bed with depth, unlike near water; snow building up on seasonal
+    leaves reaches far tiles only after a reload; light is an estimate until a lit column is
+    summarised again on leaving full detail or the loaded area; and tier ceilings come from tile
+    counts, not hardware captures.
+- [ ] Close mesh-neighbour readiness acceptance with slow-delivery and seam coverage. Distinguish
+  eligible horizontal columns from the provisional full-neighbour/quiet-time fallback; its timeout
+  is not established native behavior. New columns within two chunks renew it, so slow delivery can
+  still mesh a chunk before the next ring reaches it.
+- [ ] Close publisher membership/retention acceptance using FIFO-committed announcements and epoch
+  identity. Keep raw-radius classification and confirmed player interest separate; no single disk
+  defines all server cohorts.
+- [ ] Recheck reported sun/moon background rectangles and filter-edge artifacts using decoded pinned
+  pixels and mip-edge tests across bright/dark skies and every moon phase. Fix any reproduced
+  defects, then close fresh release/native comparisons, including horizon and filter-edge cases.
+- [ ] Close precipitation geometry, wrapping, UV, occlusion, density and smoothing acceptance.
+  Native wind/permutation, turbulence, block-light tint and view flags are unqualified where
+  provisional.
+- [ ] Close volumetric cloud/layer acceptance from above, below, within and at grazing angles,
+  preserving world anchoring, weather/fog fades and bounded GPU work. Against a fresh accepted
+  native gallery for the pinned target, confirm texture scale, height, thickness, silhouette, face
+  shading, seams, drift, day/weather/sunrise colour and distance fade; historical profile
+  approximations stay incomplete until calibrated. Then independently review and live-verify the
+  final finite-cloud result.
 
-- [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud
-  acceptance, together with the remaining terrain publication and remesh qualification.
-- [ ] Classify and remove moving bands/static under camera motion using coherent
-  resident, frustum, submitted and GPU-completed identities. Change culling only when
-  evidence proves a missing draw.
-- [ ] Run identical-scene release FIFO/Immediate presentation comparisons and fix the
-  demonstrated source of the artifact.
-- [ ] `P2-CHUNK-PUBLICATION` — Qualify initial publication, steady streaming and full-view
-  remesh against current frame/join/streaming budgets. Attribute decode, light readiness,
-  queue wait, worker time, upload, submission and present latency independently.
-  World resets remove owned terrain entities in one batch, coalescing lifecycle cleanup
-  before new-session publications while preserving unrelated entities.
-  Ordinary meshing now rechecks higher-priority deferred revisions within a bounded
-  poll budget, with backoff while neighbours or light remain unavailable. Completed light
-  members coalesce dependency notifications alongside ready and deferred candidates without
-  preparing geometry. All three queues share bounded camera refresh and retirement across
-  queue generations. Before geometry dispatch, ranked notifications from either camera
-  generation receive readiness checks within the existing work limit once worker capacity
-  exists, without waiting for unrelated queue refresh. Checked promotions use the current
-  dispatch view's rank. Their deferred owner
-  returns to ready only when its known halo is current, owed neighbours have arrived and
-  output credit is available, so blocked notifications leave ready geometry eligible.
-  This includes distant geometry outside direct camera
-  probes. Hardware dirty-to-visible latency
-  qualification remains open. Empty-section evidence and
-  withdrawals use their separate allowance without spending geometry credits;
-  both still share the frame operation cap. Ready air and withdrawals bypass geometry
-  scheduler ingress and receive bounded service before decode and lighting, using the
-  same publication limits and poll deadline. Staged worker completions receive a bounded
-  share first, so fresh removals cannot starve staged empty or geometry results. Geometry
-  preparation waits for worker and result capacity while urgent reserves and independent
-  removals retain service. Eviction skips a second removal for settled air with an
-  acknowledged GPU publication; dirty or unfinished sections still publish removals.
-  Biome-only heights without section or publication ownership skip withdrawals;
-  surviving meshes still invalidate when their sampled biome data retires.
-  Changed lighting also preserves settled air's empty publication; first empty
-  receipts and unfinished removals still receive service.
-  Model output reservations share meshing's template-selection policy: fixed models
-  reserve their own compound chains and neighbour-selected models keep a conservative
-  allowance. Resource reloads refresh these bounds while retaining existing output
-  credits. The shared output-memory limit is unchanged.
-  Late blob replies for retired transactions no longer discard valid, still-needed
-  blobs in the same response. Verified requested bodies arriving after ordinary-lane
-  retirement can warm the cache for recovery. Ordinary updates wait in their bounded lane
-  while missing bodies arrive. When that decoded lane fills, raw read-ahead reaches cache
-  bodies behind ordinary bursts within the existing byte budget, preserving their FIFO order.
-  Recovery can retire blockers at the raw byte frontier or a session boundary.
-  Retained updates also preserve ordering with later cached terrain on the same column.
-  Terrain requests use a packet origin that fits their absolute positions and leave distant
-  columns queued for later packets.
-  Failed sends restore demand, and view retirement still cancels stale columns.
-  Unresolved cached SubChunk replies have a session recovery timer that retries exact missing
-  heights and preserves valid late bodies.
-  Full cached columns retain their original biome and inline data while waiting for bodies;
-  SubChunk recovery cannot replace that complete payload. Fresh recovery replies can request
-  expired shared misses again. This interval is an internal liveness policy. Recovery of a
-  permanently missing full-column body and sustained high-speed hardware qualification
-  remain open.
-  Sparse startup can complete without a publisher update after terrain decodes, stream
-  and render work drain, and a later GPU frame completes. Empty-world initialization is
-  verified; complete server-form and gameplay acceptance remains open. Column light
-  batches reuse one resident sky-ceiling scan for section snapshots and boundary
-  waiters. Dispatched light members retire their queued candidates, so completed
-  columns do not consume later dispatch scans. Changed light faces return pending
-  neighbours to readiness without replacing their revision or queue age. Completing
-  an adjacent solve also wakes excluded neighbours when their shared face is unchanged.
-  Exact whole-output light and valid provenance equality skips repeated boundary scans
-  while the captured snapshots still match; changed outputs retain their existing scans.
-  Near publication receipts consume changed residency columns between full snapshots,
-  preserving unchanged receipts.
-  Foreground chunk-data offload requires a full allocation of service polling
-  that advanced commits; idle waits and worker-only service do not count.
-  Ordinary polls keep intake first. An interrupted worker pass resumes with bounded
-  completion and refill work before intake, without renewing intake's allocation.
-  Intake keeps bounded progress even after its allocation expires.
-  Biome-only inline updates preserve current light while
-  remeshing tint; block changes and new residency still invalidate light.
-  Matched-output hardware preparation and streaming qualification remain open.
-- [ ] Close mesh-neighbour readiness acceptance with slow-delivery and seam coverage.
-  Distinguish eligible horizontal columns from the provisional full-neighbour/quiet-time
-  fallback; its timeout is not established native behavior.
-- [ ] Close publisher membership/retention acceptance using FIFO-committed announcements
-  and epoch identity. Keep raw-radius classification and confirmed player interest
-  separate; no single enumerable Euclidean disk defines all server cohorts.
-- [ ] Recheck reported sun/moon background rectangles and filter-edge artifacts using
-  decoded pinned pixels and mip-edge tests across bright/dark skies and every moon
-  phase. Fix any reproduced defects before closing their acceptance record.
-- [ ] Close fresh release/native sun and moon comparisons, including horizon and
-  filter-edge cases, before completing the visible-defect gate.
-- [ ] Close precipitation geometry, wrapping, UV, occlusion, density and smoothing
-  acceptance. Native wind/permutation, turbulence, block-light tint and view flags
-  remain unqualified where the current implementation is provisional.
-- [ ] Close volumetric cloud/layer acceptance from above, below, within and at grazing
-  angles, preserving world anchoring, weather/fog fades and bounded GPU work.
-- [ ] Recheck cloud scale, thickness, silhouette, shading, motion and seam differences
-  with a fresh accepted native comparison gallery; resolve reproduced discrepancies.
-  Deterministic mesher tests do not establish the rendered comparison.
-- [ ] Confirm cloud texture scale, height, face shading, drift, day/weather/sunrise colour
-  and distance-fade behavior for the pinned target. Historical profile approximations
-  remain incomplete until calibrated against that target.
-- [ ] Independently review and live-verify the final finite-cloud result.
-
-The [family inventory](docs/phase-2-family-inventory.md) is a historical baseline;
-regenerate target inventories from the current manifest before qualifying them.
-See the [rendering reference](docs/reference/rendering.md) and
-[chunk-pipeline architecture](docs/architecture/chunk-pipeline.md) for detailed contracts.
+The [family inventory](docs/phase-2-family-inventory.md) is a historical baseline; regenerate target
+inventories from the current manifest before qualifying them. See the [rendering
+reference](docs/reference/rendering.md) and [chunk-pipeline
+architecture](docs/architecture/chunk-pipeline.md).
 
 ## Phase 3 — Movement and the local player
 
-Implemented: [movement, collision and prediction](crates/sim/src/lib.rs),
-[semantic input](crates/input/src/lib.rs) and the
-[client interaction adapters](crates/client-interaction/src/lib.rs). Open acceptance
-is a broader claim than the presence of these features.
+Implemented: movement, collision and prediction, semantic input and the client interaction adapters.
 
-- [ ] `P3-MOVEMENT` — Close movement, collision, prediction/correction and live-server
-  acceptance for the pinned target. A server-compatible run is not full native parity.
-- [ ] `P3.4-INPUT-CAMERA` — Close semantic input, camera and device-specific behavior.
-  Touch remains open even when an owner-deprioritized touch witness does not gate a
-  narrower scenario verdict.
+- [ ] `P3-MOVEMENT` — Close movement, collision, prediction/correction and live-server acceptance
+  for the pinned target.
+- [ ] `P3.4-INPUT-CAMERA` — Close semantic input, camera and device-specific behavior. Touch remains
+  open even where a narrower scenario verdict does not require it.
 
-View Bobbing offers Off, Full and Minimal. Minimal retains first-person hand bobbing
-with a steady movement camera in both animation modes; hurt and death effects remain
-independent. In-world rendered acceptance evidence for this client option remains outstanding.
+Inherited movement acceptance covers sprint/double-tap/toggle timing, forced sneak/crawl, mode
+entry/exit, flight, swimming/gliding, liquid correction and scaffolding descent.
 
-Historical movement acceptance scope includes sprint/double-tap/toggle timing, forced
-sneak/crawl, mode entry/exit, flight, swimming/gliding, liquid correction and scaffolding
-descent. Reconcile each case with current code and evidence before calling it a missing
-implementation.
-Server sprint metadata preserves the local Toggle Sprint request. Held sprint
-restarts after a server clear when admission conditions hold. Native rendered
-acceptance of server resets and corrections remains outstanding.
-Elytra gliding retains the sprint state and its movement-speed modifier through
-completed ticks and correction replay. Rendered acceptance of sprinting and
-Speed-boosted glide camera motion remains outstanding.
-A fresh jump press ends a glide after its first ten ticks unless the player has
-Instabuild; an Instabuild glider holding jump instead climbs by vanilla's glide
-input push, on live ticks and correction replay. Whether that push reads the glide
-flag before or after the same tick's stop check is unverified.
-Initial session pitch and yaw reach the local view before its first movement input.
-Interaction rotation retains picked aim independently of body, head and camera input.
-Active assistance publishes its target direction, or body facing when no target is found,
-to the matching unsent tick. Ordinary crosshair input uses the direction lookup table.
-Touch picking and camera-actor substitution remain incomplete.
-Keep raw, analogue and processed input semantics distinct. A boat steered from its
-controlling seat is client-predicted with vanilla paddle, momentum, steering and buoyancy
-constants; rendered BDS acceptance covers straight and turning rows. A seat that locks
-rotation turns the rider's view with its vehicle and holds it within the seat's range.
-Incomplete: vanilla rewinds a vehicle correction and replays the recorded inputs, while
-Cinnabar restarts prediction from the corrected state and snaps the rider like a teleport.
-Server motion of a predicted boat replaces its predicted motion; vanilla's handling is
-unverified. Horse prediction and boat-to-boat collision remain open.
+Local physics matches one 1.26.70 recording's positions, deltas and move vectors: flat walking,
+sprinting, sneaking, low openings, ledges, still water, creative flight, teleports, knockback,
+corrections, attacking and mining.
 
-The block climber rewrites its contact flags after each movement tick; the descent
-action reads the retained contact before movement. Prediction sync reports those values
-with newer accepted server flag edits, which retained corrections also apply before input
-on replay. Each input frame retains the server edits it consumed and its original live
-entry flags. Replay rebuilds contact without replacing that comparison capture. Per-bit
-edits survive unrelated replays before and after consumption, including unstamped and
-future-stamped edits. Powder snow uses the mover's contextual query,
-including step and sneak-edge checks: snow-standing wearers get the full block, and falls
-over 2.5 blocks get the 0.9 fall-into shape. Replay refreshes historical fall distance
-while preserving the live value through spatial copy-back and snaps. The next input
-retains any restored live value so later replays consume it at the same boundary.
-No-move ticks preserve it unless an action or contact
-clears it. Flight toggles, bubble columns, honey sliding and water entry clear it at their
-movement phases; lava halves the retained distance before the current drop, and slow glide
-uses its entry velocity. The missing touch descend control, first-tick terrain seeding,
-coordinate/query recovery and broader custom geometry remain inherited incomplete work.
-Correction sync retains individual accepted flag writes, cached passenger movement,
-explicit dimensions and unscaled local pose sizes. It reports accepted movement speed
-independently of simulation admission. Unsupported attribute models leave reporting
-with the actor's current value. Retained corrections arm its idle countdown;
-bare snaps do not. Pose triggers refresh their independent bits after each local tick.
-Sparse dimension writes preserve the untouched accepted component, including local
-pose sizes. Dimensions enter gameplay with ordered metadata controls, and correction
-replay retains their order alongside flag writes. Accepted pose corrections resize
-before replayed local rules can end the pose within the same tick.
-Network and synthetic local actors
-share arrival-ordered authority lifetimes. Rendering uses a separate nonzero lifetime,
-including for the initial synthetic local body and first-person hand.
-Received local spawns, removals and dimension resets publish complete replacement
-authority through the same ordered controls. Synthetic creation keeps that lifetime
-and its already accepted updates and effects. Replacement retires cached flags, pose
-comparisons, dimensions, item use and movement attributes. Replay retains ordered
-actor and controller writes independently of the replaced actor state.
-Passenger order follows vanilla's `Actor::addPassenger` and `ActorLinkSystem::_tick`: links
-apply in arrival order, a player boarding behind a non-player takes the front seat, and a
-rider whose actor is missing never holds back later riders. A rider spawning in its link's
-tick keeps its place; one spawning later boards behind. The controller is the player in the
-controlling seat of a boat or a saddled, tamed horse. Deviation: vanilla drops a link whose
-actor is missing at its tick and relies on spawn-embedded links; Cinnabar keeps it until
-either actor is removed, so a server that never re-links still seats the rider.
-Server-driven gameplay pose and item-use starts, Riptide flag lifetimes,
-block-climber flags, custom collision definitions, transition-tick packet ordering
-and broader live-server qualification remain incomplete.
-actor and controller writes independently of the replaced actor state. Unknown passenger identities
-defer controller selection until their arrival order can be resolved.
-Block-climber flags, custom collision
-definitions, transition-tick packet ordering and broader live-server qualification
-remain incomplete.
-Animation-only flags must remain separate from gameplay and correction authority.
-Snapped corrections and teleports keep the local input tick when the server stamp is
-unretained or ahead; acceptance on servers that stamp their own clock is outstanding.
-Server sneak updates preserve local hold/toggle intent, and the next completed input
-corrects a conflicting stance through start/stop actions retained across tickless frames
-and replay. An agreeing server stance adds no action and leaves earlier queued actions intact.
-Server glide/swim/crawl and Riptide spin flags start or end the local state
-without start/stop actions. Each retained frame captures the flag word it starts with; a
-stamped write becomes a correction of the following frame where it differs from that
-capture and requests replay when that following frame is retained. Current stamps
-wait for the next frame; a future stamp joins the current frame without immediate replay.
-Replay keeps the starting frame's capture, refreshes later ones and copies the replayed
-word back to the live state, keeping the live spin and glide counters, swim blend and
-camera eye blend. Item use reconciles with the word's item-use bit only on movement ticks:
-a set bit starts the selected item's use and reports `StartUsingItem` (an item without a held
-use completes on the next tick, and whether vanilla slows that tick is unverified; an empty
-hand keeps the flag set), a clear bit stops the use without a release transaction, and a
-spectator game-mode change stops it in packet order. Queued releases retain a pending server stop
-until their actions resolve; expiring the edges applies the stop without a release transaction.
-Queued local presses keep their normal transaction admission before a server start occupies the use. Each tick refreshes the in-use stack,
-count included; release validation compares the whole stack. Two further stack properties,
-including charged-item state, remain unmapped in the retained item data. Replayed ticks
-keep the slowdown their live tick recorded. Glide, swim and crawl retain independent bits beside flight;
-their own trigger transitions produce actions, and their combined state feeds
-the compact body, swim blend and eye offset. Replay preserves the pending swim-blend
-input across immobile pose transitions; only changed swim or crawl corrections replace it.
-Still incomplete: the Riptide spin's entity-hit end, which
-needs a mob classification the entity facts lack (vanilla counts mobs whose box meets the
-player's grown by one block, scaling velocity by -0.2 per hit); block-climber flags; and
-live-server evidence for these adoptions.
-Live-server pickup and remote-player stance acceptance remains outstanding.
-Sneaking box height, pose fit and crouch eye follow StartGame's base game version
-(standing height before 1.20.10), including server resizes after prediction resets.
-Near-contact collision fixes do not establish complete collision-engine parity.
-Remote player presentation interpolates received positions along straight segments,
-which can cross a block corner between clear endpoints. Teleports discard that
-segment immediately. A remote player teleport also releases the old riding link before
-the next seat update. Behavioral coverage of these cases does not establish
-live-server movement acceptance.
-Remote alive notices restore depleted health to the streamed maximum while keeping
-movement interpolation intact. Repeated notices preserve a living actor's hurt timing.
+Movement and collision:
 
-The anchor probe after teleports and replayed corrections reads the mover's contextual
-collision, so scaffolding and powder snow the player's own move passes through never push
-the anchor. Its instantaneous, bounded push-out from real solids remains a provisional
-recovery policy: vanilla runs no separate push-out after a teleport, and its closest-space
-push instead nudges horizontal velocity toward free space by at most 0.1 block per tick
-for actors with the push-towards-closest-space flag, which is not modelled.
+- Unverified, with no comparison: the attack and mining packets themselves, gliding, riptide,
+  climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air drag
+  and bounciness attributes, a full session of matched input packets, and the raw jump and sneak
+  flags under a server input lock.
+- Waiting for late chunks, incomplete: a correction holds the recorded waiting ticks without
+  rechecking their chunks, and any unloaded chunk a tick queries starts a wait, not only the
+  player's own column. An earlier revision matched a 1.26.70 recording of teleports by phase.
+  Unverified: this revision's packets byte for byte, dimension changes, corrections or server flag
+  writes around a wait, and flying, gliding, swimming, riding, respawning or walking into missing
+  chunks.
+- Auto-steps ignore ceilings above the starting head along the path, with no retail packet
+  comparison.
+- Ejection and pushes out of overlapped blocks: only a teleport into one block has a retail packet
+  comparison.
+- Against BDS, retail enters a 1.5-block opening on the tick sneak is pressed, one tick before
+  Cinnabar; what selects the order is unidentified. The riptide release tick, open flowing water and
+  the tick powder snow and soul speed change the speed attribute also draw small corrections.
+- Lava's pull on a submerged player whose gravity the server cleared is unverified. Movement speed
+  attributes above 32 are ignored to bound collision queries; vanilla's limit is unconfirmed.
+- Water currents ignore a custom block's `minecraft:liquid_detection` and assume `red_shrub` lets
+  water past like other plants.
+- Unverified: the tick a crawl resizes the player, lifts by a piston whose arm block arrives a tick
+  after it moves, and the position change when farmland is trampled.
+- Outstanding: live strict-server acceptance of the surface-exit and wet-jump [sprint
+  stops](docs/reference/swimming-trigger.md), and native rendered acceptance of server sprint resets
+  and corrections.
+- Elytra, unverified: rendered sprinting and Speed-boosted glide camera motion, and whether an
+  Instabuild glider's jump-held climb reads the glide flag before or after the same tick's stop
+  check.
+- Rockets carrying an owner in actor data are hidden as attached; that mapping is inferred, as the
+  native query body was unreadable.
+- Incomplete: first-tick terrain seeding, coordinate/query recovery and broader custom geometry.
 
-Camera aim-policy reports are sent only for cameras configured by server presets,
-distinguish both third-person views and retry changes that have not entered the outbound
-queue. Which camera wins when an inherited first-person preset competes with the base
-camera is unverified. Complete camera activation acceptance remains open.
+Local presentation:
 
-See [gameplay/session ownership](docs/architecture/gameplay-session.md),
-[effective movement speed](docs/reference/effective-movement-speed.md) and
-[camera behavior](docs/reference/camera.md).
+- View Bobbing, incomplete: the vanilla `third_person` preset's `minecraft:camera_player_bob`
+  component, which would also carry hurt and death camera motion, is unconfirmed. Open: in-world
+  rendered acceptance.
+- Spectator camera: the view ends once the watched player leaves tracking range. Real-GPU rendering,
+  remote servers and sneaking, swimming or gliding targets are unverified.
+
+Touch and aim:
+
+- Incomplete for the touch and classic control modes: picking from the camera origin in third
+  person, the idle selection between touches and camera-actor substitution.
+- Incomplete: world fingers other than mining drags turn the view only past a travel threshold and a
+  use hold ends there, while vanilla turns from the first movement and keeps either hold pressed
+  until the finger lifts.
+- Incomplete: a touch control pressed twice within one frame presses once, as touch has no ordered
+  event stream like desktop, and a control handed from one finger to another stays held instead of
+  releasing as vanilla's does.
+- With Touch or Classic controls, a hold over blocks or air eats held food when allowed, and an actor
+  gets the first interaction. A fresh hold on a block mines when full with ordinary food, as observed
+  on iOS with cooked pork. Incomplete: whether vanilla begins mining without lifting after eating is
+  unverified; drinks (milk, potions, honey) still mine; an eating hold on a block starts without an
+  arm swing.
+- The touch control that toggles flight height, and touch descend, are missing.
+- Vanilla reports the normal play mode for about the first second of input after joining, then the
+  screen mode, which Cinnabar reports from its first input; what ends the first phase is
+  unidentified.
+- Keep raw, analogue and processed input semantics distinct.
+
+Vehicles:
+
+- Boats: rendered BDS acceptance covers straight and turning rows only. Whether vanilla sends the
+  paddling input flags from the keyboard, and how it handles server motion of a predicted boat, are
+  unverified. Open: horse prediction and boat-to-boat collision.
+- Vehicle corrections ease the drawn boat, mounted eye and picks, not the heading. Unverified on the retail client.
+- Boat hulls' depth-only water box, incomplete: vanilla drops it while the block above the boat is
+  liquid. A shader pack that draws water still shows it in the hull. Authored hulls get no box,
+  unverified against vanilla. Depth-tested mod highlights leave out the parts of the hull and riders
+  under the box.
+- The local player's passengers do not block its predicted movement, provisional and incomplete: the
+  native collision rule is unverified.
+- Deviation: vanilla drops a passenger link whose actor is missing at its tick and relies on
+  spawn-embedded links; Cinnabar keeps it until either actor is removed, seating riders on servers
+  that never re-link.
+- Client-side dismount placement gaps: passing through the vehicle just left (vanilla's
+  swept-collision overlap handling could not be read) and the still-vehicle motion threshold are
+  unverified; each block counts as one box around its collision shapes; blocks vanilla exempts by
+  flag or state other than scaffolding are not exempted; legacy worlds' older exit patterns and
+  activator-rail ejection are missing; until the server's unlink arrives, the HUD, inventory, item
+  use and mining speed treat the player as mounted.
+- [Rider seats](docs/reference/rider-seat-origins.md): live bench camera/body alignment and special
+  passenger families remain unqualified.
+
+Corrections and server authority:
+
+- Animation-only flags must remain separate from gameplay and correction authority.
+- Incomplete: block-climber flags, custom collision definitions, transition-tick packet ordering,
+  live-server evidence for server-driven gameplay pose, item-use and Riptide adoption, and broader
+  live-server qualification.
+- Snapped corrections and teleports, open: acceptance on servers that stamp their own clock.
+- Eased local moves, incomplete: travel ordering, using collision-origin availability as terrain
+  residency, the grounded interpolation adjustment, correction-path handling for mounted targets,
+  broader exact-version confirmation and live acceptance.
+- Whether vanilla slows the tick on which an item without a held use completes is unverified. Two
+  further stack properties, including charged-item state, are unmapped in the item data kept for
+  release validation.
+- Held-use repeats, incomplete: custom items with a short `minecraft:use_modifiers` duration act
+  once per press but should repeat, and firework rockets and food at full hunger repeat but should
+  not. A goat horn repeats during its own use instead of after it. Bundles, goat horns, ender eyes
+  and custom throws predict no swing, use or stack change. The packet cadence has no retail
+  comparison.
+- The tick on which a Riptide mob strike lands is unverified: a local BDS bounced the player about
+  two ticks after the client.
+- Open: live-server pickup, remote-player stance and remote movement acceptance.
+- Which camera wins when an inherited first-person preset competes with the base camera is
+  unverified. Open: complete camera activation acceptance.
+
+See [gameplay/session ownership](docs/architecture/gameplay-session.md), [effective movement
+speed](docs/reference/effective-movement-speed.md) and [camera behavior](docs/reference/camera.md).
 
 ## Phase 4 — Entities and equipment
 
-Implemented: [actor rigs, Molang, controllers, attachables and pose evaluation](crates/actor-animation/src/lib.rs),
-with [client presentation](crates/client-presentation/src/lib.rs) and
-[rendering](crates/render/src/lib.rs). The open gates require complete behavioral
-and rendered qualification, not initial implementation of those systems.
-Frame sampling retains matching expression, layer and composition results and evaluates
-remote body batches on the caller and available shared workers with ordered budget
-reservations. Equipment placement reuses unchanged owner and attachment inputs. Rig plans
-retain clip masks and name indices sized to each skeleton. Rig plans and prepared skins
-share cape and cosmetic attachment bindings. Hardware crowd captures and full temporal/visual
-qualification remain open.
-Remote players remain eligible while their collision box contains the camera. Render and
-animation bounds containing the eye survive frustum rejection after distance admission;
-matched overlapping-player visual qualification remains open.
+Implemented: actor rigs, Molang, controllers, attachables and pose evaluation, with client
+presentation and rendering.
 
-Pure numeric Molang expressions use bound f32 lane programs with load fusion;
-mixed values and effects retain the generic evaluator, including exact budget tails.
-Full rig history and rendered qualification remain part of the rig item below.
-Body and custom-skin composition use shared parent-first programs and caller-owned
-output, including attachable root modes and legacy attacks. Alternate render
-geometries and skin layers retain recursive composition. Rendered and live
-performance qualification remains open.
+Crowds and mobs:
 
-Body-slot equipment retains its replicated identity and selects authored attachable
-geometry, artwork and owner-root placement. Startup harness definitions are completed
-from tagged items and present pack resources. Resource-only session overrides reuse
-those definitions while preserving authored item conditions. Expression roots retain
-the worn slot through owner placement; worn equipment counts exclude hands.
-Missing copper armour definitions reuse standard pack definitions when the matching
-textures are present. Authored item bindings retain precedence.
-Multi-pass body equipment and matched native visual qualification remain incomplete.
+- Texture and instance budgets drop whole far actors on overflow. Open: hardware crowd captures,
+  full temporal/visual and overlapping-player visual qualification, and rendered and live
+  performance qualification of body composition.
+- Open: matched snow-golem [arm geometry](docs/reference/snow-golem-rendering.md), turning, lighting
+  and depth qualification, and ocelots' moving-state visuals (captures confirm the sitting pose).
+- Burning tint, incomplete: charged blazes, magma cubes, shulker bullets and wither skulls follow
+  the plain burning flag where native overrides it, and the first-person arm stays untinted while
+  burning. Open: matched retail captures. The tint does not follow the combat animation setting.
 
-Server-pack attachables can supply worn and held models, with an optional item-icon
-fallback for held models. Script-based helmet inference is provisional and recognizes
-specific head/hand branch names. General slot inference and complete texture-budget
-and rendered qualification remain incomplete.
+Equipment and attachables:
 
-- [ ] `P4.3-RIGS` — Close bounded asset admission, Molang/controllers, protocol-driven
-  poses, skeletal rendering and distinct tick/frame interpolation with native evidence.
-  Transactional Molang snapshots reuse cleared arrays and copy assigned slots while keeping
-  independent random streams, string ownership and write tracking. Full rendered and hardware
-  qualification of animation publication remains open.
-  Geometry with matching resolved inheritance chains and identical animation or controller
-  definitions across pack files resolve as one. Differing duplicates (the turtle's two `move`
-  controllers) still reject the rig: native file load order is unverified.
-  Local player leg cycles in both animation modes consume completed physics movement
-  and interpolate with its frame fraction, independently of remote actor ticks.
-  Linux captures cover third-person running jumps in both modes; other platforms
-  and matched native qualification remain open.
-  Shulkers publish their peek and attach-face variables and keep a zero body yaw;
-  attach-position snapping, peek-dependent collision bounds and a rendered comparison
-  against the vanilla client remain incomplete.
-  definitions across pack files resolve as one. Conflicting animation definitions retain
-  drawable geometry in an explicit rest-pose fallback, including server-selected clips
-  and implicit animated-face controllers.
-  Turtle animation and duplicate-definition precedence remain incomplete; the fallback does not
-  establish native animation behavior.
-  Skin cubes retain signed extents after negative inflation. Rendered qualification of
-  server-modified skins, including standard 64-pixel appearances, remains incomplete.
-  Endermen draw their synced carried block, including crossed plants, with its world model
-  at the native carried-block transform and the body's light. Its hurt overlay, per-layer
-  material, tint and invisible-carrier behavior are unverified, and the other native
-  additional-rendering layers (iron golem, mooshroom, snow golem, minecart) remain unaudited.
-- [ ] `P4.4-LIVE-ACTOR` — Close spawn, movement, rotation and teleport ground-contact
-  acceptance, including correct player-origin conversion and frame interpolation.
-  Keep visual eye height and the protocol movement offset as separate owned facts.
-  Movement retains signed byte rotations and exact network heights through tick and
-  frame interpolation. Interaction picks use completed actor steps while pending motion
-  remains separate. Remote reset packets snap through the same
-  owner as other player moves. Rotation-only player packets preserve active movement
-  and body yaw while applying pitch immediately. Normal player moves place directly before
-  the first actor tick or when their target terrain is missing, preserving any active lerp.
-  Specialized projectile and vehicle movement, other remote-player packet modes,
-  stance and riding update timing, partially loaded terrain,
-  and matched packet-stream replay acceptance remain incomplete.
-  Player deaths hide after their brief sequence while retaining the actor; later
-  server flags control visibility through revival. Original Zeqa acceptance remains open.
+- Armor trims: an icon's own `icon_trim` mask (an item atlas key) is not resolved, and icon palettes
+  outside `textures/trims/` are not retained by the pack catalog. Open: full native trim visual
+  qualification.
+- Multi-pass body equipment and matched native visual qualification are incomplete.
+- Baby armor: the exact native baby selection rule, how native pack layers order several definitions
+  of one item, and native visual qualification are unverified.
+- Block headgear: scale, vertical placement and held pumpkin orientation need native visual
+  qualification; player previews other than inventory and HUD are incomplete.
+- Villager profession layers: the pinned brim provisionally uses the sibling zombie model's bind;
+  its native villager default is unverified. Open: matched native captures, masked-material MSAA
+  edges, single-texture masked material parity and independent server-pack sampler overrides.
+- Texture-only spears and tridents draw as native item sprites in both animation styles, unverified
+  against native.
+- Script-based helmet inference is provisional and recognizes specific head/hand branch names. Open:
+  general slot inference and rendered qualification. Armor that names a slot other than the one it
+  is placed in stays hidden, unverified against native.
+- Confirmed incomplete: a held or worn bone binding reads only the item slot and perspective; one
+  that reads anything else follows the slot's own bone. When the owner lacks the named bone, native
+  leaves it unbound, while Cinnabar keeps a root on the hand or body and lets a nested bone match by
+  its own name. Worn models, and bindings to an owner bone other than the slot's, have no retail
+  side-by-side comparison.
+- Confirmed gap: the UI player preview paints worn attachables, and the HUD paper doll an elytra,
+  onto armor boxes instead of drawing their own models.
+- Confirmed incomplete: a pack's attachable art is decoded at join, while native queues each texture
+  when first requested, with no native count limit found. Art past Cinnabar's 1 GiB per-pack ceiling
+  is left out until deferred loading exists.
+- Molang constants support packed property arithmetic through ±2^24; the literal limit beyond it and
+  matched retail behavior are unverified.
+- Native's animation schema skips only an unmatched member; matching that for members other than
+  timeline keys is incomplete.
+- Render controllers, incomplete: when only non-body models pass, the player draws its skin body,
+  unlike native; a player's body layer draws before controller models listed ahead of it, unlike
+  native list order where a blended model overlaps the body; other entities choose their primary rig
+  controller at compilation; the UI paperdoll draws only the body. How native substitutes a skin's
+  model for controllers other than the body is unverified, and version-matched in-game acceptance is
+  missing.
+- Pack models in first person, incomplete: a held model draws at most 16 render controllers per hand
+  (`HELD_OVERLAY_LAYERS`), further ones being logged and left out, and the native limit is
+  unverified. Arms, and the first layer of a shield with a banner, ignore their controller's
+  material and colour. The player's skin on a pack's own model is not drawn. Under a shader pack, a
+  hand with pack models draws natively, without the pack's hand programs. There is no retail
+  side-by-side comparison of these models, their controllers or a line cast from a pack's rod.
+
+- [ ] `P4.3-RIGS` — Close bounded asset admission, Molang/controllers, protocol-driven poses,
+  skeletal rendering and distinct tick/frame interpolation with native evidence.
+  - Incomplete: the 65,536-symbol bound on an entity catalog (`MAX_ENTITY_ASSET_SYMBOLS`) is
+    provisional and unchecked against native; a pack stack past it can lose its whole entity
+    catalog.
+  - Under the [three animation tiers](crates/actor-animation/src/render_frame/schedule/lod.rs),
+    fixed ticks evaluate every animated rig, and the optional Java pose path is not paced. Open:
+    full rig history and full rendered and hardware qualification of animation publication. The
+    visual cadence and frame time of a live crowded lobby are unverified.
+  - `poly_mesh`: meshes past the rig's vertex capacity are skipped. No native limit was found in
+    parse or compile, so that capacity is unverified, as are the quad split diagonal, any native
+    tessellator limit, and native behaviour on 1.26.60 and later (read only on 26.30 and
+    1.26.50.26).
+  - Conflicting duplicate animation definitions keep drawable geometry in a rest-pose fallback,
+    which is not established native behavior. Turtle animation (its two `move` controllers differ)
+    and duplicate-definition precedence are incomplete, because native file load order is
+    unverified.
+  - Local leg cycles, open: captures of the held-jump and hurt stride scales and of platforms other
+    than Linux, matched native qualification, and whether a standing mob's turn moves its legs.
+  - Held-item dip, open: rendered comparison, 1.12's dip on a count change, and map and
+    firework-star tags, compared whole here.
+  - Missing animation roots and unsupported root weights: native error-handling parity and
+    confirmation against the reported server pack are incomplete, with no live replay.
+  - Shulkers, incomplete: attach-position snapping, peek-dependent collision bounds and a rendered
+    comparison with vanilla.
+  - Open: rendered qualification of server-modified skins, including standard 64-pixel appearances,
+    and matched in-game qualification of received skin transparency.
+  - Incomplete, with no matched retail comparison: every reference to an animation controller shares
+    one state (native: one each), and a tick chains up to `MAX_CONTROLLER_TRANSITIONS_PER_TICK`
+    transitions until it re-enters a state (native: at most one per frame).
+  - Effects animations schedule, incomplete, with no matched retail comparison of the
+    [offscreen flags, start delays and event order](docs/reference/actor-animation-clocks.md#start-delays-and-scheduled-effects):
+    `loop_delay` is ignored; a start delay runs on while its animation has no weight (native: pauses);
+    times fall on ticks (native: frames), scripts run before particles and sounds (native: after), and
+    a loop plays at most `MAX_CLIP_RESTARTS_PER_TICK` restarts a tick; offscreen flags read queries and
+    variables as zero (native: evaluated live). Timeline commands and entity events are skipped. Held
+    and worn models play no sounds or particles, and neither do vanilla's own animations and
+    controllers unless a pack ships them. An entity no pack changes takes effect names from every
+    vanilla version of it, not just the loaded one.
+  - The equipped-item tag query reads custom session tags for both hands. Other equipment
+    slots and comparison with retail on server-defined items remain open.
+  - The graphics-mode, pack-setting and bone-orientation queries read their idle zero: there are no
+    pack settings or bone transform readback yet. Loop-heavy scripts, rigs exceeding the shared
+    world budget and hardware frame-work acceptance are incomplete. The large-script per-actor
+    allowance is unverified against Bedrock.
+  - The slim skin's left leg drops the fetched geometry's mirror; public copies disagree on this
+    flag, and the target version's own `skin_packs/vanilla/geometry.json` is unverified.
+  - Unverified: the hurt overlay and invisible-carrier behavior of endermen's carried blocks and
+    snow golem pumpkins, the blocks' per-layer material and tint, and which part the pumpkins read
+    under a controller's alternate geometry.
+  - Minecart display blocks: their three-quarter block scale and pixel-offset placement are
+    provisional. Incomplete: exact native transforms, directional default states, overlays,
+    invisibility and slope/curve alignment.
+  - The iron golem and mooshroom additional-rendering layers remain unaudited.
+- [ ] `P4.4-LIVE-ACTOR` — Close spawn, movement, rotation and teleport ground-contact acceptance,
+  including correct player-origin conversion and frame interpolation. Keep visual eye height and the
+  protocol movement offset as separate owned facts.
+  - Minecarts: native client qualification of scaled/custom carts and slope/curve motion is
+    incomplete.
+  - Specialized projectile and vehicle movement, other remote-player packet modes, stance and riding
+    update timing, partially loaded terrain, and matched packet-stream replay acceptance are
+    incomplete.
+  - Player death visibility: original Zeqa acceptance is open.
 - [ ] `P4.5-ITEM-ACTIONS` — Close held items, actions, dropped items and viewmodel behavior,
   including remote/local playback and session lifecycle.
-  Ordinary third-person items select separate main- and offhand grips, including native
-  weapon sprites and custom-model icon fallbacks.
-  Decorated shield stacks retain their cloth base and ordered banner layers for inventory
-  icons, previews and both held hands. Pattern textures follow the active pack and recoverable
-  artwork caches. Dropped and framed shields use the authored static model and retain their
-  patterns. Custom model-part trees, glint shading, third-person shield idle poses,
-  blocked-hit feedback and broader visual acceptance remain incomplete.
-  Dropped crossed plants, lanterns, chains, torches, bamboo, coral fans, rails, leaf litter,
-  resin clumps, hooks, ladders, lily pads, sea pickles, candles and metal bars use their carried
-  sprites; falling blocks retain their world models.
-  Implemented dropped sprite families, including flower beds, shaped plants and eggs, use
-  their carried artwork. Spike icon faces and native transforms remain incomplete.
-  Other drop classes and native poses remain incomplete. Falling blocks retain their world models.
-  Dropped crossed plants, lanterns, chains, ladders, lily pads, sea pickles and powered rails use their carried sprites; falling blocks retain their world models.
-  Dropped crossed plants, lanterns, chains, bamboo, coral fans, rails, leaf litter, resin clumps,
-  hooks, ladders, lily pads, sea pickles, levers, vines, glow lichen and sculk veins use their
-  carried sprites; falling blocks retain
-  their world models.
-  Dropped crossed plants, lanterns, chains, torches, bamboo, coral fans, rails, leaf litter,
-  resin clumps, hooks, ladders, lily pads and sea pickles use their carried sprites; falling
-  blocks retain their world models.
-  Dropped crossed plants, lanterns, chains, ladders, lily pads and sea pickles use their carried sprites; falling blocks retain their world models.
-  Implemented dropped sprite families use their carried artwork; falling blocks retain their world models.
-  Ordinary model-class drops prefer carried geometry from matching terrain, with session
-  artwork taking priority. Final transforms, tinting and animation remain incomplete.
-  Implemented dropped sprite families use their carried artwork; falling blocks retain
-  their world models. Ordinary model-class drops use carried geometry matched to their
-  terrain source. Dedicated dropped block items share prepared held geometry and texture
-  tiles. Admitted session artwork takes priority. Other drop classes, native poses,
-  lighting, tint, animation and per-stack model state remain incomplete.
-  Held lecterns reuse the placed stand; their hand pose comparisons remain incomplete.
-  Held heads reuse the placed-head meshes and textures; their native hand pose, scale,
-  inventory preview and resource-pack geometry acceptance remain incomplete.
-  Held copper golem statues reuse the standing entity geometry with their oxidation artwork;
-  stack poses, eye lighting and native hand transforms remain incomplete.
-  Held maps submit server image updates over runtime pack paper in either hand.
-  Received map data remains available for the session; missing map data leaves only
-  the arms visible while the shared request is pending.
-  Framed filled maps wait for image data without displaying their inventory icon.
-  Native pixel comparisons, custom-paper transparency, narrow-aspect placement, decorations, explorer overlays,
-  nondefault inventory icon variants and third-person map presentation remain incomplete.
-  inventory fitting and resource-pack geometry acceptance remain incomplete. Inventory head
-  textures retain their unshaded brightness; camera, sizing and mob poses still need qualification.
-- [ ] Close pickup sound and copied-item flight across immediate server removal with
-  a version-matched rendered comparison.
-- [ ] Close custom block-item texture resolution, non-cube shapes, tinting, animation
-  and matched inventory/held-item presentation. Egg and frogspawn inventory items use their
-  carried sprites; remaining special shapes and animation still need matched comparisons.
-  Crystal and spike items use their flat carried sprites.
-  Framed cube items retain their authored carried faces and three-dimensional geometry.
-  Framed, dropped and held items try session block sheets, session icons, startup carried
-  geometry and startup sprites in order, continuing when construction, extrusion or device
-  atlas and mesh admission fails. Selection and upload share the same physical budgets.
-  Framed and dropped items compare complete cube-preferred and sprite-only preparations
-  using borrowed source costs before constructing artwork. Only selected models copy pixels
-  and retain their result. They choose the plan that draws more items, keeping cubes on a tie,
-  and count and log omissions. Capacity rejections reuse their decision until the budget
-  changes; invalid meshes stay rejected until their artwork generation changes.
-  Cache-pressure captures, frame pose comparisons and matched shaped and special-model
-  comparisons remain incomplete.
-  Hooks, eyeblossoms and pitcher plants use carried sprites in slots and either hand;
-  dropped eyeblossoms and pitcher plants remain incomplete.
-  Shulker previews apply each face brightness once.
-  Lectern previews turn their reading surface toward the viewer.
-  Furnace-family previews use their authored carried front faces.
-  Dried-ghast previews keep separate body and tentacle artwork and preserve the held model.
-  Sensor previews retain inactive tendrils and the calibration crystal with independent lighting.
-  Shrieker previews retain open inner walls, bone caps and a separate inner floor.
-  Large and small dripleaf previews use their distinct carried leaves and stems.
-  Small-dripleaf bitmap bounds still clip the overhanging left leaf tip; full silhouette
-  acceptance remains incomplete.
-  Barrel previews use a closed south-facing pose with authored face mapping and UV turns.
-  Piston previews use their carried body textures independently of placed geometry.
-  Crafter previews use an idle south-facing upright pose with authored face artwork.
-  Shared cube face sheets are bounded coverage.
-  Aux-only stacks use base block visuals only when aux cannot select a legacy block state.
-  Decoding legacy states without a retained block remains incomplete.
-  Firework-star previews preserve their mask artwork and per-stack colors.
-  Decorated pot inventory sides exclude the texture border; broader pose and tint acceptance remains open.
-  Block-model previews cull one-sided rear faces and preserve two-sided planes.
-  Glass-pane previews use thin plates with separate edges and retain their held sprites.
-  Lightning-rod previews select their unpowered upright pose.
-  Chorus plant previews show their carried protrusions without changing placed or held shapes.
-  Heavy-core inventory previews use their carried scale and screen offset.
-  Shelf inventory previews use their carried scale and position.
-  Azalea previews keep separate stems and open-bottom canopies.
-- [ ] Inherit every base-game image that server `item_texture.json` entries name without
-  shipping it. Session icons fall back to the world carrier's terrain layer only when that
-  layer is an exact copy of the source image: an untinted image of exactly one 16x16 tile.
-  Larger and animated block images, carried-only textures such as `textures/blocks/barrier`
-  and the `*_carried` leaves, and UI images still draw no icon; they need base images kept
-  at source resolution by path.
-- [ ] Draw an inventory icon for structure voids, the remaining pinned registry item
-  without one. Copper golem statue previews use the standing pack geometry, oxidation
-  artwork and eye layer; item pose metadata remains incomplete. Variant indices of
-  1.26.50 legacy icon rows (poplar boats, cushions) follow the atlas order but are not
-  confirmed against that client. Registry blocks without a named item (nether reactor
-  core, double slabs, wall signs) draw their implicit block item from the first canonical
-  state; vanilla uses the block's default state, which is not yet compared per block.
+  - Item registry component tags: retail handling of unqualified names and the tag count and byte
+    limits is unverified.
+  - Server-defined flat items: retail items flagged component based take the retail path (same rest
+    pose, different swing). Offset items ignore the options-gated view bob and any use animation
+    other than eating and drinking, and the inventory player preview ignores declared tables.
+    Unverified: winding under negative scales, and the field-by-field defaults for a partial
+    component and network arrival of a string value, which are inferred from the component loader.
+  - Shields, incomplete: custom model-part trees, glint shading, third-person idle poses,
+    blocked-hit feedback and broader visual acceptance.
+  - Dropped items, incomplete: spike icon faces, other drop classes, native poses and transforms,
+    lighting, tint, animation and per-stack model state.
+  - Incomplete: lecterns' held pose comparisons; held heads' native hand pose, scale, inventory
+    preview and fitting, camera, sizing, mob poses and resource-pack geometry acceptance; copper
+    golem statues' stack poses, eye lighting and native hand transforms.
+  - Maps, incomplete: moving-camera map-wall qualification, overflow beyond the atlas texture-side
+    budget, native pixel comparisons, custom-paper transparency, narrow-aspect placement,
+    decorations, explorer overlays, nondefault inventory icon variants and third-person map
+    presentation.
+- [ ] Close pickup sound and copied-item flight across immediate server removal with a
+  version-matched rendered comparison.
+- [ ] Close custom block-item texture resolution, non-cube shapes, tinting, animation and matched
+  inventory/held-item presentation, including the remaining special shapes.
+  - Framed items: native's shape-specific framed scales and turns and data-driven block display
+    transforms are incomplete.
+  - A later mid-session item registry drops custom block items derived from StartGame's `block_id`;
+    whether native does is unverified. The held rotation of versioned full-block geometry is
+    inferred from the placed geometry, not a native carried-block comparison.
+  - Custom blocks with server placing handlers wait for the server's updates. Matched native packet
+    and rendered comparisons are incomplete.
+  - A held repeat that fails locally sends at most one use per clicked block and face per tick;
+    native's per-target count of failed held uses is incomplete and unverified.
+  - Custom stairs, slabs and other partial shapes follow the aim ray; whether native grants them
+    build intention is unverified and incomplete.
+  - A held block state with no prepared art, such as a turned log or a facing stairs, holds its
+    item's base block, an incomplete approximation of native's exact state.
+  - Dropped eyeblossoms and pitcher plants are incomplete. Dried ghast tentacles draw with body art
+    when held or dropped. Small-dripleaf bitmap bounds clip the overhanging left leaf tip.
+  - Decoding legacy states without a retained block is incomplete.
+  - Open acceptance: held stairs, slabs, carpets, trapdoors, buttons, pressure plates, fences,
+    walls, fence gates and glass panes; animated carried materials and broader animated items;
+    matched shaped and special models; cache-pressure captures and frame pose comparisons; held
+    lighting and shapes; large catalogs; shared cube silhouettes and texture coordinates; the pack's
+    diagnostic artwork fallbacks; decorated pot pose and tint; and broader GUI coverage.
+  - The hotbar catalog comparison has open shape, artwork and item-variant differences; animated
+    dials and glint require phase-matched acceptance. Partial emissive faces and emissive-cube
+    census entries marked incomplete need acceptance.
+- [ ] Inherit every base-game image that server `item_texture.json` entries name without shipping
+  it. Session icons fall back to the world carrier's terrain layer only for untinted images of
+  exactly one 16x16 tile. Larger and animated block images, carried-only textures such as
+  `textures/blocks/barrier` and the `*_carried` leaves, and UI images draw no icon until base images
+  are kept at source resolution by path.
+- [ ] Draw an inventory icon for structure voids, the remaining pinned registry item without one.
+  Copper golem statue item pose metadata is incomplete. Variant indices of 1.26.50 legacy icon rows
+  (poplar boats, cushions) follow the atlas order, unconfirmed against that client. Registry blocks
+  without a named item (nether reactor core, double slabs, wall signs) draw their implicit block
+  item from the first canonical state; vanilla uses the block's default state, not yet compared per
+  block.
+  A custom block's declared `minecraft:icon` has no matched held-item capture, and drawing the
+  block when that icon's image is unavailable is unverified.
 
-Continuous cosmetic cloth uses shared vertices, fixed-step constraints, world-space
-inertia and contacts derived from the drawn body and worn armor. Cloth pins and
-mounts retract toward the bare torso and expand to clear equipped chest geometry.
-Vertical follow and damping restrain jump and landing motion. Hidden local cloth pauses;
-revealing it fits the fabric to the current body and armor without replaying hidden frames.
-Equipped motion is sampled only for a submitted world attachment or a visible HUD preview.
-Attachment selection, texture lookup and HUD vertex storage are reused on steady frames.
-Animated attachment poses recycle storage after readers release their frame, preserving
-retained poses. Self-collision, world collision, allocation-free fabric and preview particles,
-GPU animation playback and hardware performance qualification remain open.
-Ground-following pets have per-wearer movement, collision-shape grounding, one-block
-hops with checked flight paths and landings, heading-aware animated body clearance,
-obstacle steering and distance-driven gait playback.
-Idle clips settle into a sit
-and optional tricks. Missing terrain freezes the follower; ordinary blockage never
-teleports it. Owner teleports reset only onto checked ground. Broader terrain acceptance, swimming,
-flight, animation-triggered effects and performance qualification remain open.
-Restricted catalog ground effects emit alternating distance-triggered stamps and one-shot
-landing bursts for visible wearers. Hidden wearers stop emitting; their remaining particles retire immediately only when
-they are also outside the particle view. Visible trails finish normally. Local triggers use
-completed movement ticks; remote triggers use interpolated actor movement. Decals require
-continuous coplanar collision support and suppress effects at uneven terrain and ledges.
-Exact foot-pose timing and broader terrain and remote runtime acceptance remain incomplete.
-Paid cosmetic selections use session ownership from the API database and withdraw
-on disconnect or revocation. Unowned wardrobe tiles are dimmed with a lock badge
-and excluded from pointer and keyboard wear selection; production rollout
-qualification remains open.
+Cosmetics:
 
-Equipped cosmetic emitters also run in visible menu and HUD paper dolls using the
-shared particle engine and attachment poses. Catalog-wide, in-world interaction
-and performance qualification for these previews remains open.
-Video customization can hide other players' catalog cosmetics, companions and effects
-while keeping the local player's cosmetics visible.
+- Cloth, open: self-collision, world collision, allocation-free fabric and preview particles, GPU
+  animation playback and hardware performance qualification.
+- Ground-following pets, open: broader terrain acceptance, swimming, flight, animation-triggered
+  effects and performance qualification.
+- Ground effects, incomplete: exact foot-pose timing and broader terrain and remote runtime
+  acceptance.
+- Paid selections, open: production rollout qualification.
+- Paper-doll emitters, open: catalog-wide, in-world interaction and performance qualification.
 
-Player name tags use Java's standing player height before pose offsets, independent of
-server collision-box changes. Other actors retain their published label height.
-Name-tag budgets admit on-screen bounds before their caps, favor nearer labels and
-keep cosmetic labels complete. Ordinary on-screen anchors skip text measurement for
-visibility. Atlas text retains formatting and line slots, with guarded cell edges and
-repacking before UV publication. Capacity repacks reuse unchanged line pixels; font
-and palette changes invalidate them. Rejected label bounds stay cached independently
-of shared text layouts. In-world visual qualification remains open.
-Name tag colours compose after Enhanced and shader-pack world effects with the scene's
-depth, and translucent plates use over-compositing for scene alpha. Coplanar shadows
-and glyphs share the anchor depth to avoid rounding speckle. Local cosmetic
-colour selection uses actor identity. In-world visual qualification remains open.
-Upright player name tags keep Java's standing height before pose offsets; swimming,
-crawling and gliding players use their live height. Other actors retain their published
-label height. Tag eligibility uses always-show metadata or the shared crosshair pick.
-Camera distance controls server render limits and score range; passenger mounts keep
-their name without a score line. Depth testing honors sneaking and the nameplate flag.
-Matched rendered-frame qualification remains open.
+Name tags:
 
-Modern lingering effect clouds draw the potion emitter for non-dragon profiles and
-carry their packed effect color into its RGBA variables. Potion clouds emit every two
-ticks; dragon breath retains its five-tick emitter. Legacy emission and matched
-rendered-frame qualification remain open.
+- Open: in-world visual and matched rendered-frame qualification of placement, budgets, colour
+  composition and depth testing.
+- Background opacity is checked headless on Windows only, at 1280×720 and scale 1; other platforms
+  and display scales are unverified.
 
-Actor art keeps its alpha when every material drawing it alpha-tests, or any blends or
-lights by it; otherwise alpha rounds at 0.5. Generated declaration states cover the
-pinned entity material vocabulary except cushion. They preserve emissive body and
-invisible-eye alpha, culling, blending, depth comparison and target-channel writes.
-These states are provisional (older declaration, current behaviour unverified);
-current shader and rendered-frame qualification remain open. Cushion retains
-provisional rounding until its declaration is available. Invisible body and eye
-layers require the actor's render-when-invisible flag; material flags do not bypass
-that visibility gate.
-Frames with Equal-depth actor overlays keep actors on native rendering so pack
-vertex transforms cannot separate their depth surfaces. Paired dissolve materials
-retain their dedicated renderer contracts; applying their generated states to held
-and worn presentations remains incomplete.
-Each rig geometry routes to the texture its own selection draws, else the default
-branch. Whole-model material arrays and ternaries retain one controller layer and
-evaluate each material decision once, after activation and before authored part
-visibility. Render-controller expressions share frame dependency analysis, keeping
-camera-driven choices live between ticks. Dynamic per-bone material rules, selector
-admission and in-world qualification remain incomplete. The samples omit the iron
-golem's body controller; it is completed from the pack's default controller until a
-pinned pack defines it.
-Thrown tridents draw their pack model placed by the native flight rotation, with the
-item foil when enchanted. A trident with a present owner draws vanilla's loyalty rope
-strips, growing two segments for each tick it returns. Actors publish the native
-`variable.is_brandishing_spear` and `variable.charge_amount`: an item with the spear use
-animation brandishes while used and charges over ten ticks, and a non-player mob holding
-a trident brandishes it while it has a target, so the pack's third-person
-`brandish_spear` raises the arm. The rope's native material, a pack-renamed
-`loyalty_rope` texture, the native trident material and light sample point, pole-only
-bone selection and abstract-arrow motion seeding for tridents remain incomplete.
+Particles and actor events:
 
-Remaining qualification includes attachables and custom item models, action/use timing,
-projectile interpolation and shake, sleep/mount poses, name tags (including over
-oversized server cosmetics), capes, shadows,
-particles and equipment materials. Preserve existing accepted Java animation/cape/name-tag
-and combat-visual deviations described in [AGENTS.md](AGENTS.md).
+- Open: legacy emission, matched rendered-frame qualification of lingering clouds and legacy
+  LevelEvent selectors, matched dust-trail and spell-rainbow frames, and broader particle visual
+  qualification.
+- Open: matched redstone-ring/trail and white-cloud [particle
+  material](docs/reference/particle-materials.md) frames, and matched native captures of animal-feed
+  crumbs and remote drinking.
+- Actor event 60 after a baby is fed draws the crop-growth effect. This is provisional and
+  incomplete: the native effect, origin, count and any repetition need a version-matched vanilla
+  capture. BDS sends no event 76 when a fed or event-driven baby grows up, so that event draws
+  nothing.
 
-See [actor animation clocks](docs/reference/actor-animation-clocks.md),
-[projectile rendering](docs/projectile-rendering.md) and
-[presentation ownership](docs/architecture/client-presentation.md).
+Actor materials:
+
+- Generated declaration states are provisional (older declaration, current behaviour unverified) and
+  omit cushion, which keeps provisional rounding until its declaration is available. Open: current
+  shader and rendered-frame qualification. The collar dye weights that emissive masks and the `cat`
+  material carry are unverified.
+- Frames with Equal-depth actor overlays keep actors on native rendering. Applying the generated
+  states of paired dissolve materials to held and worn presentations is incomplete.
+- Of two entity layers at one depth the first stays, unless the material accepts an equal depth.
+  Unverified against native side by side: a shielded wither, whose blue shield layer this drops, and
+  flat unculled planes, such as the sniffer's. Incomplete: in the first-person hand a later layer
+  covers an earlier one at the same depth.
+- Per-bone selector admission and in-world qualification are incomplete. The samples omit the iron
+  golem's body controller; it is completed from the pack's default controller until a pinned pack
+  defines it.
+
+Item-use presentation:
+
+- Tridents, incomplete: the loyalty rope's native material, a pack-renamed `loyalty_rope` texture,
+  the native trident material and light sample point, pole-only bone selection and abstract-arrow
+  motion seeding.
+- Brushes: the 200-tick use duration is observed on BDS 1.26.61.1; its native registration is
+  unverified. The native first-person brush sweep (its translations, tilt, time divisor and angle
+  offset are unread) and a server-flag start of a brush taking its use duration are incomplete.
+- The native `variable.is_holding_spyglass` and `variable.is_tooting_goat_horn` flags are
+  incomplete; their items' use-animation registration is unread.
+
+Remaining qualification includes attachables and custom item models, action/use timing, projectile
+interpolation and shake, sleep/mount poses, name tags (including over oversized server cosmetics),
+capes, shadows, particles and equipment materials. The Latest Bedrock animation option needs a
+same-scenario retail comparison of its swings, hurt overlay, worn materials, glint, bob and tilt.
+Both Bedrock options' hand sway and airborne hand tilt also lack one.
+
+See [actor animation clocks](docs/reference/actor-animation-clocks.md), [projectile
+rendering](docs/projectile-rendering.md), [spawn-egg
+icons](docs/reference/retail-villager-eggs.md) and [presentation
+ownership](docs/architecture/client-presentation.md).
 
 ## Phase 5 — Interaction, inventory and UI
 
-Implemented: [chat, HUD and scoreboard state](crates/ui/src/lib.rs),
-[UI runtime and server forms](crates/client-ui/src/ui_runtime.rs),
-[inventory prediction and crafting](crates/inventory/src/lib.rs), and
-[menus and settings](crates/client-shell/src/menu.rs). The boxes track full acceptance
-across these existing features; they are not a list of missing screens or systems.
-Outgoing chat uses the session's login name and XUID. Server-authored actor names
-remain available for local presentation and text resolution.
-Empty display-objective packets clear their slot; scores remain only while another
-display slot references the objective.
-Gameplay mouse capture resumes after focus or occlusion returns when it was active
-before switching away. Screen ownership and focus-loss input clearing remain in effect;
-OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
+Implemented: chat, HUD and scoreboard state, UI runtime and server forms, inventory prediction and
+crafting, and menus and settings.
 
-- [ ] `P5.1-UI` — Close pack-driven UI, bounded text/draw work, formatting, scaling,
-  safe areas, focus/navigation and keyboard/mouse/controller/touch acceptance. Prove
-  stable retained resources and correct supported DPI/aspect behavior. Labels share primary/backup
-  face selection across measurement and painting; broader text acceptance remains open.
-  Native closed inventory binding, text measurement and layout run on a worker. Closed frames
-  serve a fixed allowance of texture metadata queries, and opening finishes pending work
-  before painting. Revision checks retain prepared results until their sources change.
-  Browser preparation and hardware warmup and first-open qualification remain incomplete.
-  Rounded JSON-UI chrome supports bounded analytic box shadows with cached geometry;
-  full menu visual and hardware frame-work acceptance remains open.
-  Client-owned panel collections support bounded four-column card grids with
-  item-scoped expressions, vector artwork and one-time guest requests to reveal filtered
-  items without rebuilding the catalog; hardware frame-work acceptance remains open.
-  Menu Cancel (`key.menuCancel`) is a remappable keyboard and mouse control that defaults to
-  the mouse Back button, as in vanilla. It cancels menus, containers, the bed screen, chat
-  popups, forms, player mod views, signs, credits, mob effects and emotes beside the fixed
-  Escape and platform Back keys, outranks a hotbar slot on the same button, and its keyboard
-  binding yields to focused text boxes; binding capture still accepts the button. Vanilla's
-  handling of a keyboard Menu Cancel inside text boxes is unverified, and cross-platform device
-  acceptance remains incomplete.
-  stable retained resources and correct supported DPI/aspect behavior. Tiled images
-  retain full coverage with bounded repeat geometry across cropped regions and sliced
-  borders; large collection admission and hardware frame-work acceptance remain incomplete.
-  stable retained resources and correct supported DPI/aspect behavior. Form JSON
-  container parsing and cleanup use heap stacks and accept line/block comments.
-  Form display strings retain ordinary long literal and translated text separately
-  from chat byte budgets. Structured text keeps its component/depth validation limits;
-  extreme structured-text and live rendered-form acceptance remain open.
-  The per-form expansion budget (`MAX_FORM_TEXT_EXPANSION_BYTES`), shared by all display strings
-  and their nested arguments, is an unverified parity bound.
-  Rendering text beyond `MAX_TEXT_BYTES` remains an unverified parity gap.
-  Tiled images retain full coverage with bounded repeat geometry across cropped
-  regions and sliced borders; large collection admission and hardware frame-work
-  acceptance remain incomplete.
-- [ ] `P5.2-HUD` — Close received text, titles, actionbar, toasts, survival/status HUD
-  and lifecycle behavior without leaking UI-owned input into movement.
-  Server language values decode newline and backslash escapes before text arguments
-  are inserted, preserving multiline HUD text. Broader HUD acceptance remains open.
-  The HUD paper doll retains its source geometry and samples its own GPU bone palette while
-  a screen shows another player renderer. Animation keeps the HUD topology and texture pages;
-  broader HUD and hardware frame-work acceptance remain open.
-  The inventory's live player renderer still draws the static preview model turned toward
-  the pointer; native renders the animated actor there, so that remains incomplete.
-  The keyboard Mob Effects binding (default Z) opens the pack's mob effect screen while
-  the local player has an effect, listing iconed effects in id order with potency and
-  `M:SS` or infinite timers; Escape, Back, the binding and its close button dismiss it, and
-  damage closes it. Vanilla's controller View-button and touch actions, which share the
-  press with toast interaction, the opening guard's unidentified player check, close-button
-  hover and list scrolling acceptance remain incomplete.
-- [ ] `P5.3-CHAT` — Close history/autocomplete, formatting, bounded UTF-8 editing,
-  clipboard, submission prefixes, command editing, rate limits and session/FIFO routing.
-  Verify third-party receive/send and disconnect behavior.
-- [ ] `P5.4-SCOREBOARD` — Close objective/score and boss-bar create/update/remove,
-  ordering, display positions, styles and stacking alongside titles/actionbar.
-- [ ] `P5.5-INTERACTION-COMBAT-INVENTORY` — Close targeting, mining/cracks, placement/use,
-  combat, hotbar selection, stack/network-ID reconciliation and container/crafting
-  prediction, acknowledgements, rollback and stale-session behavior.
-  Native block requirements now cover every catalog identifier, including no-tool
-  beds; recipe tags share the pinned native catalog. Custom block mining reads the
-  client's float `value` and item-specific overrides for every admitted state.
-  Malformed item entries never match, and conditions the client reads as zero keep
-  the base value; item-tag filters compile during session preparation for
-  allocation-free evaluation, and an unsupported filter matches no item.
-  Mining uncertainty leaves known physics and local placement prediction usable.
-  Mining states use separate storage and admission, preserving the physical state budget.
-  Complex Molang conditions, item-tag scripts and live custom-block mining acceptance
-  remain incomplete.
-  Server items' `minecraft:digger` speeds replace tool speed and harvest for blocks
-  matched by name or tag query; as in Bedrock, a descriptor without states that carries
-  a tag query matches by tags, even beside a name. Native block tags other than the pickaxe, axe, shovel
-  and hoe destructible tags are not carried yet. Serialized state restrictions compare
-  the target's prepared values in both palette modes. Unknown native tags and unsupported
-  queries stay unresolved, including under negation, and fall back to hand mining.
-  Custom tag sets stay unresolved when decoding drops entries. The decoder's 256-tag
-  and 256-byte tag limits are implementation bounds; removing them remains incomplete
-  parity work.
-  Complex legacy aliases, full native tags and general Molang remain incomplete.
-  Item registries keep every entry: a network ID repeated for a different item goes to the
-  later entry, as Bedrock maps IDs in packet order. Which components win when one
-  identifier repeats with different non-empty components is unverified (the later entry
-  is kept), and an identifier repeated under a second ID still keeps both IDs.
-  Digger tag programs are prepared off the frame thread at bootstrap and registry
-  replacement; replacements retain only active queries and session retirement drops
-  pending preparations before a new login.
-  Sword/shears speed rules,
-  effective item durability and live mining acceptance remain incomplete.
-  Block-action carriers retain every accumulated action in tick order.
-  Server-requested local swings retain their source and echo after inventory authority
-  when the arm guard admits them; unknown-source parsing, matched live ordering,
-  transport-batch acceptance and effect modifiers on authored item swing durations remain incomplete.
-  Recipe-book placement, availability and auto-crafting share exact ingredient allocation;
-  each ingredient draws from one concrete variant. Missing grid ingredients and their
-  result use distinct ghost cells in both renderers and retain hover names.
-  Shield recipe results retain their blocking timestamp in recipe admission, predicted stacks
-  and result declarations. Advertised banner application recipes match current workbench inputs
-  and preserve their output data. Patterned rendering, matched input/packet timing and broader
-  crafting and container acceptance remain incomplete.
-  Hover reports and actor use share the attack's game-mode actor cap.
-  Actor rays use loaded collision defaults, authoritative dimensions and scale, and
-  constructor pick radii. Attack, use and hover preserve the selected world intercept.
-  Ordinary actor picks retain the frame's ticked camera-actor position for the final pick-range trim.
-  Matched server-box packet acceptance remains incomplete. The survival
-  block-versus-miss bands at that cap, the creative cap's shortening by the pick ray and
-  actor occlusion of the block outline remain incomplete.
-  Desktop input retains every transition in a complete arrival batch, including
-  repeated attack taps. Held mining and placement follow the latest hand-action
-  press; releasing a button does not resume an older held action. Item charging
-  retains its separate use-button handling. Refused interaction admission and
-  comparative combat animation/audio latency acceptance remain incomplete.
-  Trading screens admit server offers and support purchases with manually placed inputs.
-  Automatic ingredient filling, trader experience, restock and demand-price transitions,
-  classic preview rich tooltips, and full item/container acceptance across trading layouts
-  remain incomplete.
-  Actor-use transactions precede held item use when component, held-item, offhand and
-  equipment-enchantment facts rule out every possible offering of an unmodified retail
-  item; only components the client maps to interactions can offer one. Actors with a
-  native interaction override (piglin, villager_v2, leash knot) or native component
-  (tripod camera), modified
-  items, missing behavior sources and unresolved filters, ride, trade, container, leash,
-  balloon, sit and trust callbacks retain conservative interaction handling.
-  Game-rule and property filters, item-tag conditions, dynamic group activation, ride
-  eligibility metadata, leash/balloon state and matched in-world interaction acceptance
-  remain incomplete; this correction closes no interaction gate.
-  Block-item purchases await an authoritative result preview to retain its block identity.
-  Adventure mining and placement follow the held item's CanDestroy/CanPlaceOn list, or
-  PrivilegedBuilder with an empty hand, before the Build/Mine grant. Denied block presses
-  report DenyDestroyBlock, an Attack swing, an abort and a missed swing. Creative presses
-  with a no-break item report their destroy request, start and abort. Both keep existing
-  mining cancellation ahead of the refusal. The immutable-world setting, the WorldBuilder
-  bypass, allow/deny/border blocks and live mining acceptance remain incomplete.
-  Server items whose `minecraft:shooter` draws start a held use that release ends;
-  shooters with ammunition entries or `charge_on_draw` remain incomplete.
-  Fishing rods predict a fresh-press swing and choose cast artwork from live hook ownership.
-  Line anchors follow the rendered built-in sprite tip; replacement-art tips, custom attachables
-  and exact cast/retrieve cadence remain incomplete.
-  Furnace quick moves retain admitted fuel facts for canonical-empty item descriptors;
-  explicit server fuel declarations keep priority. Named station responses retain
-  accepted stacks at their window indices. Broader custom-fuel and matched server
-  acceptance remain incomplete.
-- [ ] `P5.6-FORMS` — Close modal/menu/custom form navigation, validation, cancellation
-  and responses, including server-pack definitions, structured text, custom controls,
-  scaling and image/layout behavior against matched native views. Overlapping requests
-  keep the active form and answer busy, including reused IDs.
-  Answered button and custom forms retain their rendered surface for an explicitly provisional
-  250 ms handoff grace: a replacement received in that window swaps in place, otherwise the
-  surface expires while input edges stay consumed. Version-matched native timing and visual
-  acceptance remain open.
-  Busy cancellations retain every request through transport backpressure.
-  Custom forms retain control locks and publish enabled bindings for the current
-  game phase without removing locked response values; device acceptance remains open.
-  Server settings retain drafts across tabs and submit their final values when
-  settings close. Embedding their controls within the settings panel instead of a
-  separate form remains incomplete.
-  NPC dialogue actions expose command/URL labels and pointer hit targets through
-  their JSON-UI collection. Actor portraits, matched acceptance for larger action
-  lists and touch/console behavior remain incomplete.
-  URL images use the UI texture-file allowance; aggregate encoded-image cache bounds
-  and remaining image admission and download-deadline parity remain incomplete.
-  Data-driven UI (DDUI) data stores follow the server's replacements, path updates,
-  removals and update counters. Script `CustomForm` and `MessageBox` screens draw as an
-  OreUI panel over the world; one shows at a time, later requests answer `UserBusy`,
-  server closes, death and the close button answer with vanilla's reasons, and controls
-  write the paths and counters the server accepts. Panel geometry, Escape closing,
-  message-box layout, images, gamepad and touch input, pack-defined DDUI screens and
-  reloads remain incomplete; a matched native capture remains open.
-  URL images use the UI texture-file allowance. The download cache evicts its oldest
-  handed-off bodies beyond the aggregate byte budget while preserving display readiness;
-  atlas misses fetch released bodies again. Unclaimed bodies remain until first handoff.
-  UI-atlas residency and replacement invalidation remain follow-up work; image admission
-  and download-deadline parity remain incomplete.
-- [ ] `P5.7-PARITY-PERF` — Qualify combined chat, scoreboard, boss bars, inventory and
-  forms at supported scales/aspects and devices, with bounded memory and stable frame work.
-  Recipe-book projections validate each occupied ingredient source once across the catalog.
-  A container screen's data change splices the controls it left unchanged from the last
-  layout, so a drag-split step on the creative catalog places only the changed slots; a
-  screen whose scroll content fits (bar panel suppressed) still lays out in full on each
-  change, and hardware frame captures of drag splits remain open.
-  Inventory preparation retains unchanged bindings and measurements across late display inputs.
-  The first visible frame starts animations and defers scroll feedback to the following frame.
-  Binding refreshes reuse paths and named sources while template identity and order stay fixed.
-  Unchanged bound output keeps its laid-out draw nodes. Draw updates retain replacement buffers,
-  and immutable vertex arrays reuse storage only after every reader releases them.
-  First-open and repeated-open hardware timing and combined-screen acceptance remain open.
-- [ ] `P5.8-SETTINGS` — Close menu, control, video and persistence acceptance. Desktop
-  wiring alone does not establish native parity; language-specific scale dialogs,
-  safe-zone handling, service-controlled spacing and touch/console behavior remain open.
-  Settings search filters translated option labels, help text and input bindings across
-  categories, with editable results and category shortcuts. Desktop live input acceptance
-  remains open.
-  Social → Chat exposes the existing chat preferences, shared opacity, duration and
-  position controls, and one reset for all displayed Chat settings. Chat uses the bundled
-  Cinnangles Sans font without a typeface selector; font sizing applies directly and
-  obsolete saved typeface values are ignored. Chat and mention colors apply to decoded
-  message labels without changing server pack inputs. Mention tokens preserve surrounding
-  formatting and match the current local display name or the all-player mention. Full
-  live mention acceptance remains incomplete.
-  Emote filtering and narration remain unavailable and store preferences only.
-  Offline rendered fixtures cover the panel, values, palettes and reset confirmation;
-  live input acceptance remains incomplete. Font size 5–20/default 10 and spacing
-  0–100/default 0 remain provisional host ranges, without confirmed native defaults.
-  Social → Discord now exposes the Rich Presence master switch plus persisted privacy,
-  party-size, elapsed-time and join-request controls; each is applied to the Discord
-  activity payload and the panel has its own reset. Live Discord desktop acceptance and
-  native settings parity remain incomplete.
+Inventory sessions:
 
-The inherited interaction acceptance scope also includes full item identity and use phases,
-replacement/deferred releases, mounted inventory, sign filtering/length/structured text,
-native emote admission/cancellation/timing, overlapping dimension/respawn loading screens,
-and server-authored chat hover/input behavior. Respawn readiness retires the death route
-and pending retries independently of a later health refresh, in UI packet order; a later
-authoritative life-to-death transition opens a fresh route and withholds player input
-until respawn readiness, even when no respawn-search packet arrives. Dimension changes
-keep that hold and input ticks keep advancing. Regression coverage does not
-close live server, loading-screen or other-device acceptance. Keep native input state
-independent of custom emote playback and presentation-only changes.
+- Entity-backed storage closes beyond 11.5 blocks from its actor, confirmed live for the Hive shop
+  on Windows. The interaction association, native distance, tick timing and missing-entity behavior
+  are unverified.
+- Virtual containers: native close-handshake causes, duplicate-session handling and live server
+  qualification are unverified.
+- Multi-action requests: only partial moves have a pinned wire check. Open: gather wire evidence and
+  live shift-move, gather and follow-up drop qualification.
+- A version-matched retail equip packet comparison for built-in armor is unverified.
+- Items with unreadable user data keep their identity and count; a retail comparison, including the
+  data sent back for them, is unverified.
+- Stack merging, incomplete: vanilla keeps a few block items, such as slabs and leaves, apart by
+  block data, while Cinnabar separates them only by metadata. Open: a version-matched retail packet
+  comparison.
+- Creative group heads and tab order have no matched retail capture.
 
-Chat message Send controls resolve command text from an overlapping sibling editor.
-Missing, disabled or ambiguous message editors cannot submit the main chat draft.
-Live acceptance of name clicks, inventory opening, typing and history together remains open.
+Chat and HUD text:
 
-Ordered desktop interactions still need live input and overload-timing acceptance,
-global camera-sampling qualification, other input modes and device-specific chords.
-The bounded burst/neutrality recovery policy remains provisional. Per-frame admission
-regressions do not close the surrounding input, movement or interaction gates.
-Selection-only hotbar changes coalesce into the next tick's equipment announcement.
-Same-frame hand actions still announce their selection first; matching their complete
-native packet order remains incomplete.
+- Managed Chat, incomplete: signature verification, room visibility, matched filter behavior,
+  signing outbound chat on a managed session, and dropping legacy Text chat there as vanilla does.
+  Sending still uses authored Text packets.
+- Version-matched native scroll acceptance for open chat is unverified.
+- Popups, incomplete: the `ItemText` HUD element gate, the native popup and item-name background
+  for server HUDs, matched native popup lifetime, selected-item precedence and simultaneous
+  HUD-frame qualification.
+- Action-bar and tip text: HUD binding state across a mid-session pack reload has no matched retail
+  comparison. Open: matched native controller timing and rendered server HUD qualification.
+- OS Alt-Tab acceptance of mouse recapture on macOS, Windows and Linux is incomplete.
+
+- [ ] `P5.1-UI` — Close pack-driven UI, bounded text/draw work, formatting, scaling, safe areas,
+  focus/navigation and keyboard/mouse/controller/touch acceptance. Prove stable retained resources
+  and correct supported DPI/aspect behavior.
+  - Deferred bindings' JSON float variables, open: comparison with retail and the byte limit after
+    variable substitution.
+  - Open: broader text acceptance and matched native frames for [sliced
+    backgrounds](docs/reference/ui-sprite-seams.md). Oversized bitmap glyph placement is confirmed
+    in-game.
+  - Glyph sheets: vanilla draws exact sixteenths of an uneven sheet, so drawn cells can shift by
+    less than the leftover pixels. Matching that sampling and a native comparison are incomplete.
+  - Glyph limits, logged and incomplete parity: a frame needing more glyphs than two 1024² atlases
+    hold leaves some out; cells past two 4096² source pages, or over 1022 pixels, are left out; each
+    bitmap font keeps at most 64 MiB of cropped RGBA pixels and loses every later cell; files are
+    capped at 16 MiB. In browsers one large sheet, or the final packing, is a single uninterrupted
+    step, and the font merge at install stays on the main thread. Unverified: `join_part_timing`
+    with real server packs, compiled test results, frame captures, phone and browser memory, a
+    matched native width and placement comparison, and loading-completion timing against retail.
+  - Closed-inventory preparation, incomplete: browser preparation and hardware warmup and first-open
+    qualification.
+  - Retail comparisons are unverified for multi-pack UI document stacks, `$var` expansion in child
+    control keys, extreme item counts, resized Aseprite flip-books and render-gated animations with
+    slow-loading artwork.
+  - Open hardware frame-work acceptance: menus (and their full visuals), packet reactors and card
+    grids in mod panels, and tiled images, whose large-collection admission is also incomplete.
+  - Play tabs: stopping at the first and last tab is unverified against native, and the bumper hint
+    always reads LB / RB, not the connected controller's glyph.
+  - Menu Cancel: vanilla unassigns duplicates from every row in the layout on both remap and row
+    reset, while Cinnabar's other rows can still share a control or refuse the reset. Vanilla's
+    handling of a keyboard Menu Cancel inside text boxes is unverified. Open: closing containers
+    with a physical controller, compared with vanilla, and cross-platform device acceptance.
+  - Controller cursor in containers, incomplete: the sensitivity and hide-controller-cursor options,
+    LT and RT, on-screen text entry and mod overlays have no controller path, and on the item grid's
+    empty background X (`clear_hotbar_or_remove_one`) and Y (`container_reset_held`) do nothing with
+    the held stack. Unverified against vanilla: the stick deadzone, where the cursor starts, how it
+    is layered, splitting by holding A and Y over a cell doing nothing while a stack is held. No
+    physical controller or side-by-side capture has been compared.
+  - Controller Start: physical controller acceptance and vanilla's handling of a rebound Start are
+    unverified.
+  - Screen input goes to the scene on top when the frame began, Cinnabar's choice: where the
+    reference client updates its stack within a frame's input is unverified. Incomplete: routing
+    launcher menu input, mod panels, consent and modal input through the scene owner instead of
+    their own checks, touch and gamepad device acceptance of the owner, and per-press ordering of
+    modifier changes: an Alt release and Ctrl+V within one frame type `v`.
+  - Open forms resolve again when the last-used device changes, while the reference client appears
+    to choose the `$` variables only when it creates or reloads a screen; the retail comparison is
+    unverified. `$pocket_screen` stays false because there is no UI profile option, gamepad presses
+    still reach form button mappings as keyboard input, and the gameplay router can report a
+    connected but idle gamepad while a screen is open.
+  - Unverified text limits: Bedrock's NPC text component limit and rawtext depth limit (16 here),
+    the per-form expansion budget (`MAX_FORM_TEXT_EXPANSION_BYTES`) and label layout bounds
+    (`MAX_LAYOUT_TEXT_BYTES`, `MAX_WRAP_LINES`). Open: extreme structured-text and live
+    rendered-form acceptance.
+  - Large server images use 32 slots up to 512 pixels and 4 up to 1,024, incomplete parity because
+    vanilla loads each as its own texture: a fifth 1,024-pixel image shrinks to 512 pixels, large
+    images past the 36 slots to a 256-pixel copy, images with no slot or page left are not drawn,
+    and original-image sheets stay resident until the pack changes. Slot memory and upload cost on
+    phones and in browsers are unmeasured, and the retail comparison is unverified.
+- [ ] `P5.2-HUD` — Close received text, titles, actionbar, toasts, survival/status HUD and lifecycle
+  behavior without leaking UI-owned input into movement.
+  - Locator bar: distance-dependent icons, legacy color selection, XP/anvil/enchanting timing and
+    exact projection are provisional and incomplete pending native-reference and rendered-frame
+    acceptance. Incomplete: a tracked waypoint whose actor unloads falls back to the last
+    server-sent position, where vanilla keeps the last live one; and a matched retail comparison of
+    players leaving or changing dimension.
+  - Vignette: its ambient light reads the sky light at the camera, where vanilla averages the drawn
+    chunks that sky light reaches; it fills its control, where vanilla fills the screen; and what
+    advances vanilla's sleep value is unverified. These and the retail visual comparison are
+    incomplete.
+  - Pack cursors in the HUD hide the crosshair only when title, subtitle or action-bar text switches
+    them and their size, not their position, puts their art where the crosshair's is. Incomplete:
+    Bedrock draws every pack cursor, so an always-on one hides the crosshair only there, and one
+    whose size moves its art adds a second crosshair only there. Retail was compared only with a
+    title-switched cursor of the crosshair's size; other sizes, off-center or clipped controls,
+    always-on cursors, and the subtitle and action-bar switches are unverified.
+  - Open: native [toast audio](docs/reference/toast-audio.md) timing and matched live achievement
+    notification acceptance.
+  - Input tokens and emoticons: only the 16 Xbox and 3 mouse emoticons are listed, at code points
+    from community documentation, unverified against the game's list. Not implemented: other vanilla
+    emoticons, a pack's own `font/emoticons.json` (its code-point key is unverified), left-stick
+    direction tokens, the light-variant tokens, touch icons (touch names the keyboard bindings with
+    text) and the vanilla key-name table.
+  - `font_type: "smooth"` labels, open: live acceptance; sizing has no matched native capture.
+  - Label wrapping, trailing newlines and the resulting server-form height: the retail comparison is
+    unverified.
+  - Label backup faces: for characters a kept face lacks, native draws `?` or a box and replaces
+    controls; Cinnabar draws sheet or fallback glyphs and no controls. Shipped faces cover
+    characters the native ones lack. Spaces and line feeds in pack faces, blank sheet cells and the
+    edit-box caret are unmatched; container, book and launcher carets count as label text.
+  - Paper dolls: sizing the GUI model atlas from its content within the device's texture-layer and
+    byte limits is incomplete; on overflow cubes keep thumbnails, held items their sprites, and the
+    doll omits flames or an unplaced armor texture. Open: other entity material modes and
+    menu-controller layer acceptance.
+  - A screen's live player renderer replaces the head's orientation without re-evaluating the actor
+    as native does, so Molang reading the look rotation sees the world's (incomplete). Open:
+    rendered and hardware acceptance of its second palette, and broader HUD and hardware frame-work
+    acceptance.
+  - Mob effect screen, incomplete: native touch hit-area and toast precedence qualification, the
+    opening guard's unidentified player check, close-button hover, list scrolling and target-device
+    acceptance.
+- [ ] `P5.3-CHAT` — Close history/autocomplete, formatting, bounded UTF-8 editing, clipboard,
+  submission prefixes, command editing, rate limits, session/FIFO routing, and third-party
+  receive/send and disconnect behavior. Vanilla's grid rule in the full-height
+  `chat.auto_complete_panel` is unidentified: a built-in pack override rests Bedrock Chat Input
+  completions on the input bar, but server-restyled chat screens list them from the top. Vanilla's
+  `...` row for a truncated list is not drawn.
+- [ ] `P5.4-SCOREBOARD` — Close objective/score and boss-bar create/update/remove, ordering, display
+  positions, styles and stacking alongside titles/actionbar. Only packs that author a `scoreboard`
+  control restyle the sidebar; one that only reuses the row templates gets Java rows. A side-by-side
+  retail comparison of pack-restyled sidebars is unverified.
+- [ ] `P5.5-INTERACTION-COMBAT-INVENTORY` — Close targeting, mining/cracks, placement/use, combat,
+  hotbar selection, stack/network-ID reconciliation and container/crafting prediction,
+  acknowledgements, rollback and stale-session behavior.
+  - Custom block mining: complex Molang conditions, item-tag scripts and live acceptance are
+    incomplete.
+  - `minecraft:digger` speeds: native block tags other than the pickaxe, axe, shovel and hoe
+    destructible tags are not carried yet. Unknown native tags and unsupported queries fall back to
+    hand mining. The decoder's 256-tag and 256-byte tag bounds are incomplete parity work, as are
+    complex legacy aliases and general Molang.
+  - Item registries: which components win when one identifier repeats with different non-empty
+    components is unverified (the later entry is kept), and an identifier repeated under a second ID
+    keeps both IDs.
+  - Sword/shears speed rules, effective item durability and live mining acceptance are incomplete.
+  - Server-requested swings, incomplete: unknown-source parsing, matched live ordering,
+    transport-batch acceptance and effect modifiers on authored item swing durations.
+  - Crafting, incomplete: matched native smithing-trim request timing, patterned shield rendering,
+    matched input/packet timing and broader workstation, crafting and container acceptance. Repair
+    recipes craft nothing locally for undamaged pairs, enchanted or named copies, copies differing
+    in metadata and items declaring `minecraft:repairable`, and the predicted result shows no
+    durability bar; native parity for these is incomplete.
+  - Transfers exceeding the wire action budget need deferred multi-batch handling; matched transfer
+    timing and broad custom-container acceptance are incomplete.
+  - Actor picks: advancing remote actors on elapsed time during local pauses is provisional.
+    Incomplete: parity across pauses and resumption, the matched retail comparison of attack-range
+    boundary bands, and matched server-box packet acceptance.
+  - Attacks: server-driven item cooldowns have no matched retail comparison. Incomplete: vanilla
+    reports a held touch miss, refused interaction admission, and comparative combat animation/audio
+    latency acceptance.
+  - Trading, incomplete: automatic ingredient filling, trader experience, restock and demand-price
+    transitions, classic preview rich tooltips, and full item/container acceptance across trading
+    layouts.
+  - Tooltips: equipment stats lack native captures confirming line order, colour and the knockback
+    resistance unit, and native acceptance for each equipment family. Shulker box contents under a
+    numeric ID, or a retired name missing from the client's alias table, are left out as unknown;
+    the selected-item label does not list contents yet; and a matched retail tooltip capture is
+    missing. JSON text-object lore is shown raw, and lore keeps the 32-line cap. Slot `#hover_text`
+    [lacks](docs/reference/item-display-names.md#hover-text-read-by-server-packs) enchantment,
+    attribute and description lines, vanilla rarity and component name colours.
+  - Actor-backed storage: the 1,024-cell bound is not a verified native limit. A server's handling
+    of stack requests and responses for cells above 255, which carry only the low byte, is
+    unobserved. An auto-place press sends a take, whose equivalence to native's request and
+    per-frame cost at 1,024 cells are unverified.
+  - Pack radio tabs over storage cells, incomplete: a member with neither a forced nor a
+    named-collection index stays a cell click, where native checks its own component, and a group
+    that reappears shows its default for one frame. Native holds this state per component.
+  - Actor use: actors with a native interaction override or component, modified items, missing
+    behavior sources and unresolved filters, ride, trade, container, leash, balloon, sit and trust
+    callbacks keep conservative handling. Incomplete: game-rule and property filters, item-tag
+    conditions, dynamic group activation, ride eligibility metadata, leash/balloon state and matched
+    in-world interaction acceptance.
+  - Adventure and Creative edit rules, incomplete: Immutable-world off, border blocks, the refusal
+    effect at the block centre, the destroy check's pre-scan block bypass, scanning past unloaded
+    cells and live mining acceptance.
+  - `minecraft:shooter` items with ammunition entries or `charge_on_draw` are incomplete. A zero use
+    duration on food or drink takes the standard 32-tick consume time; native handling is
+    unverified.
+  - Fishing, incomplete: the bite's client-side downward hook impulse is not applied (hooks have no
+    client motion); in-world comparison with a native capture, replacement-art line tips, custom
+    attachables and exact cast/retrieve cadence.
+  - Planting: matched native and after-fix in-world planting/eating captures are outstanding.
+    Solid-surface planting on undeclared blocks and legacy block-name aliases such as `grass` are
+    incomplete.
+  - Furnaces: broader custom-fuel and matched server acceptance are incomplete.
+- [ ] `P5.6-FORMS` — Close modal/menu/custom form navigation, validation, cancellation and
+  responses, including server-pack definitions, structured text, custom controls, scaling and
+  image/layout behavior against matched native views.
+  - Animated layout: anchored offsets, widget- and pointer-owned controls and everything under them
+    stay on the paint path; their layout composition is incomplete. Containers, other generic
+    screens, chat, menus and mod surfaces animate size and offset at paint. Space freed by
+    `destroy_at_end` is not given back to its stack. `%cm`/`%sm` and keyword endpoints, complex
+    child/sibling dependencies and native-view acceptance are unverified. No retail or matching
+    Cinnabar capture exists of the event, loop or render-wait cases, or of an animated server HUD or
+    toast.
+  - Performance acceptance is open: the `server_form_edits` benchmark's `grow_*` and
+    `settled_scroll` cases have not run, and animated HUD ticks have no benchmark. While a fitting
+    scroll view hides its bar, a frame places the whole form.
+  - Answered forms keep their surface for a provisional 250 ms handoff grace. Open: version-matched
+    native timing and visual acceptance.
+  - Open: device acceptance of custom form control locks, and embedding server settings controls
+    within the settings panel instead of a separate form.
+  - NPC dialogue: fallback text is read once when the screen opens, ignoring later actor data, and a
+    dialogue for an unknown or non-NPC actor opens instead of being ignored. Incomplete: actor
+    portraits, matched acceptance for larger action lists and touch/console behavior.
+  - Cyclers, page indicators and tooltip triggers have no matched retail capture. An on-screen
+    button's `global`-scope press reaches only cyclers; vanilla feeds it back to every control.
+  - Command blocks, incomplete: the minecart command block editor, command autocomplete, the paste
+    button (Ctrl+V pastes), Ctrl+A selecting its text, the profanity filter on shown text, the
+    unicode-to-ASCII command input map, moving focus to the box on maximize and the gamepad-only
+    close-button layout. Whether the native clipboard route adds a limit below the edit box's
+    capacity was not read.
+  - Data-driven UI stores are provisional and incomplete: the variable naming, index spelling,
+    stale-counter rule and removal scope are unverified against the 1.26.70 client, and a removal
+    naming a prefix, such as a whole screen instance, is rejected. Also incomplete: panel geometry,
+    Escape closing, message-box layout, images, gamepad and touch input, pack-defined DDUI screens,
+    reloads and a matched native capture.
+  - URL images, incomplete: UI-atlas residency, replacement invalidation, and image admission and
+    download-deadline parity.
+- [ ] `P5.7-PARITY-PERF` — Qualify combined chat, scoreboard, boss bars, inventory and forms at
+  supported scales/aspects and devices, with bounded memory and stable frame work.
+  - Recipe-book record and memory limits remain provisional pending comparison with matching Bedrock
+    builds.
+  - A container screen whose scroll content fits lays out in full on each change. Open: hardware
+    frame captures of drag splits.
+  - Open: a retail comparison of reopened panels, and first-open and repeated-open hardware timing
+    and combined-screen acceptance.
+- [ ] `P5.8-SETTINGS` — Close menu, control, video and persistence acceptance. Open for native
+  parity beyond desktop wiring: language-specific scale dialogs, safe-zone handling,
+  service-controlled spacing and touch/console behavior.
+  - Interrupted fullscreen entry: X11 reports the request before the window manager applies it, so
+    its settle confirmation is incomplete. Open: native compositor failure acceptance.
+  - Storage: localized pack names use the English pack fallback. Open: live Windows input and
+    matched native storage acceptance.
+  - Open: desktop live input acceptance of Video tabs, settings search, favorites and individual
+    resets.
+  - Social → Chat: full live mention and live input acceptance are incomplete. Emote filtering and
+    narration are unavailable and store preferences only. Font size 5–20/default 10 and spacing
+    0–100/default 0 are provisional host ranges, without confirmed native defaults.
+  - Social → Discord: live Discord desktop acceptance and native settings parity are incomplete.
+
+Inherited interaction acceptance also covers full item identity and use phases, replacement/deferred
+releases, mounted inventory, sign filtering/length/structured text, native emote
+admission/cancellation/timing, overlapping dimension/respawn loading screens on live servers and
+other devices, and server-authored chat hover/input behavior. Keep native input state independent of
+custom emote playback and presentation-only changes.
+
+Open: live acceptance of chat name clicks, inventory opening, typing and history together.
+
+Ordered desktop interactions need live input and overload-timing acceptance, global camera-sampling
+qualification, other input modes and device-specific chords. Incomplete for block picks: exact
+1.26.50 confirmation, the touch-option input remap and live client/server reach captures. The
+bounded burst/neutrality recovery policy is provisional.
+
+Incomplete: the full native packet order of coalesced hotbar announcements and same-frame hand
+actions. Confirmed gap: a press during an accepted item release expires. A queued attack press takes
+the newer slot; native's order for that case and its mouse-wheel path are unverified.
 
 ### Held block placement
 
-Held placement retains complete ordinary/liquid frame picks in arrival order and consumes
-that buffer once before simulation. Repeats refresh bounded stored intercepts, preserve
-eligible original-hit fallback, and may retry later observations while the unchanged
-native deadline remains due. Locked-line support does not receive a second centre-distance
-filter. Ordinary and liquid queries retain their availability independently. Refreshed
-indirect support can become a direct top-face hit. Placement shares the same upcoming-tick
-item category cooldowns with air use and starts them only after transport admission.
-Regression coverage includes buffered aims, bounded float segments, same-tick retries,
-category expiry and actor lifetime/streaming boundaries. The focused app and domain
-suites pass. A headless local-server bridge comparison reproduces the old fall and keeps
-the fixed player supported; live native-client and wider placement acceptance remain open.
-Direction/face/intercept retention, repeat timing and reset behavior across slot/item
-changes, unavailable selection and deferred presses still need confirmation. Empty hands
-and hoes or pickaxes send due crop attempts even when local use fails, allowing server-owned
-harvesting. Other unpredicted item-specific uses remain suspended to preserve success timing. Bucket repeat eligibility and prediction of
-item-specific uses on blocks remain incomplete. Preserve the explicit incomplete scope in the
-[held-placement reference](docs/reference/held-block-placement.md).
+The [held-placement reference](docs/reference/held-block-placement.md) lists the incomplete scope.
+Open: live native-client and wider placement acceptance.
 
-See [inventory ownership](docs/architecture/inventory.md),
-[launcher/UI ownership](docs/architecture/launcher-ui.md),
-[OreUI](docs/oreui.md) and [desktop settings evidence](docs/evidence/desktop-video-settings.md).
+- Boat and raft use takes the liquid hit unless a block with a verified local use is hit first.
+  Incomplete: other uses that depend on the held item or block state, such as a cauldron or dry
+  ground seen through water by a boat, go to the liquid. Native also predicts a successful boat use.
+- Direction/face/intercept retention, repeat timing and reset behavior across slot/item changes,
+  unavailable selection and deferred presses need confirmation.
+- Incomplete: bucket repeat eligibility and prediction of item-specific uses on blocks, which stay
+  suspended except crop attempts.
+
+See [inventory ownership](docs/architecture/inventory.md), [launcher/UI
+ownership](docs/architecture/launcher-ui.md), [OreUI](docs/oreui.md) and [desktop settings
+evidence](docs/evidence/desktop-video-settings.md).
 
 ## Phase 6 — Online product surface
 
-Online services are implemented. Startup requires login facts and PlayerSpawn;
-radius replies remain ordered play updates without holding startup. Complete
-acceptance still covers authenticated
-server/Realm/friend-world joins, transfers, reconnect/disconnect, account switching,
-presence, invites and required-pack failures. Preserve transport/session identity
-and keep actual account details out of captures and reports published with PRs.
-Leaving closes old ingress immediately and releases buffered session payloads off the
-menu frame. Uploaded panorama faces remain ready during gameplay while their CPU pixels
-are released. `CINNABAR_LEAVE` records menu GPU completion separately from background
-retirement. Regression coverage fences immediate reconnect attempts; displayed-frame and
-reference-hardware leave latency remain unqualified.
-The Worlds tab lists LAN worlds after friends' worlds while it shows: NetherNet discovery
-and RakNet pings to loopback and each interface's broadcast address, NetherNet rows first,
-expiring after 5 s and 10 s. Rows join over the transport that found them. The tab's vanilla
-placement and row labels, the RakNet IPv6 targets, the hardcore flag of RakNet pongs, own-server
-and cross-list deduplication, and live acceptance against vanilla hosts remain open.
-Core transfer/disconnect terminals can abandon unfinished join preparation; ordinary
-preparation and presentation readiness remain required for a successful join. Live
-server latency impact and the complete transfer acceptance matrix remain unqualified.
+Open: complete acceptance of authenticated server/Realm/friend-world joins, transfers,
+reconnect/disconnect, account switching, presence, invites and required-pack failures. Preserve
+transport/session identity.
 
-Server pack acquisition, handoff and stack composition no longer impose fixed archive-count
-or compressed-byte quotas. Saved server lists retain every imported entry. Declared sizes,
-identity, digests and framing remain validated. Experience selections preserve service errors
-and wait for the account core result. Complete featured-server acceptance remains open:
-large-pack preparation can be slow or fail, and sparse startup terrain can leave loading open.
-Server language loading retains every readable English and selected-locale layer without fixed
-table, entry or process quotas, and folds inserted keys to ASCII lowercase. Unreadable sources
-and allocation failures are diagnosed without discarding other definitions. Complete pack-content
-acceptance remains open. Local imports, decompression, UI/text expansion and other admission limits
-or compressed-byte quotas. Safe member paths have no added byte cutoff; server manifests
-and default member reads retain complete declared content. Manifest subpack lists have no separate
-row-count cutoff; server and local loading share the existing field validation and device-tier
-selection. Native runtime and device acceptance for larger subpack lists remain open.
-Explicit subscriber limits and large-content live and performance acceptance remain open.
-Saved server lists retain every
-imported entry. Declared sizes, identity, digests and framing remain validated. Experience
-selections preserve service errors and wait for the account core result. Complete
-featured-server, menu and gameplay qualification remains open, including large-pack
-preparation and broader sparse-startup coverage.
-Server handoff keeps the advertised UUID and version for stack selection when a valid
-archive's manifest names another identity; local imports and library selections still match
-exactly, preserving numeric array versions through import and installed-pack admission.
-Pack version components use the supported 16-bit range; format-version arrays narrow their
-components before parser selection, and versions below the first parser slice are rejected.
-The matching Gophertunnel transfer change and broader live acceptance remain incomplete.
-Local imports, decompression, UI/text expansion, language memory and other admission limits
-still need version-matched verification; the limit inventory closes no whole-client parity gate.
-Pack JSON whose value tree could need more than 1 GiB is refused before parsing, so a
-small archive cannot inflate into an allocation abort; that memory bound is an unverified limit.
-Pack JSON preserves raw control characters inside strings, including multiline manifest
-descriptions, through the shared parser used by local import and installed-pack admission.
+NetherNet:
 
-Cosmetics require live authenticated multi-account acceptance, catalog/motion envelope
-coverage, supported slot/ownership enforcement, player-preview acceptance and hardware
-qualification. Payments and moderation remain incomplete; rollout must respect API/client
-compatibility. Existing catalog content is owned by the API repository.
+- NetherNet is the only transport. A server without HTTP signaling reads offline and cannot be joined,
+  and a gathering assigned `DEFAULT` (RakNet) is refused. Unverified against retail: addressed-server
+  joins and the handling of `DEFAULT`.
+- A refused relay config request, or one past the unverified 10 s implementation bound, leaves a
+  join on local ICE candidates.
+- Confirmed gap: Cinnabar drops the relay config's TURN URL and never relays a join, while vanilla
+  can relay when no direct path exists. The `lunar-bedrock/turn/v6` fork's 300 Try Alternate
+  handling is unverified against live Xbox TURN allocation. Realm, friend and raw NetherNet joins
+  likewise keep only their signaling's STUN URLs. Open: NAT and relay-only join acceptance.
+- The 5 MiB SCTP receive window comes from libwebrtc source and BDS's dcsctp build; the client
+  binary's window is unverified.
+- Host candidates: a STUN family that resolves the server but cannot reach it holds the offer for
+  pion's 5 s timeout. Confirmed gaps: deprecated IPv6 addresses are gathered, and vanilla's cap on
+  IPv6 networks per session is not applied because its configured value is unverified. Also
+  unverified: a version-matched comparison with retail's host candidates, the Windows client's
+  adapter rule, and vanilla's server-reflexive gathering and offer timing.
+- Open: displayed-frame and reference-hardware leave latency (`CINNABAR_LEAVE`), live server latency
+  impact and the complete transfer acceptance matrix.
+- The Worlds tab lists and joins NetherNet LAN worlds. Unverified against retail: the tab's
+  placement and row labels, and joins to vanilla hosts. Incomplete: skipping the player's own hosted
+  world and worlds already listed as friends' worlds.
+
+Realm membership: the leave endpoint follows community references, not a native capture. Incomplete:
+live remote acceptance and leave, pending-invitation acceptance, subscription creation, multiplayer
+permission admission, service-specific errors, the native confirm popup's button labels, and OreUI
+placement parity for Leave.
+
+Server packs and featured servers:
+
+- Local imports, decompression, UI/text expansion, language memory and other admission limits need
+  version-matched verification. Pack JSON whose value tree could need more than 1 GiB is refused
+  before parsing, an unverified limit.
+- A signed-in headless client joined and rendered Lifeboat from the featured catalog on protocol
+  2259; retail packet bodies and timing are unverified.
+- Large-pack preparation can be slow or fail, and sparse startup terrain can leave loading open.
+  Open: complete featured-server, menu, gameplay and pack-content acceptance, native runtime and
+  device acceptance for larger subpack lists, explicit subscriber limits, and large-content live and
+  performance acceptance.
+- Incomplete: the matching Gophertunnel transfer change for advertised pack identity and broader
+  live acceptance.
+- Provisional: an active global pack with an unencrypted server pack's UUID and version is read in
+  its place. The core downloads the server's copy unless an installed one, active or not, also
+  matches its size. The retail comparison is missing.
+
+Java Edition resource pack import (`java-resource-pack`) has no vanilla counterpart. It holds at
+most 1 GiB of pixels, an implementation bound.
+
+- Compass and clock strips under the Java item name in a Bedrock pack are a provisional
+  approximation.
+- No pinned Java source checks the Java side of the name tables and flipbook list.
+- Incomplete: dye-masked TGA targets (leather armour and items, firework charges), whose alpha
+  encoding has no Java equivalent, Java animation metadata, models, block states, fonts, sounds,
+  languages, entity and GUI textures beyond armour and the HUD, and OptiFine features other than the
+  overworld sky are ignored. Open: import from Java launcher folders and live rendering acceptance
+  with real Java packs.
+
+Cosmetics need live authenticated multi-account acceptance, catalog/motion envelope coverage,
+supported slot/ownership enforcement, player-preview acceptance and hardware qualification. Payments
+and moderation are incomplete; rollout must respect API/client compatibility.
 
 ## Phase 7 — Local worlds
 
-Local worlds use the Go server integration. Qualify creation, offline play, reload,
-import, persistence and hosting/session teardown. The accepted local-world scope does
-not establish full vanilla world-generation parity. Dragonfly supports only flat terrain;
-natural terrain requires BDS.
-Create and edit forms persist BDS advanced, multiplayer and cheat options through a shared
-catalog and generated server properties and level data. Settings' in-game Game section saves
-changes and sends supported live changes through the BDS console. Metadata save failures restore
-confirmed values and show a retry message in Game; failed console writes show a next-start notice.
-Save replies refresh all confirmed settings and retain newer pending selections. World toggles keep
-keyboard and gamepad focus across value changes. A successful save clears superseded errors for its
-settings, while unrelated save failures remain visible. Live edits remain pending until a successful
-server exit. Default game mode and default player permission changes still wait for the next
-start; live application of these settings remains an incomplete parity gap. Pack and experiment
-configuration, hardcore, flat presets, Education Edition, operator status for a signed-out or
-offline-fallback host, the in-game Personal Game Mode and Multiplayer section, and live acceptance
-of every option on supported platforms remain incomplete.
-The Android translated runtime supplies a loopback route and passes two consecutive offline
-transport, signed-out login and spawn checks in an ordinary Android 15 emulator app sandbox.
-Signed-in local HTTP joins retry once with local identity when account services fail before transport
-or the launcher's own server reports missing verification keys; other rejections and external or
-transferred servers retain their authentication policy. Player-data continuity between account-backed
-and local identities, offline acceptance in the full APK and physical-phone retesting remain open. Other BDS hosts can still
-offer no NetherNet route with every external interface down, producing an explanatory error.
-Local HTTP and LAN joins include client loopback ICE candidates. Full offline play of native
-BDS worlds is still a confirmed gap: without a non-loopback network interface BDS
-offers no NetherNet route, so the join fails with an explanation instead of connecting.
-Startup logs report milestone elapsed times and child-process CPU time when available.
-Native and translated BDS startup overlaps host-profile loading and confirms any changed
-operator grant before reporting running; container servers still resolve it before launch.
-Saved BDS worlds start only on an explicit open. Leaving requests a save and stop immediately;
-reopening waits for the previous server's save and cleanup. Android setup still prepares reusable
-startup code in an isolated temporary world. Full APK and physical-phone lifecycle acceptance,
-battery cost, startup profiling and the ten-second join target remain open.
+All player local worlds use BDS; see [local worlds](docs/local-worlds.md). Existing Dragonfly saves
+stay listed but cannot be opened or converted, and Android export is unavailable. Qualify creation,
+offline play, reload, import, persistence and hosting/session teardown across supported platforms;
+this does not establish full vanilla world-generation parity.
 
-See [local worlds](docs/local-worlds.md).
+- World options: console write success does not confirm the server applied the player mode.
+  Incomplete: experiment configuration, hardcore, flat presets, Education Edition, operator status
+  for a signed-out or offline-fallback host, the in-game Personal Game Mode and Multiplayer section,
+  native settings parity, and live acceptance of every option on supported platforms.
+- World packs, incomplete: a notice for a dependency the file lacks, and picks made while creating a
+  world on Android. Pack file size and entry limits are ours, not known vanilla limits. Unverified:
+  delivery of a world's resource packs to the local client, and retail's handling of nested add-on
+  archives, pack dependencies and list order.
+- The offline Android join report lacks a reproduced failure or session log.
+- Confirmed gap: without a non-loopback network interface, native BDS (unlike Android's translated
+  runtime) offers no NetherNet route, so offline play fails with an explanation.
+- Open: player-data continuity between account-backed and local identities, battery cost, startup
+  profiling and the [Android runtime](#experimental-hosts-and-extensions) acceptance.
 
 ## Phase 8 — Audio, polish and packaging
 
-Qualify audio admission, spatial playback, music and lifecycle behavior on supported
-platforms. Missing source music/ambience requires lawful local input or the documented
-fallback; do not bundle game assets to fill gaps.
-Native audio follows changes to the system default output on its owner thread, retaining
-active and queued sounds across output replacement and retrying unavailable devices.
-The sound-definition catalog matches the current sample-pack pin; compiler coverage
-checks a UI sound and guards the manifest associated with the sound-definition digest.
-Automated transport tests cover switching and recovery. The polling cadence is provisional;
-native switch timing and live Bluetooth/platform acceptance remain incomplete.
-Startup sound prewarming prioritizes routed attack and player-hurt samples, including
-their finite alternatives within the prewarm byte budget. Comparative combat sound
-latency, server-pack prewarming and physical output latency remain incomplete.
-Actor attacks voice the player's no-damage, critical or strong attack sound on the frame
-they are sent, and the local server sends that sound only to other players. Damage
-prediction counts the held item and its enchantments as zero, so Weakness II or stronger
-with a weapon is incomplete. Custom `minecraft:swing_sounds` overrides and critical hits
-on non-mob ordinary actors such as leash knots remain incomplete.
+Qualify audio admission, spatial playback, music and lifecycle behavior on supported platforms.
+Missing source music/ambience requires lawful local input or the documented fallback.
 
-Block sound materials resolve from pack entries, then base server components, then a
-stone fallback. Per-permutation sound components and matched native fallback
-qualification remain incomplete.
+Audio:
 
-Complete clean-install, first-run asset preparation, update/install recovery, startup
-and crash diagnostics, packaging and platform acceptance. Required carriers must pass
-validation; retain only the explicitly permitted diagnostic/optional fallbacks.
-Non-authoritative camera movement requires developer-control or acceptance support.
-Packaging builds reject `--freecam` and `--auto-fly` and omit their movement system.
-First-run setup retains extracted resource versions, bound to their pinned archive hashes,
-so compiler updates reuse source packs while rebuilding stale carriers. Packaged upgrade and
-rollback acceptance of this reuse remains incomplete.
-Menu launches validate required startup artwork before entering the event loop. Static interface preparation overlaps renderer setup. World CPU assets prepare after the first completed menu frame, while GPU owners and world pipelines prepare on workers during the idle menu. Vulkan persists its driver pipeline cache. Before joins are admitted, the retained local appearance and pending catalog results adopt the validated default skin when no player or catalog image was selected. Native launch latency and the first ten frames' hitch budgets still need hardware acceptance.
-Desktop startup feedback starts without waiting for its loading window and uses the menus' stepped GUI scale and saved offset. Android has an asset-independent starting theme and activity overlay. Feedback retires after a completed destination-interface frame. Desktop and Android-emulator recordings confirm feedback and handoff to the first menu with prepared assets. The game activity's UI thread waits on the game thread until its event loop starts, and Android reports the app as not responding after 5 s; the setup activity therefore loads the startup carriers before starting the game activity. Interface and renderer preparation and the first frame still run inside that wait, so moving them out of it, low-end-phone acceptance and broader device acceptance remain pending.
+- [Output recovery](docs/reference/audio-output-recovery.md) is confirmed on the affected ALSA
+  machine; the initial backend failure cause is unknown. The polling cadence and the three-second
+  outage threshold are provisional. Incomplete: native switch timing, live Bluetooth/platform
+  acceptance, and live acceptance with a real unavailable output and of the [troubleshooting
+  guide](docs/audio-troubleshooting.md)'s per-distribution steps.
+- Confirmed gaps in OreUI interface sound: the drawer open and close sounds, hardcore toggle sounds
+  and the uneventful-navigation reject. A gamepad button aliased to a control and a held touch's
+  release are unverified, and touch on a server list section sounds at once instead of after the
+  resting delay. Open: audible capture of these clicks.
+- Whether jukebox records pass the 16-block start gate is unverified.
+- Incomplete: [overall audio admission budgets](docs/reference/audio-polyphony.md), native voice
+  stealing, matched server-melody listening, comparative combat sound latency, server-pack
+  prewarming and physical output latency.
+- Attack sounds: damage prediction counts the held item and its enchantments as zero, so Weakness II
+  or stronger with a weapon is incomplete. Custom `minecraft:swing_sounds` overrides and critical
+  hits on non-mob ordinary actors such as leash knots are incomplete.
+- Per-permutation block sound components and native qualification of the unnamed-block stone
+  fallback are incomplete.
 
-The setup and crash windows use Apple's Game Controller framework on macOS for controller
-buttons and hotplugging, including controllers unavailable through HID compatibility.
-HID-only controllers retain their existing backend, with duplicate native delivery suppressed.
-Gameplay enables Bevy's controller device plugin. Physical Xbox controller acceptance on
-macOS, including gameplay input, remains incomplete.
+Complete clean-install, first-run asset preparation, update/install recovery, startup and crash
+diagnostics, packaging and platform acceptance.
 
-Linux crash capture tolerates unreadable thread stacks and preserves available registers
-and other threads' stacks.
+First run and updates:
 
-Linux updates support writable AppImages and extracted AppDirs, including `install.sh`
-installations, with verified extraction and startup rollback. Packaged Linux update and
-rollback acceptance on a desktop remains incomplete.
-Updates settings keep channel selection, fresh checks, measured download progress and
-restart actions together. Explicit older-channel switches retain signature and hash checks,
-require a restart action and bind consent to the installed version and build.
-Packaged channel-switch and downgrade acceptance on macOS, Linux and Windows remains incomplete.
-Launching a retained Linux manual download can offer installation into the existing
-script-managed AppDir, after revalidating its signed manifest and image. End-to-end
-desktop acceptance of this recovery path remains incomplete.
+- Open: packaged upgrade and rollback acceptance of source-pack reuse, and packaged channel-switch
+  and downgrade acceptance on macOS, Linux and Windows.
+- Windows MSI updates prepare carriers at launch, not in the background as on macOS and AppDirs.
+  Open: packaged update acceptance and frame-time captures of a game running beside the background
+  build.
+- Writable AppImages and extracted AppDirs, open: packaged update and rollback acceptance on a
+  desktop, and end-to-end installs of a retained manual download into an existing AppDir.
+- Open: clean-install and displayed-frame acceptance of the Raspberry Pi ARM64 AppImage across
+  supported Pi models.
+- Open for the Linux x86-64 Flatpak: clean-install, login, rendering, local-world, import, Discord
+  integration and update acceptance inside the sandbox, and a stable-release Flathub submission.
 
-Windows runtime executables use `asInvoker` manifests and allow both normal and elevated
-launches. Native Windows startup, update and crash-restart acceptance remains incomplete.
+Ownership gate: packaged launches need a store install or a Microsoft account signed in through
+Cinnabar's own app (`CINNABAR_MSA_CLIENT_ID`); [`ownership.rs`](crates/launcher/src/ownership.rs)
+has the rules.
+
+- The gate is on for Windows and for Android devices with a usable Play. macOS and Linux wait for
+  the client ID, which needs Mojang's approval of Cinnabar's app; iOS needs an in-game gate, as it
+  has no first-run window.
+- Windows: with both Gaming Services and the game missing (AtlasOS), the store source is dropped and
+  the client stays ungated until the account source exists. Its marker is a registry value anyone
+  can set.
+- Android: there is no account source yet, so devices without a usable Google Play stay ungated. A
+  probe that cannot read Play keeps the gate on and refuses as unverifiable. Amazon Appstore copies
+  cannot pass until that signer is pinned. Before API 30 an `adb` install naming Play as its
+  installer passes, and a Play install carried over from Android 10 fails until Play updates or
+  reinstalls it.
+- No release has qualified the account path against real accounts (owned, Game Pass, Java-only,
+  child, non-owner), the Windows source against a current Store or Xbox app install, or the Android
+  source on Play and sideloaded devices across API 26–35, with the setup screens at large font
+  scales.
+
+Graphics startup:
+
+- Bootstrap windows' platform-preferred graphics API, open: affected Intel driver and dual-GPU
+  acceptance.
+- Android startup, resume and terrain rendering on physical devices are unverified. On a Xiaomi Pad
+  6, recheck that the depth-writing liquid pipeline compiles and water renders.
+- Adreno GLES skips robust buffer access and the wgpu GLES backend emits no shader bounds checks, so
+  an out-of-range buffer index in vertex pulling or a shader pack is undefined behavior. Verify GLES
+  startup, water and lava on the device that reported it. The EGL backend can panic after a failed
+  swap or when another thread holds its context past 6 s.
+- Android Auto's switch to GLES after a crash while world pipelines compile behind the menu is
+  unverified on phones: a Vulkan driver crash there, then closing the app and a low-memory kill
+  during loading, neither of which should switch. Android 8 to 10 report no exit cause, so two
+  unfinished startups in a row select GLES there; verify those too.
+- Opt-in Windows OpenGL is unverified on hardware, both presentation and in-world. [Linux
+  OpenGL](https://github.com/cinnabar-mc/cinnabar/issues/3345) needs window surface recovery.
+- Particle atlas tile update retries, open: low-memory desktop GPU acceptance.
+- Open: native Windows startup, update and crash-restart acceptance, including device-loss recovery
+  on affected hardware.
+
+Launch feedback:
+
+- Native launch latency and the first ten frames' hitch budgets need hardware acceptance.
+- Android first-run setup is confirmed only by a scripted emulator fixture. Interface and renderer
+  preparation and the first frame run while the UI thread waits on the game thread, which Android
+  reports as not responding after 5 s. Pending: moving them out of that wait, a clean-install run
+  with real downloads on a phone, and low-end-phone and broader device acceptance.
+- Known setup issue: a setup activity waiting at the consent or ownership prompt holds the
+  process-wide setup lock, so a second one opened in another task stays on its startup screen until
+  the first closes.
+
+Input devices:
+
+- Open: physical Xbox controller acceptance on macOS, including gameplay input.
+- Android gameplay asks for pointer capture from both the mobile input plugin and the hybrid path;
+  merge them into one requester and remove the unreachable activity mouse forwarding. Incomplete:
+  device acceptance with Bluetooth and USB mice and keyboards and Xbox, PlayStation and generic
+  controllers, and controllers whose right stick uses `AXIS_RX`/`AXIS_RY`.
+- iOS device acceptance is incomplete, including mouse delta and scroll directions and scales,
+  pointer-touch deduplication, Enter handling in focused text fields, and micro-profile controllers.
 
 ## Experimental hosts and extensions
 
-- Browser/Android implementation and CI checks do not close their complete join, pack,
-  transfer/reconnect, input/UI, audio, memory or hardware-performance acceptance matrices.
-  Built-in shaders avoid forwarding matrix parameters between functions to prevent an Adreno
-  Vulkan compiler crash. Startup is confirmed on an affected Adreno 660 device; broader Android
-  rendering acceptance remains incomplete. Carrier texture pages hold at most 1,024 layers to fit
-  Mali's array limit. Server block overlays reserve every base carrier page before allocating
-  device-bounded shards; world textures, fallback faces and carried items share page/layer addresses.
-  Mali and PowerVR adapters cull terrain on the CPU without compiling the cull kernels.
-  The compute cull lost the device on a tested Mali phone, and a Galaxy A04 / PowerVR GE8320
-  tombstone shows a driver shader compiler abort. Mali Vulkan devices create one pipeline at a
-  time because a Mali-G57 tombstone showed the driver compiler faulting while two threads compile
-  pipelines. Later Mali-G57 tombstones fault the same way with only one thread compiling. Arm's
-  r51p0 offline compiler faults on the model and transparent terrain vertex programs because
-  bool struct members merge across returns. Those flags are now `u32`, and a test keeps
-  terrain structs free of bools. Mali phones have not confirmed the fix, so these vendor
-  workarounds and target-device visual acceptance stay incomplete. Terrain has a
-  four-storage-buffer layout for constrained devices, with CPU culling and shared actor and hand bone endpoints. Unsupported graphics devices return a
-  startup error through the desktop dialog or Android activity. Shader packs report a load error and
-  keep native rendering when their helper kernels exceed the device's per-stage storage budget.
-  The compact table still needs paging when its combined sources exceed one storage binding.
-  Headless native-GPU fixtures compare completed terrain coverage across direct and indirect
-  draws and both storage layouts, including occlusion toggles and removal/reupload controls.
-  Native Android fixtures also capture completed frames through ADB, using the adapter's limits
-  while constraining the storage budget. Proprietary Adreno Vulkan drivers use direct terrain
-  draws after indirect draws produced empty frames on Adreno 619 and 750. Both devices pass the
-  coverage, occlusion and reupload fixtures with this fallback; PowerVR GE8320 also passes.
-  Mali-G57, Mali-G78, Mali-G715 and PowerVR DXT fixture pipeline compilation failed before
-  completed frames. Shader translation now separates logical Function/Private allocations from
-  host buffer layouts and preserves either advertised image-robustness feature. Composed terrain
-  programs validate for Vulkan 1.1 and 1.3 with bounds checks enabled, and host terrain pixels
-  remain unchanged; physical-device validation of these compiler fixes remains open.
-  Intel DX12 drivers older than the `24.x` branch also use direct terrain draws: HD Graphics 520
-  with driver `23.20.16.4905` faulted in counted GPU-cull draws and drew no opaque terrain with
-  CPU-culled indirect draws. The fallback is unconfirmed on that hardware, and the version bound
-  is from one report.
-  Full-app terrain streaming, shader-pack compatibility and fallback performance acceptance
-  remain incomplete across physical devices.
-  Android packages the Dragonfly local-world server and resolves it from the APK's native-library
-  directory. APKs include a translator and pinned, cached guest runtime, with BDS the default
-  for new worlds. An Android-adapted GNU runtime starts BDS, creates
-  and saves a world, shuts down cleanly and reopens it in a target-SDK-35 test app on an
-  Android 15 VM with SELinux enforcing.
-  Production protocol login and spawn also pass with an extended diagnostic deadline, including
-  two consecutive runs with all external interfaces down. Translation requests stronger x86
-  memory ordering, adds a loopback route and uses Android's resolver for host names. Earlier
-  startup aborts leave reliability acceptance open. Full APK, physical-device, offline lifecycle,
-  performance and 4/16 KB compatibility acceptance remain incomplete.
-  Legacy and reverse name lookups still use the native resolver; only `getaddrinfo` uses Android's resolver.
-  Setup refreshes a private export of Android's default accepted certificate authorities and supplies it
-  to the translated server's TLS stack. An emulator check confirms the server reads the bundle;
-  its effect on service authentication and startup time needs acceptance;
-  the ten-second startup and join target is unverified.
-  The guest library is downloaded directly and hash-checked, with valid cached copies reused;
-  the source archive is needed only by the build toolchain.
-  Translated code is cached for the matching server and packaged runtime, with later starts
-  loading it without rewriting it at each stop.
-  Android asset setup downloads the server and prepares reusable startup code in an isolated
-  temporary world before reporting Ready. The first saved-world open uses that prepared code;
-  the same server and runtime reuse it across worlds, and updates invalidate it. Missing game
-  assets and cancellation still block client startup. Local-world preparation failures are logged
-  and allow the client to start for remote play or Dragonfly; BDS opens can run uncached without
-  another scratch preparation. Cache writes are skipped before creating a file if
-  they would exceed the 512 MiB cache budget or leave less than 512 MiB free. Physical-phone timing, shutdown, storage
-  and executable-cache acceptance remain incomplete.
-  Pipeline loading prepares single-sample coverage before switching to Performance.
-  The in-world Balanced-to-Performance transition retains the scene and settings in an Android VM capture; physical-device and startup-cost qualification remain incomplete.
-  Android restores immersive system bars on resume, window focus and keyboard dismissal,
-  while preserving keyboard control. Device-window regression coverage does not close
-  physical-phone navigation, cutout or gameplay acceptance.
-  Android pack, mod, skin and cape imports open the system document picker and copy the
-  chosen documents into app cache storage before importing them, then release each copy after
-  import or rejection. Mod update downloads stage in app-owned storage. Mod installation uses a
-  no-overwrite rename instead of a hard link, which Android forbids; device acceptance and skin
-  chosen documents into app cache storage before importing them. Mod installation and resource-pack
-  cache publication use a no-overwrite rename instead of hard links; device acceptance and skin
-  imports that need a sibling geometry file remain open.
-  Keep browser gesture activation and background work within the host's event-loop rules.
-  Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. The default joystick-and-crosshair layout uses proportional movement/action centers and height-based sizes. Touchscreen settings offers a touch-control layout draft with dragging, alignment guides, snapping, grid, touch-accessible Undo/Redo, Save, Cancel and Reset; saved positions drive both artwork and hit regions. Mods with the controls grant add up to four labelled buttons each (sixteen shown) in the dropdown's button style; taps complete on release inside the button, reach only the owning mod's next frame, and placements persist by button id in the same editor. The sensitivity curve, movement/action parity, alternate touch profiles, remapping, cutout handling and physical-device layout acceptance remain open.
-  Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. The touch Use button admits block placement and held repeats through the shared block-use handler. The sensitivity curve, movement/action layouts, alternate touch profiles, remapping, customization, cutout handling and device layout acceptance remain open.
-  Menu scroll regions and chat history accept captured finger drags; swipes cancel pending taps, and form slider gestures retain their own control. Native gesture calibration and full route/device acceptance remain open.
-  Menu text editors request platform keyboards again on field changes and retaps. Android keyboard overlap reduces the UI layout viewport and reveals unchanged menu focus after resize. The People drawer filters the current friend list by gamertag. Global people lookup, gameplay text entry, full composition support and device IME acceptance remain open.
-- The iOS IPA (`docs/ios.md`) runs each Go core in-process from a linked C archive and loads
-  carriers injected into the bundle. On an iPhone 18 Pro Max (iOS 27) it launches full screen,
-  renders with Metal, signs in and joins servers, including a Java shader pack; servers that
-  send large packs need the increased-memory-limit capability. The 120 Hz display link and
-  Game Mode have no device evidence yet. Safe-area insets are not applied, so the Dynamic Island
-  can cover HUD edges, and there is no render-scale option for the native 3× drawable. Touch,
-  soft-keyboard entry and keyboard overlap remain unverified. Chat requests the iOS software
-  keyboard. Shader packs compile on a background thread on iOS, with cooperative heap and
-  time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
-  On-device first-run preparation,
-  native crash capture, clipboard, link opening, local worlds and mods (no JIT) remain
-  unavailable.
-- Local mods and server experiences still need runtime/input isolation, reload/reorder/
-  removal, consent, custom screen transitions and media qualification. Unmeasured shared
-  Ordinary touch controls take focus only after a completed tap, preserving manual scroll positions during pending swipes.
-  Menu text editors and Android in-game chat request platform keyboards again on field changes, chat opening and retaps; the platform Back key cancels chat and inventories at its place among keys and acts as a fixed Menu Cancel elsewhere. Android reads keyboard overlap from the active activity to reduce the UI layout viewport and reveal unchanged menu focus after resize; failed geometry reads warn once and temporarily use zero overlap. The People drawer filters the current friend list by gamertag. Global people lookup, sign and book text entry, Back during gameplay, chat IME composition, full composition support and device IME and Back acceptance remain open.
-- The reusable Dragonfly client-part helper offers bundles and typed wire v2 messages;
-  the local server imports the same implementation. Explicit world notices fence
-  messages before notice admission until the client acknowledges that specific
-  notice and invoke the existing client-part epoch callback, including
-  same-dimension-type transfers. Size-bounded notices bypass data credits when their
-  epoch exceeds the last acknowledged notice; equal and older epochs drop silently.
-  Acknowledged epochs advance before transport handoff, allowing the next notice
-  during a pending flush. Only acknowledgments of queued notices bypass server data
-  credits; replayed acknowledgments consume the normal budget. One connection-owned state machine queues
-  every committed admission, including repeated placements in the same instance, and
-  publishes notices in order when active. Acknowledgments retire notices through their
-  admission revision; aborting a preparation preserves every committed notice. Messages
-  remain fenced until preparation ends and the notice queue is empty. Write failures
-  end the optional session without retry timers. A two-world example uses upstream Dragonfly. Cold-client bundle hosting, generated application
-  Go message bindings and live multi-client transfer qualification remain incomplete.
-  during a pending flush. Only the outstanding notice's acknowledgment bypasses
-  server data credits; replayed acknowledgments consume the normal budget. The
-  server coalesces rapid transfers to the latest desired world, sending its next
-  notice only after the outstanding acknowledgment arrives and keeping messages
-  fenced throughout. Write failures end the optional session without retry timers. A two-world
-  example uses upstream Dragonfly. Cold-client bundle hosting and live multi-client transfer qualification remain
-  incomplete.
-- The Bevy-free `launcher-host` service owns mod-library scanning, imports, file removal,
-  update replacement and ordered publication. The app connects menu actions and supplies
-  canonical package validation, registration edits and retirement acknowledgements.
-  The Mods settings list starts with compact headers and opens one whole card at a time;
-  actions and permission details remain inside that card. Permission customization offers
-  Grant all when no grants are enabled, and Revoke all when any grant is enabled.
-  Packet mods that read world data
-  need complete chunks, so their connections disable the blob cache on both login legs.
-  New packet grants take effect after reconnecting; sessions without packet mods retain
-  caching. Live server qualification remains incomplete.
-  Local mods and server experiences still need runtime/input isolation, reload/reorder/
-  removal, consent, custom screen transitions and media qualification. Source polling
-  reuses immutable source bytes and verified packages while their selected files retain the
-  same identity and change timestamps, with content revalidated every two seconds (four
-  normal polls) to catch writes with unchanged metadata on every platform. Local frame fuel
-  overruns retain committed output and recover admitted code with committed preferences on
-  the bounded loading lane; consecutive overruns quarantine the guest, and a successful frame
-  resets the count. Other guest traps still quarantine immediately. Live overrun recovery
-  qualification remains incomplete. Unmeasured shared
-  blur, element blur, route exits and current-world visual integration remain incomplete.
-- Granted mod input exposes raw physical holds, player bindings and finalized per-key
-  gameplay admission. Both held lists retain the 64-key cap with deterministic truncation;
-  overflow can differ from native gates. Desktop routing regressions cover consumption,
-  rebind quarantine, UI ownership and device changes; live input qualification remains open.
-- Generic resolved action filtering exposes synchronous module verdicts, retained
-  releases and lifecycle reconciliation; timing and rates belong to modules, and
-  attack and use pulses reach it as repeats. Local weather overrides retain
-  transactional host APIs. Granted actor reach requests set the local pick and attack
-  distance within the API bound, preserving attack eligibility, obstruction checks and
-  ordinary block reach. These contracts have offline behavior coverage; populated-world
-  interaction and rendering acceptance remain incomplete.
-  Client parts now share personal-mod retained drawing, procedural materials, immediate
-  primitives and local environment imports, with signed asset reads and an optional frame
-  callback. Camera anchors admit celestial-scale scenes without terrain residency.
-  Drawing authority and current actor identities bind together before initialization or any
-  callback; unbound and stale contexts are refused. Session teardown, epoch actor
-  context, actor-only snapshots, staggered initialization,
-  fair frame callbacks and expanded triangle limits have regression coverage. Bundle
-  admission and helper failures revoke only their producer; paused dispatch continues
-  completion polling, and temporary culling preserves retained mask selections. Actor
-  references stay live during callbacks and partial snapshot transfers. Native actor
-  liveness admits references and mask selections independently of culling or prior
-  publication; only confirmed despawns or world rebinds revoke them. Completion
-  discards and counts stale actor references and their dependent draws without
-  stopping the bundle. Declared bundle files are packaged once across screen,
-  texture and drawing asset lists. Guest
-  drawing imports share the receiver's per-bundle draw ceiling. Legacy scene objects,
-  retained placements and immediate primitives share one immutable presentation
-  snapshot and combined draw and triangle limits. Scene-only changes stream through
-  that same atomic publication boundary. Immediate
-  primitives share one admitted list whose allocation ranges survive layer merging.
-  One frame publisher rebuilds anchor availability from all current contributors,
-  including server-only configurations. One allocation ledger per bundle
-  covers drawing, every view's resident instance capacity, masks and media textures;
-  retired storage releases charges without new guest snapshots. Immediate and retained
-  buffers defer growth until old storage retires when both allocations cannot fit together.
-  Block-grid geometry and mesh clips have versioned contracts and resource admission.
-  Grids reuse terrain meshing, native atlas and lighting, and share unchanged section
-  output after edits. Bounded workers prepare meshes, GPU arenas and transparency order;
-  clips intersect visible masks and give their contents independent depth. Async admission
-  errors reach personal mods and helper client parts. The example exercises a three-by-three
-  chunk view with lava and has headless acceptance captures. Hardware frame-cost qualification
-  remains incomplete.
-  Atmosphere and shader packs share time-override precedence:
-  capture pin, personal mod, client part, then authoritative server time. Headless planet /
-  star-cube rendering and F9 teardown are captured; hardware performance qualification
-  remains incomplete.
-  Source-driven mod projects generate typed Rust/Go messages, direction-checked sends
-  and handlers on both halves, registry confirmation,
-  compile-checked asset constants and paired `.cmod` packages through `devtool mod new/build`.
-  Typed block/item declarations generate server registration and ordinary packs; installation
-  feeds the existing local-server hosts, and `mod run` builds an isolated development loop.
-  Each recipient retains messages, media, input and state in one callback queue during
-  registry negotiation. Generated confirmations retry after send-budget refusal and
-  expire with their connection or world epoch. Incompatible registries receive the server
-  fingerprint and visibly stop the client part, clearing its queued callbacks.
-  A shared Rust/Go rate contract charges
-  native epochs and encoded fragment sizes, rejects impossible control batches, and
-  reserves acknowledgment exemptions for outstanding notices. Confirmation replays
-  the latest queued state once, then all callback kinds follow FIFO order through a fair recipient scheduler;
-  traps preserve later queued work, stale world callbacks are discarded,
-  and queue overflow visibly stops the affected part.
-  Full rendered development-loop, complete server-helper delivery and personal-renderer port acceptance remain incomplete;
-  see [mod projects](docs/modding/src/appendix/paired-projects.md).
-  Server Experience block storage and player focus use bound world instances, with opening
-  generations that invalidate stale callback work and migration from dimension-keyed stores.
-  Server WIT 0.8 adds registered world definitions, instance creation/unload, typed scoped state,
-  player observations and a transfer coordinator with departure epochs and source recovery.
-  Coordinator moves, native teleports, sampled world swaps and reconnect placement use one admission path.
-  Its session-pinned transport fences old input and sends; same-instance transfers explicitly
-  synchronize position. Client-part activation shares that session's preparation and acknowledgment
-  fence, which is retired on disconnect. Relocation state clears on every exit; a failed optional
-  notice ends client-part authority without blocking native placement or later transfers.
-  Pending logins stay separate from admitted sessions,
-  so rejected duplicates preserve the connected player’s transport. Player saves resolve stable
-  instance identities with a default-spawn fallback. Pending logins reserve their destinations
-  through the handshake and revalidate before spawn; completion or failure releases only that
-  login’s reservation. Unload also respects connected players and prepared transfers.
-  Unload completes idempotent resource release after unbinding, even if its caller is cancelled.
-  Durable records use synced atomic replacement; validated world metadata stays untouched.
-  Opening fresh temporary terrain discards stale placement records and refunds their quota while
-  retaining scoped state. Shutdown drains leave callbacks before store flush and world closure, including after worker cancellation;
-  interrupted callbacks stay owned for drain retries, and undelivered final leaves fail the drain.
-  Host cancellation retires the interrupted helper without consuming guest strikes or restart attempts;
-  only guest budget and protocol failures consume strikes, while transport failures recover separately.
-  Leave writes need no live world. Player callbacks retain the world tick captured with each observation.
-  Server WIT 0.9 adds instance simulation ticks and cancellable timers through the existing
-  callback queue, with unload pause, opening fences and counted overflow.
-  Server WIT 0.11 adds registered entity resources and actor identities, world-owned
-  generation-bearing handles, staged server movement and metadata, seats, steering and ordered
-  entity events. Spawn handles retain their ordinal across coalesced block writes; teleports
-  publish the requested velocity after repositioning. Moving actors retain the old chunk lease
-  until framework membership migrates on the next entity tick; missing destinations retry
-  independently of entity ticks. Actor and seat state are
-  process-local; unload releases their chunk leases. Live removal callbacks retain surviving
-  entities; closed openings retain historical observations and scoped private cleanup writes.
-  Historical callbacks cannot spawn actors or change worlds.
-  Collision declarations must fit the packet's centered width and height, with Rust and Go
-  checked against shared cases; replicated scale applies to the dimensions once.
-  Built-in appearance lookup has offline rig coverage without replacing custom artwork.
-  The shared-ID ship sample, live seat
-  positions/link acceptance and mixed-client rendering remain incomplete.
-  Client epoch receipt, rendered destination readiness, crash recovery and live transfer acceptance
-  remain incomplete.
-- The mod `presentation` capability sets native nametag parameters, per-actor nametag and
-  player-list annotation spans, damage overlay colours, per-actor overlay tints, item tooltip
-  lines and clickable chat spans, merged across mods in load order. `facts` reads the pinned
-  item, potion and effect tables and the installation's food; `player-state` reports the server
-  world clock, totem activations as combat events and each admitted actor's life, which changes
-  on every spawn and death regardless of distance. Retained combat events also expose the actor's
-  life at commit time, with death events using the life after death. Offline regressions cover grants, bounds,
-  merging, roster mapping and span placement. Tipped-arrow facts report the carried potion's
-  durations until the native arrow duration is referenced, and displayed-client acceptance of
-  the presentation parameters remains pending.
-- Server WIT 0.10 adds cell overlays: Experience-registered overlay types, turned to a face, and
-  item overlays drawn flat on a face, up to 12 per host cell, saved in the host's
-  `CinnabarOverlays` block entity. Cinnabar meshes them with terrain, draws their items with
-  block entities and picks them with the interaction ray; `on-interact` reports the click
-  position and the picked overlay. Text overlays (AE2's monitor amounts) are not implemented.
-  `meshing/overlays` measures a mixed section at 0.51 ms alone and 1.21 ms with 896 six-quad
-  overlays (16-core development PC), about 0.8 µs per overlay on mesh workers. Headless captures
-  of overlays on the developer client and vanilla-client
-  confirmation that the unknown block entity and hidden palette entries leave the host drawn alone
-  remain outstanding.
-- The local server's Dragonfly fork (`cinnabar-mc/dragonfly`, pinned in `tools/localserver/go.mod`)
-  requires unique network block hashes only when block ids are hashes; there, a colliding custom
-  block takes the smallest hidden `dragonfly:network_hash_salt` state that makes its hashes unique,
-  and clients learn the salted states with its definition.
-- Native click caps and local weather overrides have transactional host APIs and
-  offline behavior coverage; populated-world interaction and rendering acceptance
-  remain unverified.
-- Local weather overrides have transactional host APIs and offline behavior
-  coverage; populated-world interaction and rendering acceptance remain unverified.
-- Personal-mod mechanics capabilities (sprint and sneak intents, control modes that replace the
-  player's toggle and always-sprint settings, use pulses, view
-  tilt, the relayed and presented camera positions, loaded-block search and panel
-  pointer and wheel) have host and adapter regression coverage. The tilt's sign
-  follows the native damage shake. Populated-world and displayed-frame acceptance
-  remain pending.
-- Native extension UI and HUD APIs (JSON-UI surfaces, text metrics,
-  projected values and bounded camera overrides) still need
-  displayed-frame pacing and complete rendering acceptance. Packet extensions now
-  present guest-computed detached views, extrapolated by velocity between callbacks,
-  with exactly reported look capture, movement capture and view tilt through the
-  shared camera owners. Offline regressions cover queued look and time across packet
-  callbacks, retained camera baselines beyond the submission history, and text metrics
-  across guest replacement and reload; interactive flight, perspective release, teleport and tilt
-  acceptance remain unverified in a displayed client. Panel previews
-  select named controls from the same mod's HUD surfaces and share retained gameplay
-  artwork. Optional measured fitting sizes and aligns their painted bounds within
-  tiles and sheet stages, retaining each visible instance's multiplier.
-  Focused rendering and cache regressions cover visible previews;
-  populated-world and displayed-frame acceptance remain pending.
-  Personal panels can bind the host local player's name.
-  Personal HUD editing belongs to the first-party mod; the host retains the shared
-  geometry, snapping, history and chrome backend for the built-in touch-controls editor.
-- Mods draw their HUDs as JSON-UI surfaces over gameplay: independent top-level controls
-  are painted and cached on their own; roots with layered descendants or collection grids stay together
-  to preserve paint order. Item and projected values resolve on the host,
-  named controls embed in the same mod's panels, updates replace single control
-  definitions and rebuild only the controls reading them, and mods read text metrics,
-  the HUD root, their panel's layout and their callback's remaining fuel and hide
-  vanilla crosshair, effects, sidebar and hunger. Offline paint,
-  cache and benchmark regressions and ui-snapshot fixtures cover them; displayed-frame
-  pacing and populated-world acceptance remain pending. Packet extensions now
-  negotiate bounded detached-view and passive camera effects through the shared
-  camera owners; interactive movement, perspective release, teleport and hurt-view
-  acceptance remain unverified in a displayed client.
-  Personal panels can bind the host local player's name
-  and skin head, with neutral artwork when the identity is unavailable. Skin and
-  session changes retire the previous portrait; full in-world acceptance remains pending.
-  Embedded panel fonts admit covered Latin-1 and General Punctuation glyphs within
-  the existing atlas bounds. Active native fields retain an accent focus border;
-  focused regressions cover glyph fallback and steady-frame geometry reuse.
-  populated-world and displayed-frame acceptance remain pending. Panel motion
-  preferences now settle feedback, wheel scrolling and surface transitions
-  immediately, retain prepared routes and apply across route changes.
-  displayed-frame pacing and complete rendering acceptance.
-  HUD layout editing stores nine anchors and GUI-pixel offsets after completed
-  moves, resizes and nudges, with an additive anchored-layout read and normalized
-  compatibility reads. Editor drags snap to neighboring cards, stacking gaps and
-  host-supplied native HUD bounds, with edge distances and Shift snap bypass.
-  The editor also retains bounded undo/redo history, per-card draft visibility,
-  anchor and scale actions, live owner-scoped card updates and inspector bindings.
-  Grid display and snapping have independent controls. Published cards can start
-  hidden, and optional inspector dimensions place settings beside the selected
-  card with viewport clamping and retained geometry bindings.
-  Hidden card IDs have an additive result read; toast and anchor motion use the
-  presentation clock. Displayed-frame pacing and populated-world Studio acceptance
-  remain pending.
-  Saturation overlays prepare source outlines on image workers independently of GPU-sheet
-  capacity and area-filter them to the requested draw size. Paint skips pending sources,
-  unions small masks within the visible viewport and atlas allocation budget, and draws
-  ordinary prepared sprites. A small LRU reuses clamped source grids across GUI scales. Current and held-food
-  coverage share one mask. CPU/GPU regressions cover tint, cropping, unequal translucent
-  edges, independent shake, inversion and high-resolution minification; complete in-game
-  and platform acceptance remain pending.
-  The host layout editor, now used by the touch-control layout, keeps nine anchors,
-  snapping, undo/redo, grid and inspector behavior; mods build their own editors.
-  Backdrop and element blur now limit downsampling to referenced mip levels and
-  cache the admitted maximum blur. Pixel-equivalence regressions are included;
-  executed GPU checks and measured frame-budget acceptance remain pending.
-  Personal-mod dimension transfers retain guest memory and HUD surfaces while fencing
-  world output and observations. Every callback suppresses world output during loading;
-  native presentation parameters reset, and world projection bindings stay hidden until
-  the guest republishes their anchors. Production-presenter regressions cover missing
-  cameras, actor despawns, loading gaps and destination rebinding. Deferred catalog
-  notifications survive while departed screen geometry and input are discarded.
-  Connection and permission changes still require fresh
-  guests; identical source replacements reuse in-memory compilation. Host regression
-  and admission timing checks cover this lifecycle; fresh live transfer acceptance
-  remains pending.
-  Server-day HUD rows now consume scoped native clock observations and leave missing
-  or stale clocks unknown. Clock/host regressions are included; executed checks and
-  populated-world acceptance remain pending.
-  acceptance remain unverified in a displayed client. Packet-extension world
-  drawing uses the retained geometry/depth owners, actor-mask compositor and
-  full-block highlight renderer. Headless camera, box/tracer and menu captures
-  exist; actor silhouettes, coloured full-block highlights and broad platform /
-  hardware-performance acceptance still require validation.
-- Enhanced rendering remains restricted until its GPU faults and freezes are resolved.
-  Diagnostics or bounded fixtures do not establish safe general gameplay use.
-  Its MSAA nametag composite blends against resolved scene colour, so labels partly
-  occluded by world silhouettes get a dark edge fringe; per-sample composition is incomplete.
-- Experimental Java shader packs (Iris/OptiFine format) are built into every client channel.
-  Shaders start Off. Terrain expansion currently needs nine compute storage buffers:
-  six packed-chunk sources plus three job, vertex-output and atlas-remap buffers.
-  Shader packs cannot load on adapters limited to eight; reducing that requirement remains open.
-  Shader-only world sampling, GPU pipeline creation and pack-folder discovery
-  are deferred until requested; a failed pack samples only the dimension its retry is keyed
-  on, the reload key acts only with a selected pack and never lists the pack folder, and pack
-  passes skip frames without a loaded pack or whose world is covered by the menu panorama or
-  an opaque screen; that backdrop stays native and unshaded, as Iris shades only the level.
-  On desktop and Android, CPU translation runs in an owned child process
-  with a 2 GiB Rust heap limit, a 60-second CPU and elapsed-time limit, and bounded input/output.
-  Cancellation kills and reaps that child; parser crashes fail the selected pack. Option-menu
-  reads and translation on iOS run on an owned background thread with the same output cap,
-  cooperative 60-second cancellation and a soft 2 GiB live process-heap budget. An active
-  parser or blocking file operation must return before cancellation retires the thread;
-  compiler faults can stop the app. Device acceptance of the thread backend remains open.
-  Saved option files and generated helper copies have storage limits, and input files must be regular files.
-  Option-menu reads use the same compiler limits; payload decoding stays off the UI thread,
-  and closing the menu retires its reader before another starts. Accepted expression depths
-  survive result transport. Unreadable render-side saved settings retain the default values.
-  Render-view admission failures reach the pack picker and restore the native renderer.
-  Pipelines the device rejects, including backend compiler failures such as FXC limits on
-  DX12, fail the pack load (or drop that geometry draw) instead of stopping the client.
-  DX12 and software adapters use integer-backed fused dot accumulation to preserve the
-  reference hash rounding; other hardware backends retain native fused instructions. Those
-  helpers loop over components and select instead of branching, so DXC compiles a large pack
-  in seconds rather than minutes. Hardware DX12 pack acceptance remains incomplete.
-  Geometry draw pipelines build on worker threads (half the hardware threads), and the loading
-  toast counts built pipelines. Retired loads cancel between GPU batches and between pipelines;
-  a superseded load is left to stop on its own, so the next selection starts at once. Atlas
-  builds cancel between source, pixel and upload stages, and one cancelled build retires before its
-  replacement starts. Trusted helper shaders and their pipeline cache are created only when requested,
-  then released after Off. Lifecycle conditions skip shader-pack system bodies in the main,
-  extraction and render schedules while Off with no requests, including after unloading;
-  open shader screens and unfinished import, option and removal workers keep their hosts running.
-  Leaving the pack releases the nametag overlay layer, and shared actor, item,
-  particle and block-entity artwork allows the raw `Rgba8Unorm` view only while a camera
-  draws a pack, recreated when that changes. Import result queues are created only after
-  an import request. The Shaders library lists Off and every pack in
-  one list ending in an import target that opens the file picker for `.zip` packs and, on
-  desktop, takes dropped zips and folders. Android shows an Import shader pack button and
-  passes the loader's archive size bound to the document picker. The selected pack's card shows
-  its load state and holds settings, reload and confirmed removal of imported copies and their saved settings.
-  Incomplete: Android can add only `.zip` packs, because its document picker selects files
-  and folder packs need a folder picker.
-  Incomplete: matched shader-feature-off versus feature-on/no-pack startup, frame-time,
-  memory and visual acceptance across supported backends. A matched software-Vulkan
-  diagnostic pair has identical world pixels and GPU allocation totals, with no idle shader
-  or pipeline creation. A headless software-Vulkan follow-up records zero idle shader-pack
-  system executions after lifecycle gating; the scheduling conditions still run. Variable
-  startup/menu timings and unmatched menu-preview phases prevent zero-cost acceptance.
-  Hardware Vulkan, Metal and DX12 timing, memory and visual acceptance remain open.
-  `shaderpack` loads packs,
-  parses `shaders.properties`, options, Iris
-  option menus, profiles and option files, evaluates custom uniforms and translates programs
-  to validated naga modules, with calls ordered after forward declarations and generated
-  helpers. Compatibility rewriting accepts empty top-level declarations, defers square roots
-  of negative float literals, separates shared-memory array declarations, sizes unsized
-  arrays from their constructors and folds typed scalar constants in array bounds.
-  Function-local variables named after a struct type (`Face Face = ...;`) are renamed for the
-  rest of the scope in which they hide that type. Missing vertex
-  varying locations receive zero outputs. Unresolved vertex variables receive numeric
-  declarations from used fragment inputs, with zero initialization at user main entry.
-  `sampler2D` uniforms Iris does not bind read texture unit 0 as in Iris: `colortex0` in
-  full-screen and compute passes, the block atlas in geometry passes. Geometry texture
-  image overrides share one binding across `tex`, `texture`, `gtexture` and `u_MainSampler`,
-  including reads through unbound sampler names. Sampler resolution normalizes legacy
-  names, then selects exact custom images, exact raw directives, plain unit overrides,
-  built-in textures and finally the unit-zero fallback. Images and raw textures keep
-  distinct reflected keys. Raw directives match the normalized name and shape, leaving
-  other samplers on their original texture. Earlier stage flips release plain buffer
-  overrides without releasing exact image or raw bindings.
-  Iris preprocessing recovers empty expanded conditions, malformed conditional macro
-  directives and unclosed groups at end of source. Settings properties keep their directive
-  diagnostics. Compiler results carry shader modules without duplicate validation data;
-  the host revalidates them when decoding.
-  of negative float literals and separates shared-memory array declarations. As in Iris's
-  JCPP, an `#endif` without an open block is skipped with its line. `program.*.enabled` rules
-  govern only the folder they name, as Iris keys them by pack path. Missing vertex
-  varying locations receive zero outputs. Compiler results carry shader modules without
-  duplicate validation data; the host revalidates them when decoding.
-  The render host runs Iris's frame (shadow, gbuffers for terrain, actors, block
-  entities and the hand, deferred, composite and final passes, compute, custom textures,
-  whose image bindings yield to a buffer an earlier pass of the stage flipped, and
-  images) plus the pack-drawn sky, particles, clouds, weather, lightning, cracks and selection.
-  Solid and cutout terrain report Iris's single `TERRAIN_SOLID` stage in both passes.
-  Block, item, entity and biome ids and Java sky and fog colours come from the pinned
-  Bedrock→Java mappings. The Shaders settings tab offers pack import, reload, load status
-  and a Shader Pack Settings screen. Video links to Shaders and shows its renderer switch
-  only when Enhanced is available.
-  Triangle geometry shaders have compute expansion and an emitted-vertex reader;
-  unsupported programs leave diagnostics in the pack status while supported passes run.
-  Acceptance of this path remains incomplete. Other geometry topologies, interface blocks,
-  layered outputs, non-literal layout values, full-screen geometry stages and geometry
-  programs with pack storage buffers are unsupported.
-  Incomplete: comma expressions containing void calls and full
-  GLSL preprocessing compatibility; in-game acceptance across packs and platforms (Metal is
-  unverified); stage pre-flips (`flip.<stage>_pre.<buffer>`) and Iris's explicit-flip
-  ordering; drawing the solid hand's glint before deferred passes; geometry-host composition
-  of celestial layers, effects without depth writes and private-depth first-person scenes,
-  which keep the native scene copy; legacy leather colour masks, dissolve pairs, beacon
-  beams and additive rays, which keep native composition; autofocus on cutout
-  pixels, liquids and entities; complete Iris type checking and target-dependent return
-  overloads; array-bound folding of aggregate values and built-in calls; constant folding
-  for half-float packing and bit casts. Java sky and fog time
-  which keep the native scene copy; actor colour masks, multitexture materials, dissolve
-  pairs, beacon beams and additive rays, which keep native composition; packs without
-  geometry programs, whose `depthtex*` and `centerDepthSmooth` read the Vanilla scene depth
-  with its translucent layers; computed custom uniform expressions using `centerDepthSmooth`
-  beyond float aliases; complete Iris type checking and target-dependent return
-  overloads; constant folding for half-float packing and bit casts. Java sky and fog time
-  curves and sunrise colours remain provisional. Shared loose uniforms still need
-  stage-local type and constant resolution, equivalent array declaration matching and
-  isolation from unrelated stage globals. Whole boolean uniform arrays and partially
-  indexed rows still need logical value conversion.
-  Incomplete: in-game acceptance across packs and platforms (Metal is unverified); stage
-  pre-flips (`flip.<stage>_pre.<buffer>`) and Iris's explicit-flip ordering; drawing the
-  solid hand's glint before deferred passes; geometry-host composition of celestial layers,
-  effects without depth writes and private-depth first-person scenes, which keep the native
-  scene copy; actor colour masks, multitexture materials, dissolve pairs, beacon beams and
-  additive rays, which keep native composition; native layers behind pack-rendered glass or
-  water, whose final depth can hide those layers; autofocus on cutout pixels, liquids and
-  entities; complete Iris type checking and target-dependent return overloads; constant
-  folding for half-float packing and bit casts. Java sky and fog time curves and sunrise
-  colours remain provisional. Pack rain samples a sheet scattered from the Bedrock rain
-  sprites at `rain.png`'s size and streak density rather than Java's texture, and weather
-  vertices carry open-sky light rather than each column's light.
-  water, whose final depth can hide those layers; complete Iris type checking and
-  target-dependent return overloads; constant folding for half-float packing and bit casts.
-  Java sky and fog time curves and sunrise colours remain provisional.
-- `registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2225.bin` from
-  the GeyserMC data pinned in `assets/geyser-mappings-source.json`: Java block states, block
-  tags, biomes and their colours, entity types and items for every Bedrock id Geyser maps.
-  States Geyser never produces take the closest same-block state and are flagged approximate;
-  Bedrock-only biomes and blocks stay unmapped. Java shader packs read it for their ids,
-  biome uniforms and sky colours.
-- Runtime pack compatibility still includes custom texture inheritance/tints, authored
-  geometry and block/item component behavior beyond the currently supported cases.
+Browser/Android implementation and CI checks do not close their join, pack, transfer/reconnect,
+input/UI, audio, memory or hardware-performance acceptance. Keep browser gesture activation and
+background work within the host's event-loop rules.
 
-See [Android](docs/android.md), [iOS](docs/ios.md), [mods](docs/modding-spike.md),
-See [Android](docs/android.md), [mods](docs/modding/src/appendix/paired-mods.md),
-[server experiences](docs/server-experiences.md) and
-[experience runtime](docs/experience-runtime.md) for existing implementation contracts.
+Android GPU and driver acceptance:
+
+- GPU error, exit and tombstone reports do not explain device-loss reports. Capture on an affected
+  Adreno 730 is unverified.
+- Adreno 660 startup is confirmed. Open: broader Android rendering acceptance, and a reduced failing
+  shader and affected-device acceptance for Qualcomm compiler startup faults.
+- Proprietary Adreno: startup acceptance is incomplete. Builds with one device lock on pipeline and
+  shader-module creation (v0.1.29 to v0.1.31 tombstones show two threads in its compiler) still stop
+  on Adreno 619, 735 and 740 (drivers dated July to November 2025) shortly after the first menu
+  frame. No affected phone has confirmed the lock or SPIR-V 1.3 without `OpCopyLogical`, which Arm's
+  proprietary drivers also get.
+- Mali and PowerVR cull terrain on the CPU (the compute cull lost the device on a tested Mali
+  phone), serialize pipeline creation (Galaxy A04 / PowerVR GE8320 tombstone) and use no bools in
+  terrain structs (Arm's r51p0 offline compiler faults). No phone of either family has confirmed
+  these; they and target-device visual acceptance are incomplete.
+- Mali-G57, Mali-G78, Mali-G715 and PowerVR DXT fixture pipelines failed to compile before completed
+  frames. Open: physical-device validation of the shader-translation fixes.
+- Proprietary Adreno Vulkan drivers use direct terrain draws, as indirect draws were empty on Adreno
+  619 and 750; both and PowerVR GE8320 pass the terrain fixtures this way.
+- Adreno 650: the batched path's 26 fps trails vanilla's 113; parity needs cheaper terrain shading
+  and fixed passes. Which shader feature dominates is unverified
+  ([evidence](docs/evidence/android-terrain-draw-path.md)).
+- The compact four-storage-buffer terrain table needs paging when its combined sources exceed one
+  storage binding.
+- Incomplete across physical devices: full-app terrain streaming, shader-pack compatibility and
+  fallback performance acceptance.
+
+Windows adapters:
+
+- Intel DX12 drivers older than the `24.x` branch use direct terrain draws and FXC, a bound from one
+  HD Graphics 520 report. Direct drawing is confirmed there; automatic FXC selection has not run
+  there, and its terrain stays far over the frame budget.
+- Auto avoids DX12 on Intel drivers below `31.0.101.3430`, as the 1.26.71.1 Windows client does, but
+  ranks a flagged driver ahead of WARP instead of rejecting it and ignores unreadable versions. Auto
+  also avoids Vulkan on NVIDIA drivers below 430, a provisional bound with no vanilla counterpart
+  identified. Neither rule has run on affected hardware.
+- WARP devices compile with FXC because DXC crashed `d3d10warp.dll` for two Windows 10 players; the
+  rebuild has not run on their machines. GPUs without DX12 or Vulkan drivers, such as Intel HD
+  Graphics 4000, have only WARP, far over the frame budget; the renderer has no other backend for
+  them.
+
+Android local-world runtime:
+
+- World lifecycle, login and spawn pass on an Android 15 VM, also [offline](docs/android.md).
+  Earlier startup aborts leave reliability acceptance open. Incomplete: full APK, physical-device,
+  offline lifecycle, performance and 4/16 KB compatibility acceptance.
+- Legacy and reverse name lookups use the native resolver, not Android's.
+- Open: the exported certificate bundle's effect on service authentication and startup time, the
+  unverified ten-second startup and join target, and physical-phone timing, shutdown, storage and
+  executable-cache acceptance.
+
+Mobile rendering and system integration:
+
+- Anti-Aliasing pipelines outside the background warm-up compile on first use. Open: hardware timing
+  of the switch and physical-device and startup-cost qualification.
+- Displayed cadence, temperatures and clocks at 90 to 144 Hz are unmeasured on phones. Not
+  implemented: on Mobile, Bedrock halves the rendered distance while the top screen shows a menu,
+  but terrain drawing does not yet stop at that distance. Bedrock's dynamic resolution is unverified
+  outside Vibrant Visuals. Open: physical-phone performance, navigation, cutout and gameplay
+  acceptance.
+- Open: document-picker device acceptance and skin imports that need a sibling geometry file.
+- Mod updates, open: live published catalogue and reload acceptance.
+
+Touch, controller and text input:
+
+- Bedrock's three touch control modes, unverified and provisional: which action each gesture
+  performs on each target, crosshair visibility per mode, the turn threshold's sensitivity factor,
+  D-pad axis values and diagonal rule, down diagonals, and sneak and sprint in the classic layout.
+  Confirmed gap: the classic D-pad covers the start of bottom-left chat lines.
+- HUD status rows beside the utility dropdown span the hotbar's full width, with no matched native
+  touch frame.
+- Control resizing is a Cinnabar layout-editor feature with no verified Bedrock size range. The Use
+  button's drag threshold and matched-device interaction and packet comparison are unverified. Open:
+  the sensitivity curve, movement/action parity, remapping, cutout handling and physical-device
+  layout acceptance.
+- Controller look, open: the stick dead zone and partial-deflection response, a side-by-side
+  comparison with the vanilla client and physical controller acceptance.
+- Open: native gesture calibration of finger-drag scrolling and full route/device acceptance.
+- Text entry, open: global people lookup, remaining gameplay text entry, Back during gameplay, chat
+  IME composition, full composition support and device IME and Back acceptance.
+- Android switching between Touch and Keyboard & Mouse, incomplete: phone, tablet and ChromeOS
+  acceptance with USB and Bluetooth devices, uncaptured mouse use in menus, and touchpad and stylus
+  classification.
+
+iOS ([`docs/ios.md`](docs/ios.md)): the basics work on an iPhone 18 Pro Max (iOS 27).
+
+- The 120 Hz display link, Game Mode and opening the device-code page have no device evidence.
+  Safe-area insets are not applied, so the Dynamic Island can cover HUD edges, and there is no
+  render-scale option for the native 3× drawable.
+- Shader-pack compiler faults can terminate the app. Open: device acceptance of the
+  background-thread path.
+- Unavailable: on-device first-run preparation, native crash capture, clipboard, local worlds and
+  mods (no JIT).
+
+Mod host and server experiences:
+
+- Local mods and server experiences need runtime/input isolation, reload/reorder/removal, consent,
+  custom screen transitions and media qualification. Incomplete: unmeasured shared blur, element
+  blur, route exits and current-world visual integration.
+- Dragonfly client-part helper, incomplete: cold-client bundle hosting, generated application Go
+  message bindings and live multi-client transfer qualification.
+- Packet mods that read world data disable the blob cache on both login legs, and new packet grants
+  need a reconnect. Open: live server qualification.
+- Server Experience helpers have a restricted launch only on Linux with delegated memory and pids
+  controllers. CPU time stays unbounded where the cpu controller is not delegated, and path
+  metadata, inotify and robust-list reads leak information. The Linux launch awaits independent
+  security review and the client does not call it.
+- Mod callback scheduling, incomplete: execution of the new regressions, live overrun recovery,
+  suspension pacing and slow-device qualification.
+- Block destruction batches: server acceptance and live qualification are unverified.
+- Raw input: held lists truncate at 64 keys, so overflow can differ from native gates. Open: live
+  input qualification, and physical-device and multi-platform acceptance of wheel observations and
+  chord reservations.
+- Open: populated-world interaction and rendering acceptance of action filtering, click caps, local
+  weather overrides, actor reach requests and crosshair mining holds.
+- Open: hardware frame-cost qualification of client-part block grids and mesh clips, and of the
+  headless-captured planet / star-cube rendering.
+- [Mod projects](docs/modding/src/appendix/paired-projects.md) (`devtool mod new/build/run`),
+  incomplete: full rendered development-loop, complete server-helper delivery and personal-renderer
+  port acceptance.
+- Server Experience worlds, transfers and actors, incomplete: the shared-ID ship sample, live seat
+  positions/link acceptance and mixed-client rendering, client epoch receipt, rendered destination
+  readiness, crash recovery and live transfer acceptance. A block container's player-focus range is
+  a provisional, incomplete value: native's per-input and per-game-mode ranges are unknown.
+- Cell overlays: text overlays (AE2's monitor amounts) are not implemented.
+  Outstanding: headless captures of overlays on the developer client, and vanilla-client
+  confirmation that the unknown block entity and hidden palette entries leave the host drawn alone.
+- Server policy over personal mods, incomplete: showing the policy and its reason to the player, the
+  official mod's use of the disabled-module lists, an author command that embeds a mod ID and live
+  acceptance against a server.
+
+Mod presentation:
+
+- `render_material` face-coverage rules are verified headless only. Open: pack-reload and
+  performance qualification.
+- `presentation` capability: tipped-arrow facts report the carried potion's durations until the
+  native arrow duration is referenced, and displayed-client acceptance of the presentation
+  parameters is pending.
+- Pending: populated-world and displayed-frame acceptance of the mechanics capabilities (sprint and
+  sneak intents, control modes, use pulses, view tilt, camera positions, block search, panel pointer
+  and wheel).
+- Pending: displayed-frame pacing, complete rendering, populated-world and platform acceptance of
+  JSON-UI HUD surfaces, text metrics, panel previews, portraits, scroll views and motion
+  preferences.
+- Disabled crosshair inversion is verified in-world on Linux Vulkan only, with a resource-pack
+  cursor; other platforms are unverified.
+- Unverified in a displayed client: interactive flight, perspective release, teleport, tilt and
+  hurt-view acceptance of packet-extension detached views and camera effects.
+- Packet-extension world drawing has headless captures only. Open: actor silhouettes, coloured
+  full-block highlights and broad platform / hardware-performance acceptance.
+- Pending: executed GPU checks and measured frame-budget acceptance of backdrop and element blur;
+  live acceptance of dimension transfers retaining guest memory and HUD surfaces; and executed
+  checks and populated-world acceptance of server-day HUD rows.
+
+Experimental Java shader packs (Iris/OptiFine format) ship in every client channel and start Off.
+
+- Terrain expansion needs nine compute storage buffers, so shader packs cannot load on adapters
+  limited to eight; reducing that requirement is open.
+- DX12 uses integer-backed fused dot accumulation. Non-finite samples on D3D12 are unchecked,
+  because its CI adapter returned NaN for an infinite operand, and subnormal operands are only
+  checked up to flushing. Open: hardware DX12 pack acceptance.
+- Dimension changes reuse the GPU programs built for each shader folder, without load toasts, until
+  the pack, options or reload revision changes. Open: live dimension and server-transfer acceptance.
+- Android can add only `.zip` packs, because folder packs need a folder picker.
+- Zero-cost acceptance while Off is incomplete: matched feature-off versus feature-on/no-pack
+  startup, frame-time, memory and visual acceptance on hardware Vulkan, Metal and DX12. A
+  software-Vulkan pair matches world pixels and GPU allocation totals, but not startup/menu timings
+  or menu-preview phases.
+- Vertex inputs: drivers may alias an implicitly located input onto another enabled array, which is
+  not modelled; a fallback program drawing lines leaves them unbound; and a core-profile stage that
+  declares one and also reads its compatibility built-in fails with duplicate locations.
+- Geometry shaders: triangle acceptance is incomplete. Other geometry topologies, interface blocks,
+  layered outputs, non-literal layout values, full-screen geometry stages and geometry programs with
+  pack storage buffers are unsupported.
+- Translation gaps: comma expressions containing void calls; per-sample (`sample`) varying
+  interpolation, which translation drops; full GLSL preprocessing compatibility; complete Iris type
+  checking and target-dependent return overloads; array-bound folding of aggregate values and
+  built-in calls; constant folding for half-float packing and bit casts; computed custom uniform
+  expressions using `centerDepthSmooth` beyond float aliases; stage-local type and constant
+  resolution, equivalent array declaration matching and isolation from unrelated stage globals for
+  shared loose uniforms; and logical value conversion for whole boolean uniform arrays and partially
+  indexed rows.
+- Frame gaps: stage pre-flips (`flip.<stage>_pre.<buffer>`) and Iris's explicit-flip ordering;
+  drawing the solid hand's glint before deferred passes; geometry-host composition of celestial
+  layers, effects without depth writes and private-depth first-person scenes, which keep the native
+  scene copy; actor and legacy leather colour masks, multitexture materials, dissolve pairs, beacon
+  beams and additive rays, which keep native composition; native layers behind pack-rendered glass
+  or water, whose final depth can hide those layers; autofocus on cutout pixels, liquids and
+  entities; packs without geometry programs, whose `depthtex*` and `centerDepthSmooth` read the
+  Vanilla scene depth with its translucent layers.
+- Java sky and fog time curves and sunrise colours remain provisional. Pack rain samples a sheet
+  scattered from the Bedrock rain sprites, not Java's texture, and weather vertices carry open-sky
+  light, not each column's.
+- In-game acceptance across packs and platforms is incomplete; Metal is unverified.
+
+In the Java mapping, states Geyser never produces take the closest same-block state and are flagged
+approximate; Bedrock-only biomes and blocks stay unmapped. It has no texture names, so the
+provisional PBR texture-name table waits for a model-derived source.
+
+Incomplete runtime pack compatibility: custom texture inheritance/tints, authored geometry and
+block/item component behavior beyond the supported cases.
+
+Marketplace in-game entry points stay hidden until public launch (see [marketplace
+installation](docs/marketplace.md)). A first website send that fails its compatibility check or
+installation in the library worker is not retried until an account change or restart. Incomplete:
+production deployment and real-domain/cross-platform interactive acceptance.
+
+See [Android](docs/android.md), [mods](docs/modding/src/appendix/paired-mods.md), [server
+experiences](docs/server-experiences.md) and [experience runtime](docs/experience-runtime.md).
 
 ## Acceptance and release qualification
 
-Use the current [live-testing guide](docs/agents/live-testing.md) as the single owner of
-reference hardware, frame/hitch, streaming, join and capture budgets. Capture the
-rendered result on the relevant platform and scale; distinguish hidden-window pixel
-coverage from displayed-frame pacing and OS input/focus evidence.
+The [live-testing guide](docs/agents/live-testing.md) owns the reference hardware and the
+frame/hitch, streaming, join and capture budgets. Distinguish hidden-window pixel coverage from
+displayed-frame pacing and OS input/focus evidence.
 
-Compiled entities, blocks and icons share a compressed disk cache. Entries stream through
-compression to and from disk, so storing or loading one stages no encoded copy of its
-artwork pixels. Prepared actor artwork pages still copy multi-layer pack entity textures
-that the session entity pack also keeps, so those pixels stay resident twice during a
-session; the join peak on a 16 GB host remains unmeasured. Hits restore dependency
-records; archive, session, startup artwork and device inputs invalidate affected entries.
-Leaving for the menu retains only the newest server archives within a 128 MiB cap, with
-their admission metadata and file hashes. Decoded and compiled session outputs are freed
-off the frame and rebuilt on rejoin. Rejoin rebuild latency and menu-memory acceptance
-remain unmeasured.
-Actor artwork uploads page rows within a per-frame byte budget, prioritizes current
-demand and finishes pending uploads before prewarming more pages. Complete pages bind
-atomically; compatible old pages stay visible during replacement. Artwork arrays
-allocate exactly their source layer count. Skin slots
-keep geometric capacity. Each artwork slot retains its own unchanged texture and bindings.
-Worker rig-plan preparation and measured cold arrival latency remain open acceptance work.
-Hardware join and frame acceptance still needs the full capture matrix below.
-Camera fire binding and diagnostic block names share the borrowed pinned identity
-index instead of decoding block facts during frame publication. Empty diagnostic
-snapshots do not prepare identities.
-Original-image readiness retains HUD and inventory measurements when dimensions
-stay the same. Metadata changes still invalidate their layouts and preparation.
-Changing sessions resets container lifetimes so closed-inventory preparation can
-run again before the first rejoin open.
-Screen policy queries resolve inherited root properties without traversing unused
-controls, and cache them for the same catalog and context as rendered screens.
-Cold inventory updates, pack reload and hardware frame qualification remain open.
-Resource-pack application snapshots share immutable dependency records. Reload
-workers copy them when compiling changes, and old publication snapshots retire
-off the frame. Hardware reload and complete join qualification remain open.
-Joins prepare base entity expression analysis on their session worker. Authoritative
-and spawner actor stores share that analysis while keeping separate actor state.
-Display stores skip unused item tables; network stores build their item tables once.
-Cold UI, pack reload and hardware join qualification remain incomplete.
+Profiling and benchmarks:
 
-Check deterministic work in CI: bounded queues, invalidation, stale-work rejection,
-retained memory, allocations, uploads and unnecessary rebuilds. Measure release
-performance on hardware; existing source refactors and unmeasured optimizations
-remain incomplete performance evidence. Preserve packed terrain storage and shared
-render resources while measuring implementation choices under the architecture policy.
-Window-sized client targets share bounded allocation retries after memory exhaustion,
-including hands, labels and the base UI raster. Enhanced water, shadows and shafts
-disable sampling while their required targets are unavailable. Injected failures cover
-recovery; real memory-pressure acceptance and recovery of Bevy-owned view targets
-remain incomplete.
+- Open: hardware acceptance of stage profiling's native clock accuracy and sampling overhead, and
+  full APK and physical-device acceptance of Android's profileable APK.
+- The scripted resident-render benchmark has run no matrix of backends, culling modes and DX12
+  compilers on Windows hardware. The `ffa_crowd` scene has no hardware run or nightly job.
+  Incomplete: visible-cohort readiness, authoritative streaming routes, GPU source-frame coverage,
+  repeated-run confidence intervals, shipping-artifact equivalence and hardware release
+  qualification.
 
-Windows pauses raw mouse reports while a menu shows, since menus sample the cursor once per
-frame. Frame pacing with an 8 kHz mouse remains unmeasured on Windows hardware, and in-world
-screens with a free cursor still receive every raw report.
+Joins, memory and uploads:
 
-Release qualification starts from a clean install and covers sign-in, a server,
-a Realm and a friend's world, survival movement/building/mining/containers/crafting,
-chat/forms, resource packs, and an offline local world followed by reload. Required
-platform, parity and performance evidence must be complete for the claimed release scope.
-Keep the completion ledger consistent with this checklist; no historical green test
-or isolated fix silently completes the surrounding gate.
+- Unmeasured: the join peak on a 16 GB host, rejoin rebuild latency and menu-memory acceptance.
+- Menu artwork uses a provisional byte budget of four full artwork atlases. Open: menu route-cycle
+  captures of the retention budget, re-decode latency and memory savings.
+- Open: worker rig-plan preparation and measured cold arrival latency; cold UI and inventory
+  updates, pack reload, and hardware join, reload and frame qualification across the full capture
+  matrix.
+- Incomplete: real memory-pressure acceptance, recovery of Bevy-owned view targets, and discrete-GPU
+  memory placement, pressure recovery and frame-pacing qualification of terrain arenas.
+
+Check deterministic work in CI: bounded queues, invalidation, stale-work rejection, retained memory,
+allocations, uploads and unnecessary rebuilds. Unmeasured optimizations are incomplete performance
+evidence. Preserve packed terrain storage and shared render resources while measuring implementation
+choices.
+
+Windows raw mouse: frame pacing with an 8 kHz mouse and buffered reads are unmeasured on Windows
+hardware. In-world screens with a free cursor receive every raw report, and gameplay reports are
+handled one by one without the menus' bound.
+
+- [ ] GPU device loss is an app-wide gap: the renderer has no device-loss path or test seam, so
+  nothing recovers a lost device or its pipelines, bind groups, textures and materials.
+
+Release qualification starts from a clean install and covers sign-in, a server, a Realm and a
+friend's world, survival movement/building/mining/containers/crafting, chat/forms, resource packs,
+and an offline local world followed by reload. Required platform, parity and performance evidence
+must be complete for the claimed release scope.

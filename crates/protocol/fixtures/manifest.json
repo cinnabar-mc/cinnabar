@@ -1,17 +1,24 @@
 [
   {
+    "name": "ItemStackRequestPartialMoves",
+    "file": "item_stack_request_partial_moves.bin",
+    "id": 147,
+    "byte_length": 63,
+    "sha256": "e50d89a919722fe2482ca4909d700b81164b96801cdf4578b51bfe0a66b35005"
+  },
+  {
     "name": "NetworkSettings",
     "file": "network_settings.bin",
     "id": 143,
-    "byte_length": 14,
-    "sha256": "7e1b4572e30817d3c1acdbd9d961d74172d01ee33c80e9694f46b866ac8381d6"
+    "byte_length": 15,
+    "sha256": "bfa7785dc9f651b420bf0c95309c35f10de8dec65eb9130ce4ef27c690f3997a"
   },
   {
     "name": "StartGame",
     "file": "start_game.bin",
     "id": 11,
     "byte_length": 270,
-    "sha256": "4d0652a0a84f3b99777f7e467cb4b5da3273ce282cb7e54268ec331f3ece21ed"
+    "sha256": "279dee280edc91f487aab9a5f4d9a734cbb41cc447de5d00f0b35c6e2df47093"
   },
   {
     "name": "LevelChunk",
@@ -32,49 +39,49 @@
     "file": "player_auth_input.bin",
     "id": 144,
     "byte_length": 99,
-    "sha256": "6f4d6df2fb330ce3c89648b0a81b169c0a75c8f1889efc00045a555f4eb7f74e"
+    "sha256": "528d6866a9ce53dc00f6c09c734deea98061d956c034e705a4db9f2c751a3c7c"
   },
   {
     "name": "PlayerAuthInputBlockActions",
     "file": "player_auth_input_block_actions.bin",
     "id": 144,
     "byte_length": 112,
-    "sha256": "abf2ce5f30440dbe2b99c7c00a8f8add82293d2203ab65ed551cd4f92244453b"
+    "sha256": "6fde40ebdd039b3bffb7135cec621292ea48e38c456703e8dc3b733f408e9a8e"
   },
   {
     "name": "PlayerAuthInputBreakBlock",
     "file": "player_auth_input_break_block.bin",
     "id": 144,
     "byte_length": 180,
-    "sha256": "33921c36debe1836580001781cf2675e9d1f7b23f9757c3fb6d34a458ceaa94b"
+    "sha256": "6386e634fe0b384f62ae2800b54abaaf71d4ecfa158d2f9ada7618f82e538d83"
   },
   {
     "name": "PlayerAuthInputUseBlock",
     "file": "player_auth_input_use_block.bin",
     "id": 144,
     "byte_length": 184,
-    "sha256": "f8ce5de807a52584d14522ec32c49582a5296356ebbcc1ac6e9269fe70711776"
+    "sha256": "a5eb19f1baaba4b6fc4ec67b71d74a942aed5463890ba2d9156d2ae595436c9e"
   },
   {
     "name": "PlayerAuthInputBlockActionsAndBreakBlock",
     "file": "player_auth_input_block_actions_and_break_block.bin",
     "id": 144,
     "byte_length": 193,
-    "sha256": "9107c4ea7f670fb27dba4db81649a84957f1ef72719da68bc76fce1b6c8eead4"
+    "sha256": "4f8955777abb56de860edd58a4bf0ecfde0ab061bfb5866dfab5be50ee3783ec"
   },
   {
     "name": "PlayerAuthInputMineBlock",
     "file": "player_auth_input_mine_block.bin",
     "id": 144,
     "byte_length": 115,
-    "sha256": "d8bc276da2ee3dda3a005f6054d9303332374531b61631ee59a3ba8aff365202"
+    "sha256": "720466c2f0ec23221cb56fd89c4f3aff3c170dffeeed6e8b5974d5444458e9ea"
   },
   {
     "name": "PlayerAuthInputMineBlockAndPredict",
     "file": "player_auth_input_mine_block_and_predict.bin",
     "id": 144,
     "byte_length": 123,
-    "sha256": "2ff6f7505d531d5333333e32da972459a890a3721e05188bb804b826e7078f1f"
+    "sha256": "3cb3d32fcb5b9ff8b50b47da970cb764eec83aa0dad8b8cd7e7f0ad00b6996f0"
   },
   {
     "name": "AddActor",
@@ -282,8 +289,8 @@
     "name": "PlaySound",
     "file": "play_sound.bin",
     "id": 86,
-    "byte_length": 48,
-    "sha256": "cc4af4e7a3908051d149734c15ba6c3fb68b5c1c37210933429871e60cb2866b",
+    "byte_length": 50,
+    "sha256": "e0cb9752ea58df1832b8fba6faa15ad0914f74f2e3df5b5ad59d95e90abda3df",
     "wire_authority": "hashimthearab/gophertunnel",
     "wire_commit": "b725d82563e93308fd1f92d27da5e97301ad5040"
   },

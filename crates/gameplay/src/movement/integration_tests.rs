@@ -23,10 +23,16 @@ mod transport_tests;
 
 #[path = "integration_tests/crouch_camera.rs"]
 mod crouch_camera;
+mod frame_sprint_speed;
+mod geyser;
+mod held_correction;
 mod input_lock_sources;
+mod refused_sprint;
+mod replay_live_speed;
 mod riptide;
 mod server_flags;
 mod sneak_sync;
+mod swim_sprint_replay;
 
 pub(super) fn evidence_context() -> PhysicsTickEvidenceContext {
     PhysicsTickEvidenceContext {
@@ -90,7 +96,7 @@ fn replay_with_admitted_future_ticks(
 ) -> (
     MovementTicker,
     LocalPhysicsController,
-    Vec<super::PhysicsSendIdentity>,
+    Vec<protocol::PhysicsSendIdentity>,
 ) {
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);
@@ -153,6 +159,7 @@ include!("integration_tests/simulation.rs");
 include!("integration_tests/vector_carriers.rs");
 include!("integration_tests/timeline.rs");
 include!("integration_tests/frame_speed.rs");
+mod mod_sprint_controls;
 mod sample_time;
 mod sprint_hold;
 include!("integration_tests/dismount.rs");

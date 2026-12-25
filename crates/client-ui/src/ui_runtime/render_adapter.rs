@@ -155,7 +155,8 @@ fn adapt_vertex(vertex: &ui::UiVertex, scale: f32) -> Result<UiRenderVertex, UiR
     })
 }
 
-/// Patches only changed vertices from the list previously adapted, sharing indices and batches.
+/// Patches only changed vertices from the admitted list previously adapted, sharing indices and
+/// batches. A caller replacing `previous`'s models or textures must check the result against them.
 /// Returns `None` when all rewritten vertices still match.
 pub fn patch_ui_vertices(
     previous: &UiRenderInput,
@@ -195,7 +196,7 @@ pub fn patch_ui_vertices(
         ..previous.clone()
     };
     input
-        .validate()
+        .validate_update(previous)
         .map_err(UiRenderAdapterError::RenderInputRejected)?;
     Ok(Some(input))
 }
@@ -461,6 +462,7 @@ mod tests {
         let mesh = ui::UiMesh::new(
             [[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]]
                 .map(|position| ui::UiMeshVertex {
+                    terrain_mips: false,
                     alpha_test: false,
                     position,
                     clip_z: 0.75,

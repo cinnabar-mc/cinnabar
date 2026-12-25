@@ -24,6 +24,8 @@ pub struct UiMeshVertex {
     /// (x, y, width, height) in texture-page texels.
     pub overlay_color: [f32; 4],
     pub style_flags: u16,
+    /// Samples terrain mip levels when this surface becomes smaller than its source texels.
+    pub terrain_mips: bool,
     pub alpha_test: bool,
 }
 
@@ -44,6 +46,7 @@ pub struct UiMesh {
     indices: Arc<[u32]>,
     batches: Arc<[UiMeshBatch]>,
     draw_vertex_count: usize,
+    compact_block_vertices: bool,
     skinned: bool,
 }
 
@@ -58,6 +61,7 @@ impl PartialEq for UiMesh {
         same(&self.vertices, &other.vertices)
             && same(&self.indices, &other.indices)
             && same(&self.batches, &other.batches)
+            && self.compact_block_vertices == other.compact_block_vertices
             && self.skinned == other.skinned
     }
 }
@@ -86,39 +90,15 @@ impl fmt::Display for UiMeshError {
 impl std::error::Error for UiMeshError {}
 
 impl UiMesh {
-    /// Builds a normal textured quad with explicit tint and blend mode.
-    pub fn sprite(
-        texture_page: u16,
-        uv: [f32; 4],
-        color: [u8; 4],
-        blend: UiBlendMode,
-    ) -> Result<Self, UiMeshError> {
-        let vertices = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]].map(|position| UiMeshVertex {
-            position,
-            clip_z: 0.,
-            clip_w: 1.,
-            uv: [
-                uv[0] + position[0] * (uv[2] - uv[0]),
-                uv[1] + position[1] * (uv[3] - uv[1]),
-            ],
-            color,
-            model_light: 1.,
-            overlay_color: [0.; 4],
-            style_flags: 0,
-            alpha_test: false,
-        });
-        Self::new(
-            vertices.into(),
-            Arc::from([0, 1, 2, 0, 2, 3]),
-            Arc::from([UiMeshBatch {
-                texture_page,
-                index_range: 0..6,
-                blend,
-                depth_test: false,
-                depth_write: false,
-                alpha_cutoff: None,
-            }]),
-        )
+    /// Uses half precision for final XY and normalized unsigned shorts for block texture vertices.
+    pub fn with_compact_block_vertices(mut self) -> Self {
+        self.compact_block_vertices = true;
+        self
+    }
+
+    /// Whether this mesh uses the compact block vertex formats.
+    pub fn uses_compact_block_vertices(&self) -> bool {
+        self.compact_block_vertices
     }
 
     /// Fades vertex tint while retaining topology and texture bindings.
@@ -250,6 +230,7 @@ impl UiMesh {
             indices,
             batches,
             draw_vertex_count,
+            compact_block_vertices: false,
             skinned: false,
         })
     }

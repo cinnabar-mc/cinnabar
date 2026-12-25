@@ -7,7 +7,7 @@ fn cosmetic_motion_keeps_software_hand_rasters() {
     let item = render_model::hats::fixture::bunny();
     presentation.set_preview_cosmetics(&[item]);
     presentation.set_player_preview_skin(None, Default::default());
-    let hands = presentation.player_preview_pixels.as_ref().unwrap();
+    let hands = presentation.preview.player_preview_pixels.as_ref().unwrap();
     let before = (hands.left_hand.as_ptr(), hands.right_hand.as_ptr());
     presentation.set_cosmetic_motion(&[(
         item,
@@ -17,7 +17,7 @@ fn cosmetic_motion_keeps_software_hand_rasters() {
         },
     )]);
     presentation.set_player_preview_skin(None, Default::default());
-    let hands = presentation.player_preview_pixels.as_ref().unwrap();
+    let hands = presentation.preview.player_preview_pixels.as_ref().unwrap();
     assert_eq!(
         before,
         (hands.left_hand.as_ptr(), hands.right_hand.as_ptr())
@@ -150,7 +150,7 @@ fn hud_local_emote_moves_vertices_and_equipment_without_replacing_geometry_or_na
 }
 
 /// Spawns an offline player whose rig comes from the supplied session catalog.
-pub(super) fn player_stream(
+pub(in super::super) fn player_stream(
     vanilla: Arc<assets::RuntimeEntityAssets>,
     pack: Arc<assets::RuntimeEntityAssets>,
 ) -> chunk_pipeline::WorldStream {
@@ -302,7 +302,7 @@ fn hud_fire_color_uses_completed_actor_ticks_and_fades_after_extinguishing() {
         presentation.gui_models.live_player.overlay_color,
         [0.8, 0.3, 0.0, 0.0]
     );
-    stream.advance_actor_interpolation_ticks(client_world::FIRE_FADE_TICKS);
+    stream.advance_actor_interpolation_ticks(actor_animation::FIRE_FADE_TICKS);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
     assert_eq!(
         presentation.gui_models.live_player.overlay_color,
@@ -314,7 +314,7 @@ fn hud_fire_color_uses_completed_actor_ticks_and_fades_after_extinguishing() {
         presentation.gui_models.live_player.overlay_color, steady,
         "render frames do not advance on_fire_time"
     );
-    stream.advance_actor_interpolation_ticks(client_world::FIRE_FADE_TICKS);
+    stream.advance_actor_interpolation_ticks(actor_animation::FIRE_FADE_TICKS);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
     assert!((presentation.gui_models.live_player.overlay_color[1] - 0.3).abs() < 1e-6);
     set_fire(&mut stream, 3, 0);
@@ -327,11 +327,11 @@ fn hud_fire_color_uses_completed_actor_ticks_and_fades_after_extinguishing() {
     stream.advance_actor_interpolation_ticks(2);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
     assert!((presentation.gui_models.live_player.overlay_color[3] - 0.4536).abs() < 1e-6);
-    stream.advance_actor_interpolation_ticks(client_world::FIRE_FADE_TICKS - 2);
+    stream.advance_actor_interpolation_ticks(actor_animation::FIRE_FADE_TICKS - 2);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
     assert_eq!(presentation.gui_models.live_player.overlay_color, [0.0; 4]);
     set_fire(&mut stream, 4, 1);
-    stream.advance_actor_interpolation_ticks(client_world::FIRE_FADE_TICKS);
+    stream.advance_actor_interpolation_ticks(actor_animation::FIRE_FADE_TICKS);
     stream
         .submit(
             5,
@@ -494,4 +494,126 @@ fn cosmetic_motion_and_hud_vertices_reuse_storage_on_steady_frames() {
         )]);
     });
     assert_eq!(allocations, 0, "changing motion retains the equipped map");
+}
+
+// The native doll keeps the world's gliding tilt: a level glider lies face down about its feet.
+#[test]
+fn a_gliding_doll_lies_forward_about_its_feet() {
+    let catalog = player_catalog(8);
+    let stream = player_stream(Arc::clone(&catalog), catalog);
+    let mut presentation =
+        UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    let crown = |presentation: &UiPresentationRuntime| {
+        presentation
+            .gui_models
+            .live_player
+            .parts
+            .iter()
+            .flatten()
+            .next()
+            .expect("posed biped part")
+            .transform_point3(Vec3::Y)
+    };
+    presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
+    let standing = crown(&presentation);
+
+    presentation.set_hud_glide(Some([-90.0, 0.0]));
+    presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
+    let gliding = crown(&presentation);
+    assert!(gliding.y.abs() < 1e-4, "{gliding:?}");
+    assert!((gliding.z - standing.y).abs() < 1e-4, "{gliding:?}");
+
+    presentation.set_hud_glide(None);
+    presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
+    assert_eq!(crown(&presentation), standing);
+}
+
+/// A capture whose inputs are unchanged repeats the last one; each input it reads, and a frame
+/// that captured nothing, makes the next capture run again.
+#[test]
+fn unchanged_live_captures_repeat_and_each_input_recaptures() {
+    let catalog = player_catalog_geometry(br#"{"format_version":"1.12.0","minecraft:geometry":[{
+        "description":{"identifier":"geometry.test_player","texture_width":64,"texture_height":64},
+        "bones":[{"name":"head","pivot":[0,24,0],"cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]}]}]}"#.to_vec());
+    let mut stream = player_stream(Arc::clone(&catalog), catalog);
+    let mut presentation =
+        UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    let item = render_model::hats::fixture::glowing_crown();
+    presentation.set_preview_cosmetics(&[item]);
+    let capture = |presentation: &mut UiPresentationRuntime,
+                   stream: &chunk_pipeline::WorldStream,
+                   swimming: bool| {
+        presentation.begin_live_capture();
+        presentation.capture_hud_player(Some(stream.authority().local_player_ui()), swimming);
+        presentation.gui_models.live_player.captures
+    };
+    let first = capture(&mut presentation, &stream, false);
+    let emitter = presentation.gui_models.live_player.emitters[0].2;
+    assert_eq!(
+        capture(&mut presentation, &stream, false),
+        first,
+        "unchanged"
+    );
+    assert_eq!(presentation.gui_models.live_player.emitters[0].2, emitter);
+    assert!(presentation.gui_models.live_player.fresh);
+
+    assert_eq!(
+        capture(&mut presentation, &stream, true),
+        first + 1,
+        "swimming"
+    );
+    assert_ne!(presentation.gui_models.live_player.emitters[0].2, emitter);
+    assert_eq!(capture(&mut presentation, &stream, true), first + 1);
+
+    presentation.set_cosmetic_motion(&[(
+        item,
+        render_model::hats::Motion {
+            bend: 0.5,
+            ..Default::default()
+        },
+    )]);
+    assert_eq!(
+        capture(&mut presentation, &stream, true),
+        first + 2,
+        "hat motion"
+    );
+
+    presentation.set_preview_cosmetics(&[]);
+    assert_eq!(
+        capture(&mut presentation, &stream, true),
+        first + 3,
+        "cosmetics"
+    );
+    assert!(presentation.gui_models.live_player.emitters.is_empty());
+
+    stream
+        .submit(
+            2,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Metadata(
+                protocol::ActorMetadataUpdateEvent {
+                    dimension: 0,
+                    runtime_id: 1,
+                    metadata: Arc::from([protocol::ActorMetadata {
+                        key: 0,
+                        value: protocol::ActorMetadataValue::Flags(2),
+                    }]),
+                    properties: Arc::from([]),
+                    tick: 2,
+                },
+            )),
+        )
+        .unwrap();
+    assert_eq!(
+        capture(&mut presentation, &stream, true),
+        first + 4,
+        "actor"
+    );
+
+    presentation.begin_live_capture();
+    assert!(!presentation.gui_models.live_player.fresh);
+    assert_eq!(
+        capture(&mut presentation, &stream, true),
+        first + 5,
+        "a frame without a capture"
+    );
 }

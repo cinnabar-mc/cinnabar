@@ -83,6 +83,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if cfg.baseTextureIcon {
 		registerBaseTextureIcon()
 	}
+	if cfg.heldItemFixture {
+		registerHeldItemFixture()
+	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	// The offer's marker pack must be written before the resource packs load.
 	var ext *extension.Server
@@ -125,6 +128,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 		conf.Resources = append(conf.Resources, pack)
 	}
+	if cfg.materialShowcase {
+		pack, err := materialShowcasePack()
+		if err != nil {
+			if exps != nil {
+				err = errors.Join(err, exps.closeSupervisors())
+			}
+			return fmt.Errorf("prepare material showcase fixture: %w", err)
+		}
+		conf.Resources = append(conf.Resources, pack)
+		for i, listen := range conf.Listeners {
+			conf.Listeners[i] = materialShowcaseListener(listen)
+		}
+	}
 	if cfg.totemTexture {
 		pack, err := totemTexturePack()
 		if err != nil {
@@ -149,6 +165,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if ext != nil {
 		for i, listen := range conf.Listeners {
 			conf.Listeners[i] = ext.Listener(listen)
+		}
+	}
+	if cfg.heldItemFixture {
+		for i, listen := range conf.Listeners {
+			conf.Listeners[i] = heldItemFixtureListener(listen)
 		}
 	}
 	if cfg.cameraTest {

@@ -4,6 +4,15 @@ use super::{CameraDelta, ModHost};
 use std::sync::Arc;
 
 impl ModHost {
+    /// Visual terrain rules are withdrawn with owner authority or activation.
+    pub fn terrain_surface_rules(&self) -> &[mod_api::terrain_surface::Rule] {
+        if self.is_active() {
+            self.instance.terrain_surface_rules()
+        } else {
+            &[]
+        }
+    }
+
     /// Reads a committed pulse so filtering can run before the frame outputs are collected.
     pub fn attack_pulse_requested(&self) -> bool {
         self.instance.attack_pulse_requested()
@@ -40,11 +49,16 @@ impl ModHost {
     pub fn queue_touch_press(&mut self, id: &str) -> bool {
         self.instance.queue_touch_press(id)
     }
-    /// Sprint and sneak held as if bound, from the current successful frame only.
+    /// Movement override from the last frame callback completed in its frame.
+    pub fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
+        self.instance.movement_input()
+    }
+    /// Sprint and sneak held as if bound, from the last frame callback completed in its frame.
     pub fn movement_intents(&self) -> Option<crate::GameplayMovementIntents> {
         self.instance.movement_intents()
     }
-    /// Control modes replacing the player's own, from the current successful frame only.
+    /// Control modes added to the player's own, from the last frame callback completed in its
+    /// frame.
     pub fn control_modes(&self) -> Option<crate::GameplayControlModes> {
         self.instance.control_modes()
     }
@@ -98,6 +112,12 @@ impl ModHost {
     /// reports to later callbacks; none while the panel is not up.
     pub fn observe_panel_layout(&mut self, layout: Option<ui::mod_hud::PanelLayout>) {
         self.instance.observe_panel_layout(layout);
+    }
+
+    /// Records this mod's open panel's last pointer press on a declared control, which
+    /// `panel.read-press` reports to later callbacks; none while the panel is not up.
+    pub fn observe_panel_press(&mut self, press: Option<ui::mod_hud::PanelPress>) {
+        self.instance.observe_panel_press(press);
     }
 
     /// Installs the host label metrics `measure-text` uses; none reports them unavailable.

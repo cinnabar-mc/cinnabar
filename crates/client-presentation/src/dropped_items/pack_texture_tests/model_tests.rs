@@ -230,7 +230,7 @@ fn carried_blocks_draw_world_models_at_their_placement_and_skip_air() {
         [0.0, 0.0, 0.5, 10.75],
     ];
     let carried = |block_runtime_id| crate::actor_publication::carried_blocks::CarriedBlock {
-        block_runtime_id,
+        block: crate::actor_publication::carried_blocks::CarriedBlockId::Wire(block_runtime_id),
         world_from_block: placement,
         light: (4, 12),
     };
@@ -263,6 +263,197 @@ fn carried_blocks_draw_world_models_at_their_placement_and_skip_air() {
                 DroppedItemModel::Block(_) | DroppedItemModel::Cube(_)
             ));
             assert_eq!((instance.block_level, instance.sky_level), (4, 12));
+        }
+    }
+}
+
+#[test]
+fn minecart_chest_contents_publish_geometry_from_current_block_entity_artwork() {
+    let (_, terrain) = crate::presentation::equipment::PreparedBlockItems::narrow_box(20);
+    let (icons, _) = fixture_item(ITEM, 0, 1);
+    let mut world = World::new();
+    world.init_resource::<DroppedItemScene>();
+    world.insert_resource(ChunkTextureAssets::new(terrain));
+    let chest = assets::pinned_block_state_by_name("minecraft:chest").unwrap();
+    let stream = stream(false, chest);
+    let placement = render_model::dropped_item::minecart_display_block_transform(
+        crate::presentation::actors::rig_world_from_actor([10.0, 64.0, 20.0], 45.0, 1.0),
+        render_model::dropped_item::MINECART_DEFAULT_DISPLAY_OFFSET,
+    )
+    .unwrap();
+    let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
+    for color in [30, 80] {
+        chest_artwork(&mut world, Some(color));
+        for block in [CarriedBlockId::Pinned(chest), CarriedBlockId::Wire(1)] {
+            let carried = crate::actor_publication::carried_blocks::CarriedBlock {
+                block,
+                world_from_block: placement,
+                light: (4, 12),
+            };
+            publisher.get_mut(&mut world).unwrap().publish(
+                Some(&icons),
+                Some(&stream),
+                None,
+                (None, None),
+                DroppedItemFrame {
+                    carried_blocks: &[carried],
+                    ..Default::default()
+                },
+                (None, Default::default()),
+            );
+            let scene = world.resource::<DroppedItemScene>();
+            let instance = scene
+                .instances
+                .iter()
+                .find(|draw| draw.world_from_item == placement)
+                .expect("a chest display must reach the drawn scene");
+            let DroppedItemModel::Block(model) = &scene.models[instance.model as usize] else {
+                panic!("chests need dedicated geometry");
+            };
+            assert_eq!(model.materials[0].0.rgba8[0], color);
+            assert!(!model.quads.is_empty());
+            assert_eq!((instance.block_level, instance.sky_level), (4, 12));
+        }
+    }
+}
+
+#[test]
+fn framed_cubes_take_the_frame_block_pose_while_framed_sprites_keep_theirs() {
+    let (mut icons, stream) = fixture(0);
+    let block = [10, 2, 3];
+    let (sprite_pose, block_pose) = (
+        render_model::item_frame_item_transform(block, 1, 0.0),
+        render_model::item_frame_block_transform(block, 1, 0.0),
+    );
+    let mut world = World::new();
+    world.init_resource::<DroppedItemScene>();
+    world.insert_resource(render_scene::StaticItemPlacementsResource(
+        render_model::StaticItemPlacements(vec![render_model::StaticItemPlacement {
+            shield_pattern: None,
+            trim: None,
+            allow_block_models: true,
+            identifier: ITEM.into(),
+            metadata: 0,
+            potted_block: None,
+            carried_block: Some(assets::BlockVisualId(1)),
+            world_from_item: sprite_pose,
+            world_from_block: Some(block_pose),
+            light: None,
+        }]),
+    ));
+    let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
+    for cube in [true, false] {
+        install(&mut icons, Some(90), cube, 0);
+        publisher.get_mut(&mut world).unwrap().publish(
+            Some(&icons),
+            Some(&stream),
+            None,
+            (None, None),
+            Default::default(),
+            (None, Default::default()),
+        );
+        let scene = world.resource::<DroppedItemScene>();
+        // Both poses centre the item on the panel front, apart from the fixture's dropped stack.
+        let instance = scene
+            .instances
+            .iter()
+            .find(|instance| {
+                (0..3).all(|row| instance.world_from_item[row][3] == sprite_pose[row][3])
+            })
+            .expect("the framed item must stay visible");
+        let expected = match &scene.models[instance.model as usize] {
+            DroppedItemModel::Cube(_) if cube => block_pose,
+            DroppedItemModel::Sprite(_) if !cube => sprite_pose,
+            _ => panic!("cube artwork draws a cube and icon artwork a sprite"),
+        };
+        assert_eq!(
+            instance.world_from_item, expected,
+            "a framed block is drawn at the frame's block pose, a sprite at the item pose"
+        );
+    }
+}
+
+/// An unchanged framed item leaves the scene unchanged while the glint clock runs; new light,
+/// artwork, poses and removals are published on their own frame.
+#[test]
+fn a_settled_framed_item_is_published_only_when_it_changes() {
+    let (mut icons, _) = fixture(0);
+    let stream = stream(false, 1);
+    let mut world = World::new();
+    world.init_resource::<DroppedItemScene>();
+    let block = [10, 2, 3];
+    world.insert_resource(render_scene::StaticItemPlacementsResource(
+        render_model::StaticItemPlacements(vec![render_model::StaticItemPlacement {
+            shield_pattern: None,
+            trim: None,
+            allow_block_models: true,
+            identifier: ITEM.into(),
+            metadata: 0,
+            potted_block: None,
+            carried_block: None,
+            world_from_item: render_model::item_frame_item_transform(block, 1, 0.0),
+            world_from_block: Some(render_model::item_frame_block_transform(block, 1, 0.0)),
+            light: Some((3, 9)),
+        }]),
+    ));
+    let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
+    let mut time_seconds = 0.0;
+    let mut publishes = |world: &mut World, icons: &UiPresentationRuntime| {
+        time_seconds += 0.05;
+        world.clear_trackers();
+        publisher.get_mut(world).unwrap().publish(
+            Some(icons),
+            Some(&stream),
+            None,
+            (None, None),
+            Default::default(),
+            (
+                None,
+                render_model::ActorGlint {
+                    time_seconds,
+                    ..Default::default()
+                },
+            ),
+        );
+        world.is_resource_changed::<DroppedItemScene>()
+    };
+    let placement = |world: &mut World, change: &dyn Fn(&mut render_model::StaticItemPlacement)| {
+        let mut placements = world.resource_mut::<render_scene::StaticItemPlacementsResource>();
+        change(&mut placements.0.0[0]);
+    };
+    install(&mut icons, Some(90), true, 0);
+    assert!(publishes(&mut world, &icons));
+    assert_eq!(world.resource::<DroppedItemScene>().instances.len(), 1);
+    for step in 0..4 {
+        for _ in 0..3 {
+            assert!(!publishes(&mut world, &icons), "settled before step {step}");
+        }
+        match step {
+            0 => placement(&mut world, &|item| item.light = Some((8, 9))),
+            1 => placement(&mut world, &|item| {
+                let pose = render_model::item_frame_block_transform(block, 1, 1.0);
+                item.world_from_block = Some(pose);
+            }),
+            2 => install(&mut icons, Some(160), true, 0),
+            _ => world
+                .resource_mut::<render_scene::StaticItemPlacementsResource>()
+                .0
+                .0
+                .clear(),
+        }
+        assert!(publishes(&mut world, &icons), "step {step}");
+        let scene = world.resource::<DroppedItemScene>();
+        match step {
+            0 => assert_eq!(scene.instances[0].block_level, 8),
+            2 => {
+                let DroppedItemModel::Cube(cube) = &scene.models[scene.instances[0].model as usize]
+                else {
+                    panic!("pack block artwork draws a cube");
+                };
+                assert_eq!(cube.faces[0][0], 160);
+            }
+            3 => assert!(scene.instances.is_empty()),
+            _ => {}
         }
     }
 }

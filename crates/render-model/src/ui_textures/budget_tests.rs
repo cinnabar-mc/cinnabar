@@ -9,6 +9,11 @@ fn rgba(dimensions: [u32; 2]) -> UiTexturePage {
     .unwrap()
 }
 
+fn sheet(dimensions: [u32; 2], value: u8) -> UiTexturePage {
+    let bytes = (dimensions[0] * dimensions[1] * 4) as usize;
+    UiTexturePage::glyph_sheet(dimensions, vec![value; bytes].into()).unwrap()
+}
+
 fn near_fixed_limit() -> UiTextureCatalog {
     let small = rgba([UI_DYNAMIC_PAGE_SIDE; 2]);
     let local = rgba([UI_LOCAL_FONT_PAGE_SIDE; 2]);
@@ -53,18 +58,27 @@ fn native_slot_growth_cannot_displace_admitted_static_artwork() {
     let base = near_fixed_limit();
     let mut pages = base.pages()[base.dynamic_start()..].to_vec();
     pages[UI_PLAYER_SKIN_PAGE_OFFSET] = rgba([render_api::MAX_STANDARD_SKIN_SIDE; 2]);
-    let model = rgba([UI_MODEL_ATLAS_SIDE; 2]);
+    let model = rgba([UI_MODEL_ATLAS_SIDE; 2]).with_terrain_mips().unwrap();
     for page in &mut pages
         [UI_MODEL_ATLAS_PAGE_OFFSET..UI_MODEL_ATLAS_PAGE_OFFSET + MAX_UI_MODEL_ATLAS_PAGES]
     {
         *page = model.clone();
     }
+    for page in &mut pages[UI_SESSION_MODEL_PAGES] {
+        *page = rgba([UI_MODEL_ATLAS_SIDE; 2]);
+    }
+    for page in &mut pages
+        [UI_PACK_EQUIPMENT_PAGE_OFFSET..UI_PACK_EQUIPMENT_PAGE_OFFSET + MAX_UI_PACK_EQUIPMENT_PAGES]
+    {
+        *page = model.clone();
+    }
     pages[UI_SESSION_ICON_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
     pages[UI_PARTICLE_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
-    let glyph = rgba([UI_SESSION_GLYPH_PAGE_SIDE; 2]);
-    for page in &mut pages
-        [UI_SESSION_GLYPH_PAGE_OFFSET..UI_SESSION_GLYPH_PAGE_OFFSET + UI_SESSION_GLYPH_PAGES]
-    {
+    pages[UI_NATIVE_SHEET_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
+    pages[UI_NATIVE_SHEET_PAGE_OFFSET + 1] = rgba([MAX_UI_TEXTURE_SIDE, MAX_UI_TEXTURE_SIDE / 2]);
+    let glyph = sheet([MAX_UI_TEXTURE_SIDE, 2], 1);
+    assert_eq!(glyph.resident_dimensions(), [UI_SESSION_GLYPH_PAGE_SIDE; 2]);
+    for page in &mut pages[UI_SESSION_GLYPH_SLOTS] {
         *page = glyph.clone();
     }
     let resized = base
@@ -120,4 +134,170 @@ fn original_ui_sheets_preserve_static_artwork_and_bound_aggregate_growth() {
             ..
         })
     ));
+}
+
+/// Every reserved dynamic page behind one static texel, with no image in any slot.
+fn unused() -> UiTextureCatalog {
+    let small = rgba([UI_DYNAMIC_PAGE_SIDE; 2]);
+    let art = rgba([UI_ART_PAGE_SIDE; 2]);
+    let mut pages = vec![rgba([1; 2])];
+    pages.extend((0..UI_SELECTED_MODEL_PAGE_OFFSET).map(|offset| {
+        if offset == UI_LOCAL_FONT_PAGE_OFFSET {
+            rgba([UI_LOCAL_FONT_PAGE_SIDE; 2])
+        } else if (MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET).contains(&offset) {
+            art.clone()
+        } else if UI_SERVER_IMAGE_SLOTS.contains(&offset) {
+            UiTexturePage::empty_server_image()
+        } else {
+            small.clone()
+        }
+    }));
+    UiTextureCatalog::new(pages, 1).unwrap()
+}
+
+/// Full server slots, full original sheets and full selected player art are all admitted
+/// together, and passing one allowance never spends another's.
+#[test]
+fn server_slots_sheets_and_selected_art_never_reject_each_other() {
+    let base = unused();
+    let large = [
+        rgba([MAX_UI_TEXTURE_SIDE; 2]),
+        rgba([MAX_UI_TEXTURE_SIDE, MAX_UI_TEXTURE_SIDE / 2]),
+    ];
+    let mut pages = base.pages()[1..].to_vec();
+    for group in &UI_SERVER_IMAGE_GROUPS {
+        for slot in group.slots() {
+            pages[UI_SERVER_IMAGE_PAGE_OFFSET + slot] = UiTexturePage::blank_server_image(group);
+        }
+    }
+    let slots = base.replace_dynamic(pages.clone()).unwrap();
+    assert_eq!(slots.fixed_budget_bytes(), base.fixed_budget_bytes());
+    assert_eq!(slots.static_identity(), base.static_identity());
+    pages[UI_NATIVE_SHEET_PAGE_OFFSET..][..2].clone_from_slice(&large);
+    pages.extend(large.iter().cloned());
+    let full = base
+        .replace_dynamic(pages.clone())
+        .expect("each producer has its own allowance");
+    assert!(full.plan().bytes() <= MAX_UI_TEXTURE_BYTES);
+
+    let rejected = |pages: Vec<UiTexturePage>| {
+        matches!(
+            base.replace_dynamic(pages),
+            Err(UiRenderRejectReason::TextureByteLimitExceeded {
+                limit: MAX_UI_NATIVE_SHEET_BYTES,
+                ..
+            })
+        )
+    };
+    let mut selected = pages.clone();
+    selected.push(large[1].clone());
+    assert!(rejected(selected));
+    pages[UI_NATIVE_SHEET_PAGE_OFFSET + 2] = large[1].clone();
+    assert!(rejected(pages));
+}
+
+/// Unused slots share one texel, and an opened group is its own bucket of its own size.
+#[test]
+fn server_slots_cost_nothing_until_their_group_opens() {
+    let base = unused();
+    let bucket = |catalog: &UiTextureCatalog, side: u32| {
+        catalog
+            .resident_plan()
+            .buckets()
+            .iter()
+            .find(|bucket| bucket.dimensions == [side; 2])
+            .copied()
+    };
+    for group in &UI_SERVER_IMAGE_GROUPS {
+        assert!(bucket(&base, group.page_side).is_none());
+        let mut pages = base.pages()[1..].to_vec();
+        for slot in group.slots() {
+            pages[UI_SERVER_IMAGE_PAGE_OFFSET + slot] = UiTexturePage::blank_server_image(group);
+        }
+        let last = UI_SERVER_IMAGE_PAGE_OFFSET + group.slots().end - 1;
+        let side = group.page_side as usize;
+        pages[last] =
+            UiTexturePage::owned([group.page_side; 2], vec![9; side * side * 4].into()).unwrap();
+        let open = base.replace_dynamic(pages.clone()).unwrap();
+        assert_eq!(
+            bucket(&open, group.page_side).map(|bucket| bucket.layers as usize),
+            Some(group.slots().len()),
+            "a group allocates whole"
+        );
+        assert_eq!(
+            open.resident_plan().bytes(),
+            base.resident_plan().bytes() + group.slots().len() * side * side * 4
+        );
+        pages[last] = rgba([group.page_side - 1; 2]);
+        assert!(base.replace_dynamic(pages).is_err());
+    }
+}
+
+/// Session glyphs keep their 8 MiB of GPU storage however large their source pages are.
+#[test]
+fn session_glyph_pages_reserve_eight_mebibytes() {
+    const RESERVED: usize = 8 * 1024 * 1024;
+    let side = UI_SESSION_GLYPH_PAGE_SIDE as usize;
+    assert_eq!(UI_SESSION_GLYPH_PAGES * side * side * 4, RESERVED);
+    let base = unused();
+    let mut pages = base.pages()[1..].to_vec();
+    pages[UI_SESSION_GLYPH_SLOTS].fill(sheet([MAX_UI_TEXTURE_SIDE, 2], 1));
+    let filled = base.replace_dynamic(pages).unwrap();
+    let blanks =
+        UI_SESSION_GLYPH_PAGES * (UI_DYNAMIC_PAGE_SIDE * UI_DYNAMIC_PAGE_SIDE * 4) as usize;
+    assert_eq!(
+        filled.plan().bytes(),
+        base.plan().bytes() - blanks + RESERVED
+    );
+    assert_eq!(filled.fixed_budget_bytes(), base.fixed_budget_bytes());
+    assert_eq!(filled.static_identity(), base.static_identity());
+}
+
+#[test]
+fn glyph_sheets_size_their_atlas_to_the_page_and_fit_only_glyph_slots() {
+    for (dimensions, side) in [
+        ([256, 20], 256),
+        ([512, 300], 512),
+        ([512, 900], 1024),
+        ([4096, 1], 1024),
+    ] {
+        assert_eq!(sheet(dimensions, 1).font_atlas_side(), Some(side));
+    }
+    let base = unused();
+    for offset in 0..UI_SELECTED_MODEL_PAGE_OFFSET {
+        let mut pages = base.pages()[1..].to_vec();
+        pages[offset] = sheet([UI_DYNAMIC_PAGE_SIDE; 2], 1);
+        assert_eq!(
+            base.replace_dynamic(pages).is_ok(),
+            UI_SESSION_GLYPH_SLOTS.contains(&offset),
+            "slot {offset}"
+        );
+    }
+    assert!(UiTextureCatalog::new(vec![sheet([1; 2], 1)], 1).is_err());
+}
+
+/// The font identity covers metrics only, so equal layouts with other art must differ here.
+#[test]
+fn glyph_sheet_identity_covers_art_shape_and_kind() {
+    let page = sheet([256, 4], 7);
+    assert_eq!(page.identity(), sheet([256, 4], 7).identity());
+    assert_ne!(page.identity(), sheet([256, 4], 8).identity());
+    assert_ne!(page.identity(), sheet([512, 2], 7).identity());
+    let full = UiTexturePage::owned([256, 4], page.pixels().into()).unwrap();
+    assert_ne!(page.identity(), full.identity());
+    assert!(page.with_repeat_content([0, 0, 1, 1]).is_err());
+}
+
+/// Installed fonts and JSON-UI pages keep their budget beside the reserved server image slots.
+#[test]
+fn server_page_reservation_leaves_other_static_artwork_its_budget() {
+    let font_page = rgba([1024; 2]);
+    let carrier_page = rgba([2048; 2]);
+    let mut pages = vec![font_page; 13];
+    pages.extend(std::iter::repeat_n(carrier_page, 3));
+    pages.push(rgba([UI_DYNAMIC_PAGE_SIDE; 2]));
+    let dynamic_start = pages.len();
+    let base = unused();
+    pages.extend_from_slice(&base.pages()[base.dynamic_start()..]);
+    UiTextureCatalog::new(pages, dynamic_start).expect("the static artwork keeps its budget");
 }

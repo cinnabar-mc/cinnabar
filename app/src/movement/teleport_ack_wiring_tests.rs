@@ -5,10 +5,10 @@
 
 #[cfg(not(feature = "acceptance"))]
 use crate::acceptance::AcceptanceRun;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::prelude::{App, IntoScheduleConfigs, Update};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 use protocol::{
@@ -18,12 +18,7 @@ use protocol::{
 };
 
 use super::integration_tests::evidence_context;
-use crate::runtime::movement_evidence::MovementEvidenceEmitter;
-use crate::runtime::world::{
-    ClientWorld, WorldStreamFramePoll, advance_dimension_transfer,
-    reconcile_world_stream_before_physics,
-};
-use acceptance::model_witness::ModelWitnessFileSource;
+use crate::runtime::world::{advance_dimension_transfer, reconcile_world_stream_before_physics};
 use assets::read_registry_for_protocol;
 use chunk_pipeline::WorldStream;
 use client_presentation::camera::CameraSettingsAuthority;
@@ -35,6 +30,7 @@ use client_presentation::server_camera::ServerCameraInstructions;
 use client_ui::ui_runtime::UiRuntime;
 use gameplay::movement::TELEPORT_ACK_ADMITTED_TICK_BUDGET;
 use render_scene::ChunkUploadBudget;
+use session_world::{ClientWorld, WorldStreamFramePoll};
 use sim::{CollisionIdSpace, CollisionRegistryIdentity, WorldCollisionIdentity};
 use {
     client_interaction::movement::{
@@ -49,6 +45,8 @@ use {
 mod camera_policy;
 #[path = "teleport_ack_wiring_tests/correction_presentation.rs"]
 mod correction_presentation;
+#[path = "teleport_ack_wiring_tests/dismount.rs"]
+mod dismount;
 #[path = "teleport_ack_wiring_tests/respawn.rs"]
 mod respawn;
 
@@ -94,7 +92,7 @@ fn completed_sample(tick: u64, position: [f32; 3]) -> gameplay::movement::Physic
 
 /// An authorized session fixture with the settle window lifted before the
 /// reconciliation under test re-engages it through its snap anchor.
-fn authorized_ticker(enabled: bool) -> MovementTicker {
+pub(crate) fn authorized_ticker(enabled: bool) -> MovementTicker {
     let mut ticker = MovementTicker::default();
     ticker.testing_set_teleport_ack(enabled);
     ticker.reset(7, 100, [0.0, 70.0, 0.0]);
@@ -104,9 +102,9 @@ fn authorized_ticker(enabled: bool) -> MovementTicker {
 
 /// Loads the compiled collision facts used by production reconciliation.
 fn fixture_registries() -> PhysicsCollisionRegistries {
-    let breg = include_bytes!("../../../crates/assets/data/block-registry-v2225.bin");
-    let records = read_registry_for_protocol(breg, 2225).expect("checked-in protocol-2225 BREG");
-    let preg = include_bytes!("../../../crates/assets/data/block-physics-v2225.bin");
+    let breg = include_bytes!("../../../crates/assets/data/block-registry-v2259.bin");
+    let records = read_registry_for_protocol(breg, 2259).expect("checked-in protocol-2259 BREG");
+    let preg = include_bytes!("../../../crates/assets/data/block-physics-v2259.bin");
     PhysicsCollisionRegistries::from_assets(
         breg,
         &records,
@@ -135,14 +133,11 @@ fn fixture_stream_in_dimension(dimension: i32) -> WorldStream {
 
 /// Minimal production-shaped app running exactly the real world-stream
 /// reconciliation system over a real connected client world.
-fn wiring_app(ticker: MovementTicker, physics: LocalPhysicsController) -> App {
+pub(crate) fn wiring_app(ticker: MovementTicker, physics: LocalPhysicsController) -> App {
     let mut app = App::new();
     app.add_message::<client_audio::audio_ingress::SequencedAudioEvent>()
-        .insert_resource(ClientWorld {
-            stream: Some(fixture_stream()),
-            ..ClientWorld::default()
-        })
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .insert_resource(ClientWorld::with_stream(fixture_stream()))
+        .init_resource::<session_world::FatalError>()
         .init_resource::<WorldClock>()
         .init_resource::<WeatherState>()
         .insert_resource(ticker)
@@ -157,14 +152,12 @@ fn wiring_app(ticker: MovementTicker, physics: LocalPhysicsController) -> App {
             1,
         )))
         .init_resource::<bevy::prelude::Time<bevy::time::Real>>()
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<ChunkUploadBudget>()
-        .insert_resource(ModelWitnessFileSource::new(None))
         .init_resource::<CameraSettingsAuthority>()
         .init_resource::<LocalViewPose>()
         .init_resource::<LocalPlayerFrameCarrier>()
         .init_resource::<InteractionOriginSnapshot>()
-        .init_resource::<MovementEvidenceEmitter>()
         .init_resource::<WorldStreamFramePoll>()
         .init_resource::<ServerCameraInstructions>()
         .add_systems(Update, reconcile_world_stream_before_physics);
@@ -174,8 +167,7 @@ fn wiring_app(ticker: MovementTicker, physics: LocalPhysicsController) -> App {
 fn submit(app: &mut App, sequence: u64, event: WorldEvent) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .expect("fixture stream stays connected")
         .submit(sequence, event)
         .expect("fixture event commits");
@@ -416,7 +408,7 @@ fn change_dimension_clears_an_armed_assertion_through_production_reconciliation(
     assert_eq!(physics.state().unwrap().tick, 100);
     assert_eq!(physics.network_position(), Some([240.75, 82.0, -17.25]));
     let world = app.world().resource::<ClientWorld>();
-    assert!(world.dimension_transfer.active());
+    assert!(world.dimension_transfer_active());
 }
 
 #[test]
@@ -485,8 +477,7 @@ fn dimension_destination_controls_preserve_the_client_input_tick() {
             assert!(
                 app.world()
                     .resource::<ClientWorld>()
-                    .dimension_transfer
-                    .active()
+                    .dimension_transfer_active()
             );
         }
     }
@@ -539,15 +530,11 @@ fn dimension_transfer_starts_loading_and_tracks_later_server_teleports() {
         .unwrap()
     );
     let world = app.world().resource::<ClientWorld>();
-    assert!(world.dimension_transfer.active());
-    assert!(world.dimension_transfer.waiting_for_switch());
+    assert!(world.dimension_transfer_active());
+    let session = world.session.as_ref().unwrap();
+    assert!(session.dimension_transfer.waiting_for_switch());
     assert_eq!(
-        world
-            .stream
-            .as_ref()
-            .unwrap()
-            .resolved_server_position()
-            .position,
+        world.stream().unwrap().resolved_server_position().position,
         destination
     );
     assert!(

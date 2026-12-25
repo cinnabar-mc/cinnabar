@@ -10,7 +10,7 @@ use tracing::{
     span,
 };
 
-use super::{LogBudget, first};
+use super::{ChangedLine, LogBudget, UNCHANGED_REPEAT, first};
 
 const INTERVAL: Duration = Duration::from_secs(5);
 
@@ -54,6 +54,22 @@ fn budget_follows_only_the_time_its_caller_supplies() {
         None,
         "an earlier caller time counts as no time passed"
     );
+}
+
+/// An idle world must not refill the log, and a change must never wait for the repeat.
+#[test]
+fn unchanged_lines_repeat_once_a_minute_and_changes_are_written_at_once() {
+    let mut line = ChangedLine::<Duration>::default();
+    assert!(line.admit("idle", at(100)));
+    let written = (101..160).filter(|&second| line.admit("idle", at(second)));
+    assert_eq!(written.count(), 0);
+    assert!(line.admit("idle", at(100) + UNCHANGED_REPEAT));
+    assert!(line.admit("moved", at(161)));
+    assert!(
+        line.admit("idle", at(162)),
+        "a state that returns is a change"
+    );
+    assert!(!line.admit("idle", at(163)));
 }
 
 #[test]

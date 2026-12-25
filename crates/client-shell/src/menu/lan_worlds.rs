@@ -1,5 +1,4 @@
-//! The Worlds tab's LAN worlds: the core browses the local network only while the tab shows, and
-//! a row joins over the transport that found it.
+//! The Worlds tab's LAN worlds: the core browses the local network only while the tab shows.
 
 use launcher::menu::{MenuAction, MenuScreen};
 use launcher_host::account_control::AccountControl;
@@ -9,7 +8,7 @@ use super::MenuRuntime;
 impl MenuRuntime {
     /// Whether the Worlds tab, the only place LAN worlds are listed, is on screen.
     fn lan_worlds_visible(&self) -> bool {
-        self.visible && self.screen == MenuScreen::Play && !self.is_connecting()
+        self.nav.visible && self.nav.screen == MenuScreen::Play && !self.is_connecting()
     }
 
     /// Keeps the core browsing while the Worlds tab shows and takes its latest list; rows are
@@ -18,11 +17,11 @@ impl MenuRuntime {
         let visible = self.lan_worlds_visible();
         control.set_lan_worlds_visible(visible);
         if !visible {
-            self.lan_worlds.replace(Vec::new());
+            self.catalog.lan_worlds.replace(Vec::new());
             return;
         }
         if let Some(worlds) = control.lan_worlds() {
-            self.lan_worlds.replace(worlds);
+            self.catalog.lan_worlds.replace(worlds);
         }
     }
 
@@ -32,6 +31,7 @@ impl MenuRuntime {
             return false;
         };
         if let Some(address) = self
+            .catalog
             .lan_worlds
             .get(index)
             .map(|world| world.address.clone())
@@ -102,10 +102,7 @@ mod tests {
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
         menu.enter(MenuScreen::Play);
         let mut control = Lan {
-            worlds: Some(vec![
-                world("lan/12345"),
-                world("lan/raknet/192.168.1.4:19132"),
-            ]),
+            worlds: Some(vec![world("lan/12345"), world("lan/67890")]),
             ..Default::default()
         };
         menu.sync_account_control(&mut control);
@@ -116,7 +113,7 @@ mod tests {
 
         menu.activate(MenuAction::PlayLan(1));
         let join = menu.take_join_intent().expect("the row queues a join");
-        assert_eq!(join.address, "lan/raknet/192.168.1.4:19132");
+        assert_eq!(join.address, "lan/67890");
         assert!(!join.local_world);
 
         let mut menu = MenuRuntime::new(true, 2, "Player".into());

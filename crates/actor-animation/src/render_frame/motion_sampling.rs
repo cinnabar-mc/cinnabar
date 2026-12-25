@@ -148,7 +148,7 @@ impl MotionSampling {
                 }
             }
             for layer in assets.render_layers(rig) {
-                let layer_expressions = super::sampling::render_layer_expressions(assets, layer);
+                let layer_expressions = assets.render_data().layer_expressions(layer);
                 if layer_expressions
                     .gates
                     .iter()
@@ -181,7 +181,7 @@ impl MotionSampling {
             })
             .map(|clip| clip.symbol)
             .collect();
-        let render_writes = super::sampling::render_controller_expressions(assets, rig)
+        let render_writes = super::sampling::render_output_expressions(assets, rig)
             .into_iter()
             .any(|expression| has_effects(assets, expression));
         let rig_scale = assets.rig_bindings()[rig]
@@ -341,8 +341,25 @@ impl MotionSampling {
         clips: impl IntoIterator<Item = tick::WeightedClip>,
         geometry: Option<u32>,
     ) -> Vec<[u8; 3]> {
-        let mut mask = vec![[0; 3]; names.len()];
-        let mut channel_bones = pose::ChannelBones::new(names);
+        self.mask_with(
+            assets,
+            names.len(),
+            pose::ChannelBones::new(names),
+            clips,
+            geometry,
+        )
+    }
+
+    /// Builds an uncached union over `bones` slots, resolving channels through `channel_bones`.
+    fn mask_with<'a>(
+        &self,
+        assets: &'a RuntimeEntityAssets,
+        bones: usize,
+        mut channel_bones: pose::ChannelBones<'a>,
+        clips: impl IntoIterator<Item = tick::WeightedClip>,
+        geometry: Option<u32>,
+    ) -> Vec<[u8; 3]> {
+        let mut mask = vec![[0; 3]; bones];
         for weighted in clips {
             let weighted = match geometry {
                 Some(geometry) => match render::clip_for_layer(assets, weighted, geometry) {

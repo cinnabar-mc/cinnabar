@@ -397,3 +397,69 @@ fn shoulder_parrot_sits_on_the_shoulder_and_coexists_with_head_and_back_slots() 
             .any(|pixel| pixel[3] > 0)
     );
 }
+
+/// Catalog pixel UVs address texels directly, unlike vanilla's add-on meshes, which multiply.
+#[test]
+fn catalog_pixel_uvs_keep_addressing_their_texels() {
+    let geometry = &rig(fixture::crown()).geometry;
+    assert!(!geometry.vertices.is_empty());
+    for vertex in geometry.vertices.iter() {
+        assert!(
+            (vertex.uv[1] - 0.5 / 32.0).abs() < 1.0e-6,
+            "{:?}",
+            vertex.uv
+        );
+        assert!(
+            vertex.uv[0] > 0.0 && vertex.uv[0] < 11.0 / 64.0,
+            "{:?}",
+            vertex.uv
+        );
+    }
+}
+
+/// Catalog triangles keep the outward normals they were authored with.
+#[test]
+fn catalog_triangle_normals_stay_as_authored() {
+    let authored = rig(fixture::dragon_wings()).geometry.vertices.iter();
+    let normals = authored.map(|vertex| vertex.normal).collect::<Vec<_>>();
+    // The wing's first triangle in the shipped fixture, in the rig frame.
+    let expected = [
+        -0.33321555714281875_f64,
+        -0.8885550483368754,
+        -0.31533683348612124,
+    ]
+    .map(|v| v as f32);
+    assert!(normals.contains(&expected));
+    assert!(!normals.contains(&[expected[0], -expected[1], expected[2]]));
+}
+
+/// Terrain hides a wearer by this reach, so wind may never bend an item past it.
+#[test]
+fn rigid_reach_holds_every_wind_bend_and_free_items_have_none() {
+    let bunny = rig(fixture::bunny());
+    assert!(bunny.reach().is_finite());
+    let root = RenderBoneTransform {
+        rotation: Quat::from_rotation_x(0.6).to_array(),
+        translation_scale: [0.0, 0.0, 0.0, 1.0],
+        axis_scale: crate::UNIT_AXIS_SCALE,
+    };
+    for bend in [0.0, 0.5, 1.5] {
+        let poses = bunny.pose(root, Motion { bend, seconds: 0.0 });
+        for vertex in bunny.geometry.vertices.iter() {
+            let bone = vertex.bone_index as usize;
+            let pivot = Vec3::from_array(bunny.geometry.bone_pivots[bone]);
+            let point = Vec3::from_slice(&poses[bone].translation_scale[..3])
+                + Quat::from_array(poses[bone].rotation)
+                    * (Vec3::from_array(vertex.position) - pivot);
+            assert!(point.length() <= bunny.reach() + 1e-4);
+        }
+    }
+    for item in [
+        fixture::cloth(),
+        fixture::dragon_wings(),
+        fixture::ground_companion(),
+        fixture::sparkling_crown(),
+    ] {
+        assert_eq!(rig(item).reach(), f32::INFINITY);
+    }
+}

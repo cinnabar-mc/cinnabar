@@ -9,11 +9,10 @@ pub(super) const UPLOAD_BYTES_PER_FRAME: usize = 8 * 1024 * 1024;
 pub(super) struct PendingPage {
     pub(super) source: TextureKey,
     texture: Texture,
-    pixels: Arc<[u8]>,
+    pixels: render_model::PagePixels,
     size: Extent3d,
     /// Rows written so far, counted across layers in layer-major order.
     written_rows: u32,
-    pub(super) color_mask: bool,
     pub(super) multitexture: bool,
     reduce: bool,
     raw_views: ArtworkRawViews,
@@ -56,7 +55,6 @@ pub(super) fn start_page(
                 pixels: fitted.shared_pixels(),
                 size,
                 written_rows: 0,
-                color_mask: page.color_mask,
                 multitexture: page.multitexture,
                 reduce,
                 raw_views,
@@ -94,6 +92,7 @@ pub(super) fn continue_page(
     while pending.written_rows < height * layers && *budget >= row_bytes {
         let (layer, y) = (pending.written_rows / height, pending.written_rows % height);
         let rows = ((*budget / row_bytes).min((height - y) as usize)) as u32;
+        // A band of whole layers is one write; it joins shared layers into one staging copy.
         let band_layers = if y == 0 && rows == height {
             (*budget / (height as usize * row_bytes)).min((layers - layer) as usize) as u32
         } else {
@@ -110,7 +109,7 @@ pub(super) fn continue_page(
                     origin: Origin3d { x: 0, y, z: layer },
                     aspect: default(),
                 },
-                &pending.pixels[start..start + bytes],
+                &pending.pixels.range(start, bytes),
                 TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(width * 4),
@@ -146,7 +145,6 @@ pub(super) fn continue_page(
         _texture: pending.texture,
         view,
         bind_group: None,
-        color_mask: pending.color_mask,
         multitexture: pending.multitexture,
         raw_views: pending.raw_views,
     })
@@ -163,7 +161,6 @@ fn retry_smaller(device: &RenderDevice, pending: PendingPage) -> Progress {
         height: pending.size.height as u16,
         layers: pending.size.depth_or_array_layers,
         rgba8: pending.pixels,
-        color_mask: pending.color_mask,
         multitexture: pending.multitexture,
     };
     drop(pending.texture);

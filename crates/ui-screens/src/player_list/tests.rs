@@ -34,7 +34,11 @@ fn render(list: &mut PlayerList) -> Vec<json_ui::DrawNode> {
     let context = Context::default()
         .with_var("row_height", serde_json::json!(ROW_HEIGHT))
         .with_var("row_background_height", serde_json::json!(ROW_HEIGHT - 1.0))
-        .with_var("grid_top", serde_json::json!(ROW_HEIGHT + 3.0))
+        .with_var("title_top", serde_json::json!(4.0 + list.header_height()))
+        .with_var(
+            "grid_top",
+            serde_json::json!(ROW_HEIGHT + 8.0 + list.header_height()),
+        )
         .with_var("cell_width", serde_json::json!(80))
         .with_var("head_size", serde_json::json!(HEAD_WIDTH - 1.0))
         .with_var("name_offset", serde_json::json!(2.0 + HEAD_WIDTH))
@@ -159,16 +163,18 @@ fn annotation_spans_render_separate_tints_before_or_after_a_clipped_name() {
             nodes
                 .iter()
                 .find_map(|node| match &node.draw {
-                    Draw::Text { text, color, .. } if text == wanted => Some((node.dest, *color)),
+                    Draw::Text { text, color, .. } if text == wanted => {
+                        Some((node.dest, *color, node.alpha))
+                    }
                     _ => None,
                 })
                 .unwrap()
         };
-        let (prefix, color) = find("| ");
-        assert_eq!(color, [51, 102, 153, 255]);
-        let (value, color) = find("-2");
-        assert_eq!(color, [51, 102, 153, 191]);
-        let (name, _) = find("VeryLongPlayerName");
+        let (prefix, color, alpha) = find("| ");
+        assert_eq!((color, alpha), ([51, 102, 153, 255], 1.0));
+        let (value, color, alpha) = find("-2");
+        assert_eq!((color, alpha), ([51, 102, 153, 255], 0.75));
+        let (name, _, _) = find("VeryLongPlayerName");
         let head = nodes
             .iter()
             .find(|node| {
@@ -321,4 +327,133 @@ fn skin_changes_refresh_only_their_portrait_and_invalid_skins_use_default() {
     rows[0].skin.as_mut().unwrap().width = 1;
     list.refresh(&rows, MAX_ROWS);
     assert_eq!(list.portraits[&list.heads[0]].identity(), fallback);
+}
+
+/// A heading-only change updates the visible label and leaves the row portraits intact.
+#[test]
+fn header_updates_without_a_roster_change_and_blank_headers_disappear() {
+    let mut list = PlayerList::default();
+    let roster = names(3);
+    list.refresh(&roster, MAX_ROWS);
+    let portraits = list.heads.clone();
+    let labels = |list: &mut PlayerList| -> Vec<String> {
+        render(list)
+            .into_iter()
+            .filter_map(|node| match node.draw {
+                Draw::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    };
+    list.set_header("  First\nWorld  ");
+    list.refresh(&roster, MAX_ROWS);
+    assert!(labels(&mut list).iter().any(|text| text == "First World"));
+    list.set_header("Second World");
+    list.refresh(&roster, MAX_ROWS);
+    let shown = labels(&mut list);
+    assert!(shown.iter().any(|text| text == "Second World"));
+    assert!(!shown.iter().any(|text| text == "First World"));
+    let stable = Arc::clone(&list.data);
+    list.set_header("Second World");
+    list.refresh(&roster, MAX_ROWS);
+    assert!(Arc::ptr_eq(&stable, &list.data));
+    list.set_header(" \n\t ");
+    assert!(!labels(&mut list).iter().any(|text| text == "Second World"));
+    assert_eq!(list.header_height(), 0.0);
+    assert_eq!(list.heads, portraits);
+}
+
+/// Heading, count and first row occupy separate lines with or without a level name.
+#[test]
+fn header_count_and_rows_have_separate_readable_lines() {
+    for header in ["", "Example World"] {
+        let mut list = PlayerList::default();
+        list.set_header(header);
+        list.refresh(&names(100), MAX_ROWS);
+        let nodes = render(&mut list);
+        let bounds = |wanted: &str| {
+            nodes
+                .iter()
+                .find_map(|node| match &node.draw {
+                    Draw::Text { text, .. } if text == wanted => Some(node.dest),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let count = bounds(&list.title());
+        assert!(list.title().contains(&format!("(first {MAX_PLAYERS})")));
+        let first = bounds("Player00");
+        assert!(count.y + count.h <= first.y);
+        if !header.is_empty() {
+            let heading = bounds(header);
+            assert!(heading.y + heading.h <= count.y);
+        }
+    }
+}
+
+/// One join shifts every later row, which must not read their skins again.
+#[test]
+fn moved_rows_keep_their_portraits() {
+    let mut list = PlayerList::new();
+    let skinned = |name: &str, shade: u8| RosterRow {
+        skin: Some(render_api::StandardSkin {
+            width: 64,
+            height: 64,
+            rgba8: [shade, 100, 200, 255].repeat(64 * 64).into(),
+            cape: None,
+            geometry: None,
+        }),
+        ..row(name, false)
+    };
+    let mut rows = vec![skinned("Beth", 10), skinned("Carl", 20)];
+    list.refresh(&rows, MAX_ROWS);
+    let portrait = |list: &PlayerList, index: usize| list.portraits[&list.heads[index]].clone();
+    let before = [portrait(&list, 0), portrait(&list, 1)];
+    rows.insert(0, skinned("Alex", 30));
+    list.refresh(&rows, MAX_ROWS);
+    for (index, kept) in before.iter().enumerate() {
+        let moved = portrait(&list, index + 1);
+        assert!(std::ptr::eq(moved.pixels(), kept.pixels()));
+    }
+    assert_ne!(portrait(&list, 0).identity(), before[0].identity());
+}
+
+/// Heads depend on pixels and model only, and a changed model must not keep the old head.
+#[test]
+fn heads_match_by_pixels_and_model() {
+    let model = |data: &str| {
+        Arc::new(render_api::SkinGeometrySource {
+            resource_patch: "".into(),
+            geometry_data: data.into(),
+            animations: Arc::from([]),
+        })
+    };
+    let skin = render_api::StandardSkin {
+        width: 64,
+        height: 64,
+        rgba8: [10, 100, 200, 255].repeat(64 * 64).into(),
+        cape: None,
+        geometry: Some(model("a")),
+    };
+    let caped = render_api::StandardSkin {
+        cape: Some(render_api::CapeImage {
+            width: 64,
+            height: 32,
+            rgba8: vec![0; 64 * 32 * 4].into(),
+        }),
+        ..skin.clone()
+    };
+    let remodelled = render_api::StandardSkin {
+        geometry: Some(model("b")),
+        ..skin.clone()
+    };
+    let resent = render_api::StandardSkin {
+        geometry: Some(model("a")),
+        ..skin.clone()
+    };
+    assert!(same_head(Some(&skin), Some(&caped)));
+    assert!(same_head(Some(&skin), Some(&resent)));
+    assert!(!same_head(Some(&skin), Some(&remodelled)));
+    assert!(!same_head(Some(&skin), None));
+    assert!(same_head(None, None));
 }

@@ -10,8 +10,8 @@ fn page(colors: &[[u8; 4]]) -> render_model::ActorTexturePage {
         rgba8: colors
             .iter()
             .flat_map(|color| color.repeat(8 * 8))
-            .collect(),
-        color_mask: false,
+            .collect::<Vec<u8>>()
+            .into(),
         multitexture: false,
     }
 }

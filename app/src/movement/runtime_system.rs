@@ -4,22 +4,22 @@ use crate::acceptance::AcceptanceRun;
 use ::acceptance::AcceptanceRun;
 use web_time::Instant;
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{EulerRot, Res, ResMut, Time, Vec3},
     time::Real,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerInputMode;
 use semantic_input::Action;
 use {
-    crate::runtime::world::ClientWorld,
     client_presentation::{
-        camera::{AutoFly, CameraSettingsAuthority},
+        camera::{AutoFly, CameraSettingsAuthority, SpectatorCamera},
         local_player::LocalViewPose,
     },
     client_state::{PlayerRuntime, RuntimeSettings, SemanticInputSnapshot},
+    session_world::ClientWorld,
 };
 
 use client_interaction::movement::{
@@ -34,9 +34,21 @@ use client_interaction::movement::LocomotionState;
 #[derive(SystemParam)]
 pub(crate) struct MovementSettings<'w> {
     camera: Option<Res<'w, CameraSettingsAuthority>>,
+    spectator: Option<Res<'w, SpectatorCamera>>,
     settings: Option<Res<'w, RuntimeSettings>>,
     #[cfg(not(target_arch = "wasm32"))]
     mods: Option<Res<'w, crate::modding::ModControlModes>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    movement_override: Option<Res<'w, crate::modding::ModMovementInputActive>>,
+}
+
+/// Reads the interaction owners whose item use shapes movement and whose waiting work keeps a
+/// player getting off its mount seated.
+#[derive(SystemParam)]
+pub(crate) struct InteractionOwners<'w> {
+    item_use: Option<Res<'w, client_interaction::item_use::ItemUseRuntime>>,
+    melee: Option<Res<'w, client_interaction::melee::MeleeRuntime>>,
+    block_use: Option<Res<'w, client_interaction::block_use::BlockUseRuntime>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -44,7 +56,7 @@ pub(crate) fn advance_local_physics(
     time: Res<Time<Real>>,
     input: Res<SemanticInputSnapshot>,
     auto_fly: Res<AutoFly>,
-    client_world: Res<ClientWorld>,
+    mut client_world: ResMut<ClientWorld>,
     collisions: Res<PhysicsCollisionRegistries>,
     acceptance: Res<AcceptanceRun>,
     mut physics: ResMut<LocalPhysicsController>,
@@ -54,7 +66,7 @@ pub(crate) fn advance_local_physics(
     mut view: ResMut<LocalViewPose>,
     settings: MovementSettings<'_>,
     player: Option<Res<PlayerRuntime>>,
-    item_use: Option<Res<client_interaction::item_use::ItemUseRuntime>>,
+    interaction: InteractionOwners<'_>,
     mut locals: ResMut<LocomotionState>,
     network: Option<Res<NetworkHandle<PackApplication>>>,
 ) {
@@ -66,9 +78,11 @@ pub(crate) fn advance_local_physics(
         locals.reset();
         return;
     }
-    let Some(stream) = client_world.stream.as_ref() else {
+    settle_passed_through_vehicle(&mut client_world, &physics);
+    let Some(session) = client_world.session.as_ref() else {
         return;
     };
+    let stream = &session.stream;
     let semantic = input.snapshot();
     let active = semantic.is_some();
     let input_mode = semantic.map_or(PlayerInputMode::Mouse, |snapshot| {
@@ -82,11 +96,12 @@ pub(crate) fn advance_local_physics(
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
     let (bevy_yaw, bevy_pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    let yaw = gameplay::movement::wire_yaw(180.0 - bevy_yaw.to_degrees());
+    let yaw = sim::wrap_degrees(180.0 - bevy_yaw.to_degrees());
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
-        &client_interaction::movement::world_view::GameplayWorldView(stream),
-        item_use
+        stream.authority(),
+        interaction
+            .item_use
             .as_deref()
             .is_some_and(|item_use| item_use.is_using()),
     );
@@ -106,6 +121,19 @@ pub(crate) fn advance_local_physics(
         active,
         input_authority_released: semantic.is_none_or(|snapshot| snapshot.authority_released),
         resolved_movement: input.movement_is_resolved(),
+        movement_override: {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                settings
+                    .movement_override
+                    .as_ref()
+                    .is_some_and(|mode| mode.0)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        },
         movement,
         raw_movement,
         analogue_movement,
@@ -118,24 +146,34 @@ pub(crate) fn advance_local_physics(
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),
         sneak: input.phase(Action::Sneak),
+        fly_up_slow: input.phase(Action::FlyUpSlow),
+        fly_down_slow: input.phase(Action::FlyDownSlow),
         toggle_sprint: gameplay.toggle_sprint,
-        always_sprint: gameplay.always_sprint && input_mode == PlayerInputMode::Mouse,
+        always_sprint: gameplay.always_sprint && input_mode != PlayerInputMode::GamePad,
         toggle_sneak: gameplay.toggle_sneak,
         facts,
-        item_use_modifier: item_use
+        item_use_modifier: interaction
+            .item_use
             .as_deref()
             .and_then(|item_use| item_use.movement_modifier()),
-        hold: (client_world.dimension_transfer.active() || client_world.respawn.input_held()).then(
-            || gameplay::movement::PhysicsFrameHold {
+        hold: (session.dimension_transfer.active() || session.respawn.input_held()).then(|| {
+            gameplay::movement::PhysicsFrameHold {
                 registry: collisions.registry(stream.network_id_mode()).identity(),
-                withhold_input: client_world.respawn.input_held(),
-            },
-        ),
+                withhold_input: session.respawn.input_held(),
+            }
+        }),
     };
-    if settings
-        .camera
+    let spectating = settings
+        .spectator
         .as_deref()
-        .is_some_and(CameraSettingsAuthority::captures_movement)
+        .is_some_and(|view| view.target.is_some());
+    // Zeroed input alone would let velocity left over from flight carry the body away.
+    frame.facts.immobile |= spectating;
+    if spectating
+        || settings
+            .camera
+            .as_deref()
+            .is_some_and(CameraSettingsAuthority::captures_movement)
     {
         frame.movement = [0.0; 2];
         frame.raw_movement = [0.0; 2];
@@ -144,22 +182,65 @@ pub(crate) fn advance_local_physics(
         frame.jump = Default::default();
         frame.sprint = Default::default();
         frame.sneak = Default::default();
+        frame.fly_up_slow = Default::default();
+        frame.fly_down_slow = Default::default();
         frame.always_sprint = false;
         frame.toggle_sprint = false;
         frame.toggle_sneak = false;
     }
 
-    if !movement_ticker.can_advance_physics_frame() {
+    // Transport pausing simulation, or a dismount waiting for seated movement already
+    // produced (decided for the whole frame by `decide_frame_ticks`), runs no ticks.
+    if !movement_ticker.can_advance_physics_frame() || locals.holds_ticks() {
+        // Retain presses and publish the pose while no tick runs.
         locals.observe_dismount(&frame, movement_ticker.session_generation());
-        // Retain presses and publish the pose while transport pauses simulation.
-        publish_physics_view(&physics, &mut view);
+        publish_physics_view(&mut physics, &mut view);
         return;
     }
-    let world = super::collision_world(
+    let world = session_world::colliders::collision_world(
         stream,
         collisions.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     );
+    // The client gets the player off a mount it places them beside before the frame's ticks;
+    // the server moves riders off any other mount once it has the request.
+    let server_places_dismount = !frame.facts.client_places_dismount();
+    let interactions = gameplay::movement::SeatedInteractions {
+        attack_pressed: input.phase(Action::Attack).pressed,
+        attack_queued: interaction
+            .melee
+            .as_deref()
+            .is_some_and(|melee| melee.press_pending() || melee.has_queued_work(&movement_ticker)),
+        item_release: interaction
+            .item_use
+            .as_deref()
+            .is_some_and(|item_use| item_use.has_pending_release()),
+        block_use: interaction
+            .block_use
+            .as_deref()
+            .is_some_and(|block_use| block_use.press_pending()),
+    };
+    let got_off = network.as_deref().is_some_and(|network| {
+        locals.leave_mount(
+            &mut frame,
+            &mut physics,
+            &movement_ticker,
+            &world,
+            interactions,
+            |packet| network.send_inventory_packets(vec![packet]),
+        )
+    });
+    let world = if got_off {
+        drop(world);
+        let Some(world) = leave_local_mount(&mut client_world, &collisions, &physics) else {
+            return;
+        };
+        world
+    } else if physics.may_spin() {
+        world.with_mobs(super::mob_boxes(stream))
+    } else {
+        world
+    };
     let advanced = locals.advance(
         frame,
         &mut physics,
@@ -171,16 +252,80 @@ pub(crate) fn advance_local_physics(
     if !advanced {
         return;
     }
-    if let (Some(position), Some(network)) = (physics.network_position(), network) {
+    if server_places_dismount
+        && let (Some(position), Some(network)) = (physics.network_position(), network)
+    {
         locals.flush_dismount(position, |packet| {
             network.send_inventory_packets(vec![packet])
         });
     }
-    publish_physics_view(&physics, &mut view);
+    publish_physics_view(&mut physics, &mut view);
+}
+
+/// Decides once per frame whether a requested dismount holds the frame's ticks;
+/// [`gameplay::movement::frame_simulates_tick`] and the movement system both read that
+/// decision. The caller runs it before anything consumes tick-bound pick or item-use state.
+pub(crate) fn decide_frame_ticks(world: &mut bevy::prelude::World) {
+    if !world.contains_resource::<LocomotionState>() {
+        return;
+    }
+    world.resource_scope(|world, mut locals: bevy::prelude::Mut<LocomotionState>| {
+        if let Some(movement_ticker) = world.get_resource::<MovementTicker>() {
+            locals.decide_frame_ticks(movement_ticker);
+        }
+    });
+}
+
+/// Takes the local player off its mount in the client world, whose mount state then keeps it
+/// off until the server's links for it change: its body, animation, view and picking stop
+/// following the seat at once. Returns the collision view for the rest of the frame's ticks,
+/// which collides with the mount just left unless the player, placed by `physics`, still
+/// overlaps it.
+pub(super) fn leave_local_mount<'a>(
+    client_world: &'a mut ClientWorld,
+    collisions: &'a PhysicsCollisionRegistries,
+    physics: &LocalPhysicsController,
+) -> Option<sim::PaletteWorld<'a>> {
+    client_world.stream_mut()?.leave_local_mount();
+    settle_passed_through_vehicle(client_world, physics);
+    let client_world: &'a ClientWorld = client_world;
+    let session = client_world.session.as_ref()?;
+    let stream = &session.stream;
+    Some(session_world::colliders::collision_world(
+        stream,
+        collisions.registry(stream.network_id_mode()),
+        &session.movement_colliders,
+    ))
+}
+
+/// Makes movement collide again with the vehicle the player got off once the player's box no
+/// longer overlaps it, past face contact; until then a player left at its seat is not lifted
+/// out on top of it.
+pub(super) fn settle_passed_through_vehicle(
+    client_world: &mut ClientWorld,
+    physics: &LocalPhysicsController,
+) {
+    let Some(stream) = client_world.stream_mut() else {
+        return;
+    };
+    let Some((min, max)) = stream.authority().local_passed_through_vehicle_bounds() else {
+        return;
+    };
+    let vector = |[x, y, z]: [f32; 3]| sim::Vec3::new(x.into(), y.into(), z.into());
+    let vehicle = sim::Aabb::new(vector(min), vector(max));
+    if !physics
+        .body_box()
+        .is_some_and(|body| body.overlap_minimal_translation(vehicle).is_some())
+    {
+        stream.release_local_passed_through_vehicle();
+    }
 }
 
 /// Publishes retained physics while the shared presentation source resolves visual overrides.
-fn publish_physics_view(physics: &LocalPhysicsController, view: &mut LocalViewPose) {
+fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalViewPose) {
+    if let Some([yaw, pitch]) = physics.take_eased_rotation() {
+        view.set_rotation(session_world::bedrock_camera_rotation(yaw, pitch));
+    }
     if let (Some(eye), Some(feet)) = (
         physics.render_eye_position(),
         physics.render_feet_position(),
@@ -195,62 +340,168 @@ mod tests {
     use gameplay::movement::control_modes::{ControlModes, ControlObservation};
     use std::time::Duration;
 
-    /// Walks forward through sprint press, release and press under `settings`, optionally with
-    /// both edges in each press frame, returning whether
-    /// the player sprints after the second press and whether that press stopped the sprint.
-    fn second_sprint_press(settings: ui::GameplaySettings, quick: bool) -> (bool, bool) {
-        let mut controls = ControlModes::default();
-        let frame = |millis, pressed: bool| ControlObservation {
+    /// An empty collision world isolates the completed-aim publication boundary.
+    struct Air;
+
+    impl sim::CollisionWorld for Air {
+        fn collision_boxes(
+            &self,
+            _: sim::Aabb,
+        ) -> Result<sim::CollisionQuery<Vec<sim::Aabb>>, sim::WorldQueryError> {
+            Ok(sim::CollisionQuery::synthetic(Vec::new()))
+        }
+    }
+
+    #[test]
+    fn physics_view_publishes_eased_aim_once_without_overwriting_later_mouse_input() {
+        let position = [0.5, 2.620_01, 0.5];
+        let mut physics = super::LocalPhysicsController::default();
+        physics.reanchor_network_position(position, 100, true);
+        assert!(physics.start_server_movement_lerp(position, true, Default::default(), &Air));
+        physics.set_server_movement_lerp_rotation([90.0, 30.0]);
+        let frame = physics.advance(
+            simulation_clock::TICK_DURATION,
+            sim::MovementInput::default(),
+            &Air,
+        );
+        assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+        let mut view = super::LocalViewPose::default();
+        super::publish_physics_view(&mut physics, &mut view);
+        assert!(
+            view.rotation()
+                .abs_diff_eq(session_world::bedrock_camera_rotation(30.0, 10.0), 0.0001)
+        );
+        let mouse_rotation = session_world::bedrock_camera_rotation(35.0, 12.0);
+        view.set_rotation(mouse_rotation);
+        super::publish_physics_view(&mut physics, &mut view);
+        assert_eq!(view.rotation(), mouse_rotation);
+    }
+
+    /// One forward walking frame under `settings` with no sprint key input.
+    fn walk(
+        controls: &mut ControlModes,
+        millis: u64,
+        settings: ui::GameplaySettings,
+    ) -> gameplay::movement::control_modes::ControlOutput {
+        controls.update(ControlObservation {
             now: Duration::from_millis(millis),
             forward: 1.0,
-            sprint_pressed: pressed,
-            sprint_held: pressed && !quick,
             toggle_sprint: settings.toggle_sprint,
             always_sprint: settings.always_sprint,
             toggle_sneak: settings.toggle_sneak,
             ..ControlObservation::default()
-        };
-        assert!(controls.update(frame(0, true)).sprint_request);
-        assert!(
-            controls.update(frame(50, false)).sprint_request,
-            "a released sprint key keeps sprinting"
-        );
-        let output = controls.update(frame(100, true));
-        (output.sprint_request, output.stop_sprinting)
+        })
     }
 
-    /// A sprint press released before physics still toggles on and off through mod control modes.
+    /// The player's own always sprint keeps sprinting under a mod's toggle sprint: when the
+    /// mod's modes arrive after the player's (as while joining) and after a menu suspends input.
     #[test]
-    fn control_mode_toggle_sprint_keeps_presses_released_within_one_frame() {
+    fn player_always_sprint_survives_a_mods_toggle_sprint() {
+        let player = ui::GameplaySettings {
+            always_sprint: true,
+            ..Default::default()
+        };
         let modes = ModControlModes(Some(mod_host::GameplayControlModes {
             toggle_sprint: true,
             toggle_sneak: false,
             always_sprint: false,
         }));
-        assert_eq!(
-            second_sprint_press(modes.apply(ui::GameplaySettings::default()), true),
-            (false, true)
+        let mut controls = ControlModes::default();
+        assert!(walk(&mut controls, 0, ModControlModes(None).apply(player)).sprint_request);
+        let arrived = walk(&mut controls, 50, modes.apply(player));
+        assert!(
+            arrived.sprint_request && !arrived.stop_sprinting,
+            "the mod's modes stopped the player's always sprint"
+        );
+        controls.suspend(false);
+        assert!(
+            walk(&mut controls, 100, modes.apply(player)).sprint_request,
+            "always sprint did not resume after a menu"
         );
     }
 
-    /// With toggle sprint from control modes, a second sprint press stops an ongoing sprint,
-    /// which the player's own hold sprint cannot; omitting the modes restores hold sprint.
+    /// What a sprint key press leaves behind under one set of control settings.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Presses {
+        /// Walking forward again after the first press and a stop restarts the sprint.
+        first_restarts: bool,
+        /// The second press stopped an ongoing sprint.
+        second_stops: bool,
+        /// Walking forward again after the second press and a stop restarts the sprint.
+        second_restarts: bool,
+    }
+
+    /// Walks forward under `settings` through a sprint press and release, a stop and resumption,
+    /// then a second press with the same stop and resumption. `quick` puts both edges of each
+    /// press in one frame.
+    fn sprint_presses(settings: ui::GameplaySettings, quick: bool) -> Presses {
+        let mut controls = ControlModes::default();
+        let mut millis = 0;
+        let mut step = |pressed: bool, forward: f32| {
+            millis += 50;
+            controls.update(ControlObservation {
+                now: Duration::from_millis(millis),
+                forward,
+                sprint_pressed: pressed,
+                sprint_held: pressed && !quick,
+                toggle_sprint: settings.toggle_sprint,
+                always_sprint: settings.always_sprint,
+                toggle_sneak: settings.toggle_sneak,
+                ..ControlObservation::default()
+            })
+        };
+        assert!(step(true, 1.0).sprint_request);
+        assert!(
+            step(false, 1.0).sprint_request,
+            "a released sprint key keeps sprinting"
+        );
+        assert!(!step(false, 0.0).sprint_request, "stopping ends the sprint");
+        let first_restarts = step(false, 1.0).sprint_request;
+        let second = step(true, 1.0);
+        assert!(
+            second.sprint_request,
+            "the second press leaves the player sprinting"
+        );
+        step(false, 1.0);
+        step(false, 0.0);
+        Presses {
+            first_restarts,
+            second_stops: second.stop_sprinting,
+            second_restarts: step(false, 1.0).sprint_request,
+        }
+    }
+
+    /// Toggle sprint from control modes keeps the sprint request between presses, while a
+    /// second press clears it without stopping the ongoing sprint, as the native toggle does.
+    /// Hold sprint keeps nothing; omitting the modes restores it.
     #[test]
-    fn control_mode_toggle_sprint_stops_an_ongoing_sprint_on_a_second_press() {
+    fn control_mode_toggle_sprint_second_press_clears_the_request_without_stopping() {
+        let toggled = Presses {
+            first_restarts: true,
+            second_stops: false,
+            second_restarts: false,
+        };
+        let held = Presses {
+            first_restarts: false,
+            second_stops: false,
+            second_restarts: false,
+        };
         let player = ui::GameplaySettings::default();
-        assert_eq!(second_sprint_press(player, false), (true, false));
-        let toggled = ModControlModes(Some(mod_host::GameplayControlModes {
+        let modes = ModControlModes(Some(mod_host::GameplayControlModes {
             toggle_sprint: true,
             toggle_sneak: false,
             always_sprint: false,
         }));
+        assert_eq!(sprint_presses(player, false), held);
+        assert_eq!(sprint_presses(modes.apply(player), false), toggled);
         assert_eq!(
-            second_sprint_press(toggled.apply(player), false),
-            (false, true)
+            sprint_presses(modes.apply(player), true),
+            toggled,
+            "presses released within one frame still toggle"
         );
         assert_eq!(
-            second_sprint_press(ModControlModes(None).apply(player), false),
-            (true, false)
+            sprint_presses(ModControlModes(None).apply(player), false),
+            held
         );
     }
 }

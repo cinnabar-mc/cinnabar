@@ -152,6 +152,43 @@ fn pending_tap_is_quarantined_when_authority_changes_before_finalize() {
     let next = router.finalize().unwrap();
     assert_eq!(next.phases[Action::Jump as usize], Default::default());
 }
+/// The D-pad moves the player at full strength, and a diagonal keeps a unit vector.
+#[test]
+fn dpad_directions_route_as_touch_movement() {
+    for (delta, expected) in [
+        ([0.0, 1.0], [0.0, 1.0]),
+        ([-1.0, 0.0], [-1.0, 0.0]),
+        (
+            [1.0, 1.0],
+            [std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2],
+        ),
+    ] {
+        let mut router = SemanticInputRouter::default();
+        router
+            .route(DeviceFrame {
+                touches: vec![semantic_input::TouchContact {
+                    contact_id: 1,
+                    activity_sequence: 1,
+                    position: [0.1, 0.8],
+                    delta,
+                    hit_id: Some(semantic_input::touch::DPAD),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        let input = router.finalize().unwrap();
+        assert!(
+            input
+                .raw_movement
+                .iter()
+                .zip(expected)
+                .all(|(actual, expected)| (actual - expected).abs() < 0.000_1),
+            "{delta:?}: {:?}",
+            input.raw_movement
+        );
+    }
+}
+
 /// Joystick and processed movement retain their separately rounded float products.
 #[test]
 fn touch_movement_normalization_keeps_float_product_rounding() {
@@ -173,4 +210,68 @@ fn touch_movement_normalization_keeps_float_product_rounding() {
     assert_eq!(input.movement.map(f32::to_bits), [0x3f33_5944, 0x3f36_acba]);
     assert_eq!(input.raw_movement.map(f32::to_bits), expected);
     assert_eq!(input.analogue_movement.map(f32::to_bits), expected);
+}
+
+#[test]
+fn dpad_directions_are_digital_buttons() {
+    let button = semantic_input::MovementButtons::default;
+    for (delta, expected) in [
+        (
+            [0.0, 1.0],
+            semantic_input::MovementButtons {
+                forward: true,
+                ..button()
+            },
+        ),
+        (
+            [-1.0, 1.0],
+            semantic_input::MovementButtons {
+                forward_left: true,
+                ..button()
+            },
+        ),
+        (
+            [1.0, 1.0],
+            semantic_input::MovementButtons {
+                forward_right: true,
+                ..button()
+            },
+        ),
+        (
+            [-1.0, 0.0],
+            semantic_input::MovementButtons {
+                left: true,
+                ..button()
+            },
+        ),
+        (
+            [0.0, -1.0],
+            semantic_input::MovementButtons {
+                backward: true,
+                ..button()
+            },
+        ),
+        ([0.0, 0.0], button()),
+    ] {
+        let mut router = semantic_input::SemanticInputRouter::default();
+        router
+            .route(semantic_input::DeviceFrame {
+                touches: vec![semantic_input::TouchContact {
+                    contact_id: 1,
+                    activity_sequence: 1,
+                    position: [0.2, 0.8],
+                    delta,
+                    hit_id: Some(semantic_input::touch::DPAD),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        let snapshot = router.finalize().unwrap();
+        assert_eq!(snapshot.movement_buttons, expected, "{delta:?}");
+        assert_eq!(snapshot.analogue_movement, [0.0; 2]);
+        assert_eq!(
+            snapshot.movement,
+            semantic_input::clamp_movement_vector(delta)
+        );
+    }
 }

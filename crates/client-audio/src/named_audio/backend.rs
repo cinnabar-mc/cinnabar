@@ -1,5 +1,4 @@
-//! Source-owned retirement. Cancellation NEVER releases a submitted reservation.
-use assets::RuntimeAudioPcm;
+//! The default hardware output, a recording, or a pull-driven test mixer.
 #[cfg(not(target_arch = "wasm32"))]
 use native::{Opening, Output, open_default_output, open_on_owner_thread};
 use rodio::Source;
@@ -9,159 +8,20 @@ mod browser;
 pub use browser::BrowserAudio;
 #[cfg(target_arch = "wasm32")]
 use browser::Output;
+use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::TryRecvError;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::sync::mpsc::{self, Sender};
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-    time::Duration,
-};
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod priority;
 
-pub(super) const VOICE_LIMIT: usize = 16;
 /// Captured audio is interleaved stereo.
 pub const CAPTURE_CHANNELS: u16 = 2;
 /// Pull-driven mix of everything played while capturing.
 pub type CaptureMixer = rodio::dynamic_mixer::DynamicMixer<f32>;
-
-pub(super) struct PermitPool {
-    slots: [AtomicU64; VOICE_LIMIT],
-}
-impl Default for PermitPool {
-    fn default() -> Self {
-        Self {
-            slots: std::array::from_fn(|_| AtomicU64::new(0)),
-        }
-    }
-}
-impl PermitPool {
-    pub fn acquire(self: &Arc<Self>) -> Option<Permit> {
-        for (slot, state) in self.slots.iter().enumerate() {
-            let old = state.load(Ordering::Acquire);
-            if old & 1 == 0
-                && old.checked_add(2).is_some()
-                && state
-                    .compare_exchange(old, old + 1, Ordering::AcqRel, Ordering::Acquire)
-                    .is_ok()
-            {
-                return Some(Permit {
-                    pool: Arc::clone(self),
-                    slot,
-                    token: old + 1,
-                });
-            }
-        }
-        None
-    }
-    pub fn retired(&self, slot: usize, token: u64) -> bool {
-        self.slots[slot].load(Ordering::Acquire) != token
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn occupied(&self) -> usize {
-        self.slots
-            .iter()
-            .filter(|value| value.load(Ordering::Acquire) & 1 != 0)
-            .count()
-    }
-}
-pub(super) struct Permit {
-    pool: Arc<PermitPool>,
-    slot: usize,
-    token: u64,
-}
-impl Drop for Permit {
-    fn drop(&mut self) {
-        let _ = self.pool.slots[self.slot].compare_exchange(
-            self.token,
-            self.token + 1,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
-    }
-}
-pub(super) struct VoiceControl {
-    pub cancel: Arc<AtomicBool>,
-    pub slot: usize,
-    pub token: u64,
-}
-impl VoiceControl {
-    pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Release);
-    }
-}
-/// No Clone: the lease belongs to exactly one actual backend source.
-pub(super) struct CancelablePcm {
-    samples: Arc<[i16]>,
-    channels: u16,
-    rate: u32,
-    frames: u32,
-    offset: usize,
-    cancel: Arc<AtomicBool>,
-    _permit: Permit,
-}
-impl CancelablePcm {
-    pub fn prepare(
-        sample: &RuntimeAudioPcm,
-        pool: &Arc<PermitPool>,
-    ) -> Option<(Self, VoiceControl)> {
-        let permit = pool.acquire()?;
-        let cancel = Arc::new(AtomicBool::new(false));
-        let control = VoiceControl {
-            cancel: Arc::clone(&cancel),
-            slot: permit.slot,
-            token: permit.token,
-        };
-        Some((
-            Self {
-                samples: sample.shared_samples(),
-                channels: u16::from(sample.channels()),
-                rate: sample.sample_rate(),
-                frames: sample.frames(),
-                offset: 0,
-                cancel,
-                _permit: permit,
-            },
-            control,
-        ))
-    }
-}
-impl Iterator for CancelablePcm {
-    type Item = i16;
-    fn next(&mut self) -> Option<i16> {
-        if self.cancel.load(Ordering::Acquire) {
-            return None;
-        }
-        let value = *self.samples.get(self.offset)?;
-        self.offset += 1;
-        Some(value)
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        (0, Some(self.samples.len() - self.offset))
-    }
-}
-impl Source for CancelablePcm {
-    fn current_frame_len(&self) -> Option<usize> {
-        Some(self.samples.len() - self.offset)
-    }
-    fn channels(&self) -> u16 {
-        self.channels
-    }
-    fn sample_rate(&self) -> u32 {
-        self.rate
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        Some(Duration::from_secs_f64(
-            f64::from(self.frames) / f64::from(self.rate),
-        ))
-    }
-}
 
 const MIXER_RATE: u32 = crate::audio::OUTPUT_RATE;
 
@@ -199,7 +59,7 @@ impl AudioDevice {
             },
             Err(error) => {
                 bevy::log::warn!(
-                    "named audio disabled: audio output thread failed to start: {error}"
+                    "sound output disabled: audio output thread failed to start: {error}"
                 );
                 Self::disabled()
             }
@@ -230,10 +90,11 @@ impl AudioDevice {
                 return;
             };
             match opening.try_recv() {
-                Ok(Some((mixer, release))) => {
+                Ok(Some((shared, release))) => {
                     self.sample_rate = MIXER_RATE;
                     self.output = Some(Output {
-                        mixer,
+                        mixer: shared.mixer,
+                        unavailable: shared.unavailable,
                         _release: release,
                     });
                 }
@@ -298,6 +159,16 @@ impl AudioDevice {
         #[cfg(target_arch = "wasm32")]
         self.output.as_ref().is_some_and(Output::available)
     }
+    /// Whether the default hardware output has stayed unopenable past a default-device
+    /// handoff. Sounds keep queuing on the retained mixer meanwhile; capture and test
+    /// mixers do not change the answer.
+    pub fn output_unavailable(&mut self) -> bool {
+        self.resolve();
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.output.as_ref().is_some_and(Output::unavailable);
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
     /// Only replaces hardware transport; admission and source ownership are real.
     #[cfg(any(test, feature = "test-support"))]
     pub fn memory_mixer() -> (Self, rodio::dynamic_mixer::DynamicMixer<f32>) {
@@ -338,26 +209,6 @@ impl AudioDevice {
             return false;
         };
         if output.play_raw(source).is_err() {
-            return false;
-        }
-        true
-    }
-    pub(super) fn submit(&mut self, source: CancelablePcm) -> bool {
-        if let Some(controller) = &self.capture {
-            controller.add(source.convert_samples::<f32>());
-            return true;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(controller) = &self.test_output {
-            controller.add(source.convert_samples::<f32>());
-            return true;
-        }
-        self.resolve();
-        let Some(output) = &self.output else {
-            return false;
-        };
-        if output.play_raw(source.convert_samples::<f32>()).is_err() {
-            // The rejected owned source drops normally. No permit is manually freed.
             return false;
         }
         true

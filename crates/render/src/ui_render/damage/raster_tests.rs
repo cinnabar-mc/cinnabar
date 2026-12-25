@@ -5,12 +5,11 @@ mod color_mask_tests;
 mod fixture;
 mod repeat_tests;
 mod shadow_tests;
+mod shared_draw_tests;
 
 use super::*;
 use fixture::{Raster, SIDE, buffer, target};
 
-#[path = "outline_raster.rs"]
-mod outline_raster;
 use render_model::{UiRenderBatch, UiTextureCatalog, UiTexturePage};
 
 impl Raster {
@@ -26,14 +25,22 @@ impl Raster {
                 .queue
                 .write_buffer(&self.models, 0, bytemuck::cast_slice(&bones));
         }
-        let resident: Vec<_> = input
+        let mut resident: Vec<_> = input
             .vertices
             .iter()
             .map(|&source| render_model::FontAtlasVertex {
                 source,
                 atlas_offset: [0.; 2],
+                texture_layer: 0,
             })
             .collect();
+        for batch in input.batches.iter() {
+            let indices =
+                batch.first_index as usize..(batch.first_index + batch.index_count) as usize;
+            for &index in &input.indices[indices] {
+                resident[index as usize].texture_layer = batch.texture_page;
+            }
+        }
         let vertices = buffer(
             &self.gpu,
             bytemuck::cast_slice(&resident),
@@ -129,31 +136,24 @@ impl Raster {
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.set_bind_group(0, &self.binding, &[]);
-            for batch in batches {
-                pass.set_pipeline(if batch.blend_mode == render_model::UI_BLEND_INVERT {
+            let palette_base = render_model::ui_model_palette_base(&input.models, mode.0);
+            let draws = batches.iter().filter_map(|batch| {
+                let rect = super::super::layer::clipped_scissor(batch.scissor, damage)?;
+                let rect = crate::render_bounds::scissor(rect, [output.width(), output.height()])?;
+                Some((
+                    (batch.blend_mode, rect),
+                    batch.first_index..batch.first_index + batch.index_count,
+                ))
+            });
+            for ((blend_mode, rect), range) in super::super::merge_draws(draws) {
+                pass.set_pipeline(if blend_mode == render_model::UI_BLEND_INVERT {
                     assert!(!needs_depth, "inverse fixture uses depth-free HUD masks");
                     &self.invert
                 } else {
                     &self.materials[usize::from(mode.1 != 0) * 2 + usize::from(mode.2 != 0)]
                 });
-                let Some(rect) = super::super::layer::clipped_scissor(batch.scissor, damage)
-                    .and_then(|rect| {
-                        crate::render_bounds::scissor(rect, [output.width(), output.height()])
-                    })
-                else {
-                    continue;
-                };
                 pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
-                let instance = render_model::ui_model_instance(
-                    &input.models,
-                    batch.isolated_depth_scope,
-                    batch.texture_page,
-                );
-                pass.draw_indexed(
-                    batch.first_index..batch.first_index + batch.index_count,
-                    0,
-                    instance..instance + 1,
-                );
+                pass.draw_indexed(range, 0, palette_base..palette_base + 1);
             }
             if needs_depth {
                 lifetime.encoded();
@@ -278,6 +278,12 @@ fn quad(
 
 /// Combines transparent texture pixels, stable overlays and overlapping clipped model quads.
 fn scene() -> UiRenderInput {
+    labeled_scene(0)
+}
+
+/// [`scene`] with a label of `glyphs` translucent quads between its panels and its model, partly
+/// under the model and the last overlay.
+fn labeled_scene(glyphs: usize) -> UiRenderInput {
     let mut input = UiRenderInput {
         models: Default::default(),
         revision: 1,
@@ -317,6 +323,16 @@ fn scene() -> UiRenderInput {
         1,
         None,
     );
+    for glyph in 0..glyphs {
+        let left = 38.5 + glyph as f32 * 7.5;
+        quad(
+            &mut input,
+            [left, 28.5, left + 9.0, 37.0],
+            [90, 220, 40, 150],
+            1,
+            None,
+        );
+    }
     quad(
         &mut input,
         [18.0, 16.0, 44.0, 44.0],
@@ -338,7 +354,8 @@ fn scene() -> UiRenderInput {
         1,
         None,
     );
-    for vertex in &mut Arc::make_mut(&mut input.vertices)[16..20] {
+    let overlay = input.vertices.len() - 4;
+    for vertex in &mut Arc::make_mut(&mut input.vertices)[overlay..] {
         vertex.style_flags = u32::from(assets::FONT_STYLE_SDF | assets::FONT_STYLE_COVERAGE_GAMMA);
     }
     input
@@ -399,6 +416,40 @@ fn retained_damage_replay_matches_full_ui_raster_byte_for_byte() {
         assert_eq!(
             actual, expected,
             "partial replay must match full redraw for change {change}"
+        );
+    }
+}
+
+/// A label that grows, shrinks, appears or leaves replays under and over its unchanged neighbours.
+#[test]
+fn resized_draw_lists_replay_partial_damage_byte_for_byte() {
+    let textures = scene().textures;
+    let scene = |glyphs| UiRenderInput {
+        textures: Arc::clone(&textures),
+        ..labeled_scene(glyphs)
+    };
+    let Some(raster) = Raster::new(&scene(0)) else {
+        return;
+    };
+    for (before, after) in [(1, 2), (2, 1), (0, 2), (2, 0)] {
+        let previous = scene(before);
+        let current = scene(after);
+        let UiDamage::Rect(damage) = plan(&previous, &current) else {
+            panic!("expected bounded damage from {before} to {after} glyphs");
+        };
+        assert!(damage.width < SIDE && damage.height < SIDE);
+        let full = target(&raster.gpu, false);
+        let retained = target(&raster.gpu, false);
+        raster.draw(&previous, &retained, None);
+        let old_pixels = raster.pixels(&retained);
+        raster.draw(&current, &full, None);
+        raster.draw(&current, &retained, Some(damage));
+        let expected = raster.pixels(&full);
+        assert_ne!(expected, old_pixels, "{before} to {after} glyphs");
+        assert_eq!(
+            raster.pixels(&retained),
+            expected,
+            "{before} to {after} glyphs"
         );
     }
 }
@@ -824,6 +875,7 @@ fn skinned_ui_model_matches_projected_gpu_pixels() {
         normal: [[0.8, 0., 0.6, 0.], [0., 1., 0., 0.], [-0.6, 0., 0.8, 0.]],
         overlay: [0.3, 0.1, 0.2, 0.15],
         uv_rect: [0.; 4],
+        uv_transform: [0., 0., 1., 1.],
         uv_cross: [2., 2., 0., 0.],
         tint: [0.8, 1., 0.7, 1.],
         styles: [render_model::UI_STYLE_ADDITIVE, 0, 0, 0],

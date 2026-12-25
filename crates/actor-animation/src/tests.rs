@@ -1,6 +1,42 @@
 use super::{evaluation::MolangValue, pose::LocalDelta, query::QueryInputs, *};
 use protocol_ids::{ActorDataKey, ActorFlag};
 
+mod hud;
+mod life_span;
+
+#[test]
+fn player_session_artwork_does_not_require_a_pack_body_image() {
+    for player in [false, true] {
+        let identifier = if player {
+            "minecraft:player"
+        } else {
+            "minecraft:pig"
+        };
+        let actor = TestActor {
+            kind: if player {
+                ActorKind::Player {
+                    uuid: [0; 16],
+                    username: "Offline".into(),
+                }
+            } else {
+                ActorKind::Entity {
+                    identifier: identifier.into(),
+                }
+            },
+            ..TestActor::default()
+        };
+        let assets = test_support::counting_random_assets_for(identifier);
+        let mut store = ActorAnimationStore::with_assets(Arc::clone(&assets));
+        store.set_pack(Some((assets, Vec::new())));
+        store.insert(1, 0, &actor);
+        assert_eq!(
+            store.rigs.values().next().unwrap().pack,
+            player,
+            "session skins supply player body artwork; other actors keep their base fallback"
+        );
+    }
+}
+
 #[test]
 fn custom_identity_uses_its_admitted_builtin_appearance() {
     let base = "minecraft:pig";
@@ -303,6 +339,31 @@ fn head_target_yaw_is_relative_to_the_body_and_wrapped() {
     assert_eq!(read(&actor, &input, 0, "query.target_x_rotation"), 30.0);
 }
 
+// The vanilla rocket hides its body under this query while it boosts a glider.
+#[test]
+fn a_rocket_with_an_owner_reads_as_attached_to_an_entity() {
+    let rocket = |owner: Option<i64>| {
+        let key = ActorDataKey::CustomDisplay.wire_value();
+        actor_with_metadata(
+            owner
+                .map(|id| (key, ActorMetadataValue::Long(id)))
+                .into_iter()
+                .collect(),
+        )
+    };
+    let attached = |owner| {
+        read(
+            &rocket(owner),
+            &ActorTickInput::default(),
+            0,
+            "query.is_attached_to_entity",
+        )
+    };
+    assert_eq!(attached(Some(7)), 1.0);
+    assert_eq!(attached(Some(-1)), 0.0);
+    assert_eq!(attached(None), 0.0);
+}
+
 #[test]
 fn placement_frame_controls_target_rotation_independently_from_display_identity() {
     let mut arrow = actor_with_metadata(HashMap::new());
@@ -362,13 +423,12 @@ fn shake_time_query_reads_the_signed_retained_native_countdown() {
 }
 
 #[test]
-fn operation_work_and_transition_budgets_are_aggregate() {
+fn operation_and_work_budgets_are_aggregate() {
     let mut world_left = 1;
     let mut budget = EvalBudget {
         actor_left: 2,
         world_left: &mut world_left,
         work_left: 1,
-        transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
         used: 0,
         stack: Default::default(),
         static_draw: None,
@@ -376,11 +436,13 @@ fn operation_work_and_transition_budgets_are_aggregate() {
     assert_eq!(budget.charge(), Ok(()));
     assert_eq!(budget.charge(), Err(EvalError::WorldBudget));
     assert_eq!(budget.charge_work(), Ok(()));
+    // Work past its own allowance spends the operations left to the actor, then to the world.
+    assert_eq!(budget.charge_work(), Err(EvalError::WorldBudget));
+    *budget.world_left = 2;
+    assert_eq!(budget.charge_work(), Ok(()));
+    assert_eq!((budget.used, *budget.world_left), (2, 1));
     assert_eq!(budget.charge_work(), Err(EvalError::ActorBudget));
-    for _ in 0..MAX_CONTROLLER_TRANSITIONS_PER_TICK {
-        assert!(budget.take_transition());
-    }
-    assert!(!budget.take_transition());
+    assert_eq!(budget.charge(), Err(EvalError::ActorBudget));
 }
 
 #[test]
@@ -433,6 +495,11 @@ fn item_and_vehicle_queries_read_equipment_and_links_with_vanilla_argument_forms
         1.0
     );
     assert_eq!(any(&[text("slot.weapon.mainhand"), text("crossbow")]), 0.0);
+    let mut many = vec![text("slot.weapon.mainhand"), MolangValue::Number(0.0)];
+    many.extend((0..77).map(|index| text(&format!("pack:item_{index}"))));
+    assert_eq!(any(&many), 0.0);
+    many.push(text("minecraft:crossbow"));
+    assert_eq!(any(&many), 1.0);
     let riding = |name: &str| {
         read(
             "query.is_riding_any_entity_of_type",
@@ -688,6 +755,32 @@ fn camera_relative_queries_aim_at_the_fed_camera_position() {
     );
     let yaw = number("query.rotation_to_camera", &[MolangValue::Number(1.0)]);
     assert!((yaw + 90.0).abs() < 1e-3, "{yaw}");
+}
+
+// Vanilla measures these from the native actor position, a player's eye height above its feet,
+// like `query.position`; a pack anchoring a part at that height then reaches the camera.
+#[test]
+fn camera_relative_queries_measure_from_the_native_actor_position() {
+    let input = ActorTickInput {
+        position: [0.0, 64.0, 0.0],
+        ..ActorTickInput::default()
+    };
+    let context = ActorTickContext {
+        camera_position: [3.0, 69.62, 0.0],
+        ..ActorTickContext::default()
+    };
+    let mut actor = actor_with_metadata(HashMap::new());
+    actor.status.network_position_offset = 1.62;
+    let number = |name: &str, arguments: &[MolangValue]| {
+        read_with(&actor, &input, &context, 0, name, arguments).number()
+    };
+    assert!((number("query.position", &[MolangValue::Number(1.0)]) - 65.62).abs() < 1e-4);
+    assert!((number("query.distance_from_camera", &[]) - 5.0).abs() < 1e-4);
+    let pitch = number("query.rotation_to_camera", &[MolangValue::Number(0.0)]);
+    assert!(
+        (pitch + 4.0_f32.atan2(3.0).to_degrees()).abs() < 1e-2,
+        "{pitch}"
+    );
 }
 
 #[test]
@@ -1092,82 +1185,4 @@ fn arrow_target_yaw_uses_interpolated_absolute_rotation_not_the_latest_packet() 
     // The frame's interpolated sample owns the query, not the newest packet.
     input.yaw = 165.0;
     assert_eq!(read(&actor, &input, 0, "query.target_y_rotation"), 165.0);
-}
-
-#[test]
-fn hud_pose_advances_crawling_animation_independently_of_first_person() {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/assets/compiled");
-    let entries = match std::fs::read_dir(&root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!(
-                "skipping HUD pose test: missing entity fixture directory {}",
-                root.display()
-            );
-            return;
-        }
-        Err(error) => panic!("read entity fixture directory {}: {error}", root.display()),
-    };
-    let Some(path) = entries
-        .map(|entry| entry.expect("read entity fixture entry").path())
-        .find(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "mcbeent")
-        })
-    else {
-        eprintln!(
-            "skipping HUD pose test: missing entity fixture {}/*.mcbeent",
-            root.display()
-        );
-        return;
-    };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!(
-                "skipping HUD pose test: missing entity fixture {}",
-                path.display()
-            );
-            return;
-        }
-        Err(error) => panic!("read entity fixture {}: {error}", path.display()),
-    };
-    let assets = Arc::new(RuntimeEntityAssets::decode(&bytes).unwrap());
-    let mut actor = actor_with_metadata(HashMap::from([(
-        ActorDataKey::FlagsTwo.wire_value(),
-        ActorMetadataValue::FlagsExtended(1 << (ActorFlag::Crawling.wire_value() - u64::BITS)),
-    )]));
-    actor.kind = ActorKind::Player {
-        uuid: [0; 16],
-        username: "Offline".into(),
-    };
-    let mut first = ActorAnimationStore::with_assets(Arc::clone(&assets));
-    let mut third = ActorAnimationStore::with_assets(assets);
-    first.insert(1, 0, &actor);
-    third.insert(1, 0, &actor);
-    let mut actors = HashMap::from([(actor.runtime_id, actor)]);
-    let mut previous_hud = None;
-    for tick in 0..4 {
-        // The pinned crawl clip advances from modified_distance_moved, so this
-        // fixture must move before comparing successive HUD keyframes.
-        actors.get_mut(&1).unwrap().position[0] = tick as f32 * 0.2;
-        first.advance_tick(&actors, None, Some(1), true, false, |_| ActorTickContext {
-            is_local_first_person: true,
-            ..Default::default()
-        });
-        third.advance_tick(&actors, None, Some(1), true, false, |_| {
-            ActorTickContext::default()
-        });
-        let hud = first.ui_pose(1).expect("full body pose");
-        assert_eq!(hud, third.ui_pose(1).unwrap(), "HUD tick {tick}");
-        if let Some(previous) = previous_hud {
-            assert_ne!(hud, previous, "the crawling keyframes must advance");
-        }
-        previous_hud = Some(hud.to_vec());
-    }
-    let hud = first.ui_pose(1).expect("full body pose");
-    assert!(!hud.is_empty());
-    assert_eq!(hud, third.ui_pose(1).unwrap());
-    assert_ne!(hud, first.get(1).unwrap().current);
 }

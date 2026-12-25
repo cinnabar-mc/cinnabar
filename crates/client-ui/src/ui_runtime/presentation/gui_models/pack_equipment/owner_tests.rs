@@ -9,7 +9,7 @@ const STARTUP: [u8; 4] = [70, 100, 210, 255];
 const DYE: u32 = 0x00d0_3040;
 
 #[test]
-fn preview_atlas_fallback_keeps_the_selected_chest_category() {
+fn missing_pack_chest_art_keeps_the_startup_chest_category() {
     let base = catalog(&[Definition {
         name: ITEM,
         condition: None,
@@ -35,16 +35,11 @@ fn preview_atlas_fallback_keeps_the_selected_chest_category() {
     ));
     let world = owner(Arc::clone(&base.assets));
     let mut presentation = material_tests::presentation(base.equipment.as_ref().unwrap());
-    let side = render_model::UI_MODEL_ATLAS_SIDE;
-    let full =
-        UiTexturePage::owned([side; 2], vec![255; (side * side * 4) as usize].into()).unwrap();
-    presentation.gui_models.sources.pages = vec![full; MODEL_PAGES];
-    presentation.gui_models.sources.required_pages = MODEL_PAGES;
     presentation.set_preview_equipment_assets(Some(base.assets), Some(pack.assets));
     presentation.set_preview_pack_equipment(pack.equipment);
     let cape_page = 100;
-    presentation.menu_preview_model.cape_key = Some("fixture-cape".into());
-    presentation.menu_artwork.refs.insert(
+    presentation.preview.menu_preview_model.cape_key = Some("fixture-cape".into());
+    presentation.menu.menu_artwork.refs.insert(
         "fixture-cape".into(),
         ui::IconRef {
             color_mask: None,
@@ -55,15 +50,17 @@ fn preview_atlas_fallback_keeps_the_selected_chest_category() {
     );
     presentation.gui_models.live_player.cape_vertices =
         player_preview::cape::rest_vertices().to_vec();
-    presentation.set_player_preview_gear_with_owner(
-        [None, Some((ITEM, None, false)), None, None],
-        None,
-        PreviewEquipmentOwner {
-            actor: world.authority().actor(1).unwrap(),
-            rig: world.authority().actor_rig(1).unwrap(),
-            input: Default::default(),
-        },
-    );
+    let context = PreviewEquipmentOwner {
+        actor: world.authority().actor(1).unwrap(),
+        rig: world.authority().actor_rig(1).unwrap(),
+        input: Default::default(),
+    };
+    let gear = [None, Some((ITEM, None, false)), None, None];
+    presentation.set_player_preview_gear_with_owner(gear, None, context);
+    // Pack art that found no page keeps its texture without a region.
+    presentation.gui_models.pack_equipment.pages.clear();
+    presentation.gui_models.pack_equipment.regions.clear();
+    presentation.set_player_preview_gear_with_owner(gear, None, context);
     let mesh = presentation.gui_player_mesh().unwrap();
     let draw_cape = mesh
         .batches()
@@ -83,7 +80,7 @@ fn preview_atlas_fallback_keeps_the_selected_chest_category() {
             tilt: -10.0,
         },
         0.0,
-        &presentation.player_preview_gear,
+        &presentation.preview.player_preview_gear,
         draw_cape.then_some(&cape),
     );
     let image = image::RgbaImage::from_raw(
@@ -101,7 +98,7 @@ fn preview_atlas_fallback_keeps_the_selected_chest_category() {
     super::super::super::forms::snapshot::write_image(&image, "preview-atlas-chest-cape");
     assert!(presentation.gui_models.pack_equipment.region(1).is_none());
     assert_eq!(
-        &presentation.player_preview_gear.armor[1]
+        &presentation.preview.player_preview_gear.armor[1]
             .as_ref()
             .unwrap()
             .rgba[..4],
@@ -145,8 +142,8 @@ fn preview_cape_suppression_follows_the_admitted_chest_definition() {
     let world = owner(Arc::clone(&base.assets));
     let mut presentation = material_tests::presentation(base.equipment.as_ref().unwrap());
     let cape_page = 100;
-    presentation.menu_preview_model.cape_key = Some("fixture-cape".into());
-    presentation.menu_artwork.refs.insert(
+    presentation.preview.menu_preview_model.cape_key = Some("fixture-cape".into());
+    presentation.menu.menu_artwork.refs.insert(
         "fixture-cape".into(),
         ui::IconRef {
             color_mask: None,
@@ -173,14 +170,16 @@ fn preview_cape_suppression_follows_the_admitted_chest_definition() {
                 },
             },
         );
-        let selected = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+        let selected = presentation.preview.player_preview_gear.armor[1]
+            .as_ref()
+            .unwrap();
         assert_eq!(
             &selected.rgba[..4],
             if enchanted { &PLAYER } else { &STARTUP }
         );
         assert_eq!(presentation.gui_models.wearing_elytra, enchanted);
         for view in material_tests::views() {
-            presentation.player_preview_view = view;
+            presentation.preview.player_preview_view = view;
             let mesh = presentation.gui_player_mesh().unwrap();
             assert_eq!(
                 mesh.batches()
@@ -206,11 +205,20 @@ struct Definition<'a> {
 
 /// Compiles original player and worn-item resources with independently identifiable artwork.
 fn catalog(definitions: &[Definition<'_>]) -> assets::SessionEntityPack {
+    catalog_for_item(definitions, ITEM, false)
+}
+
+/// Includes per-definition trim palettes when the fixture exercises decorated armor.
+fn catalog_for_item(
+    definitions: &[Definition<'_>],
+    item: &str,
+    trims: bool,
+) -> assets::SessionEntityPack {
     let mut files = vec![
         ("models/fixture.json".into(), br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.fixture","texture_width":64,"texture_height":32},"bones":[{"name":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16]}]}]}]}"#.to_vec()),
         ("render_controllers/fixture.json".into(), br#"{"format_version":"1.8.0","render_controllers":{"controller.render.fixture":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}}"#.to_vec()),
         ("entity/player.json".into(), br#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"minecraft:player","materials":{"default":"plain"},"textures":{"default":"textures/fixture/player"},"geometry":{"default":"geometry.fixture"},"render_controllers":["controller.render.fixture"]}}}"#.to_vec()),
-        ("materials/fixture.material".into(), br#"{"materials":{"plain:entity_alphatest":{},"dyed:entity_alphatest":{"+defines":["USE_COLOR_MASK"]}}}"#.to_vec()),
+        ("materials/fixture.material".into(), br#"{"materials":{"version":"1.0.0","plain:entity_alphatest":{},"dyed:entity_alphatest":{"+defines":["USE_COLOR_MASK"]}}}"#.to_vec()),
     ];
     let mut textures = Vec::new();
     for definition in definitions {
@@ -223,7 +231,20 @@ fn catalog(definitions: &[Definition<'_>]) -> assets::SessionEntityPack {
             "render_controllers":["controller.render.fixture"]
         });
         if let Some(condition) = definition.condition {
-            description["item"] = serde_json::json!({(ITEM):condition});
+            description["item"] = serde_json::json!({(item):condition});
+        }
+        if trims {
+            let palette = format!(
+                "textures/fixture/{}_palette",
+                definition.name.replace(':', "_")
+            );
+            description["textures"]["gold_palette"] = serde_json::json!(palette);
+            textures.push(assets::EquipmentTexture {
+                identifier: palette.into(),
+                width: 1,
+                height: 1,
+                rgba8: Arc::from(definition.color),
+            });
         }
         files.push((
             format!("attachables/{}.json", definition.name.replace(':', "_")).into(),
@@ -238,6 +259,19 @@ fn catalog(definitions: &[Definition<'_>]) -> assets::SessionEntityPack {
             height: 32,
             rgba8: definition.color.repeat(64 * 32).into(),
         });
+    }
+    if trims {
+        for path in [
+            "textures/trims/sentry",
+            "textures/trims/color_palettes/trim_palette",
+        ] {
+            textures.push(assets::EquipmentTexture {
+                identifier: path.into(),
+                width: 1,
+                height: 1,
+                rgba8: Arc::from([100, 100, 100, 255]),
+            });
+        }
     }
     let compiled = pack_entity_compiler::compile_entity_pack(files)
         .unwrap()
@@ -254,6 +288,7 @@ fn catalog(definitions: &[Definition<'_>]) -> assets::SessionEntityPack {
             )
             .unwrap(),
         )),
+        material_report: None,
     }
 }
 
@@ -338,7 +373,7 @@ fn check_preview(pack: assets::SessionEntityPack, expected: [u8; 4], dyed: bool,
             Default::default(),
             view,
             0.0,
-            &presentation.player_preview_gear,
+            &presentation.preview.player_preview_gear,
         );
         let image = image::RgbaImage::from_raw(
             player_preview::PREVIEW_WIDTH,
@@ -354,7 +389,9 @@ fn check_preview(pack: assets::SessionEntityPack, expected: [u8; 4], dyed: bool,
         );
     }
     super::super::super::forms::snapshot::write_image(&capture, name);
-    let armor = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+    let armor = presentation.preview.player_preview_gear.armor[1]
+        .as_ref()
+        .unwrap();
     assert_eq!(&armor.rgba[..4], &expected);
     let tint = dyed.then_some([(DYE >> 16) as u8, (DYE >> 8) as u8, DYE as u8]);
     assert_eq!(armor.tint, tint);
@@ -366,12 +403,12 @@ fn check_preview(pack: assets::SessionEntityPack, expected: [u8; 4], dyed: bool,
             presentation.gui_models.sources.textures
                 [&atlas::key([armor.width, armor.height], &armor.rgba)]
         });
-    let page = &presentation.textures.pages()[usize::from(icon.page)];
+    let page = &presentation.images.textures.pages()[usize::from(icon.page)];
     let offset =
         (usize::from(icon.uv[1]) * page.dimensions()[0] as usize + usize::from(icon.uv[0])) * 4;
     assert_eq!(&page.pixels()[offset..offset + 4], &expected);
     for view in material_tests::views() {
-        presentation.player_preview_view = view;
+        presentation.preview.player_preview_view = view;
         let mesh = presentation.gui_player_mesh().unwrap();
         assert_eq!(mesh.batches()[1].texture_page, icon.page);
         assert_eq!(
@@ -508,6 +545,7 @@ fn check_stack_enchantment_selection(condition: &str) {
             Default::default(),
             |stack| {
                 Some(client_world::CanonicalItemStack {
+                    trim: None,
                     identifier: Some(ITEM.into()),
                     identity: assets::ItemStackIdentity::empty(),
                     visual: assets::ItemVisualRoute::Missing,
@@ -524,14 +562,16 @@ fn check_stack_enchantment_selection(condition: &str) {
                 })
             },
         );
-        let selected = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+        let selected = presentation.preview.player_preview_gear.armor[1]
+            .as_ref()
+            .unwrap();
         assert_eq!(
             &selected.rgba[..4],
             if enchanted { &PLAYER } else { &STARTUP }
         );
         assert_eq!(selected.tint.is_none(), enchanted);
         assert_eq!(
-            presentation.player_preview_gear.armor_glint[1],
+            presentation.preview.player_preview_gear.armor_glint[1],
             enchanted || intrinsic
         );
     }
@@ -584,4 +624,71 @@ fn owner_context_preview_predicates_observe_ui_while_world_selection_stays_ordin
     );
     check_preview(pack, PLAYER, false, "armour-owner-context-ui");
     check_stack_enchantment_selection("q.is_in_ui && v.is_enchanted && c.item_slot == 'torso'");
+}
+
+#[test]
+fn trimmed_preview_uses_the_owner_admitted_palette() {
+    const ARMOR: &str = "minecraft:diamond_chestplate";
+    let base = catalog_for_item(
+        &[Definition {
+            name: ARMOR,
+            condition: None,
+            color: STARTUP,
+            dyed: false,
+        }],
+        ARMOR,
+        true,
+    );
+    let pack = catalog_for_item(
+        &[
+            Definition {
+                name: "fixture:a_player",
+                condition: Some("q.owner_identifier == 'minecraft:player'"),
+                color: PLAYER,
+                dyed: false,
+            },
+            Definition {
+                name: "fixture:z_stand",
+                condition: Some("q.owner_identifier == 'minecraft:armor_stand'"),
+                color: STAND,
+                dyed: false,
+            },
+        ],
+        ARMOR,
+        true,
+    );
+    assert_eq!(
+        pack.equipment
+            .as_ref()
+            .unwrap()
+            .binding(ARMOR)
+            .unwrap()
+            .attachable_identifier(),
+        "fixture:z_stand"
+    );
+    let world = owner(Arc::clone(&base.assets));
+    let mut presentation = material_tests::presentation(base.equipment.as_ref().unwrap());
+    presentation.set_preview_equipment_assets(Some(base.assets), Some(pack.assets));
+    presentation.set_preview_pack_equipment(pack.equipment);
+    let trim = render_api::ItemTrim {
+        material: "gold".into(),
+        pattern: "sentry".into(),
+    };
+    presentation.set_preview_gear(
+        [None, Some((ARMOR, None, false, Some(&trim))), None, None],
+        [None, None],
+        Some(PreviewEquipmentOwner {
+            actor: world.authority().actor(1).unwrap(),
+            rig: world.authority().actor_rig(1).unwrap(),
+            input: Default::default(),
+        }),
+    );
+    let output = presentation.preview.player_preview_gear.armor[1]
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        &output.rgba[..4],
+        &PLAYER,
+        "trim aliases must belong to the admitted player definition"
+    );
 }

@@ -1,7 +1,7 @@
 (component
   (type $viewport (record (field "width" f32) (field "height" f32) (field "scale" f32)))
   (type $font (enum "native" "sans"))
-  (type $element (enum "crosshair" "status-effects" "sidebar" "hunger"))
+  (type $element (enum "crosshair" "status-effects" "sidebar" "hunger" "position"))
   (import "$HUD" (instance $hud
     (export "viewport" (type $v (eq $viewport)))
     (export "font" (type $f (eq $font)))
@@ -38,6 +38,7 @@
     (data (i32.const 65536) "$PATCH")
     (data (i32.const 98304) "$TEXT")
     (data (i32.const 98400) "\00\03")
+    (data (i32.const 98410) "\04")
     ;; Results land at 98560; viewport reads at 98600; measured widths are stored at 98700.
     (func $surface
       i32.const 0 i32.const $SURFACE_LENGTH i32.const 98560 call $set
@@ -52,6 +53,9 @@
       i32.const 98560 i32.load8_u i32.const $ERROR i32.ne if unreachable end)
     (func $show-all
       i32.const 98400 i32.const 0 i32.const 98560 call $hide)
+    (func $hide-position
+      i32.const 98410 i32.const 1 i32.const 98560 call $hide
+      i32.const 98560 i32.load8_u i32.const $ERROR i32.ne if unreachable end)
     (func $require-viewport
       i32.const 98600 call $viewport
       i32.const 98600 i32.load8_u i32.eqz if unreachable end

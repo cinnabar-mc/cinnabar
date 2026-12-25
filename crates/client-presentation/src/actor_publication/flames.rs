@@ -164,7 +164,7 @@ impl WorldActorFlames {
             let Some(feet) = local
                 .filter(|local| local.identity == body.input.identity)
                 .map(|local| local.feet)
-                .or_else(|| actor.interpolated_position(partial_tick))
+                .or_else(|| Some(actor.interpolated_position(partial_tick)?.into_inner()))
             else {
                 continue;
             };
@@ -204,9 +204,10 @@ impl WorldActorFlames {
                 material: ActorMaterial {
                     state: Some(assets::EntityRenderMaterialState {
                         alpha_test: true,
-                        cull: true,
-                        blend: true,
-                        depth_write: true,
+                        ..Default::default()
+                    }),
+                    render_state: Some(render_api::render_state::RenderState {
+                        blend: Some(render_api::render_state::BlendState::ALPHA),
                         ..Default::default()
                     }),
                     ..Default::default()

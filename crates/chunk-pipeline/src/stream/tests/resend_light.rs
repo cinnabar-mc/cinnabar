@@ -21,8 +21,8 @@ fn settled_column(runtime_id: u32) -> (WorldStream, SubChunkKey) {
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     install_current_light(&mut stream, key, 0, 15, false);
-    stream.mesh_jobs.pending.clear();
-    stream.mesh_jobs.clear_queued();
+    stream.mesh.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.clear_queued();
     (stream, key)
 }
 
@@ -44,7 +44,7 @@ fn light_neutral_resend_remeshes_without_relighting() {
     );
     assert!(stream.light_is_current(key));
     assert!(!stream.lighting.jobs.pending.contains_key(&key));
-    assert!(stream.mesh_jobs.pending.contains_key(&key));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&key));
 }
 
 /// A resend that changes light inputs, here to air, relights the section.
@@ -106,7 +106,7 @@ fn identical_resend_reuses_blocks_without_new_decode_work() {
         &resident,
         &stream.authority.terrain().sub_chunk(key).unwrap()
     ));
-    assert!(!stream.mesh_jobs.pending.contains_key(&key));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&key));
     assert!(!stream.lighting.jobs.pending.contains_key(&key));
 }
 
@@ -133,8 +133,8 @@ fn edited_section_resends_reuse_blocks_without_remesh_or_relight() {
     assert!(!Arc::ptr_eq(&original, &edited));
     assert!(original.blocks_match(&edited));
     install_current_light(&mut stream, key, 0, 15, false);
-    stream.mesh_jobs.pending.clear();
-    stream.mesh_jobs.clear_queued();
+    stream.mesh.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.clear_queued();
 
     let mut equivalent = vec![8, 1, 3];
     for _ in 0..world::BLOCKS_PER_SUB_CHUNK.div_ceil(u32::BITS as usize) {
@@ -173,7 +173,7 @@ fn edited_section_resends_reuse_blocks_without_remesh_or_relight() {
             &edited,
             &stream.authority.terrain().sub_chunk(key).unwrap()
         ));
-        assert!(stream.mesh_jobs.pending.is_empty());
+        assert!(stream.mesh.mesh_jobs.pending.is_empty());
         assert_eq!(
             stream
                 .lighting
@@ -224,8 +224,8 @@ fn packed_column_payload(changed_top: bool) -> Vec<u8> {
 
 /// Builds queued meshes on the test thread using production snapshots and publication.
 fn build_pending_meshes(stream: &mut WorldStream) {
-    let pending = std::mem::take(&mut stream.mesh_jobs.pending);
-    stream.mesh_jobs.clear_queued();
+    let pending = std::mem::take(&mut stream.mesh.mesh_jobs.pending);
+    stream.mesh.mesh_jobs.clear_queued();
     for (key, pending) in pending {
         let snapshot = stream.mesh_snapshot(
             key,
@@ -242,8 +242,14 @@ fn build_pending_meshes(stream: &mut WorldStream) {
             &snapshot.biomes,
             &stream.decode_ids(key.dimension).biome_tints,
         );
-        let mesh = snapshot.mesh(stream.classifier, assets, mode, &biome);
-        let dependency_mask = snapshot.dependency_mask(stream.classifier, assets, mode);
+        let mesh = snapshot.mesh(
+            stream.mesh_inputs.classifier,
+            assets,
+            mode,
+            &biome,
+            &mut ::meshing::MeshScratch::default(),
+        );
+        let dependency_mask = snapshot.dependency_mask(stream.mesh_inputs.classifier, assets, mode);
         stream.accept_mesh_completion(MeshCompletion {
             output_permit: None,
             _job_permit: None,
@@ -310,11 +316,17 @@ fn settled_packed_columns() -> WorldStream {
             .unwrap();
         complete_pending_decode_jobs(&mut stream);
     }
-    for key in stream.resident.iter().copied().collect::<Vec<_>>() {
+    for key in stream
+        .residency
+        .resident
+        .iter()
+        .copied()
+        .collect::<Vec<_>>()
+    {
         install_current_light(&mut stream, key, 0, 15, false);
     }
-    stream.mesh_jobs.pending.clear();
-    stream.mesh_jobs.clear_queued();
+    stream.mesh.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.clear_queued();
     let now = test_time::ManualClock::new().now();
     for x in 0..3 {
         for y in -4..0 {
@@ -367,7 +379,7 @@ fn all_identical_packed_resends_build_zero_meshes() {
     let before = stream.stats();
     for x in 0..3 {
         apply_packed_resend(&mut stream, x, false, true);
-        assert!(stream.mesh_jobs.pending.is_empty());
+        assert!(stream.mesh.mesh_jobs.pending.is_empty());
         assert!(stream.lighting.jobs.pending.is_empty());
         assert_eq!(stream.pending_mesh_change_count(), 0);
         build_pending_meshes(&mut stream);

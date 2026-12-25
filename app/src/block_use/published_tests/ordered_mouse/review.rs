@@ -83,8 +83,8 @@ fn fill(app: &App, slots: usize) {
 /// Removes the fixture actor through world ingress while leaving its block ray intact.
 fn remove_actor(world: &mut World) {
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(
@@ -122,10 +122,8 @@ fn ordered_mouse_review_refused_air_press_expires_before_item_maintenance() {
     remove_actor(app.world_mut());
     item_use_tests::hold_snowball(app.world_mut());
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     fill(&app, 2);
@@ -149,6 +147,46 @@ fn ordered_mouse_review_refused_air_press_expires_before_item_maintenance() {
         "refused air input must expire with its frame"
     );
     assert!(sent.iter().all(|packet| equipment(packet).is_none()));
+}
+
+/// Reads the slot the player sees selected.
+fn selected(app: &App) -> Option<u8> {
+    app.world()
+        .resource::<client_state::PlayerRuntime>()
+        .selected_hotbar_slot()
+}
+
+#[test]
+fn ordered_mouse_review_selection_in_the_frame_of_a_block_hit_is_not_lost() {
+    let (mut app, _captured) = app_fixture(16);
+    remove_actor(app.world_mut());
+    tap(app.world_mut(), MouseButton::Left);
+    next_slot(app.world_mut());
+    frame(&mut app);
+    assert_eq!(selected(&app), Some(1));
+}
+
+#[test]
+fn ordered_mouse_review_selection_behind_queued_mining_is_not_lost() {
+    let (mut app, _captured) = app_fixture(16);
+    remove_actor(app.world_mut());
+    tap(app.world_mut(), MouseButton::Left);
+    frame(&mut app);
+    assert!(crate::ordered_interactions::pending(app.world()));
+    next_slot(app.world_mut());
+    frame(&mut app);
+    assert_eq!(selected(&app), Some(1));
+}
+
+#[test]
+fn ordered_mouse_review_selection_with_an_unsent_tick_is_not_lost() {
+    let (mut app, _captured) = app_fixture(16);
+    fill(&app, 16);
+    attack_progress_tests::ticks(app.world_mut(), 102, 103);
+    next_slot(app.world_mut());
+    before_physics(&mut app);
+    after_physics(&mut app);
+    assert_eq!(selected(&app), Some(1));
 }
 
 #[test]
@@ -350,10 +388,8 @@ fn ordered_mouse_review_overflow_drains_an_accepted_block_stop_before_neutral_re
         .facts
         .publish_player_game_mode(PlayerGameMode::Creative);
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let records = assets::read_registry_for_protocol(
             assets::pinned_block_registry_bytes(),
             assets::active_content_registry_protocol(),
@@ -526,10 +562,8 @@ fn ordered_mouse_review_changed_world_cancels_a_frozen_block_pick() {
     assert!(!crate::ordered_interactions::pending(app.world()));
     captured.drain();
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     frame(&mut app);
@@ -561,12 +595,9 @@ fn ordered_mouse_review_changed_world_cancels_a_frozen_block_use() {
             .find(|r| r.name.as_ref() == "minecraft:stone")
             .unwrap()
             .sequential_id;
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
         client
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .predict_block([4, 2, 6], 0, stone);
     }
@@ -576,10 +607,8 @@ fn ordered_mouse_review_changed_world_cancels_a_frozen_block_use() {
     assert!(!crate::ordered_interactions::pending(app.world()));
     captured.drain();
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     frame(&mut app);

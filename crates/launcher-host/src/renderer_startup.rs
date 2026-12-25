@@ -1,4 +1,4 @@
-//! Durable renderer startup attempts and bounded recovery after a failed launch.
+//! Durable renderer attempts and bounded recovery after startup or device loss.
 
 use std::{
     fs,
@@ -13,16 +13,22 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::lifecycle::crash::state as crash_state;
 use launcher::graphics_backend::{Adapter, Backend};
 
+mod exit;
+pub mod fullscreen;
 mod owner;
 mod recovery;
+mod runtime;
 pub(crate) mod termination;
 
+use exit::Exit;
 use owner::Owner;
 
 #[derive(Serialize, Deserialize)]
 struct Sentinel {
     #[serde(default)]
     owner: Option<Owner>,
+    #[serde(default)]
+    environment_override: bool,
     #[serde(flatten)]
     attempt: Attempt,
 }
@@ -37,7 +43,7 @@ pub enum Stage {
     Ready,
 }
 
-/// A pending attempt remains on disk until a presented frame finishes its GPU work.
+/// A pending attempt remains on disk until the caller reports it [`StartupGuard::presented`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Attempt {
     pub backend: Backend,
@@ -55,9 +61,12 @@ pub struct Recovery {
     version: String,
     #[serde(default)]
     graphics_api_revision: u64,
-    /// An explicit API that stopped a startup; a saved Video choice of it falls back until changed.
+    /// An explicit API that failed; a saved Video choice of it falls back until changed.
     #[serde(default)]
     crashed_choice: Option<Backend>,
+    /// The API whose latest startup ended without a known cause; a second such end excludes it.
+    #[serde(default)]
+    unexplained: Option<Backend>,
 }
 
 /// Owns the two local files used to diagnose an interrupted renderer startup.
@@ -68,7 +77,14 @@ pub struct StartupGuard {
     pub recovery: Recovery,
     pub interrupted: Option<Attempt>,
     pending: Option<Attempt>,
+    completed: Option<Attempt>,
     retried: bool,
+    environment_override: bool,
+}
+
+/// Whether a client has started its renderer with this data root before.
+pub fn has_started(root: &Path) -> bool {
+    root.join(CHOICE_FILE).exists()
 }
 
 impl StartupGuard {
@@ -79,47 +95,48 @@ impl StartupGuard {
 
     /// Starts a recovery cycle for this client version, discarding older crash exclusions.
     fn open_version(root: &Path, version: &str) -> Result<Self> {
+        Self::open_after(root, version, exit::previous)
+    }
+
+    /// Opens the guard, asking `previous` how the process that left a sentinel ended.
+    fn open_after(
+        root: &Path,
+        version: &str,
+        previous: impl FnOnce(&Path, Option<&Owner>) -> Exit,
+    ) -> Result<Self> {
         let mut active = termination::active()?;
         fs::create_dir_all(root)?;
-        let lock = fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(root.join(LOCK_FILE))?;
-        lock.try_lock().map_err(|error| match error {
-            fs::TryLockError::WouldBlock => std::io::Error::new(
-                std::io::ErrorKind::WouldBlock,
-                "another client is starting its renderer; retry after its first frame",
-            ),
-            fs::TryLockError::Error(error) => error,
-        })?;
+        let lock = lease(root)?;
         let owner = Owner::current()?;
-        let mut interrupted =
-            load::<Sentinel>(&root.join(SENTINEL_FILE))?.map(|sentinel| sentinel.attempt);
+        let mut interrupted = load::<Sentinel>(&root.join(SENTINEL_FILE))?;
         let mut recovery = Self::saved(root)?;
         if recovery.version != version {
             recovery.reset();
             recovery.version = version.to_owned();
             interrupted = None;
         }
-        if let Some(attempt) = &interrupted {
-            recovery.recover(attempt);
+        if let Some(sentinel) = &interrupted {
+            let exit = previous(&root.join(SENTINEL_FILE), sentinel.owner.as_ref());
+            recovery.interrupted(&sentinel.attempt, sentinel.environment_override, exit);
+            if exit == Exit::Closed {
+                interrupted = None;
+            }
         }
         save(&root.join(CHOICE_FILE), &recovery)?;
         if root.join(SENTINEL_FILE).exists() {
             fs::remove_file(root.join(SENTINEL_FILE))?;
         }
-        let lock = Arc::new(termination::Lease(lock));
-        active.register(root, &lock);
+        active.register(&root.join(SENTINEL_FILE), &lock);
         Ok(Self {
             root: root.to_owned(),
             lock: Some(lock),
             owner,
             recovery,
-            interrupted,
+            interrupted: interrupted.map(|sentinel| sentinel.attempt),
             pending: None,
+            completed: None,
             retried: false,
+            environment_override: false,
         })
     }
 
@@ -154,6 +171,11 @@ impl StartupGuard {
         Ok(())
     }
 
+    /// Keeps failures of this launch's forced backend out of saved Video and Auto exclusions.
+    pub fn use_environment_override(&mut self) {
+        self.environment_override = true;
+    }
+
     /// Flushes the next operation to disk before the caller enters a native driver.
     pub fn begin(&mut self, attempt: Attempt) -> Result<()> {
         let _active = termination::active()?;
@@ -162,6 +184,7 @@ impl StartupGuard {
             &self.root.join(SENTINEL_FILE),
             &Sentinel {
                 owner: Some(self.owner.clone()),
+                environment_override: self.environment_override,
                 attempt: attempt.clone(),
             },
         )?;
@@ -189,21 +212,23 @@ impl StartupGuard {
             self.failed()?;
             self.lock = None;
         }
+        self.completed = None;
         Ok(())
     }
 
-    /// Saves the successful choice before removing the first-frame sentinel.
+    /// Saves the successful choice before removing the startup sentinel.
     pub fn presented(&mut self) -> Result<()> {
         let _active = termination::active()?;
         let Some(attempt) = self.pending.clone() else {
             return Ok(());
         };
         self.require_lease()?;
-        self.recovery.succeeded(attempt);
+        self.recovery.succeeded(attempt, self.environment_override);
         save(&self.root.join(CHOICE_FILE), &self.recovery)?;
         fs::remove_file(self.root.join(SENTINEL_FILE))
             .context("clear renderer startup sentinel")?;
         crash_state::set_renderer(&self.root, self.recovery.working.as_ref());
+        self.completed = self.recovery.working.clone();
         self.pending = None;
         self.lock = None;
         Ok(())
@@ -222,6 +247,24 @@ const SENTINEL_FILE: &str = "renderer-startup.json";
 const LOCK_FILE: &str = "renderer-startup.lock";
 const CHOICE_FILE: &str = "renderer-choice.json";
 const MAX_FILE_BYTES: u64 = 64 * 1024;
+
+/// Acquires mutation rights without waiting on another client's native graphics calls.
+fn lease(root: &Path) -> Result<Arc<termination::Lease>> {
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(LOCK_FILE))?;
+    lock.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "another client is starting its renderer; retry after its first frame",
+        ),
+        fs::TryLockError::Error(error) => error,
+    })?;
+    Ok(Arc::new(termination::Lease(lock)))
+}
 
 /// Reads a bounded local state file, treating an absent file as a fresh install.
 fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {

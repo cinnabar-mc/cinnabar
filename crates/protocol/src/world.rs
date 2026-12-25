@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::packets::{self, PacketId, StartGame};
+use bedrock_protocol_1_26_70::packets::{self, PacketId, StartGame};
 use thiserror::Error;
 
 use crate::{
@@ -65,14 +65,16 @@ pub use self::environment::WorldEnvironmentBootstrap;
 pub use self::events::{
     ActorBlockSyncMessage, ActorMotionEvent, ActorPropertySyncEvent, BiomeDefinitionEvent,
     BiomeDefinitionsEvent, BlockEntityUpdateEvent, BlockEventEvent, BlockUpdateEvent,
-    ChangeDimensionEvent, ChunkResyncEvent, DaylightCycleUpdateEvent, DimensionRange,
-    GameRulesEvent, LevelChunkEvent, LevelChunkMode, MAP_IMAGE_SIDE, MAX_ACTOR_PROPERTY_SYNC_BYTES,
+    CLASSIC_OVERWORLD_RANGE, ChangeDimensionEvent, ChunkResyncEvent, DaylightCycleUpdateEvent,
+    DimensionRange, END_DIMENSION_ID, GameRulesEvent, LEGACY_OVERWORLD_RANGE, LevelChunkEvent,
+    LevelChunkMode, MAP_IMAGE_SIDE, MAX_ACTOR_PROPERTY_SYNC_BYTES, MODERN_OVERWORLD_RANGE,
     MapDataEvent, MovePlayerEvent, MovePlayerMode, MovementCorrectionSubject, MovementEffectEvent,
-    MovementEffectKind, NETHER_DIMENSION_ID, OpenSignEvent, PLAYER_NETWORK_OFFSET,
-    PlayerMovementCorrectionEvent, PublisherUpdateEvent, RespawnEvent, STANDING_PLAYER_EYE_HEIGHT,
-    SetTimeEvent, SubChunkBatchEvent, SubChunkEntryEvent, SubChunkReplyAdmissionEvent,
-    SubChunkResult, SubChunkUnavailable, SyncedBlockUpdateEvent, WeatherChannel,
-    WeatherUpdateEvent, WorldEvent, WorldSpawnEvent, air_network_id, vanilla_dimension_range,
+    MovementEffectKind, NETHER_DIMENSION_ID, OVERWORLD_DIMENSION_ID, OpenCommandBlockEvent,
+    OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerMovementCorrectionEvent, PublisherUpdateEvent,
+    RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent, SubChunkBatchEvent, SubChunkEntryEvent,
+    SubChunkReplyAdmissionEvent, SubChunkResult, SubChunkUnavailable, SyncedBlockUpdateEvent,
+    WeatherChannel, WeatherUpdateEvent, WorldEvent, WorldSpawnEvent, air_network_id,
+    vanilla_dimension_range,
 };
 pub use self::game_mode::PlayerGameMode;
 use self::game_rules::{
@@ -210,6 +212,9 @@ pub enum WorldPacketError {
         max: usize,
     },
 
+    #[error("malformed server policy")]
+    InvalidServerPolicy,
+
     #[error("unsupported LevelChunk sub-chunk count {0}")]
     InvalidSubChunkCount(i32),
 
@@ -257,9 +262,7 @@ impl From<ActorPacketError> for WorldPacketError {
             &error,
             ActorPacketError::InvalidAbsoluteMoveRuntimeId
                 | ActorPacketError::InvalidAbsoluteMoveLength { .. }
-                | ActorPacketError::Item(
-                    ItemPacketError::InvalidItemNbt | ItemPacketError::MalformedWire
-                )
+                | ActorPacketError::Item(ItemPacketError::MalformedWire)
         ) {
             Self::Wire(WorldWireError::Actor(error))
         } else {
@@ -283,12 +286,7 @@ impl From<ItemPacketError> for WorldPacketError {
 
 impl From<InventoryPacketError> for WorldPacketError {
     fn from(error: InventoryPacketError) -> Self {
-        if matches!(
-            error,
-            InventoryPacketError::MalformedWire
-                | InventoryPacketError::InvalidItemNbt
-                | InventoryPacketError::InvalidItemExtra
-        ) {
+        if matches!(error, InventoryPacketError::MalformedWire) {
             Self::Wire(WorldWireError::Inventory(error))
         } else {
             Self::Inventory(error)
@@ -345,12 +343,17 @@ world_packets! {
         if header.from_subclient != 0 || header.to_subclient != 0 {
             return Ok(None);
         }
-        return Ok(crate::experience::normalize(message).map(WorldEvent::Experience));
+        if message.message_id == crate::server_policy::SERVER_POLICY_CHANNEL {
+            WorldEvent::ServerPolicy(crate::ServerPolicy::parse(&message.message_value)?)
+        } else {
+            return Ok(crate::experience::normalize(message).map(WorldEvent::Experience));
+        }
     },
     UpdateAbilities(packet) => {
         WorldEvent::Abilities(crate::permissions::normalize_abilities(packet.data))
     },
     Text(packet) => WorldEvent::Ui(normalize_text(packet)?),
+    Chat(packet) => WorldEvent::Ui(crate::ui::normalize_chat(packet)?),
     DeathInfo(packet) => WorldEvent::Ui(crate::ui::normalize_death_info(packet)?),
     CommandOutput(packet) => WorldEvent::Ui(crate::ui::normalize_command_output(packet)?),
     SetTitle(packet) => WorldEvent::Ui(normalize_title(*packet)?),
@@ -359,6 +362,24 @@ world_packets! {
     RemoveObjective(packet) => WorldEvent::Ui(normalize_remove_objective(packet)?),
     SetScore(packet) => WorldEvent::Ui(normalize_score(packet)?),
     BossEvent(packet) => WorldEvent::Ui(normalize_boss(packet)?),
+    PlayerLocation(packet) => {
+        use bedrock_protocol_1_26_70::{enums::PlayerLocationType, types::PlayerLocationData};
+        let position = match packet.location {
+            PlayerLocationData::CoordinatesLocation {
+                packet_type: PlayerLocationType::PlayerLocationCoordinates, position,
+            } => Some(position.to_array()),
+            PlayerLocationData::HiddenLocation {
+                packet_type: PlayerLocationType::PlayerLocationHide,
+            } => None,
+            _ => return Ok(None),
+        };
+        WorldEvent::Ui(UiEvent::Locator(vec![crate::LocatorEvent::Player {
+            actor_unique_id: packet.target_actor_id.0, position, dimension: current_dimension,
+        }]))
+    },
+    LocatorBar(packet) => WorldEvent::Ui(UiEvent::Locator(
+        packet.waypoints.into_iter().filter_map(crate::ui::locator::waypoint).collect(),
+    )),
     ModalFormRequest(packet) => WorldEvent::Ui(normalize_form(packet)?),
     ClientboundDataStore(packet) => WorldEvent::Ui(crate::ui::normalize_data_store(packet)),
     ClientboundDataDrivenUIShowScreen(packet) => {
@@ -406,7 +427,7 @@ world_packets! {
     )),
     TakeItemActor(packet) => WorldEvent::Actor(crate::actor::normalize_take_item_actor(packet)),
     ActorEvent(packet) => {
-        if packet.event_id == bedrock_protocol_1_26_60::enums::ActorEventType::StartAttacking {
+        if packet.event_id == bedrock_protocol_1_26_70::enums::ActorEventType::StartAttacking {
             WorldEvent::ItemActor(normalize_actor_attack(packet.target_runtime_id)?)
         } else {
             let Some(event) = crate::actor::normalize_actor_event(packet) else {
@@ -440,7 +461,7 @@ world_packets! {
     })),
     UpdatePlayerGameType(packet) => WorldEvent::Ui(game_mode::targeted_update(packet)),
     SetDefaultGameType(packet) => WorldEvent::Ui(UiEvent::DefaultGameMode(GameModeEvent {
-        update: PlayerGameMode::update_from_game_mode(bedrock_protocol_1_26_60::enums::LevelGameType::from(packet.default_game_type.to_raw())),
+        update: PlayerGameMode::update_from_game_mode(bedrock_protocol_1_26_70::enums::LevelGameType::from(packet.default_game_type.to_raw())),
     })),
     InventoryContent(packet) => WorldEvent::Inventory(normalize_content(packet)?),
     CreativeContent(packet) => {
@@ -450,6 +471,9 @@ world_packets! {
         WorldEvent::Inventory(event)
     },
     InventorySlot(packet) => WorldEvent::Inventory(normalize_slot(packet)?),
+    PlayerArmorDamage(packet) => {
+        WorldEvent::Inventory(crate::inventory::normalize_armor_damage(packet))
+    },
     InventoryTransaction(packet) => {
         let Some(event) = crate::inventory::normalize_transaction(packet) else {
             return Ok(None);
@@ -457,13 +481,23 @@ world_packets! {
         WorldEvent::Inventory(event)
     },
     PlayerHotbar(packet) => WorldEvent::Inventory(normalize_hotbar(packet)?),
+    TrimData(packet) => WorldEvent::Inventory(crate::InventoryEvent::Trims(crate::inventory::trims::normalize(packet))),
     ItemStackResponse(packet) => WorldEvent::Inventory(normalize_response(packet)?),
-    ContainerOpen(packet) => WorldEvent::Inventory(normalize_container_open(packet)?),
+    ContainerOpen(packet) => match block_side::normalize_open_command_block(&packet, current_dimension) {
+        Some(event) => WorldEvent::OpenCommandBlock(event),
+        None => WorldEvent::Inventory(normalize_container_open(packet)?),
+    },
     UpdateTrade(packet) => {
         let Some(event) = crate::inventory::normalize_trade(&packet) else { return Ok(None); };
         WorldEvent::Inventory(crate::InventoryEvent::Trade(event))
     },
     ContainerClose(packet) => WorldEvent::Inventory(normalize_container_close(packet)?),
+    VirtualContainerOpen(packet) => {
+        WorldEvent::Inventory(crate::inventory::normalize_virtual_container_open(packet)?)
+    },
+    VirtualContainerClose(packet) => {
+        WorldEvent::Inventory(crate::inventory::normalize_virtual_container_close(packet)?)
+    },
     ContainerRegistryCleanup(packet) => {
         WorldEvent::Inventory(crate::inventory::normalize_container_registry_cleanup(packet)?)
     },
@@ -587,7 +621,7 @@ world_packets! {
     SetTime(packet) => WorldEvent::SetTime(SetTimeEvent { time: packet.time.0 }),
     SetSpawnPosition(packet) => {
         // Player respawn points are not carried; compasses only read the world spawn.
-        if packet.spawn_position_type != bedrock_protocol_1_26_60::enums::SpawnPositionType::WorldSpawn {
+        if packet.spawn_position_type != bedrock_protocol_1_26_70::enums::SpawnPositionType::WorldSpawn {
             return Ok(None);
         }
         WorldEvent::WorldSpawn(WorldSpawnEvent {
@@ -598,6 +632,15 @@ world_packets! {
             ],
         })
     },
+    // An identifier that is not text cannot name a fog definition, so it is skipped like an
+    // unknown one.
+    PlayerFog(packet) => WorldEvent::ServerFog(
+        packet
+            .fog_stack
+            .iter()
+            .filter_map(|identifier| identifier.to_str().ok().map(std::sync::Arc::from))
+            .collect(),
+    ),
     SyncWorldClocks(packet) => {
         let updates = clocks::normalize_world_clocks(packet.data);
         if updates.is_empty() {
@@ -649,6 +692,7 @@ world_packets! {
         };
         event
     },
+    PlayerStartItemCooldown(packet) => WorldEvent::ItemCooldown(packet.into()),
     PrimitiveShapes(packet) => {
         WorldEvent::PrimitiveShapes(crate::primitive_shapes::normalize(packet))
     },

@@ -178,8 +178,8 @@ impl LegacySnapshot {
                 .filter_map(|key| {
                     stream
                         .lighting
-                        .direct_sky
-                        .get(&key)
+                        .sections
+                        .direct_sky(key)
                         .cloned()
                         .map(|value| (key, value))
                 })
@@ -201,7 +201,7 @@ impl LegacySnapshot {
                 })
                 .collect(),
             assets: Arc::clone(stream.authority.runtime_assets()),
-            classifier: stream.classifier,
+            classifier: stream.mesh_inputs.classifier,
             mode: stream.network_id_mode(),
         }
     }
@@ -325,10 +325,11 @@ fn shared_inputs_match_map_and_vector_snapshot_results() {
     let mesh = capture_mesh(&stream, key);
     assert_eq!(
         mesh.mesh(
-            stream.classifier,
+            stream.mesh_inputs.classifier,
             stream.runtime_assets(),
             stream.network_id_mode(),
             &PackedBiomeRecord::fallback(),
+            &mut ::meshing::MeshScratch::default()
         ),
         legacy.mesh()
     );
@@ -428,7 +429,7 @@ fn edits_while_jobs_wait_preserve_inputs_and_requeue_stale_completions() {
     let light_revision = stream.mark_light_dirty_exact(key).unwrap();
     let identity = LightJobIdentity {
         revision: light_revision,
-        block_generation: stream.lighting.block_generations[&key],
+        block_generation: stream.lighting.sections.block_generation(key).unwrap(),
         previous_light_generation: stream
             .lighting
             .store
@@ -464,9 +465,13 @@ fn edits_while_jobs_wait_preserve_inputs_and_requeue_stale_completions() {
         changed: None,
     };
     let revision = stream.mark_dirty_exact(key, Instant::now());
-    stream.mesh_jobs.pending.remove(&key);
-    stream.mesh_jobs.in_flight.insert(key, revision);
-    let classifier = stream.classifier;
+    stream.mesh.mesh_jobs.pending.remove(&key);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(revision, false));
+    let classifier = stream.mesh_inputs.classifier;
     let assets = Arc::clone(stream.authority.runtime_assets());
     let mode = stream.network_id_mode();
     let tint_identity = stream.biome_tint_identity();
@@ -474,13 +479,19 @@ fn edits_while_jobs_wait_preserve_inputs_and_requeue_stale_completions() {
     let worker_barrier = Arc::clone(&barrier);
     let worker = std::thread::spawn(move || {
         worker_barrier.wait();
-        let output = mesh.mesh(classifier, &assets, mode, &PackedBiomeRecord::fallback());
+        let output = mesh.mesh(
+            classifier,
+            &assets,
+            mode,
+            &PackedBiomeRecord::fallback(),
+            &mut ::meshing::MeshScratch::default(),
+        );
         let light = solve_prepared_light_job(job).unwrap();
         (mesh, output, light)
     });
     edit_after_dispatch(&mut stream, key);
     let newest_light = Arc::clone(stream.lighting.store.light(key).unwrap());
-    let current_revision = stream.mesh_jobs.pending[&key].revision;
+    let current_revision = stream.mesh.mesh_jobs.pending[&key].revision;
     let current_light_revision = stream.lighting.jobs.pending[&key].revision;
     barrier.wait();
     let (snapshot, mesh, light) = worker.join().unwrap();
@@ -555,12 +566,15 @@ fn edits_while_jobs_wait_preserve_inputs_and_requeue_stale_completions() {
         stream.lighting.store.light(key).unwrap(),
         &newest_light
     ));
-    assert_eq!(stream.mesh_jobs.pending[&key].revision, current_revision);
+    assert_eq!(
+        stream.mesh.mesh_jobs.pending[&key].revision,
+        current_revision
+    );
     assert_eq!(
         stream.lighting.jobs.pending[&key].revision,
         current_light_revision
     );
-    assert!(!stream.mesh_jobs.in_flight.contains_key(&key));
+    assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&key));
     assert!(!stream.lighting.jobs.in_flight.contains_key(&key));
 }
 
@@ -612,9 +626,147 @@ fn snapshot_knows_exactly_the_blocks_it_can_sample() {
                         != world::LightBlockSample::Unknown,
                     "{position:?}"
                 );
+                assert_eq!(
+                    world::LightBlockAccess::is_section_known(
+                        &blocks,
+                        split(key.dimension, position).0
+                    ),
+                    Some(world::LightBlockAccess::is_known(&blocks, position)),
+                    "{position:?}"
+                );
             }
         }
     }
+}
+
+/// What a neighbour can vouch for when a light job captures it.
+#[derive(Clone, Copy, Debug)]
+enum NeighbourLight {
+    Unloaded,
+    Outdated,
+    OpenSky,
+    Dark,
+    Packed,
+    StaleProvenance,
+}
+
+impl NeighbourLight {
+    const ALL: [Self; 6] = [
+        Self::Unloaded,
+        Self::Outdated,
+        Self::OpenSky,
+        Self::Dark,
+        Self::Packed,
+        Self::StaleProvenance,
+    ];
+
+    fn install(self, stream: &mut WorldStream, key: SubChunkKey) {
+        if matches!(self, Self::Unloaded) {
+            return;
+        }
+        let section = uniform_sub_chunk(3);
+        stream.authority.commit_sub_chunk(key, section).unwrap();
+        let sky = if matches!(self, Self::Dark) { 0 } else { 15 };
+        install_current_light(stream, key, 0, sky, sky == 15);
+        if matches!(self, Self::Packed | Self::StaleProvenance) {
+            let revision = stream.lighting.store.light(key).unwrap().generation();
+            let mut light = SubChunkLight::uniform(0, 15, revision).unwrap();
+            let mut words = Box::new([u64::MAX; 64]);
+            for index in (0..4_096_usize).filter(|index| index * 7 % 5 < 2) {
+                let [x, y, z] = [index >> 8, index & 15, index >> 4 & 15].map(|axis| axis as u8);
+                light
+                    .set(LightChannel::Block, x, y, z, (index % 16) as u8)
+                    .unwrap();
+                if index % 3 == 0 {
+                    light
+                        .set(LightChannel::Sky, x, y, z, (index % 13) as u8)
+                        .unwrap();
+                }
+                words[index / 64] &= !(1 << (index % 64));
+            }
+            stream.lighting.store.insert_resident(key, light);
+            stream.lighting.sections.set_direct_sky(
+                key,
+                StoredDirectSky {
+                    light_revision: revision,
+                    mask: Arc::new(DirectSkyMask::Packed(words)),
+                },
+            );
+        }
+        if matches!(self, Self::Outdated) {
+            stream.lighting.sections.bump_block_generation(key);
+        }
+        assert_eq!(
+            stream.light_is_current(key),
+            !matches!(self, Self::Outdated)
+        );
+    }
+}
+
+/// A full solve reading each neighbour section once matches the incremental solver reading every
+/// block through independent maps, whichever face each kind of neighbour is on.
+#[test]
+fn full_solve_halo_matches_per_block_reads_for_every_neighbour_state() {
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let profile = DimensionLightProfile::Overworld {
+        direct_sky_down: true,
+    };
+    let bounds = light_bounds(key).unwrap();
+    let mut solved = Vec::new();
+    for rotation in 0..NeighbourLight::ALL.len() {
+        let mut stream = lit_stream(0);
+        stream
+            .authority
+            .commit_sub_chunk(key, cave_test_slab(2))
+            .unwrap();
+        install_current_light(&mut stream, key, 0, 0, false);
+        let mut stale = Vec::new();
+        for (face, offset) in LIGHT_NEIGHBOUR_OFFSETS.into_iter().enumerate() {
+            let neighbour = offset_sub_chunk_key(key, offset).unwrap();
+            let state = NeighbourLight::ALL[(face + rotation) % 6];
+            state.install(&mut stream, neighbour);
+            if matches!(state, NeighbourLight::StaleProvenance) {
+                stale.push(neighbour);
+            }
+        }
+        let mut legacy = LegacySnapshot::capture(&stream, key);
+        let mut blocks = stream.light_block_snapshot(key);
+        blocks.resolve_palette_light();
+        let mut prior = stream.light_prior_snapshot(key);
+        for neighbour in stale {
+            legacy.direct.get_mut(&neighbour).unwrap().light_revision += 1;
+            prior.direct_sky.get_mut(&neighbour).unwrap().light_revision += 1;
+        }
+        for (face, offset) in LIGHT_NEIGHBOUR_OFFSETS.into_iter().enumerate() {
+            let neighbour = offset_sub_chunk_key(key, offset).unwrap();
+            let section = prior.boundary_section(neighbour).unwrap();
+            for (a, b) in (0..16).flat_map(|a| (0..16).map(move |b| (a, b))) {
+                let position = light_boundary_position(key, offset, a, b).unwrap();
+                let [x, y, z] = split(key.dimension, position).1;
+                for channel in [LightChannel::Block, LightChannel::Sky] {
+                    let expected = legacy.boundary_light(key.dimension, position, channel);
+                    assert_eq!(
+                        section.sample(channel, light_local_index(x, y, z)),
+                        expected,
+                        "face {face}, rotation {rotation}, {position:?}"
+                    );
+                    assert_eq!(
+                        prior.boundary_light(key.dimension, position, channel),
+                        expected
+                    );
+                }
+            }
+        }
+        let expected =
+            solve_light(&legacy, &legacy, bounds, 9, profile, LIGHT_SOLVE_LIMITS).unwrap();
+        let actual = solve_light(&blocks, &prior, bounds, 9, profile, LIGHT_SOLVE_LIMITS).unwrap();
+        assert_eq!(actual.sub_chunks(), expected.sub_chunks());
+        let direct = DirectSkyMask::from_output(&actual, key);
+        assert_eq!(direct, DirectSkyMask::from_output(&expected, key));
+        solved.push(direct);
+    }
+    assert!(solved.contains(&DirectSkyMask::Uniform(false)));
+    assert!(solved.iter().any(|mask| *mask != solved[0]));
 }
 
 #[test]
@@ -622,7 +774,7 @@ fn quality_toggles_capture_new_settings_and_reject_late_meshes_after_a_round_tri
     for resident in [false, true] {
         let (mut stream, key) = fixture();
         if resident {
-            stream.resident.insert(key);
+            stream.residency.resident.insert(key);
         }
         let now = Instant::now();
         let original = stream.mesh_render_settings();
@@ -635,10 +787,11 @@ fn quality_toggles_capture_new_settings_and_reject_late_meshes_after_a_round_tri
             key,
             revision,
             mesh: snapshot.mesh(
-                stream.classifier,
+                stream.mesh_inputs.classifier,
                 stream.authority.runtime_assets(),
                 stream.network_id_mode(),
                 &PackedBiomeRecord::fallback(),
+                &mut ::meshing::MeshScratch::default(),
             ),
             source: Arc::clone(&snapshot.center),
             biome_sources: snapshot.biomes.clone(),
@@ -651,13 +804,12 @@ fn quality_toggles_capture_new_settings_and_reject_late_meshes_after_a_round_tri
             duration: Duration::ZERO,
             urgent: false,
         };
-        stream.mesh_jobs.in_flight.insert(key, revision);
-        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        stream
-            .mesh_cancellations
-            .insert(key, Arc::clone(&cancelled));
-        stream.staged_mesh_bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        stream.staged_mesh_completions.push_back(completion);
+        let job = MeshJob::new(revision, false);
+        let cancelled = job.cancellation();
+        stream.mesh.mesh_jobs.in_flight.insert(key, job);
+        stream.mesh.staged_mesh_bytes =
+            chunk_publication_byte_len(&completion.mesh, &completion.biome);
+        stream.mesh.staged_mesh_completions.push_back(completion);
         let cheap = ::meshing::MeshRenderSettings {
             smooth_lighting: false,
             transparent_leaves: false,
@@ -665,17 +817,17 @@ fn quality_toggles_capture_new_settings_and_reject_late_meshes_after_a_round_tri
         assert!(stream.set_mesh_render_settings(cheap, now));
         assert_eq!(capture_mesh(&stream, key).rendering, cheap);
         assert_eq!(snapshot.rendering, original);
-        assert!(stream.mesh_jobs.in_flight.is_empty());
+        assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
         assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
-        assert!(stream.staged_mesh_completions.is_empty());
-        assert_eq!(stream.staged_mesh_bytes, 0);
-        let changed = stream.revisions.dirty(key).unwrap().revision;
+        assert!(stream.mesh.staged_mesh_completions.is_empty());
+        assert_eq!(stream.mesh.staged_mesh_bytes, 0);
+        let changed = stream.mesh.revisions.dirty(key).unwrap().revision;
         let quality_revision = stream.mesh_render_revision();
         assert!(!stream.set_mesh_render_settings(cheap, now));
-        assert_eq!(stream.revisions.dirty(key).unwrap().revision, changed);
+        assert_eq!(stream.mesh.revisions.dirty(key).unwrap().revision, changed);
         assert_eq!(stream.mesh_render_revision(), quality_revision);
         assert!(stream.set_mesh_render_settings(original, now));
-        assert!(!stream.revisions.is_current(key, revision));
+        assert!(!stream.mesh.revisions.is_current(key, revision));
         assert!(stream.mesh_render_revision() > quality_revision);
         assert_eq!(capture_mesh(&stream, key).rendering, original);
     }
@@ -686,10 +838,10 @@ fn java_mode_toggles_withdraw_old_meshes_and_reject_late_round_trip_results() {
     for resident in [false, true] {
         let (mut stream, key) = fixture();
         if resident {
-            stream.resident.insert(key);
+            stream.residency.resident.insert(key);
         }
         let now = Instant::now();
-        let original = stream.java_meshing.clone();
+        let original = stream.mesh_inputs.java_meshing.clone();
         let revision = stream.mark_dirty_exact(key, now);
         let snapshot = capture_mesh(&stream, key);
         let tint_identity = stream.biome_tint_identity();
@@ -699,10 +851,11 @@ fn java_mode_toggles_withdraw_old_meshes_and_reject_late_round_trip_results() {
             key,
             revision,
             mesh: snapshot.mesh(
-                stream.classifier,
+                stream.mesh_inputs.classifier,
                 stream.authority.runtime_assets(),
                 stream.network_id_mode(),
                 &PackedBiomeRecord::fallback(),
+                &mut ::meshing::MeshScratch::default(),
             ),
             source: Arc::clone(&snapshot.center),
             biome_sources: snapshot.biomes.clone(),
@@ -715,13 +868,12 @@ fn java_mode_toggles_withdraw_old_meshes_and_reject_late_round_trip_results() {
             duration: Duration::ZERO,
             urgent: false,
         };
-        stream.mesh_jobs.in_flight.insert(key, revision);
-        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        stream
-            .mesh_cancellations
-            .insert(key, Arc::clone(&cancelled));
-        stream.staged_mesh_bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        stream.staged_mesh_completions.push_back(completion);
+        let job = MeshJob::new(revision, false);
+        let cancelled = job.cancellation();
+        stream.mesh.mesh_jobs.in_flight.insert(key, job);
+        stream.mesh.staged_mesh_bytes =
+            chunk_publication_byte_len(&completion.mesh, &completion.biome);
+        stream.mesh.staged_mesh_completions.push_back(completion);
         stream.queue_mesh_change(WorldMeshChange::Upsert {
             output_permit: None,
             key,
@@ -738,17 +890,17 @@ fn java_mode_toggles_withdraw_old_meshes_and_reject_late_round_trip_results() {
         assert_eq!(capture_mesh(&stream, key).java_meshing, java);
         assert_eq!(snapshot.java_meshing, original);
         assert!(stream.take_mesh_changes().is_empty());
-        assert!(stream.mesh_jobs.in_flight.is_empty());
+        assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
         assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
-        assert!(stream.staged_mesh_completions.is_empty());
-        assert_eq!(stream.staged_mesh_bytes, 0);
-        let changed = stream.revisions.dirty(key).unwrap().revision;
+        assert!(stream.mesh.staged_mesh_completions.is_empty());
+        assert_eq!(stream.mesh.staged_mesh_bytes, 0);
+        let changed = stream.mesh.revisions.dirty(key).unwrap().revision;
         let quality_revision = stream.mesh_render_revision();
         stream.set_java_meshing(java, now);
-        assert_eq!(stream.revisions.dirty(key).unwrap().revision, changed);
+        assert_eq!(stream.mesh.revisions.dirty(key).unwrap().revision, changed);
         assert_eq!(stream.mesh_render_revision(), quality_revision);
         stream.set_java_meshing(original.clone(), now);
-        assert!(!stream.revisions.is_current(key, revision));
+        assert!(!stream.mesh.revisions.is_current(key, revision));
         assert!(stream.mesh_render_revision() > quality_revision);
         assert_eq!(capture_mesh(&stream, key).java_meshing, original);
     }

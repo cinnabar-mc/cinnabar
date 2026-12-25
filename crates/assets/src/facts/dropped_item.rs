@@ -75,6 +75,13 @@ carried_sprites! {
         "minecraft:waxed_weathered_copper_chain",
         "minecraft:weathered_copper_chain",
     ],
+    |_: &RegistryRecord, render: BlockRenderFact| render.kind == R::Crystal => [
+        "minecraft:amethyst_cluster",
+        "minecraft:ice_crystal",
+        "minecraft:large_amethyst_bud",
+        "minecraft:medium_amethyst_bud",
+        "minecraft:small_amethyst_bud",
+    ],
     |_: &RegistryRecord, render: BlockRenderFact| render.kind == R::Bamboo => [
         "minecraft:bamboo",
     ],
@@ -89,6 +96,10 @@ carried_sprites! {
         "minecraft:fire_coral_fan",
         "minecraft:horn_coral_fan",
         "minecraft:tube_coral_fan",
+    ],
+    // The terrain model holds only the frame; the block entity draws the bell itself.
+    |_: &RegistryRecord, render: BlockRenderFact| render.kind == R::Bell => [
+        "minecraft:bell",
     ],
     |_: &RegistryRecord, render: BlockRenderFact| render.kind == R::LeafLitter => [
         "minecraft:leaf_litter",
@@ -169,9 +180,6 @@ carried_sprites! {
             && render.flat_icon
             && record.name.as_ref() != "minecraft:spore_blossom"
     } => [
-        "minecraft:closed_eyeblossom",
-        "minecraft:open_eyeblossom",
-        "minecraft:pitcher_plant",
         "minecraft:pointed_dripstone",
         "minecraft:sulfur_spike",
         "minecraft:frog_spawn",

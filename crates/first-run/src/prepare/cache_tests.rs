@@ -18,7 +18,7 @@ fn install_compiler(layout: &InstallLayout, generation: &str) {
          --check) echo '{\"stale\":[\"world\"],\"needs_pack\":true}'; exit 0;;\n\
          esac\nshift\ndone\n",
     );
-    let pack = format!(".local/{}", vanilla_pack_relative());
+    let pack = assets::vanilla_source().resource_pack_dir();
     script.push_str(&format!(
         "test -f '{pack}/blocks.json'\ntest -f '{pack}/../behavior_pack/entities/fixture.json'\n"
     ));

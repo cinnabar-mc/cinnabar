@@ -117,12 +117,13 @@ fn nametag_pick_reuses_eye_ray_reach_occlusion_and_mount_exclusion() {
         (
             semantic_input::InputMode::Touch,
             false,
-            6.2,
+            2.5,
             false,
             Some(99),
         ),
-        (semantic_input::InputMode::Touch, false, 9.0, false, None),
-        (semantic_input::InputMode::Touch, true, 9.0, false, Some(99)),
+        (semantic_input::InputMode::Touch, false, 6.2, false, None),
+        (semantic_input::InputMode::Touch, true, 6.2, false, Some(99)),
+        (semantic_input::InputMode::Touch, true, 9.0, false, None),
         (
             semantic_input::InputMode::KeyboardMouse,
             false,
@@ -134,8 +135,8 @@ fn nametag_pick_reuses_eye_ray_reach_occlusion_and_mount_exclusion() {
         let (mut world, _) = fixture();
         actor_use_tests::spawn(&mut world, 13.5 - distance);
         {
-            let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let mut client = world.resource_mut::<session_world::ClientWorld>();
+            let stream = client.stream_mut().unwrap();
             let sequence = stream.committed_sequence() + 1;
             stream.submit(sequence, empty_column(0, -1)).unwrap();
             test_time::eventually("creative pick ray terrain", || {
@@ -213,4 +214,49 @@ fn nametag_pick_reuses_eye_ray_reach_occlusion_and_mount_exclusion() {
             None
         );
     }
+}
+
+/// A warm, unchanged pick republishes nothing, so render extraction does not clone the selection.
+#[test]
+fn unchanged_selection_leaves_its_published_resources_unchanged() {
+    let (mut world, _) = fixture();
+    let origin = frame_origin(&world, Vec3::new(4.5, 2.5, 8.5), Quat::IDENTITY);
+    world.insert_resource(origin);
+    world.init_resource::<client_state::RuntimeSettings>();
+    world.init_resource::<render_scene::BlockSelectionFrameResource>();
+    world.init_resource::<crate::block_selection::CrosshairActor>();
+    world
+        .run_system_cached(crate::block_selection::publish)
+        .unwrap();
+    let ticks = |world: &World| {
+        (
+            world
+                .resource_ref::<render_scene::BlockSelectionFrameResource>()
+                .last_changed(),
+            world
+                .resource_ref::<crate::block_selection::CrosshairActor>()
+                .last_changed(),
+        )
+    };
+    let published = ticks(&world);
+    let revision = world
+        .resource::<render_scene::BlockSelectionFrameResource>()
+        .revision;
+    assert!(
+        !world
+            .resource::<render_scene::BlockSelectionFrameResource>()
+            .outline
+            .is_empty()
+    );
+    world.increment_change_tick();
+    world
+        .run_system_cached(crate::block_selection::publish)
+        .unwrap();
+    assert_eq!(ticks(&world), published);
+    assert_eq!(
+        world
+            .resource::<render_scene::BlockSelectionFrameResource>()
+            .revision,
+        revision
+    );
 }

@@ -21,6 +21,25 @@ fn one_opaque_block_emits_six_packed_quads() {
 }
 
 #[test]
+fn worker_mesh_clones_and_publishes_the_same_cube_allocations() {
+    let mesh = mesh(
+        &classifier(),
+        NetworkIdMode::Sequential,
+        &Neighbourhood::empty(),
+        &blocks(7, &[[1, 2, 3]]),
+    );
+    let retained = mesh.clone();
+    let (quads, lighting, _, _, _, _, _, _) = mesh.into_streams();
+    assert_eq!(quads.as_ptr(), retained.cube_quads().as_ptr());
+    assert_eq!(lighting.as_ptr(), retained.cube_lighting().as_ptr());
+    assert_eq!(quads.as_ref(), retained.cube_quads());
+    assert_eq!(lighting.as_ref(), retained.cube_lighting());
+    drop(retained);
+    assert_eq!(quads.len(), 6);
+    assert_eq!(lighting.len(), quads.len());
+}
+
+#[test]
 fn cube_lighting_roundtrips_with_streams_and_rejects_count_mismatch() {
     let base = mesh(
         &classifier(),
@@ -933,21 +952,40 @@ fn configured_high_bit_air_is_empty_in_every_storage_layer() {
 
 #[test]
 fn empty_tunnel_connects_only_the_two_faces_it_reaches() {
-    let tunnel = (0..16).map(|x| ([x, 8, 8], 1)).collect::<Vec<_>>();
-    let sub = sub_chunk(vec![packed_storage(1, &[43, AIR], &tunnel)]);
+    for (axis, ends) in [
+        [Face::NegativeX, Face::PositiveX],
+        [Face::NegativeY, Face::PositiveY],
+        [Face::NegativeZ, Face::PositiveZ],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tunnel = (0..16)
+            .map(|along| {
+                let mut voxel = [8; 3];
+                voxel[axis] = along;
+                (voxel, 1)
+            })
+            .collect::<Vec<_>>();
+        let sub = sub_chunk(vec![packed_storage(1, &[43, AIR], &tunnel)]);
 
-    let mesh = mesh(
-        &classifier(),
-        NetworkIdMode::Sequential,
-        &Neighbourhood::empty(),
-        &sub,
-    );
-    let connectivity = mesh.connectivity();
+        let mesh = mesh(
+            &classifier(),
+            NetworkIdMode::Sequential,
+            &Neighbourhood::empty(),
+            &sub,
+        );
 
-    assert!(connectivity.is_connected(Face::NegativeX, Face::PositiveX));
-    assert!(connectivity.is_connected(Face::PositiveX, Face::NegativeX));
-    assert!(!connectivity.is_connected(Face::NegativeX, Face::NegativeY));
-    assert!(!connectivity.is_connected(Face::PositiveX, Face::PositiveZ));
+        for from in Face::ALL {
+            for to in Face::ALL {
+                assert_eq!(
+                    mesh.connectivity().is_connected(from, to),
+                    ends.contains(&from) && ends.contains(&to),
+                    "{ends:?} tunnel, {from:?} to {to:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
