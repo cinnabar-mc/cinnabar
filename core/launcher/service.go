@@ -404,6 +404,19 @@ func (s *Service) PublishSignedIn(ctx context.Context) {
 	s.cfg.Store.SetAuth(state)
 }
 
+// ReportRejectedSignIn waits until Microsoft rejects the account's saved sign-in and then reports
+// the failure, unless the player signed out. It returns when ctx or the account ends.
+func (s *Service) ReportRejectedSignIn(ctx context.Context) {
+	if s.cfg.Store == nil || s.cfg.Account == nil || !s.cfg.Account.WaitRejected(ctx) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.signedOut.Load() {
+		s.cfg.Store.SetAuth(control.AuthV1{State: control.AuthFailed, Reason: "Your Microsoft sign-in expired. Sign in again."})
+	}
+}
+
 // DeviceRequest is an authcache.Config.Request that publishes the device code to store and
 // writes the standard prompt line to w; it publishes a sanitized failure reason on error.
 func DeviceRequest(store *control.Store) func(context.Context, io.Writer) (*oauth2.Token, error) {

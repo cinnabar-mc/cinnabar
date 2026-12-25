@@ -446,6 +446,7 @@ type preparedSlot struct {
 // *minecraft.Conn identity until Accept transfers ownership to the session.
 type preparedConnections struct {
 	account                     *authcache.Account
+	currentAccount              func() *authcache.Account // nil keeps account
 	logger                      *slog.Logger
 	upstreamClientCache         bool
 	connectPrepared             func(context.Context, dialerDownstream) (*preparedConnection, error)
@@ -492,7 +493,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 	connections.dialTarget = func(ctx context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
-			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.account)), logger)
+			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.joinAccount())), logger)
 			login := func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
 				return dialLogin(ctx, attempt, network, address)
 			}
@@ -519,6 +520,14 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 	}
 	connections.captureResourcePackStack = captureSelectedResourcePackStack
 	return connections
+}
+
+// joinAccount returns the account a join signs in with now; nil joins offline.
+func (connections *preparedConnections) joinAccount() *authcache.Account {
+	if connections.currentAccount != nil {
+		return connections.currentAccount()
+	}
+	return connections.account
 }
 
 func dialMinecraftUpstream(
@@ -648,7 +657,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		cache = observedResourcePackCache{cache: connections.resourcePackCache, telemetry: packAdmission}
 	}
 	// The account is the Dialer's multiplayer token source, so it needs no Xbox or PlayFab client.
-	tokenSource := accountTokenSource(connections.account)
+	tokenSource := accountTokenSource(connections.joinAccount())
 	if target.offline {
 		tokenSource = nil
 	}

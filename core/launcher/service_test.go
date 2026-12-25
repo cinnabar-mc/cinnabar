@@ -3,10 +3,12 @@ package launcher
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
@@ -358,5 +360,52 @@ func TestProfileCarriesTheRenderedAvatar(t *testing.T) {
 	profile, err = service.Profile(context.Background())
 	if err != nil || !profile.AvatarError || profile.Gamertag != "Steve" {
 		t.Fatalf("failed avatar lost available profile: %+v %v", profile, err)
+	}
+}
+
+type tokenFunc func() (*oauth2.Token, error)
+
+func (f tokenFunc) Token() (*oauth2.Token, error) { return f() }
+
+func TestRejectedSignInReportsFailureUnlessSignedOut(t *testing.T) {
+	for _, signedOut := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "token.json")
+		rejected := false
+		source, err := authcache.Source(context.Background(), authcache.Config{
+			Path: path,
+			Request: func(context.Context, io.Writer) (*oauth2.Token, error) {
+				return &oauth2.Token{AccessToken: "x", RefreshToken: "y", Expiry: time.Now().Add(time.Hour)}, nil
+			},
+			Refresh: func(token *oauth2.Token, _ io.Writer) oauth2.TokenSource {
+				return tokenFunc(func() (*oauth2.Token, error) {
+					if rejected {
+						return nil, &oauth2.RetrieveError{ErrorCode: "invalid_grant"}
+					}
+					return token, nil
+				})
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		account := authcache.NewAccount(context.Background(), "", source, nil)
+		t.Cleanup(func() { _ = account.Close() })
+		f := newFixture(t, account)
+		f.service.PublishSignedIn(context.Background())
+		rejected = true
+		if _, err := account.Token(); err == nil {
+			t.Fatal("rejected sign-in still served a token")
+		}
+		want := control.AuthFailed
+		if signedOut {
+			if err := f.service.SignOut(); err != nil {
+				t.Fatal(err)
+			}
+			want = control.AuthSignedOut
+		}
+		f.service.ReportRejectedSignIn(context.Background())
+		if got := f.store.Auth(); got.State != want {
+			t.Fatalf("signed out %v: auth = %+v, want %s", signedOut, got, want)
+		}
 	}
 }
