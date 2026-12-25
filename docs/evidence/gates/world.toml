@@ -348,6 +348,13 @@ summary = "Static and non-cube models, blended blocks and flipbooks are not qual
 closes_when = "Matched native views pass, and unsupported states are named before new work starts."
 
 [[gap]]
+id = "world-block-face-uv-rotation"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/block_geometry.rs"]
+summary = "Pack block models with quarter-turned face UVs lack a matched retail view, including negative UV sizes."
+closes_when = "Matched views of turned up, down and side faces pass."
+
+[[gap]]
 id = "world-fixed-gallery-poses"
 kind = "unverified"
 paths = ["crates/pack-compiler/src/compiler/visuals/shelf.rs", "crates/pack-compiler/src/compiler/visuals/bookshelf.rs", "crates/pack-compiler/src/compiler/visuals/resin_clump.rs", "crates/pack-compiler/src/compiler/visuals/selector_alias.rs"]

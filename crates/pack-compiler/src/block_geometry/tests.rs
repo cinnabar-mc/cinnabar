@@ -96,7 +96,7 @@ fn block_face_quarter_turns_preserve_signed_uv_rectangles() {
 #[test]
 fn unsupported_face_rotations_leave_the_mapping_unchanged() {
     let plain = full_cube(json!({"south": {"uv": [1, 2], "uv_size": [4, 3]}}));
-    for rotation in [json!(45), json!(90.5), json!("270")] {
+    for rotation in [json!(45), json!(90.0), json!(90.5), json!("270")] {
         let cube = full_cube(json!({
             "south": {"uv": [1, 2], "uv_size": [4, 3], "uv_rotation": rotation}
         }));

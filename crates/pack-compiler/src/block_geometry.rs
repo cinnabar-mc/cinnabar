@@ -265,10 +265,10 @@ fn parse_cube(cube: &Value) -> Option<Cube> {
                     .as_array()
                     .and_then(|size| Some([number(size.first()?)?, number(size.get(1)?)?]))
                     .unwrap_or([0.0, 0.0]),
-                quarter_turns: match face["uv_rotation"].as_f64() {
-                    Some(90.0) => 1,
-                    Some(180.0) => 2,
-                    Some(270.0) => 3,
+                quarter_turns: match face["uv_rotation"].as_i64() {
+                    Some(90) => 1,
+                    Some(180) => 2,
+                    Some(270) => 3,
                     _ => 0,
                 },
                 material_instance: face["material_instance"].as_str().map(str::to_owned),
