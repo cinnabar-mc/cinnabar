@@ -4,9 +4,8 @@ use std::path::PathBuf;
 fn request(pack: Option<&str>) -> ShaderPackRequest {
     ShaderPackRequest {
         pack: pack.map(PathBuf::from),
-        cache_dir: None,
         revision: 2,
-        options: None,
+        ..default()
     }
 }
 
@@ -28,6 +27,32 @@ fn a_key_reload_reports_once_its_own_load_settles() {
     assert_eq!(
         report_line(2, &request, 2, Some(&failed)).as_deref(),
         Some("§cFailed to reload shaders! Reason: required programs failed: final")
+    );
+}
+
+/// A comparison requests Vanilla or another pack while the reload still runs, and either would
+/// otherwise read as a finished reload.
+#[test]
+fn a_key_reload_is_not_reported_during_a_comparison() {
+    let ready = ShaderPackStatus::Ready(PathBuf::from("Lumen"));
+    for pack in [None, Some("Lumen")] {
+        let mut request = request(pack);
+        request.preview = true;
+        for settled in [1, 2] {
+            assert_eq!(report_line(2, &request, settled, Some(&ready)), None);
+        }
+    }
+    let failed = ShaderPackStatus::Failed {
+        pack: PathBuf::from("Dusk"),
+        reason: "pack was missing".into(),
+    };
+    assert_eq!(
+        report_line(2, &request(Some("Dusk")), 1, Some(&ready)),
+        None
+    );
+    assert_eq!(
+        report_line(2, &request(Some("Dusk")), 2, Some(&failed)).as_deref(),
+        Some("§cFailed to reload shaders! Reason: pack was missing")
     );
 }
 

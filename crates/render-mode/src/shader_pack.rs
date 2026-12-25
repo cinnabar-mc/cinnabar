@@ -68,7 +68,7 @@ pub(super) fn work_pending(world: &World, mut screen_was_open: Local<bool>) -> b
             .is_some_and(MenuRuntime::has_shader_pack_work)
         || world
             .get_resource::<ShaderPackRequest>()
-            .is_some_and(|request| request.pack.is_some())
+            .is_some_and(|request| request.pack.is_some() || request.preview)
         || world
             .get_resource::<RuntimeSettings>()
             .is_some_and(|settings| {
@@ -205,19 +205,16 @@ pub(super) fn refresh_shader_packs(
     *settings_open = open;
 }
 
-/// Keeps the preview request separate from the saved renderer selection.
+/// Requests the selected pack, or what a comparison shows without touching the selection.
 pub(super) fn sync_shader_pack_request(
     config: Res<RenderModeConfig>,
     settings: Res<RuntimeSettings>,
     mut request: ResMut<ShaderPackRequest>,
     menu: Option<Res<MenuRuntime>>,
-    mut previous_preview: Local<Option<(u16, u64, bool)>>,
 ) {
     let preview = menu.as_deref().and_then(MenuRuntime::shader_preview);
-    let key = preview.map(|(_, view)| (view.index, view.revision, view.after));
-    let changed = *previous_preview != key;
-    *previous_preview = key;
-    if !changed && !config.is_changed() && !settings.is_changed() && !request.is_added() {
+    let comparing = preview.is_some() || request.preview;
+    if !comparing && !config.is_changed() && !settings.is_changed() && !request.is_added() {
         return;
     }
     let (pack, options) = match preview {
@@ -242,6 +239,7 @@ pub(super) fn sync_shader_pack_request(
         cache_dir: config.shader_packs.as_ref().map(|dirs| dirs.cache.clone()),
         options,
         revision: config.shader_pack_revision,
+        preview: preview.is_some(),
     });
 }
 

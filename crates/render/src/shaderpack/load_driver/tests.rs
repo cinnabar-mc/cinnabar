@@ -389,3 +389,125 @@ fn a_finished_load_publishes_its_far_terrain_opt_in() {
         );
     }
 }
+
+/// Asks for `pack` from a comparison, or outside one, as revision 1 of the player's choice.
+fn request(world: &mut World, pack: Option<&str>, preview: bool) {
+    *world.resource_mut::<ShaderPackRequest>() = ShaderPackRequest {
+        pack: pack.map(PathBuf::from),
+        revision: 1,
+        preview,
+        ..default()
+    };
+    drive(world);
+}
+
+/// [`running`] as a reload, revision 1, that nothing has settled yet.
+fn reloading() -> (World, mpsc::Sender<LoadResult>) {
+    let (mut world, send) = running();
+    world.resource_mut::<ShaderPackRequest>().revision = 1;
+    world
+        .resource_mut::<Loader>()
+        .key
+        .as_mut()
+        .unwrap()
+        .revision = 1;
+    (world, send)
+}
+
+const OTHER: &str = "Lumen.zip";
+
+/// Neither side of a comparison loads twice, and ending it brings back the player's pack even
+/// when its file is gone: these paths never exist, so any second load would fail.
+#[test]
+fn a_comparison_keeps_both_packs_loaded_until_it_ends() {
+    let (mut world, send) = reloading();
+    complete_overworld(&mut world, send, [true, false, false]);
+    let own = shown(&world).clone();
+
+    request(&mut world, None, true);
+    assert!(world.resource::<LoadedShaderPack>().0.is_none());
+    assert_eq!(
+        *world.resource::<ShaderPackStatus>(),
+        ShaderPackStatus::Idle
+    );
+    request(&mut world, Some(OTHER), true);
+    settle(&mut world, built([true, false, false]));
+    let other = shown(&world).clone();
+
+    request(&mut world, None, true);
+    assert!(world.resource::<Loader>().has_request());
+    request(&mut world, Some(OTHER), true);
+    assert!(Arc::ptr_eq(shown(&world), &other));
+    assert!(worker(&world).is_none(), "After must not load again");
+    assert_eq!(
+        *world.resource::<ShaderPackStatus>(),
+        ShaderPackStatus::Ready(OTHER.into())
+    );
+
+    let other = {
+        let weak = Arc::downgrade(&other);
+        drop(other);
+        weak
+    };
+    request(&mut world, Some(PACK), false);
+    assert!(Arc::ptr_eq(shown(&world), &own));
+    assert!(worker(&world).is_none(), "Done must not load again");
+    assert_eq!(world.resource::<ShaderPackWarnings>().0, own.warnings);
+    assert_eq!(
+        *world.resource::<ShaderPackStatus>(),
+        ShaderPackStatus::Ready(PACK.into())
+    );
+    assert!(other.upgrade().is_none(), "the compared pack is freed");
+}
+
+#[test]
+fn a_comparison_with_shaders_off_frees_its_pack_when_it_ends() {
+    let (mut world, _send) = running();
+    install_fixture_gpu(&mut world);
+    request(&mut world, None, false);
+    request(&mut world, Some(OTHER), true);
+    settle(&mut world, built([true, false, false]));
+    let other = Arc::downgrade(shown(&world));
+    request(&mut world, None, true);
+    assert!(other.upgrade().is_some());
+    request(&mut world, None, false);
+    assert!(other.upgrade().is_none());
+    assert!(!world.resource::<Loader>().has_request());
+}
+
+/// A reload the player asked for keeps running behind a comparison, and only its own result
+/// settles it.
+#[test]
+fn a_comparison_neither_cancels_nor_settles_a_running_reload() {
+    let settled = |world: &World| world.resource::<ShaderPackSettledRevision>().0;
+    let (mut world, send) = reloading();
+    let reload = worker(&world).unwrap();
+    install_fixture_gpu(&mut world);
+    request(&mut world, None, true);
+    assert!(!world.resource::<ShaderPackLoadProgress>().is_loading());
+    request(&mut world, Some(OTHER), true);
+    settle(&mut world, built([true, false, false]));
+    assert!(!reload.is_cancelled());
+    assert_eq!(settled(&world), 0, "the compared pack is not the reload");
+
+    request(&mut world, Some(PACK), false);
+    assert_eq!(settled(&world), 0);
+    assert!(world.resource::<ShaderPackLoadProgress>().is_loading());
+    assert!(send.send(built([true, false, false])).is_ok());
+    drive(&mut world);
+    assert_eq!(settled(&world), 1);
+    assert!(world.resource::<ShaderPackStatus>().is_ready());
+}
+
+#[test]
+fn a_reload_that_finishes_while_compared_settles_when_the_comparison_ends() {
+    let settled = |world: &World| world.resource::<ShaderPackSettledRevision>().0;
+    let (mut world, send) = reloading();
+    request(&mut world, None, true);
+    request(&mut world, Some(PACK), true);
+    complete_overworld(&mut world, send, [true, false, false]);
+    assert!(world.resource::<ShaderPackStatus>().is_ready());
+    assert_eq!(settled(&world), 0);
+    request(&mut world, Some(PACK), false);
+    assert_eq!(settled(&world), 1);
+}

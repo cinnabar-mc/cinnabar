@@ -130,6 +130,31 @@ fn failed_packs_track_only_the_dimension() {
     );
 }
 
+/// Forgetting the dimension while a comparison shows Vanilla would rebuild its hidden packs for
+/// the wrong world once they are shown again.
+#[test]
+fn a_comparison_showing_vanilla_keeps_the_dimension() {
+    let mut app = inputs_app();
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream_in(SkyKind::Nether));
+    let mut dimension = |pack: Option<&str>, preview: bool| {
+        app.insert_resource(ShaderPackRequest {
+            pack: pack.map(Into::into),
+            preview,
+            ..default()
+        });
+        app.update();
+        app.world().resource::<ShaderPackFrameInputs>().dimension
+    };
+    assert_eq!(dimension(Some("Dusk.zip"), false), SkyKind::Nether as i32);
+    assert_eq!(dimension(None, true), SkyKind::Nether as i32);
+    assert_eq!(
+        dimension(None, false),
+        ShaderPackFrameInputs::default().dimension
+    );
+}
+
 /// A pack enabled from the menu must not build for the world shaders were last on in.
 #[test]
 fn turning_shaders_off_forgets_the_retained_dimension() {

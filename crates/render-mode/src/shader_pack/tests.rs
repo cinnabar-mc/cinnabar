@@ -383,10 +383,14 @@ fn comparing_uses_a_transient_pack_then_restores_the_saved_request() {
             .activate(MenuAction::ShaderCatalog(action));
         app.update();
     };
+    let comparing = |app: &App| app.world().resource::<ShaderPackRequest>().preview;
     run(&mut app, Action::Compare(0, revision));
     assert_eq!(requested(&app), None);
+    assert!(comparing(&app), "the host keeps the packs it hides");
     run(&mut app, Action::ShowShader(true));
     assert_eq!(requested(&app), Some(packs().join("Nested").join("Inner")));
+    assert!(comparing(&app));
     run(&mut app, Action::EndCompare);
     assert_eq!(requested(&app), Some(packs().join("Dusk.zip")));
+    assert!(!comparing(&app));
 }
