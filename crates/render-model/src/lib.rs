@@ -83,8 +83,8 @@ pub use frame_pacing::{
     effective_frame_rate,
 };
 pub use item_geometry::{
-    HELD_SPRITE_BOUNDS, HELD_SPRITE_MINIMUM_ALPHA, extruded_sprite_vertices, held_sprite_vertices,
-    sampled_sprite_vertex_count, textured_cube_vertices,
+    HELD_SPRITE_BOUNDS, HELD_SPRITE_MINIMUM_ALPHA, cut_out_alpha, extruded_sprite_vertices,
+    held_sprite_vertices, sampled_sprite_vertex_count, textured_cube_vertices,
 };
 pub use nametag::{
     MAX_NAMETAG_RECORDS, NAMETAG_ALPHA_CUTOFF, NAMETAG_ANNOTATION_TEXT, NAMETAG_ATLAS_SIDE,

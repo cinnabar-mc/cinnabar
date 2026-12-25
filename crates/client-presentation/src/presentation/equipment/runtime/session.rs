@@ -276,11 +276,7 @@ pub(super) fn session_mesh_id(index: usize) -> Option<EntityRigId> {
 /// Makes each texel a held sprite draws opaque and the fainter ones holes.
 fn cut_out_held_texels(rgba8: &mut [u8]) {
     for texel in rgba8.as_chunks_mut::<4>().0 {
-        texel[3] = if texel[3] >= render_model::HELD_SPRITE_MINIMUM_ALPHA {
-            u8::MAX
-        } else {
-            0
-        };
+        texel[3] = render_model::cut_out_alpha(texel[3], render_model::HELD_SPRITE_MINIMUM_ALPHA);
     }
 }
 
