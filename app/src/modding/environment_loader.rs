@@ -82,7 +82,7 @@ impl Loader {
         let (requests, incoming) = bounded::<Vec<Request>>(1);
         // One outstanding batch contains at most MAX_LOADED_MODS results plus its completion.
         let (results, completed) = bounded(mod_api::MAX_LOADED_MODS + 1);
-        let (retired, retiring) = bounded(mod_api::MAX_LOADED_MODS * 2);
+        let (retired, retiring) = bounded::<Retired>(mod_api::MAX_LOADED_MODS * 2);
         let thread = std::thread::Builder::new().name("mod-environment-loader".into())
             .spawn(move || {
                 let mut state = WorkerState::default();
