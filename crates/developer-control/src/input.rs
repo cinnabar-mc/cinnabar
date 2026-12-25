@@ -174,9 +174,6 @@ pub fn yaw_difference(from: f32, to: f32) -> f32 {
     (to % 360.0 - from % 360.0 + 180.0).rem_euclid(360.0) - 180.0
 }
 
-/// Magnitude of the Bedrock pitch clamp, in degrees, matching the client camera limit.
-pub const BEDROCK_PITCH_LIMIT: f32 = 89.9;
-
 /// Forward unit vector for Bedrock view degrees. Yaw 0 faces +Z, yaw 90 faces -X;
 /// a positive pitch points the vector down, so a target above the eye gives negative `y`.
 pub fn bedrock_forward(yaw_degrees: f32, pitch_degrees: f32) -> [f32; 3] {
@@ -190,9 +187,8 @@ pub fn bedrock_forward(yaw_degrees: f32, pitch_degrees: f32) -> [f32; 3] {
     ]
 }
 
-/// Bedrock angles that aim an eye at a world target, clamped to the camera pitch limit.
-/// The pitch sign follows the wire convention: positive looks down. Agents pass a target,
-/// never a sign.
+/// Bedrock angles that aim an eye at a world target. Pitch spans ±90, so the caller applies
+/// its own view limit.
 pub fn look_at_angles(eye: [f32; 3], target: [f32; 3]) -> Result<Look, String> {
     let delta = [0, 1, 2].map(|axis| target[axis] - eye[axis]);
     if !delta.into_iter().all(f32::is_finite) {
@@ -203,7 +199,7 @@ pub fn look_at_angles(eye: [f32; 3], target: [f32; 3]) -> Result<Look, String> {
     let pitch = (-delta[1]).atan2(horizontal).to_degrees();
     Ok(Look {
         yaw,
-        pitch: pitch.clamp(-BEDROCK_PITCH_LIMIT, BEDROCK_PITCH_LIMIT),
+        pitch,
         relative: false,
         frames: 0,
     })
@@ -424,21 +420,12 @@ mod tests {
     }
 
     #[test]
-    fn look_at_round_trips_bedrock_pitch_limits() {
+    fn look_at_reaches_vertical_targets_and_rejects_non_finite_ones() {
         let eye = [0.0; 3];
-        for pitch in [-89.9, -60.0, 0.0, 60.0, 89.9] {
-            let target = [0, 1, 2].map(|axis| bedrock_forward(0.0, pitch)[axis] * 8.0);
+        for (target, pitch) in [([0.0, 8.0, 0.0], -90.0), ([0.0, -8.0, 0.0], 90.0)] {
             let look = look_at_angles(eye, target).unwrap();
-            assert!(
-                (look.pitch - pitch).abs() < 0.001,
-                "{pitch} -> {}",
-                look.pitch
-            );
+            assert!((look.pitch - pitch).abs() < 0.001, "{}", look.pitch);
         }
-        let above = look_at_angles(eye, [0.0, 1000.0, 0.001]).unwrap();
-        assert_eq!(above.pitch, -BEDROCK_PITCH_LIMIT);
-        let below = look_at_angles(eye, [0.0, -1000.0, 0.001]).unwrap();
-        assert_eq!(below.pitch, BEDROCK_PITCH_LIMIT);
         assert!(look_at_angles(eye, [f32::NAN, 1.0, 1.0]).is_err());
     }
 

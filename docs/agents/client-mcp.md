@@ -2,9 +2,10 @@
 
 ## Angle conventions (read before aiming)
 
-- Bedrock view angles are authoritative on the wire and in `state.rotation`: yaw 0 faces +Z (south), +90 faces -X (west); pitch in degrees, **positive looks down**, negative up, clamped to ±89.9.
-- `state.view_tilt.pitch_degrees` (aliased as `tilt_pitch_up_degrees`) is an **additive picture tilt** in degrees with **positive up**. It is not a camera heading and never reaches packets; never use it as aim.
-- Prefer `look_at` with an actor `unique_id` or a world `position` for aiming; it resolves the sign for you. Raw `input.look` / `camera_path` remain for testing the angles themselves. Full reference: [docs/reference/angle-conventions.md](../reference/angle-conventions.md).
+- `state.rotation`, `input.look` and `camera_path` use Bedrock view degrees: yaw 0 faces +Z (south), +90 faces -X (west); pitch is **positive looking down**. The client clamps the pitch of `input.look` and `look_at`, never of `camera_path`.
+- `state.view_tilt.pitch_degrees` is an **additive picture tilt**, **positive up**. It never reaches packets; never use it as aim.
+- Prefer `look_at` with an actor `unique_id` or a world `position`; it resolves the sign for you. The [renderer-free client](../../crates/headless/README.md) rejects it as unsupported, so send `input.look` there.
+- `state.aim_forward` is the exact forward vector of `state.rotation`, not the quantized ray picks follow. See the [full reference](../reference/angle-conventions.md).
 
 `tools/cinnabar-mcp` is a stdio MCP server that launches a client built with
 `cargo build -p cinnabar --features developer-control` and drives

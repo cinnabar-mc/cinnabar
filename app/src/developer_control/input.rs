@@ -165,6 +165,7 @@ pub(super) fn look_at(world: &mut World, aim: &LookAt) -> Result<Value, String> 
         _ => return Err("look_at needs exactly one of unique_id or position".into()),
     };
     let mut look = look_at_angles(eye, target)?;
+    look.pitch = clamp_pitch(look.pitch);
     look.frames = aim.frames;
     let applied = apply(
         world,
@@ -404,6 +405,12 @@ pub(super) fn view_angles(view: &LocalViewPose) -> [f32; 2] {
     ]
 }
 
+/// Limits a Bedrock pitch in degrees as mouse look does.
+fn clamp_pitch(pitch: f32) -> f32 {
+    let limit = PITCH_LIMIT.to_degrees();
+    pitch.clamp(-limit, limit)
+}
+
 /// Turns the player's own view, as mouse look would, so movement and the server follow it.
 fn apply_look(mut driver: ResMut<Driver>, mut view: ResMut<LocalViewPose>) {
     if let Some(look) = driver.look.take() {
@@ -413,11 +420,7 @@ fn apply_look(mut driver: ResMut<Driver>, mut view: ResMut<LocalViewPose>) {
         } else {
             [look.yaw, look.pitch]
         };
-        let limit = PITCH_LIMIT.to_degrees();
-        let to = [
-            from[0] + yaw_difference(from[0], to[0]),
-            to[1].clamp(-limit, limit),
-        ];
+        let to = [from[0] + yaw_difference(from[0], to[0]), clamp_pitch(to[1])];
         driver.tween = Some(LookTween {
             from,
             to,
@@ -445,13 +448,77 @@ fn apply_look(mut driver: ResMut<Driver>, mut view: ResMut<LocalViewPose>) {
 #[cfg(test)]
 mod tests {
     use bevy::{
+        ecs::system::RunSystemOnce,
         input::{InputPlugin, keyboard::KeyboardFocusLost},
         prelude::*,
         window::{CursorMoved, CursorOptions, Ime, PrimaryWindow, WindowEvent, WindowFocused},
     };
 
-    use super::{Driver, Physical, apply, inject};
+    use super::{
+        Driver, LocalViewPose, Look, LookAt, PITCH_LIMIT, Physical, apply, apply_look, inject,
+        look_at, view_angles, yaw_difference,
+    };
     use client_state::DrivenInput;
+
+    /// A world whose player looks north from `eye`.
+    fn look_world(eye: Vec3) -> World {
+        let mut world = World::new();
+        world.init_resource::<Driver>();
+        world.insert_resource(LocalViewPose::new(eye, Quat::IDENTITY));
+        world
+    }
+
+    /// Runs the queued look and asserts the Bedrock angles the view ends on.
+    fn assert_view_turns_to(world: &mut World, [yaw, pitch]: [f32; 2]) {
+        world.run_system_once(apply_look).unwrap();
+        let view = view_angles(world.resource::<LocalViewPose>());
+        assert!(yaw_difference(yaw, view[0]).abs() < 0.05, "{view:?}");
+        assert!((pitch - view[1]).abs() < 0.05, "{view:?}");
+    }
+
+    #[test]
+    fn look_at_reports_the_angles_the_view_turns_to() {
+        let eye = Vec3::new(10.0, 64.0, -5.0);
+        let limit = PITCH_LIMIT.to_degrees();
+        for (offset, angles) in [
+            (Vec3::new(-8.0, -8.0, 0.0), [90.0, 45.0]),
+            (Vec3::new(0.0, 8.0, 8.0), [0.0, -45.0]),
+            (Vec3::new(0.0, -8.0, 0.0), [0.0, limit]),
+            (Vec3::new(0.0, 8.0, 0.0), [0.0, -limit]),
+        ] {
+            let mut world = look_world(eye);
+            let aim = LookAt {
+                unique_id: None,
+                position: Some((eye + offset).to_array()),
+                frames: 0,
+            };
+            let reply = look_at(&mut world, &aim).unwrap();
+            let reported = &reply["view_angles_bedrock_degrees"];
+            let reported = ["yaw", "pitch"].map(|axis| reported[axis].as_f64().unwrap() as f32);
+            assert!((reported[1] - angles[1]).abs() < 0.001, "{reported:?}");
+            assert_view_turns_to(&mut world, angles);
+            assert_view_turns_to(&mut world, reported);
+        }
+    }
+
+    #[test]
+    fn raw_look_stops_at_the_player_pitch_limit() {
+        let limit = PITCH_LIMIT.to_degrees();
+        for (pitch, expected) in [(120.0, limit), (-120.0, -limit), (60.0, 60.0)] {
+            let mut world = look_world(Vec3::ZERO);
+            let command = super::InputCommand {
+                look: Some(Look {
+                    yaw: 90.0,
+                    pitch,
+                    relative: false,
+                    frames: 0,
+                }),
+                ..default()
+            };
+            apply(&mut world, &command).unwrap();
+            assert_view_turns_to(&mut world, [90.0, expected]);
+        }
+    }
 
     #[test]
     fn driven_input_releases_cursor_once_without_native_windowing() {

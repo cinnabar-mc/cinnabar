@@ -486,20 +486,15 @@ pub(super) fn snapshot(world: &World) -> Value {
             "blindness": vision.blindness, "darkness": vision.darkness})
         })
         .unwrap_or(Value::Null);
-    angle_aliases(&mut snapshot);
+    snapshot["aim_forward"] = json!(view.map(aim_forward));
     snapshot
 }
 
-/// Publishes named, unambiguous views of the two different pitch quantities already in the
-/// snapshot. Existing keys stay untouched so current consumers do not break.
-fn angle_aliases(snapshot: &mut Value) {
-    let rotation = snapshot["rotation"].clone();
-    snapshot["view_angles_bedrock_degrees"] = rotation.clone();
-    snapshot["tilt_pitch_up_degrees"] = snapshot["view_tilt"]["pitch_degrees"].clone();
-    snapshot["aim_forward"] = match (rotation["yaw"].as_f64(), rotation["pitch"].as_f64()) {
-        (Some(yaw), Some(pitch)) => json!(bedrock_forward(yaw as f32, pitch as f32)),
-        _ => Value::Null,
-    };
+/// Unit forward vector of the angles `rotation` reports. Picks instead follow the look vector
+/// quantized by the game's sine table.
+fn aim_forward(view: &LocalViewPose) -> [f32; 3] {
+    let [yaw, pitch] = super::input::view_angles(view);
+    bedrock_forward(yaw, pitch)
 }
 
 /// The HUD text a scripted test reads: the latest title and subtitle, and the
@@ -632,44 +627,22 @@ mod frame_stats_tests {
 }
 
 #[cfg(test)]
-mod angle_alias_tests {
-    use super::angle_aliases;
-    use serde_json::json;
+mod aim_forward_tests {
+    use super::{LocalViewPose, aim_forward};
+    use bevy::prelude::Vec3;
+    use session_world::bedrock_camera_rotation;
 
+    /// Checked against the camera rotation, so a flipped yaw or pitch sign fails.
     #[test]
-    fn state_angle_aliases_preserve_original_fields() {
-        let mut snapshot = json!({
-            "rotation": { "yaw": 90.0, "pitch": 30.0 },
-            "view_tilt": { "pitch_degrees": -12.0, "roll_degrees": 0.0 },
-            "health": { "current": 20.0 },
-        });
-        angle_aliases(&mut snapshot);
-        assert_eq!(
-            snapshot["view_angles_bedrock_degrees"],
-            snapshot["rotation"]
-        );
-        assert_eq!(snapshot["tilt_pitch_up_degrees"], -12.0);
-        assert_eq!(snapshot["rotation"]["pitch"], 30.0);
-        assert_eq!(snapshot["view_tilt"]["pitch_degrees"], -12.0);
-        assert_eq!(snapshot["health"]["current"], 20.0);
-    }
-
-    #[test]
-    fn state_aim_forward_uses_the_bedrock_pitch_sign() {
-        let mut snapshot = json!({
-            "rotation": { "yaw": 0.0, "pitch": 60.0 },
-            "view_tilt": { "pitch_degrees": -60.0 },
-        });
-        angle_aliases(&mut snapshot);
-        let forward = snapshot["aim_forward"].as_array().unwrap();
-        assert!(forward[1].as_f64().unwrap() < 0.0);
-        snapshot["rotation"]["pitch"] = json!(-60.0);
-        angle_aliases(&mut snapshot);
-        let forward = snapshot["aim_forward"].as_array().unwrap();
-        assert!(forward[1].as_f64().unwrap() > 0.0);
-        snapshot["rotation"] = json!(null);
-        angle_aliases(&mut snapshot);
-        assert!(snapshot["aim_forward"].is_null());
+    fn aim_forward_points_where_the_view_faces() {
+        for (yaw, pitch) in [(0.0, 0.0), (90.0, 60.0), (215.0, -60.0)] {
+            let view = LocalViewPose::new(Vec3::ZERO, bedrock_camera_rotation(yaw, pitch));
+            let forward = Vec3::from_array(aim_forward(&view));
+            assert!(
+                forward.abs_diff_eq(view.rotation() * Vec3::NEG_Z, 1e-5),
+                "{yaw} {pitch}: {forward}"
+            );
+        }
     }
 }
 

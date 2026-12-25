@@ -8,9 +8,8 @@ use serde_json::Value;
 use crate::camera::CameraPath;
 use video_encode::Codec;
 
-/// Bedrock view angles in degrees: yaw 0 faces +Z (south), yaw 90 faces -X (west),
-/// pitch positive looks down and negative up (clamped to ±89.9). The sign is authoritative
-/// on the wire and in `state.rotation`; it is not the additive picture tilt in `view_tilt`.
+/// Bedrock view angles in degrees: yaw 0 faces +Z (south), yaw 90 faces -X (west) and positive
+/// pitch looks down. The picture tilt in `state.view_tilt` has the opposite pitch sign.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Look {
     pub yaw: f32,
