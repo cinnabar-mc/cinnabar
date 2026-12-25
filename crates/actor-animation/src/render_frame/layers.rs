@@ -57,7 +57,7 @@ impl ActorAnimationStore {
         let completed = || ActorRenderLayers {
             render: Cow::Borrowed(state.render.as_slice()),
             visibility: state.visibility,
-            skin: Cow::Borrowed(state.skin_layers.as_slice()),
+            skin: Cow::Borrowed(state.skin.layers.as_slice()),
             held_item_scale: state.held_item_scale,
             head_rotation: state.head_rotation,
         };
@@ -732,7 +732,7 @@ impl ActorAnimationStore {
             }
         }
         let skin = match sampled_local.as_deref().filter(|_| sample_skin) {
-            Some(local) if !state.skin_layers.is_empty() => skin_layers::sample(
+            Some(local) if !state.skin.layers.is_empty() => skin_layers::sample(
                 state,
                 &evaluator,
                 &variables,
@@ -741,10 +741,10 @@ impl ActorAnimationStore {
                 &mut budget,
             )
             .map(Cow::Owned),
-            _ if sample_skin && !state.skin_layers.is_empty() => {
+            _ if sample_skin && !state.skin.layers.is_empty() => {
                 skin_layers::refresh(state, &evaluator, &variables, &layers, &mut budget)
             }
-            _ => Ok(Cow::Borrowed(state.skin_layers.as_slice())),
+            _ => Ok(Cow::Borrowed(state.skin.layers.as_slice())),
         };
         // An unsampled body draws its tick pose, so the head keeps its tick angles too.
         let head_rotation = state.head_rotation.map(|tick| {
@@ -761,7 +761,7 @@ impl ActorAnimationStore {
                 .unwrap_or(tick)
         });
         let complete = skin.is_ok();
-        let skin = skin.unwrap_or(Cow::Borrowed(state.skin_layers.as_slice()));
+        let skin = skin.unwrap_or(Cow::Borrowed(state.skin.layers.as_slice()));
         if complete && let Some(retained) = retained {
             retained.store(
                 &layers,

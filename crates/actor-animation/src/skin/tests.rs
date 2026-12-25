@@ -126,7 +126,7 @@ fn an_equal_source_update_becomes_the_next_unchanged_pointer_fast_path() {
         store.rigs[&lifetime].current, before,
         "equal source replacement preserves pose history"
     );
-    let model = store.rigs[&lifetime].skin.as_ref().unwrap();
+    let model = store.rigs[&lifetime].skin.model.as_ref().unwrap();
     assert!(
         Arc::ptr_eq(model.source(), &replacement),
         "accept equal replacement once so later ticks do not compare its bytes again"

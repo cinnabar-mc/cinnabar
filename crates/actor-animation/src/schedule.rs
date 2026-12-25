@@ -915,12 +915,12 @@ impl Ledger<'_> {
         }
         state.render_frame = evaluated.render_frame;
         skin_layers::carry(
-            &state.skin_layers,
+            &state.skin.layers,
             &mut evaluated.skin_layers,
             restart,
             self.advance_history,
         );
-        state.skin_layers = evaluated.skin_layers;
+        state.skin.layers = evaluated.skin_layers;
         state.head_rotation = HeadRotation::carry(
             state.head_rotation,
             evaluated.head_angles,

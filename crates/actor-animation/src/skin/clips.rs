@@ -22,6 +22,24 @@ impl SkinClips {
         self.bound = None;
     }
 
+    /// Resolves the skin's clips once per skin and rig `geometry`. Returns whether the rig's motion
+    /// plan has to take in the result.
+    pub(super) fn bind(&mut self, assets: &RuntimeEntityAssets, geometry: usize) -> bool {
+        if self.bound == Some(geometry) {
+            return false;
+        }
+        self.bound = Some(geometry);
+        let clips = self.resolve(assets, geometry);
+        let changed = !clips.is_empty() || !self.clips.is_empty();
+        self.clips = clips;
+        changed
+    }
+
+    /// Every clip the skin can play.
+    pub(super) fn indices(&self) -> impl Iterator<Item = usize> {
+        self.clips.iter().map(|&(_, clip)| clip as usize)
+    }
+
     /// The skin's clip for `alias`, which hides whatever the player definition gave that name.
     pub(crate) fn clip(&self, alias: Option<u32>) -> Option<u32> {
         if self.clips.is_empty() {
@@ -66,45 +84,6 @@ impl SkinClips {
                 Some((name as u32, clip))
             })
             .collect()
-    }
-}
-
-impl ActorRigState {
-    /// Clips outside the rig's authored animations that it can still play.
-    pub(crate) fn dependency_clips(&self, assets: &RuntimeEntityAssets) -> Vec<usize> {
-        let mut clips = server_animation::dependency_clips(
-            assets,
-            self.geometry_binding,
-            &self.server_animations,
-        );
-        clips.extend(self.skin_clips.clips.iter().map(|&(_, clip)| clip as usize));
-        clips
-    }
-
-    /// Resolves the worn skin's animations once per skin and rig geometry, before evaluation.
-    pub(crate) fn bind_skin_clips(
-        &mut self,
-        assets: &RuntimeEntityAssets,
-        layout: &VariableLayout,
-    ) {
-        if self.skin_clips.bound == Some(self.geometry_binding) {
-            return;
-        }
-        self.skin_clips.bound = Some(self.geometry_binding);
-        let clips = self.skin_clips.resolve(assets, self.geometry_binding);
-        if clips.is_empty() && self.skin_clips.clips.is_empty() {
-            return;
-        }
-        self.skin_clips.clips = clips;
-        if self.motion_sampling.is_some() {
-            self.motion_sampling = Some(layout.motion_plan(
-                assets,
-                self.rig_binding,
-                self.geometry_binding,
-                &self.controllers,
-                &self.dependency_clips(assets),
-            ));
-        }
     }
 }
 

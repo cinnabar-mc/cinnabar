@@ -105,10 +105,7 @@ pub(super) struct ActorRigState {
     pub(super) equipped_off: tick::equip::EquippedStack,
     /// Retained separately from pose history, so a geometry reset cannot restart equipping.
     pub(super) off_hand_animation: [ItemAnimationState; 2],
-    /// The worn skin's own model, when it names one.
-    pub(super) skin: Option<skin::SkinModel>,
-    pub(super) skin_clips: skin::SkinClips,
-    pub(super) skin_layers: Vec<SkinRenderLayer>,
+    pub(super) skin: skin::WornSkin,
     pub(super) variables: MolangVariables,
     pub(super) replay: Option<replay::Replay>,
     pub(super) complete_spear_variables: bool,

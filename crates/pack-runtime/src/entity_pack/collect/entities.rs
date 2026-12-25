@@ -45,14 +45,16 @@ impl<'a> VanillaEntities<'a> {
         }))
     }
 
-    /// References the vanilla animations that no vanilla entity names, such as zombie arms. Only a
-    /// worn skin asks for them, so a stack needs them once it compiles the player itself.
+    /// References the vanilla animations that no entity but vanilla's player names, such as zombie
+    /// arms. A worn skin can ask for them, so a stack needs them once it compiles the player itself.
     pub(super) fn reference_skin_animations(&self, identifier: &str, references: &mut References) {
         let Some(refs) = self.carried.filter(|_| identifier == PLAYER) else {
             return;
         };
         let mut named = References::default();
-        for document in refs.entities.values().flatten() {
+        // The stack's player may drop names vanilla's own had, such as the upside-down head's.
+        let others = refs.entities.iter().filter(|(name, _)| *name != PLAYER);
+        for document in others.flat_map(|(_, versions)| versions) {
             named.read(document);
         }
         references.animations.extend(
