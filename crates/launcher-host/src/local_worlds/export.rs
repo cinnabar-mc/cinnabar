@@ -69,33 +69,35 @@ pub(super) fn export(
     // Removed when dropped, so a failed or cancelled export leaves nothing behind.
     let partial = builder.tempfile_in(folder).map_err(unwritable)?;
 
-    let mut archive = Archive {
-        zip: ZipWriter::new(partial.as_file()),
-        cancelled,
-    };
-    if let Some(level) = &level {
-        archive.add(LEVEL_DAT, level.as_slice())?;
-    }
-    archive.add(LEVEL_NAME_FILE, world.name.as_bytes())?;
-    archive.add_tree(&level_dir, "", &|path| {
-        let written =
-            path == Path::new(LEVEL_NAME_FILE) || (level.is_some() && path == Path::new(LEVEL_DAT));
-        !written && is_world_file(path)
-    })?;
-    let thumbnail = world_dir.join(THUMBNAIL_FILE);
-    if !level_dir.join(THUMBNAIL_FILE).is_file() && thumbnail.is_file() {
-        archive.add_file(THUMBNAIL_FILE, &thumbnail)?;
-    }
-    if world.backend == Backend::LegacyDragonfly {
-        let resources = world_dir.join("resources");
-        if resources.is_dir() {
-            archive.add_tree(&resources, "resource_packs/", &|_| true)?;
+    {
+        let mut archive = Archive {
+            zip: ZipWriter::new(partial.as_file()),
+            cancelled,
+        };
+        if let Some(level) = &level {
+            archive.add(LEVEL_DAT, level.as_slice())?;
         }
+        archive.add(LEVEL_NAME_FILE, world.name.as_bytes())?;
+        archive.add_tree(&level_dir, "", &|path| {
+            let written = path == Path::new(LEVEL_NAME_FILE)
+                || (level.is_some() && path == Path::new(LEVEL_DAT));
+            !written && is_world_file(path)
+        })?;
+        let thumbnail = world_dir.join(THUMBNAIL_FILE);
+        if !level_dir.join(THUMBNAIL_FILE).is_file() && thumbnail.is_file() {
+            archive.add_file(THUMBNAIL_FILE, &thumbnail)?;
+        }
+        if world.backend == Backend::LegacyDragonfly {
+            let resources = world_dir.join("resources");
+            if resources.is_dir() {
+                archive.add_tree(&resources, "resource_packs/", &|_| true)?;
+            }
+        }
+        archive
+            .zip
+            .finish()
+            .map_err(|error| failed(format!("finish world export: {error}")))?;
     }
-    archive
-        .zip
-        .finish()
-        .map_err(|error| failed(format!("finish world export: {error}")))?;
     // Synced before the last check, so a cancel during a slow sync still saves nothing.
     partial.as_file().sync_all().map_err(unwritable)?;
     if cancelled() {
