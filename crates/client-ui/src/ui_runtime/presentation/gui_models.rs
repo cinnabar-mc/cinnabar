@@ -156,7 +156,6 @@ pub(super) struct GuiModels {
     screen_model_drawn: std::sync::atomic::AtomicBool,
     cosmetics: cosmetic_previews::Previews,
     pub(super) particles: cosmetic_particles::PreviewParticles,
-    pub(super) wearing_elytra: bool,
     /// The last dressing of the player model, which an unchanged dressing repeats.
     pub(in super::super) dress_record: Option<super::player_preview::dress_reuse::DressRecord>,
     /// Dressings that ran rather than repeated.
@@ -736,7 +735,7 @@ impl UiPresentationRuntime {
             .cape_key
             .as_deref()
             .and_then(|key| {
-                if self.gui_models.wearing_elytra {
+                if self.preview.player_preview_gear.elytra.is_some() {
                     return None;
                 }
                 let vertices = if let Some(_live) = live {

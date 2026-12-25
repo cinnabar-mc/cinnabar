@@ -161,7 +161,7 @@ impl UiPresentationRuntime {
 
         if body_visible
             && self.preview.menu_preview_model.cape_key.is_some()
-            && !self.gui_models.wearing_elytra
+            && self.preview.player_preview_gear.elytra.is_none()
             && let Some(icon) = self
                 .preview
                 .menu_preview_model
@@ -171,6 +171,14 @@ impl UiPresentationRuntime {
             && live.cape.geometry.is_some()
         {
             model(&live.cape, icon, &|_| false, None, None)?;
+        }
+        for draw in &self.gui_models.live_equipment.elytra {
+            // A cape's image takes the place of the wings' own, once its artwork is ready.
+            let cape = self.preview.menu_preview_model.cape_key.as_deref();
+            let icon = cape
+                .and_then(|key| self.menu_artwork_icon(key))
+                .map_or(draw.icon, |cape| cape.with_glint(draw.icon.glint));
+            model(&draw.model, icon, &|_| false, Some(&draw.layer), None)?;
         }
         for item in self
             .preview
