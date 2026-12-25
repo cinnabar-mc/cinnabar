@@ -91,6 +91,7 @@ fn batch(world: &client_world::WorldAuthority) -> ActorPresentationBatch {
                 [0.0, 1.0, 0.0, 70.0],
                 [0.0, 0.0, 1.0, 8.0],
             ],
+            position_remainder: [0.0; 3],
             material: Default::default(),
             culling_bounds: Default::default(),
             texture_layer: 0,
@@ -164,6 +165,8 @@ fn authoritative_burning_zombie_reaches_the_world_draw_builder_with_original_fra
     let (mut flames, pages) =
         WorldActorFlames::prepare(ActorArtworkPages::default(), Some(&texture()));
     let mut output = batch(&world);
+    let remainder = [0.001, 0.0, -0.002];
+    output.submissions[0].position_remainder = remainder;
     flames.append(Some(&world), 0.0, 0.5, None, &mut output);
     assert_eq!(output.submissions.len(), 2);
     let fire = output.submissions.pop().unwrap();
@@ -185,6 +188,10 @@ fn authoritative_burning_zombie_reaches_the_world_draw_builder_with_original_fra
         frame.rig.instances.len(),
         1,
         "fire must survive actual artwork and geometry validation"
+    );
+    assert_eq!(
+        frame.rig.instances[0].position_remainder, remainder,
+        "fire is drawn at its body's exact position"
     );
 }
 

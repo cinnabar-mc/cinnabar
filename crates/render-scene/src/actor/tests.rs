@@ -38,6 +38,7 @@ fn submission(runtime_id: u64, skin: u32) -> ActorRigSubmission {
             [0.0, 1.0, 0.0, 64.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: skin,
         route: ActorRigRoute::Diagnostic,
         tint: 0,

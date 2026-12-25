@@ -265,7 +265,7 @@ fn vertex_for_record(record_index: u32, vertex_index: u32) -> VertexOutput {
     let frame = animation_sample(material);
 
     var out: VertexOutput;
-    out.clip_position = camera_offset_clip(view.clip_from_world, view.world_position, camera_offset);
+    out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], camera_offset);
     out.uv = decoded.uv;
     out.textures.x = frame.current;
     out.textures.y = frame.next;

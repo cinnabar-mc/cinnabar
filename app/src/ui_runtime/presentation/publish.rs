@@ -67,6 +67,7 @@ pub(crate) struct PublishExtras<'w, 's> {
     actor_partial: Res<'w, client_presentation::actor_publication::ActorFramePartialTick>,
     local_frame: Res<'w, client_presentation::local_player::LocalPlayerFrameCarrier>,
     local_visibility: Res<'w, client_presentation::local_player::LocalAvatarVisibilityCarrier>,
+    local_view: Option<Res<'w, client_presentation::local_player::LocalViewPose>>,
     clock: Res<'w, client_presentation::environment::WorldClock>,
     weather: Res<'w, client_presentation::environment::WeatherState>,
     network: Res<'w, NetworkHandle<PackApplication>>,
@@ -130,6 +131,7 @@ pub(crate) fn prepare_ui_runtime(
         actor_partial,
         local_frame,
         local_visibility,
+        local_view,
         clock,
         weather,
         network,
@@ -724,6 +726,10 @@ pub(crate) fn prepare_ui_runtime(
                     )
                     && admit(&mut tag)
                 {
+                    if let Some(view) = &local_view {
+                        let remainder = view.feet_remainder(visibility.feet());
+                        tag.set_position_remainder(remainder, nametag_view);
+                    }
                     tags.push(tag);
                 }
             }

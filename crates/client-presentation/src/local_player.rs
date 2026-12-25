@@ -4,16 +4,19 @@ use simulation_clock::PhysicsTick;
 use simulation_clock::identity::SessionGeneration;
 
 use bevy::prelude::{
-    Entity, EulerRot, Quat, Res, ResMut, Resource, Single, SystemSet, Transform, Vec3, With,
+    EulerRot, Quat, Res, ResMut, Resource, Single, SystemSet, Transform, Vec3, With,
 };
 use semantic_input::PerspectiveMode;
 use sim::WorldCollisionIdentity;
 
+mod rounded_position;
 mod sleeping;
 
+use rounded_position::RoundedPosition;
+
 use crate::camera::{
-    CameraSettingsAuthority, FlyCamera, collision_safe_perspective_pose, collision_safe_rig_pose,
-    perspective_pose, unavailable_world_perspective_pose,
+    CameraBoom, CameraSettingsAuthority, FlyCamera, PlacedCamera, perspective_pose,
+    unavailable_world_perspective_pose,
 };
 
 pub const LOCAL_AVATAR_EYE_HEIGHT_BLOCKS: f32 = protocol::STANDING_PLAYER_EYE_HEIGHT;
@@ -211,8 +214,8 @@ impl LocalPlayerFrameCarrier {
 /// Presentation getters can read the bed pose without changing physics or gameplay aim.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct LocalViewPose {
-    eye_translation: Vec3,
-    feet_translation: Vec3,
+    eye: RoundedPosition,
+    feet: RoundedPosition,
     rotation: ViewRotation,
     freelook_rotation: Option<ViewRotation>,
     camera_reanchor_epoch: u64,
@@ -261,8 +264,8 @@ impl ViewRotation {
 impl Default for LocalViewPose {
     fn default() -> Self {
         Self {
-            eye_translation: Vec3::new(0.0, 80.0, 0.0),
-            feet_translation: Vec3::new(0.0, 80.0 - protocol::PLAYER_NETWORK_OFFSET, 0.0),
+            eye: RoundedPosition::new(Vec3::new(0.0, 80.0, 0.0)),
+            feet: RoundedPosition::new(Vec3::new(0.0, 80.0 - protocol::PLAYER_NETWORK_OFFSET, 0.0)),
             rotation: ViewRotation {
                 rotation: Quat::IDENTITY,
                 yaw: 0.0,
@@ -292,7 +295,7 @@ impl LocalViewPose {
     pub fn eye_translation(self) -> Vec3 {
         match self.sleeping {
             Some(pose) => pose.eye,
-            None => self.eye_translation + self.ride_offset,
+            None => self.eye.rounded + self.ride_offset,
         }
     }
 
@@ -300,7 +303,7 @@ impl LocalViewPose {
     pub fn feet_translation(self) -> Vec3 {
         match self.sleeping {
             Some(pose) => pose.feet,
-            None => self.feet_translation + self.ride_offset,
+            None => self.feet.rounded + self.ride_offset,
         }
     }
 
@@ -397,8 +400,8 @@ impl LocalViewPose {
 
     pub fn set_eye_translation(&mut self, translation: Vec3) {
         if translation.is_finite() {
-            self.feet_translation += translation - self.eye_translation;
-            self.eye_translation = translation;
+            self.feet = RoundedPosition::new(self.feet.rounded + (translation - self.eye.rounded));
+            self.eye = RoundedPosition::new(translation);
             self.ride_offset = Vec3::ZERO;
         }
     }
@@ -406,8 +409,8 @@ impl LocalViewPose {
     /// Physics publishes both origins together: visual eye lowering never moves actor feet.
     pub fn set_subject_position(&mut self, eye: Vec3, feet: Vec3) {
         if eye.is_finite() && feet.is_finite() {
-            self.eye_translation = eye;
-            self.feet_translation = feet;
+            self.eye = RoundedPosition::new(eye);
+            self.feet = RoundedPosition::new(feet);
             self.ride_offset = Vec3::ZERO;
         }
     }
@@ -831,7 +834,7 @@ pub fn resolve_camera_pose(
     view: Res<LocalViewPose>,
     mut published: ResMut<CameraPose>,
     publication: CameraPublicationContext,
-    mut camera_transform: Single<(Entity, &mut Transform), With<FlyCamera>>,
+    mut camera: Single<PlacedCamera, With<FlyCamera>>,
 ) {
     let CameraPublicationContext {
         clock,
@@ -842,7 +845,10 @@ pub fn resolve_camera_pose(
     let rotation = settings
         .death_rotation()
         .unwrap_or_else(|| view.player_camera_rotation());
+    let eye = view.eye_translation();
+    let (mut exact, mut drawn_rotation) = (view.exact_eye_translation(), None);
     let mut transform = if let Some(presented) = settings.presented_view() {
+        exact = presented.position.as_dvec3();
         Transform::from_translation(presented.position).with_rotation(presented.rotation)
     } else if let Some(stream) = client_world.stream.as_ref() {
         let collision_world = sim::PaletteWorld::new(
@@ -851,25 +857,21 @@ pub fn resolve_camera_pose(
             stream.current_dimension(),
             Default::default(),
         );
-        match settings.rig() {
-            Some(rig) => collision_safe_rig_pose(
-                view.eye_translation(),
-                view.player_camera_rotation(),
-                rig,
-                &collision_world,
-            ),
-            None => collision_safe_perspective_pose(
-                view.eye_translation(),
-                rotation,
-                perspective,
-                &collision_world,
-            ),
+        let boom = match settings.rig() {
+            Some(rig) => CameraBoom::rig(view.player_camera_rotation(), rig),
+            None => CameraBoom::perspective(eye, rotation, perspective),
         }
+        .clipped(eye, &collision_world);
+        exact += boom.offset.as_dvec3();
+        drawn_rotation = Some(boom.drawn_rotation);
+        boom.pose(eye)
     } else {
-        unavailable_world_perspective_pose(view.eye_translation(), rotation, perspective)
+        unavailable_world_perspective_pose(eye, rotation, perspective)
     };
+    let drawn_rotation = drawn_rotation.unwrap_or(transform.rotation);
     transform.rotation = settings.offset_view_rotation(transform.rotation);
-    *camera_transform.1 = transform;
+    let drawn_rotation = settings.offset_view_rotation(drawn_rotation);
+    camera.place(transform, exact, drawn_rotation);
     *published = CameraPose::new(transform);
     if let Some(stream) = client_world.stream.as_ref()
         && let (Some(state), Some(world)) = (physics.state(), physics.last_world_identity())
@@ -879,7 +881,7 @@ pub fn resolve_camera_pose(
                 stream,
                 clock.session_generation(),
             ),
-            camera_transform.0,
+            camera.entity,
             transform,
             perspective,
             PhysicsTick::new(state.tick),

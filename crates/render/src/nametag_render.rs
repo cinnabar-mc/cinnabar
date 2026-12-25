@@ -58,7 +58,7 @@ const RECORD_BYTES: usize = std::mem::size_of::<NametagRecord>();
 use shader::NAMETAG_BLEND;
 
 #[path = "nametag_render/shader.rs"]
-mod shader;
+pub(crate) mod shader;
 
 #[path = "nametag_render/overlay.rs"]
 pub(crate) mod overlay;
@@ -683,7 +683,7 @@ mod tests {
     #[test]
     fn shader_mirrors_the_record_layout_scale_and_lift() {
         let source = include_str!("nametag.wesl");
-        assert_eq!(std::mem::size_of::<NametagRecord>(), 80);
+        assert_eq!(std::mem::size_of::<NametagRecord>(), 96);
         assert!(source.contains("BLOCKS_PER_FONT_PIXEL: f32 = NAMETAG_SCALE_VALUE;"));
         assert!(source.contains("record.line_lift"));
         assert!(!source.contains("TEXT_LIFT_BLOCKS"));

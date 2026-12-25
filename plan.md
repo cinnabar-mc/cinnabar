@@ -295,6 +295,8 @@ Render Resolution and `HardwareTier`-sized Video presets, incomplete:
   acceptance.
 - Skipping terrain sections wholly past opaque fog, pending: matched live captures and frame-time
   measurements.
+- Far from spawn the world draws relative to the exact camera. Open: steered boats, server-driven
+  mounts, camera/entity mod anchors, entity shadows, shader packs and a live retail comparison.
 - Open: matched-scene encoding-time and target-GPU qualification of coalesced sorted water draws.
 - [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud acceptance,
   together with the remaining terrain publication and remesh qualification.

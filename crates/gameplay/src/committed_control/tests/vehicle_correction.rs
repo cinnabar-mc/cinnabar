@@ -90,6 +90,9 @@ fn a_disagreeing_correction_eases_the_rider_with_its_boat() {
         let rider = physics.render_feet_position().unwrap();
         let boat = physics.predicted_vehicle_feed().unwrap().render_position;
         assert_near([rider[0], boat[1], rider[2]], boat);
+        // The camera and body draw from the exact position, which has to ease alike.
+        let exact = physics.exact_render_feet_position().unwrap();
+        assert_near(exact.map(|value| value as f32), rider);
         let step = rider[2] - last[2];
         assert!((-1.0e-3..0.25).contains(&step), "{step}");
         last = rider;

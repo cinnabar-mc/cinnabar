@@ -305,6 +305,7 @@ fn block_fixture_with_visuals(
             [0.0, 0.9, 0.0, 20.0],
             [0.0, 0.0, 0.9, 30.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: ActorRigRoute::Compiled,
         tint: 0,
