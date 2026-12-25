@@ -553,6 +553,7 @@ pub struct MenuView {
     pub settings: SettingsInteraction,
     pub settings_options: std::sync::Arc<super::settings_options::SettingsOptions>,
     pub storage: std::sync::Arc<super::settings_storage::StorageView>,
+    pub settings_transfer: super::settings_transfer::SettingsTransferView,
     pub language_choices: std::sync::Arc<[(String, String)]>,
     pub feeds: MenuFeeds,
     /// The open local world is hosted for Xbox friends, so the pause screen offers invites.
@@ -814,6 +815,7 @@ impl MenuView {
             settings: SettingsInteraction::default(),
             settings_options: Default::default(),
             storage: Default::default(),
+            settings_transfer: Default::default(),
             language_choices: Default::default(),
             feeds: Default::default(),
             hosting: false,
