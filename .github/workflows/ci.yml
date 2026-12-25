@@ -570,7 +570,10 @@ jobs:
           runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=$BRANCH&head_sha=$base&per_page=50" \
             --jq '.workflow_runs[] | select(.event != "pull_request") | .id')
           for run in $runs; do
-            if gh run download "$run" --repo "$REPO" --name perf-budgets --dir "$RUNNER_TEMP/perf-base"; then
+            # A failed measurement still uploads its logs, and a download never overwrites files.
+            rm -rf "$RUNNER_TEMP/perf-base"
+            if gh run download "$run" --repo "$REPO" --name perf-budgets --dir "$RUNNER_TEMP/perf-base" \
+              && [ -f "$RUNNER_TEMP/perf-base/counts.json" ]; then
               exit 0
             fi
           done
