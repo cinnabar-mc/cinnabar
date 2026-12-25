@@ -11,7 +11,7 @@ use {
 pub(crate) struct ActorUse {
     packet: protocol::Packet,
     actor_runtime_id: u64,
-    outcome: client_world::ActorUseOutcome,
+    decision: client_world::ActorUseDecision,
     tick: u64,
     due: std::time::Duration,
     clock: RepeatClock,
@@ -66,7 +66,7 @@ pub(super) fn prepare(
     Some(ActorUse {
         packet,
         actor_runtime_id: runtime_id,
-        outcome: stream.authority().actor_use(actor, &selection.item),
+        decision: stream.authority().actor_use(actor, &selection.item),
         tick: state.tick.saturating_add(1),
         due,
         clock,
@@ -85,19 +85,20 @@ pub(crate) fn advance(
     {
         Ok(()) => {
             if let Some(stream) = context.client_world.stream_mut() {
-                stream.withdraw_ride_offer();
+                stream.commit_actor_use(attempt.decision);
             }
             runtime.record_actor_use(
                 context.ui.session_id(),
                 attempt.actor_runtime_id,
                 context.time.elapsed(),
             );
+            let outcome = attempt.decision.outcome;
             runtime.admit(
                 ItemUseTrigger::PlayerInput,
                 attempt.due,
                 attempt.tick,
-                LocalUse::for_actor(attempt.outcome),
-                attempt.outcome.takes_press(),
+                LocalUse::for_actor(outcome),
+                outcome.takes_press(),
                 attempt.clock,
                 true,
             );

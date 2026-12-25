@@ -27,16 +27,25 @@ impl ActorUseOutcome {
     }
 }
 
+/// One use on an actor, decided before its transaction is sent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActorUseDecision {
+    pub outcome: ActorUseOutcome,
+    withdraws_ride: bool, // the class runs the base interaction, which drops the ride offer
+}
+
 /// What the server offers for the actor the player looks at, from the local player's synced
 /// data. Kept here because a dimension change replaces the local actor but not the offer.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ServerOffer {
     interact_text: bool, // the interact text is non-empty
     ride: bool,          // the actor can be ridden
+    odd_values: u64,     // updates skipped for a value of the wrong type
 }
 
 impl ServerOffer {
-    /// Reads a synced-data update; a value of the wrong type keeps the previous one.
+    /// Reads a synced-data update; a value of the wrong type keeps the previous one, is counted
+    /// and is logged at powers of two.
     pub(super) fn observe(&mut self, metadata: &[ActorMetadata]) {
         const TEXT: u32 = ActorDataKey::InteractText.wire_value();
         const RIDE: u32 = ActorDataKey::CanRideTarget.wire_value();
@@ -44,6 +53,16 @@ impl ServerOffer {
             match (entry.key, &entry.value) {
                 (TEXT, ActorMetadataValue::String(text)) => self.interact_text = !text.is_empty(),
                 (RIDE, ActorMetadataValue::Byte(ride)) => self.ride = *ride == 1,
+                (TEXT | RIDE, _) => {
+                    self.odd_values = self.odd_values.saturating_add(1);
+                    if self.odd_values.is_power_of_two() {
+                        tracing::warn!(
+                            key = entry.key,
+                            skipped = self.odd_values,
+                            "skipping an interaction offer of the wrong type"
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -58,7 +77,7 @@ impl WorldAuthority {
         &self,
         actor: &ActorSnapshot,
         held: &VerifiedNetworkItemStack,
-    ) -> ActorUseOutcome {
+    ) -> ActorUseDecision {
         let resolver = actor.entity_fact.actor_use_resolver;
         let offer = self.local.server_offer;
         let item = (!held.is_empty())
@@ -71,32 +90,47 @@ impl WorldAuthority {
                 .metadata
                 .contains_key(&ActorDataKey::AlwaysShowNameTag.wire_value())
             && protocol::item_custom_name(held.extra_data()).is_some();
-        let interacts = names
-            || match resolver {
-                ActorUseResolver::Piglin => false,
-                ActorUseResolver::Villager if actor.is_sleeping() => true,
-                ActorUseResolver::LeashKnot if self.has_old_leash_knots() => true,
-                _ => offer.interact_text,
-            };
-        // A fishing rod is used even when the actor interacts.
-        if interacts && !holds(FISHING_ROD_IDENTIFIER) {
-            return ActorUseOutcome::Interacts;
-        }
+        // These classes answer without running the base interaction.
+        let answered = match resolver {
+            ActorUseResolver::Piglin if !names => Some(false),
+            ActorUseResolver::Villager if actor.is_sleeping() => Some(true),
+            ActorUseResolver::LeashKnot if self.has_old_leash_knots() => Some(true),
+            _ => None,
+        };
+        let interacts = answered.unwrap_or(names || offer.interact_text);
         let prevents_default = matches!(
             resolver,
             ActorUseResolver::PreventDefault | ActorUseResolver::Villager
         );
-        if prevents_default || offer.ride {
+        // A fishing rod is used even when the actor interacts.
+        let outcome = if interacts && !holds(FISHING_ROD_IDENTIFIER) {
+            ActorUseOutcome::Interacts
+        } else if prevents_default || offer.ride {
             ActorUseOutcome::Blocked
         } else {
             ActorUseOutcome::UsesItem
+        };
+        ActorUseDecision {
+            outcome,
+            withdraws_ride: answered.is_none(),
         }
     }
 
-    /// Forgets the ride offer after a use on an actor was sent, as vanilla does. The server
-    /// repeats it only when it changes.
-    pub fn withdraw_ride_offer(&mut self) {
-        self.local.server_offer.ride = false;
+    /// Commits a sent use: the base interaction forgets the ride offer, as vanilla's does. The
+    /// server repeats the offer only when it changes.
+    pub fn commit_actor_use(&mut self, sent: ActorUseDecision) {
+        if sent.withdraws_ride {
+            self.local.server_offer.ride = false;
+        }
+    }
+
+    /// Runs one client tick with no live actor hovered: the `held` network item's own interact
+    /// text replaces the server's. An item that takes the interact button but has no text of
+    /// its own leaves the server's in place.
+    pub fn refresh_interact_text(&mut self, held: i32) {
+        let supplied = self.actors.item_interact_text(held);
+        let text = &mut self.local.server_offer.interact_text;
+        *text = supplied.is_some_and(|supplied| supplied || *text);
     }
 
     /// Sets StartGame's base game version, which pins older interaction rules.

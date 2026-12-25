@@ -159,7 +159,7 @@ impl Interactions {
         let Some(actor) = scene.world.actor(hit.runtime_id) else {
             return Ok(());
         };
-        let outcome = scene.world.actor_use(actor, &selection.item);
+        let decision = scene.world.actor_use(actor, &selection.item);
         let packet = protocol::use_actor_packet(protocol::ActorUseRequest {
             actor_runtime_id: hit.runtime_id,
             action: protocol::ActorUseAction::Interact,
@@ -171,7 +171,8 @@ impl Interactions {
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         match scene.net.send_inventory_packets(vec![packet]) {
             Ok(()) => {
-                scene.world.withdraw_ride_offer();
+                scene.world.commit_actor_use(decision);
+                let outcome = decision.outcome;
                 self.record(press, LocalUse::for_actor(outcome), outcome.takes_press());
             }
             Err(BatchSendError::Full) => {}

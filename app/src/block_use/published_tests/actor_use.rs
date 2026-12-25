@@ -131,7 +131,7 @@ fn a_refused_actor_press_remains_pending_without_consuming_air_use() {
 }
 
 /// Syncs data to the local player through the committed world events the server sends.
-fn sync_local_player(
+pub(super) fn sync_local_player(
     world: &mut World,
     key: protocol_ids::ActorDataKey,
     value: ActorMetadataValue,
@@ -308,6 +308,20 @@ fn a_throw_at_a_mob_follows_its_interaction_with_the_same_stack_and_position() {
     assert_eq!(throw.from_position, interact.from_position);
 }
 
+/// What a use of the held item on the fixture actor would do now.
+pub(super) fn outcome(world: &World) -> client_world::ActorUseOutcome {
+    let client = world.resource::<session_world::ClientWorld>();
+    let authority = client.stream().unwrap().authority();
+    let selection = client_interaction::block_use::verified_use_selection(
+        world.resource::<client_state::PlayerRuntime>(),
+        world.resource::<UiRuntimeResource>(),
+    )
+    .unwrap();
+    authority
+        .actor_use(authority.actor(99).unwrap(), &selection.item)
+        .outcome
+}
+
 /// Sending the use withdraws a ride offer, so only the first press on the actor is blocked.
 #[test]
 fn a_sent_actor_use_withdraws_the_servers_ride_offer() {
@@ -319,16 +333,6 @@ fn a_sent_actor_use_withdraws_the_servers_ride_offer() {
         protocol_ids::ActorDataKey::CanRideTarget,
         ActorMetadataValue::Byte(1),
     );
-    let outcome = |world: &World| {
-        let client = world.resource::<session_world::ClientWorld>();
-        let authority = client.stream().unwrap().authority();
-        let selection = client_interaction::block_use::verified_use_selection(
-            world.resource::<client_state::PlayerRuntime>(),
-            world.resource::<UiRuntimeResource>(),
-        )
-        .unwrap();
-        authority.actor_use(authority.actor(99).unwrap(), &selection.item)
-    };
     assert_eq!(outcome(&world), client_world::ActorUseOutcome::Blocked);
     assert_eq!(
         kinds(&press_transactions(&mut world, &mut captured)),

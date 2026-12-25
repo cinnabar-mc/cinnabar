@@ -644,6 +644,14 @@ impl ItemStateStore {
             .map(|record| Arc::clone(&record.identifier))
     }
 
+    /// Whether an item that takes the interact button supplies its own interact text; `None`
+    /// for an item that does not take it.
+    pub(crate) fn interact_text(&self, network_id: i32) -> Option<bool> {
+        let record = self.registry.get(&network_id)?;
+        let declared = record.components.as_ref().and_then(|c| c.interact_text);
+        declared.or_else(|| assets::facts::native_interact_text(&record.identifier))
+    }
+
     /// The identifier [`Self::canonicalize`] gives `stack`, without hashing or reading its NBT.
     pub(crate) fn stack_identifier(&self, stack: &NetworkItemStack) -> Option<Arc<str>> {
         (!stack.is_empty())

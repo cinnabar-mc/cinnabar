@@ -1,6 +1,7 @@
 use super::*;
 use protocol::{
-    ActorIdentifier, ActorIdentifierRegistry, BaseGameVersion, ItemNbtEdit, NetworkItemStack,
+    ActorIdentifier, ActorIdentifierRegistry, BaseGameVersion, ItemComponents, ItemNbtEdit,
+    ItemRegistryEntry, NetworkItemStack,
 };
 use protocol_ids::ActorFlag;
 use sha2::{Digest, Sha256};
@@ -8,7 +9,37 @@ use sha2::{Digest, Sha256};
 const LOCAL: u64 = 1;
 const TARGET: u64 = 8;
 
-/// One session holding every vanilla item, with ordered events applied as they arrive.
+/// Custom items whose components take the interact button, with and without a text.
+const LABELLED: &str = "fixture:labelled";
+const UNLABELLED: &str = "fixture:unlabelled";
+
+/// Every retail item, the written book the retail list omits, and the custom items.
+fn registry() -> Arc<[ItemRegistryEntry]> {
+    let retail = protocol::vanilla_item_registry();
+    let extra = [
+        ("minecraft:written_book", None),
+        (LABELLED, Some(true)),
+        (UNLABELLED, Some(false)),
+    ];
+    let extra = extra
+        .into_iter()
+        .zip(30_000..)
+        .map(|((identifier, interact_text), network_id)| {
+            let mut entry = retail[0].clone();
+            entry.identifier = identifier.into();
+            entry.network_id = network_id;
+            entry.components = interact_text.map(|text| {
+                Arc::new(ItemComponents {
+                    interact_text: Some(text),
+                    ..Default::default()
+                })
+            });
+            entry
+        });
+    retail.iter().cloned().chain(extra).collect()
+}
+
+/// One session holding every [`registry`] item, with ordered events applied as they arrive.
 struct Fixture {
     authority: WorldAuthority,
     sequence: u64,
@@ -32,7 +63,7 @@ impl Fixture {
             None,
         );
         assert!(authority.seed_item_registry(protocol::ItemRegistryEvent {
-            entries: protocol::vanilla_item_registry(),
+            entries: registry(),
         }));
         Self {
             authority,
@@ -79,9 +110,25 @@ impl Fixture {
         }));
     }
 
-    fn use_with(&self, held: &VerifiedNetworkItemStack) -> ActorUseOutcome {
+    /// Decides a use of `held` on the target.
+    fn decide(&self, held: &VerifiedNetworkItemStack) -> ActorUseDecision {
         let actor = self.authority.actor(TARGET).unwrap();
         self.authority.actor_use(actor, held)
+    }
+
+    fn use_with(&self, held: &VerifiedNetworkItemStack) -> ActorUseOutcome {
+        self.decide(held).outcome
+    }
+
+    /// Uses `held` on the target and commits it as sent.
+    fn send_use(&mut self, held: &VerifiedNetworkItemStack) {
+        let decision = self.decide(held);
+        self.authority.commit_actor_use(decision);
+    }
+
+    /// Runs a tick that hovers no actor while `held` is held.
+    fn hover_nothing(&mut self, held: &VerifiedNetworkItemStack) {
+        self.authority.refresh_interact_text(held.network_id());
     }
 
     /// Uses a snowball on a freshly spawned `identifier`.
@@ -111,9 +158,9 @@ fn text(value: &str) -> ActorMetadataValue {
     ActorMetadataValue::String(value.into())
 }
 
-/// One vanilla item carrying `extra_data`.
+/// One [`registry`] item carrying `extra_data`.
 fn stack_with(identifier: &str, extra_data: Arc<[u8]>) -> VerifiedNetworkItemStack {
-    let network_id = protocol::vanilla_item_registry()
+    let network_id = registry()
         .iter()
         .find(|entry| entry.identifier.as_ref() == identifier)
         .unwrap()
@@ -135,6 +182,18 @@ fn stack_with(identifier: &str, extra_data: Arc<[u8]>) -> VerifiedNetworkItemSta
 
 fn stack(identifier: &str) -> VerifiedNetworkItemStack {
     stack_with(identifier, [].into())
+}
+
+/// A name tag that would rename the actor it is used on.
+fn named_tag() -> VerifiedNetworkItemStack {
+    let edit = ItemNbtEdit {
+        custom_name: Some(Some("Dinnerbone".into())),
+        ..Default::default()
+    };
+    stack_with(
+        "minecraft:name_tag",
+        protocol::edit_item_extra(&[], &edit).unwrap(),
+    )
 }
 
 /// A throwable must leave the hand at any mob the server offers no interaction for, whatever
@@ -185,7 +244,8 @@ fn actors_without_a_server_offer_leave_the_press_to_the_held_item() {
     }
 }
 
-/// The server's interact text takes the press until it is withdrawn, across dimensions.
+/// The server's interact text takes the press while an actor is hovered, until it is
+/// withdrawn; malformed updates are counted and change nothing.
 #[test]
 fn a_server_offer_takes_the_press_until_it_is_withdrawn() {
     let mut fixture = Fixture::new();
@@ -205,14 +265,8 @@ fn a_server_offer_takes_the_press_until_it_is_withdrawn() {
         );
     }
     fixture.offer(ActorDataKey::InteractText, ActorMetadataValue::Int(0));
-    assert_eq!(
-        fixture.throw_at("minecraft:horse"),
-        ActorUseOutcome::Interacts,
-        "a value of the wrong type is ignored"
-    );
-    let sequence = fixture.sequence + 1;
-    fixture.authority.reset_dimension(sequence, 1);
-    fixture.sequence = sequence;
+    fixture.offer(ActorDataKey::CanRideTarget, ActorMetadataValue::Int(1));
+    assert_eq!(fixture.authority.local.server_offer.odd_values, 2);
     assert_eq!(
         fixture.throw_at("minecraft:horse"),
         ActorUseOutcome::Interacts
@@ -222,6 +276,93 @@ fn a_server_offer_takes_the_press_until_it_is_withdrawn() {
         fixture.throw_at("minecraft:horse"),
         ActorUseOutcome::UsesItem
     );
+}
+
+/// Looking from a horse through empty air to a cow must not keep the horse's offer, which the
+/// server repeats only when it changes.
+#[test]
+fn an_offer_ends_on_the_first_tick_that_hovers_nothing() {
+    let mut fixture = Fixture::new();
+    let snowball = stack("minecraft:snowball");
+    fixture.offer(
+        ActorDataKey::InteractText,
+        text("action.interact.ride.horse"),
+    );
+    assert_eq!(
+        fixture.throw_at("minecraft:horse"),
+        ActorUseOutcome::Interacts
+    );
+    fixture.hover_nothing(&snowball);
+    assert_eq!(fixture.throw_at("minecraft:cow"), ActorUseOutcome::UsesItem);
+
+    // The offer outlives the dimension that made it, so only such a tick ends it there too.
+    fixture.offer(
+        ActorDataKey::InteractText,
+        text("action.interact.ride.horse"),
+    );
+    fixture.sequence += 1;
+    fixture.authority.reset_dimension(fixture.sequence, 1);
+    fixture.hover_nothing(&snowball);
+    assert_eq!(fixture.throw_at("minecraft:cow"), ActorUseOutcome::UsesItem);
+}
+
+/// A tick that hovers nothing gives books, maps and custom button items their own text, which
+/// then takes a press on a mob.
+#[test]
+fn a_held_item_sets_its_own_interact_text_while_nothing_is_hovered() {
+    let mut fixture = Fixture::new();
+    fixture.spawn(entity("minecraft:cow"), &[]);
+    let snowball = stack("minecraft:snowball");
+    for identifier in [
+        "minecraft:writable_book",
+        "minecraft:written_book",
+        "minecraft:empty_map",
+        LABELLED,
+    ] {
+        let held = stack(identifier);
+        fixture.hover_nothing(&held);
+        for _ in 0..2 {
+            assert_eq!(
+                fixture.use_with(&held),
+                ActorUseOutcome::Interacts,
+                "{identifier}"
+            );
+            fixture.hover_nothing(&held);
+        }
+        fixture.hover_nothing(&snowball);
+        assert_eq!(
+            fixture.use_with(&held),
+            ActorUseOutcome::UsesItem,
+            "{identifier}"
+        );
+    }
+}
+
+/// An item that takes the interact button without a text of its own changes nothing.
+#[test]
+fn a_held_item_without_its_own_interact_text_leaves_the_current_one() {
+    for identifier in [
+        "minecraft:carrot_on_a_stick",
+        "minecraft:warped_fungus_on_a_stick",
+        UNLABELLED,
+    ] {
+        let mut fixture = Fixture::new();
+        fixture.spawn(entity("minecraft:cow"), &[]);
+        let held = stack(identifier);
+        fixture.hover_nothing(&held);
+        assert_eq!(
+            fixture.use_with(&held),
+            ActorUseOutcome::UsesItem,
+            "{identifier}"
+        );
+        fixture.offer(ActorDataKey::InteractText, text("action.interact.milk"));
+        fixture.hover_nothing(&held);
+        assert_eq!(
+            fixture.use_with(&held),
+            ActorUseOutcome::Interacts,
+            "{identifier}"
+        );
+    }
 }
 
 /// These classes keep the held item from being used on them even when they offer nothing.
@@ -236,6 +377,8 @@ fn classes_that_prevent_default_interaction_block_the_held_item() {
         "minecraft:villager",
         "minecraft:villager_v2",
         "minecraft:wandering_trader",
+        "villager_v2",
+        "armor_stand",
     ] {
         assert_eq!(
             fixture.throw_at(identifier),
@@ -287,7 +430,7 @@ fn a_ride_offer_without_text_blocks_the_held_item_once() {
     let mut fixture = Fixture::new();
     fixture.offer(ActorDataKey::CanRideTarget, ActorMetadataValue::Byte(1));
     assert_eq!(fixture.throw_at("minecraft:pig"), ActorUseOutcome::Blocked);
-    fixture.authority.withdraw_ride_offer();
+    fixture.send_use(&stack("minecraft:snowball"));
     assert_eq!(fixture.throw_at("minecraft:pig"), ActorUseOutcome::UsesItem);
     fixture.offer(ActorDataKey::CanRideTarget, ActorMetadataValue::Byte(1));
     assert_eq!(fixture.throw_at("minecraft:pig"), ActorUseOutcome::Blocked);
@@ -295,18 +438,46 @@ fn a_ride_offer_without_text_blocks_the_held_item_once() {
     assert_eq!(fixture.throw_at("minecraft:pig"), ActorUseOutcome::UsesItem);
 }
 
+/// A class that answers before the base interaction leaves the ride offer for the next actor.
+#[test]
+fn only_the_base_interaction_withdraws_the_ride_offer() {
+    let sleeping = ActorFlag::Sleeping.wire_value();
+    let asleep = [(
+        ActorDataKey::FlagsTwo,
+        ActorMetadataValue::FlagsExtended(1 << (sleeping - 64)),
+    )];
+    let nameable = [(ActorDataKey::AlwaysShowNameTag, ActorMetadataValue::Byte(0))];
+    let plain: &[(ActorDataKey, ActorMetadataValue)] = &[];
+    let (old, new) = ([1, 21, 89], [1, 21, 90]);
+    let (snowball, tag) = (stack("minecraft:snowball"), named_tag());
+    for (identifier, metadata, held, version, withdraws) in [
+        ("minecraft:cow", plain, &snowball, new, true),
+        ("minecraft:piglin", plain, &snowball, new, false),
+        ("minecraft:piglin", &nameable, &snowball, new, false),
+        ("minecraft:piglin", &nameable, &tag, new, true),
+        ("minecraft:villager_v2", plain, &snowball, new, true),
+        ("minecraft:villager_v2", &asleep, &snowball, new, false),
+        ("minecraft:leash_knot", plain, &snowball, new, true),
+        ("minecraft:leash_knot", plain, &snowball, old, false),
+    ] {
+        let mut fixture = Fixture::new();
+        let version = BaseGameVersion::Version(version);
+        fixture.authority.set_base_game_version(version);
+        fixture.offer(ActorDataKey::CanRideTarget, ActorMetadataValue::Byte(1));
+        fixture.spawn(entity(identifier), metadata);
+        fixture.send_use(held);
+        assert_eq!(
+            fixture.throw_at("minecraft:pig") == ActorUseOutcome::UsesItem,
+            withdraws,
+            "{identifier} {metadata:?} {version:?}"
+        );
+    }
+}
+
 #[test]
 fn a_named_name_tag_interacts_once_the_name_setting_was_synced() {
     let mut fixture = Fixture::new();
-    let named = protocol::edit_item_extra(
-        &[],
-        &ItemNbtEdit {
-            custom_name: Some(Some("Dinnerbone".into())),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let named = stack_with("minecraft:name_tag", named);
+    let named = named_tag();
     for (setting, expected) in [
         (None, ActorUseOutcome::UsesItem),
         (Some(-1), ActorUseOutcome::UsesItem),

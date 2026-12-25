@@ -44,8 +44,8 @@ pub use timing::{Observed, Presented};
 
 mod authority;
 pub use authority::{
-    ActorCombatEvidence, ActorCombatKind, ActorLife, ActorUseOutcome, BiomeCommitReport,
-    BlockPaletteIdentity, MAX_ACTOR_LIVES, PreparedBlockIdentities,
+    ActorCombatEvidence, ActorCombatKind, ActorLife, ActorUseDecision, ActorUseOutcome,
+    BiomeCommitReport, BlockPaletteIdentity, MAX_ACTOR_LIVES, PreparedBlockIdentities,
 };
 pub use authority::{
     BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY, COMMITTED_CONTROL_CAPACITY,

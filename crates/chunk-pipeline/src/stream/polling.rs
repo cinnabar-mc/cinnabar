@@ -544,9 +544,14 @@ impl WorldStream {
         self.authority.set_base_game_version(version);
     }
 
-    /// Forgets the server's ride offer after a use on an actor was sent.
-    pub fn withdraw_ride_offer(&mut self) {
-        self.authority.withdraw_ride_offer();
+    /// Commits what a sent use on an actor changes locally.
+    pub fn commit_actor_use(&mut self, sent: client_world::ActorUseDecision) {
+        self.authority.commit_actor_use(sent);
+    }
+
+    /// Runs one client tick with no live actor hovered while `held` is the held network item.
+    pub fn refresh_interact_text(&mut self, held: i32) {
+        self.authority.refresh_interact_text(held);
     }
 
     pub fn dimension_transfer_area_ready(&self, position: [f32; 3]) -> bool {

@@ -106,6 +106,75 @@ impl Rig {
     }
 }
 
+/// A rig holding snowballs while it looks at `identifier`, which the server was told about.
+fn snowballs_at(identifier: &str) -> Result<Rig> {
+    let mut rig = rig(16, vec![entry(HELD, "minecraft:snowball", None)])?;
+    rig.spawn(identifier)?;
+    rig.terrain.motion.rotation = [30., 0.];
+    let sent = rig.step(3)?;
+    let hovered: Vec<_> = sent.iter().filter_map(entity_hover).collect();
+    assert!(matches!(hovered[..], [(TARGET, Some(_))]), "{hovered:?}");
+    assert_eq!(rig.target().unwrap()["runtime_id"], TARGET);
+    Ok(rig)
+}
+
+/// A press while walking uses the mob and the held item from one pose, and both leave before
+/// the input that moves the player.
+#[test]
+fn a_walking_press_interacts_and_throws_from_one_pose_before_moving() -> Result<()> {
+    let mut rig = snowballs_at("minecraft:cow")?;
+    rig.input(InputCommand {
+        hold: vec!["key.forward".into()],
+        ..Default::default()
+    })?;
+    rig.step(2)?;
+    rig.press("key.use")?;
+    let sent = rig.step(1)?;
+    assert_eq!(order(&sent), ["interact", "swing", "use", "input"]);
+    let transactions: Vec<_> = sent.iter().filter_map(observe_transaction).collect();
+    let interact = transactions[0].actor_use().expect("ordered");
+    let throw = transactions[1].item_use().expect("ordered");
+    assert_eq!(interact.runtime_id, TARGET);
+    assert_eq!(interact.action, Some(ActorUseAction::Interact));
+    assert_eq!(throw.action, ItemUseAction::ClickAir);
+    assert_eq!(throw.from_position, interact.from_position);
+    let input = protocol::player_auth_input_trace_sample(&sent[3]).expect("ordered");
+    assert_ne!(input.position, interact.from_position, "the player walks");
+    assert_eq!(rig.count(), 15);
+    Ok(())
+}
+
+/// The server's offer for a hovered mob keeps the held item, until the view leaves the mob.
+#[test]
+fn an_offer_for_the_hovered_mob_keeps_the_held_item() -> Result<()> {
+    let mut rig = snowballs_at("minecraft:horse")?;
+    rig.receive(WorldEvent::Actor(ActorEvent::Metadata(
+        protocol::ActorMetadataUpdateEvent {
+            dimension: 0,
+            runtime_id: LOCAL_PLAYER,
+            metadata: [protocol::ActorMetadata {
+                key: protocol_ids::ActorDataKey::InteractText.wire_value(),
+                value: protocol::ActorMetadataValue::String("action.interact.ride.horse".into()),
+            }]
+            .into(),
+            properties: [].into(),
+            tick: 0,
+        },
+    )))?;
+    rig.press("key.use")?;
+    assert_eq!(order(&rig.step(1)?), ["interact", "input"]);
+    assert_eq!(rig.count(), 16);
+
+    rig.face(-90., 0.)?;
+    let away = rig.step(8)?;
+    assert_eq!(away.iter().find_map(entity_hover), Some((0, None)));
+    rig.face(30., 0.)?;
+    rig.press("key.use")?;
+    let sent = rig.step(1)?;
+    assert_eq!(order(&sent), ["interact", "swing", "use", "hover", "input"]);
+    Ok(())
+}
+
 /// Pouring fills the cell at once and swaps the bucket, or the server sees a client that is a
 /// tick behind its own water.
 #[test]

@@ -308,6 +308,36 @@ fn a_throwable_component_is_reported_as_declared() {
     assert!(facts(&[compound("minecraft:throwable", &[])]).throwable);
 }
 
+/// The button component counts only while it takes the interact button, whatever text it has.
+#[test]
+fn an_interact_button_reports_its_text_only_when_it_takes_the_button() {
+    let text = |button: Vec<u8>| {
+        parse_components(&compound("", &[compound("components", &[button])]))
+            .unwrap()
+            .interact_text
+    };
+    let button = |entries: &[Vec<u8>]| compound("minecraft:interact_button", entries);
+    let takes = || byte("requires_interact", 1);
+    let label = |label| string("interact_text", label);
+    assert_eq!(text(button(&[takes(), label("Open")])), Some(true));
+    assert_eq!(text(button(&[takes(), label("")])), Some(false));
+    assert_eq!(
+        text(button(&[takes(), int("interact_text", 1)])),
+        Some(false)
+    );
+    assert_eq!(text(button(&[takes()])), Some(false));
+    assert_eq!(text(button(&[label("Open")])), None);
+    assert_eq!(
+        text(button(&[byte("requires_interact", 0), label("Open")])),
+        None
+    );
+    assert_eq!(
+        text(button(&[int("requires_interact", 1), label("Open")])),
+        None
+    );
+    assert_eq!(text(compound("minecraft:throwable", &[])), None);
+}
+
 // Dragonfly's custom-item layout: properties nested under item_properties.
 #[test]
 fn fuel_duration_distinguishes_zero_missing_and_malformed_data() {

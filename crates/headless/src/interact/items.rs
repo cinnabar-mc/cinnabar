@@ -71,7 +71,7 @@ impl Interactions {
         self.publish_using(scene);
     }
 
-    /// Resolves a press, hold or release once the tick's input has been sent.
+    /// Resolves a press, hold or release from the latest completed tick's pose.
     pub fn use_item(&mut self, scene: &mut Scene<'_>) {
         self.take_server_use(scene);
         let net = scene.net;

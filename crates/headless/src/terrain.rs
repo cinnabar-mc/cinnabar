@@ -680,9 +680,9 @@ impl Terrain {
         } else {
             self.motion.flush(
                 net,
-                &self.authority,
+                &mut self.authority,
                 &self.items.player,
-                &mut self.interactions.item_use,
+                &mut self.interactions,
             )?;
         }
         // Actor colliders follow the interpolated pose, one tick behind local movement.
@@ -715,9 +715,7 @@ impl Terrain {
             form_open: self.forms.is_open(),
             now: self.elapsed,
         };
-        if !frozen {
-            interactions.before_movement(&mut scene)?;
-        }
+        let use_waits = !frozen && interactions.before_movement(&mut scene)?;
         scene.motion.advance(
             &actions,
             &collision_world(scene.world, physics),
@@ -729,14 +727,13 @@ impl Terrain {
         if !frozen {
             interactions.attack(&mut scene)?;
         }
-        scene.motion.flush(
-            net,
-            scene.world,
-            &scene.items.player,
-            &mut interactions.item_use,
-        )?;
-        if !frozen {
+        scene
+            .motion
+            .flush(net, scene.world, &scene.items.player, interactions)?;
+        if use_waits {
             interactions.use_item(&mut scene);
+        }
+        if !frozen {
             interactions.finish(scene.motion);
         }
         scene

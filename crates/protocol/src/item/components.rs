@@ -76,6 +76,9 @@ pub struct ItemComponents {
     /// `use_animation` by name (`eat`, `drink`, `bow`...); the legacy enum maps 1 and 2.
     pub use_animation: Option<Arc<str>>,
     pub use_duration_ticks: Option<u32>,
+    /// Whether `minecraft:interact_button` supplies text, present only when it takes the
+    /// interact button.
+    pub interact_text: Option<bool>,
     /// Whether `minecraft:throwable` is declared.
     pub throwable: bool,
     /// Whether `minecraft:food` is declared.
@@ -346,6 +349,16 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
             }
         }),
         use_duration_ticks,
+        interact_text: component("minecraft:interact_button")
+            .filter(|button| {
+                matches!(button.field("requires_interact"), Some(Nbt::Byte(value)) if value != 0)
+            })
+            .map(|button| {
+                button
+                    .field("interact_text")
+                    .and_then(Nbt::as_str)
+                    .is_some_and(|text| !text.is_empty())
+            }),
         throwable: component("minecraft:throwable").is_some(),
         food: component("minecraft:food").is_some(),
         food_properties: food_properties(component("minecraft:food")),

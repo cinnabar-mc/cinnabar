@@ -78,7 +78,7 @@ mod tests;
 #[cfg(test)]
 mod world_spawn_tests;
 pub use actor_lives::{ActorLife, MAX_ACTOR_LIVES};
-pub use actor_use::ActorUseOutcome;
+pub use actor_use::{ActorUseDecision, ActorUseOutcome};
 pub use biomes::BiomeCommitReport;
 pub use block_events::BlockEventCue;
 pub use combat::{ActorCombatEvidence, ActorCombatKind};

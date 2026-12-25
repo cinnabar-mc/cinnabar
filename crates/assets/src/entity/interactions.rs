@@ -78,8 +78,9 @@ pub fn source_identity() -> (u32, [u8; 32]) {
     )
 }
 
-/// Normalizes a factory identity only at packet or carrier admission.
-fn factory_identifier(identifier: &str) -> Cow<'_, str> {
+/// Normalizes a factory identity only at packet or carrier admission: drops its init event and
+/// gives a bare name the vanilla namespace.
+pub fn factory_identifier(identifier: &str) -> Cow<'_, str> {
     let identifier = identifier.split('<').next().unwrap_or(identifier);
     if identifier.contains(':') {
         Cow::Borrowed(identifier)
