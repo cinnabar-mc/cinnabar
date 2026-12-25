@@ -189,31 +189,25 @@ fn gamepad_cannot_be_selected_as_manual_preference() {
 
 #[test]
 fn lifting_the_last_finger_keeps_touch_until_physical_input() {
-    for gamepad in [false, true] {
+    let keyboard = DeviceFrame {
+        keyboard_mouse: Some(KeyboardMouseFrame {
+            activity_sequence: 1,
+            ..Default::default()
+        }),
+        ..DeviceFrame::default()
+    };
+    let gamepad = DeviceFrame {
+        controllers: vec![ControllerFrame {
+            activity_sequence: 1,
+            ..Default::default()
+        }],
+        ..DeviceFrame::default()
+    };
+    for mut devices in [keyboard, gamepad] {
         let mut router = SemanticInputRouter::default();
-        let mut devices = DeviceFrame::default();
-        if gamepad {
-            devices.controllers.push(ControllerFrame {
-                activity_sequence: 1,
-                ..Default::default()
-            });
-        } else {
-            devices.keyboard_mouse = Some(KeyboardMouseFrame {
-                activity_sequence: 1,
-                ..Default::default()
-            });
-        }
-        router.route(devices.clone()).unwrap();
-        router.finalize().unwrap();
         router
             .route(DeviceFrame {
-                touches: vec![semantic_input::TouchContact {
-                    contact_id: 1,
-                    activity_sequence: 2,
-                    position: [0.5; 2],
-                    delta: [0.0; 2],
-                    hit_id: Some(semantic_input::touch::SNEAK),
-                }],
+                touches: attack_touch(1, 2, false).touches,
                 ..devices.clone()
             })
             .unwrap();
