@@ -32,8 +32,6 @@ pub mod join_profile;
 pub mod latency_trace;
 pub mod leave_profile;
 #[cfg(not(target_arch = "wasm32"))]
-mod packet_delay;
-#[cfg(not(target_arch = "wasm32"))]
 mod status;
 pub mod tasks;
 #[cfg(not(target_arch = "wasm32"))]
@@ -68,10 +66,6 @@ pub use framed::BridgeCodec;
 #[cfg(not(target_arch = "wasm32"))]
 pub use framed::FramedStream;
 pub use framed::{FrameQueue, FrameRead, FrameWritten, FramedReader};
-#[cfg(not(target_arch = "wasm32"))]
-pub use packet_delay::{
-    PacketDelayLease, RelayedPosition, packet_delay_with_position, set_packet_delay,
-};
 #[cfg(not(target_arch = "wasm32"))]
 pub use status::{
     NetworkConnection, PackAdmission, StatusV1, TransferPending, read_status,

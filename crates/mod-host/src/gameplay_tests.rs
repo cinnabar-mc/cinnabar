@@ -74,10 +74,9 @@ fn control_modes_are_granted_focused_and_frame_scoped() {
     );
 }
 
-/// The presented camera follows read-frame's grants and frame; the relayed position needs only
-/// packet-delay authority and a delivered sample.
+/// The presented camera follows read-frame's grants and frame.
 #[test]
-fn camera_and_relayed_position_reads_follow_their_grants() {
+fn camera_reads_follow_their_grants() {
     let camera = GameplayCameraPose {
         position: vector(1.0, 66.0, -3.0),
         yaw: 0.5,
@@ -87,52 +86,32 @@ fn camera_and_relayed_position_reads_follow_their_grants() {
         movement_input: None,
         camera: Some(camera),
         damage_shake: None,
-        relayed_position: Some(vector(4.0, 64.0, 6.0)),
         use_held: false,
         ..Default::default()
     };
     let mut denied = state(ModGrants::default());
     denied.gameplay_facts = facts;
     assert!(denied.read_camera().unwrap().is_err());
-    assert!(denied.read_relayed_position().unwrap().is_err());
     let mut granted = state(ModGrants {
         terrain: true,
-        packet_delay: true,
         ..Default::default()
     });
     granted.gameplay_facts = facts;
     assert_eq!(granted.read_camera().unwrap(), Ok(Some(camera)));
-    assert_eq!(
-        granted.read_relayed_position().unwrap(),
-        Ok(facts.relayed_position)
-    );
     granted.snapshot = None;
     assert_eq!(
         granted.read_camera().unwrap(),
         Ok(None),
         "the camera needs input-owned gameplay"
     );
-    assert_eq!(
-        granted.read_relayed_position().unwrap(),
-        Ok(facts.relayed_position)
-    );
-    granted.gameplay_facts = GameplayFacts::default();
-    assert_eq!(granted.read_relayed_position().unwrap(), Ok(None));
-    for invalid in [
-        GameplayFacts {
-            camera: Some(GameplayCameraPose {
-                yaw: f32::NAN,
-                ..camera
-            }),
-            ..facts
-        },
-        GameplayFacts {
-            relayed_position: Some(vector(f32::INFINITY, 0.0, 0.0)),
-            ..facts
-        },
-    ] {
-        assert!(validate_facts(&invalid).is_err());
-    }
+    let invalid = GameplayFacts {
+        camera: Some(GameplayCameraPose {
+            yaw: f32::NAN,
+            ..camera
+        }),
+        ..facts
+    };
+    assert!(validate_facts(&invalid).is_err());
     assert!(validate_facts(&facts).is_ok());
 }
 

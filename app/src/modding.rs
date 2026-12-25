@@ -510,9 +510,7 @@ fn configure_systems(app: &mut App, watching: bool) {
             .before(ClientFrameSet::UiPublication)
             .before(crate::environment::update_atmosphere_frame),
     );
-    app.init_resource::<packet_delay::RealPositionSnapshot>()
-        .add_systems(Update, packet_delay::publish_packet_delay.after(drive_mod))
-        .add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
+    app.add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
         .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
@@ -801,7 +799,6 @@ mod terrain_surfaces;
 use crate::interaction_override as interaction;
 mod inventory;
 mod module_observations;
-pub(crate) mod packet_delay;
 pub(crate) mod render;
 mod screens;
 

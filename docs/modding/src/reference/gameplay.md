@@ -6,7 +6,7 @@
 
 Explicit local gameplay capabilities; no raw packet access.
 
-**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands`, `packet_delay` or `audio`; see each function.
+**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `audio`; see each function.
 
 ## Types
 
@@ -441,32 +441,6 @@ discarded on focus loss or world changes. No camera or physical input is changed
 The cells change only when the server updates them; a rejected cell simply stays.
 
 Types: [`block-position`](gameplay.md#type-block-position).
-
-<a id="set-packet-delay"></a>
-
-### `set-packet-delay`
-
-```wit
-set-packet-delay: func(delay-ms: u32) -> result<_, string>;
-```
-
-Requires packet-delay authority; 0 drains the queue, maximum 1000 milliseconds.
-Delays post-login application packets in both directions, without raw packet access.
-Retained only after a successful callback; no current gameplay frame required.
-
-<a id="read-relayed-position"></a>
-
-### `read-relayed-position`
-
-```wit
-read-relayed-position: func() -> result<option<vector3>, string>;
-```
-
-Requires packet-delay authority: the local feet position last relayed to the server, which
-trails the presented position while packets are delayed. None outside gameplay or while no
-delay is active.
-
-Types: [`vector3`](gameplay.md#type-vector3).
 
 <a id="read-camera"></a>
 

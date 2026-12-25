@@ -232,11 +232,6 @@ impl ModHost {
             .and_then(settings::SettingsWriter::take_error)
     }
 
-    /// Retained request from a successful callback, independent of UI focus.
-    pub fn packet_delay_ms(&self) -> u32 {
-        self.instance.packet_delay_ms()
-    }
-
     /// Whether this mod retains authority and can resume callbacks.
     pub fn is_active(&self) -> bool {
         self.instance.is_active()
