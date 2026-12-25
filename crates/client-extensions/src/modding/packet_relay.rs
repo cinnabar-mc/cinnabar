@@ -90,6 +90,10 @@ impl LoaderState {
                     .map(Arc::from),
             });
         }
+        if self.outgoing.is_none() {
+            // No session runs, and the authority may still be the one an empty selection denied.
+            self.revoke();
+        }
         retired
     }
 }

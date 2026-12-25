@@ -264,6 +264,27 @@ fn a_packet_mod_without_a_stable_id_cannot_be_named() {
 }
 
 #[test]
+fn callbacks_restored_after_a_session_without_them_run_in_the_next_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let selected = selection(guest(directory.path()));
+    let program = Arc::new(CompiledPacketMod::load(&selected.path, &selected.grants).unwrap());
+    let next = || Some((selected.clone(), Arc::clone(&program)));
+    let loader = PacketModLoader::default();
+    loader.replace_prepared(next());
+    let running = loader.session_relay().unwrap();
+    running.start(&identity(), "{}", &[1]);
+    assert_eq!(running.outbound(&[1]), Some(vec![0]));
+    loader.replace_prepared(None);
+    assert!(loader.session_relay().is_none());
+    assert_eq!(running.outbound(&[1]), None);
+
+    loader.replace_prepared(next());
+    let restored = loader.session_relay().unwrap();
+    restored.start(&identity(), "{}", &[1]);
+    assert_eq!(restored.outbound(&[1]), Some(vec![0]));
+}
+
+#[test]
 fn a_replacement_waits_for_the_next_session_and_a_policy_names_the_running_program() {
     let directory = tempfile::tempdir().unwrap();
     let selected = selection(guest(directory.path()));
