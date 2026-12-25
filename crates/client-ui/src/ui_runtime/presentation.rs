@@ -38,7 +38,6 @@ mod local_player_identity;
 pub mod menu_artwork;
 pub mod menu_branding;
 pub mod menu_scroll;
-mod mod_hud_bindings;
 mod mod_panel_font;
 mod runtime_assets;
 
@@ -217,8 +216,6 @@ struct HudPresentation {
     hud_painted: [bool; 2],
     /// What the presentation's renderers drew the engine HUD and its crosshair overlay from.
     hud_renderers: [forms::hud::HudRendererInputs; 2],
-    /// Owner-scoped extension globals layered over the gameplay HUD's retained data.
-    mod_hud_bindings: mod_hud_bindings::Bindings,
     /// The HUD vignette's light, smoothed once per engine HUD paint, repeated ones included.
     hud_vignette: ui_screens::hud_renderers::vignette::VignetteLight,
     /// Text metrics of the last painted HUD, for `hud.measure-text`.

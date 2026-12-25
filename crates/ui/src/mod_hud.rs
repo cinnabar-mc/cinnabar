@@ -4,15 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 mod anchor;
-mod bindings;
 mod elements;
-mod geometry;
-pub use bindings::{HudBindings, MAX_HUD_BINDINGS};
 pub use elements::{
     ElementState, ElementStates, HiddenElements, HudViewport, PanelLayout, PanelPress,
     VanillaElement,
 };
-pub use geometry::{HudGeometry, HudGeometryRequests, MAX_HUD_GEOMETRY_REQUESTS};
 /// Bound for one read-only server text field crossing an extension callback.
 pub const MAX_OBSERVED_TEXT_BYTES: usize = 256;
 /// Bound for the newest received chat history imported by one callback.

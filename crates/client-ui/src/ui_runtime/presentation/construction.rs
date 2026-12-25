@@ -94,7 +94,6 @@ impl UiPresentationRuntime {
                 hud_cache: Default::default(),
                 hud_painted: [false; 2],
                 hud_renderers: Default::default(),
-                mod_hud_bindings: Default::default(),
                 hud_vignette: Default::default(),
                 label_metrics: None,
                 hud_elements: Default::default(),
