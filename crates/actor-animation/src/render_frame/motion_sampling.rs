@@ -24,6 +24,8 @@ pub(crate) struct MotionSampling {
     queries: Box<[u32]>,
     properties: bool,
     selection_effects: bool,
+    pose_effects: bool,
+    controller_count: usize,
     rig_scale: bool,
     masks: Box<[ClipMasks]>,
 }
@@ -43,8 +45,29 @@ impl MotionSampling {
         controllers: &[ControllerState],
         extra_clips: &[usize],
     ) -> Arc<Self> {
-        let expressions =
-            super::sampling::pose_expressions(assets, rig, geometry, controllers, extra_clips);
+        let animations =
+            super::sampling::animation_expressions(assets, rig, geometry, controllers, extra_clips);
+        let pose_effects = animations
+            .iter()
+            .copied()
+            .chain(
+                assets.rig_bindings()[rig]
+                    .scale_expressions
+                    .into_iter()
+                    .flatten(),
+            )
+            .any(|expression| {
+                has_effects(assets, expression)
+                    || ops(assets, expression).iter().any(|op| {
+                        matches!(
+                            op,
+                            MolangOp::ForEachStart(_)
+                                | MolangOp::ForEachNext(_)
+                                | MolangOp::Arrow(_)
+                        )
+                    })
+            });
+        let expressions = super::sampling::pose_expressions(assets, rig, animations);
         let frame_queries =
             super::cache::Inputs::queries(assets, expressions.iter().copied()).query_plan();
         let uses_swell = expressions.iter().any(|&expression| {
@@ -202,6 +225,8 @@ impl MotionSampling {
             queries: freeze(queries),
             properties,
             selection_effects,
+            pose_effects,
+            controller_count: controllers.len(),
             expressions: freeze(expressions),
             weighted_symbols: freeze(weighted_symbols),
             timed_symbols: freeze(timed_symbols),
@@ -228,6 +253,8 @@ impl MotionSampling {
             camera_output: _,
             properties: _,
             selection_effects: _,
+            pose_effects: _,
+            controller_count: _,
             rig_scale: _,
             masks,
         } = self;
@@ -284,6 +311,11 @@ impl MotionSampling {
     /// Whether a retained dependency changes the authored uniform or axis scale.
     pub(super) fn samples_rig_scale(&self) -> bool {
         self.rig_scale
+    }
+
+    /// A persona can add a blink controller after the motion plan was bound.
+    pub(super) fn independent_pose(&self, controllers: usize) -> bool {
+        self.controller_count == controllers && !self.pose_effects && !self.rig_scale
     }
 
     /// Replaces only dependent scale slots, retaining the completed ordinary rig scale.

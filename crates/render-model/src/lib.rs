@@ -237,4 +237,4 @@ pub use block_entity::block_matrix;
 pub use weather::ColumnSampler;
 
 mod actor_bindings;
-pub use actor_bindings::{ActorAttachmentBindings, CapeBoneBinding};
+pub use actor_bindings::{ActorAttachmentBindings, BipedBones, CapeBoneBinding};

@@ -602,13 +602,13 @@ impl WorldAuthority {
             .actor_retargeted_pose_cached(runtime_id, partial_tick, targets, cache)
     }
     /// The animated skin layers at the frame fraction, each retargeted by the model-space
-    /// targets `targets` writes from its skeleton's bone names and rest pose.
+    /// targets `targets` writes from its skeleton's biped indices and rest pose.
     pub fn actor_retargeted_layers(
         &self,
         runtime_id: u64,
         partial_tick: f32,
         targets: impl FnMut(
-            &[Box<str>],
+            &render_model::BipedBones,
             &[actor_animation::BoneTransform],
             &mut Vec<Option<actor_animation::BoneTransform>>,
         ) -> Option<()>,

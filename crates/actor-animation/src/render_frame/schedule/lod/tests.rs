@@ -126,6 +126,39 @@ impl Lobby {
     }
 }
 
+#[test]
+fn changing_player_animation_mode_wakes_a_paced_player_in_both_directions() {
+    let lobby = Lobby::new(1, |_| 50.0);
+    let tier = AnimationTier::LowFrequency;
+    let start = (0..tier.stride())
+        .find(|&frame| tier.due(1, frame))
+        .unwrap();
+    let frame = |offset, alpha| {
+        let mut frame =
+            ActorRenderFrame::new(&lobby.store, &lobby.actors, [0.0; 2], lobby.camera, alpha);
+        frame.set_animation_lod(AnimationLod {
+            frame: start + offset,
+            crowd: 1,
+        });
+        frame
+    };
+    let mut first = frame(0, 0.1);
+    first.java_layers(1).unwrap();
+    assert_eq!(first.animation_work().low_frequency, 1);
+    let mut held = frame(1, 0.2);
+    held.java_layers(1).unwrap();
+    assert_eq!(held.animation_work().held, 1);
+
+    let mut native = frame(2, 0.5);
+    native.sample_remote_players(&[1]);
+    let mut expected = lobby.frame(None, 0.5);
+    assert_eq!(native.animation_work().held, 0);
+    assert_eq!(output(&mut native, &[1]), output(&mut expected, &[1]));
+    let mut java = frame(3, 0.75);
+    java.java_layers(1).unwrap();
+    assert_eq!(java.animation_work().held, 0);
+}
+
 /// A mob whose pre-animation script stores `source` in a variable, and whose layer draws its own
 /// geometry with a clip reading `read`. Its body clip reads nothing.
 fn layered_mob(source: MolangQuery, read: MolangOp) -> Arc<RuntimeEntityAssets> {

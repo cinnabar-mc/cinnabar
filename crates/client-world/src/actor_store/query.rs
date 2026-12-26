@@ -436,7 +436,7 @@ impl ActorStore {
         runtime_id: u64,
         alpha: f32,
         targets: impl FnMut(
-            &[Box<str>],
+            &render_model::BipedBones,
             &[actor_animation::BoneTransform],
             &mut Vec<Option<actor_animation::BoneTransform>>,
         ) -> Option<()>,

@@ -14,7 +14,7 @@ use actor_animation::{ActorRenderLayers, SharedRenderLayers};
 pub(super) struct LayerPoses<'a> {
     pub local_runtime_id: u64,
     pub local_equipment: &'a ActorEquipmentInput,
-    pub java_posed: &'a [java::Posed],
+    pub java_posed: &'a java::PosedPlayers,
     pub combat_visuals: render_api::CombatVisuals,
     pub local_emote_pose: Option<&'a actor_animation::CustomEmotePose>,
     pub remote_emote_poses:
@@ -112,6 +112,8 @@ pub(super) fn attach(
         let render_frame = render_frame.as_mut()?;
         let layers = if local_coverage && runtime_id == local_runtime_id {
             SharedRenderLayers::from(stream?.authority().actor_ui_layers(runtime_id)?)
+        } else if java_posed.contains_key(&runtime_id) {
+            render_frame.java_layers(runtime_id)?
         } else {
             render_frame.layers_with_skin(runtime_id)?
         };
@@ -167,7 +169,7 @@ pub(super) fn attach(
                 })
             },
             |runtime_id| stream.authority().actor_player_profile(runtime_id),
-            |runtime_id| java::posed(java_posed, runtime_id).map(|posed| posed.cape),
+            |runtime_id| java_posed.get(&runtime_id).map(|posed| posed.cape),
             |runtime_id| wearing_elytra.contains(&runtime_id),
         );
     }
@@ -189,8 +191,9 @@ pub(super) fn attach(
                     }
                 }
                 let emote = poses.emote(runtime_id);
-                let java_layers =
-                    java::posed(java_posed, runtime_id).map(|posed| posed.skin_layers.as_slice());
+                let java_layers = java_posed
+                    .get(&runtime_id)
+                    .map(|posed| posed.skin_layers.as_slice());
                 let native_layers = if local_coverage && runtime_id == local_runtime_id {
                     None
                 } else if runtime_id == local_runtime_id && native_body_sampled {

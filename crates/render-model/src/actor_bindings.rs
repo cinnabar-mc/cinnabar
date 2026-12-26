@@ -1,4 +1,4 @@
-//! Appearance-owned indices shared by cape and cosmetic attachment sampling.
+//! Appearance-owned indices for biped poses, capes and cosmetic attachments.
 use assets::{EntityGeometryBone, RuntimeEntityAssets};
 use cosmetics::Item;
 use sha2::{Digest, Sha256};
@@ -12,9 +12,25 @@ pub struct CapeBoneBinding {
     pub(crate) needs_parent: bool,
 }
 
+/// Pose indices in standard biped order. A partial skin layer may have only a head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BipedBones(pub [Option<usize>; crate::STANDARD_BIPED_BONES.len()]);
+
+impl BipedBones {
+    /// Binds each part to the first matching name in this skeleton.
+    pub fn new(names: &[Box<str>]) -> Self {
+        Self(crate::STANDARD_BIPED_BONES.map(|part| {
+            names
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(part))
+        }))
+    }
+}
+
 /// Static attachment indices for one posed skeleton, independent of cosmetic catalog size.
 #[derive(Debug)]
 pub struct ActorAttachmentBindings {
+    pub biped: BipedBones,
     cape_key: [u8; 32],
     cape: Box<[CapeBoneBinding]>,
     anchors: Box<[(Box<str>, usize)]>,
@@ -50,6 +66,7 @@ impl ActorAttachmentBindings {
             })
             .collect();
         Self {
+            biped: BipedBones(crate::STANDARD_BIPED_BONES.map(|part| lookup(&anchors, part))),
             cape,
             cape_key: cape_binding_key(bones),
             anchors,
@@ -74,6 +91,7 @@ impl ActorAttachmentBindings {
     /// Counts both boxed arrays and every owned name for shared plan admission.
     pub fn retained_bytes(&self) -> Option<usize> {
         let Self {
+            biped: _,
             cape_key: _,
             cape,
             anchors,

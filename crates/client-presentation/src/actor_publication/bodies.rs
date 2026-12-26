@@ -51,7 +51,7 @@ pub(super) type RemoteSkinLayers =
 /// frame does not reallocate it, and what stays valid until an actor's own state changes.
 #[derive(Default)]
 pub(super) struct BodyScratch {
-    java_posed: Vec<java::Posed>,
+    java_posed: java::PosedPlayers,
     remote_skin_layers: RemoteSkinLayers,
     remote_equipment: RemoteEquipment,
     envelopes: occlusion::BoneEnvelopes,
@@ -64,7 +64,7 @@ impl BodyScratch {
     /// Remote equipment is kept: it is checked for changes on its next use.
     pub(super) fn recycle(
         &mut self,
-        mut java_posed: Vec<java::Posed>,
+        mut java_posed: java::PosedPlayers,
         mut remote_skin_layers: RemoteSkinLayers,
         remote_equipment: RemoteEquipment,
     ) {
@@ -88,7 +88,7 @@ pub(super) struct SampledBodies<'a> {
     pub local_emote_pose: Option<actor_animation::CustomEmotePose>,
     pub remote_emote_poses:
         bevy::platform::collections::HashMap<u64, actor_animation::CustomEmotePose>,
-    pub java_posed: Vec<java::Posed>,
+    pub java_posed: java::PosedPlayers,
     pub native_body_sampled: bool,
     pub remote_skin_layers: RemoteSkinLayers,
     /// Equipment already resolved for these bodies, for the layers drawn on them.
@@ -188,7 +188,9 @@ pub(super) fn sample<'a>(
                 let queues = !java_mode && remote_players > 0;
                 let mut pending = Vec::with_capacity(if queues { rigged } else { 0 });
                 if let Some(frame) = render_frame.as_mut() {
-                    frame.reserve_layers(rigged);
+                    let java_players = if java_mode { remote_players } else { 0 };
+                    frame.reserve_layers(rigged - java_players);
+                    frame.reserve_java_layers(java_players);
                 }
                 let mut skins = SkinReservations::default();
                 let crowded = SkinReservations::needed(rigged);
@@ -402,7 +404,7 @@ pub(super) fn sample<'a>(
                                     actor,
                                     partial_tick,
                                 );
-                                java_posed.push(java_pose.posed);
+                                java_posed.insert(rig.actor.runtime_id, java_pose.posed);
                             }
                             if local && !first_person && !java_applied && local_emote_pose.is_none()
                             {
@@ -452,7 +454,8 @@ pub(super) fn sample<'a>(
                         let admission_rig = emote_geometry::skin_layer_snapshot(
                             rig,
                             remote_emote_pose.as_ref(),
-                            java::posed(&java_posed, rig.actor.runtime_id)
+                            java_posed
+                                .get(&rig.actor.runtime_id)
                                 .map(|posed| posed.skin_layers.as_slice()),
                             remote_skin_layers
                                 .get(&rig.actor.runtime_id)
@@ -604,7 +607,7 @@ pub(super) fn place_local(
         let local = canonical_local
             .map(|mut local| {
                 place_local_actor_at_render_feet(&mut local, visibility.feet());
-                if java::posed(java_posed, local_runtime_id).is_some() {
+                if java_posed.contains_key(&local_runtime_id) {
                     let sneaking = stream
                         .and_then(|stream| stream.authority().actor(local_runtime_id))
                         .is_some_and(|actor| actor.is_sneaking());
@@ -663,7 +666,7 @@ pub(super) fn place_local(
             );
         }
 
-        let java_death_ticks = java::posed(java_posed, local_runtime_id).and_then(|_| {
+        let java_death_ticks = java_posed.get(&local_runtime_id).and_then(|_| {
             let actor = stream?.authority().actor(local_runtime_id)?;
             Some(f32::from(actor.status.death_time) + partial_tick)
         });

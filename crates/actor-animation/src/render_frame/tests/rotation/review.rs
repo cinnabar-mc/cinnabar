@@ -186,6 +186,84 @@ fn persona_source() -> Arc<render_api::SkinGeometrySource> {
 }
 
 #[test]
+fn java_keeps_controller_and_item_outputs_without_sampling_native_bones() {
+    for local in [false, true] {
+        let context = ActorTickContext {
+            is_local: local,
+            is_local_player: local,
+            skin_geometry: Some(persona_source()),
+            ..Default::default()
+        };
+        let mut compiled = compiled_fixture(180.0);
+        compiled.rig_bindings[0].held_item_scale = Some(3);
+        let (mut store, mut actors) = fixture_with(compiled, 0.0, context.clone());
+        actors.get_mut(&1).unwrap().head_yaw = 90.0;
+        store.advance_tick(&actors, None, local.then_some(1), true, true, |_| {
+            context.clone()
+        });
+        let authored = authored_state(&store);
+        for alpha in [0.25, 0.75] {
+            let frame = || ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], alpha);
+            pose::work::take();
+            let native =
+                crate::render_frame::cache::uncached(|| frame().layers_with_skin(1).unwrap());
+            assert!(pose::work::take().0 > 0);
+            assert!(!native.render[0].pose.is_empty());
+            assert_eq!(native.skin.len(), 1);
+            let mut live = frame();
+            let java = live.java_layers(1).unwrap();
+            assert_java_style(&native, &java);
+            assert!(java.owned_skin_sample().is_none());
+            let item = live.sample_equipment_properties(store.get(1).unwrap());
+            assert_eq!(item.held_item_scale, native.held_item_scale);
+            assert_eq!(pose::work::take(), (0, 0));
+
+            // A native request in the same frame must still get both endpoints.
+            let restored = live.layers_with_skin(1).unwrap();
+            assert_eq!(restored.render, native.render);
+            assert_eq!(restored.skin[0].previous, native.skin[0].previous);
+            assert_eq!(restored.skin[0].current, native.skin[0].current);
+            assert_eq!(authored_state(&store), authored);
+        }
+    }
+}
+
+#[test]
+fn java_replays_native_clips_that_write_controller_inputs() {
+    let mut compiled = compiled_fixture(180.0);
+    compiled.animation_keyframes[0].expressions[1] = Some(0);
+    let (mut store, mut actors) = fixture_with(compiled, 0.0, Default::default());
+    actors.get_mut(&1).unwrap().head_yaw = 90.0;
+    store.advance_tick(&actors, None, None, true, true, |_| Default::default());
+    let frame = || ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.5);
+    let expected = crate::render_frame::cache::uncached(|| frame().layers_with_skin(1).unwrap());
+    pose::work::take();
+    let actual = frame().java_layers(1).unwrap();
+    assert!(pose::work::take().0 > 0);
+    assert_eq!(actual.render, expected.render);
+}
+
+#[test]
+fn persona_layer_can_follow_a_rig_bone_missing_from_the_uploaded_body() {
+    let sample = |source| {
+        let context = ActorTickContext {
+            skin_geometry: Some(source),
+            ..Default::default()
+        };
+        let (mut store, mut actors) = fixture_with(compiled_fixture(180.0), 0.0, context.clone());
+        actors.get_mut(&1).unwrap().head_yaw = 90.0;
+        store.advance_tick(&actors, None, None, true, true, |_| context.clone());
+        let rig = store.get(1).unwrap();
+        assert_ne!(rig.skin_layers[0].previous, rig.skin_layers[0].current);
+        Arc::clone(&rig.skin_layers[0].current)
+    };
+    let mut source = persona_source();
+    Arc::make_mut(&mut source).geometry_data =
+        source.geometry_data.replacen("rightitem", "body", 1).into();
+    assert_eq!(sample(source), sample(persona_source()));
+}
+
+#[test]
 fn retained_remote_persona_shares_the_original_sample() {
     let context = ActorTickContext {
         skin_geometry: Some(persona_source()),

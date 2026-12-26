@@ -72,6 +72,12 @@ fn overlay_files(masked: bool, authored_armor: bool) -> Vec<(Box<str>, Vec<u8>)>
     files
 }
 
+enum PlayerPose {
+    Bedrock,
+    Java,
+    JavaAfterNativeSample,
+}
+
 /// Runs local or remote publication with the same Java pose marker used by normal assembly.
 #[expect(
     clippy::too_many_arguments,
@@ -85,7 +91,7 @@ fn publish_overlay(
     state: &mut ActorFrameState,
     local: bool,
     profile: CombatVisuals,
-    java_mode: bool,
+    pose: PlayerPose,
     partial_tick: f32,
     remote_equipment: &mut equipment::RemoteEquipment,
 ) -> ActorPresentationBatch {
@@ -99,8 +105,8 @@ fn publish_overlay(
     let mut body =
         crate::presentation::actors::actor_rig_presentation(&rig, actor, None, partial_tick)
             .unwrap();
-    let mut java_posed = Vec::new();
-    if java_mode {
+    let mut java_posed = java::PosedPlayers::default();
+    if !matches!(pose, PlayerPose::Bedrock) {
         let third = java::third_person(
             stream,
             &rig,
@@ -112,7 +118,7 @@ fn publish_overlay(
         )
         .expect("the original player fixture supports Java posing");
         java::apply_pose(&mut body, &third.bones, local, actor, partial_tick);
-        java_posed.push(third.posed);
+        java_posed.insert(actor.runtime_id, third.posed);
     }
     body.submission.overlay_rgba8 = pack_overlay_rgba8(INHERITED);
     body.submission.light = baseline_light();
@@ -122,6 +128,9 @@ fn publish_overlay(
         crate::presentation::actors::select_actor_presentations(1, false, None, [body])
     };
     let mut frame = authority.actor_render_frame(partial_tick);
+    if matches!(pose, PlayerPose::JavaAfterNativeSample) {
+        frame.layers_with_skin(2).unwrap();
+    }
     state.layer_poses.begin_frame();
     layers::attach(
         &mut batch,
@@ -257,7 +266,7 @@ fn primary_player_lighting_reaches_held_and_worn_equipment_without_masking_their
                             &mut state,
                             local,
                             profile,
-                            false,
+                            PlayerPose::Bedrock,
                             1.0,
                             &mut Default::default(),
                         );
@@ -374,7 +383,11 @@ fn inherited_and_authored_overlays_preserve_unmasked_worn_categories_for_each_pr
                                     &mut state,
                                     local,
                                     profile,
-                                    java_mode,
+                                    if java_mode {
+                                        PlayerPose::Java
+                                    } else {
+                                        PlayerPose::Bedrock
+                                    },
                                     1.0,
                                     &mut Default::default(),
                                 );
@@ -496,7 +509,7 @@ fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
                     &mut state,
                     local,
                     profile,
-                    false,
+                    PlayerPose::Bedrock,
                     partial_tick,
                     &mut Default::default(),
                 );
@@ -668,6 +681,56 @@ fn fully_equipped() -> (
     (stream, entities, runtime, pages, state)
 }
 
+#[test]
+fn java_attachment_transforms_match_publication_with_a_full_native_sample() {
+    let (mut stream, entities, mut runtime, pages, mut state) = fully_equipped();
+    for (step, wings) in [false, true, false].into_iter().enumerate() {
+        stream
+            .submit(
+                7 + step as u64,
+                WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                    runtime_id: 2,
+                    dimension: 0,
+                    tick: step as u64,
+                    metadata: Arc::from([protocol::ActorMetadata {
+                        key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                        value: protocol::ActorMetadataValue::Flags(if wings {
+                            1 << protocol_ids::ActorFlag::Sneaking.wire_value()
+                        } else {
+                            0
+                        }),
+                    }]),
+                    properties: Arc::from([]),
+                })),
+            )
+            .unwrap();
+        stream.advance_actor_interpolation_ticks(1);
+        for alpha in [0.25, 0.75] {
+            let mut publish = |pose| {
+                publish_overlay(
+                    &stream,
+                    &entities,
+                    &mut runtime,
+                    &pages,
+                    &mut state,
+                    false,
+                    CombatVisuals::Modern,
+                    pose,
+                    alpha,
+                    &mut Default::default(),
+                )
+            };
+            let expected = publish(PlayerPose::JavaAfterNativeSample);
+            let actual = publish(PlayerPose::Java);
+            assert_eq!(actual.submissions, expected.submissions);
+            assert_eq!(equipment_draws(&actual), equipment_draws(&expected));
+            let worn = drawn(&actual, equipment::ELYTRA_LAYER);
+            assert_category(&actual, Some(worn.input.rig), wings);
+            drawn(&actual, equipment::LAYER_MAIN_HAND);
+        }
+    }
+}
+
 /// All six pieces draw from one resolution, exactly as the local path draws the same stacks.
 #[test]
 fn a_fully_equipped_remote_player_resolves_its_equipment_once() {
@@ -683,7 +746,7 @@ fn a_fully_equipped_remote_player_resolves_its_equipment_once() {
                 &mut state,
                 local,
                 profile,
-                false,
+                PlayerPose::Bedrock,
                 1.0,
                 &mut Default::default(),
             );
@@ -725,7 +788,7 @@ fn a_live_profile_switch_restyles_worn_armor() {
             &mut state,
             false,
             profile,
-            false,
+            PlayerPose::Bedrock,
             1.0,
             &mut Default::default(),
         );
@@ -773,7 +836,11 @@ fn layers_reuse_resolved_equipment_but_not_its_measured_grip() {
             &mut state,
             false,
             CombatVisuals::Modern,
-            java_mode,
+            if java_mode {
+                PlayerPose::Java
+            } else {
+                PlayerPose::Bedrock
+            },
             1.0,
             &mut remote,
         );
