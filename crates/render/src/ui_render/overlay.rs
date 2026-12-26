@@ -614,26 +614,32 @@ pub(crate) fn ui_overlay(
         .upgrade()
         .filter(|input| Some(input.revision) == gpu.accepted_revision);
     let profile = world.get_resource::<super::profile::UiProfile>();
-    // A leading invert whose pixels the deferred layer never covers draws in the final
-    // composite's pass instead of its own; see `deferred_invert`.
-    let postponed = super::deferred_invert::plan(
-        &plan,
-        &batches,
-        &super::deferred_invert::PlanInputs {
-            world,
-            view: view_entity,
-            view_target,
-            target,
-            layer,
-            gpu,
-            cache: pipeline_cache,
-            invert: *invert,
-            publication: publication.as_deref(),
-            full_viewport: viewport.is_none(),
-            output_extent,
-            skip: skip.as_ref(),
-        },
-    );
+    // Leading inverts can draw in order on the acquired scene without an intermediate layer.
+    let direct = world
+        .get::<crate::scene_target::SceneTarget>(view_entity)
+        .and_then(|scene| scene.direct_output());
+    let postponed = if direct.is_some() {
+        None
+    } else {
+        super::deferred_invert::plan(
+            &plan,
+            &batches,
+            &super::deferred_invert::PlanInputs {
+                world,
+                view: view_entity,
+                view_target,
+                target,
+                layer,
+                gpu,
+                cache: pipeline_cache,
+                invert: *invert,
+                publication: publication.as_deref(),
+                full_viewport: viewport.is_none(),
+                output_extent,
+                skip: skip.as_ref(),
+            },
+        )
+    };
     // Alpha batches blend in the gamma-space layer; an invert batch (the
     // crosshair) must see the scene, so the layer composites before it.
     let raster_count = plan.layer_count();
@@ -842,7 +848,8 @@ pub(crate) fn ui_overlay(
                 // HUD layers and invert batches share the current resolved scene texture.
                 let attachments = [Some(
                     bevy::render::render_resource::RenderPassColorAttachment {
-                        view: target.main_texture_view(),
+                        view: direct
+                            .map_or_else(|| target.main_texture_view(), |output| &output.linear),
                         depth_slice: None,
                         resolve_target: None,
                         ops: Operations {

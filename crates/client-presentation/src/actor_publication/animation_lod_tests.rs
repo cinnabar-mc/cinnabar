@@ -79,10 +79,11 @@ fn walk(paced: bool) -> (Vec<Vec<String>>, usize) {
             stream.advance_actor_interpolation_ticks(1);
         }
         let alpha = 0.1 + step as f32 * 0.3;
-        caches.animation_lod = paced.then_some(actor_animation::AnimationLod {
-            frame: u64::from(frame),
-            crowd: PLAYERS as usize,
-        });
+        caches.animation_lod = paced.then_some(actor_animation::AnimationLod::at_fps(
+            u64::from(frame),
+            PLAYERS as usize,
+            60,
+        ));
         let (sampled, _) = caches.sample(&stream, &artwork, alpha);
         assert_eq!(sampled.remotes.len(), PLAYERS as usize, "frame {frame}");
         spent += actor_animation::MAX_MOLANG_OPS_PER_RENDER_FRAME

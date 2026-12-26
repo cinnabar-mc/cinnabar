@@ -57,11 +57,15 @@ pub(crate) fn scene_opaque<const AFTER_PACK: bool>(
     if phases.is_none() && !draws_sky {
         return;
     }
-    let color = scene.map_or_else(
-        || target.get_color_attachment(),
-        |scene| scene.color_attachment(target, false),
+    let (color, depth) = scene.map_or_else(
+        || {
+            (
+                target.get_color_attachment(),
+                depth.get_attachment(StoreOp::Store),
+            )
+        },
+        |scene| scene.world_attachments(target, depth, false, super::WorldPass::Opaque),
     );
-    let depth = depth.get_attachment(StoreOp::Store);
     let viewport = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution).map(
         |viewport| {
             crate::render_bounds::viewport(&viewport, crate::render_bounds::extent(color.view))
@@ -201,8 +205,12 @@ pub(crate) fn scene_finish(
 /// resolve: tonemapping and bloom only run for HDR cameras, and FXAA when enabled. Shader packs
 /// and render scale keep it too.
 pub(super) fn resolves_lazily(world: &World, view: Entity) -> bool {
-    world.contains_resource::<super::resolve_lut::ResolveLut>()
-        && world.contains_resource::<crate::ui_render::composite::output::UiPresentInstalled>()
+    world.contains_resource::<super::resolve_lut::ResolveLut>() && plain_output(world, view)
+}
+
+/// Stock post-processing and scaled cameras require Bevy's resolved main texture.
+pub(super) fn plain_output(world: &World, view: Entity) -> bool {
+    world.contains_resource::<crate::ui_render::composite::output::UiPresentInstalled>()
         && world
             .get::<ExtractedCamera>(view)
             .is_some_and(|camera| !camera.hdr)

@@ -80,7 +80,7 @@ impl UiTiles {
     }
 
     /// Marks a nonempty half-open rectangle, clipping model bounds at the grid edges.
-    fn mark(&mut self, rect: UiScissor) {
+    pub(super) fn mark(&mut self, rect: UiScissor) {
         let first = rect.x / Self::SIDE;
         let top = rect.y / Self::SIDE;
         if first >= Self::SIDE || top >= Self::SIDE {
@@ -92,6 +92,17 @@ impl UiTiles {
         for row in &mut self.0[top as usize..=bottom as usize] {
             *row |= bits.to_le();
         }
+    }
+
+    /// One instance per visible grid cell, or zero when the whole layer is empty.
+    pub(super) fn sparse_instances(&self, extent: [u32; 2]) -> Option<u32> {
+        let [cols, rows] = extent.map(|n| n.div_ceil(Self::SIDE));
+        if cols == 0 || rows == 0 || cols > Self::SIDE || rows > Self::SIDE {
+            return None;
+        }
+        let cells = cols * rows;
+        let occupied = self.0.iter().map(|row| row.count_ones()).sum::<u32>();
+        (occupied * 100 <= cells * 35).then_some(if occupied == 0 { 0 } else { cells })
     }
 
     /// Pairs of rows form the composite uniform's 16-byte vectors.

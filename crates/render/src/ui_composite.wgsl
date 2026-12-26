@@ -12,10 +12,16 @@
 @group(0) @binding(5) var<uniform> ui_tiles: array<vec4<u32>, 32>;
 @group(0) @binding(6) var linear_samples: texture_multisampled_2d<f32>;
 
-fn occupied(pixel: vec2<i32>) -> bool {
-    let tile = min(vec2<u32>(pixel) >> vec2(6u), vec2(63u));
+const TILE_SHIFT = 6u;
+const TILE_SIDE = 1u << TILE_SHIFT;
+
+fn occupied_tile(tile: vec2<u32>) -> bool {
     let word = ui_tiles[tile.y >> 1u][(tile.y & 1u) * 2u + (tile.x >> 5u)];
     return (word & (1u << (tile.x & 31u))) != 0u;
+}
+
+fn occupied(pixel: vec2<i32>) -> bool {
+    return occupied_tile(min(vec2<u32>(pixel) >> vec2(TILE_SHIFT), vec2(TILE_SIDE - 1u)));
 }
 
 fn tiled_ui(pixel: vec2<i32>) -> vec4<f32> {
@@ -30,6 +36,26 @@ fn tiled_ui(pixel: vec2<i32>) -> vec4<f32> {
 fn composite_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let corner = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
     return vec4<f32>(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// Empty cells have zero area and launch no fragments.
+@vertex
+fn tile_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4<f32> {
+    let size = textureDimensions(ui_layer, 0);
+    let columns = (size.x + TILE_SIDE - 1u) >> TILE_SHIFT;
+    let tile = vec2(instance % columns, instance / columns);
+    if !occupied_tile(tile) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let corner = vec2(vertex & 1u, vertex >> 1u);
+    let pixel = min((tile + corner) * TILE_SIDE, size);
+    let uv = vec2<f32>(pixel) / vec2<f32>(size);
+    return vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}
+
+@fragment
+fn tile_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(ui_layer, vec2<i32>(position.xy), 0);
 }
 
 fn srgb_to_linear(srgb: vec3<f32>) -> vec3<f32> {

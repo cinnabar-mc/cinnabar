@@ -417,6 +417,50 @@ fn remote_animation_windows_expire_from_the_original_sample_and_respect_live_cha
 }
 
 #[test]
+fn remote_pose_rates_follow_elapsed_time_even_inside_the_alpha_reuse_window() {
+    // Keep a single snapshot so the tint identifies every sample independently of tick wakes.
+    for (fps, display, distance, expected) in [
+        (60, 60, 8.0, 60),
+        (120, 120, 8.0, 120),
+        (144, 144, 8.0, 144),
+        (240, 240, 8.0, 240),
+        (360, 360, 8.0, 360),
+        (900, 0, 8.0, 240),
+        (900, 144, 8.0, 240),
+        (900, 360, 8.0, 360),
+        (900, 360, 20.0, 30),
+        (900, 360, 60.0, 12),
+    ] {
+        let (mut store, actors) = moving_fixture();
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+        let tracked = Snapshots(&actors, 1);
+        let mut samples = 0;
+        for index in 0..=fps {
+            let alpha = (index + 1) as f32 / (fps + 2) as f32;
+            let mut frame =
+                ActorRenderFrame::new(&store, &tracked, [0.0; 2], [0.0, 0.0, distance], alpha);
+            frame.set_animation_lod(AnimationLod {
+                refresh: render_model::FrameRate::from_hz(display),
+                ..AnimationLod::at_fps(u64::from(index), 1, fps)
+            });
+            frame.sample_remote_players(&[1]);
+            let fresh = frame.layers_with_skin(1).unwrap().render[0].color[0] == alpha;
+            assert_eq!(fresh, frame.animation_work().held == 0, "frame {index}");
+            if index > 0 && fresh {
+                samples += 1;
+            }
+        }
+        assert_eq!(
+            samples, expected,
+            "{fps} FPS, {display} Hz, {distance} blocks"
+        );
+        assert_eq!(store.frame_fallbacks(), 0);
+    }
+}
+
+#[test]
 fn a_turning_camera_resamples_only_remote_players_whose_layers_read_it() {
     let sample = |store: &ActorAnimationStore, actors: &HashMap<u64, TestActor>, camera, alpha| {
         let tracked = Snapshots(actors, 1);
@@ -576,6 +620,58 @@ fn remote_batch_reuses_an_idle_players_spear_and_shield_pose() {
     let first = remote_layer(&store, &actors, camera, 0.2);
     assert_eq!(first.color[0], 0.2);
     assert_eq!(remote_layer(&store, &actors, camera, 0.25), first);
+}
+
+#[test]
+fn urgent_remote_batches_sample_every_frame_at_900_fps() {
+    use protocol_ids::{ActorDataKey, ActorFlag};
+
+    for action in [
+        "local",
+        "first person",
+        "targeted",
+        "swing",
+        "hurt",
+        "using item",
+        "riding",
+    ] {
+        let (mut store, mut actors) = moving_fixture();
+        let actor = actors.get_mut(&1).unwrap();
+        match action {
+            "swing" => store.start_swing(1, ACTOR_SWING_TICKS, ACTOR_SWING_TICKS),
+            "hurt" => actor.status.hurt_time = 3,
+            "using item" => {
+                actor.metadata.insert(
+                    ActorDataKey::Flags.wire_value(),
+                    ActorMetadataValue::Flags(1 << ActorFlag::UsingItem.wire_value()),
+                );
+            }
+            _ => {}
+        }
+        for _ in 0..3 {
+            store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+                is_local: action == "local",
+                is_local_first_person: action == "first person",
+                is_riding: action == "riding",
+                ..Default::default()
+            });
+        }
+        let tracked = Snapshots(&actors, 1);
+        let camera = [0.0, 0.0, if action == "targeted" { -60.0 } else { 60.0 }];
+        let frames = 900 / simulation_clock::TICKS_PER_SECOND;
+        for index in 0..frames {
+            let alpha = (index + 1) as f32 / (frames + 1) as f32;
+            let mut frame = ActorRenderFrame::new(&store, &tracked, [0.0; 2], camera, alpha);
+            frame.set_animation_lod(AnimationLod::at_fps(u64::from(index), 1, 900));
+            frame.sample_remote_players(&[1]);
+            assert_eq!(frame.animation_work().held, 0, "{action}, frame {index}");
+            assert_eq!(
+                frame.layers_with_skin(1).unwrap().render[0].color[0],
+                alpha,
+                "{action}, frame {index}"
+            );
+        }
+    }
 }
 
 #[test]

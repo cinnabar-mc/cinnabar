@@ -100,6 +100,7 @@ fn tiles_round_outward_then_apply_half_open_scissors() {
     let mut clipped = UiTiles::EMPTY;
     clipped.0[1] = 2_u64.to_le();
     assert_eq!(UiTiles::coverage(&input), clipped);
+    assert_eq!(clipped.sparse_instances([129, 65]), Some(6));
     assert_eq!(
         UiTiles::coverage(&moved(&input, [-256.0; 2])),
         UiTiles::EMPTY
@@ -126,6 +127,7 @@ fn tile_words_keep_distant_quads_separate_and_clip_partial_screen_edges() {
     assert_eq!(UiTiles::coverage(&input), expected);
     let corner = hud_quad([4095.0, 4095.0, 4200.0, 4200.0], [4096; 2]);
     let mask = UiTiles::coverage(&corner);
+    assert_eq!(mask.sparse_instances([4096; 2]), Some(4096));
     assert_eq!(mask.bytes().last(), Some(&0x80));
     assert_eq!(mask.bytes().iter().filter(|&&b| b != 0).count(), 1);
 }
