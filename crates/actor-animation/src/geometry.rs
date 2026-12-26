@@ -126,10 +126,10 @@ pub(super) fn resolve_binding(
     let controllers = plan.controllers.to_vec();
     let mut motion = MotionState::spawn(actor.body_yaw(), actor.head_yaw());
     motion.horse = super::horse::AnimationState::new(random_seed);
-    let samples_camera_poses = plan.camera;
+    let may_sample_camera = plan.camera;
     let samples_swing_poses = plan.swing;
     // Live camera, swing and authored motion inputs need retained tick endpoints.
-    let motion_sampling = (samples_camera_poses
+    let motion_sampling = (may_sample_camera
         || samples_swing_poses
         || render_frame::sampling::needs_motion_sampling(assets, rig_binding)
         || actor.is_creeper()
@@ -196,7 +196,7 @@ pub(super) fn resolve_binding(
             actor.entity_fact().native_class,
         ),
         samples_render_frames: plan.frames,
-        samples_camera_poses,
+        may_sample_camera,
         presentation_expressions: plan.presentation,
         samples_swing_poses,
         motion_sampling,
@@ -605,10 +605,10 @@ fn reselect_geometry_with_checkpoint(
     let checkpoint =
         matches!(mode, GeometrySelectionMode::Preview).then(|| GeometryCheckpoint::capture(state));
     state.rig = EntityRigId(rig_id);
-    state.samples_camera_poses = plan.camera;
+    state.may_sample_camera = plan.camera;
     state.presentation_expressions = plan.presentation;
     state.samples_swing_poses = plan.swing;
-    state.motion_sampling = (state.samples_camera_poses
+    state.motion_sampling = (state.may_sample_camera
         || state.samples_swing_poses
         || render_frame::sampling::needs_motion_sampling(assets, state.rig_binding)
         || actor.is_creeper()

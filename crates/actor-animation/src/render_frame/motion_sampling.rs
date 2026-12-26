@@ -20,6 +20,7 @@ pub(crate) struct MotionSampling {
     weighted_symbols: Box<[u32]>,
     timed_symbols: Box<[u32]>,
     render_writes: bool,
+    pub(super) camera_output: bool,
     queries: Box<[u32]>,
     properties: bool,
     selection_effects: bool,
@@ -181,7 +182,11 @@ impl MotionSampling {
             })
             .map(|clip| clip.symbol)
             .collect();
-        let render_writes = super::sampling::render_output_expressions(assets, rig)
+        let outputs = super::sampling::render_output_expressions(assets, rig);
+        let camera_output = outputs
+            .iter()
+            .any(|&id| layout.expression_inputs(id as usize).camera);
+        let render_writes = outputs
             .into_iter()
             .any(|expression| has_effects(assets, expression));
         let rig_scale = assets.rig_bindings()[rig]
@@ -193,6 +198,7 @@ impl MotionSampling {
             uses_rotation,
             uses_walk,
             render_writes,
+            camera_output,
             queries: freeze(queries),
             properties,
             selection_effects,
@@ -219,6 +225,7 @@ impl MotionSampling {
             uses_rotation: _,
             uses_walk: _,
             render_writes: _,
+            camera_output: _,
             properties: _,
             selection_effects: _,
             rig_scale: _,

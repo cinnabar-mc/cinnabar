@@ -70,6 +70,11 @@ fn every_consumer_of_a_frame_shares_one_sample() {
         assert!(std::ptr::eq(&*body, &*first.layers_with_skin(1).unwrap()));
     }
     assert_eq!(first.remaining_ops(), remaining);
+    let mut replay = frame(0.25);
+    replay.reserve_layers(1);
+    let (again, allocations) = test_alloc::measure(|| replay.layers_with_skin(1).unwrap());
+    assert_eq!(allocations, test_alloc::Allocations::default());
+    assert!(std::ptr::eq(&*body, &*again));
     let mut later = frame(0.75);
     let later = later.layers_with_skin(1).unwrap();
     assert!(!std::ptr::eq(&*body, &*later));
@@ -556,6 +561,21 @@ fn a_turn_after_a_reused_camera_pose_resamples_remote_bones() {
     assert_ne!(exact.pose, first.pose);
     assert_eq!(turned, exact);
     assert_eq!(store.frame_fallbacks(), 0);
+}
+
+#[test]
+fn remote_batch_reuses_an_idle_players_spear_and_shield_pose() {
+    let (mut store, actors) = moving_fixture();
+    store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+        main_hand: Some("minecraft:iron_spear".into()),
+        main_hand_is_spear: true,
+        off_hand: Some("minecraft:shield".into()),
+        ..Default::default()
+    });
+    let camera = ([0.0; 2], [0.0, 0.0, 90.0]);
+    let first = remote_layer(&store, &actors, camera, 0.2);
+    assert_eq!(first.color[0], 0.2);
+    assert_eq!(remote_layer(&store, &actors, camera, 0.25), first);
 }
 
 #[test]

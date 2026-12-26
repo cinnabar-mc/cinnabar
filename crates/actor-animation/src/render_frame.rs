@@ -21,7 +21,7 @@ use motion_endpoint::{MotionEndpoint, MotionEndpointState};
 pub use schedule::lod::{AnimationLod, AnimationWork};
 
 /// Completed slices stay borrowed; sampled layers own only their frame's changed pose data.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ActorRenderLayers<'a> {
     pub render: Cow<'a, [RenderTextureLayer]>,
     pub visibility: RenderVisibility,
@@ -39,31 +39,86 @@ pub struct SharedRenderLayers<'a>(SharedSample<'a>);
 
 #[derive(Clone)]
 enum SharedSample<'a> {
-    /// Borrows every slice.
-    Completed(ActorRenderLayers<'a>),
-    /// Owns slices sampled this frame.
+    /// Borrowed tick layers or an unshared result for a caller-owned buffer.
+    Inline(ActorRenderLayers<'a>),
+    /// Mixed samples can still borrow the tick's persona.
     Sampled(Arc<ActorRenderLayers<'a>>),
+    Owned(Arc<ActorRenderLayers<'static>>),
 }
 
 impl<'a> SharedRenderLayers<'a> {
+    /// Only the single-consumer API needs an independently mutable copy.
+    fn retained(
+        layers: Arc<ActorRenderLayers<'static>>,
+        state: &'a ActorRigState,
+        render: Option<&mut Vec<RenderTextureLayer>>,
+    ) -> Self {
+        let Some(render) = render else {
+            return Self(SharedSample::Owned(layers));
+        };
+        render.clear();
+        render.extend_from_slice(&layers.render);
+        Self(SharedSample::Inline(ActorRenderLayers {
+            render: Cow::Owned(std::mem::take(render)),
+            skin: match &layers.skin {
+                Cow::Borrowed(_) => Cow::Borrowed(state.skin.layers.as_slice()),
+                Cow::Owned(skin) => Cow::Owned(skin.clone()),
+            },
+            visibility: layers.visibility,
+            held_item_scale: layers.held_item_scale,
+            head_rotation: layers.head_rotation,
+        }))
+    }
+
+    /// Keeps sampled persona layers alive after the frame's actor borrow ends.
+    pub fn owned_skin_sample(&self) -> Option<SharedRenderLayers<'static>> {
+        match &self.0 {
+            SharedSample::Owned(layers) if matches!(layers.skin, Cow::Owned(_)) => {
+                Some(SharedRenderLayers(SharedSample::Owned(Arc::clone(layers))))
+            }
+            _ => None,
+        }
+    }
+
     /// The sample itself, copied only while another consumer still shares it.
     pub(crate) fn unwrap_or_clone(self) -> ActorRenderLayers<'a> {
         match self.0 {
-            SharedSample::Completed(layers) => layers,
+            SharedSample::Inline(layers) => layers,
             SharedSample::Sampled(layers) => Arc::unwrap_or_clone(layers),
+            SharedSample::Owned(layers) => Arc::unwrap_or_clone(layers),
         }
     }
 }
 
 impl<'a> From<ActorRenderLayers<'a>> for SharedRenderLayers<'a> {
     fn from(layers: ActorRenderLayers<'a>) -> Self {
-        let sampled =
-            matches!(layers.render, Cow::Owned(_)) || matches!(layers.skin, Cow::Owned(_));
-        Self(if sampled {
-            SharedSample::Sampled(Arc::new(layers))
-        } else {
-            SharedSample::Completed(layers)
+        Self(match layers {
+            ActorRenderLayers {
+                render: Cow::Owned(render),
+                skin: Cow::Owned(skin),
+                visibility,
+                held_item_scale,
+                head_rotation,
+            } => SharedSample::Owned(Arc::new(ActorRenderLayers {
+                render: Cow::Owned(render),
+                skin: Cow::Owned(skin),
+                visibility,
+                held_item_scale,
+                head_rotation,
+            })),
+            ActorRenderLayers {
+                render: Cow::Borrowed(_),
+                skin: Cow::Borrowed(_),
+                ..
+            } => SharedSample::Inline(layers),
+            _ => SharedSample::Sampled(Arc::new(layers)),
         })
+    }
+}
+
+impl AsRef<[SkinRenderLayer]> for SharedRenderLayers<'_> {
+    fn as_ref(&self) -> &[SkinRenderLayer] {
+        &self.skin
     }
 }
 
@@ -72,8 +127,9 @@ impl<'a> std::ops::Deref for SharedRenderLayers<'a> {
 
     fn deref(&self) -> &Self::Target {
         match &self.0 {
-            SharedSample::Completed(layers) => layers,
+            SharedSample::Inline(layers) => layers,
             SharedSample::Sampled(layers) => layers,
+            SharedSample::Owned(layers) => layers,
         }
     }
 }
@@ -172,17 +228,7 @@ impl<'a> ActorRenderFrame<'a> {
         else {
             return true;
         };
-        !state.initialized
-            || state
-                .layer_models
-                .skeletons
-                .first_key_value()
-                .is_some_and(|(geometry, _)| *geometry != base.geometry)
-            || state
-                .layer_models
-                .skeletons
-                .last_key_value()
-                .is_some_and(|(geometry, _)| *geometry != base.geometry)
+        state.may_replace_geometry(base.geometry)
     }
 
     /// Samples one actor's layers against the frame's shared expression budget.
@@ -193,8 +239,8 @@ impl<'a> ActorRenderFrame<'a> {
         runtime_id: u64,
         remaining_ops: &mut usize,
         request: layers::Request,
-    ) -> Option<ActorRenderLayers<'a>> {
-        store.render_layers_reusing(
+    ) -> Option<SharedRenderLayers<'a>> {
+        store.sample_layers(
             actors.animated_actor(runtime_id)?,
             alpha,
             camera_rotation,
@@ -202,7 +248,7 @@ impl<'a> ActorRenderFrame<'a> {
             remaining_ops,
             true,
             request,
-            &mut Vec::new(),
+            None,
         )
     }
 
@@ -232,7 +278,6 @@ impl<'a> ActorRenderFrame<'a> {
                     &mut self.remaining_ops,
                     request,
                 )
-                .map(SharedRenderLayers::from)
             })
             .as_ref()
     }
@@ -369,7 +414,6 @@ pub(super) struct FrameState {
     pub previous_rotation: ActorTickInput,
     /// Previous simulation tick for walk sampling, kept even where rotation is not sampled.
     pub previous_walk: ActorTickInput,
-    pub samples_camera_poses: bool,
     pub samples_swing_poses: bool,
     /// Completed selection and clock writes feed independently sampled layer channels.
     pub selection_effects: evaluation::MolangEffects,
@@ -418,6 +462,15 @@ impl FrameSamplingCache {
 }
 
 impl FrameState {
+    /// Both endpoints contribute until the renderer finishes blending the tick pair.
+    fn samples_camera_poses(&self) -> bool {
+        self.motion.samples_camera_poses
+            || self
+                .previous_motion
+                .as_ref()
+                .is_some_and(|motion| motion.samples_camera_poses)
+    }
+
     fn samples_rig_scale(&self, actor: &dyn AnimatedActor) -> bool {
         (self.needs_swell_sampling(actor)
             || self.needs_rotation_sampling()

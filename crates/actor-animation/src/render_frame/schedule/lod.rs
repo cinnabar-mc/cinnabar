@@ -172,11 +172,16 @@ impl ActorRenderFrame<'_> {
         if context.is_local
             || context.is_local_player
             || context.is_local_first_person
-            || frame.samples_camera_poses
+            || frame.samples_camera_poses()
+            || frame
+                .motion
+                .sampling
+                .as_ref()
+                .is_some_and(|plan| plan.camera_output)
             || frame.samples_rig_scale(actor)
             || layers_follow_frame(store, state, frame, actor)
         {
-            return request;
+            return layers::Request::Layers;
         }
         let drawn = Paced {
             frame: pacing.lod.frame,
@@ -198,6 +203,7 @@ impl ActorRenderFrame<'_> {
             return layers::Request::Held;
         }
         match request {
+            layers::Request::Remote(_) if subject.urgent => layers::Request::Layers,
             layers::Request::Layers if tier != AnimationTier::High => layers::Request::Paced,
             request => request,
         }
@@ -244,13 +250,7 @@ fn subject(
     Subject {
         distance_squared,
         centred: along >= CENTRE_COSINE * distance_squared.sqrt(),
-        urgent: targeted
-            || context.is_riding
-            || actor.is_dead()
-            || actor.shows_damage()
-            || actor.hurt_time() > 0
-            || actor.is_using_item()
-            || state.remote_swing().is_some(),
+        urgent: targeted || state.urgent_pose(actor, context),
     }
 }
 

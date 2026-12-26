@@ -85,7 +85,7 @@ pub(super) struct VariableLayout {
     strings: Box<[Arc<str>]>,
     clip_reads: Vec<Box<[u32]>>,
     clip_inputs: Vec<PresentationReads>,
-    controller_inputs: Vec<PresentationReads>,
+    state_inputs: Vec<PresentationReads>,
     presentation_symbols: Vec<PresentationReads>,
     expression_inputs: Vec<PresentationReads>,
     /// Pure numeric plans bound to this catalog's immutable bytecode and variable slots.
@@ -236,7 +236,7 @@ impl VariableLayout {
                 .collect(),
             clip_reads: Vec::new(),
             clip_inputs: Vec::new(),
-            controller_inputs: Vec::new(),
+            state_inputs: Vec::new(),
             presentation_symbols: Vec::new(),
             expression_inputs: Vec::new(),
             numeric: Vec::new(),

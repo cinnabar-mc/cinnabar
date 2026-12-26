@@ -508,7 +508,7 @@ pub(super) fn evaluate_state(
         actor.is_creeper()
             || sampling.uses_rotation()
             || sampling.uses_walk()
-            || state.samples_camera_poses
+            || state.may_sample_camera
             || state.samples_swing_poses
     });
     let mut render_frame = (pass != EvaluationPass::Effects
@@ -524,11 +524,11 @@ pub(super) fn evaluate_state(
             state.history.iter().rev().nth(1).copied().unwrap_or(input)
         },
         previous_walk: state.history.iter().rev().nth(1).copied().unwrap_or(input),
-        samples_camera_poses: false,
         samples_swing_poses: false,
         selection_effects: evaluation::MolangEffects::default(),
         retained_pose_effects: evaluation::MolangEffects::default(),
         motion: super::render_frame::motion_endpoint::MotionEndpointState {
+            samples_camera_poses: false,
             variables: variables.clone(),
             sampling: state.motion_sampling.clone(),
             queries: if samples_motion {
@@ -703,17 +703,17 @@ pub(super) fn evaluate_state(
         let inputs = super::render_frame::camera::active_pose_inputs(
             layout,
             state.presentation_expressions,
-            &controllers,
+            journal.weights,
             &weighted_clips,
         );
-        frame.samples_camera_poses = state.samples_camera_poses && inputs.camera;
+        frame.motion.samples_camera_poses = inputs.camera;
         frame.samples_swing_poses = state.samples_swing_poses && inputs.swing;
         frame.motion.clips.clone_from(&weighted_clips);
         frame.motion.journal = journal;
         frame.motion.server_effects = server_effects;
         // Camera frames resample endpoint weights, so camera rigs keep controller history.
         if samples_motion
-            && (state.samples_camera_poses
+            && (state.may_sample_camera
                 || state
                     .motion_sampling
                     .as_ref()
@@ -725,7 +725,7 @@ pub(super) fn evaluate_state(
     }
     let pose_capture = render_frame
         .as_ref()
-        .filter(|frame| !frame.samples_camera_poses)
+        .filter(|frame| !frame.motion.samples_camera_poses)
         .map(|_| variables.begin_effects());
     let local = pose::sample_clips_reused(
         &evaluator,

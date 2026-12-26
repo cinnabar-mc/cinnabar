@@ -29,7 +29,7 @@ impl GeometryCheckpoint {
         Self {
             rig: state.rig,
             sampling: [
-                state.samples_camera_poses,
+                state.may_sample_camera,
                 state.samples_swing_poses,
                 state.samples_render_frames,
             ],
@@ -57,7 +57,7 @@ impl GeometryCheckpoint {
     pub(crate) fn restore(self, state: &mut ActorRigState) {
         state.rig = self.rig;
         [
-            state.samples_camera_poses,
+            state.may_sample_camera,
             state.samples_swing_poses,
             state.samples_render_frames,
         ] = self.sampling;

@@ -199,7 +199,7 @@ fn geometry_state(
                 .map_or(0, |pose| pose.as_ptr() as usize),
         ],
         [
-            rig.samples_camera_poses,
+            rig.may_sample_camera,
             rig.samples_swing_poses,
             rig.samples_render_frames,
             rig.reset_pending,

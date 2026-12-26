@@ -24,14 +24,10 @@ pub(crate) fn needs_camera_sampling(
 pub(crate) fn active_pose_inputs(
     layout: &VariableLayout,
     mut expressions: evaluation::PresentationReads,
-    controllers: &[ControllerState],
+    weights: evaluation::PresentationReads,
     clips: &[tick::WeightedClip],
 ) -> evaluation::PresentationReads {
-    for inputs in controllers
-        .iter()
-        .map(|c| layout.controller_inputs(c.controller))
-        .chain(clips.iter().map(|c| layout.clip_inputs(c.clip)))
-    {
+    for inputs in std::iter::once(weights).chain(clips.iter().map(|c| layout.clip_inputs(c.clip))) {
         expressions.frame |= inputs.frame;
         expressions.camera |= inputs.camera;
         expressions.swing |= inputs.swing;
@@ -356,7 +352,7 @@ mod tests {
             assert!(needs_swing_sampling(&assets, &layout, 0, 0, &[]));
             let inputs = presentation_expressions(&assets, &layout, 0, 0);
             assert_eq!(
-                active_pose_inputs(&layout, inputs, &[], &[]).swing,
+                active_pose_inputs(&layout, inputs, Default::default(), &[]).swing,
                 pre_animation
             );
         }

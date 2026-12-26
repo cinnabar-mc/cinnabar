@@ -4,6 +4,12 @@ use assets::*;
 /// A non-player rig whose only frame input is the camera: a controller weight reads the camera
 /// pitch when `controller`, otherwise the clip reads the camera distance.
 fn camera_rig(controller: bool) -> Arc<RuntimeEntityAssets> {
+    let compiled = camera_compiled(controller);
+    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+}
+
+/// Binds the camera to either the controller weight or the clip's rotation.
+fn camera_compiled(controller: bool) -> CompiledEntityAssets {
     let scalar = crate::test_support::scalar;
     let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
     compiled.rig_bindings[0].initialize = None;
@@ -112,7 +118,99 @@ fn camera_rig(controller: bool) -> Arc<RuntimeEntityAssets> {
         }]
         .into();
     }
-    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+    compiled
+}
+
+/// Landing switches from a camera-weighted clip to the same clip at a fixed weight.
+fn assert_camera_endpoints(on_ground: [bool; 3], [previous, current]: [bool; 2]) {
+    let mut compiled = camera_compiled(true);
+    compiled.symbols[0].identifier = "minecraft:player".into();
+    compiled.controllers[0].state_count = 2;
+    compiled.molang_symbols[3].identifier = "query.is_on_ground".into();
+    compiled.controller_states[0].transition_count = 1;
+    compiled.controller_transitions = vec![EntityControllerTransition {
+        target_state: 1,
+        condition: 2,
+    }]
+    .into();
+    let mut states = compiled.controller_states.to_vec();
+    states.push(EntityControllerState {
+        name: 1,
+        first_animation: 1,
+        first_transition: 1,
+        animation_count: 1,
+        ..Default::default()
+    });
+    compiled.controller_states = states.into();
+    let mut animations = compiled.controller_animations.to_vec();
+    animations.push(EntityControllerAnimation {
+        target: EntityControllerAnimationTarget::Clip(0),
+        weight: None,
+        alias: None,
+    });
+    compiled.controller_animations = animations.into();
+    let assets = RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+    let mut store = ActorAnimationStore::with_assets(Arc::new(assets));
+    let actor = TestActor {
+        kind: ActorKind::Player {
+            uuid: [1; 16],
+            username: "player".into(),
+        },
+        position: [60.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    store.insert(1, 0, &actor);
+    let mut actors = HashMap::from([(1, actor)]);
+    for grounded in on_ground {
+        actors.get_mut(&1).unwrap().on_ground = Some(grounded);
+        store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+            camera_rotation: [10.0, 0.0],
+            ..Default::default()
+        });
+    }
+    let rig = store.rigs.values().next().unwrap();
+    let frame = rig.render_frame.as_ref().unwrap();
+    assert!(rig.may_sample_camera);
+    assert_eq!(
+        frame.previous_motion.as_ref().unwrap().samples_camera_poses,
+        previous
+    );
+    assert_eq!(frame.motion.samples_camera_poses, current);
+    let live = previous || current;
+    assert_eq!(frame.samples_camera_poses(), live);
+
+    let snapshots = Snapshots(&actors, 1);
+    let draw = |index, pitch| {
+        let mut frame = ActorRenderFrame::new(&store, &snapshots, [pitch, 0.0], [0.0; 3], 0.25);
+        frame.set_animation_lod(AnimationLod {
+            frame: index,
+            crowd: 1,
+        });
+        frame.sample_remote_players(&[1]);
+        (frame.layers_with_skin(1).unwrap(), frame.animation_work())
+    };
+    let (first, work) = draw(3, 20.0);
+    assert_eq!(work.low_frequency, usize::from(!live));
+    let (next, work) = draw(4, 30.0);
+    assert_eq!(work.held, usize::from(!live));
+    assert_eq!(std::ptr::eq(&*first, &*next), !live);
+    assert_eq!(
+        first.render[0].previous_pose != next.render[0].previous_pose,
+        previous
+    );
+    assert_eq!(first.render[0].pose != next.render[0].pose, current);
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+#[test]
+fn only_the_visited_states_camera_weight_keeps_a_remote_pose_live() {
+    assert_camera_endpoints([false; 3], [true, true]);
+    assert_camera_endpoints([true; 3], [false, false]);
+}
+
+#[test]
+fn the_previous_camera_weight_keeps_the_pose_live_after_landing() {
+    assert_camera_endpoints([false, false, true], [true, false]);
 }
 
 /// The drawn rotation of the first bone after `ticks` at `tick_camera`, sampled at `camera`.
