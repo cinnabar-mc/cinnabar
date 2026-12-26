@@ -29,6 +29,7 @@ impl FarTerrainGpu {
     pub(super) fn retire(&mut self, key: TileKey) {
         self.tile_handoffs.remove(&key);
         if let Some(old) = self.resident.remove(&key) {
+            self.scratch.admissions.resume = 0;
             self.draws.retain(|draw| draw.slot != old.slot);
             self.ranges.release(old.quads);
             self.free_slots.push(old.slot);
@@ -65,13 +66,6 @@ impl FarTerrainGpu {
         let mut fallbacks = std::mem::take(&mut self.scratch.fallbacks);
         let mut ready = std::mem::take(&mut self.scratch.keys);
         let mut blocked = std::mem::take(&mut self.scratch.blocked);
-        fallbacks.clear();
-        fallbacks.extend(
-            self.resident
-                .keys()
-                .copied()
-                .filter(|key| !self.tile_goal.contains(key)),
-        );
         ready.clear();
         ready.extend(
             fallbacks
@@ -79,14 +73,22 @@ impl FarTerrainGpu {
                 .copied()
                 .filter(|key| self.replaced(*key, tiles, None)),
         );
+        ready.sort_unstable();
         blocked.clear();
         blocked.extend(self.tile_goal.iter().copied().filter(|key| {
-            fallbacks
-                .iter()
-                .any(|old| old.overlaps(*key) && !ready.contains(old))
+            self.scratch
+                .overlaps
+                .of(*key)
+                .any(|old| self.resident.contains_key(&old) && ready.binary_search(&old).is_err())
         }));
+        blocked.sort_unstable();
         for &key in &ready {
-            if blocked.iter().any(|selected| selected.overlaps(key)) {
+            if self
+                .scratch
+                .overlaps
+                .of(key)
+                .any(|selected| blocked.binary_search(&selected).is_ok())
+            {
                 continue;
             }
             match now {
@@ -99,12 +101,22 @@ impl FarTerrainGpu {
             }
         }
         fallbacks.retain(|key| self.resident.contains_key(key));
+        blocked.clear();
+        blocked.extend(
+            fallbacks
+                .iter()
+                .copied()
+                .filter(|key| !self.tile_handoffs.contains_key(key)),
+        );
+        blocked.sort_unstable();
         self.draws.clear();
         for (key, resident) in &mut self.resident {
             resident.visible = !self.tile_goal.contains(key)
-                || !fallbacks
-                    .iter()
-                    .any(|old| old.overlaps(*key) && !self.tile_handoffs.contains_key(old));
+                || !self
+                    .scratch
+                    .overlaps
+                    .of(*key)
+                    .any(|old| blocked.binary_search(&old).is_ok());
         }
         // Keep scene order stable for view queues and append only retained predecessors.
         for key in tiles
@@ -159,6 +171,9 @@ impl FarTerrainGpu {
             self.retire(key);
         }
         if !expired.is_empty() {
+            if self.scratch.admissions.stalled {
+                self.applied_tiles = None;
+            }
             self.publication_revision = self.publication_revision.wrapping_add(1);
         }
         self.refresh_presentation(device, queue, now);
@@ -210,7 +225,7 @@ impl FarTerrainGpu {
             .filter(|(_, resident)| resident.visible)
         {
             // Untouched settled tiles keep their uploaded codes; only transitions pay per step.
-            if resident.presentation.iter().all(|&code| code == SETTLED)
+            if resident.settled
                 && !self.tile_handoffs.keys().any(|old| old.overlaps(key))
                 && !self
                     .column_handoffs
@@ -266,6 +281,7 @@ impl FarTerrainGpu {
                 return;
             }
             resident.ranked = codes.iter().any(|&code| depth_rank(code) != 0);
+            resident.settled = codes.iter().all(|&code| code == SETTLED);
             resident.presentation = codes;
         }
     }

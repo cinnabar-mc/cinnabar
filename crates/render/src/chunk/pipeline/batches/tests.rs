@@ -180,7 +180,7 @@ fn views_not_queued_in_the_latest_run_are_forgotten() {
 }
 
 #[test]
-fn indirect_cubes_sort_again_only_for_a_moved_view_and_requeue_only_for_a_new_order() {
+fn indirect_cubes_sort_only_for_new_cells_or_new_drawables() {
     let mut world = World::new();
     let [near, far] = [(); 2].map(|_| world.spawn_empty().id());
     let terrain = |entity, x| DrawableTerrain {
@@ -197,36 +197,25 @@ fn indirect_cubes_sort_again_only_for_a_moved_view_and_requeue_only_for_a_new_or
         .source
         .extend([near, far].map(|entity| (entity, MainEntity::from(entity))));
     lists.drawable(|entity, _| Some(terrain(entity, if entity == near { 0 } else { 2 })));
-    let pose = |transform: Transform| {
-        let affine = transform.compute_affine();
-        (
-            Mat4::from(affine),
-            ViewRangefinder3d::from_world_from_view(&affine),
-        )
-    };
-    let east = |x| Transform::from_xyz(x, 8.0, 8.0).looking_at(Vec3::new(64.0, 8.0, 8.0), Vec3::Y);
-
-    let (matrix, rangefinder) = pose(east(-16.0));
-    let first = lists.indirect_lists(matrix, &rangefinder, false);
+    let eye = Vec3::new(-16.0, 8.0, 8.0);
+    let first = lists.indirect_lists(eye, false);
     let mut entity_order = [near, far];
     entity_order.sort();
     assert_eq!(first.visible.as_deref(), Some(&entity_order[..]));
     assert_eq!(first.cubes.as_deref(), Some(&[near, far][..]));
-    let still = lists.indirect_lists(matrix, &rangefinder, false);
+    let still = lists.indirect_lists(eye, false);
     assert!(still.visible.is_none() && still.cubes.is_none() && !still.sorted);
-
-    let (matrix, rangefinder) = pose(east(-15.0));
-    let moved = lists.indirect_lists(matrix, &rangefinder, false);
-    assert!(moved.sorted, "a moved view sorts its cubes again");
-    assert!(moved.cubes.is_none(), "an unchanged order keeps the batch");
-
-    let west = Transform::from_xyz(64.0, 8.0, 8.0).looking_at(Vec3::new(-64.0, 8.0, 8.0), Vec3::Y);
-    let (matrix, rangefinder) = pose(west);
-    let turned = lists.indirect_lists(matrix, &rangefinder, false);
+    let moved = lists.indirect_lists(eye + Vec3::X, false);
+    assert!(!moved.sorted && moved.cubes.is_none());
+    let crossed = lists.indirect_lists(Vec3::ZERO, false);
+    assert!(crossed.sorted && crossed.cubes.is_none());
+    let far_eye = Vec3::new(64.0, 8.0, 8.0);
+    let turned = lists.indirect_lists(far_eye, false);
     assert_eq!(turned.cubes.as_deref(), Some(&[far, near][..]));
     assert!(turned.visible.is_none());
 
-    let requeued = lists.indirect_lists(matrix, &rangefinder, true);
+    let requeued = lists.indirect_lists(far_eye, true);
+    assert!(!requeued.sorted);
     assert!(requeued.visible.is_some() && requeued.cubes.is_some());
 }
 
@@ -318,8 +307,7 @@ fn a_still_direct_view_rebuilds_its_lists_only_for_visible_changes() {
     assert!(queued_terrain(&app) > queued);
 }
 
-/// The CPU-planned indirect path: a still view rebuilds no pass, a move inside one facing cell
-/// only sorts its cubes again, and crossing a sub-chunk face plane rebuilds only the solid pass.
+/// Moving inside a cell keeps all commands. Crossing a face plane rebuilds only solid runs.
 #[test]
 fn a_still_indirect_view_keeps_its_commands_and_a_plane_crossing_rebuilds_only_solid_runs() {
     let (mut app, _) = chunk_app(
@@ -378,7 +366,7 @@ fn a_still_indirect_view_keeps_its_commands_and_a_plane_crossing_rebuilds_only_s
     };
     let inside = translate(&mut app, -5.5);
     assert_eq!(inside.batches_rebuilt, still.batches_rebuilt, "{inside:?}");
-    assert!(inside.cube_sorts > still.cube_sorts);
+    assert_eq!(inside.cube_sorts, still.cube_sorts);
     let crossed = translate(&mut app, 1.0);
     assert_eq!(
         crossed.batches_rebuilt - inside.batches_rebuilt,

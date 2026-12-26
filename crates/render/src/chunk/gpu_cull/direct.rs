@@ -439,6 +439,16 @@ fn upload_direct_occlusion(
     occlusion.apply_verdicts();
 }
 
+/// Only a depth pass or reusable verdicts need per-candidate allocation lookups.
+pub(super) fn needs_candidates(
+    terrain_pass: bool,
+    same_frame: bool,
+    history: &OcclusionHistory,
+    current: &OcclusionBasis,
+) -> bool {
+    terrain_pass || (!same_frame && history.active_basis() == Some(current))
+}
+
 /// Plans the direct terrain pass only after queueing has admitted complete storage.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::chunk) fn prepare_direct_occlusion(
@@ -469,6 +479,17 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
     };
     occlusion.skip_view = Some(queued.entity);
     occlusion.last_view = Some((queued.entity, current, *frustum));
+    occlusion.stats.candidates = frame.candidates.len() as u32;
+    if !needs_candidates(
+        queued.terrain_pass,
+        occlusion.same_frame,
+        &occlusion.history,
+        &current,
+    ) {
+        occlusion.stats.skipped = 0;
+        occlusion.stats.solid_drawn = 0;
+        return;
+    }
     let mut solid = Vec::new();
     for &(entity, has_solid) in &frame.candidates {
         let Ok((allocation, _)) = allocations.get(entity) else {
@@ -480,7 +501,6 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
             solid.push((entity, allocation.key));
         }
     }
-    occlusion.stats.candidates = frame.candidates.len() as u32;
     occlusion.stats.skipped = occlusion.skipped.len() as u32;
     occlusion.stats.solid_drawn = solid.len() as u32;
     if !queued.terrain_pass {
@@ -490,10 +510,13 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
     if occlusion.same_frame && cache.get_render_pipeline(queued.solid_pipeline).is_none() {
         return;
     }
-    let solid = front_to_back_cube_entities(solid, &extracted.rangefinder3d())
-        .into_iter()
-        .filter_map(|entity| Some((entity, *allocations.get(entity).ok()?.1)))
-        .collect();
+    let solid = front_to_back_cube_entities(
+        solid,
+        super::order::eye_sub_chunk(extracted.world_from_view.translation()),
+    )
+    .into_iter()
+    .filter_map(|entity| Some((entity, *allocations.get(entity).ok()?.1)))
+    .collect();
     prepare_pyramid(
         &mut occlusion.pyramid,
         &occlusion.kernels,

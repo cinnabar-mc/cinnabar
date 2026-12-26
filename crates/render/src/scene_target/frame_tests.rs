@@ -328,7 +328,7 @@ fn overlays_and_scene_reading_passes_keep_the_offscreen_scene() {
     world.remove_resource::<ScreenOverlayScene>();
     assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
     let mut mods = ModRenderScene::default();
-    mods.passes.push(::mod_render::Pass {
+    mods.passes = [::mod_render::Pass {
         name: String::new(),
         order: 0,
         depth: true,
@@ -338,7 +338,8 @@ fn overlays_and_scene_reading_passes_keep_the_offscreen_scene() {
         revision: 1,
         enabled: true,
         params: default(),
-    });
+    }]
+    .into();
     world.insert_resource(mods);
     assert!(!direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
 }

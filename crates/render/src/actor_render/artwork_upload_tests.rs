@@ -131,6 +131,25 @@ fn raster(value: u8) -> render_model::EquipmentRaster {
 }
 
 #[test]
+fn shared_equipment_layers_take_one_write_per_budgeted_band() {
+    use render_scene::runtime_profile_uploads::measure;
+
+    let (device, queue) = device();
+    let mut gpu = GpuArtwork::default();
+    assert!(gpu.prepare(&ActorArtworkPages::default(), &device, &queue));
+    let rasters = [raster(1), raster(2), raster(3)];
+    let (pages, _) = ActorArtworkPages::default().with_equipment_rasters(&rasters);
+    let layer = rasters[0].rgba8.len();
+    for (bytes, ready) in [(2 * layer, false), (layer, true)] {
+        let (prepared, writes) =
+            measure(|| gpu.prepare_pages(&pages, [1].into_iter(), &device, &queue, 2 * layer));
+        assert!(prepared);
+        assert_eq!(writes, (1, bytes as u64));
+        assert_eq!(gpu.page(0).is_some(), ready);
+    }
+}
+
+#[test]
 fn identical_reassigned_layers_keep_the_completed_texture() {
     let (device, queue) = device();
     let (first, slots) =

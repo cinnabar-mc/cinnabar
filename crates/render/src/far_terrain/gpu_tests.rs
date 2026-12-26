@@ -483,6 +483,7 @@ fn releasing_a_drawn_view_drops_its_bind_group() {
         mask: gpu.mask.id(),
     };
     let mut view = FarTerrainView {
+        solid: FarBatch::new(CachedRenderPipelineId::INVALID),
         steady: FarBatch::new(CachedRenderPipelineId::INVALID),
         handoff: FarBatch::new(CachedRenderPipelineId::INVALID),
         translucent: FarBatch::new(CachedRenderPipelineId::INVALID),
@@ -611,6 +612,26 @@ fn failed_tile_uploads_return_slots_and_quads_during_backoff() {
             );
         }
     }
+}
+
+#[test]
+fn failed_replacement_keeps_the_stale_draw_out_of_the_solid_batch() {
+    let (device, queue) = device();
+    let mut gpu = FarTerrainGpu::new(&device);
+    populate(&mut gpu, &device, &queue, &tiles(2));
+    let mut replacement = tiles(2);
+    Arc::get_mut(&mut replacement[0]).unwrap().revision += 1;
+    let _failure = crate::gpu_allocation::inject(|label, _| label == "far terrain tile upload");
+    assert!(!gpu.apply_tiles(&device, &queue, &replacement));
+    assert!(!gpu.resident.contains_key(&replacement[0].key));
+
+    let mut steady = gpu.draws.clone();
+    let mut solid = Vec::new();
+    gpu.split_solid(&mut steady, &mut solid, Vec3::ZERO);
+    assert_eq!(steady.len(), 1);
+    assert_eq!(steady[0].key, replacement[0].key);
+    assert_eq!(solid.len(), 1);
+    assert_eq!(solid[0].key, replacement[1].key);
 }
 
 /// A mask the device has no memory for is not acknowledged, so publication retries it.

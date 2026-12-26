@@ -1,5 +1,78 @@
 use super::*;
 
+/// A no-progress batch resumes at the first untried rank of this exact selection.
+#[derive(Default)]
+pub(super) struct Admissions {
+    scene: Option<std::sync::Weak<[Arc<TileMesh>]>>,
+    pub(super) resume: usize,
+    pub(super) stalled: bool,
+}
+
+impl Admissions {
+    /// Reordering or replacing meshes invalidates every skipped rank.
+    pub(super) fn select(&mut self, tiles: &Arc<[Arc<TileMesh>]>) {
+        let next = Arc::downgrade(tiles);
+        if self.scene.as_ref().is_none_or(|old| !old.ptr_eq(&next)) {
+            self.resume = 0;
+            self.scene = Some(next);
+        }
+    }
+}
+
+/// Both directions of each selected tile and retained predecessor overlap.
+#[derive(Default)]
+pub(super) struct Overlaps(Vec<(TileKey, TileKey)>);
+
+impl Overlaps {
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Aligned power-of-two tiles overlap only along their ancestor chains.
+    pub(super) fn rebuild(
+        &mut self,
+        wanted: &HashSet<TileKey>,
+        resident: &HashMap<TileKey, Resident>,
+    ) {
+        self.clear();
+        let mut any = false;
+        let mut add = |key: TileKey, ancestor: TileKey| {
+            self.0.extend([(key, ancestor), (ancestor, key)]);
+        };
+        for &old in resident.keys().filter(|key| !wanted.contains(key)) {
+            any = true;
+            for parent in ancestors(old).filter(|key| wanted.contains(key)) {
+                add(old, parent);
+            }
+        }
+        if any {
+            for &key in wanted {
+                for old in
+                    ancestors(key).filter(|old| resident.contains_key(old) && !wanted.contains(old))
+                {
+                    add(key, old);
+                }
+            }
+            self.0.sort_unstable();
+        }
+    }
+
+    /// Retired predecessors can remain indexed until the next admission batch.
+    pub(super) fn of(&self, key: TileKey) -> impl Iterator<Item = TileKey> + '_ {
+        let first = self.0.partition_point(|&(owner, _)| owner < key);
+        self.0[first..]
+            .iter()
+            .take_while(move |&&(owner, _)| owner == key)
+            .map(|&(_, other)| other)
+    }
+}
+
+/// Coarser tiles containing the same minimum corner, including negative coordinates.
+fn ancestors(key: TileKey) -> impl Iterator<Item = TileKey> {
+    let [x, z] = key.origin();
+    (key.level + 1..LEVEL_COUNT).map(move |level| TileKey::containing(level, x, z))
+}
+
 impl FarTerrainGpu {
     /// Replaces the near-column mask, preserving its storage when required growth fails.
     pub(super) fn apply_mask(
@@ -49,6 +122,7 @@ impl FarTerrainGpu {
                 None => self.empty_far.clear(),
             }
             self.applied_tiles = None;
+            self.scratch.admissions.resume = 0;
         }
     }
 
@@ -58,6 +132,7 @@ impl FarTerrainGpu {
         self.scratch.protected.extend(columns);
         if self.protected != self.scratch.protected {
             self.applied_tiles = None;
+            self.scratch.admissions.resume = 0;
             std::mem::swap(&mut self.protected, &mut self.scratch.protected);
         }
     }
@@ -75,45 +150,45 @@ impl FarTerrainGpu {
         next: Option<TileKey>,
     ) -> bool {
         let ready = |mesh: &Arc<TileMesh>| Some(mesh.key) == next || self.current(mesh);
+        let replacements = || {
+            self.scratch
+                .overlaps
+                .of(key)
+                .map(|k| &tiles[self.scratch.selected[&k]])
+        };
         let covered = |column| {
             self.empty_far.contains(&column)
-                || tiles.iter().any(|mesh| mesh.covers(column) && ready(mesh))
+                || replacements().any(|mesh| mesh.covers(column) && ready(mesh))
         };
-        tiles
-            .iter()
-            .filter(|mesh| key.overlaps(mesh.key))
-            .all(ready)
+        replacements().all(ready)
             && self
                 .protected
                 .iter()
                 .filter(|column| contains_column(key, **column))
                 .all(|column| covered(*column))
-            && (!tiles.iter().any(|mesh| {
-                key.overlaps(mesh.key)
-                    && !matches!(&mesh.coverage, far_terrain::TileCoverage::Complete)
-            }) || self.resident.get(&key).is_none_or(|old| {
-                old.mesh
-                    .covered_columns()
-                    .filter(|column| {
-                        self.empty_far.contains(column)
-                            || tiles.iter().any(|mesh| contains_column(mesh.key, *column))
-                    })
-                    .all(covered)
-            }))
+            && (!replacements()
+                .any(|mesh| !matches!(&mesh.coverage, far_terrain::TileCoverage::Complete))
+                || self.resident.get(&key).is_none_or(|old| {
+                    old.mesh
+                        .covered_columns()
+                        .filter(|column| {
+                            self.empty_far.contains(column)
+                                || replacements().any(|mesh| contains_column(mesh.key, *column))
+                        })
+                        .all(covered)
+                }))
     }
 
     /// Capacity reclamation cannot remove one child while a blocked sibling hides their parent.
     pub(super) fn reclaimable(&self, key: TileKey, tiles: &[Arc<TileMesh>], next: TileKey) -> bool {
         self.replaced(key, tiles, Some(next))
-            && tiles
-                .iter()
-                .filter(|mesh| mesh.key.overlaps(key))
-                .all(|mesh| {
-                    self.resident
-                        .keys()
-                        .filter(|old| !self.tile_goal.contains(old) && old.overlaps(mesh.key))
-                        .all(|old| self.replaced(*old, tiles, Some(next)))
-                })
+            && self.scratch.overlaps.of(key).all(|selected| {
+                self.scratch
+                    .overlaps
+                    .of(selected)
+                    .filter(|old| self.resident.contains_key(old))
+                    .all(|old| old == key || self.replaced(old, tiles, Some(next)))
+            })
     }
 
     /// Whether decoded evidence has a visible far drawer or an acknowledged empty selection.

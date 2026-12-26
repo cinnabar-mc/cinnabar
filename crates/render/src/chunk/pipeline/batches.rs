@@ -218,8 +218,7 @@ pub(in crate::chunk) struct ViewTerrainLists {
     cubes: Vec<Entity>,
     other_order: Vec<Entity>,
     indirect_built: bool,
-    /// The view transform `cubes` was sorted for.
-    cube_view: Option<Mat4>,
+    cube_cell: Option<[i32; 3]>,
     units: Option<Arc<super::units::sources::UnitSources>>,
     units_stale: bool,
     contacts: super::units::contacts::ModelContacts,
@@ -231,7 +230,7 @@ impl ViewTerrainLists {
         self.visible_models = None;
         self.drawable_built = false;
         self.indirect_built = false;
-        self.cube_view = None;
+        self.cube_cell = None;
     }
 
     /// Shares allocation descriptors until the same tracker that owns the drawable lists stales.
@@ -302,16 +301,14 @@ impl ViewTerrainLists {
         [&self.cubes, &self.other_order]
     }
 
-    /// The indirect lists that changed since the view's batches were queued. `requeue` rebuilds
-    /// them all; otherwise only a moved view sorts its cubes again, and an unchanged order keeps
-    /// the queued batches and their commands. Call after [`Self::drawable`].
+    /// Requeue retained orders on demand. Only a new cell or drawable set needs a sort.
     pub(in crate::chunk) fn indirect_lists(
         &mut self,
-        world_from_view: Mat4,
-        rangefinder: &ViewRangefinder3d,
+        eye: Vec3,
         requeue: bool,
     ) -> IndirectListUpdate {
-        let rebuilt = requeue || !self.indirect_built;
+        let cell = gpu_cull::order::eye_sub_chunk(eye);
+        let rebuilt = !self.indirect_built;
         if rebuilt {
             self.by_entity = sorted_visible_entities(
                 self.drawable
@@ -321,22 +318,22 @@ impl ViewTerrainLists {
             self.other_order = self.by_entity.iter().map(|(entity, _)| *entity).collect();
             self.indirect_built = true;
         }
-        let mut cubes = None;
-        let sorted = rebuilt || self.cube_view != Some(world_from_view);
+        let sorted = rebuilt || self.cube_cell != Some(cell);
+        let mut changed = rebuilt || requeue;
         if sorted {
             #[cfg(feature = "tracy")]
             let _span =
                 bevy::log::info_span!("terrain.cube_order", cubes = self.by_entity.len()).entered();
-            self.cube_view = Some(world_from_view);
-            let order = front_to_back_cube_entities(self.by_entity.iter().copied(), rangefinder);
-            if rebuilt || order != self.cubes {
-                self.cubes.clone_from(&order);
-                cubes = Some(order);
+            self.cube_cell = Some(cell);
+            let order = front_to_back_cube_entities(self.by_entity.iter().copied(), cell);
+            if order != self.cubes {
+                self.cubes = order;
+                changed = true;
             }
         }
         IndirectListUpdate {
-            visible: rebuilt.then(|| self.other_order.clone()),
-            cubes,
+            visible: (rebuilt || requeue).then(|| self.other_order.clone()),
+            cubes: changed.then(|| self.cubes.clone()),
             sorted,
         }
     }

@@ -84,6 +84,21 @@ fn a_slot_is_skipped_only_after_consecutive_occluded_verdicts_of_an_unchanged_ba
 }
 
 #[test]
+fn incompatible_direct_views_visit_candidates_only_for_a_depth_pass() {
+    use super::direct::needs_candidates;
+    let mut history = OcclusionHistory::default();
+    let still = view(EYE, history.world());
+    assert!(!needs_candidates(false, false, &history, &still));
+    history.apply(&tag(1, still, 1), &words(&[0]));
+    assert!(needs_candidates(false, false, &history, &still));
+    assert!(!needs_candidates(false, true, &history, &still));
+    let moving = turned(still, 0.01);
+    assert!(!needs_candidates(false, false, &history, &moving));
+    assert!(needs_candidates(true, false, &history, &moving));
+    assert!(needs_candidates(true, true, &history, &moving));
+}
+
+#[test]
 fn verdicts_settle_until_the_view_or_a_record_changes() {
     let mut history = OcclusionHistory::default();
     history.assign(0, 1);

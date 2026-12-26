@@ -507,7 +507,7 @@ fn prepare(
     for (entity, view, target, _) in &views {
         let format = target.main_texture_format();
         // Disabled passes compile too, so enabling one never compiles on first sight.
-        for pass in &scene.passes {
+        for pass in scene.passes.iter() {
             gpu.ensure_pipeline(&device, &cache, pass, format);
         }
         for (slot, pass) in scene.passes.iter().enumerate() {
@@ -773,10 +773,7 @@ mod rest_tests {
         world.init_resource::<Time>();
         world.init_resource::<SampleCountPreflight>();
         world.init_resource::<ModRenderScene>();
-        world
-            .resource_mut::<ModRenderScene>()
-            .passes
-            .push(grade(true));
+        world.resource_mut::<ModRenderScene>().passes = [grade(true)].into();
         world.run_system_once(init_gpu).unwrap();
         world.run_system_once(prepare).unwrap();
         world.resource_mut::<PipelineCache>().process_queue();

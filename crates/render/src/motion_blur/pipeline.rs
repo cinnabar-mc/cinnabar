@@ -1,4 +1,4 @@
-use super::{SHADER, history::ExposureUniform};
+use super::{MSAA_SHADER, SHADER, history::ExposureUniform};
 use bevy::{
     prelude::*,
     render::{render_resource::*, renderer::RenderDevice},
@@ -7,40 +7,45 @@ use std::{collections::HashMap, mem::size_of};
 
 #[derive(Resource)]
 pub(super) struct BlurPipeline {
-    layout: BindGroupLayoutDescriptor,
-    footprint_layouts: [BindGroupLayoutDescriptor; 2],
-    resolve_layouts: [BindGroupLayoutDescriptor; 2],
+    layouts: [BindGroupLayoutDescriptor; 2],
+    footprint_layouts: [BindGroupLayoutDescriptor; 3],
+    resolve_layout: BindGroupLayoutDescriptor,
     pub sampler: Sampler,
     variants: HashMap<(TextureFormat, u32), CachedRenderPipelineId>,
-    footprint_variants: Option<[CachedRenderPipelineId; 2]>,
-    resolve_variants: HashMap<u32, CachedRenderPipelineId>,
+    footprint_variants: Option<[CachedRenderPipelineId; 3]>,
+    resolve_variant: Option<CachedRenderPipelineId>,
     neutral_motion: HashMap<u32, (Texture, TextureView)>,
 }
 
 impl BlurPipeline {
-    /// Retains both reduction layouts so unchanged preparation allocates nothing.
-    pub fn footprint_layouts(&self) -> [&BindGroupLayoutDescriptor; 2] {
+    /// Retains all reduction layouts so unchanged preparation allocates nothing.
+    pub fn footprint_layouts(&self) -> [&BindGroupLayoutDescriptor; 3] {
         self.footprint_layouts.each_ref()
     }
 
-    /// Returns the row and tile variants shared by every source sample count.
-    pub fn footprint(&mut self, cache: &PipelineCache) -> [CachedRenderPipelineId; 2] {
+    /// Returns the row, tile and dilation variants shared by every source sample count.
+    pub fn footprint(&mut self, cache: &PipelineCache) -> [CachedRenderPipelineId; 3] {
         *self
             .footprint_variants
             .get_or_insert_with(|| super::footprint::queue(cache))
     }
 
     /// Selects the raw coverage and depth bindings for the once-per-pixel resolve.
-    pub fn resolve_layout(&self, samples: u32) -> &BindGroupLayoutDescriptor {
-        &self.resolve_layouts[usize::from(samples > 1)]
+    pub fn resolve_layout(&self) -> &BindGroupLayoutDescriptor {
+        &self.resolve_layout
     }
 
-    /// Prewarms each exact resolve alongside the exposure pipelines.
-    pub fn resolve(&mut self, cache: &PipelineCache, samples: u32) -> CachedRenderPipelineId {
-        *self
-            .resolve_variants
-            .entry(samples)
-            .or_insert_with(|| super::resolve::queue(cache, samples))
+    /// All multisampled inputs share the same single-sample output pipeline.
+    pub fn resolve(
+        &mut self,
+        cache: &PipelineCache,
+        samples: u32,
+    ) -> Option<CachedRenderPipelineId> {
+        (samples > 1).then(|| {
+            *self
+                .resolve_variant
+                .get_or_insert_with(|| super::resolve::queue(cache))
+        })
     }
 
     /// Actorless views bind a tiny texture and skip reading it in the exposure shader.
@@ -69,9 +74,9 @@ impl BlurPipeline {
             .1
             .clone()
     }
-    /// Every gather reads the same single-sample resolved surfaces.
-    pub fn layout(&self) -> &BindGroupLayoutDescriptor {
-        &self.layout
+    /// A direct gather samples scene depth. An MSAA gather reads the resolved depth pair.
+    pub fn layout(&self, samples: u32) -> &BindGroupLayoutDescriptor {
+        &self.layouts[usize::from(samples > 1)]
     }
 
     pub fn specialize(
@@ -83,9 +88,9 @@ impl BlurPipeline {
         if let Some(&id) = self.variants.get(&(format, samples)) {
             return id;
         }
-        let layout = self.layout().clone();
+        let layout = self.layout(samples).clone();
         *self.variants.entry((format, samples)).or_insert_with(|| {
-            let shader = SHADER;
+            let shader = if samples > 1 { MSAA_SHADER } else { SHADER };
             cache.queue_render_pipeline(RenderPipelineDescriptor {
                 label: Some("camera velocity exposure".into()),
                 layout: vec![layout],
@@ -115,7 +120,7 @@ impl BlurPipeline {
 }
 
 pub(super) fn init(mut commands: Commands, device: Res<RenderDevice>) {
-    let layout = {
+    let layouts = [false, true].map(|resolved| {
         BindGroupLayoutDescriptor::new(
             "camera velocity exposure",
             &[
@@ -169,7 +174,11 @@ pub(super) fn init(mut commands: Commands, device: Res<RenderDevice>) {
                     binding: 7,
                     visibility: ShaderStages::FRAGMENT,
                     ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: false },
+                        sample_type: if resolved {
+                            TextureSampleType::Float { filterable: false }
+                        } else {
+                            TextureSampleType::Depth
+                        },
                         view_dimension: TextureViewDimension::D2,
                         multisampled: false,
                     },
@@ -177,11 +186,11 @@ pub(super) fn init(mut commands: Commands, device: Res<RenderDevice>) {
                 },
             ],
         )
-    };
+    });
     commands.insert_resource(BlurPipeline {
-        layout,
+        layouts,
         footprint_layouts: super::footprint::layouts(),
-        resolve_layouts: [false, true].map(super::resolve::layout),
+        resolve_layout: super::resolve::layout(),
         sampler: device.create_sampler(&SamplerDescriptor {
             label: Some("camera exposure linear clamp"),
             mag_filter: FilterMode::Linear,
@@ -190,7 +199,7 @@ pub(super) fn init(mut commands: Commands, device: Res<RenderDevice>) {
         }),
         variants: HashMap::default(),
         footprint_variants: None,
-        resolve_variants: HashMap::default(),
+        resolve_variant: None,
         neutral_motion: HashMap::default(),
     });
 }
@@ -207,7 +216,9 @@ impl crate::pipeline_warmup::PrewarmPipelines for BlurPipeline {
         for id in self.footprint(cache) {
             ids.push(id);
         }
-        ids.push(self.resolve(cache, view.msaa.samples()));
+        if let Some(id) = self.resolve(cache, view.msaa.samples()) {
+            ids.push(id);
+        }
         Ok(())
     }
 }
