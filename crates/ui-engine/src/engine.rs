@@ -503,6 +503,8 @@ const EDGE_ROUNDING: f32 = 0.01;
 /// order; custom renderers draw through it.
 pub struct Canvas<'a> {
     edit: Option<host_edit::Target<'a>>,
+    /// The layout the edited text painted with, which its next key press steps along.
+    edit_layout: Option<Arc<ui::TextLayout>>,
     textures: Textures<'a>,
     solid_page: u16,
     art: ScreenArt<'a>,
@@ -894,8 +896,15 @@ impl Canvas<'_> {
                 .edit
                 .filter(|edit| edit.text == node.key)
                 .map(|edit| edit.feedback);
-            let formatted = self.art.text_format.and_then(|format| format(node, &text));
-            let text = formatted.as_deref().unwrap_or(&text);
+            // A caret appended to right-to-left text would shift the line with every blink.
+            let entered = text_paint::before_caret(&text, options)
+                .filter(|entered| ui::may_be_bidirectional(entered));
+            let feedback = entered
+                .map(|entered| host_edit::Feedback::caret(entered.len()))
+                .or(feedback);
+            let text = entered.unwrap_or(&text);
+            let formatted = self.art.text_format.and_then(|format| format(node, text));
+            let text = formatted.as_deref().unwrap_or(text);
             let style = TextPaint {
                 edit: feedback,
                 color: alpha(*color),

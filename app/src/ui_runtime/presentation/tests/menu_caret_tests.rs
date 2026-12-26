@@ -134,9 +134,7 @@ fn caret_byte(nodes: &[UiNode], text: &str) -> Option<usize> {
         unreachable!()
     };
     let x = node_origin(caret, nodes)[0] - node_origin(label, nodes)[0];
-    Some(ui_engine::caret::nearest_boundary(text, x, |prefix| {
-        layout.first_line_caret_x_64(prefix.len()) as f32 / 64.0
-    }))
+    Some(layout.carets(text).nearest((x * 64.0).round() as i32))
 }
 
 /// The window-logical rect of each drawn glyph of the text node spelling `wanted`.

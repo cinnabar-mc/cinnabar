@@ -4,22 +4,28 @@
 use semantic_input::KeyboardKey;
 
 use super::ChatEditor;
+use crate::TextLayout;
 
 impl ChatEditor {
     /// Applies a caret or deletion key: arrows, Home, End, Backspace and Delete. `selecting`
     /// (Shift) extends the selection instead of moving the caret, and `by_word` (the
-    /// Control/Command shortcut modifier) moves or deletes whole words. Returns `false`, leaving
-    /// the editor unchanged, for any other key.
-    pub fn edit_key(&mut self, key: KeyboardKey, selecting: bool, by_word: bool) -> bool {
+    /// Control/Command shortcut modifier) moves or deletes whole words. `painted`, the text's last
+    /// layout, keeps arrows on its wrapped lines. Returns `false`, leaving the editor unchanged,
+    /// for any other key.
+    pub fn edit_key(
+        &mut self,
+        key: KeyboardKey,
+        selecting: bool,
+        by_word: bool,
+        painted: Option<&TextLayout>,
+    ) -> bool {
         match key {
             KeyboardKey::ArrowLeft if by_word => self.move_word_left(selecting),
             KeyboardKey::ArrowRight if by_word => self.move_word_right(selecting),
             KeyboardKey::Backspace if by_word => self.backspace_word(),
             KeyboardKey::Delete if by_word => self.delete_word(),
-            KeyboardKey::ArrowLeft if selecting => self.select_left(),
-            KeyboardKey::ArrowRight if selecting => self.select_right(),
-            KeyboardKey::ArrowLeft => self.move_left(),
-            KeyboardKey::ArrowRight => self.move_right(),
+            KeyboardKey::ArrowLeft => self.step(true, selecting, painted),
+            KeyboardKey::ArrowRight => self.step(false, selecting, painted),
             KeyboardKey::Home => self.move_home(selecting),
             KeyboardKey::End => self.move_end(selecting),
             KeyboardKey::Backspace => self.backspace(),

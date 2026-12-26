@@ -56,13 +56,10 @@ fn editable_selection_preserves_the_characters_it_selects() {
             bounds[0] <= center && center < bounds[2],
             "the selected zero is highlighted"
         );
+        let carets = text.carets(value);
         assert_eq!(
-            bounds[0],
-            at[0] + text.first_line_caret_x_64(selected[0]) as f32 / 64.0
-        );
-        assert_eq!(
-            bounds[2],
-            at[0] + text.first_line_caret_x_64(selected[1]) as f32 / 64.0
+            [bounds[0], bounds[2]],
+            selected.map(|byte| at[0] + carets.stop(byte).x_64 as f32 / 64.0)
         );
     }
 }
@@ -91,7 +88,6 @@ fn world_bounds(node: &UiNode, nodes: &[UiNode]) -> Bounds {
 #[test]
 fn editable_caret_and_pointer_share_scrolled_text_and_placeholder_geometry() {
     use crate::theme::FIELD_CARET;
-    use ui_engine::caret::nearest_boundary;
 
     let long = "02".repeat(40);
     for (value, caret) in [
@@ -117,18 +113,16 @@ fn editable_caret_and_pointer_share_scrolled_text_and_placeholder_geometry() {
             )
             .unwrap();
             let spot = &canvas.spots[0];
-            let target = spot.width(canvas.layouts, canvas.font, &value[..caret]);
+            let target = spot.layout.as_ref().map_or(0.0, |layout| {
+                layout.carets(value).stop(caret).x_64 as f32 / 64.0
+            });
             let point = spot.left + target;
             assert!(
                 (90.0..260.0).contains(&point),
                 "caret is visible after scrolling"
             );
             assert_eq!(
-                nearest_boundary(value, point - spot.left, |prefix| spot.width(
-                    canvas.layouts,
-                    canvas.font,
-                    prefix
-                )),
+                spot.byte_at(canvas.layouts, canvas.font, value, point),
                 caret
             );
             if value.is_empty() {
@@ -153,11 +147,95 @@ fn editable_caret_and_pointer_share_scrolled_text_and_placeholder_geometry() {
         let x = if value.is_empty() {
             0.0
         } else {
-            layout.first_line_caret_x_64(caret) as f32 / 64.0
+            layout.carets(value).stop(caret).x_64 as f32 / 64.0
         };
         assert_eq!(caret_bounds[0], label_bounds[0] + x);
         assert!(caret_bounds[3] - caret_bounds[1] > 0.0);
     }
+}
+
+/// The solids or inversions a focused field paints over `value`, as `[left, right]` from the
+/// text's left edge, and the byte a press at each of `presses` from there puts the caret at.
+fn field_feedback(
+    value: &str,
+    caret: usize,
+    selection: Option<[usize; 2]>,
+    presses: &[f32],
+) -> (Vec<[f32; 2]>, Vec<usize>) {
+    let mut pressed = Vec::new();
+    let (_, _, nodes) = crate::review_tests::paint(Default::default(), |canvas| {
+        let mut view = MenuView::new(true, "Fixture".into());
+        view.caret.byte = caret;
+        view.caret.shown = true;
+        view.caret.selection = selection;
+        let field = [90.0, 90.0, 460.0, 150.0];
+        let action = Some(MenuAction::AddName);
+        widgets::text_field(canvas, &view, field, value, "", true, action).unwrap();
+        let spot = canvas.spots.pop().unwrap();
+        pressed.extend(
+            presses
+                .iter()
+                .map(|press| spot.byte_at(canvas.layouts, canvas.font, value, spot.left + press)),
+        );
+    });
+    let left = nodes
+        .iter()
+        .find(|node| matches!(node.visual(), UiVisual::Text { .. }))
+        .map(|node| world_bounds(node, &nodes)[0])
+        .unwrap();
+    let feedback = nodes
+        .iter()
+        .filter(|node| match node.visual() {
+            UiVisual::Solid { color, .. } => *color == crate::theme::FIELD_CARET,
+            UiVisual::InvertedSprite { .. } => true,
+            _ => false,
+        })
+        .map(|node| {
+            let bounds = world_bounds(node, &nodes);
+            [bounds[0] - left, bounds[2] - left]
+        })
+        .collect();
+    (feedback, pressed)
+}
+
+/// A press in Arabic text lands on the letter under it, where the caret then paints.
+#[test]
+fn a_press_in_arabic_text_puts_the_painted_caret_under_the_pointer() {
+    let value = "ابت";
+    let mut painted = Vec::new();
+    for caret in [6, 4, 2, 0] {
+        let (feedback, _) = field_feedback(value, caret, None, &[]);
+        let [[x, _]] = feedback[..] else {
+            panic!("one caret: {feedback:?}");
+        };
+        assert_eq!(field_feedback(value, 0, None, &[x]).1, [caret]);
+        painted.push(x);
+    }
+    assert_eq!(painted[0], 0.0, "the text's end is its left edge");
+    assert!(
+        painted.is_sorted_by(|left, right| left < right),
+        "{painted:?}"
+    );
+}
+
+/// A selection covers exactly its letters: one box in Arabic text, and one per run around
+/// unselected letters in mixed text.
+#[test]
+fn a_selection_in_mixed_text_leaves_unselected_letters_uncovered() {
+    let edge = |value, byte| field_feedback(value, byte, None, &[]).0[0][0];
+    let value = "ابت";
+    let (boxes, _) = field_feedback(value, 4, Some([2, 4]), &[]);
+    assert_eq!(boxes, [[edge(value, 4), edge(value, 2)]]);
+    // Drawn as "a", space, beh, alef, space, "b": the space and alef are not neighbours.
+    let value = "a اب b";
+    let (boxes, _) = field_feedback(value, 4, Some([1, 4]), &[]);
+    assert_eq!(
+        boxes,
+        [
+            [edge(value, 1), edge(value, 6)],
+            [edge(value, 4), edge(value, 2)]
+        ]
+    );
 }
 
 #[test]

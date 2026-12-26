@@ -485,14 +485,14 @@ mod tests {
             ..ScreenState::default()
         };
         state.type_text("ingot");
-        state.edit_text_key(KeyboardKey::Home, false, false);
+        state.edit_text_key(KeyboardKey::Home, false, false, None);
         state.creative_row = 3;
         state.type_text("iron ");
         assert_eq!(state.search, "iron ingot");
         assert_eq!(state.creative_row, 0, "a changed search returns to the top");
         assert_eq!(state.field_caret().map(|caret| caret.byte), Some(5));
         state.creative_row = 3;
-        state.edit_text_key(KeyboardKey::End, false, false);
+        state.edit_text_key(KeyboardKey::End, false, false, None);
         assert_eq!(state.creative_row, 3, "a caret move keeps the results");
 
         state.type_text(&"x".repeat(MAX_SEARCH_CHARS));
@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(state.field_caret().map(|caret| caret.byte), Some(4));
         state.type_text("en");
         assert_eq!(state.search, "golden");
-        state.edit_text_key(KeyboardKey::ArrowLeft, true, true);
+        state.edit_text_key(KeyboardKey::ArrowLeft, true, true, None);
         assert_eq!(state.cut_text().as_deref(), Some("golden"));
         assert_eq!(state.search, "");
 
@@ -516,7 +516,7 @@ mod tests {
         state.type_text(&"a".repeat(MAX_ANVIL_NAME_CHARS + 1));
         assert_eq!(state.anvil_name.chars().count(), MAX_ANVIL_NAME_CHARS);
         state.anvil_focused = false;
-        assert!(!state.edit_text_key(KeyboardKey::Home, false, false));
+        assert!(!state.edit_text_key(KeyboardKey::Home, false, false, None));
         assert_eq!(state.field_caret(), None);
     }
 

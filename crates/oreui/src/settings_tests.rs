@@ -842,9 +842,7 @@ fn settings_native_font_keeps_css_line_boxes_and_pointer_caret_in_sync() {
         .expect("the pressed field's text spot");
     let mut layouts = ui::TextLayoutCache::new(16, 65536);
     assert_eq!(
-        ui_engine::caret::nearest_boundary("0000", point.x() - spot.left, |prefix| {
-            spot.width(&mut layouts, &font, prefix)
-        }),
+        spot.byte_at(&mut layouts, &font, "0000", point.x()),
         2,
         "pointer caret uses the same native face, scale and spacing as the label"
     );

@@ -34,6 +34,8 @@ const PARSE_CACHE: usize = 4096;
 pub enum Scalar {
     Bool(bool),
     Text(String),
+    /// Direct label bindings display this text without language lookup or percent expansion.
+    LiteralText(String),
     /// A real number.
     Num(f64),
     /// An integral number.
@@ -47,7 +49,7 @@ impl Scalar {
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Scalar::Bool(value) => Some(*value),
-            Scalar::Text(text) => match text.as_str() {
+            Scalar::Text(text) | Scalar::LiteralText(text) => match text.as_str() {
                 "true" => Some(true),
                 "false" => Some(false),
                 _ => None,
@@ -60,7 +62,7 @@ impl Scalar {
     pub fn to_json(&self) -> Value {
         match self {
             Scalar::Bool(value) => Value::Bool(*value),
-            Scalar::Text(text) => Value::String(text.clone()),
+            Scalar::Text(text) | Scalar::LiteralText(text) => Value::String(text.clone()),
             Scalar::Num(number) => serde_json::Number::from_f64(*number)
                 .map(Value::Number)
                 .unwrap_or(Value::Null),

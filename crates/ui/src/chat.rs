@@ -1,5 +1,7 @@
 use std::{collections::VecDeque, sync::Arc};
 
+use crate::{TextLayout, visual_caret_step, visual_selection_edge};
+
 mod edit_keys;
 mod send_queue;
 
@@ -166,37 +168,31 @@ impl ChatEditor {
     }
 
     pub fn move_left(&mut self) {
-        if let Some(range) = self.selection() {
-            self.cursor = range.start;
-        } else {
-            self.cursor = previous_boundary(&self.text, self.cursor);
-        }
-        self.selection_anchor = None;
+        self.step(true, false, None);
     }
 
     pub fn move_right(&mut self) {
-        if let Some(range) = self.selection() {
-            self.cursor = range.end;
-        } else {
-            self.cursor = next_boundary(&self.text, self.cursor);
-        }
-        self.selection_anchor = None;
+        self.step(false, false, None);
     }
 
     pub fn select_left(&mut self) {
-        let anchor = self.selection_anchor.get_or_insert(self.cursor);
-        self.cursor = previous_boundary(&self.text, self.cursor);
-        if self.cursor == *anchor {
-            self.selection_anchor = None;
-        }
+        self.step(true, true, None);
     }
 
     pub fn select_right(&mut self) {
-        let anchor = self.selection_anchor.get_or_insert(self.cursor);
-        self.cursor = next_boundary(&self.text, self.cursor);
-        if self.cursor == *anchor {
-            self.selection_anchor = None;
-        }
+        self.step(false, true, None);
+    }
+
+    /// Moves the caret one place `left` (or right) on screen, along the lines `painted` wrapped
+    /// this text into. Without `selecting`, a selection collapses to its end on that side.
+    fn step(&mut self, left: bool, selecting: bool, painted: Option<&TextLayout>) {
+        let target = match self.selection().filter(|_| !selecting) {
+            Some(range) => {
+                visual_selection_edge(&self.text, [range.start, range.end], left, painted)
+            }
+            None => visual_caret_step(&self.text, self.cursor, left, painted),
+        };
+        self.move_to(target, selecting);
     }
 
     /// Move the caret to the start of the word before it, skipping whitespace first;

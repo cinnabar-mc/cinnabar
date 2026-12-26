@@ -402,21 +402,21 @@ fn edit_keys_select_all_and_cut_follow_the_selection() {
 
     let mut editor = ChatEditor::new(MAX_CHAT_INPUT_BYTES).unwrap();
     editor.insert("iron ingot").unwrap();
-    assert!(editor.edit_key(KeyboardKey::Home, false, false));
-    assert!(editor.edit_key(KeyboardKey::ArrowRight, true, true));
+    assert!(editor.edit_key(KeyboardKey::Home, false, false, None));
+    assert!(editor.edit_key(KeyboardKey::ArrowRight, true, true, None));
     assert_eq!(editor.selected_text(), Some("iron "));
     assert_eq!(editor.cut_selection().as_deref(), Some("iron "));
     assert_eq!(editor.as_str(), "ingot");
     assert_eq!(editor.cut_selection(), None);
 
-    assert!(editor.edit_key(KeyboardKey::End, false, false));
-    assert!(editor.edit_key(KeyboardKey::ArrowLeft, true, false));
+    assert!(editor.edit_key(KeyboardKey::End, false, false, None));
+    assert!(editor.edit_key(KeyboardKey::ArrowLeft, true, false, None));
     assert_eq!(editor.selected_text(), Some("t"));
-    assert!(editor.edit_key(KeyboardKey::Delete, false, false));
+    assert!(editor.edit_key(KeyboardKey::Delete, false, false, None));
     assert_eq!(editor.as_str(), "ingo");
-    assert!(editor.edit_key(KeyboardKey::Backspace, false, true));
+    assert!(editor.edit_key(KeyboardKey::Backspace, false, true, None));
     assert_eq!(editor.as_str(), "");
-    assert!(!editor.edit_key(KeyboardKey::KeyA, false, true));
+    assert!(!editor.edit_key(KeyboardKey::KeyA, false, true, None));
 
     editor.insert("gold").unwrap();
     editor.select_all();

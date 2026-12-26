@@ -83,7 +83,7 @@ fn string(value: &Value, default: &str) -> String {
 /// A typed property bag read: a present value of the right type.
 fn bag_string(bag: &BTreeMap<String, Scalar>, name: &str) -> String {
     match bag.get(name) {
-        Some(Scalar::Text(text)) => text.clone(),
+        Some(Scalar::Text(text) | Scalar::LiteralText(text)) => text.clone(),
         _ => String::new(),
     }
 }

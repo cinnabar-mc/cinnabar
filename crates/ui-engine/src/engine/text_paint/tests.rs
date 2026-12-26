@@ -13,9 +13,10 @@ use sha2::{Digest, Sha256};
 use ui::{DpiScale, SafeArea, UiTree};
 
 use crate::{
-    caret::{TextSpot, nearest_boundary},
+    caret::TextSpot,
     engine::{
         FormEngine, ScreenArt,
+        host_edit::Feedback,
         screen::{CustomDraw, CustomRenderer, PaintFrame, ScreenRegistry},
     },
     frame::EngineFrame,
@@ -362,6 +363,19 @@ fn paint_fixture_selection(
     opacity_scale: Option<f32>,
     text_format: Option<crate::engine::TextFormat<'_>>,
 ) -> (EngineFrame, Vec<UiNode>) {
+    let edit = selection.map(Feedback::selection);
+    paint_fixture_edit(font, metrics, json, edit, opacity_scale, text_format)
+}
+
+/// Paints a focused root edit box with the host's `edit` feedback, or an unfocused screen.
+fn paint_fixture_edit(
+    font: &RuntimeFontCatalog,
+    metrics: TextMetrics,
+    json: &str,
+    edit: Option<Feedback>,
+    opacity_scale: Option<f32>,
+    text_format: Option<crate::engine::TextFormat<'_>>,
+) -> (EngineFrame, Vec<UiNode>) {
     static REGISTRY: std::sync::OnceLock<ScreenRegistry> = std::sync::OnceLock::new();
     let registry = REGISTRY.get_or_init(|| ScreenRegistry::new(Context::desktop()));
     let bytes = encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
@@ -388,7 +402,7 @@ fn paint_fixture_selection(
         .control
         .expect("editable fixture resolves");
     let view = json_ui::ViewState {
-        focused: selection.map(|_| format!("/{}", resolved.name)),
+        focused: edit.map(|_| format!("/{}", resolved.name)),
         ..Default::default()
     };
     let bound = bind_screen(
@@ -405,8 +419,8 @@ fn paint_fixture_selection(
             ScreenArt {
                 opacity_scale,
                 text_format,
-                view: selection.map(|_| &view),
-                edit: selection.map(|range| super::super::host_edit::Feedback::new(Some(range))),
+                view: edit.map(|_| &view),
+                edit,
                 ..Default::default()
             },
             &mut PaintFrame {
@@ -487,12 +501,10 @@ fn named_edit_metadata_places_caret_at_the_painted_character_boundary() {
                         metrics,
                     };
                     let mut layouts = TextLayoutCache::new(4, 1 << 20);
-                    let width = spot.width(&mut layouts, &font, "0000");
-                    assert_eq!(width, layout.size_64()[0] as f32 / 64.0);
-                    let x = layout.glyphs()[2].bounds_64[0] as f32 / 64.0;
-                    let caret = nearest_boundary("0000", x, |prefix| {
-                        spot.width(&mut layouts, &font, prefix)
-                    });
+                    let measured = spot.text_layout(&mut layouts, &font, "0000").unwrap();
+                    assert_eq!(measured.size_64()[0], layout.size_64()[0]);
+                    let x = edit.left + layout.glyphs()[2].bounds_64[0] as f32 / 64.0;
+                    let caret = spot.byte_at(&mut layouts, &font, "0000", x);
                     assert_eq!(caret, 2, "em {em}, DPI {dpi}, factor {factor}, face {name}");
                 }
             }
@@ -577,10 +589,10 @@ fn named_styled_font_effects_use_display_units_at_every_raster_resolution() {
                     letter_spacing_64: 0,
                     metrics,
                 };
-                assert_eq!(
-                    spot.width(&mut TextLayoutCache::new(4, 1 << 20), &font, text),
-                    layout.size_64()[0] as f32 / 64.0
-                );
+                let measured = spot
+                    .text_layout(&mut TextLayoutCache::new(4, 1 << 20), &font, text)
+                    .unwrap();
+                assert_eq!(measured.size_64()[0], layout.size_64()[0]);
                 let mut tree = UiTree::new(nodes).unwrap();
                 tree.layout(
                     rect(0.0, 0.0, 1280.0, 720.0).unwrap(),

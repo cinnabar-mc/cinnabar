@@ -7,12 +7,14 @@ use client_shell::{menu::MenuClipboard, physical_input::keyboard_key};
 use client_ui::ui_runtime::{PlatformClipboard, UiRuntime, interaction::is_chat_edit_shortcut};
 use semantic_input::KeyboardKey;
 
-/// Applies `key` to the focused text field, with `held` the keys held with it. `false` leaves
-/// the press to the screen's other text handling: typed characters, Escape and a book's keys.
+/// Applies `key` to the focused text field, with `held` the keys held with it and `painted` the
+/// layout the field last drew with. `false` leaves the press to the screen's other text handling:
+/// typed characters, Escape and a book's keys.
 pub(super) fn edit_field_key(
     runtime: &mut UiRuntime,
     key: KeyCode,
     held: &[KeyboardKey],
+    painted: Option<&ui::TextLayout>,
     clipboard: Option<&mut MenuClipboard>,
 ) -> bool {
     let shortcut = is_chat_edit_shortcut(held);
@@ -22,7 +24,7 @@ pub(super) fn edit_field_key(
     if state.field_caret().is_none() {
         return false;
     }
-    if state.edit_text_key(keyboard_key(key), selecting, shortcut) {
+    if state.edit_text_key(keyboard_key(key), selecting, shortcut, painted) {
         return true;
     }
     if !shortcut {

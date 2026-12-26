@@ -197,6 +197,7 @@ impl ChatScreen {
             view: Some(&view),
             edit: Some(ui_engine::engine::host_edit::Feedback::from_chat(
                 input.editor,
+                (input.now_millis / CARET_BLINK_MILLIS).is_multiple_of(2),
             )),
             ..ScreenArt::default()
         };
@@ -359,15 +360,20 @@ impl ChatScreen {
         self.hover_hits.clear();
         let model = json_ui::FormModel::Modal(json_ui::ModalForm {
             title: "Open link?".to_owned(),
-            body: url.clone(),
             button1: "Open".to_owned(),
             button2: "Cancel".to_owned(),
+            ..Default::default()
         });
         let context = json_ui::form_context(&model, &crate::menu_screens::retail_context());
-        let data = json_ui::form_data_source(&model, &context);
+        let mut data = json_ui::form_data_source(&model, &context);
+        data.set_control_value(
+            json_ui::vanilla::Control::ModalBgButtons.as_str(),
+            json_ui::vanilla::Binding::ModalLabelText.as_str(),
+            Scalar::LiteralText(url.clone()),
+        );
         let state = json_ui::ViewState::default();
         let drawn = engine.render_screen(
-            "popup_dialog.modal_dialog_popup",
+            json_ui::form_template(&model),
             &data,
             &context,
             &state,
@@ -651,13 +657,10 @@ fn chat_data(
         Scalar::Text(translate(key).map_or_else(|| fallback.to_owned(), |text| text.to_string()))
     };
     let editor = input.editor;
-    let mut content = String::with_capacity(editor.as_str().len() + 1);
-    content.push_str(&editor.as_str()[..editor.cursor_byte()]);
-    if editor.selection().is_none() && (input.now_millis / CARET_BLINK_MILLIS).is_multiple_of(2) {
-        content.push('|');
-    }
-    content.push_str(&editor.as_str()[editor.cursor_byte()..]);
-    data.set_global("#message_text_box_content", Scalar::Text(content));
+    data.set_global(
+        "#message_text_box_content",
+        Scalar::Text(editor.as_str().to_owned()),
+    );
     let before = &editor.as_str()[..editor.cursor_byte()];
     let completion_start = protocol::ChatAutocompleteCatalog::replacement_start(before)
         .max(usize::from(before.starts_with('/')));

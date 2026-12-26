@@ -5,8 +5,12 @@ use sha2::{Digest, Sha256};
 
 use crate::UiScale;
 
+mod bidi;
 mod cache;
+mod caret;
+pub use bidi::may_be_bidirectional;
 pub use cache::TextLayoutCache;
+pub use caret::{CaretMap, CaretStop, caret_boundary, visual_caret_step, visual_selection_edge};
 mod colors;
 #[cfg(test)]
 mod colors_tests;
@@ -18,6 +22,8 @@ mod palette;
 /// Design-pixel lean of an italic glyph's top edge.
 pub const TEXT_ITALIC_SHEAR_PX: f32 = 1.0;
 mod parse;
+mod shaping;
+mod shaping_table;
 mod single_line;
 mod units;
 
@@ -218,7 +224,8 @@ pub struct GlyphQuad {
     pub uv: [u16; 4],
     pub bounds_64: [i32; 4],
     /// The pen before and after this glyph's advance on its line, in output 1/64 pixels.
-    /// A space has an advance but little or no ink.
+    /// A space has an advance but little or no ink; an attached Arabic mark's
+    /// pen is empty and its ink is centred on its letter's.
     pub pen_64: [i32; 2],
     pub line: u16,
     pub style: TextStyle,
@@ -264,10 +271,10 @@ pub struct TextLayout {
     obfuscated: bool,
     source_indices: Box<[Option<usize>]>,
     line_rows: LineRows,
-    caret_stops_64: Box<[(usize, i32)]>,
     line_count: u16,
     size_64: [u32; 2],
-    ellipsized: bool,
+    /// The first formatting-stripped character a line limit left out.
+    hidden_from: Option<usize>,
     linear_sampling: bool,
     rendering: FontRendering,
 }
@@ -283,7 +290,7 @@ impl TextLayout {
 
     /// Whether a line limit cut the text short and ended it in `...`.
     pub const fn ellipsized(&self) -> bool {
-        self.ellipsized
+        self.hidden_from.is_some()
     }
 
     pub const fn id(&self) -> u64 {
@@ -312,49 +319,6 @@ impl TextLayout {
     /// Character indices in formatting-stripped text; generated hyphens and ellipses have none.
     pub fn glyph_source_indices(&self) -> &[Option<usize>] {
         &self.source_indices
-    }
-
-    /// Boxes covering the advances of the glyphs drawn from the byte range `bytes` of `text`,
-    /// the unparsed text this layout was made from: one per line that has any, as `[left, top,
-    /// right, bottom]` in output 1/64 pixels spanning the line box vertically, top line first.
-    /// Formatting codes draw no glyphs, so they add no box.
-    pub fn range_boxes_64(&self, text: &str, bytes: core::ops::Range<usize>) -> Vec<[i32; 4]> {
-        let text = text_prefix(text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
-        let Ok((_, ends)) =
-            parse::parse_bedrock_text_with_sources(text, text.len(), TextStyle::default())
-        else {
-            return Vec::new();
-        };
-        let mut boxes: Vec<(u16, [i32; 4])> = Vec::new();
-        for (glyph, source) in self.glyphs.iter().zip(&self.source_indices) {
-            // Selections fall on character boundaries, so a glyph is inside when its end is.
-            let end = source.and_then(|index| ends.get(index).copied());
-            if !end.is_some_and(|end| end > bytes.start && end <= bytes.end) {
-                continue;
-            }
-            let [left, right] = glyph.pen_64;
-            // Glyphs are in line order, so only the newest box can share this line.
-            match boxes.last_mut().filter(|(line, _)| *line == glyph.line) {
-                Some((_, area)) => {
-                    area[0] = area[0].min(left);
-                    area[2] = area[2].max(right);
-                }
-                None => {
-                    let Some([top, bottom]) = self.line_rows.row_64(glyph.line) else {
-                        continue;
-                    };
-                    boxes.push((glyph.line, [left, top, right, bottom]));
-                }
-            }
-        }
-        boxes.into_iter().map(|(_, area)| area).collect()
-    }
-
-    /// The first line's pen at a source byte boundary, in output 1/64 pixels.
-    /// Hidden formatting and invisible characters retain the preceding stop.
-    pub fn first_line_caret_x_64(&self, byte: usize) -> i32 {
-        let end = self.caret_stops_64.partition_point(|(at, _)| *at <= byte);
-        self.caret_stops_64[end.saturating_sub(1)].1
     }
 
     pub const fn line_count(&self) -> u16 {

@@ -23,6 +23,23 @@ mod search_focus_tests;
 mod split_drag_tests;
 mod stonecutter_tests;
 
+/// How far the caret glyph draws right of and below the label spelling `text`; both share a clip.
+fn caret_offset(nodes: &[ui::UiNode], text: &str) -> Option<[f32; 2]> {
+    let find = |wanted: &str| {
+        nodes.iter().find_map(|node| match node.visual() {
+            ui::UiVisual::Text { layout, .. } => layout
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.codepoint)
+                .eq(wanted.chars())
+                .then(|| node.bounds().min()),
+            _ => None,
+        })
+    };
+    let (caret, label) = (find("_")?, find(text)?);
+    Some([caret.x() - label.x(), caret.y() - label.y()])
+}
+
 fn opened(
     player_runtime: &mut player_state::PlayerState,
     window_type: i8,
