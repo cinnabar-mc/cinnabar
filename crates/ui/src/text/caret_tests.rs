@@ -5,7 +5,9 @@ use std::sync::Arc;
 use assets::{CompiledFontCatalog, FontPixels, FontTexturePage, GlyphMetrics, encode_font_catalog};
 
 use super::*;
-use crate::{TextLayoutCache, TextLayoutRequest, TextWrap, UiLimits, UiScale, WordChop};
+use crate::{
+    ChatEditor, TextLayoutCache, TextLayoutRequest, TextWrap, UiLimits, UiScale, WordChop,
+};
 
 /// One glyph cell, in output 1/64 pixels.
 const CELL: i32 = 64;
@@ -51,6 +53,16 @@ fn font(extra: &str) -> CompiledFontCatalog {
 
 /// Lays `text` out as a label does, `cells` wide.
 fn label(text: &str, font: &CompiledFontCatalog, cells: u32) -> Arc<TextLayout> {
+    limited(text, font, cells, None)
+}
+
+/// [`label`] with a line limit, as a page's height sets one.
+fn limited(
+    text: &str,
+    font: &CompiledFontCatalog,
+    cells: u32,
+    max_lines: Option<u16>,
+) -> Arc<TextLayout> {
     TextLayoutCache::new(0, 0)
         .layout(TextLayoutRequest {
             text,
@@ -62,6 +74,7 @@ fn label(text: &str, font: &CompiledFontCatalog, cells: u32) -> Arc<TextLayout> 
             font,
             wrap: TextWrap {
                 chop: WordChop::Bare,
+                max_lines,
                 ..Default::default()
             },
         })
@@ -228,6 +241,64 @@ fn steps_stay_on_the_painted_line_of_a_wrapped_run() {
     assert_eq!(visual_caret_step(text, 2, false, None), 12);
 }
 
+/// Hidden text keeps its boundaries: a selection from the end takes one letter, not every line a
+/// full page left out.
+#[test]
+fn lines_past_a_limit_are_still_stepped_letter_by_letter() {
+    use semantic_input::KeyboardKey;
+
+    let text = "ب\nب\nبت";
+    let layout = limited(text, &font(LETTERS), 80, Some(2));
+    assert!(layout.ellipsized());
+    let mut editor = ChatEditor::new(64).unwrap();
+    editor.set_text(text);
+    editor.edit_key(KeyboardKey::End, false, false, Some(&layout));
+    editor.edit_key(KeyboardKey::ArrowRight, true, false, Some(&layout));
+    assert_eq!(editor.selection(), Some(8..10));
+    let up = [10, 8, 6, 5, 3, 2, 0];
+    assert_eq!(walk(text, 10, false, Some(&layout)), up);
+    let down: Vec<usize> = up.into_iter().rev().collect();
+    assert_eq!(walk(text, 0, true, Some(&layout)), down);
+    // The caret waits where the shown text ends, and hidden letters are never highlighted.
+    let carets = layout.carets(text);
+    let place = |byte| (carets.stop(byte).line, carets.stop(byte).x_64);
+    for byte in [6, 8, 10] {
+        assert_eq!(place(byte), place(5));
+    }
+    assert!(spans(&layout, text, 6..10).is_empty());
+}
+
+/// The ellipsis also takes letters off the last shown line, and those keep their boundaries too.
+#[test]
+fn letters_the_ellipsis_replaced_are_still_stepped_one_by_one() {
+    let text = "اب لم تا";
+    let layout = limited(text, &font(LETTERS), 6, Some(1));
+    assert_eq!(drawn(&layout), "... با");
+    let every = [0, 2, 4, 5, 7, 9, 10, 12, 14];
+    assert_eq!(walk(text, 0, true, Some(&layout)), every);
+    // A press left of the shown letters lands after them, not in the hidden text.
+    assert_eq!(layout.carets(text).nearest(i32::MIN), 5);
+}
+
+/// A word chopped inside a mixed line leaves no hole where its first part ends.
+#[test]
+fn a_chopped_mixed_word_keeps_every_gap_of_its_first_line() {
+    let text = "aابتب";
+    let layout = label(text, &font(LETTERS), 4);
+    assert_eq!(layout.line_count(), 2);
+    let visited = walk(text, 0, false, Some(&layout));
+    assert_eq!(visited, [0, 5, 3, 1, 9, 7]);
+    assert_eq!(columns(&layout, text, &visited), [0, 1, 2, 3, 0, 1]);
+    let mut back = walk(text, 7, true, Some(&layout));
+    back.reverse();
+    assert_eq!(back, visited);
+    // Text running one way starts the new line instead, where typing goes on.
+    let text = "ابتبت";
+    let layout = label(text, &font(LETTERS), 4);
+    assert_eq!(layout.carets(text).stop(6).line, 1);
+    assert_eq!(walk(text, 0, true, Some(&layout)), [0, 2, 4, 6, 8, 10]);
+}
+
 /// Moving left reads on through right-to-left text, so it leads down its lines.
 #[test]
 fn leaving_a_line_follows_the_direction_the_text_reads_in() {
@@ -358,6 +429,10 @@ fn arabic_marks_overlay_their_letter_and_share_its_boundary() {
         assert_eq!(walk(text, 0, true, painted), [0, 4, 6]);
     }
     assert_eq!(spans(&layout, text, 0..4), [[1, 2]]);
+    assert_eq!(
+        [0, 2, 4, 6].map(|byte| caret_boundary(text, byte)),
+        [0, 0, 4, 6]
+    );
     // A mark with no letter on its line keeps its own advance.
     let stray = letters("\u{64b}a");
     assert_eq!(stray.size_64()[0], 2 * CELL as u32);

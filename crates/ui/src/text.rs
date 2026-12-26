@@ -10,7 +10,7 @@ mod cache;
 mod caret;
 pub use bidi::may_be_bidirectional;
 pub use cache::TextLayoutCache;
-pub use caret::{CaretMap, CaretStop, visual_caret_step, visual_selection_edge};
+pub use caret::{CaretMap, CaretStop, caret_boundary, visual_caret_step, visual_selection_edge};
 mod colors;
 #[cfg(test)]
 mod colors_tests;
@@ -273,7 +273,8 @@ pub struct TextLayout {
     line_rows: LineRows,
     line_count: u16,
     size_64: [u32; 2],
-    ellipsized: bool,
+    /// The first formatting-stripped character a line limit left out.
+    hidden_from: Option<usize>,
     linear_sampling: bool,
     rendering: FontRendering,
 }
@@ -289,7 +290,7 @@ impl TextLayout {
 
     /// Whether a line limit cut the text short and ended it in `...`.
     pub const fn ellipsized(&self) -> bool {
-        self.ellipsized
+        self.hidden_from.is_some()
     }
 
     pub const fn id(&self) -> u64 {

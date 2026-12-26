@@ -266,16 +266,22 @@ impl SignEdit {
 
     pub fn up(&mut self) {
         if self.line > 0 {
-            self.line -= 1;
-            self.column = self.column.min(self.line_chars());
+            self.move_to_line(self.line - 1);
         }
     }
 
     pub fn down(&mut self) {
         if self.line + 1 < SIGN_LINES {
-            self.line += 1;
-            self.column = self.column.min(self.line_chars());
+            self.move_to_line(self.line + 1);
         }
+    }
+
+    /// Moves the cursor to `line`, back from its column where that is no caret boundary.
+    fn move_to_line(&mut self, line: usize) {
+        self.line = line;
+        let text = &self.lines[line];
+        let byte = ui::caret_boundary(text, self.byte_index(self.column));
+        self.column = text[..byte].chars().count();
     }
 
     pub fn home(&mut self) {

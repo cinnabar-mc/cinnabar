@@ -27,6 +27,8 @@ struct Cell {
 /// One line's cells in logical order.
 struct Row {
     line: usize,
+    /// A line limit left this row's text out, so its cells have no edges.
+    hidden: bool,
     /// The source byte a caret at the line's logical start edits at.
     start: usize,
     /// Where an empty line's caret draws.
@@ -65,6 +67,7 @@ impl Row {
                 byte: self.start,
                 line: self.line,
                 x_64: self.empty_x_64,
+                row: self.line,
                 gap: 0,
             });
             return;
@@ -86,6 +89,7 @@ impl Row {
                 byte: before.map_or(self.start, |before| self.cells[before].bytes[1]),
                 line: self.line,
                 x_64: self.cells[cell].edges_64[right],
+                row: self.line,
                 gap: slots[cell] + right,
             });
         }
@@ -93,6 +97,7 @@ impl Row {
 }
 
 /// `text`'s rows: as `layout` wrapped and placed them, or broken only at newlines without one.
+/// Text a line limit hid follows in rows of its own, also broken only at newlines.
 fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
     let (spans, ends) =
         parse::parse_bedrock_text_with_sources(text, text.len(), TextStyle::default())
@@ -101,26 +106,24 @@ fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
     let levels = bidi::levels(&characters);
     let glyphs = layout.map(|layout| layout.glyphs_by_source(characters.len()));
     let empty_x_64 = layout.map_or(0, TextLayout::empty_line_x_64);
-    let row = |line, start| Row {
+    let hidden_from = layout.and_then(|layout| layout.hidden_from);
+    let row = |line, start, hidden| Row {
         line,
+        hidden,
         start,
         empty_x_64,
         cells: Vec::new(),
     };
     let mut rows = Vec::new();
-    let mut current = row(0, 0);
+    let mut current = row(0, 0, false);
     // Whether the last cell is a ligature whose alef has not come up yet.
     let mut ligature = false;
     for (index, &character) in characters.iter().enumerate() {
+        let start = index.checked_sub(1).map_or(0, |before| ends[before]);
         let end = ends[index];
+        let hidden = hidden_from.is_some_and(|from| index >= from);
         if character == '\n' {
-            // Text a line limit dropped has no lines of its own.
-            if layout.is_some_and(|layout| {
-                layout.ellipsized() && current.line + 1 >= usize::from(layout.line_count())
-            }) {
-                break;
-            }
-            let next = row(current.line + 1, end);
+            let next = row(current.line + 1, end, hidden);
             rows.push(std::mem::replace(&mut current, next));
             ligature = false;
             continue;
@@ -128,11 +131,15 @@ fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
         if invisible::is_invisible(character) {
             continue;
         }
+        if hidden && !current.hidden {
+            let next = row(current.line + 1, start, hidden);
+            rows.push(std::mem::replace(&mut current, next));
+        }
         let bytes = [end - character.len_utf8(), end];
         let mut attached = shaping::is_arabic_mark(character);
         let mut edges_64 = [0; 2];
         let mut joins_alef = false;
-        if let Some(glyphs) = &glyphs {
+        if let Some(glyphs) = glyphs.as_ref().filter(|_| !hidden) {
             let Some(glyph) = glyphs[index] else {
                 if std::mem::take(&mut ligature) {
                     current.split_ligature(bytes);
@@ -141,7 +148,7 @@ fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
             };
             let line = usize::from(glyph.line);
             if line > current.line {
-                let next = row(line, index.checked_sub(1).map_or(0, |before| ends[before]));
+                let next = row(line, start, hidden);
                 rows.push(std::mem::replace(&mut current, next));
             }
             edges_64 = glyph.pen_64;
@@ -165,22 +172,26 @@ fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
     // A break nothing follows starts a line only the layout knows about.
     if let Some(line) = layout.map(|layout| usize::from(layout.line_count()).saturating_sub(1))
         && line > current.line
+        && !current.hidden
     {
-        let next = row(line, ends.last().copied().unwrap_or_default());
+        let next = row(line, ends.last().copied().unwrap_or_default(), false);
         rows.push(std::mem::replace(&mut current, next));
     }
     rows.push(current);
     rows
 }
 
-/// Where a caret at one source boundary draws.
+/// Where a caret at one source boundary draws: for text a line limit hid, where the shown text
+/// ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CaretStop {
     pub byte: usize,
     pub line: usize,
     /// In output 1/64 pixels from the layout's left edge.
     pub x_64: i32,
-    /// The stop's place among its line's, counted from the left.
+    /// The row arrow keys find the stop on: its `line`, or a later one for hidden text.
+    row: usize,
+    /// The stop's place among its row's, counted from the left.
     gap: usize,
 }
 
@@ -207,23 +218,43 @@ impl CaretMap {
             .find(|row| !row.cells.is_empty())
             .is_some_and(|row| row.cells.iter().all(|cell| cell.level.number() > 0));
         let mut stops: Vec<CaretStop> = Vec::new();
+        // How many cells the row before holds.
+        let mut width = 0;
         for row in rows {
-            // A word chopped across lines shares one boundary: its caret starts the new line.
-            stops.pop_if(|stop| stop.byte == row.start);
+            let first = stops.len();
+            let before = stops.last().copied();
             row.push_stops(&mut stops);
+            if let Some(before) = before {
+                if row.hidden {
+                    for stop in &mut stops[first..] {
+                        (stop.line, stop.x_64) = (before.line, before.x_64);
+                    }
+                }
+                // A word chopped across lines shares one boundary. Its caret starts the new line,
+                // unless that line is hidden or the old one would lose a gap between two cells.
+                if before.byte == row.start {
+                    let between = (1..width).contains(&before.gap);
+                    stops.remove(if row.hidden || between {
+                        first
+                    } else {
+                        first - 1
+                    });
+                }
+            }
+            width = row.cells.len();
         }
         Self { stops, rtl }
     }
 
-    /// Orders stops as arrow keys visit them: by line, then from the left. Lines count backwards
-    /// in right-to-left text, where moving left reads on.
+    /// Orders stops as arrow keys visit them: by row, then from the left. Rows count backwards in
+    /// right-to-left text, where moving left reads on.
     fn place(&self, stop: &CaretStop) -> (usize, usize) {
-        let line = if self.rtl {
-            usize::MAX - stop.line
+        let row = if self.rtl {
+            usize::MAX - stop.row
         } else {
-            stop.line
+            stop.row
         };
-        (line, stop.gap)
+        (row, stop.gap)
     }
 
     /// The caret at `byte`. Bytes inside a formatting code, after an invisible character or
@@ -237,7 +268,7 @@ impl CaretMap {
     pub fn nearest(&self, x_64: i32) -> usize {
         self.stops
             .iter()
-            .filter(|stop| stop.line == 0)
+            .filter(|stop| stop.row == 0)
             .min_by_key(|stop| {
                 let distance = (i64::from(stop.x_64) - i64::from(x_64)).abs();
                 (distance, Reverse(stop.x_64), stop.byte)
@@ -288,7 +319,7 @@ impl TextLayout {
             return boxes;
         }
         let text = text_prefix(text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
-        for row in rows(text, Some(self)) {
+        for row in rows(text, Some(self)).iter().filter(|row| !row.hidden) {
             let Some([top, bottom]) = self.line_box_64(row.line) else {
                 continue;
             };
@@ -346,6 +377,16 @@ fn map(text: &str, painted: Option<&TextLayout>) -> CaretMap {
         Some(layout) => layout.carets(text),
         None => CaretMap::unpainted(text),
     }
+}
+
+/// `byte` moved back to the nearest boundary arrow keys visit, so text typed there never parts a
+/// letter from its marks. `text`'s own end stays, as does any byte of text without right-to-left
+/// characters.
+pub fn caret_boundary(text: &str, byte: usize) -> usize {
+    if byte >= text.len() || !bidi::may_be_bidirectional(text) {
+        return byte;
+    }
+    CaretMap::unpainted(text).stop(byte).byte
 }
 
 /// The byte boundary one visual step `left` (or right) of `byte`, or `byte` itself when no

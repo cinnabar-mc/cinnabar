@@ -50,6 +50,31 @@ fn arrows_follow_arabic_lines_on_screen() {
     assert_eq!(edit.cursor(), (0, 2));
 }
 
+/// Moving between lines never puts the cursor where typing would part a letter from its mark.
+#[test]
+fn vertical_moves_keep_a_letter_with_its_mark() {
+    for (text, line) in [("abc\nب\u{64e}ت", 1), ("ب\u{64e}ت\nabc", 0)] {
+        for (column, landed) in [(0, 0), (1, 0), (2, 2), (3, 3)] {
+            let mut edit = sign(text);
+            if line == 0 {
+                edit.down();
+            }
+            for _ in 0..column {
+                edit.right();
+            }
+            assert_eq!(edit.cursor(), (1 - line, column));
+            if line == 0 {
+                edit.up();
+            } else {
+                edit.down();
+            }
+            assert_eq!(edit.cursor(), (line, landed), "{text:?} column {column}");
+            assert!(edit.insert('x', |_| true));
+            assert!(edit.lines()[line].contains("ب\u{64e}"));
+        }
+    }
+}
+
 #[test]
 fn the_width_predicate_sees_formatting_inherited_from_lines_above() {
     for persist in [false, true] {

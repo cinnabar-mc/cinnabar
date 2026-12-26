@@ -53,7 +53,7 @@ pub(super) fn build_layout(
         min_64: 0,
         max_64: 0,
         x_64: 0,
-        ellipsized: false,
+        hidden_from: None,
     };
     // Shaping resolves each letter's presentation form before glyph lookup.
     // Emergency wraps can split a join run, so the breaks they reveal feed
@@ -136,7 +136,8 @@ struct Lines<'a> {
     min_64: i64,
     max_64: i64,
     x_64: i64,
-    ellipsized: bool,
+    /// The first character a line limit left out.
+    hidden_from: Option<usize>,
 }
 
 /// `offset_64` truncated to whole steps of `grid_65536`, back in 1/64 pixels to the nearest unit;
@@ -387,16 +388,16 @@ impl Lines<'_> {
         Ok(resume)
     }
 
-    /// End the line; `false` when the line limit stops the text here, after
-    /// ending the last line in `...`.
-    fn break_line(&mut self) -> Result<bool, TextError> {
+    /// End the line before character `next`; `false` when the line limit stops
+    /// the text here, after ending the last line in `...`.
+    fn break_line(&mut self, next: usize) -> Result<bool, TextError> {
         let max_lines = self
             .request
             .wrap
             .max_lines
             .map_or(MAX_WRAP_LINES, usize::from);
         if self.line + 1 >= max_lines {
-            self.ellipsize()?;
+            self.ellipsize(next)?;
             return Ok(false);
         }
         self.finish_line()?;
@@ -409,8 +410,9 @@ impl Lines<'_> {
     }
 
     /// Vanilla removes the saved newline, then visible glyphs only until `...` fits.
-    fn ellipsize(&mut self) -> Result<(), TextError> {
-        self.ellipsized = true;
+    /// The text hides from `next`, or from the first glyph removed.
+    fn ellipsize(&mut self, next: usize) -> Result<(), TextError> {
+        self.hidden_from = Some(next);
         let style = self
             .glyphs
             .last()
@@ -428,6 +430,8 @@ impl Lines<'_> {
             let Some(last) = last.filter(|_| !fits) else {
                 return Ok(());
             };
+            // A generated hyphen has no source and hides nothing.
+            self.hidden_from = self.hidden_from.min(Some(self.marks[last].source));
             self.truncate(last);
         }
     }
@@ -442,7 +446,7 @@ impl Lines<'_> {
         self.min_64 = 0;
         self.max_64 = 0;
         self.x_64 = 0;
-        self.ellipsized = false;
+        self.hidden_from = None;
     }
 
     /// Lays out every character, recording in `breaks` the character indices
@@ -471,7 +475,7 @@ impl Lines<'_> {
             let source = index;
             index += 1;
             if codepoint == '\n' {
-                if ends_label(index) || !self.break_line()? {
+                if ends_label(index) || !self.break_line(source)? {
                     break;
                 }
                 space = None;
@@ -509,7 +513,7 @@ impl Lines<'_> {
                     let newline = characters.get(index).is_some_and(|next| next.0 == '\n')
                         && sources[index] == sources[source] + 1;
                     index += usize::from(newline);
-                    if ends_label(index) || !self.break_line()? {
+                    if ends_label(index) || !self.break_line(source)? {
                         break;
                     }
                     continue;
@@ -518,7 +522,7 @@ impl Lines<'_> {
                     // Drop the space and the partial word; the word restarts the next line.
                     self.truncate(point.glyphs);
                     index = point.resume;
-                    if !self.break_line()? {
+                    if !self.break_line(index)? {
                         break;
                     }
                     continue;
@@ -527,12 +531,12 @@ impl Lines<'_> {
                     let resume = self.chop(source)?;
                     breaks.push(resume);
                     index = resume;
-                    if !self.break_line()? {
+                    if !self.break_line(index)? {
                         break;
                     }
                     continue;
                 }
-                if !self.break_line()? {
+                if !self.break_line(source)? {
                     break;
                 }
                 breaks.push(source);
@@ -697,7 +701,7 @@ impl Lines<'_> {
             line_rows,
             line_count: u16::try_from(line_count).map_err(|_| TextError::FixedPointOverflow)?,
             size_64: [checked_u32(maximum_width_64)?, checked_u32(height_64)?],
-            ellipsized: self.ellipsized,
+            hidden_from: self.hidden_from,
             linear_sampling: self.request.font.linear_sampling(),
             rendering: self.request.font.rendering(),
         })
