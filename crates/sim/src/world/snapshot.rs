@@ -123,6 +123,10 @@ impl CollisionWorld for CollisionSnapshot {
         self.data.registry.is_one_way(runtime_id)
     }
 
+    fn raises_occupant(&self, runtime_id: u64) -> bool {
+        self.data.registry.raises_occupant(runtime_id)
+    }
+
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
         self.world().collision_boxes(query)
     }

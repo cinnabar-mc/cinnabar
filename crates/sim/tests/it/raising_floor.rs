@@ -1,0 +1,72 @@
+use sim::{
+    Aabb, CollisionRegistry, MovementInput, PaletteWorld, PlayerState, PredictionHistory,
+    Simulator, Vec3,
+};
+use world::{BlockUpdate, ChunkStore, SubChunkKey};
+
+const DIRT: u32 = 1;
+const FARMLAND: u32 = 2;
+/// Shaped like farmland without its reaction to being replaced.
+const PATH: u32 = 3;
+
+/// The player's height one tick after dirt replaced one of the two blocks it stood on.
+fn height_after_replacing(floor: u32, z: f64, replaced: u8) -> f64 {
+    let shallow = Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.9375, 1.0));
+    let mut registry = CollisionRegistry::new();
+    registry.register(0, []).unwrap();
+    registry
+        .register(DIRT, [Aabb::new(Vec3::ZERO, Vec3::ONE)])
+        .unwrap();
+    registry.register(FARMLAND, [shallow]).unwrap();
+    registry.register(PATH, [shallow]).unwrap();
+    assert!(registry.set_raises_occupant(FARMLAND));
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let mut store = ChunkStore::new();
+    store.mark_sub_chunk_loaded(key).unwrap();
+    let place = |store: &mut ChunkStore, z, block| {
+        store
+            .update_block(key, BlockUpdate::new(8, 8, z, 0, block), 0)
+            .unwrap();
+    };
+    for z in [8, 9] {
+        place(&mut store, z, floor);
+    }
+    // Vanilla servers set this flag, which keeps an embedded body from being ejected.
+    let input = MovementInput {
+        push_towards_closest_space: true,
+        ..MovementInput::default()
+    };
+    let simulator = Simulator::default();
+    let mut state = PlayerState::new(Vec3::new(8.5, 8.9375, z));
+    let mut history = PredictionHistory::new(4).unwrap();
+    let mut tick = |store: &ChunkStore| {
+        let world = PaletteWorld::new(store, &registry, 0, Default::default());
+        history
+            .predict(&mut state, input, &simulator, &world)
+            .unwrap();
+        state.position.y
+    };
+    assert_eq!(tick(&store), 8.9375);
+    place(&mut store, replaced, DIRT);
+    tick(&store)
+}
+
+#[test]
+fn trampled_farmland_lifts_whoever_stands_on_it() {
+    assert_eq!(height_after_replacing(FARMLAND, 8.5, 8), 9.0);
+    assert!(height_after_replacing(PATH, 8.5, 8) < 8.9375);
+}
+
+/// The body need not rest on the replaced block, only reach into its cell.
+#[test]
+fn either_block_under_the_feet_lifts_the_body() {
+    for replaced in [8, 9] {
+        for z in [8.8, 9.2] {
+            assert_eq!(
+                height_after_replacing(FARMLAND, z, replaced),
+                9.0,
+                "z={z} replaced={replaced}"
+            );
+        }
+    }
+}

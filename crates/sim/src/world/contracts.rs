@@ -40,6 +40,11 @@ pub trait CollisionWorld {
         false
     }
 
+    /// Whether replacing the block lifts a body standing on it. Unknown ids lift none.
+    fn raises_occupant(&self, _runtime_id: u64) -> bool {
+        false
+    }
+
     /// Retains the world read by this tick when the adapter supports historical replay.
     fn snapshot(&self) -> Option<CollisionSnapshot> {
         None

@@ -36,6 +36,7 @@ mod powder_snow;
 mod prediction;
 mod primary_block_lookup;
 mod processed_controls;
+mod raising_floor;
 mod surfaces;
 mod swim_jump_native;
 mod terrain;

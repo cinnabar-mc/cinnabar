@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::depenetration::Depenetration;
+use super::{depenetration::Depenetration, raising_floor::RaisingFloor};
 use crate::{Aabb, SurfaceResponse, Vec3, WorldCollisionIdentity, WorldQueryError};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -62,6 +62,9 @@ pub struct PlayerState {
     /// Absence measures them at the start of the tick.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) stuck: Option<super::environment::StuckContact>,
+    /// Farmland and mud the preceding move ended on, which lift the body when replaced.
+    #[serde(default, skip_serializing_if = "RaisingFloor::is_empty")]
+    pub(super) raising_floor: RaisingFloor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -109,6 +112,7 @@ impl PlayerState {
             on_climbable: false,
             depenetration: Depenetration::NONE,
             stuck: None,
+            raising_floor: RaisingFloor::NONE,
         }
     }
 

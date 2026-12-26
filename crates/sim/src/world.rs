@@ -193,6 +193,7 @@ struct BlockPhysics {
     )>,
     door: Option<DoorState>,
     one_way: bool,
+    raises_occupant: bool,
     flow: Option<FlowBlockFacts>,
     /// Shared among every state registered with bit-identical shapes.
     shapes: Arc<[Aabb]>,
@@ -357,6 +358,7 @@ impl CollisionRegistry {
                 random_offset: None,
                 door: None,
                 one_way: false,
+                raises_occupant: false,
                 flow: None,
                 shapes,
                 pick_shapes: None,
@@ -753,6 +755,10 @@ impl CollisionWorld for PaletteWorld<'_> {
 
     fn is_one_way(&self, runtime_id: u64) -> bool {
         self.registry.is_one_way(runtime_id)
+    }
+
+    fn raises_occupant(&self, runtime_id: u64) -> bool {
+        self.registry.raises_occupant(runtime_id)
     }
 
     fn mobs_within(&self, region: Aabb) -> u32 {

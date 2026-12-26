@@ -3,7 +3,7 @@ use crate::{
     WorldQueryError,
 };
 
-use super::{AxisCollisions, COLLISION_EPSILON, STEP_HEIGHT};
+use super::{AxisCollisions, COLLISION_EPSILON, STEP_HEIGHT, raising_floor::RaisingFloor};
 
 /// Sneak support extends slightly below the ordinary step height, rounded before translation.
 const SNEAK_SUPPORT_DEPTH: f64 = (STEP_HEIGHT as f32 * 1.01_f32) as f64;
@@ -18,6 +18,8 @@ pub(super) struct ResolvedMotion {
     pub stepped: bool,
     pub overlapped: bool,
     pub support: Option<[i32; 3]>,
+    /// Blocks around the feet that lift the body once replaced.
+    pub raising_floor: RaisingFloor,
 }
 
 /// Resolves terrain clipping, or translates directly when collision is bypassed.
@@ -45,6 +47,7 @@ pub(super) fn resolve_motion(
             stepped: false,
             overlapped: false,
             support: None,
+            raising_floor: RaisingFloor::NONE,
         });
     }
     let ejection_limit = raised_ejection_limit(world, ActorMover::Player, start, ejection_limit);
@@ -100,15 +103,19 @@ pub(super) fn resolve_motion(
         )
     };
 
-    Ok(resolved_motion(
-        resolved_box,
-        resolved,
-        velocity,
-        identity,
-        stepped,
-        overlapped,
-        support,
-    ))
+    let raising_floor = RaisingFloor::under(world, resolved_box, &colliders.value);
+    Ok(ResolvedMotion {
+        raising_floor,
+        ..resolved_motion(
+            resolved_box,
+            resolved,
+            velocity,
+            identity,
+            stepped,
+            overlapped,
+            support,
+        )
+    })
 }
 
 /// Resolves clipping for a boat, which never auto-steps.
@@ -183,6 +190,7 @@ fn resolved_motion(
         stepped,
         overlapped,
         support,
+        raising_floor: RaisingFloor::NONE,
     }
 }
 

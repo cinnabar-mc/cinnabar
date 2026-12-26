@@ -415,8 +415,9 @@ Movement and collision:
   confirmed.
 - Water currents: a custom block's `minecraft:liquid_detection` component is not read, and
   `red_shrub` is assumed to let water past like other plants.
-- Unverified: the tick a crawl resizes the player, lifts by a piston whose arm block arrives a tick
-  after it moves, and the position change when farmland is trampled.
+- Unverified: the tick a crawl resizes the player, and lifts by a piston whose arm block arrives a
+  tick after it moves.
+- Missing: the sideways push of Education border blocks.
 - Outstanding: live strict-server acceptance of the surface-exit and wet-jump [sprint
   stops](docs/reference/swimming-trigger.md), and native rendered acceptance of server sprint resets
   and corrections.

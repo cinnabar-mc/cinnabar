@@ -16,6 +16,7 @@ mod move_limits;
 mod numeric_tests;
 mod piston;
 mod powder_snow;
+mod raising_floor;
 mod riptide;
 pub use riptide::RiptideLaunch;
 mod scaffolding;
@@ -234,6 +235,7 @@ impl Simulator {
             piston::push(world, &mut next, input)?
         };
         world.begin_tick(next.tick);
+        let raised = raising_floor::lift(world, &mut next)?;
         if input.spectator {
             riptide::settle(&mut next, input.struck_mobs);
             return spectator::tick(next, state, input, world.registry_identity());
@@ -249,8 +251,8 @@ impl Simulator {
             next.moving_height(next.hitbox_height(input)),
             input.liquid_contact_height,
         )?;
-        if let Some(pushed) = pushed {
-            sampled.identity = sampled.identity.merge(&pushed)?;
+        for moved in [pushed, raised].into_iter().flatten() {
+            sampled.identity = sampled.identity.merge(&moved)?;
         }
         fall::sense_liquid(&mut next.fall_distance, &sampled.movement);
         let shallow_water = if input.riptide.is_some_and(RiptideLaunch::is_supported)
@@ -472,6 +474,7 @@ impl Simulator {
         identity = identity.merge(&motion.identity)?;
         next.position = motion.position;
         next.retain_collision_box(motion.aabb, height);
+        next.raising_floor = motion.raising_floor;
         // Ground comes only from a vertical collision under a downward request,
         // so a step taken while rising leaves the ground; a free move keeps it
         // only for an exactly zero vertical request.

@@ -233,6 +233,7 @@ pub(super) fn tick_mode(
     let pre_collision_velocity = next.velocity;
     next.position = motion.position;
     next.retain_collision_box(motion.aabb, height);
+    next.raising_floor = motion.raising_floor;
     next.on_ground = if input.no_clip {
         false
     } else if motion.collisions.y {

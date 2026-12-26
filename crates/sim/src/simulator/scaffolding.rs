@@ -406,6 +406,10 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
         self.inner.is_one_way(runtime_id)
     }
 
+    fn raises_occupant(&self, runtime_id: u64) -> bool {
+        self.inner.raises_occupant(runtime_id)
+    }
+
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
         let colliders = self.collision_boxes_with_provenance(query)?;
         Ok(CollisionQuery {
