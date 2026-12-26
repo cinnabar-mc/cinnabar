@@ -425,7 +425,7 @@ fn packed_chunk_shader_parses_and_validates() {
     assert!(shader.contains("mix(vec3(1.0), tint_gamma, texture.a)"));
     assert!(shader.contains("in.biome_record,"));
     assert!(shader.contains("greedy_uv"));
-    assert!(shader.contains("var<storage, read> biome_records: array<u32>"));
+    assert_biome_record_layout(&module);
     assert!(shader.contains("var<storage, read> biome_tints: array<BiomeTintGpu>"));
     assert!(shader.contains("in.local_position - quad_shape_normal(in.quad_shape) * 0.001"));
     assert!(shader.contains("(coordinate.x << 8u) | (coordinate.z << 4u) | coordinate.y"));
@@ -565,6 +565,36 @@ fn chunk_shader_reads_cube_light_from_expanded_origin_without_changing_stream_bi
     ));
     assert_eq!(std::mem::size_of::<PackedQuad>(), 8);
     assert_eq!(std::mem::size_of::<meshing::PackedQuadLighting>(), 8);
+}
+
+/// The GPU must read the original packed words without a prefix or padding.
+fn assert_biome_record_layout(module: &naga::Module) {
+    let records = shader_binding(module, 7);
+    assert_eq!(
+        records.space,
+        naga::AddressSpace::Storage {
+            access: naga::StorageAccess::LOAD,
+        }
+    );
+    let naga::TypeInner::Struct { members, .. } = &module.types[records.ty].inner else {
+        panic!("biome records need a storage block");
+    };
+    let [words] = members.as_slice() else {
+        panic!("biome records must contain only the word stream");
+    };
+    assert_eq!(words.offset, 0);
+    let naga::TypeInner::Array {
+        base,
+        stride: 4,
+        size: naga::ArraySize::Dynamic,
+    } = module.types[words.ty].inner
+    else {
+        panic!("biome records must retain the packed word stride");
+    };
+    assert_eq!(
+        module.types[base].inner,
+        naga::TypeInner::Scalar(naga::Scalar::U32)
+    );
 }
 
 /// Finds a compiled world binding without depending on source variable names.

@@ -131,6 +131,9 @@ fn gpu_lattice_count_is_bounded_by_the_cpu_format_even_for_corrupt_words() {
     let naga::Expression::Access { base, .. } = count.expressions[pointer] else {
         panic!("count must index the packed biome array");
     };
+    let naga::Expression::AccessIndex { base, index: 0 } = count.expressions[base] else {
+        panic!("biome words must start at the first block member");
+    };
     let naga::Expression::GlobalVariable(records) = count.expressions[base] else {
         panic!("count must use the storage-buffer binding");
     };
@@ -156,7 +159,7 @@ fn gpu_lattice_count_is_bounded_by_the_cpu_format_even_for_corrupt_words() {
     }
     assert!(source.contains("let count = lattice_biome_count(start);"));
     assert!(source.contains("i < count;"));
-    assert!(!source.contains("i < biome_records[start]"));
+    assert!(!source.contains("i < biome_records.words[start]"));
 }
 
 #[test]
@@ -167,7 +170,7 @@ fn biome_reads_check_spans_before_address_addition_and_reject_bad_weights() {
     assert!(
         source.contains("biome_record_span_valid(record, BIOME_DESCRIPTOR_WORDS + lattice_words)")
     );
-    assert!(source.contains("relative >= arrayLength(&biome_records) - record"));
+    assert!(source.contains("relative >= arrayLength(&biome_records.words) - record"));
     assert!(source.contains("any(residue >= vec3(BIOME_RESIDUE_SIDE))"));
     assert!(source.contains("fraction >= 0.0 && fraction <= 1.0"));
     assert!(source.contains("bits > 32u"));

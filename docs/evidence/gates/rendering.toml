@@ -623,6 +623,13 @@ summary = "Proprietary Adreno 619, 735 and 740 drivers still stop shortly after 
 closes_when = "An affected phone starts, or a reduced failing shader is filed."
 
 [[gap]]
+id = "rendering-adreno-biome-buffer"
+kind = "unverified"
+paths = ["crates/render/src/biome_tint.wesl", "crates/render/src/shader_safety/spirv_tests.rs"]
+summary = "Direct SPIR-V biome word access remains unverified against Vulkan pipeline creation faults on Adreno 710 and 725."
+closes_when = "Both Android devices finish menu warmup and enter a world on Vulkan with cold and warm pipeline caches."
+
+[[gap]]
 id = "rendering-lost-device-buffer-panics"
 kind = "defect"
 paths = ["crates/render/src"]
