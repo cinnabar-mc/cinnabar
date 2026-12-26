@@ -91,7 +91,8 @@ pub fn crawls_in_low_spaces(base_game_version: Option<[u16; 3]>) -> bool {
     base_game_version.is_none_or(|version| version >= LOW_SPACE_CRAWL_VERSION)
 }
 
-/// Whether the player box for `mode` fits at `feet` without touching a solid.
+/// Whether the player box for `mode` fits at `feet` without touching a solid. Scaffolding and
+/// powder snow the feet are inside leave room, as they hold only bodies above them.
 pub fn pose_fits(
     world: &(impl CollisionWorld + ?Sized),
     feet: Vec3,
@@ -103,7 +104,8 @@ pub fn pose_fits(
     crate::world::validate_collision_query(query)?;
     let inset = Vec3::new(FIT_INSET, FIT_INSET, FIT_INSET);
     let probe = Aabb::new(query.min + inset, query.max - inset);
-    let boxes = world.collision_boxes(probe)?;
+    let boxes =
+        super::scaffolding::ScaffoldingView::new(world, query, false).collision_boxes(probe)?;
     Ok(!boxes.value.into_iter().any(|shape| shape.intersects(probe)))
 }
 

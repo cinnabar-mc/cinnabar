@@ -15,7 +15,11 @@ use shaderpack::{
     BiomeColors, BiomeUniforms, FogMedium, SkyFogColors, SkyFogInputs, UniformBlock, UniformValue,
     ValueType,
 };
+#[cfg(test)]
 use std::collections::BTreeSet;
+
+mod plan;
+pub(super) use plan::UniformPlans;
 
 /// Near plane of every pack projection, as in Minecraft.
 pub(crate) const GL_NEAR: f32 = 0.05;
@@ -485,135 +489,141 @@ impl FrameUniforms {
     /// model-view, unit-square orthographic projection); geometry draws override them with
     /// [`DrawUniforms`].
     pub(crate) fn value(&self, name: &str) -> Option<HostValue> {
+        Self::reader(name).map(|read| read(self))
+    }
+
+    /// Resolves a reflected name once, leaving only the frame-dependent calculation.
+    fn reader(name: &str) -> Option<fn(&Self) -> HostValue> {
         use HostValue::{Float, Int, Mat3 as M3, Mat4 as M4};
-        let g = &self.game;
-        let [w, h] = self.camera.screen.map(|v| v as f32);
-        let position = self.camera.position;
-        let previous_position = self.previous.2;
-        let ivec3 = |v: Vec3| {
+        fn ivec3(v: Vec3) -> HostValue {
             let f = v.floor();
             HostValue::IVec([f.x as i32, f.y as i32, f.z as i32, 0], 3)
-        };
-        let fract = |v: Vec3| HostValue::vec3(v - v.floor());
-        let fog_density = 1.0 / (g.fog_range[1] - g.fog_range[0]).max(1e-3);
+        }
+        fn fract(v: Vec3) -> HostValue {
+            HostValue::vec3(v - v.floor())
+        }
+        fn fog_density(f: &FrameUniforms) -> HostValue {
+            Float(1.0 / (f.game.fog_range[1] - f.game.fog_range[0]).max(1e-3))
+        }
         Some(match name {
-            "gbufferModelView" => M4(self.model_view),
-            "gbufferModelViewInverse" => M4(self.model_view.inverse()),
-            "gbufferProjection" => M4(self.projection),
-            "gbufferProjectionInverse" => M4(self.projection.inverse()),
-            "gbufferPreviousModelView" => M4(self.previous.0),
-            "gbufferPreviousProjection" => M4(self.previous.1),
-            "shadowModelView" => M4(self.shadow_model_view),
-            "shadowModelViewInverse" => M4(self.shadow_model_view.inverse()),
-            "shadowProjection" => M4(self.shadow_projection),
-            "shadowProjectionInverse" => M4(self.shadow_projection.inverse()),
+            "gbufferModelView" => |f| M4(f.model_view),
+            "gbufferModelViewInverse" => |f| M4(f.model_view.inverse()),
+            "gbufferProjection" => |f| M4(f.projection),
+            "gbufferProjectionInverse" => |f| M4(f.projection.inverse()),
+            "gbufferPreviousModelView" => |f| M4(f.previous.0),
+            "gbufferPreviousProjection" => |f| M4(f.previous.1),
+            "shadowModelView" => |f| M4(f.shadow_model_view),
+            "shadowModelViewInverse" => |f| M4(f.shadow_model_view.inverse()),
+            "shadowProjection" => |f| M4(f.shadow_projection),
+            "shadowProjectionInverse" => |f| M4(f.shadow_projection.inverse()),
             "iris_ModelViewMat"
             | "iris_ModelViewMatInverse"
             | "modelViewMatrix"
             | "modelViewMatrixInverse"
             | "iris_TextureMat"
-            | "textureMatrix" => M4(Mat4::IDENTITY),
-            "iris_ProjMat" | "projectionMatrix" => M4(gl_ortho(0.0, 1.0, 0.0, 1.0, -1.0, 1.0)),
+            | "textureMatrix" => |_| M4(Mat4::IDENTITY),
+            "iris_ProjMat" | "projectionMatrix" => |_| M4(gl_ortho(0.0, 1.0, 0.0, 1.0, -1.0, 1.0)),
             "iris_ProjMatInverse" | "projectionMatrixInverse" => {
-                M4(gl_ortho(0.0, 1.0, 0.0, 1.0, -1.0, 1.0).inverse())
+                |_| M4(gl_ortho(0.0, 1.0, 0.0, 1.0, -1.0, 1.0).inverse())
             }
-            "iris_NormalMat" | "normalMatrix" => M3(Mat3::IDENTITY),
-            "chunkOffset" => HostValue::vec3(Vec3::ZERO),
-            "renderStage" => Int(0),
-            "atlasSize" => HostValue::IVec([0; 4], 2),
-            "iris_Fog.color" => HostValue::Vec(Vec3::from(self.sky_fog.fog).extend(1.0), 4),
-            "iris_Fog.density" | "fogDensity" => Float(fog_density),
-            "iris_Fog.start" | "fogStart" => Float(g.fog_range[0]),
-            "iris_Fog.end" | "fogEnd" => Float(g.fog_range[1]),
-            "iris_Fog.scale" => Float(fog_density),
-            "fogMode" => Int(GL_LINEAR),
-            "fogShape" => Int(0),
-            "cameraPosition" | "eyePosition" => HostValue::vec3(position),
-            "cameraPositionInt" => ivec3(position),
-            "cameraPositionFract" => fract(position),
-            "previousCameraPosition" => HostValue::vec3(previous_position),
-            "previousCameraPositionInt" => ivec3(previous_position),
-            "previousCameraPositionFract" => fract(previous_position),
-            "eyeAltitude" => Float(position.y),
-            "sunPosition" => HostValue::vec3(self.sun),
-            "moonPosition" => HostValue::vec3(self.moon),
-            "shadowLightPosition" => HostValue::vec3(if self.sun_angle <= 0.5 {
-                self.sun
-            } else {
-                self.moon
-            }),
-            "upPosition" => HostValue::vec3(self.up),
-            "sunAngle" => Float(self.sun_angle),
-            "shadowAngle" => Float(self.shadow_angle),
-            "worldTime" => Int(g.world_time),
-            "worldDay" => Int(g.world_day),
-            "moonPhase" => Int(g.moon_phase),
-            "frameCounter" => Int(self.frame_counter),
-            "frameTime" => Float(self.frame_time),
-            "frameTimeCounter" => Float(self.frame_time_counter),
-            "viewWidth" => Float(w),
-            "viewHeight" => Float(h),
-            "aspectRatio" => Float(w / h.max(1.0)),
-            "near" => Float(GL_NEAR),
-            "far" => Float(g.render_distance),
-            "rainStrength" => Float(g.rain_strength),
-            "thunderStrength" => Float(g.thunder_strength),
-            "wetness" => Float(self.wetness),
-            "eyeBrightness" => HostValue::IVec([g.eye_brightness[0], g.eye_brightness[1], 0, 0], 2),
-            "eyeBrightnessSmooth" => HostValue::IVec(
-                [
-                    self.eye_brightness_smooth[0],
-                    self.eye_brightness_smooth[1],
-                    0,
-                    0,
-                ],
-                2,
-            ),
-            "isEyeInWater" => Int(g.eye_medium),
-            "skyColor" => HostValue::vec3(Vec3::from(self.sky_fog.sky)),
-            "fogColor" => HostValue::vec3(Vec3::from(self.sky_fog.fog)),
+            "iris_NormalMat" | "normalMatrix" => |_| M3(Mat3::IDENTITY),
+            "chunkOffset" => |_| HostValue::vec3(Vec3::ZERO),
+            "renderStage" => |_| Int(0),
+            "atlasSize" => |_| HostValue::IVec([0; 4], 2),
+            "iris_Fog.color" => |f| HostValue::Vec(Vec3::from(f.sky_fog.fog).extend(1.0), 4),
+            "iris_Fog.density" | "fogDensity" | "iris_Fog.scale" => fog_density,
+            "iris_Fog.start" | "fogStart" => |f| Float(f.game.fog_range[0]),
+            "iris_Fog.end" | "fogEnd" => |f| Float(f.game.fog_range[1]),
+            "fogMode" => |_| Int(GL_LINEAR),
+            "fogShape" => |_| Int(0),
+            "cameraPosition" | "eyePosition" => |f| HostValue::vec3(f.camera.position),
+            "cameraPositionInt" => |f| ivec3(f.camera.position),
+            "cameraPositionFract" => |f| fract(f.camera.position),
+            "previousCameraPosition" => |f| HostValue::vec3(f.previous.2),
+            "previousCameraPositionInt" => |f| ivec3(f.previous.2),
+            "previousCameraPositionFract" => |f| fract(f.previous.2),
+            "eyeAltitude" => |f| Float(f.camera.position.y),
+            "sunPosition" => |f| HostValue::vec3(f.sun),
+            "moonPosition" => |f| HostValue::vec3(f.moon),
+            "shadowLightPosition" => {
+                |f| HostValue::vec3(if f.sun_angle <= 0.5 { f.sun } else { f.moon })
+            }
+            "upPosition" => |f| HostValue::vec3(f.up),
+            "sunAngle" => |f| Float(f.sun_angle),
+            "shadowAngle" => |f| Float(f.shadow_angle),
+            "worldTime" => |f| Int(f.game.world_time),
+            "worldDay" => |f| Int(f.game.world_day),
+            "moonPhase" => |f| Int(f.game.moon_phase),
+            "frameCounter" => |f| Int(f.frame_counter),
+            "frameTime" => |f| Float(f.frame_time),
+            "frameTimeCounter" => |f| Float(f.frame_time_counter),
+            "viewWidth" => |f| Float(f.camera.screen[0] as f32),
+            "viewHeight" => |f| Float(f.camera.screen[1] as f32),
+            "aspectRatio" => {
+                |f| Float(f.camera.screen[0] as f32 / f.camera.screen[1].max(1) as f32)
+            }
+            "near" => |_| Float(GL_NEAR),
+            "far" => |f| Float(f.game.render_distance),
+            "rainStrength" => |f| Float(f.game.rain_strength),
+            "thunderStrength" => |f| Float(f.game.thunder_strength),
+            "wetness" => |f| Float(f.wetness),
+            "eyeBrightness" => |f| {
+                HostValue::IVec(
+                    [f.game.eye_brightness[0], f.game.eye_brightness[1], 0, 0],
+                    2,
+                )
+            },
+            "eyeBrightnessSmooth" => |f| {
+                HostValue::IVec(
+                    [f.eye_brightness_smooth[0], f.eye_brightness_smooth[1], 0, 0],
+                    2,
+                )
+            },
+            "isEyeInWater" => |f| Int(f.game.eye_medium),
+            "skyColor" => |f| HostValue::vec3(Vec3::from(f.sky_fog.sky)),
+            "fogColor" => |f| HostValue::vec3(Vec3::from(f.sky_fog.fog)),
             // A placeholder: full-screen passes get the GPU-smoothed value copied over it
             // (`center_depth`); geometry programs keep 0, as Iris binds none for them.
-            super::center_depth::UNIFORM => Float(0.0),
-            "nightVision" => Float(g.night_vision),
-            "blindness" => Float(g.blindness),
-            "darknessFactor" => Float(g.darkness),
-            "darknessLightFactor" => Float(0.0),
-            "heldItemId" => Int(g.held_item_id),
-            "heldBlockLightValue" => Int(g.held_block_light),
-            "heldItemId2" => Int(g.held_item_id2),
-            "heldBlockLightValue2" => Int(g.held_block_light2),
-            "currentPlayerHealth" => Float(g.player_health),
-            "currentPlayerHunger" => Float(g.player_hunger),
-            "currentPlayerAir" => Float(g.player_air),
-            "maxPlayerHealth" => Float(20.0),
-            "maxPlayerHunger" => Float(20.0),
-            "maxPlayerAir" => Float(300.0),
-            "biome" => Int(self.biome.biome),
-            "biome_category" => Int(self.biome.category),
-            "biome_precipitation" => Int(self.biome.precipitation),
-            "temperature" => Float(self.biome.temperature),
-            "rainfall" => Float(self.biome.rainfall),
-            "relativeEyePosition" => HostValue::vec3(Vec3::ZERO),
-            "lightningBoltPosition" => HostValue::Vec(Vec4::ZERO, 4),
-            "is_sneaking" => HostValue::bool(g.sneaking),
-            "is_sprinting" => HostValue::bool(g.sprinting),
-            "is_hurt" => HostValue::bool(g.hurt),
-            "is_burning" => HostValue::bool(g.on_fire),
-            "is_on_ground" => HostValue::bool(g.on_ground),
-            "is_invisible" => HostValue::bool(false),
-            "isRightHanded" => HostValue::bool(true),
-            "hideGUI" => Int(0),
-            "screenBrightness" => Float(0.5),
-            "hasSkylight" => HostValue::bool(g.dimension == 0),
-            "hasCeiling" => HostValue::bool(g.dimension == 1),
-            "ambientLight" => Float(if g.dimension == 1 { 0.1 } else { 0.0 }),
-            "bedrockLevel" => Int(g.bedrock_level),
-            "cloudHeight" => Float(CLOUD_HEIGHT),
+            super::center_depth::UNIFORM => |_| Float(0.0),
+            "nightVision" => |f| Float(f.game.night_vision),
+            "blindness" => |f| Float(f.game.blindness),
+            "darknessFactor" => |f| Float(f.game.darkness),
+            "darknessLightFactor" => |_| Float(0.0),
+            "heldItemId" => |f| Int(f.game.held_item_id),
+            "heldBlockLightValue" => |f| Int(f.game.held_block_light),
+            "heldItemId2" => |f| Int(f.game.held_item_id2),
+            "heldBlockLightValue2" => |f| Int(f.game.held_block_light2),
+            "currentPlayerHealth" => |f| Float(f.game.player_health),
+            "currentPlayerHunger" => |f| Float(f.game.player_hunger),
+            "currentPlayerAir" => |f| Float(f.game.player_air),
+            "maxPlayerHealth" => |_| Float(20.0),
+            "maxPlayerHunger" => |_| Float(20.0),
+            "maxPlayerAir" => |_| Float(300.0),
+            "biome" => |f| Int(f.biome.biome),
+            "biome_category" => |f| Int(f.biome.category),
+            "biome_precipitation" => |f| Int(f.biome.precipitation),
+            "temperature" => |f| Float(f.biome.temperature),
+            "rainfall" => |f| Float(f.biome.rainfall),
+            "relativeEyePosition" => |_| HostValue::vec3(Vec3::ZERO),
+            "lightningBoltPosition" => |_| HostValue::Vec(Vec4::ZERO, 4),
+            "is_sneaking" => |f| HostValue::bool(f.game.sneaking),
+            "is_sprinting" => |f| HostValue::bool(f.game.sprinting),
+            "is_hurt" => |f| HostValue::bool(f.game.hurt),
+            "is_burning" => |f| HostValue::bool(f.game.on_fire),
+            "is_on_ground" => |f| HostValue::bool(f.game.on_ground),
+            "is_invisible" => |_| HostValue::bool(false),
+            "isRightHanded" => |_| HostValue::bool(true),
+            "hideGUI" => |_| Int(0),
+            "screenBrightness" => |_| Float(0.5),
+            "hasSkylight" => |f| HostValue::bool(f.game.dimension == 0),
+            "hasCeiling" => |f| HostValue::bool(f.game.dimension == 1),
+            "ambientLight" => |f| Float(if f.game.dimension == 1 { 0.1 } else { 0.0 }),
+            "bedrockLevel" => |f| Int(f.game.bedrock_level),
+            "cloudHeight" => |_| Float(CLOUD_HEIGHT),
             // Outside actor draws, which patch their own: no entity, block entity or item.
-            "entityId" | "blockEntityId" | "currentRenderedItemId" => Int(-1),
-            "entityColor" => HostValue::Vec(Vec4::ZERO, 4),
-            "alphaTestRef" => Float(0.0),
+            "entityId" | "blockEntityId" | "currentRenderedItemId" => |_| Int(-1),
+            "entityColor" => |_| HostValue::Vec(Vec4::ZERO, 4),
+            "alphaTestRef" => |_| Float(0.0),
             _ => return None,
         })
     }
@@ -648,26 +658,31 @@ impl DrawUniforms {
     /// gl_Vertex` places origin-relative vertices; the core `modelViewMatrix` does not, as
     /// core programs add `chunkOffset` to `vaPosition` themselves.
     pub(crate) fn value(&self, name: &str) -> Option<HostValue> {
+        Self::reader(name, self.lightmap_matrix).map(|read| read(self))
+    }
+
+    /// Draw-specific readers take precedence over custom and frame values.
+    fn reader(name: &str, lightmap: bool) -> Option<fn(&Self) -> HostValue> {
         use HostValue::{Mat3 as M3, Mat4 as M4};
-        // Derived matrices are computed per matching name: blocks look up every member.
-        let legacy = || self.model_view * Mat4::from_translation(self.chunk_offset);
-        let normal = || Mat3::from_mat4(self.model_view).inverse().transpose();
+        fn legacy(draw: &DrawUniforms) -> Mat4 {
+            draw.model_view * Mat4::from_translation(draw.chunk_offset)
+        }
         Some(match name {
-            "iris_ModelViewMat" => M4(legacy()),
-            "iris_ModelViewMatInverse" => M4(legacy().inverse()),
-            "modelViewMatrix" => M4(self.model_view),
-            "modelViewMatrixInverse" => M4(self.model_view.inverse()),
-            "iris_ProjMat" | "projectionMatrix" => M4(self.projection),
-            "iris_ProjMatInverse" | "projectionMatrixInverse" => M4(self.projection.inverse()),
-            "iris_NormalMat" | "normalMatrix" => M3(normal()),
-            "iris_TextureMat[1]" if self.lightmap_matrix => {
-                M4(super::geometry::LIGHTMAP_TEXTURE_MATRIX)
+            "iris_ModelViewMat" => |d| M4(legacy(d)),
+            "iris_ModelViewMatInverse" => |d| M4(legacy(d).inverse()),
+            "modelViewMatrix" => |d| M4(d.model_view),
+            "modelViewMatrixInverse" => |d| M4(d.model_view.inverse()),
+            "iris_ProjMat" | "projectionMatrix" => |d| M4(d.projection),
+            "iris_ProjMatInverse" | "projectionMatrixInverse" => |d| M4(d.projection.inverse()),
+            "iris_NormalMat" | "normalMatrix" => {
+                |d| M3(Mat3::from_mat4(d.model_view).inverse().transpose())
             }
-            "chunkOffset" => HostValue::vec3(self.chunk_offset),
-            "renderStage" => HostValue::Int(self.render_stage),
-            "atlasSize" => HostValue::IVec([self.atlas_size[0], self.atlas_size[1], 0, 0], 2),
-            "entityId" => HostValue::Int(self.entity_id),
-            "alphaTestRef" => HostValue::Float(self.alpha_test_ref),
+            "iris_TextureMat[1]" if lightmap => |_| M4(super::geometry::LIGHTMAP_TEXTURE_MATRIX),
+            "chunkOffset" => |d| HostValue::vec3(d.chunk_offset),
+            "renderStage" => |d| HostValue::Int(d.render_stage),
+            "atlasSize" => |d| HostValue::IVec([d.atlas_size[0], d.atlas_size[1], 0, 0], 2),
+            "entityId" => |d| HostValue::Int(d.entity_id),
+            "alphaTestRef" => |d| HostValue::Float(d.alpha_test_ref),
             _ => return None,
         })
     }
@@ -675,6 +690,7 @@ impl DrawUniforms {
 
 /// Packs `block` from `lookup` into `out` (resized to the block size). Members whose name
 /// `lookup` does not know are zero-filled and added to `unknown`.
+#[cfg(test)]
 pub(crate) fn pack_block(
     block: &UniformBlock,
     lookup: &dyn Fn(&str) -> Option<HostValue>,

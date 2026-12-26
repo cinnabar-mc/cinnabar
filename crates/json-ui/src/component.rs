@@ -40,7 +40,7 @@ pub(crate) use tooltip::{holds_trigger, place_popups, popup_visibility};
 /// until a controller answers the binding again.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Components {
-    bags: BTreeMap<String, BTreeMap<String, Value>>,
+    pub(crate) bags: BTreeMap<String, BTreeMap<String, Value>>,
     edits: BTreeMap<String, TextEdit>,
     /// The selected edit box or slider box, by control key.
     selected: Option<String>,

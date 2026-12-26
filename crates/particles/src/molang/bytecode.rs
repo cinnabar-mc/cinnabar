@@ -235,6 +235,13 @@ fn read_var(vars: &[f32], slot: u16) -> f32 {
 }
 
 impl Code {
+    /// Only emitted instructions can read the emitter's water query.
+    pub(super) fn reads_in_water(&self) -> bool {
+        self.insts
+            .iter()
+            .any(|inst| matches!(inst, Inst::Query(QueryRef::IsInWater)))
+    }
+
     /// Runs the program; the result is the `return` value or the last statement's value.
     pub(super) fn eval(&self, vars: &mut Vec<f32>, rng: &mut Rng, queries: &Queries) -> f32 {
         if self.stack <= INLINE_STACK {

@@ -26,6 +26,65 @@ pub(super) struct LayerPoses<'a> {
 }
 
 impl<'a> LayerPoses<'a> {
+    /// Samples in the first consumer's order. A UI body uses its own layers, and a Java body
+    /// must keep its controller-only request ahead of the next native sample.
+    fn sample_draws(
+        &self,
+        frame: &mut actor_animation::ActorRenderFrame<'_>,
+        batch: &ActorPresentationBatch,
+        equipment: Option<&WorldStream>,
+        ids: &mut Vec<u64>,
+    ) {
+        if batch.submissions.len() < 2 {
+            return;
+        }
+        ids.clear();
+        for body in &batch.submissions {
+            let id = body.input.identity.runtime_id;
+            if self.local_coverage && id == self.local_runtime_id {
+                continue;
+            }
+            let mut java = self.java_posed.contains_key(&id);
+            if let Some(stream) = equipment {
+                let skin = batch.body_render_skin(body);
+                java &= skin == Some(true);
+                if !self.reads_equipment_layers(frame, id, skin) {
+                    // A body without style can still sample its item scale or visibility here.
+                    if let Some(rig) = stream.authority().actor_rig(id)
+                        && (rig.held_item_scale.is_some()
+                            || rig.visibility.hide_held_items.is_some())
+                    {
+                        frame.sample_ordered(ids);
+                        ids.clear();
+                        let _ = frame.sample_equipment_properties(rig);
+                    }
+                    continue;
+                }
+            } else if body.input.identity.layer != render_model::ACTOR_LAYER_BODY {
+                continue;
+            }
+            if java {
+                frame.sample_ordered(ids);
+                ids.clear();
+                let _ = frame.java_layers(id);
+            } else {
+                ids.push(id);
+            }
+        }
+        frame.sample_ordered(ids);
+        ids.clear();
+    }
+
+    /// Equipment reads the controller's root models or inherits its body style.
+    pub(super) fn reads_equipment_layers(
+        &self,
+        frame: &actor_animation::ActorRenderFrame<'_>,
+        id: u64,
+        skin: Option<bool>,
+    ) -> bool {
+        (skin.is_some() && self.emote(id).is_none()) || frame.may_replace_body_geometry(id)
+    }
+
     /// Selects one render-only overlay for body-dependent clothing, cape and equipment layers.
     pub(super) fn emote(&self, runtime_id: u64) -> Option<&'a actor_animation::CustomEmotePose> {
         if runtime_id == self.local_runtime_id {
@@ -83,6 +142,15 @@ pub(super) fn attach(
         profiler,
     } = caches;
     let (partial_tick, delta_seconds, glint_settings) = frame;
+    if let Some(frame) = render_frame.as_deref_mut() {
+        let _sampling = profiler.map(|profiler| profiler.time(RuntimeStage::ActorPoseSampling));
+        poses.sample_draws(
+            frame,
+            batch,
+            equipment.as_ref().and(stream),
+            &mut layer_poses.sample_ids,
+        );
+    }
     let equipping = profiler.map(|profiler| profiler.time(RuntimeStage::ActorEquipment));
     let wearing_elytra = if let (Some(equipment), Some(stream)) = (equipment.as_deref_mut(), stream)
     {

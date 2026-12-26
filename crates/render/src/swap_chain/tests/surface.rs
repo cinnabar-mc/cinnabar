@@ -90,6 +90,7 @@ impl SurfaceInterface for Backend {
 
     fn get_current_texture(
         &self,
+        desc: Option<wgpu::TextureDescriptor<'static>>,
     ) -> (
         Option<DispatchTexture>,
         wgpu::SurfaceStatus,
@@ -97,33 +98,64 @@ impl SurfaceInterface for Backend {
     ) {
         (self.0)();
         (
-            Some(DispatchTexture::custom(Output)),
+            Some(DispatchTexture::custom(Output(
+                desc.expect("configured surface"),
+            ))),
             wgpu::SurfaceStatus::Good,
-            DispatchSurfaceOutputDetail::custom(Output),
+            DispatchSurfaceOutputDetail::custom(Handle),
         )
     }
 }
 
 /// An acquired texture and its view. It has a size and format, but nothing can draw to it.
 #[derive(Debug)]
-struct Output;
+struct Output(wgpu::TextureDescriptor<'static>);
 
 impl TextureInterface for Output {
     fn create_view(&self, _: &wgpu::TextureViewDescriptor<'_>) -> DispatchTextureView {
-        DispatchTextureView::custom(Self)
+        DispatchTextureView::custom(Handle)
     }
 
     fn destroy(&self) {}
+
+    fn size(&self) -> wgpu::Extent3d {
+        self.0.size
+    }
+
+    fn mip_level_count(&self) -> u32 {
+        self.0.mip_level_count
+    }
+
+    fn sample_count(&self) -> u32 {
+        self.0.sample_count
+    }
+
+    fn dimension(&self) -> wgpu::TextureDimension {
+        self.0.dimension
+    }
+
+    fn format(&self) -> wgpu::TextureFormat {
+        self.0.format
+    }
+
+    fn usage(&self) -> wgpu::TextureUsages {
+        self.0.usage
+    }
+
+    fn texture_binding_view_dimension(&self) -> Option<wgpu::TextureViewDimension> {
+        self.0.texture_binding_view_dimension
+    }
 }
 
-impl TextureViewInterface for Output {}
+impl TextureViewInterface for Handle {}
 
-impl SurfaceOutputDetailInterface for Output {
+impl SurfaceOutputDetailInterface for Handle {
     fn texture_discard(&self) {}
 
     fn texture_release(&self) {}
 }
 
+#[derive(Debug)]
 struct Handle;
 
 impl HasWindowHandle for Handle {
@@ -184,6 +216,10 @@ pub(crate) fn open_window(
             swap_chain_texture_view_format: None,
             size_changed: false,
             present_mode_changed: false,
+            transparent: false,
+            display_target: Default::default(),
+            color_space_request_changed: false,
+            resolved_color_space: None,
             alpha_mode: default(),
             // Acquires even before a camera is sorted onto the window.
             needs_initial_present: true,

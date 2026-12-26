@@ -378,7 +378,8 @@ fn stationary_spawn_light_competes_with_far_propagation_wakeups() {
         install_current_light(&mut stream, key, 0, 0, false);
         stream.mark_light_dirty_exact(key).unwrap();
     }
-    stream.lighting.wake_pending(far);
+    let revision = stream.lighting.jobs.pending[&far].revision;
+    stream.lighting.jobs.rescan(far, revision, false);
     assert_eq!(stream.dispatch_light_jobs(view.position, 1), 1);
     assert!(
         stream.lighting.jobs.in_flight.contains_key(&top),

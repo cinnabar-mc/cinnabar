@@ -4,26 +4,72 @@
 
 use bevy::prelude::Vec3;
 use render_model::{BlockEntityKind, BlockEntitySubmission};
-use world::{Chunk, ChunkKey, SUB_CHUNK_SIDE, SubChunk};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
+use world::{BLOCKS_PER_SUB_CHUNK, ChunkKey, SUB_CHUNK_SIDE, SubChunk};
 
 /// One portal or gateway surface cell.
 pub(super) type PortalCell = ([i32; 3], BlockEntityKind);
 
-/// Every portal cell of `chunk`, by ascending sub-chunk and then x, z, y within each.
-pub(super) fn column_cells(
+/// Palette results precede the NBT-dependent bed and piston filters.
+pub(super) struct SectionScan {
+    source: Weak<SubChunk>,
+    defaults: Option<Vec<PortalCell>>,
+    pub(super) cells: Vec<PortalCell>,
+}
+
+/// Updates only replaced sections and returns the highest changed section, including removals.
+pub(super) fn refresh(
     key: ChunkKey,
-    chunk: &Chunk,
+    sections: &BTreeMap<i32, Arc<SubChunk>>,
+    scans: &mut BTreeMap<i32, SectionScan>,
     mut classify: impl FnMut(u32) -> Option<BlockEntityKind>,
-) -> Vec<PortalCell> {
-    let mut cells = Vec::new();
-    for (y, sub_chunk) in chunk.sub_chunks() {
-        cells.extend(sub_chunk_cells(
-            [key.x, y, key.z],
-            &sub_chunk,
-            &mut classify,
-        ));
+    mut settle: impl FnMut(&mut Vec<PortalCell>),
+) -> Option<i32> {
+    let mut highest = None;
+    scans.retain(|&y, _| {
+        if sections.contains_key(&y) {
+            return true;
+        }
+        highest = Some(y);
+        false
+    });
+    for (&y, section) in sections {
+        if let Some(scan) = scans.get_mut(&y)
+            && std::ptr::eq(scan.source.as_ptr(), Arc::as_ptr(section))
+        {
+            if let Some(defaults) = &scan.defaults {
+                scan.cells.clone_from(defaults);
+                settle(&mut scan.cells);
+            }
+            continue;
+        }
+        highest = highest.max(Some(y));
+        let mut cells = sub_chunk_cells([key.x, y, key.z], section, &mut classify);
+        let defaults = cells
+            .iter()
+            .any(|(_, kind)| {
+                matches!(
+                    kind,
+                    BlockEntityKind::Bed(_) | BlockEntityKind::PistonArm(_)
+                )
+            })
+            .then(|| cells.clone());
+        if defaults.is_some() {
+            settle(&mut cells);
+        }
+        scans.insert(
+            y,
+            SectionScan {
+                source: Arc::downgrade(section),
+                defaults,
+                cells,
+            },
+        );
     }
-    cells
+    highest
 }
 
 /// The portal cells of the sub-chunk at `grid`, read from its primary palette.
@@ -40,27 +86,30 @@ fn sub_chunk_cells(
         return Vec::new();
     };
     // Ordinary sub-chunks never need a per-block scan. Resolve just their small palette.
-    let portals: Vec<_> = primary
-        .palette()
-        .values()
-        .iter()
-        .filter_map(|&id| classify(id).map(|kind| (id, kind)))
-        .collect();
-    if portals.is_empty() {
+    let mut kinds = Vec::new();
+    let mut slots = Vec::new();
+    for (index, &id) in primary.palette().values().iter().enumerate() {
+        if let Some(kind) = classify(id) {
+            slots.resize(index + 1, None);
+            slots[index] = Some(kinds.len());
+            kinds.push(kind);
+        }
+    }
+    if kinds.is_empty() {
         return Vec::new();
     }
+    let mut indices = [0; BLOCKS_PER_SUB_CHUNK];
+    primary.palette_indices(&mut indices);
     let mut cells = Vec::new();
-    for x in 0..SUB_CHUNK_SIDE as u8 {
-        for z in 0..SUB_CHUNK_SIDE as u8 {
-            for y in 0..SUB_CHUNK_SIDE as u8 {
-                if let Some((_, kind)) = primary
-                    .runtime_id(x, y, z)
-                    .and_then(|id| portals.iter().find(|(portal_id, _)| *portal_id == id))
-                {
-                    let block = [bx + i32::from(x), by + i32::from(y), bz + i32::from(z)];
-                    cells.push((block, kind.clone()));
-                }
-            }
+    for (linear, &index) in indices.iter().enumerate() {
+        if let Some(&Some(slot)) = slots.get(index as usize) {
+            let x = linear / (SUB_CHUNK_SIDE * SUB_CHUNK_SIDE);
+            let z = linear / SUB_CHUNK_SIDE % SUB_CHUNK_SIDE;
+            let y = linear % SUB_CHUNK_SIDE;
+            cells.push((
+                [bx + x as i32, by + y as i32, bz + z as i32],
+                kinds[slot].clone(),
+            ));
         }
     }
     cells
@@ -68,9 +117,9 @@ fn sub_chunk_cells(
 
 /// Submits the nearby cells `admit` accepts, with world lighting for beds and piston heads, up to
 /// the submission limit.
-pub(super) fn submit(
+pub(super) fn submit<'a>(
     submissions: &mut Vec<BlockEntitySubmission>,
-    cells: &[PortalCell],
+    cells: impl IntoIterator<Item = &'a PortalCell>,
     eye: Vec3,
     mut admit: impl FnMut(&BlockEntityKind, [i32; 3]) -> bool,
     mut sample: impl FnMut([f32; 3]) -> (u8, u8),

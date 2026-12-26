@@ -10,7 +10,7 @@ use simulation_clock::identity::SessionGeneration;
 use std::{
     collections::{BinaryHeap, VecDeque},
     path::PathBuf,
-    sync::{Mutex, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -321,6 +321,20 @@ fn nearest_observed_actors<'a>(
         .map(|candidate| candidate.actor)
 }
 
+/// The ray pick and row selection are both unnecessary without an actor reader.
+fn capture_actors(
+    actor_reads: bool,
+    authority: &client_world::WorldAuthority,
+    world: &WorldObservation,
+    partial: f32,
+    target: impl FnOnce() -> Option<Option<u64>>,
+) -> Arc<[ObservedActor]> {
+    if !actor_reads {
+        return Arc::default();
+    }
+    observed_actors(authority, world, partial, target()).into()
+}
+
 /// The nearest `MAX_OBSERVED_ACTORS` players and the nearest `MAX_OBSERVED_ACTORS` other
 /// actors around the local feet, merged nearest first, so the prefix a mod's grants admit holds
 /// the nearest actors of its kinds. Positions are presented at the frame's actor `partial` tick.
@@ -566,9 +580,10 @@ impl ModuleObserver {
                     saturation_modifier: food.saturation_modifier(),
                 }),
         });
-        let target = current_target(gameplay, ui, interaction);
         let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
-        let actors = observed_actors(authority, world, partial, target);
+        let actors = capture_actors(actor_reads, authority, world, partial, || {
+            current_target(gameplay, ui, interaction)
+        });
         if let Some(attack) = gameplay
             .melee
             .as_ref()

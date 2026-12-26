@@ -66,6 +66,12 @@ impl FrameSlotRecency {
         }
     }
 
+    /// Yields offscreen slots oldest first, stopping at the first live slot.
+    pub fn unused(&self, frame: u64) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(self.head, |&slot| self.links[slot].as_ref()?.next)
+            .take_while(move |&slot| self.links[slot].is_some_and(|link| link.frame != frame))
+    }
+
     /// A single head check protects every slot already selected in the current frame.
     pub fn oldest_unused(&self, frame: u64) -> Option<usize> {
         let head = self.head?;

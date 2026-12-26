@@ -10,13 +10,15 @@ pub use clips::{Clip, ClipStatus};
 mod materials;
 pub mod mesh;
 pub use entities::EntityKey;
+mod staging;
 #[cfg(test)]
 mod tests;
 mod transaction;
 pub mod transfer;
 mod validation;
+use staging::{Staged, Write};
 use std::sync::Mutex;
-use transaction::{Changes, Observations, Owner};
+use transaction::{Observations, Owner};
 
 /// Linear vertex inputs for shared unlit drawing materials.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -255,7 +257,7 @@ impl Resources {
     /// Shares exact placement multiplicity and bounded parent-mask work across admission paths.
     fn triangle_work(&self, owners: Option<&[u64]>, include_blocks: bool) -> Option<usize> {
         let selected = |id: &Handle| owners.is_none_or(|owners| owners.contains(&id.owner));
-        let mut triangles = self
+        let triangles = self
             .instances
             .iter()
             .filter(|(id, _)| selected(id))
@@ -267,6 +269,12 @@ impl Resources {
                     geometry.triangles()
                 })
             })?;
+        triangles.checked_add(self.clip_work(selected)?)
+    }
+
+    /// Charges every clip and its bounded chain of parent masks.
+    fn clip_work(&self, selected: impl Fn(&Handle) -> bool) -> Option<usize> {
+        let mut triangles = 0usize;
         for (_, clip) in self.clips.iter().filter(|(id, _)| selected(id)) {
             let mut current = Some(clip);
             for _ in 0..mod_api::drawing::MAX_DRAW_CLIP_DEPTH {
@@ -287,7 +295,7 @@ impl Resources {
 pub struct Store {
     owner: Arc<Mutex<Owner>>,
     committed: Arc<Resources>,
-    staged: Option<Changes>,
+    staged: Option<Box<Staged>>,
     mutation_bytes: usize,
     block_mutation_bytes: usize,
     material_compiles: u32,
@@ -304,7 +312,9 @@ impl Default for Store {
                 id: crate::identity::next_owner(),
                 generation: 1,
                 next_slot: 0,
-                retired: Vec::new(),
+                retired: BTreeMap::new(),
+                retired_storage: Default::default(),
+                mesh_revision: Arc::default(),
                 retired_materials: Vec::new(),
                 observing: Default::default(),
             })),
@@ -329,20 +339,17 @@ impl Store {
     /// Counts this callback's placements, excluding groups that expire on its next mutation.
     pub fn instance_count(&self) -> usize {
         let resources = self.current();
-        if self.staged.is_some() {
-            resources.instances.len()
-        } else {
+        let expiring = if self.staged.is_none() {
             resources
-                .instances
-                .keys()
-                .filter(|id| {
-                    !resources
-                        .groups
-                        .values()
-                        .any(|handles| handles.contains(id))
-                })
+                .groups
+                .values()
+                .flatten()
+                .filter(|id| resources.instances.contains_key(*id))
                 .count()
-        }
+        } else {
+            0
+        };
+        resources.instances.len() - expiring
     }
 
     /// Binds snapshots to the trusted connection before the guest initializes resources.
@@ -371,13 +378,11 @@ impl Store {
 
     /// Publishes all staged changes together and preserves identity on unchanged callbacks.
     pub fn commit(&mut self) {
-        if self.staged.is_none() && self.committed.groups.is_empty() {
+        if let Some((resources, changes)) = self.finish() {
+            self.install(resources, &changes);
+        } else {
             self.reclaim();
-            return;
         }
-        let resources = self.base();
-        self.staged = None;
-        self.install(resources);
     }
 
     /// Discards mutations without recycling any tokens returned by the failed callback.
@@ -395,6 +400,7 @@ impl Store {
             .checked_add(1)
             .expect("drawing generation exhausted");
         owner.retired.clear();
+        owner.retired_storage = Default::default();
         owner.retired_materials.clear();
         owner.observing = Default::default();
         self.observations = None;
@@ -439,19 +445,17 @@ impl Store {
 
     /// Validates and retains an immutable mesh, charging live and retiring resources.
     pub fn create_geometry(&mut self, spec: GeometrySpec) -> Result<Handle, DrawError> {
-        let geometry = Arc::new(validation::geometry(spec)?);
-        let bytes = geometry.bytes;
-        let blocks = geometry.blocks.is_some();
+        let geometry = validation::geometry(spec)?;
         let handle = self.token()?;
-        let change = |resources: &mut Resources| {
-            resources.geometry.insert(handle, geometry);
-            resources.geometry_revision += 1;
-            Ok(())
-        };
-        if blocks {
-            self.edit_blocks(bytes, change)?;
+        if geometry.blocks.is_some() {
+            self.edit_blocks(handle, geometry)?;
         } else {
-            self.edit(bytes, change)?;
+            self.edit(geometry.bytes, |stage| {
+                stage
+                    .writes
+                    .push(Write::Geometry(handle, Some(Arc::new(geometry))));
+                Ok(())
+            })?;
         }
         Ok(handle)
     }
@@ -463,10 +467,9 @@ impl Store {
         permissions: DrawingPermissions,
     ) -> Result<Handle, DrawError> {
         let handle = self.token()?;
-        self.edit(std::mem::size_of::<Instance>(), |resources| {
-            validation::instance(&instance, resources, permissions)?;
-            resources.instances.insert(handle, instance);
-            resources.instance_revision += 1;
+        self.edit(std::mem::size_of::<Instance>(), |stage| {
+            validation::instance(&instance, &stage.resources, permissions)?;
+            stage.writes.push(Write::Instance(handle, Some(instance)));
             Ok(())
         })?;
         Ok(handle)
@@ -480,26 +483,20 @@ impl Store {
         permissions: DrawingPermissions,
     ) -> Result<(), DrawError> {
         self.check(handle)?;
-        // An unchanged resubmission must not clone the resource maps every frame.
-        let current = self.current();
-        let expiring = self.staged.is_none()
-            && current
-                .groups
-                .values()
-                .any(|handles| handles.contains(&handle));
-        if !expiring && current.instances.get(&handle) == Some(&instance) {
-            return validation::instance(&instance, &current, permissions);
+        // Expire immediate groups once even when all persistent placements are unchanged.
+        if self.staged.is_none() && !self.committed.groups.is_empty() {
+            self.staged = Some(Box::new(Staged::new(&self.committed)));
         }
-        drop(current);
-        self.edit(std::mem::size_of::<Instance>(), |resources| {
-            if !resources.instances.contains_key(&handle) {
+        let current = self.current();
+        if current.instances.get(&handle) == Some(&instance) {
+            return validation::instance(&instance, current, permissions);
+        }
+        self.edit(std::mem::size_of::<Instance>(), |stage| {
+            if !stage.resources.instances.contains_key(&handle) {
                 return Err(error(ErrorCode::StaleHandle, "drawing"));
             }
-            validation::instance(&instance, resources, permissions)?;
-            if resources.instances[&handle] != instance {
-                resources.instances.insert(handle, instance);
-                resources.instance_revision += 1;
-            }
+            validation::instance(&instance, &stage.resources, permissions)?;
+            stage.writes.push(Write::Instance(handle, Some(instance)));
             Ok(())
         })
     }
@@ -522,20 +519,21 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()?;
         self.edit(
             instances.len() * std::mem::size_of::<Instance>() + name.len(),
-            |resources| {
-                if let Some(previous) = resources.groups.remove(&name) {
+            |stage| {
+                for instance in &instances {
+                    validation::instance(instance, &stage.resources, permissions)?;
+                }
+                if let Some(previous) = stage.resources.groups.get(&name) {
                     for handle in previous {
-                        resources.instances.remove(&handle);
+                        stage.writes.push(Write::Instance(*handle, None));
                     }
                 }
                 for (handle, instance) in handles.iter().zip(instances) {
-                    validation::instance(&instance, resources, permissions)?;
-                    resources.instances.insert(*handle, instance);
+                    stage.writes.push(Write::Instance(*handle, Some(instance)));
                 }
-                if !handles.is_empty() {
-                    resources.groups.insert(name, handles);
-                }
-                resources.instance_revision += 1;
+                stage
+                    .writes
+                    .push(Write::Group(name, (!handles.is_empty()).then_some(handles)));
                 Ok(())
             },
         )
@@ -544,115 +542,95 @@ impl Store {
     /// Releases an instance or unused geometry; referenced geometry returns an explicit error.
     pub fn remove(&mut self, handle: Handle) -> Result<(), DrawError> {
         self.check(handle)?;
-        self.edit(0, |resources| {
-            if resources.entities.contains_key(&handle) {
-                if resources.instances.values().any(|instance| matches!(instance.anchor, Anchor::Entity(anchor) if anchor.entity == handle)) { return Err(error(ErrorCode::InUse, "entity")); }
-                if resources.clips.values().any(|clip|matches!(clip.anchor,Anchor::Entity(anchor) if anchor.entity==handle)) {return Err(error(ErrorCode::InUse,"clip entity"));}
-                resources.entities.remove(&handle);
-                resources.instance_revision += 1;
-                return Ok(());
-            }
-
-            if resources.instances.remove(&handle).is_some() {
-                resources.instance_revision += 1;
-                return Ok(());
-            }
-            if resources.clips.contains_key(&handle) {
-                if resources.instances.values().any(|instance|instance.clip == Some(handle))
-                    || resources.clips.values().any(|clip|clip.parent == Some(handle)) {
-                    return Err(error(ErrorCode::InUse,"clip"));
+        self.edit(0, |stage| {
+            let resources = &stage.resources;
+            let used = stage.referenced(handle);
+            let change = if resources.instances.contains_key(&handle) {
+                Write::Instance(handle, None)
+            } else if resources.entities.contains_key(&handle) {
+                if used {
+                    return Err(error(ErrorCode::InUse, "entity"));
                 }
-                resources.clips.remove(&handle);
-                resources.instance_revision += 1;
-                return Ok(());
-            }
-            if resources.clips.values().any(|clip|clip.geometry == handle) {
-                return Err(error(ErrorCode::InUse,"clip geometry"));
-            }
-            if resources
-                .instances
-                .values()
-                .any(|instance| instance.geometry == handle)
-            {
-                return Err(error(ErrorCode::InUse, "geometry"));
-            }
-            if resources
-                .instances
-                .values()
-                .any(|instance| instance.material == Some(handle))
-            {
-                return Err(error(ErrorCode::InUse, "material"));
-            }
-            if resources.materials.remove(&handle).is_some() {
-                resources.material_revision += 1;
-                return Ok(());
-            }
-            if resources.geometry.remove(&handle).is_none() {
+                if resources.clips.values().any(
+                    |clip| matches!(clip.anchor, Anchor::Entity(anchor) if anchor.entity == handle),
+                ) {
+                    return Err(error(ErrorCode::InUse, "clip entity"));
+                }
+                Write::Entity(handle, None)
+            } else if resources.clips.contains_key(&handle) {
+                if used
+                    || resources
+                        .clips
+                        .values()
+                        .any(|clip| clip.parent == Some(handle))
+                {
+                    return Err(error(ErrorCode::InUse, "clip"));
+                }
+                Write::Clip(handle, None)
+            } else if resources.materials.contains_key(&handle) {
+                if used {
+                    return Err(error(ErrorCode::InUse, "material"));
+                }
+                Write::Material(handle, None)
+            } else if resources.geometry.contains_key(&handle) {
+                if resources.clips.values().any(|clip| clip.geometry == handle) {
+                    return Err(error(ErrorCode::InUse, "clip geometry"));
+                }
+                if used {
+                    return Err(error(ErrorCode::InUse, "geometry"));
+                }
+                Write::Geometry(handle, None)
+            } else {
                 return Err(error(ErrorCode::StaleHandle, "resource"));
-            }
-            resources.geometry_revision += 1;
+            };
+            stage.writes.push(change);
             Ok(())
-        })?;
-        Ok(())
+        })
     }
 
-    /// Derives callback state and drops last callback's immediate instances atomically.
-    fn base(&self) -> Resources {
-        let mut resources = self.current().into_owned();
-        if self.staged.is_none() && !resources.groups.is_empty() {
-            for handles in resources.groups.values() {
-                for handle in handles {
-                    resources.instances.remove(handle);
-                }
-            }
-            resources.groups.clear();
-            resources.instance_revision += 1;
-        }
-        resources
-    }
-
-    /// Validates a candidate before installing any part of one import's mutation.
+    /// Checks one import against the callback's working snapshot before charging its bytes.
     fn edit(
         &mut self,
         bytes: usize,
-        change: impl FnOnce(&mut Resources) -> Result<(), DrawError>,
+        change: impl FnOnce(&mut Staged) -> Result<(), DrawError>,
     ) -> Result<(), DrawError> {
         let total = self
             .mutation_bytes
             .checked_add(bytes)
+            .filter(|total| *total <= mod_api::MAX_DRAW_MUTATION_BYTES)
             .ok_or(error(ErrorCode::BudgetExceeded, "mutation bytes"))?;
-        if total > mod_api::MAX_DRAW_MUTATION_BYTES {
-            return Err(error(ErrorCode::BudgetExceeded, "mutation bytes"));
-        }
-        let mut candidate = self.base();
-        change(&mut candidate)?;
-        if candidate.instances.len() > self.instance_limit {
-            return Err(error(ErrorCode::BudgetExceeded, "instances"));
-        }
-        self.check_budget(&candidate)?;
+        let stage = self
+            .staged
+            .get_or_insert_with(|| Box::new(Staged::new(&self.committed)));
+        stage.edit(&self.committed, &self.owner, self.instance_limit, change)?;
         self.mutation_bytes = total;
-        self.staged = Some(Changes::between(&self.committed, &candidate));
         Ok(())
     }
 
     /// Gives block inputs their own allowance without increasing other imports' byte budget.
-    fn edit_blocks(
-        &mut self,
-        bytes: usize,
-        change: impl FnOnce(&mut Resources) -> Result<(), DrawError>,
-    ) -> Result<(), DrawError> {
+    fn edit_blocks(&mut self, handle: Handle, mut geometry: Geometry) -> Result<(), DrawError> {
+        let bytes = geometry.bytes;
         let total = self
             .block_mutation_bytes
             .checked_add(bytes)
             .filter(|total| *total <= mod_api::drawing::MAX_BLOCK_MUTATION_BYTES)
             .ok_or(error(ErrorCode::BudgetExceeded, "block mutation bytes"))?;
-        self.edit(0, change)?;
+        let block = Arc::get_mut(geometry.blocks.as_mut().expect("grid")).expect("new grid");
+        block.mesh_revision = Some(Arc::clone(
+            &self.owner.lock().expect("drawing owner").mesh_revision,
+        ));
+        self.edit(0, |stage| {
+            stage
+                .writes
+                .push(Write::Geometry(handle, Some(Arc::new(geometry))));
+            Ok(())
+        })?;
         self.block_mutation_bytes = total;
         Ok(())
     }
 
     /// Allocates a token even if subsequent admission fails, so rollback cannot recycle it.
-    fn token(&mut self) -> Result<Handle, DrawError> {
+    fn token(&self) -> Result<Handle, DrawError> {
         let mut owner = self.owner.lock().expect("drawing owner");
         owner.next_slot = owner
             .next_slot

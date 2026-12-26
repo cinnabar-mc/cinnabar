@@ -131,6 +131,7 @@ fn texture(device: &wgpu::Device, label: &str, size: [u32; 2]) -> (wgpu::Texture
         dimension: wgpu::TextureDimension::D2,
         format: ATLAS_FORMAT,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

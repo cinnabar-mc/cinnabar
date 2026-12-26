@@ -326,6 +326,18 @@ pub(super) fn owner_context(
     }
 }
 
+/// The attack channel follows the local physics fraction even when the arm uses render time.
+pub(super) fn attack_time(rig: &ActorRigSnapshot<'_>, input: AttachableAnimationInput<'_>) -> f32 {
+    rig.item_animation[0]
+        .interpolate(
+            rig.item_animation[1],
+            rig.java
+                .local_swing_alpha
+                .unwrap_or_else(|| sample_alpha(input)),
+        )
+        .attack_time
+}
+
 /// Samples the owner frame shared by predicates and attachable evaluation, including Java swing.
 pub(super) fn owner_frame(
     owner: &dyn AnimatedActor,
@@ -334,10 +346,6 @@ pub(super) fn owner_frame(
 ) -> ActorTickInput {
     let alpha = sample_alpha(input);
     let item = rig.item_animation[0].interpolate(rig.item_animation[1], alpha);
-    let swing = rig.item_animation[0].interpolate(
-        rig.item_animation[1],
-        rig.java.local_swing_alpha.unwrap_or(alpha),
-    );
     let offhand = rig.off_hand_animation[0].interpolate(rig.off_hand_animation[1], alpha);
     ActorTickInput {
         position: owner.position(),
@@ -347,7 +355,7 @@ pub(super) fn owner_frame(
         head_yaw: owner.head_yaw(),
         pitch: owner.pitch(),
         item_use_ticks: input.use_elapsed_ticks.unwrap_or(0),
-        attack_time: swing.attack_time,
+        attack_time: attack_time(rig, input),
         arm_height: item.arm_height,
         off_hand_arm_height: offhand.arm_height,
         ..rig.animation_variables.input().unwrap_or_default()

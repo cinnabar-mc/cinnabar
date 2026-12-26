@@ -356,6 +356,7 @@ fn overlay_world() -> (World, Entity) {
             dimension: TextureDimension::D2,
             format: bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
     );

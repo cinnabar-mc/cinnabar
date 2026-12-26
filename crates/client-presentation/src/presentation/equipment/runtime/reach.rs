@@ -2,6 +2,7 @@
 
 use super::*;
 use assets::EquipmentBinding;
+use bevy::math::Vec3;
 use render_model::{
     HELD_SPRITE_BOUNDS,
     equipment::{ItemDisplay, held_block_display_for_hand},
@@ -46,6 +47,7 @@ struct HeldFacts {
     placement: render_api::HeldItemPlacement,
     off_hand: bool,
     java_hand: bool,
+    custom_models: bool,
 }
 
 /// One worn item's reach before the wearer's skeleton is known.
@@ -149,6 +151,7 @@ impl EquipmentRuntime {
             placement: item.use_facts.held_placement,
             off_hand,
             java_hand,
+            custom_models: self.show_custom_item_models,
         };
         let known = self
             .worn
@@ -178,17 +181,15 @@ impl EquipmentRuntime {
     }
 
     /// Covers every route a held stack can take, since the route is chosen after admission.
-    fn measure_held(&self, item: &WornItem, off_hand: bool, java_hand: bool) -> f32 {
+    fn measure_held(&mut self, item: &WornItem, off_hand: bool, java_hand: bool) -> f32 {
         let identifier = item.identifier.as_ref();
-        if self.pack.as_ref().is_some_and(|pack| {
-            pack.native_items.contains_key(identifier)
-                || pack
-                    .catalog
-                    .as_ref()
-                    .is_some_and(|catalog| !catalog.bindings_for(identifier).is_empty())
-        }) {
-            return f32::INFINITY;
-        }
+        let authored_pack = if self.uses_native_item_mesh(identifier, java_hand) {
+            BUILT_IN_HELD_REACH
+        } else if self.show_custom_item_models {
+            self.pack_held_reach(identifier)
+        } else {
+            0.0
+        };
         let sprite = self.held_sprite_display(item, off_hand, 1.0, |runtime| {
             runtime.held_icon_dimensions(item)
         });
@@ -196,6 +197,7 @@ impl EquipmentRuntime {
         let block_reach = |display: ItemDisplay| block.map_or(0.0, |bounds| display.reach(bounds));
         let mut reach = sprite
             .reach(HELD_SPRITE_BOUNDS)
+            .max(authored_pack)
             .max(block_reach(held_block_display_for_hand(off_hand)));
         if java_hand && !off_hand {
             for blocking in [false, true] {
@@ -217,6 +219,101 @@ impl EquipmentRuntime {
         } else {
             reach
         }
+    }
+
+    /// Catalog changes discard these measurements with the pack.
+    fn pack_held_reach(&mut self, identifier: &str) -> f32 {
+        let Some(pack) = &self.pack else { return 0.0 };
+        let Some(catalog) = &pack.catalog else {
+            return 0.0;
+        };
+        if let Some(&reach) = pack.held_reaches.get(identifier) {
+            return reach;
+        }
+        let bindings = catalog.bindings_for(identifier);
+        if bindings.is_empty() {
+            return 0.0;
+        }
+        let reach = bindings
+            .iter()
+            .filter(|binding| {
+                self.effective_category(identifier, binding.category)
+                    .draws_in_hand()
+            })
+            .try_fold(0.0_f32, |extent, binding| {
+                Some(extent.max(self.held_definition_reach(pack, identifier, binding)?))
+            })
+            .unwrap_or(f32::INFINITY);
+        self.pack
+            .as_mut()
+            .unwrap()
+            .held_reaches
+            .insert(identifier.into(), reach);
+        reach
+    }
+
+    /// Includes inactive geometry choices and both hands' single-bone fallback transforms.
+    fn held_definition_reach(
+        &self,
+        pack: &pack::PackEquipment,
+        identifier: &str,
+        binding: &EquipmentBinding,
+    ) -> Option<f32> {
+        let assets = &pack.assets;
+        let index = assets.attachable_rig_binding(binding.attachable_identifier())?;
+        let rig = &assets.rig_bindings()[index];
+        if assets.may_draw_behind_terrain(index) || rig.scale_expressions.is_some() {
+            return None;
+        }
+        let mut models = BTreeSet::new();
+        let choices = &assets.rig_geometries()[rig.first_geometry as usize..]
+            [..usize::from(rig.geometry_count)];
+        for choice in choices {
+            models.insert(choice.geometry);
+        }
+        for layer in assets.render_layers(index) {
+            for choice in &assets.render_data().geometries[layer.first_geometry as usize..]
+                [..usize::from(layer.geometry_count)]
+            {
+                models.insert(choice.geometry);
+            }
+        }
+        if models.is_empty() {
+            return None;
+        }
+        let literal = [false, true].map(|hand| self.literal_channels(identifier, binding, hand));
+        let fallback = if literal.iter().any(Option::is_some) {
+            let geometry = find_geometry_index(assets, &binding.geometry.identifier)?;
+            models.insert(geometry);
+            Some(geometry)
+        } else {
+            None
+        };
+        let mut reach = 0.0_f32;
+        for geometry in models {
+            let (offset, radius) = held_model(pack, index, geometry)?;
+            let mut motion = MotionExtent {
+                translation: 0.0,
+                scale: 1.0,
+                geometry,
+            };
+            for choice in choices {
+                motion.include(assets, choice)?;
+            }
+            reach = reach
+                .max((offset + motion.translation + radius) * motion.scale * rig.scale.get().abs());
+            if fallback == Some(geometry) {
+                for channels in literal.iter().flatten() {
+                    let scale = Vec3::from_array(channels.scale).abs().max_element();
+                    reach = reach.max(
+                        offset
+                            + Vec3::from_array(channels.translation).length() / 16.0
+                            + radius * scale,
+                    );
+                }
+            }
+        }
+        reach.is_finite().then_some(reach)
     }
 
     /// This frame's reach of worn `item` on a wearer with `bones`, measured for its first wearer.
@@ -420,4 +517,180 @@ fn join(a: [[f32; 3]; 2], b: [[f32; 3]; 2]) -> [[f32; 3]; 2] {
         std::array::from_fn(|axis| a[0][axis].min(b[0][axis])),
         std::array::from_fn(|axis| a[1][axis].max(b[1][axis])),
     ]
+}
+
+/// Translation and scale that can accumulate along any one chain. Rotations preserve length.
+struct MotionExtent {
+    translation: f32,
+    scale: f32,
+    geometry: u32,
+}
+
+impl MotionExtent {
+    /// A single-state controller without transitions can only apply its listed clips once.
+    fn include(
+        &mut self,
+        assets: &RuntimeEntityAssets,
+        choice: &assets::EntityRigGeometryBinding,
+    ) -> Option<()> {
+        for entry in &assets.rig_animations()[choice.first_animation as usize..]
+            [..usize::from(choice.animation_count)]
+        {
+            self.clip(assets, entry.clip, entry.weight)?;
+        }
+        for entry in &assets.rig_controllers()[choice.first_controller as usize..]
+            [..usize::from(choice.controller_count)]
+        {
+            let controller = &assets.controllers()[entry.controller as usize];
+            let state = &assets.controller_states()[controller.first_state as usize];
+            if entry.weight.is_some() || controller.state_count != 1 || state.transition_count != 0
+            {
+                return None;
+            }
+            for animation in &assets.controller_animations()[state.first_animation as usize..]
+                [..usize::from(state.animation_count)]
+            {
+                let assets::EntityControllerAnimationTarget::Clip(clip) = animation.target else {
+                    return None;
+                };
+                self.clip(assets, clip, animation.weight)?;
+            }
+        }
+        Some(())
+    }
+
+    /// Only constant displacements and scales contribute a known maximum.
+    fn clip(
+        &mut self,
+        assets: &RuntimeEntityAssets,
+        index: u32,
+        weight: Option<u32>,
+    ) -> Option<()> {
+        use assets::EntityAnimationProperty as Property;
+        if weight.is_some() {
+            return None;
+        }
+        let symbol = assets.animation_clips()[index as usize].symbol;
+        let index = assets
+            .clip_for_geometry(symbol, self.geometry)
+            .unwrap_or(index);
+        let clip = &assets.animation_clips()[index as usize];
+        for channel in &assets.animation_channels()[clip.first_channel as usize..]
+            [..clip.channel_count as usize]
+        {
+            if channel.property == Property::Rotation {
+                continue;
+            }
+            if channel.keyframe_count != 1 {
+                return None;
+            }
+            let key = &assets.animation_keyframes()[channel.first_keyframe as usize];
+            let mut values = key.value.map(|v| v.get().abs());
+            for (axis, expression) in key.expressions.into_iter().enumerate() {
+                if let Some(index) = expression {
+                    values[axis] = literal_limit(assets, index)?;
+                }
+            }
+            let value = Vec3::from_array(values);
+            match channel.property {
+                Property::Translation => self.translation += value.length() / 16.0,
+                Property::Scale => self.scale *= value.max_element().max(1.0),
+                Property::Rotation => unreachable!(),
+            }
+        }
+        Some(())
+    }
+}
+
+/// A branch can choose a literal. Variables are safe only when consumed as conditions.
+fn literal_limit(assets: &RuntimeEntityAssets, index: u32) -> Option<f32> {
+    use assets::MolangOp;
+    let expression = &assets.molang_expressions()[index as usize];
+    let mut limit = 0.0_f32;
+    let ops =
+        &assets.molang_ops()[expression.first_op as usize..][..usize::from(expression.op_count)];
+    for (pc, op) in ops.iter().enumerate() {
+        match *op {
+            MolangOp::Push(value) => limit = limit.max(value.get().abs()),
+            MolangOp::LoadVariable(_)
+                if matches!(
+                    ops.get(pc + 1),
+                    Some(MolangOp::JumpIfFalse(_) | MolangOp::JumpIfTrue(_) | MolangOp::Truthy)
+                ) => {}
+            MolangOp::Negate
+            | MolangOp::Jump(_)
+            | MolangOp::JumpIfFalse(_)
+            | MolangOp::JumpIfTrue(_)
+            | MolangOp::Return
+            | MolangOp::Truthy => limit = limit.max(1.0),
+            _ => return None,
+        }
+    }
+    Some(limit)
+}
+
+/// The maximum chain of pivot offsets and farthest vertex from a pivot, in blocks.
+fn held_model(pack: &pack::PackEquipment, index: usize, geometry: u32) -> Option<(f32, f32)> {
+    let assets = &pack.assets;
+    let bones = render_model::resolve_geometry_bones(assets, geometry as usize).ok()?;
+    let mut offset = 0.0_f32;
+    let mut raster = false;
+    let pivot = |bone: &assets::EntityGeometryBone| {
+        Vec3::from_array(bone.pivot.map_or([0.0; 3], |p| p.map(|v| v.get())))
+    };
+    for bone in &bones {
+        let parent = match &bone.parent {
+            Some(name) => pivot(
+                bones
+                    .iter()
+                    .find(|other| other.name.eq_ignore_ascii_case(name))?,
+            ),
+            None => Vec3::ZERO,
+        };
+        let delta = pivot(bone) - parent;
+        let mut distance = delta.length();
+        if bone.binding.is_some() && bone.parent.is_none() {
+            distance = distance
+                .max((delta - Vec3::Y * assets::gui_item::SHIELD_MODEL_PART_HEIGHT).length());
+        }
+        offset += distance / 16.0;
+        raster |= !bone.texture_meshes.is_empty();
+    }
+    let id = equipment_rig_id(geometry);
+    if !raster {
+        let mesh = render_model::equipment_geometry(assets, geometry as usize, id)?;
+        return Some((offset, mesh_reach(&mesh)));
+    }
+    // Extrusion depth and occupied pixels depend on the selected artwork.
+    let data = assets.render_data();
+    let mut textures = BTreeSet::new();
+    for layer in assets.render_layers(index) {
+        for slot in &data.slots[layer.first_slot as usize..][..usize::from(layer.slot_count)] {
+            for candidate in &data.candidates[slot.first_candidate as usize..]
+                [..usize::from(slot.candidate_count)]
+            {
+                let path = &assets.sources()[candidate.source as usize].path;
+                let name = path
+                    .strip_suffix(".png")
+                    .or_else(|| path.strip_suffix(".tga"))
+                    .unwrap_or(path);
+                textures.insert(pack.texture_locations.get(name)?.texture_index);
+            }
+        }
+    }
+    if textures.is_empty() {
+        return None;
+    }
+    let mut radius = 0.0_f32;
+    for texture in textures {
+        let mesh = render_model::attachable_geometry(
+            assets,
+            geometry as usize,
+            id,
+            pack.catalog.as_ref()?.textures().get(texture)?,
+        )
+        .ok()?;
+        radius = radius.max(mesh_reach(&mesh));
+    }
+    Some((offset, radius))
 }

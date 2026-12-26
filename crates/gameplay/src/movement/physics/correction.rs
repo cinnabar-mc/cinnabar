@@ -2,7 +2,144 @@
 
 use super::*;
 
+/// Saves only frames that may be rewritten. Replay never inserts or evicts a tick.
+fn suffix_rollback<T: Clone, F: Fn(&T) -> u64>(
+    frames: &VecDeque<T>,
+    tick: u64,
+    tick_of: F,
+) -> impl FnOnce(&mut VecDeque<T>) + use<T, F> {
+    let start = sim::retained_tick_index(frames, tick, &tick_of)
+        .unwrap_or_else(|| frames.partition_point(|frame| tick_of(frame) < tick));
+    let suffix: Vec<_> = frames.range(start..).cloned().collect();
+    move |frames| {
+        debug_assert_eq!(frames.len(), start + suffix.len());
+        frames.truncate(start);
+        frames.extend(suffix);
+    }
+}
+
 impl LocalPhysicsController {
+    /// Restores a failed replay before fallback or retry, including any preparatory rewind.
+    pub(in crate::movement) fn replay_rollback(
+        &self,
+        tick: u64,
+        release: Option<u64>,
+    ) -> impl FnOnce(&mut Self) + use<> {
+        // Live inputs and clocks survive rollback. Every new field must choose a lifetime.
+        let Self {
+            simulator: _,
+            retained:
+                RetainedTicks {
+                    history,
+                    last_world_identity,
+                    sample_history,
+                    controller_history,
+                    history_capacity: _,
+                },
+            state,
+            view:
+                view @ ViewOffsets {
+                    previous_position: _,
+                    eye_offset: _,
+                    visual_correction: _,
+                },
+            clock:
+                FrameClock {
+                    accumulated_seconds: _,
+                    discard_next_elapsed: _,
+                    dropped_tick_count: _,
+                },
+            skip_travel_pending,
+            jump:
+                JumpState {
+                    previous_jump_held: _,
+                    jump_edge_pending: _,
+                    jump_pulse_pending: _,
+                    jump_pulse_held: _,
+                    jump_pulse_scope: _,
+                    processed_jump_arc_active,
+                },
+            input_edges: _,
+            knockback_sequence: _,
+            replayed_speed,
+            posture:
+                posture @ PostureState {
+                    live_climber: _,
+                    pending_climber: _,
+                    server_control_flags: _,
+                    live_posture: _,
+                    server_flags: _,
+                    sync_state: _,
+                    sync_pending: _,
+                },
+            motion:
+                motion @ MotionLog {
+                    motion_ticks: _,
+                    motion_anchor: _,
+                },
+            corrections:
+                corrections @ PendingCorrections {
+                    actor_position_pending: _,
+                    server_ground_pending: _,
+                    writes: _,
+                },
+            easing:
+                easing @ MoveEasing {
+                    movement_lerp: _,
+                    network_height: _,
+                    eased_rotation: _,
+                },
+            riptide_pending,
+            boosts: _,
+            modes,
+            last_environment,
+            dimension_waiting: _,
+            held_controls,
+            prediction_sync,
+            vehicle: _,
+        } = self;
+        let tick = self.edit_before(tick).unwrap_or(tick);
+        let start = release.map_or(tick, |release| tick.min(release));
+        let history = history.replay_rollback(start);
+        let samples = suffix_rollback(sample_history, start, |sample| sample.tick);
+        let controllers = suffix_rollback(controller_history, start, |frame| frame.tick);
+        let identity = last_world_identity.clone();
+        let state = state.clone();
+        let view = view.clone();
+        let skip_travel = *skip_travel_pending;
+        let jump = *processed_jump_arc_active;
+        let posture = posture.clone();
+        let motion = motion.clone();
+        let corrections = corrections.clone();
+        let easing = easing.clone();
+        let speed = *replayed_speed;
+        let riptide = *riptide_pending;
+        let modes = *modes;
+        let environment = *last_environment;
+        let held = held_controls.clone();
+        let sync = prediction_sync.clone();
+        move |physics| {
+            history(&mut physics.retained.history);
+            samples(&mut physics.retained.sample_history);
+            controllers(&mut physics.retained.controller_history);
+            physics.retained.last_world_identity = identity;
+            physics.state = state;
+            physics.view = view;
+            physics.skip_travel_pending = skip_travel;
+            physics.jump.processed_jump_arc_active = jump;
+            physics.posture = posture;
+            physics.motion = motion;
+            physics.corrections = corrections;
+            physics.easing = easing;
+            physics.replayed_speed = speed;
+            physics.riptide_pending = riptide;
+            physics.modes = modes;
+            physics.last_environment = environment;
+            physics.held_controls = held;
+            physics.prediction_sync = sync;
+        }
+    }
+
     /// Defers travel suppression until a successful tick can retain it for replay.
     #[cfg(test)]
     pub(in crate::movement) fn skip_next_travel_tick(&mut self) {
@@ -180,7 +317,17 @@ impl LocalPhysicsController {
             // No frame follows the correction, so it moves the live player.
             rewind::SpatialEdit::Correction(anchor).apply(state, &mut self.easing.network_height);
         }
-        let mut controller_frames = self.retained.controller_history.clone();
+        // Only the frames from `tick` on take part, and a failed replay leaves them untouched.
+        let first_frame = self
+            .retained
+            .controller_history
+            .partition_point(|frame| frame.tick < tick);
+        let mut controller_frames: VecDeque<_> = self
+            .retained
+            .controller_history
+            .range(first_frame..)
+            .cloned()
+            .collect();
         let start = controller_frames
             .iter()
             .find(|frame| frame.tick == tick + 1)
@@ -565,7 +712,8 @@ impl LocalPhysicsController {
         } else {
             controller_frames.back().and_then(|frame| frame.climber)
         };
-        self.retained.controller_history = controller_frames;
+        self.retained.controller_history.truncate(first_frame);
+        self.retained.controller_history.extend(controller_frames);
         self.easing.movement_lerp = unstarted.or(movement_lerp);
         self.replayed_speed = Some(movement_speed);
         self.easing.network_height = network_height;
@@ -654,3 +802,6 @@ impl LocalPhysicsController {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -105,7 +105,13 @@ impl MovementTicker {
             if tick <= plan.corrected_tick {
                 return Ok(None);
             }
-            let Some((replayed, flags)) = rebuilt.iter().find(|(sample, _)| sample.tick == tick)
+            // The plan's replayed samples have already passed the consecutive-tick check.
+            let Some((replayed, flags)) = rebuilt
+                .first()
+                .and_then(|(first, _)| tick.checked_sub(first.tick))
+                .and_then(|offset| usize::try_from(offset).ok())
+                .and_then(|index| rebuilt.get(index))
+                .filter(|(sample, _)| sample.tick == tick)
             else {
                 return Err(PhysicsAuthorityFault::PendingTickMismatch {
                     expected: tick,

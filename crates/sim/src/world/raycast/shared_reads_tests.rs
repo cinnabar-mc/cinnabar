@@ -12,7 +12,7 @@ type Traced = Result<Option<BlockHit>, WorldQueryError>;
 
 /// The trace of [`PaletteWorld::trace_block_segment`] with every halo cell of every traversed
 /// cell looked up on its own.
-fn trace_without_sharing(
+pub(in crate::world) fn trace_without_sharing(
     world: &PaletteWorld<'_>,
     origin: Vec3,
     direction: Vec3,
@@ -182,7 +182,13 @@ fn compare(scene: &Scene, space: CollisionIdSpace, random: &mut Random, rays: u3
         let reference = |world: &PaletteWorld<'_>| {
             trace_without_sharing(world, origin, direction, reach, expected, prefix)
         };
-        let traced = trace(&world());
+        let palette = world();
+        let traced = trace(&palette);
+        if !palette.liquid_sensitive() {
+            let mut alternate = world();
+            alternate.pick_context.liquids = !context.liquids;
+            assert_eq!(traced, trace(&alternate));
+        }
         assert_eq!(
             traced,
             reference(&world()),

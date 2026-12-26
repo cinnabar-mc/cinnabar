@@ -25,7 +25,7 @@ mod terrain;
 pub use actor_collider::{ActorCollider, ActorMover};
 pub use block_facts::{BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, SurfaceResponse};
 pub use collider_cache::ColliderCache;
-pub use contracts::CollisionWorld;
+pub use contracts::{CameraSegmentEntry, CollisionWorld};
 pub use flow::FlowBlockFacts;
 pub use particle_collision::{ParticleCollisionScan, ParticleCollisionScratch};
 pub use terrain::{
@@ -564,6 +564,7 @@ pub struct LenientCollisionBoxes {
 /// Read-only collision adapter over the palette-packed world store.
 pub struct PaletteWorld<'a> {
     read_observation: Option<observation::ReadObservation>,
+    liquid_sensitive: std::sync::atomic::AtomicBool,
     unsupported_actor_selections: std::sync::atomic::AtomicU32,
     /// The client simulation tick whose piston arm progress the geometry shows.
     tick: std::sync::atomic::AtomicU64,
@@ -643,6 +644,7 @@ impl<'a> PaletteWorld<'a> {
     ) -> Self {
         Self {
             read_observation: None,
+            liquid_sensitive: std::sync::atomic::AtomicBool::new(false),
             unsupported_actor_selections: std::sync::atomic::AtomicU32::new(0),
             tick: std::sync::atomic::AtomicU64::new(store.simulation_tick()),
             pick_context,
@@ -888,7 +890,12 @@ impl CollisionWorld for PaletteWorld<'_> {
         origin: Vec3,
         delta: Vec3,
     ) -> Result<(Option<f64>, LenientSkipCounts), WorldQueryError> {
-        self.camera_segment_entry_lenient(origin, delta)
+        let [entry] = self.trace_camera_segments([origin], delta);
+        entry
+    }
+
+    fn camera_segment_entries(&self, origins: [Vec3; 8], delta: Vec3) -> [CameraSegmentEntry; 8] {
+        self.trace_camera_segments(origins, delta)
     }
 
     /// Reads the same layers and availability as `block_physics`, without its owned result.

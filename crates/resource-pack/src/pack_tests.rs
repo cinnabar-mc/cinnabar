@@ -269,6 +269,31 @@ fn stack_layers_and_composed_clones_share_the_admission_budget() {
     }
 }
 
+#[test]
+fn cold_reload_checks_only_the_requested_entry_and_keeps_archive_hashes_lazy() {
+    let a = admit(zip_files(&[("a.txt", b"a"), ("extra.bin", b"1")]), "", None);
+    let b = admit(zip_files(&[("a.txt", b"a"), ("extra.bin", b"2")]), "", None);
+    assert!(a.known_same_reads(&a.clone()));
+    assert!(!a.known_same_reads(&b));
+    let different = stack(vec![admit(zip_files(&[("b.txt", b"b")]), "", None)], &[]);
+    assert!(!stack(vec![a.clone()], &[]).same_contents(&different));
+    assert_eq!(different.packs()[0].content_hash.computations(), 0);
+    assert_eq!(
+        a.file_fingerprint_with_limit("A.TXT", 1),
+        b.file_fingerprint_with_limit("a.txt", 1)
+    );
+    for pack in [&a, &b] {
+        assert_eq!(pack.content_hash.computations(), 0);
+        assert_eq!(
+            pack.files["extra.bin"]
+                .cached
+                .reads
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+    }
+}
+
 // Separately received copies of one archive read identically, so either may stand for the other.
 #[test]
 fn separately_admitted_copies_of_one_archive_have_the_same_contents() {

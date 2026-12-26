@@ -41,16 +41,10 @@ impl Instance {
         let open = self.panel_open();
         let open_order = self.store.data().controls.open_order;
         let open_requested = self.store.data().controls.open_requested;
-        // This placeholder is never entered or published; both result paths restore real state.
-        let placeholder = Store::new(
-            self.pre.engine(),
-            State::new(ModGrants::default(), String::new(), Declared::default()),
-        );
-        let previous = std::mem::replace(&mut self.store, placeholder);
-        self.store = Store::new(self.pre.engine(), previous.into_data());
+        self.store.restart(self.pre.engine());
         // The new guest's `init` runs before its first frame, when the list must be unknown.
         let invisible_effects = self.store.data_mut().facts.invisible_effects.take();
-        let initialized = Self::initialize(&self.pre, &mut self.store);
+        let initialized = Self::initialize(&self.pre, self.store.guest_mut());
         self.charge_callback_time(timing);
         match initialized {
             Ok((exports, fuel)) => {
@@ -117,6 +111,7 @@ impl State {
             output,
             inventory,
             events: _,
+            imports_clock: _,
             clock: _,
             touch,
             packet_link,

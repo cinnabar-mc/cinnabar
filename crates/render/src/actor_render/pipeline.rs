@@ -672,8 +672,10 @@ impl ActorPipelineKey {
             _ => assets::EntityRenderMaterial::Default,
         };
         let format = if super::phase::sorted(self.material, &raster)
-            && crate::chunk::transparent::gamma_pass::admitted(!self.format.is_srgb(), self.msaa)
-        {
+            && crate::chunk::transparent::gamma_pass::admitted(
+                !self.format.has_srgb_suffix(),
+                self.msaa,
+            ) {
             self.format.remove_srgb_suffix()
         } else {
             self.format
@@ -761,7 +763,10 @@ impl Specializer<RenderPipeline> for ActorPipelineSpecializer {
         }
         // Sorted-pass spans share the transparent pass's gamma-encoded target.
         if super::phase::sorted(key.material, &key.raster())
-            && crate::chunk::transparent::gamma_pass::admitted(!key.format.is_srgb(), key.msaa)
+            && crate::chunk::transparent::gamma_pass::admitted(
+                !key.format.has_srgb_suffix(),
+                key.msaa,
+            )
         {
             fragment.shader_defs.push(bevy::shader::ShaderDefVal::Bool(
                 "ACTOR_GAMMA_BLEND".into(),

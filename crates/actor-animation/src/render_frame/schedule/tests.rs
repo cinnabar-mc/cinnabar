@@ -14,9 +14,21 @@ pub(super) fn crowd_with_channel_name(
     padding: usize,
     bone_name: Option<&str>,
 ) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
-    let mut compiled = crate::test_support::counting_random_compiled(
-        assets::facts::VanillaEntity::Player.identifier(),
-    );
+    actor_crowd(count, padding, bone_name, true)
+}
+
+/// Uses the same scripts for either kind of actor.
+fn actor_crowd(
+    count: u64,
+    padding: usize,
+    bone_name: Option<&str>,
+    players: bool,
+) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
+    let mut compiled = crate::test_support::counting_random_compiled(if players {
+        assets::facts::VanillaEntity::Player.identifier()
+    } else {
+        "minecraft:test"
+    });
     compiled.animation_channels[0].bone_name = bone_name.map(Into::into);
     compiled.molang_symbols[4].identifier = "query.modified_distance_moved".into();
     compiled.molang_symbols[7].identifier = "variable.attack_time".into();
@@ -56,9 +68,15 @@ pub(super) fn crowd_with_channel_name(
                 TestActor {
                     runtime_id: id,
                     unique_id: id as i64,
-                    kind: ActorKind::Player {
-                        uuid: (id as u128).to_le_bytes(),
-                        username: "fixture".into(),
+                    kind: if players {
+                        ActorKind::Player {
+                            uuid: (id as u128).to_le_bytes(),
+                            username: "fixture".into(),
+                        }
+                    } else {
+                        ActorKind::Entity {
+                            identifier: "minecraft:test".into(),
+                        }
                     },
                     ..Default::default()
                 },
@@ -452,4 +470,27 @@ fn authored_state(store: &ActorAnimationStore) -> String {
             ))
             .collect::<Vec<_>>()
     )
+}
+
+#[test]
+fn mob_batches_preserve_serial_pose_bits_and_budget_across_refunds() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let ids: Vec<_> = (1..=64).rev().chain([7, 3, 19]).collect();
+        let (serial, actors) = actor_crowd(64, 0, None, false);
+        let (parallel, _) = actor_crowd(64, 0, None, false);
+        for alpha in [0.125, 0.5, 0.5, 0.875] {
+            compare(
+                &serial,
+                &parallel,
+                &actors,
+                &ids,
+                alpha,
+                MAX_MOLANG_OPS_PER_RENDER_FRAME,
+            );
+        }
+    });
 }

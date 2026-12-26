@@ -54,6 +54,7 @@ fn compose_on_gpu(gpu: &Gpu, compose: LayerCompose) -> Vec<u8> {
         dimension: wgpu::TextureDimension::D2,
         format: TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[TextureFormat::Rgba8Unorm],
     });
     gpu.queue.write_texture(
@@ -77,6 +78,7 @@ fn compose_on_gpu(gpu: &Gpu, compose: LayerCompose) -> Vec<u8> {
         dimension: wgpu::TextureDimension::D2,
         format: COMPOSED_FORMAT,
         usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let source = crate::shader_source::composed_prepared_with(
@@ -250,6 +252,7 @@ fn composed_draws_bind_their_own_layer_without_a_second_dye() {
             dimension: wgpu::TextureDimension::D2,
             format: TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
     ));

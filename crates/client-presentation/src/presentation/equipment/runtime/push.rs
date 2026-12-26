@@ -9,6 +9,42 @@ use {
 };
 
 impl EquipmentRuntime {
+    /// Literal placement shared by the single-bone draw and its reach measurement.
+    pub(super) fn literal_channels(
+        &self,
+        identifier: &str,
+        binding: &assets::EquipmentBinding,
+        off_hand: bool,
+    ) -> Option<BoneChannels> {
+        match self.effective_category(identifier, binding.category) {
+            EquipmentCategory::Held | EquipmentCategory::ArmorAndHeld { .. } => binding
+                .third_person
+                .literal()
+                .map(|transform| BoneChannels {
+                    translation: transform.translation.map(|value| value.get()),
+                    rotation: transform.rotation.map(|value| value.get()),
+                    scale: transform.scale.map(|value| value.get()),
+                }),
+            EquipmentCategory::Shield => {
+                let slot = if off_hand { "off_hand" } else { "main_hand" };
+                binding
+                    .pose(&format!("wield_third_person@{slot}"))
+                    .and_then(|pose| pose.bones.first())
+                    .map(|bone| {
+                        let channel = |value: Option<[assets::ItemDisplayScalar; 3]>, rest: f32| {
+                            value.map_or([rest; 3], |value| value.map(|scalar| scalar.get()))
+                        };
+                        BoneChannels {
+                            translation: channel(bone.translation, 0.0),
+                            rotation: channel(bone.rotation, 0.0),
+                            scale: channel(bone.scale, 1.0),
+                        }
+                    })
+            }
+            _ => None,
+        }
+    }
+
     /// Draws one admitted held definition, then uses the selected hand's ordinary mesh.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_held(
@@ -148,33 +184,7 @@ impl EquipmentRuntime {
         let Some((_, _, location)) = self.draw_artwork(&binding.texture.identifier, source) else {
             return false;
         };
-        let channels = match self.effective_category(&item.identifier, binding.category) {
-            EquipmentCategory::Held | EquipmentCategory::ArmorAndHeld { .. } => binding
-                .third_person
-                .literal()
-                .map(|transform| BoneChannels {
-                    translation: transform.translation.map(|value| value.get()),
-                    rotation: transform.rotation.map(|value| value.get()),
-                    scale: transform.scale.map(|value| value.get()),
-                }),
-            EquipmentCategory::Shield => {
-                let slot = if off_hand { "off_hand" } else { "main_hand" };
-                binding
-                    .pose(&format!("wield_third_person@{slot}"))
-                    .and_then(|pose| pose.bones.first())
-                    .map(|bone| {
-                        let channel = |value: Option<[assets::ItemDisplayScalar; 3]>, rest: f32| {
-                            value.map_or([rest; 3], |value| value.map(|scalar| scalar.get()))
-                        };
-                        BoneChannels {
-                            translation: channel(bone.translation, 0.0),
-                            rotation: channel(bone.rotation, 0.0),
-                            scale: channel(bone.scale, 1.0),
-                        }
-                    })
-            }
-            _ => None,
-        };
+        let channels = self.literal_channels(&item.identifier, binding, off_hand);
         let Some(channels) = channels else {
             return false;
         };

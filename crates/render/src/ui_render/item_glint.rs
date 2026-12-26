@@ -99,6 +99,7 @@ fn upload(
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8Unorm,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let pixels = page.map_or(&[0; 4][..], UiTexturePage::pixels);

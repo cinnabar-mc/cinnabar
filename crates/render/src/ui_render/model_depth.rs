@@ -72,6 +72,7 @@ impl UiModelDepths {
                     dimension: TextureDimension::D2,
                     format: CORE_3D_DEPTH_FORMAT,
                     usage: TextureUsages::RENDER_ATTACHMENT,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })
@@ -218,6 +219,7 @@ mod tests {
                 dimension: TextureDimension::D2,
                 format: super::super::composite::UI_LAYER_FORMAT,
                 usage: TextureUsages::RENDER_ATTACHMENT,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             });
             let default_view = texture.create_view(&TextureViewDescriptor::default());

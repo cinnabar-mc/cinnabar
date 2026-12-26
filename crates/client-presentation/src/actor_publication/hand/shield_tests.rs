@@ -137,7 +137,7 @@ fn first_person_shield_readiness_reuses_composition_across_published_frames() {
                 renders_game: true,
                 hide_hand: false,
                 remote_emotes: Vec::new(),
-                remote_hats: Vec::new(),
+                remote_hats: Default::default(),
                 custom_emote: None,
             },
             |_| {},

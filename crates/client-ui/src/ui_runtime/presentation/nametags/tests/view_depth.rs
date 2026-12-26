@@ -172,6 +172,58 @@ fn camera_changes_refresh_cached_depth_and_score_range() {
 }
 
 #[test]
+fn sidebar_ticks_reuse_nearby_nametag_lines() {
+    let actor = actor();
+    let mut cache = NametagTextCache::default();
+    let name = Arc::from("Name");
+    let mut boards = ui::ScoreboardStore::default();
+    let mut lines = |boards: &ui::ScoreboardStore| {
+        cache
+            .extract(
+                &actor,
+                view(Vec3::new(0., 1.62, 5.)),
+                None,
+                Arc::clone(&name),
+                Some(boards),
+                0.5,
+            )
+            .unwrap()
+            .lines
+    };
+    boards
+        .apply(
+            1,
+            ui::ScoreboardEvent::DisplayObjective {
+                display_slot: "sidebar".into(),
+                objective_name: "time".into(),
+                display_name: "Time".into(),
+                criteria_name: "dummy".into(),
+                sort_order: 0,
+            },
+        )
+        .unwrap();
+    let before = lines(&boards);
+    for sequence in 2..8 {
+        let entry = ui::ScoreEntry {
+            action: ui::ScoreAction::Change,
+            scoreboard_id: 1,
+            objective_name: "time".into(),
+            score: sequence as i32,
+            owner: ui::ScoreOwner::Player(actor.unique_id),
+        };
+        boards
+            .apply(
+                sequence,
+                ui::ScoreboardEvent::Scores {
+                    entries: [entry].into(),
+                },
+            )
+            .unwrap();
+        assert!(Arc::ptr_eq(&before, &lines(&boards)));
+    }
+}
+
+#[test]
 fn nearer_plates_attenuate_farther_text_in_every_sneak_combination() {
     for far_sneaking in [false, true] {
         for near_sneaking in [false, true] {

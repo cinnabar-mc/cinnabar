@@ -214,12 +214,14 @@ fn beacon_cache_waits_for_distance_admission_even_after_column_edits() {
     let key = BlockEntityKey::new(0, 0, BEACON_Y, 0);
     let scan = &world.resource::<BlockEntityRuntime>().columns[&key.chunk()];
     assert_eq!(scan.beacons.len(), SUB_CHUNK_SIDE * SUB_CHUNK_SIDE);
-    let sections = Arc::clone(&scan.beacons[&key].sections);
+    let sections = Arc::clone(&scan.beacons[&key].model.sections);
     assert!(!sections.is_empty());
     world.run_system_once(update_block_entity_scene).unwrap();
     assert!(Arc::ptr_eq(
         &sections,
-        &world.resource::<BlockEntityRuntime>().columns[&key.chunk()].beacons[&key].sections
+        &world.resource::<BlockEntityRuntime>().columns[&key.chunk()].beacons[&key]
+            .model
+            .sections
     ));
     let stone = assets::read_registry_for_protocol(
         assets::pinned_block_registry_bytes(),
@@ -231,30 +233,34 @@ fn beacon_cache_waits_for_distance_admission_even_after_column_edits() {
     .unwrap()
     .sequential_id;
     let mut previous = sections;
-    for event in [
-        WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
-            dimension: 0,
-            position: key.position(),
-            nbt: beacon_nbt(2),
-        }),
-        WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
-            dimension: 0,
-            position: [0, BEACON_Y - 1, 0],
-            layer: 0,
-            network_id: stone,
-        }]),
+    for (event, reused) in [
+        (
+            WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
+                dimension: 0,
+                position: key.position(),
+                nbt: beacon_nbt(2),
+            }),
+            false,
+        ),
+        (
+            WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
+                dimension: 0,
+                position: [0, BEACON_Y - 1, 0],
+                layer: 0,
+                network_id: stone,
+            }]),
+            true,
+        ),
     ] {
         {
             let mut client_world = world.resource_mut::<ClientWorld>();
             commit(client_world.stream_mut().unwrap(), event);
         }
         world.run_system_once(update_block_entity_scene).unwrap();
-        let current =
-            &world.resource::<BlockEntityRuntime>().columns[&key.chunk()].beacons[&key].sections;
-        assert!(
-            !Arc::ptr_eq(&previous, current),
-            "a column edit invalidates admitted beam sections"
-        );
+        let current = &world.resource::<BlockEntityRuntime>().columns[&key.chunk()].beacons[&key]
+            .model
+            .sections;
+        assert_eq!(Arc::ptr_eq(&previous, current), reused);
         assert_eq!(previous.as_ref(), current.as_ref());
         previous = Arc::clone(current);
     }
@@ -298,7 +304,7 @@ fn beacon_cache_waits_when_portals_fill_the_submission_limit() {
     let mut world = fixture(1, Vec3::splat(8.0), true);
     world.run_system_once(update_block_entity_scene).unwrap();
     let scan = &world.resource::<BlockEntityRuntime>().columns[&ChunkKey::new(0, 0, 0)];
-    assert_eq!(scan.portals.len(), MAX_SUBMISSIONS);
+    assert_eq!(scan.portals().count(), MAX_SUBMISSIONS);
     assert_eq!(scan.entities.len(), 1);
     assert!(
         scan.beacons.is_empty(),

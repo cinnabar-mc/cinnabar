@@ -83,6 +83,7 @@ fn depth(device: &RenderDevice, samples: u32) -> ViewDepthStencilTexture {
         dimension: TextureDimension::D2,
         format: TextureFormat::Depth32Float,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     ViewDepthStencilTexture::new(

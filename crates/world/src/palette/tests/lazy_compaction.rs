@@ -40,6 +40,58 @@ fn editable_fixture() -> PalettedStorage {
     storage
 }
 
+/// Even singleton slots survive a swap, including after earlier edits remapped them.
+#[test]
+fn small_batches_patch_only_final_cells() {
+    let mut section = SubChunk::for_block_updates(0);
+    assert!(section.apply_block_updates(&[update(0, 0, 11), update(1, 0, 12)], 0));
+    let counters = Arc::clone(&section.storages()[0].work);
+    for remapped in [false, true] {
+        if remapped {
+            assert!(section.apply_block_updates(&[update(0, 0, 14)], 0));
+        }
+        let layer = &section.storages()[0];
+        let words = layer.words.as_ptr();
+        let first = layer.runtime_id(0, 0, 0).unwrap();
+        let second = layer.runtime_id(0, 1, 0).unwrap();
+        let mut oracle = layer.clone();
+        oracle.work = Default::default();
+        assert!(oracle.apply_runtime_updates(&[(0, second), (1, first)]));
+        assert_eq!(
+            work(&oracle.work),
+            [BLOCKS_PER_SUB_CHUNK, BLOCKS_PER_SUB_CHUNK, 0]
+        );
+        let before = layer.words().to_vec();
+        reset(&counters);
+        assert!(!section.apply_block_updates(&[update(0, 0, 99), update(0, 0, first)], 0));
+        assert_eq!(section.storages()[0].words(), before);
+        assert!(section.apply_block_updates(&[update(0, 0, second), update(1, 0, first)], 0));
+        let layer = &section.storages()[0];
+        assert_eq!(layer.words.as_ptr(), words);
+        assert_eq!(work(&counters), [0, 0, 0]);
+        assert_storage_matches(layer, &oracle);
+    }
+}
+
+/// A disappearing slot or a surviving new value still needs the ordered batch rebuild.
+#[test]
+fn small_structural_batches_keep_survivor_and_insertion_order() {
+    for updates in [
+        vec![(0, 12), (1, 13)],
+        vec![(0, 99), (1, 98), (0, 97), (2, 99)],
+        vec![(0, 99), (1, 14), (0, 12)],
+    ] {
+        let mut actual = editable_fixture();
+        let mut expected = actual.clone();
+        expected.work = Default::default();
+        assert_eq!(
+            actual.apply_block_edits(&updates),
+            expected.apply_runtime_updates(&updates)
+        );
+        assert_storage_matches(&actual, &expected);
+    }
+}
+
 #[test]
 fn production_preparation_defers_compaction_across_repeated_last_use_edits() {
     let key = SubChunkKey::new(0, 0, 0, 0);

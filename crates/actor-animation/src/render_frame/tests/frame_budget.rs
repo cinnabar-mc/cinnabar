@@ -210,6 +210,25 @@ fn walkers(
 }
 
 #[test]
+fn installed_walking_player_reuses_the_exact_native_pose_without_a_revision() {
+    let Some(assets) = crate::test_support::installed_entity_assets("retained player pose") else {
+        return;
+    };
+    let (store, actors) = walkers(assets, &[1]);
+    let frame = || ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.5);
+    let expected = cache::uncached(|| frame().layers_with_skin(1).unwrap());
+    assert!(!expected.render[0].pose.is_empty());
+    let first = frame().layers_with_skin(1).unwrap();
+    let mut repeated = frame();
+    let budget = repeated.remaining_ops();
+    let hit = repeated.layers_with_skin(1).unwrap();
+    assert!(std::ptr::eq(&*first, &*hit));
+    assert_eq!(hit.render, expected.render);
+    assert_eq!(repeated.remaining_ops(), budget);
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+#[test]
 fn installed_java_players_skip_native_frame_poses() {
     let Some(assets) = crate::test_support::installed_entity_assets("Java player frame work")
     else {

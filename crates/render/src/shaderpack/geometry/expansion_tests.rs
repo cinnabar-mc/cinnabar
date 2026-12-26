@@ -204,10 +204,10 @@ pub(super) fn expand_fixture_in(name: &str, layout: TerrainLayout) -> Option<Exp
 /// Expands `fixture` with the production kernel of its kind and layouts.
 fn expand_section(name: &str, fixture: Fixture<'_>) -> Option<Expanded> {
     let kind = fixture.kind;
-    let limits = wgpu::Limits {
-        max_storage_buffers_per_shader_stage: super::pipelines::storage_buffers_per_stage(kind),
-        ..wgpu::Limits::default()
-    };
+    let limits = crate::device_settings::with_storage_buffer_limit(
+        wgpu::Limits::default(),
+        super::pipelines::storage_buffers_per_stage(kind),
+    );
     let gpu = Gpu::for_fixture_with_limits(name, wgpu::Features::empty(), limits)?;
     let materials = materials();
     let quads = fixture.cube_quads;

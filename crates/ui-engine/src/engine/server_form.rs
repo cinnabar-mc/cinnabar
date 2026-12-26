@@ -3,17 +3,29 @@
 use std::sync::{Arc, Mutex};
 
 use json_ui::{
-    BoundTree, FormModel, FormRender, FormTemplates, GeometryLayout, InputMode, LaidTree,
-    LayoutEnv, ViewState, bind_form_over,
+    BoundTree, Catalog, FormModel, FormRender, FormTemplates, GeometryLayout, InputMode, LaidTree,
+    LayoutEnv, ViewState, form_template,
 };
 
 use super::{
-    Art, FormCache, FormEngine, ScreenArt,
+    Art, FormEngine, ScreenArt,
     render::draw_reusing,
     screen::{PaintError, PaintFrame},
 };
 use crate::frame::EngineFrame;
 use ui::FONT_DESIGN_PIXEL_TEXELS;
+
+/// Live bindings and the matching layout for one form template.
+pub struct FormCache {
+    pub(super) binding: Box<json_ui::BindState>,
+    model: FormModel,
+    components: json_ui::Components,
+    catalog: Arc<Catalog>,
+    /// A rejected bind retains its input key without publishing a partial tree.
+    pub(super) tree: Option<FormTree>,
+    /// What `tree` was laid out under; none when it needs a layout.
+    pub(super) laid: Option<LaidInputs>,
+}
 
 /// The inputs of a form's last layout.
 pub(super) struct LaidInputs {
@@ -185,19 +197,36 @@ impl FormEngine {
         if !current {
             self.passes[0] += 1;
             let components = &view.components;
-            self.cache = Some(FormCache {
-                components: components.clone(),
-                model: model.clone(),
-                catalog: Arc::clone(&self.catalog),
-                tree: bind_form_over(
+            let previous = self.cache.take().filter(|cache| {
+                Arc::ptr_eq(&cache.catalog, &self.catalog)
+                    && form_template(&cache.model) == form_template(model)
+            });
+            let (mut binding, bound, laid) = match previous {
+                Some(cache) => (
+                    cache.binding,
+                    cache.tree.map(FormTree::into_bound),
+                    cache.laid,
+                ),
+                None => (Box::default(), None, None),
+            };
+            let tree = self
+                .form_templates
+                .bind_incremental(
                     model,
                     &self.catalog,
                     &self.form_context,
                     components,
-                    &mut self.form_templates,
+                    &mut binding,
+                    bound,
                 )
-                .map(|bound| FormTree::Bound(Box::new(BoundTree::new(bound)))),
-                laid: None,
+                .map(|bound| FormTree::Bound(Box::new(bound)));
+            self.cache = Some(FormCache {
+                components: components.clone(),
+                model: model.clone(),
+                catalog: Arc::clone(&self.catalog),
+                binding,
+                tree,
+                laid,
             });
         }
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
@@ -224,9 +253,10 @@ impl FormEngine {
                 font,
                 texture_metadata: env.textures.metadata_revision(),
             };
-            let last = cache
-                .laid
-                .take_if(|laid| laid.measured != measured || !laid.view.same_layout(view));
+            let rebound = matches!(cache.tree, Some(FormTree::Bound(_)));
+            let last = cache.laid.take_if(|laid| {
+                rebound || laid.measured != measured || !laid.view.same_layout(view)
+            });
             if cache.laid.is_none() {
                 let measures = last.is_some_and(|last| last.measured == measured);
                 let tree = match cache.tree.take()? {

@@ -177,6 +177,10 @@ impl EquipmentRuntime {
         self.item_facts.item_use = Arc::new(item_use);
         self.item_facts.item_attack = Arc::new(item_attack);
         self.session = layer;
+        // Wearable declarations can change which attachables draw in the hand.
+        if let Some(pack) = &mut self.pack {
+            pack.held_reaches.clear();
+        }
         self.worn.frame_reaches.clear();
     }
 

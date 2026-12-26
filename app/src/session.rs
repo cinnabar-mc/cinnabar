@@ -128,10 +128,6 @@ impl SessionController {
         self.slot.status()
     }
 
-    fn publish(&self, menu: &mut MenuRuntime) {
-        menu.observe_session(self.status());
-    }
-
     fn next_generation(&mut self) -> u64 {
         self.generation = self.generation.saturating_add(1).max(1);
         self.generation
@@ -151,7 +147,7 @@ impl SessionController {
     }
 
     /// Spends one automatic transfer-follow hop; `false` once the chain is exhausted.
-    fn consume_transfer_chain_hop(&mut self) -> bool {
+    pub(crate) fn consume_transfer_chain_hop(&mut self) -> bool {
         if self.transfer_hops_remaining == 0 {
             return false;
         }
@@ -231,6 +227,19 @@ pub(crate) struct SessionResources<'w, 's> {
 pub(crate) struct StartupActorArtwork(pub(crate) render_model::ActorArtworkPages);
 
 impl SessionResources<'_, '_> {
+    /// A connecting screen can be visible throughout a successful transfer.
+    fn publish(&mut self, menu: &mut MenuRuntime) {
+        menu.observe_session(self.controller.status());
+        if matches!(self.controller.slot, SessionSlot::Idle)
+            && menu.is_launcher()
+            && menu.is_visible()
+            && !menu.is_connecting()
+            && let Some(reload) = self.state.pack_reload.as_deref_mut()
+        {
+            reload.show_menu();
+        }
+    }
+
     /// Restores the startup actor and block-entity artwork, so the ended session's pack art
     /// (often GiBs of rasters) is freed instead of staying resident in the menu.
     fn restore_startup_artwork(&mut self) {
@@ -320,13 +329,13 @@ pub(crate) fn drive_session(
     client_blob_cache: Res<BlobCache>,
     mut session: SessionResources,
 ) {
-    session.controller.publish(&mut menu);
+    session.publish(&mut menu);
     // A queued answer reaches its core before a decline below retires that core.
     if let Some(trust) = session.controller.slot.trust() {
         menu.sync_session_trust(trust);
     }
     drive_intents(&mut exits, &mut menu, &client_blob_cache, &mut session);
-    session.controller.publish(&mut menu);
+    session.publish(&mut menu);
     match session.controller.slot.trust() {
         Some(trust) => menu.sync_session_trust(trust),
         None => menu.forget_session_trust(),
@@ -410,7 +419,7 @@ pub(crate) fn recover_session_failure(
         failure: error,
         remote_close: false,
     });
-    session.controller.publish(&mut menu);
+    session.publish(&mut menu);
 }
 
 /// Consumes a latched server-transfer notice and performs the bounded
@@ -432,7 +441,7 @@ pub(crate) fn follow_server_transfer(
         return;
     };
     follow_transfer(&mut menu, &client_blob_cache, &mut session, notice);
-    session.controller.publish(&mut menu);
+    session.publish(&mut menu);
 }
 
 fn follow_transfer(

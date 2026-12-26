@@ -128,13 +128,13 @@ impl DirectOutput {
             UiTiles::EMPTY
         };
         let instances = tiles.sparse_instances(crate::render_bounds::extent(output))?;
+        let format = output.texture().format().remove_srgb_suffix();
         let hud = if instances == 0 {
             None
         } else {
             let cache = world.get_resource::<PipelineCache>()?;
             let composite = world.get_resource::<UiCompositePipeline>()?;
             let layout = &composite.sparse_layout;
-            let format = output.texture().format();
             let slot = render_scene::SCENE_FORMATS
                 .iter()
                 .position(|f| *f == format.add_srgb_suffix())?;
@@ -158,10 +158,10 @@ impl DirectOutput {
         };
         Some(Self {
             linear: output.clone(),
-            // This is the acquired texture's native format. The sRGB view already exists.
             encoded: output
                 .texture()
                 .create_view(&TextureViewDescriptor {
+                    format: Some(format),
                     usage: Some(TextureUsages::RENDER_ATTACHMENT),
                     ..default()
                 })

@@ -420,6 +420,59 @@ fn drag_and_pointer_changes_refresh_retained_layouts() {
     }
 }
 
+/// A fitting dropdown can resize its own panel without evicting the adjacent menu.
+#[test]
+fn fitting_panel_keeps_sibling_placements_and_measurements() {
+    #[derive(Default)]
+    struct Count(std::cell::Cell<usize>);
+    impl TextMeasure for Count {
+        fn extent(&self, text: &str) -> [f64; 2] {
+            if text == "x" {
+                self.0.set(self.0.get() + 1);
+            }
+            Fixed.extent(text)
+        }
+    }
+    let count = Count::default();
+    let env = LayoutEnv {
+        text: &count,
+        textures: &Fixed,
+    };
+    let state = ViewState::default();
+    let mut cache = MeasureCache::default();
+    let dropdown = |title| {
+        let mut tree = screen(&Shape {
+            rows: 2,
+            title,
+            ..Shape::default()
+        });
+        // Put the menu after the view so a role change cannot mask a global invalidation.
+        tree.children.swap(1, 2);
+        tree
+    };
+    let mut tree = dropdown("first");
+    let mut cold = 0;
+    for title in ["first", "second", "third"] {
+        let next = dropdown(title);
+        cache.update_tree(&mut tree, next.clone());
+        let (output, report) =
+            super::super::layout_reusing(&tree, [200.0, 200.0], &env, &state, &mut cache, true);
+        let (nodes, hits, expected) = placed_everywhere(&next, &state, true);
+        assert_eq!(*output.nodes, *nodes);
+        assert_eq!(*output.hits, *hits);
+        assert_eq!(report, expected);
+        assert_eq!(report.scrolls["/root/view"].bar_visible, Some(false));
+        assert!(!nodes.iter().any(|node| node.name == "grip"));
+        if cold == 0 {
+            cold = cache.placed();
+            assert!(cold > 0 && count.0.replace(0) > 0);
+        } else {
+            assert!((1..cold).contains(&cache.placed()));
+            assert_eq!(count.0.get(), 0);
+        }
+    }
+}
+
 #[test]
 fn spliced_gated_layouts_match_layouts_placing_every_control() {
     let base = Shape::default();

@@ -83,6 +83,7 @@ pub(super) fn prepare<'a>(
                     dimension: TextureDimension::D2,
                     format: UI_LAYER_FORMAT,
                     usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })?;

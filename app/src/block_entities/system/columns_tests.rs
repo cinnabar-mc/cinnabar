@@ -85,11 +85,7 @@ fn a_column_scan_stays_current_until_its_blocks_or_block_entities_change() {
     let column = sign.chunk();
     let calls = Cell::new(0);
     let chunk = store.chunk(column).unwrap();
-    let scan = ColumnScan::new(
-        chunk,
-        Vec::new(),
-        routed_entities(chunk, None, counting(&calls)),
-    );
+    let scan = ColumnScan::new(chunk, routed_entities(chunk, Vec::new(), counting(&calls)));
     assert!(scan.is_current(store.chunk(column).unwrap()));
 
     store
@@ -108,8 +104,7 @@ fn a_column_scan_stays_current_until_its_blocks_or_block_entities_change() {
     let chunk = store.chunk(column).unwrap();
     let scan = ColumnScan::new(
         chunk,
-        Vec::new(),
-        routed_entities(chunk, Some(scan), counting(&calls)),
+        routed_entities(chunk, scan.entities, counting(&calls)),
     );
     assert!(scan.is_current(store.chunk(column).unwrap()));
     store
@@ -130,11 +125,7 @@ fn rebuilding_a_column_describes_only_the_entities_that_changed() {
     let column = first.chunk();
     let calls = Cell::new(0);
     let chunk = store.chunk(column).unwrap();
-    let scan = ColumnScan::new(
-        chunk,
-        Vec::new(),
-        routed_entities(chunk, None, counting(&calls)),
-    );
+    let scan = ColumnScan::new(chunk, routed_entities(chunk, Vec::new(), counting(&calls)));
     assert_eq!(calls.get(), 3, "unrouted entities are never described");
     assert_eq!(
         scan.entities
@@ -148,7 +139,11 @@ fn rebuilding_a_column_describes_only_the_entities_that_changed() {
         .commit_block_entity_update(first, entity_nbt("Sign", first.position(), "edited"))
         .unwrap();
     calls.set(0);
-    let rebuilt = routed_entities(store.chunk(column).unwrap(), Some(scan), counting(&calls));
+    let rebuilt = routed_entities(
+        store.chunk(column).unwrap(),
+        scan.entities,
+        counting(&calls),
+    );
     assert_eq!(calls.get(), 1, "only the edited sign is described again");
     let drawn: Vec<_> = rebuilt
         .iter()
@@ -188,8 +183,11 @@ fn a_frame_rescans_a_bounded_number_of_columns() {
                     rescans.set(rescans.get() + 1);
                     ColumnScan::new(
                         chunk,
-                        Vec::new(),
-                        routed_entities(chunk, previous, |_, _, _, _| None),
+                        routed_entities(
+                            chunk,
+                            previous.map_or_else(Vec::new, |s| s.entities),
+                            |_, _, _, _| None,
+                        ),
                     )
                 },
             );
@@ -218,11 +216,14 @@ fn near_columns_rescan_past_a_spent_budget() {
         .commit_sub_chunk(SECTION, uniform_sub_chunk(1))
         .unwrap();
     let key = world::ChunkKey::new(0, 0, 0);
-    let rescan = |chunk: &Chunk, previous| {
+    let rescan = |chunk: &Chunk, previous: Option<ColumnScan>| {
         ColumnScan::new(
             chunk,
-            Vec::new(),
-            routed_entities(chunk, previous, |_, _, _, _| None),
+            routed_entities(
+                chunk,
+                previous.map_or_else(Vec::new, |s| s.entities),
+                |_, _, _, _| None,
+            ),
         )
     };
     let mut spent = 0;
@@ -314,8 +315,11 @@ fn continuously_changed_columns_do_not_starve_later_rescans() {
                 |previous| {
                     ColumnScan::new(
                         chunk,
-                        Vec::new(),
-                        routed_entities(chunk, previous, |_, _, _, _| None),
+                        routed_entities(
+                            chunk,
+                            previous.map_or_else(Vec::new, |s| s.entities),
+                            |_, _, _, _| None,
+                        ),
                     )
                 },
             );
@@ -332,7 +336,7 @@ fn beacon_sections_share_unchanged_columns_and_refresh_after_block_or_nbt_edits(
     let beacon = key(1);
     let mut store = store_with(&[(beacon, "Beacon", "initial")]);
     let build = |chunk: &Chunk| {
-        let mut scan = ColumnScan::new(chunk, Vec::new(), Vec::new());
+        let mut scan = ColumnScan::new(chunk, Vec::new());
         let id = chunk.shared_sub_chunks()[&SECTION.y]
             .runtime_id(0, 0, 0, 0)
             .unwrap();
@@ -343,18 +347,21 @@ fn beacon_sections_share_unchanged_columns_and_refresh_after_block_or_nbt_edits(
         };
         scan.beacons.insert(
             beacon,
-            render_model::BeaconModel {
-                sections: assets::beacon::beacon_sections(66, 80, |_| {
-                    assets::beacon::BeaconMedium::Tint(tint)
-                })
-                .into(),
+            CachedBeam {
+                above: Vec::new(),
+                model: render_model::BeaconModel {
+                    sections: assets::beacon::beacon_sections(66, 80, |_| {
+                        assets::beacon::BeaconMedium::Tint(tint)
+                    })
+                    .into(),
+                },
             },
         );
         scan
     };
     let chunk = store.chunk(beacon.chunk()).unwrap();
     let mut scan = build(chunk);
-    let first = Arc::clone(&scan.beacons[&beacon].sections);
+    let first = Arc::clone(&scan.beacons[&beacon].model.sections);
     for _ in 0..3 {
         scan = frame_scan(
             Some(scan),
@@ -365,7 +372,7 @@ fn beacon_sections_share_unchanged_columns_and_refresh_after_block_or_nbt_edits(
             |_| build(chunk),
         )
         .unwrap();
-        assert!(Arc::ptr_eq(&first, &scan.beacons[&beacon].sections));
+        assert!(Arc::ptr_eq(&first, &scan.beacons[&beacon].model.sections));
     }
     store
         .commit_sub_chunk(SECTION, uniform_sub_chunk(2))
@@ -380,9 +387,12 @@ fn beacon_sections_share_unchanged_columns_and_refresh_after_block_or_nbt_edits(
         |_| build(chunk),
     )
     .unwrap();
-    assert!(!Arc::ptr_eq(&first, &scan.beacons[&beacon].sections));
-    assert_eq!(scan.beacons[&beacon].sections[1].tint, [0.0, 0.0, 1.0]);
-    let replacement = Arc::clone(&scan.beacons[&beacon].sections);
+    assert!(!Arc::ptr_eq(&first, &scan.beacons[&beacon].model.sections));
+    assert_eq!(
+        scan.beacons[&beacon].model.sections[1].tint,
+        [0.0, 0.0, 1.0]
+    );
+    let replacement = Arc::clone(&scan.beacons[&beacon].model.sections);
     store
         .commit_block_entity_update(beacon, entity_nbt("Beacon", beacon.position(), "changed"))
         .unwrap();
@@ -396,7 +406,10 @@ fn beacon_sections_share_unchanged_columns_and_refresh_after_block_or_nbt_edits(
         |_| build(chunk),
     )
     .unwrap();
-    assert!(!Arc::ptr_eq(&replacement, &scan.beacons[&beacon].sections));
+    assert!(!Arc::ptr_eq(
+        &replacement,
+        &scan.beacons[&beacon].model.sections
+    ));
 }
 
 #[test]
@@ -409,7 +422,7 @@ fn only_a_settled_window_without_drawable_cells_skips_its_column_pass() {
         columns: [0..=0, 0..=0],
         eye_column: [0, 0],
     };
-    let empty = ColumnScan::new(chunk, Vec::new(), Vec::new());
+    let empty = ColumnScan::new(chunk, Vec::new());
     assert!(idle(Some(&window), &window, [&empty].into_iter()));
     assert!(!idle(None, &window, [&empty].into_iter()), "unsettled");
     let moved = ColumnWindow {
@@ -422,20 +435,86 @@ fn only_a_settled_window_without_drawable_cells_skips_its_column_pass() {
     );
 
     let calls = Cell::new(0);
-    let entities = ColumnScan::new(
-        chunk,
-        Vec::new(),
-        routed_entities(chunk, None, counting(&calls)),
-    );
+    let entities = ColumnScan::new(chunk, routed_entities(chunk, Vec::new(), counting(&calls)));
     assert!(!idle(
         Some(&window),
         &window,
         [&empty, &entities].into_iter()
     ));
-    let portal = ColumnScan::new(
+    let mut portal = ColumnScan::new(chunk, Vec::new());
+    portal.refresh(
+        sign.chunk(),
         chunk,
-        vec![(sign.position(), BlockEntityKind::EndPortal)],
-        Vec::new(),
+        |_| Some(BlockEntityKind::EndPortal),
+        |_| {},
     );
     assert!(!idle(Some(&window), &window, [&portal].into_iter()));
+}
+
+#[test]
+fn only_changed_sections_reclassify_and_beams_survive_lower_edits() {
+    let beacon = key(1);
+    let mut store = store_with(&[(beacon, "Beacon", "first")]);
+    for y in -4..20 {
+        if y != SECTION.y {
+            store
+                .commit_sub_chunk(
+                    SubChunkKey { y, ..SECTION },
+                    uniform_sub_chunk((y + 10) as u8),
+                )
+                .unwrap();
+        }
+    }
+    let chunk = store.chunk(beacon.chunk()).unwrap();
+    let mut scan = ColumnScan::new(
+        chunk,
+        routed_entities(chunk, Vec::new(), |_, _, _, _| {
+            Some(Template::Beacon {
+                levels_reported: true,
+            })
+        }),
+    );
+    let refresh = |scan: &mut ColumnScan, store: &ChunkStore| {
+        let mut visited = Vec::new();
+        scan.refresh(
+            beacon.chunk(),
+            store.chunk(beacon.chunk()).unwrap(),
+            |id| {
+                visited.push(id);
+                (id == 7).then_some(BlockEntityKind::EndPortal)
+            },
+            |_| {},
+        );
+        visited
+    };
+    assert_eq!(refresh(&mut scan, &store).len(), 48);
+    assert_eq!(scan.portals().count(), BLOCKS_PER_SUB_CHUNK);
+    assert!(refresh(&mut scan, &store).is_empty());
+    assert_eq!(scan.portals().count(), BLOCKS_PER_SUB_CHUNK);
+    scan.beacons.insert(
+        beacon,
+        CachedBeam {
+            model: render_model::BeaconModel {
+                sections: Arc::from([]),
+            },
+            above: vec![Some(1); 14],
+        },
+    );
+    let first = Arc::clone(&scan.beacons[&beacon].model.sections);
+    store
+        .commit_sub_chunk(SubChunkKey { y: -3, ..SECTION }, uniform_sub_chunk(30))
+        .unwrap();
+    assert_eq!(refresh(&mut scan, &store), [30, 31]);
+    assert!(scan.portals().next().is_none());
+    for y in [0, 2] {
+        store
+            .update_block(SECTION, world::BlockUpdate::new(1, y, 1, 0, 3), 0)
+            .unwrap();
+        refresh(&mut scan, &store);
+        if y == 0 {
+            assert!(Arc::ptr_eq(&first, &scan.beacons[&beacon].model.sections));
+        } else {
+            assert!(scan.beacons.is_empty());
+        }
+    }
 }

@@ -11,9 +11,23 @@ pub(super) struct Owner {
     pub id: u64,
     pub generation: u64,
     pub next_slot: u64,
-    pub retired: Vec<Arc<Geometry>>,
+    /// The allocation address stays unique while the queue holds its Arc.
+    pub retired: BTreeMap<usize, (Handle, Arc<Geometry>)>,
+    pub retired_storage: validation::Storage,
+    pub mesh_revision: Arc<std::sync::atomic::AtomicU64>,
     pub retired_materials: Vec<Arc<crate::material::Material>>,
     pub observing: Weak<Mutex<Observations>>,
+}
+
+impl Owner {
+    /// A suspended callback can still refer to a generation already in the queue.
+    fn retire(&mut self, id: Handle, geometry: &Arc<Geometry>) {
+        let address = Arc::as_ptr(geometry).addr();
+        if let std::collections::btree_map::Entry::Vacant(entry) = self.retired.entry(address) {
+            self.retired_storage.adjust(geometry, true);
+            entry.insert((id, Arc::clone(geometry)));
+        }
+    }
 }
 
 /// Only references visible to the in-flight invocation need confirmed-removal history.
@@ -23,50 +37,48 @@ pub(super) struct Observations {
     pub removed: BTreeSet<EntityKey>,
 }
 
-/// Insertions, replacements and explicit removals, relative to the frozen read snapshot.
+/// Touched keys until publication, then only changes relative to the frozen snapshot.
 #[derive(Default)]
 pub(super) struct Changes {
-    geometry: BTreeMap<Handle, Option<Arc<Geometry>>>,
-    materials: BTreeMap<Handle, Option<Arc<crate::material::Material>>>,
-    instances: BTreeMap<Handle, Option<Instance>>,
-    entities: BTreeMap<Handle, Option<EntityKey>>,
-    clips: BTreeMap<Handle, Option<Clip>>,
-    groups: BTreeMap<String, Option<Vec<Handle>>>,
+    pub geometry: BTreeSet<Handle>,
+    pub materials: BTreeSet<Handle>,
+    pub instances: BTreeSet<Handle>,
+    pub entities: BTreeSet<Handle>,
+    pub clips: BTreeSet<Handle>,
+    pub groups: BTreeSet<String>,
 }
 
-/// Records changed entries only; unchanged immutable resources remain in the read snapshot.
-fn difference<K: Ord + Clone, V: Clone>(
+/// Elides edits reverted within the callback without visiting untouched entries.
+fn difference<K: Ord, V>(
+    keys: &mut BTreeSet<K>,
     base: &BTreeMap<K, V>,
     next: &BTreeMap<K, V>,
     same: impl Fn(&V, &V) -> bool,
-) -> BTreeMap<K, Option<V>> {
-    base.keys()
-        .chain(next.keys())
-        .filter(|key| match (base.get(*key), next.get(*key)) {
-            (Some(base), Some(next)) => !same(base, next),
-            (base, next) => base.is_some() != next.is_some(),
-        })
-        .map(|key| (key.clone(), next.get(key).cloned()))
-        .collect()
+) {
+    keys.retain(|key| match (base.get(key), next.get(key)) {
+        (Some(base), Some(next)) => !same(base, next),
+        (base, next) => base.is_some() != next.is_some(),
+    });
 }
 
-/// Applies explicit changes without replacing newer native entries absent from the delta.
-fn apply<K: Ord + Clone, V: Clone>(changes: &BTreeMap<K, Option<V>>, target: &mut BTreeMap<K, V>) {
-    for (key, value) in changes {
-        match value {
-            Some(value) => {
-                target.insert(key.clone(), value.clone());
-            }
-            None => {
-                target.remove(key);
-            }
+/// Moves only the guest's writes when the native owner advanced during a callback.
+fn apply<K: Ord + Clone, V>(
+    keys: &BTreeSet<K>,
+    next: &mut BTreeMap<K, V>,
+    target: &mut BTreeMap<K, V>,
+) {
+    for key in keys {
+        if let Some(value) = next.remove(key) {
+            target.insert(key.clone(), value);
+        } else {
+            target.remove(key);
         }
     }
 }
 
 impl Changes {
-    /// Computes the callback's complete delta, with an exhaustive resource-field audit.
-    pub(super) fn between(base: &Resources, next: &Resources) -> Self {
+    /// Immutable resources compare by allocation, never by mesh or shader content.
+    fn finish(&mut self, base: &Resources, next: &Resources) {
         let Resources {
             #[cfg(test)]
                 comparison: _,
@@ -82,45 +94,62 @@ impl Changes {
             material_revision: _,
             instance_revision: _,
         } = next;
-        Self {
-            // Immutable resources compare by allocation, so placement edits never scan mesh data.
-            geometry: difference(&base.geometry, geometry, Arc::ptr_eq),
-            materials: difference(&base.materials, materials, Arc::ptr_eq),
-            instances: difference(&base.instances, instances, PartialEq::eq),
-            entities: difference(&base.entities, entities, PartialEq::eq),
-            clips: difference(&base.clips, clips, PartialEq::eq),
-            groups: difference(&base.groups, groups, PartialEq::eq),
-        }
+        difference(&mut self.geometry, &base.geometry, geometry, Arc::ptr_eq);
+        difference(&mut self.materials, &base.materials, materials, Arc::ptr_eq);
+        difference(
+            &mut self.instances,
+            &base.instances,
+            instances,
+            PartialEq::eq,
+        );
+        difference(&mut self.entities, &base.entities, entities, PartialEq::eq);
+        difference(&mut self.clips, &base.clips, clips, PartialEq::eq);
+        difference(&mut self.groups, &base.groups, groups, PartialEq::eq);
     }
 
-    /// Merges writes into the current owner and advances only changed resource revisions.
-    pub(super) fn apply(&self, target: &mut Resources) {
-        let Self {
-            geometry,
-            materials,
-            instances,
-            entities,
-            clips,
-            groups,
-        } = self;
-        apply(geometry, &mut target.geometry);
-        apply(materials, &mut target.materials);
-        apply(instances, &mut target.instances);
-        apply(entities, &mut target.entities);
-        apply(clips, &mut target.clips);
-        apply(groups, &mut target.groups);
-        target.geometry_revision += u64::from(!geometry.is_empty());
-        target.material_revision += u64::from(!materials.is_empty());
+    /// Each changed resource family advances once per callback.
+    fn advance(&self, target: &mut Resources) {
+        target.geometry_revision += u64::from(!self.geometry.is_empty());
+        target.material_revision += u64::from(!self.materials.is_empty());
         target.instance_revision += u64::from(
-            !instances.is_empty()
-                || !entities.is_empty()
-                || !clips.is_empty()
-                || !groups.is_empty(),
+            !self.instances.is_empty()
+                || !self.entities.is_empty()
+                || !self.clips.is_empty()
+                || !self.groups.is_empty(),
         );
+    }
+
+    /// Preserves native changes that were absent from the frozen read snapshot.
+    fn merge(&self, mut next: Resources, target: &mut Resources) {
+        apply(&self.geometry, &mut next.geometry, &mut target.geometry);
+        apply(&self.materials, &mut next.materials, &mut target.materials);
+        apply(&self.instances, &mut next.instances, &mut target.instances);
+        apply(&self.entities, &mut next.entities, &mut target.entities);
+        apply(&self.clips, &mut next.clips, &mut target.clips);
+        apply(&self.groups, &mut next.groups, &mut target.groups);
     }
 }
 
 impl Store {
+    /// Borrows staged data for validation and status reads.
+    pub(super) fn current(&self) -> &Resources {
+        self.staged
+            .as_ref()
+            .map_or(self.committed.as_ref(), |stage| &stage.resources)
+    }
+
+    /// Returns the working snapshot and its net writes, expiring one-frame groups even on idle callbacks.
+    pub(super) fn finish(&mut self) -> Option<(Resources, Changes)> {
+        let mut stage = match self.staged.take() {
+            Some(stage) => *stage,
+            None if self.committed.groups.is_empty() => return None,
+            None => Staged::new(&self.committed),
+        };
+        stage.touched.finish(&self.committed, &stage.resources);
+        stage.touched.advance(&mut stage.resources);
+        Some((stage.resources, stage.touched))
+    }
+
     /// Freezes reads while sharing the single allocation and retirement owner by reference.
     pub fn transaction(&self) -> Self {
         self.reclaim();
@@ -150,57 +179,92 @@ impl Store {
     /// Applies a completed invocation's writes to current committed resources, never its owners.
     pub fn accept(&mut self, mut transaction: Self) {
         assert!(Arc::ptr_eq(&self.owner, &transaction.owner));
-        let mut resources = (*self.committed).clone();
-        let next = transaction.base();
-        Changes::between(&transaction.committed, &next).apply(&mut resources);
+        let Some((next, changes)) = transaction.finish() else {
+            drop(transaction);
+            self.reclaim();
+            return;
+        };
+        let mut reconcile = !Arc::ptr_eq(&self.committed, &transaction.committed);
+        let mut resources = if !reconcile {
+            next
+        } else {
+            let mut resources = (*self.committed).clone();
+            changes.merge(next, &mut resources);
+            changes.advance(&mut resources);
+            resources
+        };
         if let Some(observations) = &transaction.observations {
             let observations = observations.lock().expect("drawing observations");
-            resources
-                .entities
-                .retain(|_, key| !observations.removed.contains(key));
+            if !observations.removed.is_empty() {
+                resources
+                    .entities
+                    .retain(|_, key| !observations.removed.contains(key));
+                reconcile = true;
+            }
         }
-        reconcile_anchors(&mut resources);
-        // Release frozen reads and staged resources before checking retirement reference counts.
-        transaction.staged = None;
-        drop(next);
+        if reconcile {
+            reconcile_anchors(&mut resources);
+        }
+        // Release frozen reads before checking retirement reference counts.
         drop(transaction);
-        self.install(resources);
+        if let Some(local) = self.staged.take() {
+            let mut local = *local;
+            local.touched.finish(&self.committed, &local.resources);
+            let mut rebased = resources.clone();
+            local.touched.merge(local.resources, &mut rebased);
+            self.staged = Some(Box::new(Staged::from_snapshot(
+                &resources,
+                rebased,
+                local.touched,
+            )));
+        }
+        self.install(resources, &changes);
     }
 
     /// Releases renderer-retired allocations once only this committed owner retains them.
     pub fn reclaim(&self) {
         let mut owner = self.owner.lock().expect("drawing owner");
-        owner
-            .retired
-            .retain(|resource| Arc::strong_count(resource) > 1);
+        let Owner {
+            retired,
+            retired_storage,
+            ..
+        } = &mut *owner;
+        retired.retain(|_, (_, resource)| {
+            let held = Arc::strong_count(resource) > 1;
+            if !held {
+                retired_storage.adjust(resource, false);
+            }
+            held
+        });
         owner
             .retired_materials
             .retain(|resource| Arc::strong_count(resource) > 1);
     }
 
     /// Keeps immutable allocations removed or replaced by a successful publication alive.
-    pub(super) fn install(&mut self, resources: Resources) {
+    pub(super) fn install(&mut self, resources: Resources, changes: &Changes) {
         if resources.revision() == self.committed.revision() {
             self.reclaim();
             return;
         }
         {
             let mut owner = self.owner.lock().expect("drawing owner");
-            for (id, geometry) in &self.committed.geometry {
-                if resources
-                    .geometry
-                    .get(id)
-                    .is_none_or(|new| !Arc::ptr_eq(new, geometry))
-                    && !owner.retired.iter().any(|old| Arc::ptr_eq(old, geometry))
+            for id in &changes.geometry {
+                if let Some(geometry) = self.committed.geometry.get(id)
+                    && resources
+                        .geometry
+                        .get(id)
+                        .is_none_or(|new| !Arc::ptr_eq(new, geometry))
                 {
-                    owner.retired.push(Arc::clone(geometry));
+                    owner.retire(*id, geometry);
                 }
             }
-            for (id, material) in &self.committed.materials {
-                if resources
-                    .materials
-                    .get(id)
-                    .is_none_or(|new| !Arc::ptr_eq(new, material))
+            for id in &changes.materials {
+                if let Some(material) = self.committed.materials.get(id)
+                    && resources
+                        .materials
+                        .get(id)
+                        .is_none_or(|new| !Arc::ptr_eq(new, material))
                     && !owner
                         .retired_materials
                         .iter()
@@ -212,72 +276,6 @@ impl Store {
         }
         self.committed = Arc::new(resources);
         self.reclaim();
-    }
-
-    /// Reconstructs a short-lived validation view from frozen reads and staged deltas.
-    pub(super) fn current(&self) -> std::borrow::Cow<'_, Resources> {
-        match &self.staged {
-            None => std::borrow::Cow::Borrowed(&self.committed),
-            Some(changes) => {
-                let mut resources = (*self.committed).clone();
-                changes.apply(&mut resources);
-                std::borrow::Cow::Owned(resources)
-            }
-        }
-    }
-
-    /// Charges the single retirement queue plus replacements awaiting publication.
-    pub(super) fn check_budget(&self, candidate: &Resources) -> Result<(), DrawError> {
-        let owner = self.owner.lock().expect("drawing owner");
-        let mut retired: Vec<_> = owner
-            .retired
-            .iter()
-            .filter(|value| Arc::strong_count(value) > 1)
-            .cloned()
-            .collect();
-        for (id, value) in &self.committed.geometry {
-            if candidate
-                .geometry
-                .get(id)
-                .is_none_or(|new| !Arc::ptr_eq(new, value))
-                && !retired.iter().any(|old| Arc::ptr_eq(old, value))
-            {
-                retired.push(Arc::clone(value));
-            }
-        }
-        validation::budget(candidate, &retired)?;
-        let retiring_materials = owner
-            .retired_materials
-            .iter()
-            .filter(|value| {
-                Arc::strong_count(value) > 1
-                    && !candidate
-                        .materials
-                        .values()
-                        .any(|new| Arc::ptr_eq(new, value))
-            })
-            .count();
-        let removed_materials = self
-            .committed
-            .materials
-            .iter()
-            .filter(|(id, value)| {
-                candidate
-                    .materials
-                    .get(*id)
-                    .is_none_or(|new| !Arc::ptr_eq(new, value))
-                    && !owner
-                        .retired_materials
-                        .iter()
-                        .any(|old| Arc::ptr_eq(old, value))
-            })
-            .count();
-        if candidate.materials.len() + retiring_materials + removed_materials
-            > mod_api::MAX_DRAW_MATERIALS
-        {
-            return Err(error(ErrorCode::BudgetExceeded, "materials"));
-        }
-        Ok(())
     }
 }
 
@@ -322,8 +320,9 @@ pub(super) mod tests {
         let replaced = Arc::new(Untouchable);
         let base = BTreeMap::from([(1, Arc::clone(&shared)), (2, Arc::clone(&shared))]);
         let next = BTreeMap::from([(1, Arc::clone(&shared)), (2, replaced), (3, shared)]);
-        let changes = difference(&base, &next, Arc::ptr_eq);
-        assert_eq!(changes.keys().copied().collect::<Vec<_>>(), [2, 3]);
+        let mut changes = BTreeSet::from([1, 2, 3, 4]);
+        difference(&mut changes, &base, &next, Arc::ptr_eq);
+        assert_eq!(changes, BTreeSet::from([2, 3]));
     }
 
     #[test]

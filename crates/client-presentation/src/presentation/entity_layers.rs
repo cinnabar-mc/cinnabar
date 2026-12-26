@@ -57,6 +57,8 @@ pub struct LayerPoseCache {
     /// One body's resolved layers, refilled per body.
     resolved: Vec<ResolvedLayer>,
     extras: Vec<ActorRigSubmission>,
+    /// Pending controller samples, reused between layer passes.
+    pub(crate) sample_ids: Vec<u64>,
 }
 
 type RenderPose = Arc<[RenderBoneTransform]>;

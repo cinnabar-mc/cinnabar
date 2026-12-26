@@ -4,12 +4,15 @@ use thiserror::Error;
 
 use crate::{BlockIds, ChunkKey, SubChunk, SubChunkKey};
 mod cell_overlays;
+#[path = "nbt_tree.rs"]
+mod nbt_tree;
 mod piston_motion;
 mod shape_actor;
 pub use cell_overlays::{
     CELL_OVERLAYS_BLOCK_ENTITY_ID, CellOverlay, CellOverlays, OverlayItem, OverlayLook,
     ResolvedCellOverlays,
 };
+pub use nbt_tree::{NbtCompound, NbtValue};
 pub use piston_motion::{PistonMotion, PistonStep};
 pub use shape_actor::ShapeActor;
 
@@ -423,19 +426,6 @@ impl DecodedSubChunk {
     }
 }
 
-/// Bytes vanilla's lenient NBT read consumes for one root at the start of
-/// `input`: one byte for a non-compound root, the rest of the input when a
-/// compound is malformed.
-pub(crate) fn lenient_nbt_len(input: &[u8]) -> usize {
-    match input.first() {
-        Some(&COMPOUND_TAG) => {
-            BlockEntityNbt::scan_prefix(input).map_or(input.len(), |(_, consumed, _)| consumed)
-        }
-        Some(_) => 1,
-        None => 0,
-    }
-}
-
 const COMPOUND_TAG: u8 = 10;
 
 #[derive(Debug, Clone)]
@@ -563,7 +553,7 @@ fn scan_payload(
         1 => reader.skip(1, "byte"),
         2 => reader.skip(2, "short"),
         3 => reader.skip_zigzag_i32("int"),
-        4 => reader.skip_zigzag_i64("long"),
+        4 => reader.read_zigzag_i64("long").map(|_| ()),
         5 => reader.skip(4, "float"),
         6 => reader.skip(8, "double"),
         7 => {
@@ -618,7 +608,7 @@ fn scan_payload(
             let len = reader.read_collection_length("long array")?;
             reader.check_collection_limit(len, 1, "long array elements")?;
             for _ in 0..len {
-                reader.skip_zigzag_i64("long array element")?;
+                reader.read_zigzag_i64("long array element")?;
             }
             Ok(())
         }
@@ -746,7 +736,9 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn skip_zigzag_i64(&mut self, context: &'static str) -> Result<(), BlockEntityNbtError> {
+    /// Checks the final byte before discarding the upper bits of an overflowing long.
+    fn read_zigzag_i64(&mut self, context: &'static str) -> Result<i64, BlockEntityNbtError> {
+        let mut value = 0_u64;
         for index in 0..10 {
             let byte = self.read_u8(context)?;
             if index == 9 {
@@ -757,8 +749,9 @@ impl<'a> Reader<'a> {
                     return Err(BlockEntityNbtError::VarLongOverflow);
                 }
             }
+            value |= u64::from(byte & 0x7f) << (index * 7);
             if byte & 0x80 == 0 {
-                return Ok(());
+                return Ok(((value >> 1) as i64) ^ -((value & 1) as i64));
             }
         }
         Err(BlockEntityNbtError::VarLongTooLong)

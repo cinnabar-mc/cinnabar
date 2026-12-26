@@ -258,15 +258,13 @@ impl MolangVariables {
 
     /// Every assigned variable as `(slot, value)`, in slot order.
     pub(super) fn assigned_variables(&self) -> impl Iterator<Item = (usize, MolangValue)> + '_ {
-        self.buffers
-            .values
-            .iter()
-            .enumerate()
+        storage::indices(&self.buffers.assigned)
+            .take_while(|&slot| slot < self.buffers.values.len())
             .inspect(|_| {
                 #[cfg(test)]
                 super::selection_work::record(|work| work.inherited += 1);
             })
-            .filter_map(|(slot, value)| Some((slot, self.load(*value)?)))
+            .filter_map(|slot| Some((slot, self.variable(slot)?)))
     }
 
     /// Assigns variable `slot` without recording an authored write; out of range is ignored.

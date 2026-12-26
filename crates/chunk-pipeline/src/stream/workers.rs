@@ -41,7 +41,15 @@ const fn reserved_cores(cores: usize) -> usize {
 const DECODE_MAX_WAIT: Duration = Duration::from_millis(4);
 const LIGHT_MAX_WAIT: Duration = Duration::from_millis(16);
 
-/// Work classes in scheduling order: mesh gates chunks appearing, decode feeds it, light and summaries trail.
+/// One native background worker starts queued light without waiting for it to age.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Worker {
+    Foreground,
+    Background,
+    LightFirst,
+}
+
+/// Urgent work precedes all lanes on every worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lane {
     Mesh,
@@ -134,10 +142,11 @@ impl Queues {
     /// Alternates worker eligibility so overdue light cannot occupy every browser turn.
     #[cfg(any(test, target_arch = "wasm32"))]
     fn take_cooperative(&mut self, now: Moment) -> Option<Job> {
-        let background = !self.foreground_turn;
         let job = self
-            .take(background, now)
-            .or_else(|| (!background).then(|| self.take(true, now)).flatten())
+            .foreground_turn
+            .then(|| self.take(Worker::Foreground, now))
+            .flatten()
+            .or_else(|| self.take(Worker::Background, now))
             .map(|taken| taken.job);
         if job.is_some() {
             self.foreground_turn = !self.foreground_turn;
@@ -147,7 +156,7 @@ impl Queues {
 
     /// Next job for a worker at time `now`; the clock is a parameter so ageing is testable.
     /// Urgent work comes first on any thread and never runs below frame priority.
-    fn take(&mut self, background: bool, now: Moment) -> Option<Taken> {
+    fn take(&mut self, worker: Worker, now: Moment) -> Option<Taken> {
         if let Some((_, job)) = self.urgent.pop_front() {
             return Some(Taken {
                 job,
@@ -159,7 +168,10 @@ impl Queues {
                 .front()
                 .is_some_and(|(queued, _)| now.saturating_duration_since(*queued) >= limit)
         };
-        let lane = if background && overdue(&self.light, LIGHT_MAX_WAIT) {
+        let background = worker != Worker::Foreground;
+        let lane = if (worker == Worker::LightFirst && !self.light.is_empty())
+            || (background && overdue(&self.light, LIGHT_MAX_WAIT))
+        {
             Lane::Light
         } else if overdue(&self.decode, DECODE_MAX_WAIT) || self.mesh.is_empty() {
             if self.decode.is_empty() && background {
@@ -444,6 +456,12 @@ impl<T> ResultSink<T> for Sender<T> {
 impl<T> ResultSink<T> for MailboxSender<T> {
     fn publish(&self, result: T) {
         let _ = self.send(result);
+    }
+}
+
+impl<T> ResultSink<Vec<T>> for MailboxSender<T> {
+    fn publish(&self, results: Vec<T>) {
+        self.send_batch(results);
     }
 }
 

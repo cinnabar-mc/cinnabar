@@ -116,13 +116,13 @@ resolver = "3"
 [workspace.package]
 version = "0.4.1"
 edition = "2024"
-rust-version = "1.99.0"
+rust-version = "1.100.0"
 
 [workspace.dependencies]
-glam = { version = "0.33.2", default-features = false, features = ["std", "f64"] }
+glam = { version = "0.34.2", default-features = false, features = ["std", "f64"] }
 # One feature set per heavy dependency: any per-crate difference rebuilds it and every dependent.
 # wayland/x11 only select winit backends on Linux; winit ignores them on other targets.
-bevy = { version = "=0.20.0", default-features = false, features = [
+bevy = { version = "=0.20.0-dev", default-features = false, features = [
     "bevy_anti_alias",
     "smaa_luts",
     "ktx2",
@@ -150,11 +150,11 @@ bevy = { version = "=0.20.0", default-features = false, features = [
 ] }
 # The noop backend only runs when an instance explicitly enables it (render tests).
 # `std` keeps error scopes per thread; without it, concurrent pipeline compiles share one stack.
-wgpu = { version = "30.0.1", default-features = false, features = ["noop", "std", "wgsl"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["noop", "std", "wgsl"] }
 # Every crate that names naga uses this one feature set, so `-p cinnabar` and `--workspace`
 # builds agree on naga and nothing above it (wgpu, bevy_render) builds twice. `glsl-in` is the
 # Java shader-pack frontend; it adds only naga's GLSL parser and pp-rs.
-naga = { version = "30.0.1", features = ["glsl-in", "wgsl-in"] }
+naga = { version = "31.0.1", features = ["glsl-in", "wgsl-in"] }
 # The pack loader uses preserved text and Iris recovery. Naga keeps its released token API.
 pp-rs = { git = "https://github.com/cinnabar-mc/glslpp-rs", rev = "949f1178cd660d3bcd1ec70181a10cf70e4b95b6" }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tga"] }
@@ -185,7 +185,7 @@ wit-component = "=0.247.0"
 wit-parser = "=0.247.0"
 
 
-# Keep Metal display-link delivery, bounded submissions and indirect validation on wgpu 30.0.1,
+# Keep Metal display-link delivery, bounded submissions and indirect validation on wgpu 31.0.1,
 # plus naga GLSL frontend fixes for Java shader packs: constant `?:` and indexing,
 # missing returns, scalar swizzles, atomics and barriers, SPIR-V `fma` NoContraction,
 # wrapping constant left shifts and standalone struct arrays with correct interface transfers.
@@ -212,67 +212,69 @@ wit-parser = "=0.247.0"
 minidump-writer = { git = "https://github.com/cinnabar-mc/minidump-writer", rev = "389d34092fb3323f2253010615eda402212e534f" }
 # Mobile input support; patches live on `cinnabar-v0.30`.
 winit = { git = "https://github.com/cinnabar-mc/winit", rev = "06434978ab6110d74c8308c17b548aa49765f388" }
-naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "f0cb45a4c0b36c3a877312e1e2d8291dc714e836" }
-wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "f0cb45a4c0b36c3a877312e1e2d8291dc714e836" }
-wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "f0cb45a4c0b36c3a877312e1e2d8291dc714e836" }
-wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "f0cb45a4c0b36c3a877312e1e2d8291dc714e836" }
-wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "f0cb45a4c0b36c3a877312e1e2d8291dc714e836" }
+naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "743fd14b83fb1632904cb40e1fe3f837ee8af742" }
+wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "743fd14b83fb1632904cb40e1fe3f837ee8af742" }
+wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "743fd14b83fb1632904cb40e1fe3f837ee8af742" }
+wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "743fd14b83fb1632904cb40e1fe3f837ee8af742" }
+wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "743fd14b83fb1632904cb40e1fe3f837ee8af742" }
 
-wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "f0cb45a4c0b36c3a877312e1e2d8291dc714e836" }
+wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "743fd14b83fb1632904cb40e1fe3f837ee8af742" }
 
 # Keep every Bevy crate on the same renderer fork revision. CI checks the locked graph.
-bevy = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_a11y = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_android = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_anti_alias = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_app = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_asset = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_asset_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_camera = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_clipboard = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_color = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_core_pipeline = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_curve = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_diagnostic = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_ecs = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_ecs_macro_logic = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_ecs_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_encase_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_extract = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_extract_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_gilrs = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_gizmos = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_gizmos_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_image = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_input = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_input_focus = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_internal = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_light = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_log = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_macro_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_material = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_material_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_math = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_mesh = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_pbr = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_platform = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_post_process = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_ptr = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_reflect = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_reflect_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_render = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_render_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_shader = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_shape = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_state = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_state_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_tasks = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_time = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_transform = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_window = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
-bevy_winit = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_a11y = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_android = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_annotations = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_anti_alias = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_app = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_asset = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_asset_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_camera = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_clipboard = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_color = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_core_pipeline = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_curve = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_diagnostic = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_ecs = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_ecs_macro_logic = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_ecs_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_encase_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_extract = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_extract_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_fuzzy = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_gilrs = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_gizmos = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_gizmos_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_image = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_input = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_input_focus = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_internal = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_light = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_log = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_macro_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_material = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_material_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_math = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_mesh = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_pbr = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_platform = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_post_process = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_ptr = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_reflect = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_reflect_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_render = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_render_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_shader = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_shape = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_state = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_state_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_tasks = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_time = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_transform = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_window = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
+bevy_winit = { git = "https://github.com/cinnabar-mc/bevy", rev = "1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a" }
 
 [profile.dev]
 opt-level = 1

@@ -192,6 +192,7 @@ impl WorldStream {
                     &relight_sources,
                     now,
                 );
+                self.settle_light_column(key);
                 self.note_far_column_complete(key);
                 self.stats.last_chunk_commit_at = Some(now);
             }
@@ -526,6 +527,7 @@ impl WorldStream {
                 );
                 self.publisher.radius_chunks = Some(cohort.radius.min(MAX_VIEW_RADIUS_CHUNKS));
                 if self.publisher.cohort != Some(cohort) {
+                    self.reset_light_column_waits();
                     if self.publisher.provisional_rebase {
                         self.publisher.required_columns =
                             std::mem::take(&mut self.publisher.required_columns)

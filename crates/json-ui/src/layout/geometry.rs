@@ -174,9 +174,11 @@ impl Geometry {
         std::mem::take(&mut self.log)
     }
 
-    /// Forgets log entries whose measurements every scroll bar change already drops.
-    pub(super) fn keep_natural(&mut self) {
-        self.log.retain(|entry| matches!(entry, Entry::Natural(_)));
+    /// A panel visibility change drops only its ancestors' dimensional measurements.
+    pub(super) fn forget_panel(&mut self, affected: &Addresses) {
+        self.log.retain(|entry| {
+            matches!(entry, Entry::Natural(_)) || !affected.contains(&entry.address())
+        });
     }
 
     /// Follows the root, whose old entries are gone, to its new address.
@@ -218,11 +220,6 @@ pub(super) fn trail<'a>(
 /// [`Geometry::move_root`] for the layout in progress.
 pub(super) fn move_root(from: usize, to: usize) {
     measure::with_geometry_mut(|live| live.move_root(from, to));
-}
-
-/// [`Geometry::keep_natural`] for the layout in progress.
-pub(super) fn keep_natural() {
-    measure::with_geometry_mut(Geometry::keep_natural);
 }
 
 /// Notes a measurement the layout in progress just stored.

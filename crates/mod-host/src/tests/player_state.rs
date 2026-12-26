@@ -233,7 +233,7 @@ fn combat_lives_cross_the_component_boundary_and_clear_after_the_callback() {
     )
     .unwrap();
     host.observe_modules(crate::module_observations::ModuleObservations {
-        combat: vec![crate::module_observations::RecordedCombatObservation {
+        combat: std::sync::Arc::from([crate::module_observations::RecordedCombatObservation {
             event: crate::CombatObservation {
                 sequence: 9,
                 session: 7,
@@ -246,7 +246,7 @@ fn combat_lives_cross_the_component_boundary_and_clear_after_the_callback() {
                 position: (0., 0., 0.),
             },
             life: Some(77),
-        }],
+        }]),
         ..Default::default()
     })
     .unwrap();

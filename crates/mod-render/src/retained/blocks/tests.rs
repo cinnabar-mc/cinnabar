@@ -410,3 +410,38 @@ fn retained_partial_edits_keep_the_context_of_reused_sections_before_the_next_pr
     ));
     assert!(edited.bind_context(&assets, NetworkIdMode::Sequential, settings));
 }
+
+#[test]
+fn mesh_completion_rechecks_staged_placements_before_the_next_edit() {
+    let mut store = super::super::Store::default();
+    let id = store
+        .create_geometry(super::super::GeometrySpec::Blocks(grid([1; 3])))
+        .unwrap();
+    store.commit();
+    let mut transaction = store.transaction();
+    let draw = || super::super::tests::drawing(id);
+    let first = transaction.create(draw(), DrawingPermissions::ALL).unwrap();
+    transaction.create(draw(), DrawingPermissions::ALL).unwrap();
+    transaction.create(draw(), DrawingPermissions::ALL).unwrap();
+    store.snapshot().geometry[&id]
+        .blocks()
+        .unwrap()
+        .complete(Ok(BlockMesh {
+            sections: vec![],
+            triangles: MAX_BLOCK_TRIANGLES,
+            bytes: 0,
+        }));
+    assert_eq!(
+        transaction
+            .create_geometry(super::super::tests::mesh())
+            .unwrap_err()
+            .detail,
+        "block draw triangles"
+    );
+    transaction.remove(first).unwrap();
+    transaction
+        .create_geometry(super::super::tests::mesh())
+        .unwrap();
+    store.accept(transaction);
+    assert_eq!(store.snapshot().instances.len(), 2);
+}

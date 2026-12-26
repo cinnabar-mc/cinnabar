@@ -35,6 +35,7 @@ mod cinnabar_players;
 mod feeds;
 mod shared_players;
 use feeds::{CatalogSchedule, CoreFeeds, catalog_round};
+pub use shared_players::SharedPlayerUpdates;
 mod invites;
 mod lan_worlds;
 mod message_reports;

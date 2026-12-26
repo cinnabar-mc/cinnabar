@@ -50,13 +50,15 @@ fn zero_occupancy_skips_the_draw_only_for_supported_extents() {
 fn empty_hud_reuses_the_acquired_texture_without_a_pipeline() {
     for format in render_scene::SCENE_FORMATS
         .into_iter()
-        .filter(TextureFormat::is_srgb)
+        .filter(TextureFormat::has_srgb_suffix)
     {
-        check_empty_hud(format);
+        let raw = format.remove_srgb_suffix();
+        check_empty_hud(raw, format);
+        check_empty_hud(format, raw);
     }
 }
 
-fn check_empty_hud(format: TextureFormat) {
+fn check_empty_hud(format: TextureFormat, alternate: TextureFormat) {
     let mut world = super::super::super::ordered_command_tests::binding_world();
     let device = world.resource::<RenderDevice>();
     let size = Extent3d {
@@ -71,12 +73,13 @@ fn check_empty_hud(format: TextureFormat) {
         mip_level_count: 1,
         sample_count: 1,
         dimension: TextureDimension::D2,
-        format: format.remove_srgb_suffix(),
+        format,
         usage: TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[format],
+        texture_binding_view_dimension: None,
+        view_formats: &[alternate],
     });
     let view = output.create_view(&TextureViewDescriptor {
-        format: Some(format),
+        format: Some(format.add_srgb_suffix()),
         ..default()
     });
     let entity = world.spawn(frame_layer(&retained, true)).id();
@@ -98,7 +101,7 @@ fn occupied_tiles_blend_encoded_premultiplied_bytes_at_partial_edges() {
     };
     for format in render_scene::SCENE_FORMATS
         .into_iter()
-        .filter(TextureFormat::is_srgb)
+        .filter(TextureFormat::has_srgb_suffix)
     {
         check_occupied_tiles(&gpu, format.remove_srgb_suffix());
     }
@@ -126,6 +129,7 @@ fn check_occupied_tiles(gpu: &crate::gpu_snapshot::Gpu, format: TextureFormat) {
                 dimension: TextureDimension::D2,
                 format,
                 usage,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,

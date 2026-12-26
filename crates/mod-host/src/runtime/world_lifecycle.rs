@@ -60,6 +60,7 @@ impl State {
             output: _,
             inventory,
             events: _,
+            imports_clock: _,
             clock: _,
             touch: _,
             packet_link: _,

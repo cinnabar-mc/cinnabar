@@ -1,7 +1,5 @@
 //! Native effect/colour cached manual emission for falling foliage.
 
-use std::sync::Arc;
-
 use super::{MAX_LIVE_PARTICLES, ParticleSystem};
 use crate::{
     def::{Motion, Rate},
@@ -26,20 +24,19 @@ impl ParticleSystem {
         let position = block.map(|component| component as f32 + 0.5);
         let color = color.map(|component| component.clamp(0.0, 1.0));
         let key = color.map(|component| (component * 255.0) as u8);
-        let variables = ["r", "g", "b", "a"]
-            .into_iter()
-            .zip(color)
-            .map(|(component, value)| (format!("color.{component}"), value))
-            .collect();
-        let request = SpawnRequest {
+        let request = |count| SpawnRequest {
             effect: effect.to_owned(),
             position,
-            variables,
-            manual_count: Some(0),
+            variables: ["color.r", "color.g", "color.b", "color.a"]
+                .into_iter()
+                .zip(color)
+                .map(|(name, value)| (name.to_owned(), value))
+                .collect(),
+            manual_count: Some(count),
             ..SpawnRequest::default()
         };
         let Some(def) = self.resolve(effect).cloned() else {
-            return self.spawn(&request);
+            return self.spawn(&request(0));
         };
         // Existing parametric/kill-plane evaluation is emitter-relative even
         // for world-space particles. Keep unsupported custom overrides separate
@@ -49,10 +46,7 @@ impl ParticleSystem {
             || matches!(def.particle.motion, Motion::Parametric { .. })
             || def.particle.kill_plane.is_some()
         {
-            return self.spawn(&SpawnRequest {
-                manual_count: Some(1),
-                ..request
-            });
+            return self.spawn(&request(1));
         }
         let distance_sq: f32 = (0..3)
             .map(|axis| (position[axis] - self.camera[axis]).powi(2))
@@ -61,19 +55,22 @@ impl ParticleSystem {
             self.dropped_spawns += 1;
             return None;
         }
-        let id = self
-            .emitters
-            .iter()
-            .find(|emitter| {
-                !emitter.done
-                    && emitter.biome_tinted_key == Some(key)
-                    && Arc::ptr_eq(&emitter.def, &def)
-            })
-            .map(|emitter| emitter.id)
-            .or_else(|| self.spawn(&request))?;
+        let cached = self
+            .bookkeeping
+            .tinted(&def, key)
+            .and_then(|id| self.emitter_index(id))
+            .filter(|&index| !self.emitters[index].done);
+        let index = if let Some(index) = cached {
+            index
+        } else {
+            self.spawn(&request(0))?;
+            let index = self.emitters.len() - 1;
+            self.bookkeeping.bind_tinted(&mut self.emitters[index], key);
+            index
+        };
         let live_budget = MAX_LIVE_PARTICLES.saturating_sub(self.live_particles());
-        let emitter = self.emitters.iter_mut().find(|emitter| emitter.id == id)?;
-        emitter.biome_tinted_key = Some(key);
+        let emitter = &mut self.emitters[index];
+        let id = emitter.id;
         let mut output = Outputs::default();
         self.bookkeeping.edit(emitter, &mut self.atlas, |emitter| {
             emitter.emit_cached_manual(position, &mut output, live_budget);

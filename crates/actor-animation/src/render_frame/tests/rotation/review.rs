@@ -228,6 +228,57 @@ fn java_keeps_controller_and_item_outputs_without_sampling_native_bones() {
     }
 }
 
+/// A face-only controller publishes its tick writes without a second body pose.
+#[test]
+fn java_reuses_transition_only_blink_effects() {
+    let mut compiled = crate::rig_plans::tests::with_controller(compiled_fixture(180.0));
+    compiled.symbols[compiled.controllers[0].symbol as usize].identifier =
+        "controller.animation.persona.blink".into();
+    compiled.rig_controllers = Box::new([]);
+    compiled.rig_geometries[0].controller_count = 0;
+    compiled.controller_states[0].animation_count = 0;
+    compiled.controller_animations = Box::new([]);
+    compiled.controller_transitions = vec![assets::EntityControllerTransition {
+        condition: 0,
+        target_state: 0,
+    }]
+    .into();
+    compiled.controller_states[0].transition_count = 1;
+    let mut source = persona_source();
+    let skin = Arc::make_mut(&mut source);
+    skin.resource_patch = skin
+        .resource_patch
+        .replace("animated_32x32", "animated_face")
+        .into();
+    let face = &mut Arc::make_mut(&mut skin.animations)[0];
+    face.kind = render_api::SkinAnimationKind::Face;
+    face.blinking = true;
+    let context = ActorTickContext {
+        skin_geometry: Some(source),
+        ..Default::default()
+    };
+    let (mut store, mut actors) = fixture_with(compiled, 0.0, context.clone());
+    actors.get_mut(&1).unwrap().head_yaw = 90.0;
+    store.advance_tick(&actors, None, None, true, true, |_| context.clone());
+    let state = store.rigs.values().next().unwrap();
+    assert_eq!(state.controllers.len(), 1);
+    assert!(
+        !state
+            .render_frame
+            .as_ref()
+            .unwrap()
+            .selection_effects
+            .is_empty()
+    );
+    let frame = || ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.5);
+    let native = crate::render_frame::cache::uncached(|| frame().layers_with_skin(1).unwrap());
+    assert_eq!(native.skin.len(), 1);
+    pose::work::take();
+    let java = frame().java_layers(1).unwrap();
+    assert_eq!(pose::work::take(), (0, 0));
+    assert_java_style(&native, &java);
+}
+
 #[test]
 fn java_replays_native_clips_that_write_controller_inputs() {
     let mut compiled = compiled_fixture(180.0);

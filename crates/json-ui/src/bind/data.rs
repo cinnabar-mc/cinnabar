@@ -55,19 +55,46 @@ impl CollectionItem {
 
 /// An immutable collection whose unchanged publications compare in constant time.
 #[derive(Clone, Debug)]
-pub(crate) struct SharedCollection(Arc<[CollectionItem]>);
+pub(crate) enum SharedCollection {
+    Whole(Arc<[CollectionItem]>),
+    Rows(Arc<[Arc<CollectionItem>]>),
+}
 
-impl PartialEq for SharedCollection {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+impl SharedCollection {
+    /// Whether both publications share the entire backing array.
+    pub(crate) fn shares(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Whole(a), Self::Whole(b)) => Arc::ptr_eq(a, b),
+            (Self::Rows(a), Self::Rows(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// Reused rows can skip the property map comparison even after a neighbour changes.
+    pub(super) fn same_item(left: Option<&CollectionItem>, right: Option<&CollectionItem>) -> bool {
+        left.zip(right).is_some_and(|(a, b)| std::ptr::eq(a, b)) || left == right
+    }
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Whole(items) => items.len(),
+            Self::Rows(items) => items.len(),
+        }
+    }
+
+    pub(super) fn get(&self, index: usize) -> Option<&CollectionItem> {
+        match self {
+            Self::Whole(items) => items.get(index),
+            Self::Rows(items) => items.get(index).map(AsRef::as_ref),
+        }
     }
 }
 
-impl std::ops::Deref for SharedCollection {
-    type Target = [CollectionItem];
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+impl PartialEq for SharedCollection {
+    fn eq(&self, other: &Self) -> bool {
+        self.shares(other)
+            || (self.len() == other.len()
+                && (0..self.len()).all(|index| Self::same_item(self.get(index), other.get(index))))
     }
 }
 
@@ -93,6 +120,8 @@ pub struct DataSource {
     pub(super) factory_id: Option<String>,
     /// What the screen's components wrote into their controls' bags.
     pub(crate) components: crate::component::Components,
+    /// Track control paths before the first component write so edits can rebind in isolation.
+    pub(crate) track_components: bool,
 }
 
 impl DataSource {
@@ -192,7 +221,13 @@ impl DataSource {
     /// Reuse an unchanged collection without copying its item bags.
     pub fn set_shared_collection(&mut self, name: impl Into<String>, items: Arc<[CollectionItem]>) {
         self.collections
-            .insert(name.into(), SharedCollection(items));
+            .insert(name.into(), SharedCollection::Whole(items));
+    }
+
+    /// A change to one row shares every other row's property bags with the previous bind.
+    pub fn set_shared_rows(&mut self, name: impl Into<String>, items: Arc<[Arc<CollectionItem>]>) {
+        self.collections
+            .insert(name.into(), SharedCollection::Rows(items));
     }
 
     /// Answer collection bindings when their indexed item is absent, without creating a row.
@@ -230,12 +265,12 @@ impl DataSource {
     ) {
         self.collections.insert(
             scoped_key(parent_key, index, name),
-            SharedCollection(items.into()),
+            SharedCollection::Whole(items.into()),
         );
     }
 
     pub(super) fn collection_len(&self, name: &str) -> usize {
-        self.collections.get(name).map_or(0, |items| items.len())
+        self.collections.get(name).map_or(0, SharedCollection::len)
     }
 }
 

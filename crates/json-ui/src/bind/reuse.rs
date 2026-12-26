@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::bag::Bag;
-use super::data::DataSource;
+use super::data::{DataSource, SharedCollection};
 use super::declarations::Declaration;
 use super::native::Native;
 use super::source::Src;
@@ -49,6 +49,7 @@ pub(super) enum Data {
     Window,
     /// Global callback answers selected by a collection instance.
     ControllerAnswers,
+    Component,
 }
 
 fn data_hash(kind: Data, name: &str, index: Option<usize>) -> u64 {
@@ -103,6 +104,8 @@ impl Changes {
 /// Per-control reuse bookkeeping, carried with the retained tree.
 #[derive(Clone, Default)]
 pub(super) struct Track {
+    /// Same-named sibling ordinal in this control's component path.
+    pub(super) repeat: usize,
     /// What the control's own creation reads from the data source.
     reads: Reads,
     /// [`Self::reads`] across the subtree.
@@ -200,17 +203,22 @@ impl Track {
 
 /// Changed data keys between two data sources; `None` when a change reaches
 /// every control (creation values, strictness, the screen factory id or
-/// component writes on either side).
+/// untracked component writes).
 pub(super) fn changes(old: &DataSource, new: &DataSource) -> Option<Changes> {
     if old.creation_values != new.creation_values
         || old.strict != new.strict
         || old.factory_id != new.factory_id
-        || !old.components.is_empty()
-        || !new.components.is_empty()
+        || old.track_components != new.track_components
+        || (!new.track_components && (!old.components.is_empty() || !new.components.is_empty()))
     {
         return None;
     }
     let mut reads = Changes::default();
+    if new.track_components {
+        diff(&old.components.bags, &new.components.bags, |key| {
+            reads.add(Data::Component, key, None);
+        });
+    }
     diff(&old.globals, &new.globals, |name| {
         reads.add(Data::Global, name, None);
     });
@@ -227,14 +235,15 @@ pub(super) fn changes(old: &DataSource, new: &DataSource) -> Option<Changes> {
             reads.add(Data::Length, key, None);
             reads.add(Data::Roles, key, None);
         }
-        let old: &[_] = old.map_or(&[], |items| items);
-        let new: &[_] = new.map_or(&[], |items| items);
-        if old.len() != new.len() {
+        let old_len = old.map_or(0, SharedCollection::len);
+        let new_len = new.map_or(0, SharedCollection::len);
+        if old_len != new_len {
             reads.add(Data::Length, key, None);
         }
-        for index in 0..old.len().max(new.len()) {
-            let (before, after) = (old.get(index), new.get(index));
-            if before != after {
+        for index in 0..old_len.max(new_len) {
+            let before = old.and_then(|items| items.get(index));
+            let after = new.and_then(|items| items.get(index));
+            if !SharedCollection::same_item(before, after) {
                 reads.add(Data::Item, key, Some(index));
                 if before.map(|item| &item.controller_values)
                     != after.map(|item| &item.controller_values)
@@ -408,6 +417,9 @@ impl Binder<'_> {
     ) -> Reads {
         let mut reads = Reads::default();
         reads.add(Data::Control, name, None);
+        if self.data.track_components {
+            reads.add(Data::Component, &scope.layout_key, None);
+        }
         for binding in declaration.bindings.iter() {
             match &binding.kind {
                 Kind::Global { source, .. }

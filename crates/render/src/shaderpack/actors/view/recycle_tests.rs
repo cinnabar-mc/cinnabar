@@ -108,6 +108,7 @@ fn returning_composition_rebuilds_retained_bind_groups() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     }));
     let buffer = Buffer::from(device.create_buffer(&wgpu::BufferDescriptor {

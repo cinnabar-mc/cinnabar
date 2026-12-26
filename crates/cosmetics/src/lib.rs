@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::{
-        OnceLock, RwLock,
+        LazyLock, OnceLock, RwLock,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -75,7 +75,16 @@ pub struct Descriptor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Item(u16);
 static ITEMS: RwLock<Vec<&'static Descriptor>> = RwLock::new(Vec::new());
-static ACTIVE: RwLock<Option<Vec<Item>>> = RwLock::new(None);
+
+/// Until the first activation, every newest admitted revision is visible.
+#[derive(Default)]
+struct Visible {
+    activated: bool,
+    ordered: Vec<Item>,
+    by_id: HashMap<&'static str, Item>,
+}
+
+static ACTIVE: LazyLock<RwLock<Visible>> = LazyLock::new(RwLock::default);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 impl Item {
@@ -88,10 +97,18 @@ impl Item {
         if items.len() == MAX_ITEMS {
             return None;
         }
-        let index = items.len();
-        items.push(Box::leak(Box::new(descriptor)));
+        let item = Self(items.len() as u16);
+        let descriptor: &'static Descriptor = Box::leak(Box::new(descriptor));
+        items.push(descriptor);
+        let mut active = ACTIVE.write().unwrap_or_else(|error| error.into_inner());
+        if !active.activated {
+            if let Some(old) = active.by_id.insert(&descriptor.id, item) {
+                active.ordered.retain(|entry| *entry != old);
+            }
+            active.ordered.push(item);
+        }
         GENERATION.fetch_add(1, Ordering::Release);
-        Some(Self(index as u16))
+        Some(item)
     }
 
     /// Identifies catalog changes without copying its items on unchanged frames.
@@ -101,31 +118,27 @@ impl Item {
 
     /// Resolves the newest admitted revision of an identifier, ignoring unknown items.
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::all().into_iter().find(|item| item.id() == id)
+        ACTIVE
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .by_id
+            .get(id)
+            .copied()
     }
 
     /// Lists the currently admitted metadata in catalog order, excluding superseded revisions.
     pub fn all() -> Vec<Self> {
-        if let Some(active) = ACTIVE
+        ACTIVE
             .read()
             .unwrap_or_else(|error| error.into_inner())
-            .as_ref()
-        {
-            return active.clone();
-        }
-        let items = ITEMS.read().unwrap_or_else(|error| error.into_inner());
-        items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| {
-                (!items[index + 1..].iter().any(|newer| newer.id == item.id))
-                    .then_some(Self(index as u16))
-            })
-            .collect()
+            .ordered
+            .clone()
     }
 
     /// Returns immutable metadata shared by the gallery, renderer and wire selection.
     pub fn descriptor(self) -> &'static Descriptor {
+        #[cfg(test)]
+        tests::DESCRIPTOR_READS.set(tests::DESCRIPTOR_READS.get() + 1);
         ITEMS.read().unwrap_or_else(|error| error.into_inner())[usize::from(self.0)]
     }
 
@@ -162,7 +175,7 @@ impl Item {
 /// Replaces the visible catalog after all supported assets have been admitted.
 pub fn activate(ids: &[String]) {
     let items = ITEMS.read().unwrap_or_else(|error| error.into_inner());
-    let active = ids
+    let active: Vec<_> = ids
         .iter()
         .filter_map(|id| {
             items
@@ -172,8 +185,13 @@ pub fn activate(ids: &[String]) {
         })
         .collect();
     let mut current = ACTIVE.write().unwrap_or_else(|error| error.into_inner());
-    if current.as_ref() != Some(&active) {
-        *current = Some(active);
+    if !current.activated || current.ordered != active {
+        current.by_id = active
+            .iter()
+            .map(|&item| (items[usize::from(item.0)].id.as_str(), item))
+            .collect();
+        current.ordered = active;
+        current.activated = true;
         GENERATION.fetch_add(1, Ordering::Release);
     }
 }
@@ -256,7 +274,7 @@ pub fn resolve(slots: &Slots, owns: impl Fn(&str) -> bool) -> Vec<Item> {
             }
             let item = Item::from_id(id.as_deref()?)?;
             let descriptor = item.descriptor();
-            (descriptor.slot == *slot && (descriptor.free || owns(item.id()))).then_some(item)
+            (descriptor.slot == *slot && (descriptor.free || owns(&descriptor.id))).then_some(item)
         })
         .collect()
 }

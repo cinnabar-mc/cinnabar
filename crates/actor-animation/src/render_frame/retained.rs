@@ -9,6 +9,7 @@ pub(super) struct Key {
     camera: [u32; 5],
     swing: Option<u32>,
     swell: u32,
+    spear: Option<crate::spear::Posture>,
     legacy: bool,
     color: [u32; 4],
     hurt: bool,
@@ -75,9 +76,12 @@ impl Key {
         revision: Option<(u64, PresentationRevision)>,
     ) -> Self {
         let context = evaluator.context;
+        let spear = state.complete_spear_variables && !evaluator.layout.engine.spear.is_empty();
         Self {
+            spear: spear.then(|| crate::spear::Posture::of(evaluator.actor)),
             revision,
-            alpha: (state.samples_render_frames || motion).then_some(context.frame_alpha.to_bits()),
+            alpha: (state.samples_render_frames || motion || (spear && context.main_hand_is_spear))
+                .then_some(context.frame_alpha.to_bits()),
             camera: if revision.is_some() || state.may_sample_camera {
                 [
                     context.camera_rotation[0],
@@ -167,7 +171,7 @@ impl Sample {
     }
 
     /// A new tick keeps storage but must produce its own controller, variable and pose results.
-    pub(super) fn rebase(&mut self, queries: Option<Arc<[u32]>>) {
+    pub(super) fn rebase(&mut self, queries: Option<Arc<[cache::Read]>>) {
         self.inputs.reset_query_plan(queries);
         self.key = None;
         self.valid = false;
@@ -179,7 +183,7 @@ impl Sample {
         key: Key,
         evaluator: &Evaluator<'_>,
         variables: &MolangVariables,
-        budget: &EvalBudget<'_>,
+        budget: &mut EvalBudget<'_>,
     ) -> Option<Arc<ActorRenderLayers<'static>>> {
         let unchanged = if key.revision.is_some() {
             self.key
@@ -188,8 +192,12 @@ impl Sample {
                 .is_some_and(|(previous, output)| {
                     key.accepts(previous, output.camera_read, evaluator)
                 })
+        } else if self.key.is_some_and(|previous| previous != key) {
+            self.inputs.invalidate();
+            false
         } else {
-            self.inputs.update(evaluator, variables, budget) && self.key.as_ref() == Some(&key)
+            // Seed the first sample so its first repeat can hit.
+            self.inputs.update(evaluator, variables, budget)
         };
         if unchanged
             && self.valid

@@ -63,6 +63,7 @@ impl Raster {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     }
@@ -432,6 +433,7 @@ impl Raster {
                 format: super::super::footprint::FORMAT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
             .create_view(&Default::default())
@@ -462,6 +464,7 @@ impl Raster {
                 format: super::super::footprint::ROW_FORMAT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
             .create_view(&Default::default());

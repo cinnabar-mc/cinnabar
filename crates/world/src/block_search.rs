@@ -1,5 +1,5 @@
 //! Bounded, read-only, incremental discovery of selected blocks in loaded terrain.
-use crate::{BLOCKS_PER_SUB_CHUNK, ChunkStore, SUB_CHUNK_SIDE, SubChunk, SubChunkKey};
+use crate::{BLOCKS_PER_SUB_CHUNK, ChunkKey, ChunkStore, SUB_CHUNK_SIDE, SubChunk, SubChunkKey};
 use std::{
     collections::{BinaryHeap, HashMap},
     sync::{Arc, Weak},
@@ -14,6 +14,11 @@ struct Cached {
     indices: Vec<u16>,
 }
 
+struct CachedColumn {
+    revision: Option<u64>,
+    sections: HashMap<i32, Cached>,
+}
+
 /// Incremental palette-aware cache. No chunk requests or world mutations are performed.
 #[derive(Default)]
 pub struct LoadedBlockScan {
@@ -22,7 +27,10 @@ pub struct LoadedBlockScan {
     scope: Option<(i32, [i32; 3], u32)>,
     keys: Vec<SubChunkKey>,
     cursor: usize,
-    cached: HashMap<SubChunkKey, Cached>,
+    content_revision: Option<u64>,
+    cached: HashMap<ChunkKey, CachedColumn>,
+    #[cfg(test)]
+    validations: [usize; 2],
     nearest: BinaryHeap<Candidate>,
     output: Vec<[i32; 3]>,
     previous_position: Option<[f32; 3]>,
@@ -60,6 +68,63 @@ impl LoadedBlockScan {
         *self = Self::default();
     }
 
+    /// Drops out-of-scope sections and checks source identity only in edited columns.
+    fn invalidate(
+        &mut self,
+        store: &ChunkStore,
+        dimension: i32,
+        cell: [i32; 3],
+        radius: u32,
+        moved: bool,
+    ) -> bool {
+        let revision = store.content_revision();
+        let edited = self.content_revision.replace(revision) != Some(revision);
+        if !edited && !moved {
+            return false;
+        }
+        let mut changed = false;
+        self.cached.retain(|key, column| {
+            if moved
+                && (key.dimension != dimension
+                    || key.x.abs_diff(cell[0]) > radius
+                    || key.z.abs_diff(cell[2]) > radius)
+            {
+                changed = true;
+                return false;
+            }
+            #[cfg(test)]
+            {
+                self.validations[0] += 1;
+            }
+            let mut check_sources = false;
+            if edited {
+                let current = store.column_revision(*key);
+                check_sources = current != column.revision;
+                column.revision = current;
+            }
+            if moved || check_sources {
+                column.sections.retain(|&y, cached| {
+                    let retained = y.abs_diff(cell[1]) <= radius
+                        && (!check_sources || {
+                            #[cfg(test)]
+                            {
+                                self.validations[1] += 1;
+                            }
+                            cached
+                                .source
+                                .upgrade()
+                                .zip(store.sub_chunk(SubChunkKey::from_chunk(*key, y)))
+                                .is_some_and(|(old, new)| Arc::ptr_eq(&old, &new))
+                        });
+                    changed |= !retained;
+                    retained
+                });
+            }
+            !column.sections.is_empty()
+        });
+        changed
+    }
+
     /// Returns up to `limit` loaded blocks with a selected runtime ID whose centres lie within
     /// `range` of `position`, nearest first. Reuses unchanged input and scans at most eight
     /// packed subchunks per call, so results fill in over calls. Callers must bound range.
@@ -95,7 +160,8 @@ impl LoadedBlockScan {
             self.cached.clear();
             changed = true;
         }
-        if self.scope != Some(scope) {
+        let moved = self.scope != Some(scope);
+        if moved {
             self.scope = Some(scope);
             self.keys.clear();
             self.cursor = 0;
@@ -123,24 +189,16 @@ impl LoadedBlockScan {
             });
             changed = true;
         }
-        self.cached.retain(|key, cached| {
-            let retained = key.dimension == dimension
-                && [key.x - cell[0], key.y - cell[1], key.z - cell[2]]
-                    .iter()
-                    .all(|v| v.abs() <= radius)
-                && cached
-                    .source
-                    .upgrade()
-                    .zip(store.sub_chunk(*key))
-                    .is_some_and(|(old, new)| Arc::ptr_eq(&old, &new));
-            changed |= !retained;
-            retained
-        });
+        changed |= self.invalidate(store, dimension, cell, radius as u32, moved);
         let mut scanned = 0;
         for _ in 0..PROBES_PER_UPDATE.min(self.keys.len()) {
             let key = self.keys[self.cursor];
             self.cursor = (self.cursor + 1) % self.keys.len();
-            if self.cached.contains_key(&key) {
+            if self
+                .cached
+                .get(&key.chunk())
+                .is_some_and(|column| column.sections.contains_key(&key.y))
+            {
                 continue;
             }
             let Some(source) = store.sub_chunk(key) else {
@@ -171,13 +229,20 @@ impl LoadedBlockScan {
                     }
                 }
             }
-            self.cached.insert(
-                key,
-                Cached {
-                    source: Arc::downgrade(&source),
-                    indices,
-                },
-            );
+            self.cached
+                .entry(key.chunk())
+                .or_insert_with(|| CachedColumn {
+                    revision: store.column_revision(key.chunk()),
+                    sections: HashMap::new(),
+                })
+                .sections
+                .insert(
+                    key.y,
+                    Cached {
+                        source: Arc::downgrade(&source),
+                        indices,
+                    },
+                );
             changed = true;
         }
         if !changed && self.previous_position == Some(position) && self.previous_limit == limit {
@@ -188,7 +253,11 @@ impl LoadedBlockScan {
         self.nearest.clear();
         let mut visited = 0;
         'keys: for key in &self.keys {
-            let Some(cached) = self.cached.get(key) else {
+            let Some(cached) = self
+                .cached
+                .get(&key.chunk())
+                .and_then(|column| column.sections.get(&key.y))
+            else {
                 continue;
             };
             for index in &cached.indices {
@@ -270,6 +339,29 @@ mod tests {
             scan.update(store, 0, [-1.0, -1.0, -1.0], 24.0, &[7], 1024);
         }
     }
+    #[test]
+    fn only_edited_columns_revalidate_their_sections() {
+        let (mut store, key) = fixture(2);
+        let neighbour = SubChunkKey::new(0, 0, -1, -1);
+        store
+            .apply_sub_chunk(neighbour, &[8, 1, 1, 4], &RawBlockIds { air: 0 })
+            .unwrap();
+        let mut scan = LoadedBlockScan::default();
+        complete(&mut scan, &store);
+        assert_eq!(scan.cached.len(), 2);
+        assert_eq!(scan.validations, [0, 0]);
+        store
+            .update_sub_chunk_blocks(key, &[BlockUpdate::new(15, 15, 15, 0, 7)], 0)
+            .unwrap();
+        complete(&mut scan, &store);
+        assert_eq!(scan.output, [[-1, -1, -1]]);
+        assert_eq!(scan.validations, [2, 1]);
+        scan.update(&store, 0, [-1.0, 80.0, -1.0], 24.0, &[7], 1024);
+        assert!(scan.cached.is_empty());
+        assert!(scan.output.is_empty());
+        assert_eq!(scan.validations[1], 1);
+    }
+
     #[test]
     fn palette_miss_is_cached_without_block_scans() {
         let (store, _) = fixture(2);
@@ -374,6 +466,7 @@ mod tests {
         assert_eq!(scan.scans, SCANS_PER_UPDATE as u64);
         let before = scan.scans;
         scan.update(&store, 0, [0.0; 3], 64.0, &[7], 1024);
-        assert!(scan.scans - before <= SCANS_PER_UPDATE as u64);
+        assert_eq!(scan.scans - before, SCANS_PER_UPDATE as u64);
+        assert_eq!(scan.validations, [0, 0]);
     }
 }

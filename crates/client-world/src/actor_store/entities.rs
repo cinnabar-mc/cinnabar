@@ -94,15 +94,7 @@ pub fn tnt_presentation(fuse: f32) -> (f32, bool) {
 impl ActorStore {
     /// Reports whether an owned fishing hook is currently tracked for a player.
     pub(crate) fn has_fishing_hook(&self, owner_unique_id: i64) -> bool {
-        self.effect_members
-            .ropes
-            .iter()
-            .filter_map(|runtime| self.actors.get(runtime))
-            .any(|actor| {
-                actor.entity_fact.native_class == NativeEntityClass::FishingHook
-                    && metadata_i64(actor, ActorDataKey::Owner.wire_value())
-                        == Some(owner_unique_id)
-            })
+        self.effect_members.has_fishing_hook(owner_unique_id)
     }
 
     /// The tracked actor `hook` caught, or `None` when `hook` is not a fishing hook.

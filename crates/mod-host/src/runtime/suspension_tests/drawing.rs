@@ -56,7 +56,8 @@ fn repeated_suspended_geometry_and_material_replacements_release_renderer_retire
     let handles = Arc::new(Mutex::new(None));
     let previous = Arc::clone(&handles);
     let vertices = mod_api::MAX_DRAW_MUTATION_BYTES / size_of::<Vertex>() / 2;
-    instance.store.call_hook(move |mut store, hook| {
+    let guest = instance.store.guest_mut();
+    guest.call_hook(move |mut store, hook| {
         if matches!(hook, wasmtime::CallHook::CallingWasm) && enter.swap(false, Ordering::Relaxed) {
             let retained = &mut store.data_mut().render.retained;
             let mut previous = previous.lock().unwrap();
@@ -156,7 +157,8 @@ fn new_actor_references_survive_culling_but_confirmed_despawns_remove_anchored_d
         instance.update_drawing_entities(vec![actor], &[]).unwrap();
         let observed = Arc::new(Mutex::new(None));
         let capture = Arc::clone(&observed);
-        instance.store.call_hook(move |mut store, hook| {
+        let guest = instance.store.guest_mut();
+        guest.call_hook(move |mut store, hook| {
             if matches!(hook, wasmtime::CallHook::CallingWasm) {
                 let mut observed = capture.lock().unwrap();
                 if observed.is_none() {
@@ -238,7 +240,8 @@ fn retained_masks_survive_culling_across_suspension_but_not_confirmed_despawns()
             }
             instance.store.data_mut().render.commit_retained();
             let committed = Arc::clone(&instance.store.data().render.output().masks);
-            instance.store.call_hook(move |mut store, hook| {
+            let guest = instance.store.guest_mut();
+            guest.call_hook(move |mut store, hook| {
                 if staged_selection && matches!(hook, wasmtime::CallHook::CallingWasm) {
                     store
                         .data_mut()
@@ -314,7 +317,8 @@ fn suspended_mask_target_creation_uses_shared_confirmed_removal_tracking() {
         masks.publish_targets(&[(actor.into(), 36)]);
         let observed = Arc::new(Mutex::new(None));
         let capture = Arc::clone(&observed);
-        instance.store.call_hook(move |mut store, hook| {
+        let guest = instance.store.guest_mut();
+        guest.call_hook(move |mut store, hook| {
             if matches!(hook, wasmtime::CallHook::CallingWasm) {
                 let mut observed = capture.lock().unwrap();
                 if observed.is_none() {

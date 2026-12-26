@@ -37,6 +37,7 @@ fn masks_hide_occluded_pixels_intersect_parents_and_isolate_content_depth() {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     };

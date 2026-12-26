@@ -730,29 +730,7 @@ pub fn bind_form_over(
     components: &crate::Components,
     templates: &mut FormTemplates,
 ) -> Option<ResolvedControl> {
-    // Each element takes at least one node. Dropdown options take none until shown.
-    let elements = match model {
-        FormModel::Action(form) => form.elements.len(),
-        FormModel::Custom(form) => form.elements.len(),
-        FormModel::Modal(_) => 0,
-    };
-    if elements > crate::resolve::MAX_NODES {
-        return None;
-    }
-    let template = templates.get(model, catalog, context);
-    let root = template.root.as_ref()?;
-    let mut data = form_data_source(model, &template.context);
-    data.set_components(components.clone());
-    if let Some(id) = template.factory_id {
-        data.set_factory_id(id);
-    }
-    let library = CachedLibrary {
-        library: CatalogLibrary {
-            catalog,
-            context: &template.context,
-        },
-        cache: &template.prototypes,
-    };
+    let (root, data, library) = templates.inputs(model, catalog, context, components)?;
     let mut state = BindState::new();
     let (bound, _) = bind_stateful(root, &data, &library, &mut state);
     (!state.node_budget_exceeded).then_some(bound)

@@ -30,6 +30,7 @@ impl CollisionRegistry {
             return false;
         };
         block.door = Some(state);
+        block.include_offset_halo(&mut self.offset_halo);
         true
     }
 }

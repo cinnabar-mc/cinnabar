@@ -156,7 +156,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     renders_game: true,
                     hide_hand: false,
                     remote_emotes: Vec::new(),
-                    remote_hats: Vec::new(),
+                    remote_hats: Default::default(),
                     custom_emote: None,
                 };
                 let mut poses = crate::presentation::actors::PoseConversions::default();
@@ -586,7 +586,7 @@ fn sample_shared_bodies<'a>(
         hide_hand: false,
         custom_emote: None,
         remote_emotes,
-        remote_hats: Vec::new(),
+        remote_hats: Default::default(),
     };
     super::super::bodies::sample(
         Some(stream),
@@ -656,7 +656,7 @@ fn shared_hats_follow_remote_heads_share_textures_and_reject_stale_spawns() {
         hats.attach(
             &mut batch,
             Some(&stream),
-            &selected,
+            &selected.iter().copied().collect(),
             &mut scene,
             0.5,
             Default::default(),
@@ -719,7 +719,7 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
         render_model::hats::fixture::dragon_wings(),
         render_model::hats::fixture::shoulder_parrot(),
     ];
-    let selections: Vec<_> = items
+    let selections = items
         .into_iter()
         .map(|hat| super::super::RemoteHat {
             runtime_id: 2,
@@ -800,13 +800,14 @@ fn emissive_cosmetics_draw_their_world_raster_fullbright_and_place_emitters() {
     let glowing = render_model::hats::fixture::glowing_crown();
     let plain = render_model::hats::fixture::crown();
     let spawn_revision = stream.authority().actor(2).unwrap().spawn_revision;
-    let selections: Vec<_> = [glowing, plain]
+    let selections = [glowing, plain]
         .map(|hat| super::super::RemoteHat {
             runtime_id: 2,
             spawn_revision,
             hat,
         })
-        .into();
+        .into_iter()
+        .collect();
     let bodies = sample_shared_bodies(&stream, &artwork, &local_equipment, false, Vec::new());
     let mut batch =
         crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes);

@@ -267,7 +267,7 @@ fn paint(
     {
         retained.remember(Painted {
             inputs,
-            layout: std::sync::Arc::clone(&render.nodes),
+            layout: Arc::downgrade(&render.nodes),
             textures: textures.set.revision(&atlas),
             events_fired: textures
                 .animator

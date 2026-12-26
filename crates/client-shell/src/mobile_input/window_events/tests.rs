@@ -1,6 +1,7 @@
 use bevy::{
     ecs::message::Message,
     input::{InputPlugin, touch::TouchInput},
+    window::{CursorMoved, WindowEventSystems},
 };
 
 use super::*;
@@ -8,13 +9,16 @@ use super::*;
 /// Builds the native input boundary without a platform window or renderer.
 fn app() -> (App, Entity) {
     let mut app = App::new();
-    app.add_plugins(InputPlugin)
-        .add_message::<WindowEvent>()
-        .add_message::<CursorMoved>()
-        .add_message::<CursorLeft>()
-        .init_resource::<PendingWindowEvents>()
-        .init_resource::<client_state::CursorFocus>()
-        .add_systems(PreUpdate, forward.before(bevy::input::InputSystems));
+    app.add_plugins((
+        InputPlugin,
+        WindowPlugin {
+            primary_window: None,
+            ..default()
+        },
+    ))
+    .init_resource::<PendingWindowEvents>()
+    .init_resource::<client_state::CursorFocus>()
+    .add_systems(PreUpdate, forward.before(WindowEventSystems));
     let mut window = Window::default();
     window.resolution.set_scale_factor_override(Some(2.0));
     let entity = app.world_mut().spawn((window, PrimaryWindow)).id();
@@ -136,10 +140,17 @@ fn unlocked_primary_click_preserves_binding_state_and_ordered_form_input() {
             window,
         };
         assert_eq!(take::<MouseButtonInput>(&mut app), [button]);
-        let cursor = take::<CursorMoved>(&mut app);
+        assert_eq!(take::<CursorMoved>(&mut app)[0].position, position);
         assert_eq!(
             take::<WindowEvent>(&mut app),
-            [cursor[0].clone().into(), button.into()]
+            [
+                RawCursorMoved {
+                    window,
+                    physical_position: position.as_dvec2() * 2.0
+                }
+                .into(),
+                button.into()
+            ]
         );
         let mouse = app.world().resource::<ButtonInput<MouseButton>>();
         assert_eq!(mouse.pressed(MouseButton::Left), pressed);
@@ -264,7 +275,14 @@ fn unlocked_hover_supplies_the_scaled_menu_pointer_before_scrolling() {
     assert_eq!(wheel[0].window, window);
     assert_eq!(
         take::<WindowEvent>(&mut app),
-        [cursor[0].clone().into(), wheel[0].into()]
+        [
+            RawCursorMoved {
+                window,
+                physical_position: position.as_dvec2() * 2.0
+            }
+            .into(),
+            wheel[0].into()
+        ]
     );
 
     send(
@@ -285,18 +303,7 @@ fn unlocked_hover_supplies_the_scaled_menu_pointer_before_scrolling() {
 
 #[test]
 fn observed_hover_does_not_request_native_window_changes() {
-    #[derive(Resource, Default)]
-    struct WindowChanges(usize);
-
     let (mut app, window) = app();
-    app.init_resource::<WindowChanges>().add_systems(
-        PostUpdate,
-        |windows: Query<(), Changed<Window>>, mut changes: ResMut<WindowChanges>| {
-            changes.0 = windows.iter().count();
-        },
-    );
-    app.update();
-    assert_eq!(app.world().resource::<WindowChanges>().0, 1);
     for position in [
         Some(Vec2::new(240.0, 160.0)),
         Some(Vec2::splat(200.0)),
@@ -307,17 +314,18 @@ fn observed_hover_does_not_request_native_window_changes() {
             app.world().get::<Window>(window).unwrap().cursor_position(),
             position.map(|position| position / 2.0)
         );
-        assert_eq!(app.world().resource::<WindowChanges>().0, 0);
+        let mut state = app.world().get::<Window>(window).unwrap().internal;
+        assert_eq!(state.take_cursor_position_request(), None);
     }
-    app.world_mut()
-        .get_mut::<Window>(window)
-        .unwrap()
-        .ime_enabled = true;
+    let mut state = app.world_mut().get_mut::<Window>(window).unwrap();
+    let requested = Vec2::splat(32.0).as_dvec2();
+    state.set_physical_cursor_position(Some(requested));
     send(
         &mut app,
         [NativeWindowEvent::Cursor(Some(Vec2::splat(200.0)))],
     );
-    assert_eq!(app.world().resource::<WindowChanges>().0, 1);
+    let mut state = app.world().get::<Window>(window).unwrap().internal;
+    assert_eq!(state.take_cursor_position_request(), Some(requested));
 }
 
 #[test]

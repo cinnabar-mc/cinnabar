@@ -415,43 +415,36 @@ fn reconcile_anchor(
         return Err(PhysicsAuthorityFault::CorrectionReplayFailed);
     }
 
-    let apply_candidate = |anchor: PhysicsAnchor, mode| {
+    let apply_candidate = |physics: &mut LocalPhysicsController, anchor: PhysicsAnchor, mode| {
         let aligned_tick = match mode {
             PhysicsCorrectionMode::ReplayIfRetained => anchor.tick,
             // As in vanilla, an unretained stamp applies at the local tick; a server's
             // own clock (often ahead of ours) never replaces the input tick.
             PhysicsCorrectionMode::Snap => ticker.next_tick.saturating_sub(1),
         };
-        let mut candidate_physics = physics.clone();
         let mut candidate_ticker = ticker.clone();
         if matches!(mode, PhysicsCorrectionMode::ReplayIfRetained)
-            && let Some(pending) = candidate_physics.edit_before(aligned_tick)
+            && let Some(pending) = physics.edit_before(aligned_tick)
         {
-            rewind_timeline(
-                &mut candidate_ticker,
-                &mut candidate_physics,
-                pending,
-                inputs,
-                world,
-            )?;
+            apply_timeline_rewind(&mut candidate_ticker, physics, pending, inputs, world)
+                .map_err(|(fault, _)| fault)?;
         }
-        let riptide_after_snap = candidate_ticker.riptide_request_after_snap(&candidate_physics);
+        let riptide_after_snap = candidate_ticker.riptide_request_after_snap(physics);
         // A snap cancels an unsent release, so a spin its predicted launch
         // started ends with it; other spins survive the snap.
         let cancelled_launch = matches!(mode, PhysicsCorrectionMode::Snap)
             && candidate_ticker
                 .unconfirmed_riptide_release_tick()
-                .is_some_and(|tick| candidate_physics.launched_riptide_after(tick));
+                .is_some_and(|tick| physics.launched_riptide_after(tick));
         if matches!(mode, PhysicsCorrectionMode::ReplayIfRetained)
-            && inputs == UnsentInputs::Rewrite
-            && let Some(tick) = candidate_ticker.unconfirmed_riptide_release_tick()
+            && let Some(tick) = release_to_cancel(&candidate_ticker, inputs)
         {
-            candidate_physics
+            physics
                 .discard_riptide_release_after(tick, world)
                 .map_err(|_| PhysicsAuthorityFault::CorrectionReplayFailed)?;
         }
         let confirmation = candidate_ticker.sent_confirmation(aligned_tick);
-        let plan = candidate_physics
+        let plan = physics
             .apply_correction(
                 PhysicsAnchor {
                     tick: aligned_tick,
@@ -461,29 +454,25 @@ fn reconcile_anchor(
                 confirmation.as_ref(),
                 world,
             )
-            .map_err(|error| match error {
-                physics::PhysicsCorrectionError::InvalidAnchor
-                | physics::PhysicsCorrectionError::ReplayFailed => {
-                    PhysicsAuthorityFault::CorrectionReplayFailed
-                }
-                physics::PhysicsCorrectionError::NotRetained { tick } => {
-                    PhysicsAuthorityFault::CorrectionNotRetained { tick }
-                }
-                physics::PhysicsCorrectionError::WorldIdentityMismatch { tick } => {
-                    PhysicsAuthorityFault::ReplayWorldIdentityMismatch { tick }
-                }
-            })?;
+            .map_err(correction_fault)?;
         if matches!(mode, PhysicsCorrectionMode::Snap) {
-            candidate_physics.restore_riptide_request(riptide_after_snap);
+            physics.restore_riptide_request(riptide_after_snap);
         }
         if cancelled_launch {
-            candidate_physics.end_cancelled_launch_spin();
+            physics.end_cancelled_launch_spin();
         }
         candidate_ticker.apply_correction_plan(&plan, inputs)?;
-        Ok((candidate_ticker, candidate_physics, plan.outcome))
+        Ok((candidate_ticker, plan.outcome))
     };
 
-    let mut result = apply_candidate(anchor, mode);
+    let rollback = matches!(mode, PhysicsCorrectionMode::ReplayIfRetained)
+        .then(|| physics.replay_rollback(anchor.tick, release_to_cancel(ticker, inputs)));
+    let mut result = apply_candidate(physics, anchor, mode);
+    if result.is_err()
+        && let Some(rollback) = rollback
+    {
+        rollback(physics);
+    }
     if matches!(mode, PhysicsCorrectionMode::ReplayIfRetained)
         && matches!(
             result,
@@ -505,15 +494,14 @@ fn reconcile_anchor(
         // and continue from a current-tick snap instead of silently restoring
         // free-camera movement.
         let rewind_due = result.as_ref().err().is_some_and(rewind_was_due);
-        result = apply_candidate(anchor, PhysicsCorrectionMode::Snap);
-        if rewind_due && let Ok((_, candidate_physics, _)) = &mut result {
-            candidate_physics.prediction_sync.arm();
+        result = apply_candidate(physics, anchor, PhysicsCorrectionMode::Snap);
+        if rewind_due && result.is_ok() {
+            physics.prediction_sync.arm();
         }
     }
 
     match result {
-        Ok((candidate_ticker, candidate_physics, outcome)) => {
-            *physics = candidate_physics;
+        Ok((candidate_ticker, outcome)) => {
             *ticker = candidate_ticker;
             Ok(outcome)
         }
@@ -554,48 +542,74 @@ fn rewind_timeline(
     if !ticker.physics_is_authorized() {
         return Err(PhysicsAuthorityFault::Unauthorized);
     }
-    let mut candidate_physics = physics.clone();
-    let mut candidate_ticker = ticker.clone();
-    if inputs == UnsentInputs::Rewrite
-        && let Some(release_tick) = candidate_ticker.unconfirmed_riptide_release_tick()
-        && candidate_physics
-            .discard_riptide_release_after(release_tick, world)
-            .is_err()
-    {
-        // The edit's rewind was still due; only Cinnabar's preparatory replay failed.
-        if physics.retains_tick(tick) {
-            physics.prediction_sync.arm();
+    // As in vanilla, a rewind starts from the first frame changed since the last one.
+    let tick = physics.edit_before(tick).unwrap_or(tick);
+    let rollback = physics.replay_rollback(tick, release_to_cancel(ticker, inputs));
+    let mut candidate = ticker.clone();
+    match apply_timeline_rewind(&mut candidate, physics, tick, inputs, world) {
+        Ok(outcome) => {
+            *ticker = candidate;
+            Ok(outcome)
         }
-        return Err(PhysicsAuthorityFault::CorrectionReplayFailed);
-    }
-    let plan = match candidate_physics.replay_retained_from(tick, world) {
-        Ok(plan) => plan,
-        Err(error) => {
-            let fault = match error {
-                physics::PhysicsCorrectionError::NotRetained { tick } => {
-                    PhysicsAuthorityFault::CorrectionNotRetained { tick }
-                }
-                physics::PhysicsCorrectionError::WorldIdentityMismatch { tick } => {
-                    PhysicsAuthorityFault::ReplayWorldIdentityMismatch { tick }
-                }
-                physics::PhysicsCorrectionError::InvalidAnchor
-                | physics::PhysicsCorrectionError::ReplayFailed => {
-                    PhysicsAuthorityFault::CorrectionReplayFailed
-                }
-            };
-            if rewind_was_due(&fault) {
+        Err((fault, rewind_due)) => {
+            rollback(physics);
+            if rewind_due {
                 physics.prediction_sync.arm();
             }
-            return Err(fault);
+            Err(fault)
         }
-    };
-    if let Err(fault) = candidate_ticker.apply_correction_plan(&plan, inputs) {
-        // The replay succeeded, so vanilla's rewind happened even though the
-        // queued samples could not adopt it.
-        physics.prediction_sync.arm();
-        return Err(fault);
     }
-    *physics = candidate_physics;
-    *ticker = candidate_ticker;
+}
+
+/// An unsent launch can require an earlier rewind than the incoming correction.
+fn release_to_cancel(ticker: &MovementTicker, inputs: UnsentInputs) -> Option<u64> {
+    match inputs {
+        UnsentInputs::Rewrite => ticker.unconfirmed_riptide_release_tick(),
+        UnsentInputs::Keep => None,
+    }
+}
+
+/// Runs inside the caller's transaction. The error flag preserves sync across a failed rewind.
+fn apply_timeline_rewind(
+    ticker: &mut MovementTicker,
+    physics: &mut LocalPhysicsController,
+    tick: u64,
+    inputs: UnsentInputs,
+    world: &impl CollisionWorld,
+) -> Result<PhysicsCorrectionOutcome, (PhysicsAuthorityFault, bool)> {
+    if let Some(release) = release_to_cancel(ticker, inputs)
+        && physics
+            .discard_riptide_release_after(release, world)
+            .is_err()
+    {
+        return Err((
+            PhysicsAuthorityFault::CorrectionReplayFailed,
+            physics.retains_tick(tick),
+        ));
+    }
+    let plan = physics.replay_retained_from(tick, world).map_err(|error| {
+        let fault = correction_fault(error);
+        let due = rewind_was_due(&fault);
+        (fault, due)
+    })?;
+    ticker
+        .apply_correction_plan(&plan, inputs)
+        .map_err(|fault| (fault, true))?;
     Ok(plan.outcome)
+}
+
+/// Keeps simulation failures distinct from missing ticks and changed collision identity.
+fn correction_fault(error: physics::PhysicsCorrectionError) -> PhysicsAuthorityFault {
+    match error {
+        physics::PhysicsCorrectionError::NotRetained { tick } => {
+            PhysicsAuthorityFault::CorrectionNotRetained { tick }
+        }
+        physics::PhysicsCorrectionError::WorldIdentityMismatch { tick } => {
+            PhysicsAuthorityFault::ReplayWorldIdentityMismatch { tick }
+        }
+        physics::PhysicsCorrectionError::InvalidAnchor
+        | physics::PhysicsCorrectionError::ReplayFailed => {
+            PhysicsAuthorityFault::CorrectionReplayFailed
+        }
+    }
 }

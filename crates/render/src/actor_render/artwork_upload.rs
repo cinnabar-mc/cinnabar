@@ -45,6 +45,7 @@ pub(super) fn start_page(
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Rgba8UnormSrgb,
                 usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                texture_binding_view_dimension: None,
                 view_formats: raw_views.view_formats(),
             },
         );

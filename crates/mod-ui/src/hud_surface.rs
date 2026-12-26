@@ -11,7 +11,7 @@ mod part;
 #[cfg(test)]
 mod redefine_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod values;
 
 use std::sync::Arc;

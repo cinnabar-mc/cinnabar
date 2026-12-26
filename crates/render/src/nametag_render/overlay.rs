@@ -122,6 +122,7 @@ pub(super) fn prepare(
             dimension: TextureDimension::D2,
             format: render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix(),
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         };
         let size = target.main_texture().size();

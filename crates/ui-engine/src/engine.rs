@@ -10,8 +10,7 @@ use std::{borrow::Borrow, sync::Arc};
 
 use assets::{RuntimeFontCatalog, RuntimeUiAssets};
 use json_ui::{
-    Catalog, Context, DataSource, Draw, DrawNode, FormModel, FormRender, LayoutEnv, RectOut,
-    ViewState,
+    Catalog, Context, DataSource, Draw, DrawNode, FormRender, LayoutEnv, RectOut, ViewState,
 };
 use ui::{TextLayoutCache, TextShadow, UiNode, UiNodeId, UiPoint, UiRect, UiVisual};
 
@@ -44,6 +43,7 @@ mod rounded;
 pub mod screen;
 pub mod screen_cache;
 mod server_form;
+pub use server_form::FormCache;
 mod sprites;
 pub mod text_paint;
 mod vector_paths;
@@ -107,16 +107,6 @@ pub enum ImageUpdate {
     Readiness,
     /// Image dimensions or source metadata changed, including during the previous paint.
     Metadata,
-}
-
-pub struct FormCache {
-    model: FormModel,
-    components: json_ui::Components,
-    catalog: Arc<Catalog>,
-    /// A rejected bind retains its input key without publishing a partial tree.
-    tree: Option<server_form::FormTree>,
-    /// What `tree` was laid out under; none when it needs a layout.
-    laid: Option<server_form::LaidInputs>,
 }
 
 /// Borrowed texture sources a paint reads.

@@ -48,6 +48,7 @@ pub(super) fn shadow_maps(
                 usage: TextureUsages::RENDER_ATTACHMENT
                     | TextureUsages::TEXTURE_BINDING
                     | TextureUsages::COPY_SRC,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             });
             let view = depth.create_view(&Default::default());

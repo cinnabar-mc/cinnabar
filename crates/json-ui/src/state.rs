@@ -316,6 +316,8 @@ impl ScrollMetrics {
 /// Side results gathered while laying out.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayoutReport {
+    /// The root control's placed `[x, y, width, height]` in virtual pixels.
+    pub root_rect: [f64; 4],
     pub scrolls: BTreeMap<String, ScrollMetrics>,
     /// Each control with a `clip_state_change_event`: the event and whether the
     /// control lies wholly outside its clip. A change between layouts fires it.

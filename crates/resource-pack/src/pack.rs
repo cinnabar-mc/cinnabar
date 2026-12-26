@@ -143,6 +143,18 @@ impl ValidatedPack {
         self.read_file_with_limit(path, u64::MAX)
     }
 
+    /// Proves identical reads from shared or already verified bytes and the admitted index.
+    /// A cold digest falls back to checking only the subscriber's dependencies.
+    pub fn known_same_reads(&self, other: &Self) -> bool {
+        (Arc::ptr_eq(&self.content_hash, &other.content_hash)
+            || self
+                .content_hash
+                .cached()
+                .zip(other.content_hash.cached())
+                .is_some_and(|(a, b)| a == b))
+            && self.same_index(other)
+    }
+
     /// Compares pack identity, logical index and file keys without reading archive bytes.
     /// Together with the archive digest, this preserves reads, inflation and decryption.
     fn same_index(&self, other: &Self) -> bool {
@@ -261,12 +273,15 @@ impl ValidatedPack {
         Ok(decrypted.into_boxed_slice())
     }
 
+    /// Borrows logical paths in deterministic lexical order, including their original case.
+    pub fn file_paths(&self) -> impl Iterator<Item = &str> {
+        self.file_order.iter().map(Box::as_ref)
+    }
+
     /// Lists logical files under `prefix` in deterministic lexical order.
     #[must_use]
     pub fn files_under<'a>(&'a self, prefix: &str) -> Box<[&'a str]> {
-        self.file_order
-            .iter()
-            .map(Box::as_ref)
+        self.file_paths()
             .filter(|path| path.starts_with(prefix))
             .collect()
     }
@@ -274,9 +289,7 @@ impl ValidatedPack {
     /// [`Self::files_under`] with the prefix matched as reads match paths, ignoring ASCII case.
     #[must_use]
     pub fn files_under_any_case<'a>(&'a self, prefix: &str) -> Box<[&'a str]> {
-        self.file_order
-            .iter()
-            .map(Box::as_ref)
+        self.file_paths()
             .filter(|path: &&str| {
                 path.as_bytes()
                     .get(..prefix.len())
@@ -490,17 +503,17 @@ impl ValidatedPackStack {
         })
     }
 
-    /// Compares archive digests, layered reads and dropped packs without scanning archive bytes.
+    /// Rejects mismatched indexes before computing any missing archive digests.
     #[must_use]
     pub fn same_contents(&self, other: &Self) -> bool {
         self.rejections == other.rejections
-            && self.fingerprint() == other.fingerprint()
             && self.packs.len() == other.packs.len()
             && self
                 .packs
                 .iter()
                 .zip(other.packs.iter())
                 .all(|(ours, theirs)| ours.same_index(theirs))
+            && self.fingerprint() == other.fingerprint()
     }
 
     #[must_use]

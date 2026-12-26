@@ -6,6 +6,41 @@ use world::{SubChunk, SubChunkKey};
 
 use super::{PaletteWorld, WorldQueryError};
 
+/// Which sides of the swept cells can have owners in this section.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Reach {
+    pub(super) below: u8,
+    pub(super) above: u8,
+}
+
+impl Reach {
+    /// A set bit admits owners on that side of the swept cells along one axis.
+    pub(super) fn include(&mut self, axis: usize, below: bool, above: bool) {
+        self.below |= u8::from(below) << axis;
+        self.above |= u8::from(above) << axis;
+    }
+
+    /// All shapes stay inside their owner cells.
+    #[inline]
+    pub(super) fn confined(self) -> bool {
+        self.below | self.above == 0
+    }
+}
+
+/// Runtime IDs a scan may encounter, including implicit air in a storage-free section.
+pub(super) fn section_ids(section: Option<&SubChunk>, air: u32) -> impl Iterator<Item = u32> {
+    let layers = section.map_or(&[][..], SubChunk::storages);
+    layers
+        .iter()
+        .flat_map(|layer| layer.palette().values().iter().copied())
+        .chain(layers.is_empty().then_some(air))
+}
+
+/// Adjacent sections, including those meeting at a corner, occupy distinct slots.
+pub(super) fn section_slot(key: SubChunkKey) -> usize {
+    ((key.x & 1) << 2 | (key.y & 1) << 1 | (key.z & 1)) as usize
+}
+
 /// The sub-chunk a scan read last, so its cells look the section up once instead of once each.
 #[derive(Default)]
 pub(super) struct SectionCache {

@@ -27,6 +27,7 @@ pub(super) fn spawn_brush_dust(
     stroke: &LocalBrushDust,
 ) {
     let Some(found) = block_tile(
+        system,
         routing.stream,
         routing.mode,
         stroke.runtime_id,

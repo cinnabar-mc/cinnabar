@@ -55,6 +55,7 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
     .add_systems(
         bevy::prelude::PreUpdate,
         crate::ui_runtime::touch_pointer::emulate_ui_pointer
+            .after(bevy::window::WindowEventSystems)
             .before(bevy::input::InputSystems)
             .run_if(|| launcher::TOUCH_PRIMARY),
     )

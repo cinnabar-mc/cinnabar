@@ -11,7 +11,11 @@ pub(super) struct LocalActorPosition {
 }
 
 impl WorldAuthority {
-    /// Merges each axis in wire order when actor updates overtake earlier spatial controls.
+    /// Completes a partial move from the server's earlier ones.
+    ///
+    /// The server leaves out the axes that equal its previous actor move, whatever teleports or
+    /// corrections came between, so those never change what a missing axis stands for. The
+    /// first partial move of a dimension starts from the last position the server set.
     pub(super) fn retain_local_actor_position(
         &mut self,
         sequence: u64,
@@ -71,7 +75,7 @@ impl WorldAuthority {
             }
         }
         if movement.controls_local_actor() {
-            let resolved = self.resolve_position(sequence, position);
+            let resolved = self.resolve_position(position);
             self.push_committed_control(CommittedControlEvent::LocalActorMove {
                 sequence,
                 movement,

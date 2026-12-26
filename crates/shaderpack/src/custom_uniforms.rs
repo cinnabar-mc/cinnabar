@@ -198,6 +198,11 @@ impl CustomUniforms {
         self.inputs.iter().map(String::as_str)
     }
 
+    /// Result names in the same order as the slots returned by [`Self::evaluate`].
+    pub fn result_names(&self) -> impl Iterator<Item = &str> {
+        self.results.iter().map(|(name, _)| name.as_str())
+    }
+
     /// Returns float uniforms that forward `input` unchanged, including chains through
     /// float variables and uniforms. Computed expressions and type conversions are not
     /// aliases and must retain their normal evaluation.
@@ -247,8 +252,22 @@ impl CustomUniforms {
         builtin: &dyn Fn(&str) -> Option<UniformValue>,
         frame_time: f32,
     ) -> &[(String, UniformValue)] {
-        for (slot, name) in self.input_values.iter_mut().zip(self.inputs.iter()) {
-            *slot = builtin(name).map(Value::from);
+        self.evaluate_indexed(|_, name| builtin(name), frame_time)
+    }
+
+    /// Evaluates with pre-resolved built-ins indexed in [`Self::inputs`] order.
+    pub fn evaluate_indexed(
+        &mut self,
+        builtin: impl Fn(usize, &str) -> Option<UniformValue>,
+        frame_time: f32,
+    ) -> &[(String, UniformValue)] {
+        for (index, (slot, name)) in self
+            .input_values
+            .iter_mut()
+            .zip(self.inputs.iter())
+            .enumerate()
+        {
+            *slot = builtin(index, name).map(Value::from);
         }
         let elapsed = if frame_time.is_finite() && frame_time > 0.0 {
             frame_time

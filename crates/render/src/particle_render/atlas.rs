@@ -181,6 +181,7 @@ fn upload(
             format: TextureFormat::Rgba8UnormSrgb,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             // Shader packs read the stored gamma bytes through an `Rgba8Unorm` view.
+            texture_binding_view_dimension: None,
             view_formats: raw_views.view_formats(),
         },
     )?;

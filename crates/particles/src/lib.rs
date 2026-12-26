@@ -25,7 +25,9 @@ pub mod tiles;
 #[global_allocator]
 static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
 
-pub use atlas::{ATLAS_SIDE, AtlasPatch, FALLBACK_TEXEL, TILE_SLOT, particle_textures_fit};
+pub use atlas::{
+    ATLAS_SIDE, AtlasPatch, FALLBACK_TEXEL, ParticleTexturePlan, TILE_SLOT, particle_textures_fit,
+};
 pub use brush_dust::brush_dust_request;
 pub use dragon_egg::dragon_egg_teleport_requests;
 pub use draw::{DrawLists, ParticleInstance, ParticleView};

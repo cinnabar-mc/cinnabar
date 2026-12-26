@@ -370,7 +370,9 @@ impl ChunkStore {
             return Ok(false);
         }
         let previous = self.chunks.get(&key.chunk());
-        let replacing = previous.and_then(|chunk| chunk.block_entities.get(&key));
+        let replacing = previous
+            .and_then(|chunk| chunk.block_entities.get(&key))
+            .map(AsRef::as_ref);
         let previous_count = previous.map_or(0, |chunk| chunk.block_entities.len());
         if replacing.is_none() && previous_count == MAX_BLOCK_ENTITIES_PER_CHUNK {
             return Err(BlockEntityError::TooManyEntities {
@@ -384,12 +386,8 @@ impl ChunkStore {
             .expect("stored block-entity byte total matches its sparse map");
         let replacement_bytes = retained_bytes.saturating_add(nbt.bytes().len());
         ensure_chunk_block_entity_bytes(replacement_bytes)?;
-        let motion = nbt.report_piston(replacing.map(AsRef::as_ref), self.simulation_tick);
-        let actor_revision = self.reserve_actor_change(
-            key.chunk(),
-            replacing.map_or(&crate::ShapeActor::None, |nbt| nbt.shape_actor())
-                != nbt.shape_actor(),
-        )?;
+        let motion = nbt.report_piston(replacing, self.simulation_tick);
+        let actor_revision = self.reserve_actor_update(key.chunk(), replacing, Some(&nbt))?;
         let chunk = self
             .chunks
             .column_or_default(&mut self.content, key.chunk());
@@ -413,10 +411,7 @@ impl ChunkStore {
         else {
             return Ok(false);
         };
-        let actor_revision = self.reserve_actor_change(
-            key.chunk(),
-            previous.shape_actor() != &crate::ShapeActor::None,
-        )?;
+        let actor_revision = self.reserve_actor_update(key.chunk(), Some(previous), None)?;
         let chunk = self
             .chunks
             .column_mut(&mut self.content, key.chunk())

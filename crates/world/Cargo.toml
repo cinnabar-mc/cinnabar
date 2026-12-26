@@ -14,6 +14,7 @@ runtime-profile = []
 benchmark-mimalloc = ["runtime-profile"]
 
 [dependencies]
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 block-transform = { path = "../block-transform" }
 sha2.workspace = true
 hashbrown = "0.16"

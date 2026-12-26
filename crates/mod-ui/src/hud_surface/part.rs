@@ -1,7 +1,7 @@
 //! One independently cached control: laid out and painted only when its inputs change, then
 //! replayed from shared nodes.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use json_ui::{Catalog, DataSource, DrawNode, Scalar, ViewState};
 use ui::{IconRef, UiNode, mod_panel::SurfaceItem};
@@ -29,7 +29,8 @@ pub(crate) struct Part {
     items: Vec<(String, SurfaceItem)>,
     resolved: Vec<Option<IconRef>>,
     icons: Vec<IconRef>,
-    laid: Option<Arc<[DrawNode]>>,
+    // A strong reference would force the next incremental layout to copy its draws.
+    laid: Option<Weak<[DrawNode]>>,
     /// Painted artwork, translated to a zero origin.
     pub nodes: Arc<[UiNode]>,
     pub textures: CachedFragmentTextures,
@@ -165,10 +166,10 @@ impl Part {
         measure: bool,
     ) -> Result<(), PaintError> {
         let mut changed = self.resolve_icons(icon);
-        let mut changed_textures = self
-            .laid
-            .as_ref()
-            .is_some_and(|laid| engine.refresh_fragment_textures(&mut self.textures, laid));
+        let mut changed_textures = self.laid.as_ref().is_some_and(|laid| {
+            laid.upgrade()
+                .is_none_or(|laid| engine.refresh_fragment_textures(&mut self.textures, &laid))
+        });
         let px = frame.metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
         let key = [
             frame.font as *const _ as usize as u64,
@@ -200,41 +201,33 @@ impl Part {
         let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut items];
         let mut target = frame.with_renderers(&mut renderers);
         let language = target.language;
-        let mut rect = None;
-        let laid = engine
-            .prepare(ScreenArt::default(), &mut target, |env, _| {
-                let render = self.screen.render_shared_with(
-                    &self.spec.reference,
-                    &self.catalog,
-                    crate::personal_context(),
-                    Arc::clone(&self.data),
-                    (canvas, px, language),
-                    env,
-                    &ViewState::default(),
-                )?;
-                if measure {
-                    let root = json_ui::layout(&render.bound, canvas, env).rect;
-                    rect = Some([root.x, root.y, root.w, root.h]);
-                }
-                Some(render)
-            })
-            .map(|render| Arc::clone(&render.nodes));
-        let Some(laid) = laid else {
+        let Some(render) = engine.prepare(ScreenArt::default(), &mut target, |env, _| {
+            self.screen.render_shared_with(
+                &self.spec.reference,
+                &self.catalog,
+                crate::personal_context(),
+                Arc::clone(&self.data),
+                (canvas, px, language),
+                env,
+                &ViewState::default(),
+            )
+        }) else {
             self.nodes = Arc::from([]);
             self.bounds = None;
             return Ok(());
         };
         if measure {
-            self.rect = rect;
+            self.rect = Some(render.report.root_rect);
         }
-        changed_textures |= engine.refresh_fragment_textures(&mut self.textures, &laid);
+        let laid = Arc::downgrade(&render.nodes);
+        changed_textures |= engine.refresh_fragment_textures(&mut self.textures, &render.nodes);
         if !changed
             && !changed_textures
             && self.key == Some(key)
             && self
                 .laid
                 .as_ref()
-                .is_some_and(|old| Arc::ptr_eq(old, &laid))
+                .is_some_and(|old| Weak::ptr_eq(old, &laid))
         {
             self.prepared = Some(self.revision);
             self.language = language;
@@ -335,5 +328,88 @@ impl Part {
             at[1] + source[1] * ratio,
         ];
         canvas.paint_cached_fragment(cache, &self.nodes, source, dest, clip, opacity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ModUi,
+        hud_surface::{
+            document::Document,
+            tests::{Harness, OWNER, publish, surface},
+        },
+    };
+    use serde_json::json;
+
+    #[test]
+    fn visibility_change_keeps_the_hud_sprite_visible_when_its_texture_moves() {
+        let mut harness = Harness::new();
+        let head = render_model::UiTexturePage::owned([8; 2], vec![255; 8 * 8 * 4].into()).unwrap();
+        harness
+            .engine
+            .textures
+            .atlas_mut()
+            .set_local_player_head(Some(&head));
+        let mut hud = surface(json!({"#show":true, "#opacity":0.5}));
+        Arc::make_mut(&mut hud).document = json!({"namespace":"hud","root":{
+            "type":"image","size":[16,16],"texture":ui_engine::atlas::LOCAL_PLAYER_HEAD,
+            "visible":false,"bindings":[
+                {"binding_name":"#show","binding_name_override":"#visible"},
+                {"binding_name":"#opacity","binding_name_override":"#alpha",
+                    "binding_condition":"visibility_changed"}
+            ]
+        }})
+        .to_string();
+        let mut ui = ModUi::default();
+        publish(&mut ui, &[(OWNER, 1, &hud)]);
+        let sprite_page = |harness: &Harness| {
+            harness.nodes.iter().find_map(|node| match node.visual() {
+                ui::UiVisual::Sprite { texture_page, .. } => Some(*texture_page),
+                _ => None,
+            })
+        };
+        harness.paint(&mut ui, false);
+        assert_eq!(
+            sprite_page(&harness),
+            Some(harness.engine.textures.server_page)
+        );
+        // The draw pass applied the newly visible image's alpha and replaced the prepared nodes.
+        let part = &ui.hud_surfaces.layers[0].parts[0];
+        assert!(part.laid.as_ref().unwrap().upgrade().is_none());
+
+        harness.engine.textures.server_page += 1;
+        harness.paint(&mut ui, false);
+        assert_eq!(
+            sprite_page(&harness),
+            Some(harness.engine.textures.server_page)
+        );
+    }
+
+    #[test]
+    fn measuring_an_embedded_root_adds_no_layout_work() {
+        let mut harness = Harness::new();
+        let (catalog, spec) = Document::embedded(&surface(json!({})), None, "card").unwrap();
+        let mut part = Part::new(catalog, spec, DataSource::new());
+        harness.with_frame(|engine, frame| {
+            let mut prepare = |value, measure| {
+                part.set_global("#unused", Scalar::Num(value));
+                test_alloc::count(|| {
+                    part.prepare(engine, frame, [100., 60.], &|_, _| None, measure)
+                        .unwrap();
+                })
+                .1
+            };
+            prepare(0., true);
+            prepare(1., false);
+            let unmeasured = prepare(2., false);
+            assert_eq!(prepare(3., true), unmeasured);
+        });
+        assert_eq!(part.rect, Some([30., 20., 40., 20.]));
+        assert_eq!(part.screen.passes, 1);
+        assert_eq!(part.paints, 1);
+        part.screen.invalidate_textures();
+        assert!(part.laid.unwrap().upgrade().is_none());
     }
 }

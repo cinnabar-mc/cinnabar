@@ -68,7 +68,7 @@ pub(super) struct ResolveLutBuilder {
 pub(super) fn init(mut commands: Commands, adapter: Res<RenderAdapter>, device: Res<RenderDevice>) {
     let pending = super::pipeline_formats(device.wgpu_device().adapter_info().backend)
         .filter(|format| {
-            format.is_srgb()
+            format.has_srgb_suffix()
                 && device
                     .features()
                     .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
@@ -204,6 +204,7 @@ fn encode(gpu: &wgpu::Device, format: TextureFormat) -> (wgpu::TextureView, wgpu
         dimension: wgpu::TextureDimension::D2,
         format: format.remove_srgb_suffix(),
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[format],
     });
     let table = gpu.create_texture(&wgpu::TextureDescriptor {
@@ -214,6 +215,7 @@ fn encode(gpu: &wgpu::Device, format: TextureFormat) -> (wgpu::TextureView, wgpu
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     fault_after(gpu, Step::Textures);

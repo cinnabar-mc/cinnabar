@@ -541,7 +541,14 @@ fn replacement_geometry_can_cross_the_frustum_while_its_base_box_is_outside() {
             0.5,
             view,
             Some(&mut frame),
-            |_, _| panic!("base terrain bounds cannot reject a replacement"),
+            |low, high| {
+                let selected = assets
+                    .geometry_visible_bounds(geometry as usize)
+                    .unwrap()
+                    .at(feet, 1.0);
+                assert!((0..3).all(|i| low[i] <= selected.0[i] && high[i] >= selected.1[i]));
+                false
+            },
         ));
         let mut presentation = entity_rig_presentation(
             &rig,

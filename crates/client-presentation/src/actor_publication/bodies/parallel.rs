@@ -4,11 +4,11 @@ use super::*;
 /// One admitted remote body, held so the queue publishes in admission order.
 pub(super) struct RemoteBody<'a> {
     pub presentation: ActorRigPresentation,
-    /// The rig and actor of a player awaiting the queue's shared pose sample; other bodies are
-    /// already finished.
+    /// Players and geometry-selecting mobs awaiting their sample, with equipment visibility.
     pub unsampled: Option<(
         actor_animation::ActorRigSnapshot<'a>,
         &'a client_world::ActorSnapshot,
+        bool,
     )>,
 }
 
@@ -17,15 +17,6 @@ thread_local! {
     /// Shared pose samples taken on this test thread.
     pub(in super::super) static PLAYER_SAMPLES: std::cell::Cell<u32> =
         const { std::cell::Cell::new(0) };
-}
-
-/// Whether admitting a mob or object can spend the frame budget queued players still need.
-pub(super) fn may_spend_budget(
-    rig: &actor_animation::ActorRigSnapshot<'_>,
-    frame: Option<&actor_animation::ActorRenderFrame<'_>>,
-) -> bool {
-    frame.is_some_and(|frame| frame.samples_during_admission(rig.actor.runtime_id))
-        || crate::presentation::actors::rig_may_replace_geometry(rig, frame)
 }
 
 /// Finishes every queued body before the next admission step can spend the shared budget. `ids`
@@ -67,11 +58,15 @@ pub(super) fn publish(
         unsampled,
     } in pending.drain(..)
     {
-        let Some((rig, actor)) = unsampled else {
+        let Some((rig, actor, equipment_in_view)) = unsampled else {
             remotes.push(presentation);
             continue;
         };
-        let skin = hand::NativePoseCache::apply_frame_body(frame, &mut presentation, poses);
+        let skin = if matches!(actor.kind, protocol::ActorKind::Player { .. }) {
+            hand::NativePoseCache::apply_frame_body(frame, &mut presentation, poses)
+        } else {
+            None
+        };
         if let Some(skin) = &skin {
             remote_skin_layers.insert(rig.actor.runtime_id, skin.clone());
         }
@@ -83,7 +78,8 @@ pub(super) fn publish(
             actor,
             cull_view,
             Some(frame),
-        ) {
+        ) && !equipment_in_view
+        {
             continue;
         }
         preparation::register_player_skin(

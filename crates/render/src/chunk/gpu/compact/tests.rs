@@ -37,10 +37,7 @@ fn four_storage_buffers_render_every_packed_table_and_later_updates() {
     let Some(gpu) = Gpu::for_fixture_with_limits(
         "compact terrain tables",
         wgpu::Features::empty(),
-        wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 4,
-            ..Default::default()
-        },
+        crate::device_settings::with_storage_buffer_limit(Default::default(), 4),
     ) else {
         return;
     };

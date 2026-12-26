@@ -20,9 +20,8 @@ impl Store {
             shader: shader.into(),
         });
         let handle = self.token()?;
-        self.edit(source.len(), |resources| {
-            resources.materials.insert(handle, material);
-            resources.material_revision += 1;
+        self.edit(source.len(), |stage| {
+            stage.writes.push(Write::Material(handle, Some(material)));
             Ok(())
         })?;
         Ok(handle)

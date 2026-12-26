@@ -154,6 +154,7 @@ pub(super) fn resolve_binding(
         scale: None,
         held_item_scale: None,
         layer_models: rest_pivots::LayerModels {
+            bounds: plan.bounds,
             skeletons: plan.skeletons.iter().cloned().collect(),
             rest_pivots: Arc::clone(&plan.rest_pivots),
         },

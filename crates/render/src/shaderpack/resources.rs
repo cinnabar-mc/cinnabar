@@ -276,6 +276,7 @@ impl<'a> ConstantBuilder<'a> {
             dimension: wgpu_dimension,
             format,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor {

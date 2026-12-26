@@ -70,6 +70,7 @@ pub(crate) fn prepare_shadow_views(
                     dimension: TextureDimension::D2,
                     format: TextureFormat::Stencil8,
                     usage: TextureUsages::RENDER_ATTACHMENT,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })

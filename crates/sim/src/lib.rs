@@ -26,7 +26,9 @@ pub use fluid::sample_actor_liquids;
 pub use math::{
     Vec3, minecraft_cos, minecraft_sin, normalize_direction, view_direction, wrap_degrees,
 };
-pub use prediction::{MotionOverlay, PredictionError, PredictionHistory, ReplayResult};
+pub use prediction::{
+    MotionOverlay, PredictionError, PredictionHistory, ReplayResult, retained_tick_index,
+};
 pub use simulator::{
     AxisCollisions, BoatBody, BoatBuoyancy, BoatFloat, BoatPaddles, BoatState, BoatTick,
     ControlledTickResult, DEFAULT_LIQUID_MOVEMENT_SPEED, DEFAULT_MOVEMENT_SPEED, JUMP_DELAY_TICKS,
@@ -41,8 +43,8 @@ pub use simulator::{
 
 pub use world::{
     ActorCollider, ActorMover, BLOCK_USE_SUPPORT_DEPTH, BLOCK_USE_SUPPORT_MAX_Y, BlockHit,
-    BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CameraBlockHit, ColliderCache,
-    CollisionIdSpace, CollisionQuery, CollisionRegistry, CollisionRegistryIdentity,
+    BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CameraBlockHit, CameraSegmentEntry,
+    ColliderCache, CollisionIdSpace, CollisionQuery, CollisionRegistry, CollisionRegistryIdentity,
     CollisionSnapshot, CollisionWorld, DEFAULT_SURFACE_FRICTION, DoorFacing, DoorState,
     FlowBlockFacts, LenientCollisionBoxes, LenientSkipCounts, MAX_COLLISION_IDENTITY_CHUNKS,
     MAX_COLLISION_QUERY_EXTENT, MoverColliders, OverlayHit, PaletteWorld, ParticleCollisionScan,

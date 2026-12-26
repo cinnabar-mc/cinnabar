@@ -506,6 +506,7 @@ impl UiPresentationRuntime {
             controller: runtime.screen_state().controller.position().is_some(),
             tooltip: tooltip.as_deref(),
             clocks: &self.time.scene_clock,
+            dynamic_renderer: PreviewRenderer::handles,
             id_aux: &id_aux,
         };
         let drawn = if prepare {

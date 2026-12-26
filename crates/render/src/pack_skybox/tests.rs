@@ -21,6 +21,7 @@ fn texture(gpu: &Gpu, width: u32, height: u32, pixels: &[u8]) -> wgpu::TextureVi
                 dimension: wgpu::TextureDimension::D2,
                 format: crate::atmosphere_render::textures::SKYBOX_TEXTURE_FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,

@@ -265,3 +265,76 @@ fn page_id_pressure_uses_the_existing_grouped_admission_policy() {
     assert!(publish(&mut cache, &base, &images).is_none());
     assert!(publish(&mut cache, &base, &[]).is_none());
 }
+
+/// A full group's offscreen slots are evicted by frame recency, even on a hit-only frame.
+#[test]
+fn packed_replacements_keep_live_locations_and_untouched_page_storage() {
+    let base = ActorArtworkPages::default();
+    let pixel = |value: usize| EquipmentRaster {
+        width: 1,
+        height: 1,
+        rgba8: (value as u32).to_le_bytes().into(),
+    };
+    let images: Vec<_> = (0..=MAX_RESIDENT_SKIN_IMAGES).map(pixel).collect();
+    let mut cache = ActorLayerCache::default();
+    let first = publish(&mut cache, &base, &images).unwrap();
+    assert!(cache.packed);
+    let oldest = cache.image_location(&images[1]).unwrap();
+    let recent = cache.image_location(&images[0]).unwrap();
+    assert!(publish(&mut cache, &base, &images[..1]).is_none());
+    let mut next = images[2..].to_vec();
+    next.push(pixel(images.len()));
+    let pages = publish(&mut cache, &base, &next).unwrap();
+    assert_eq!(cache.image_location(&images[0]), Some(recent));
+    assert!(cache.image_location(&images[1]).is_none());
+    assert_eq!(cache.image_location(next.last().unwrap()), Some(oldest));
+    assert_eq!(pages.pages().len(), first.pages().len());
+    let changed = pages
+        .pages()
+        .iter()
+        .zip(first.pages())
+        .filter(|(a, b)| !a.rgba8.ptr_eq(&b.rgba8))
+        .count();
+    assert_eq!(changed, 1);
+    let (reference, locations) = base.with_equipment_rasters(&next);
+    for (image, expected) in next.iter().zip(locations) {
+        let actual = cache.image_location(image).unwrap();
+        let expected = expected.unwrap();
+        assert_eq!(
+            pages.pages()[usize::from(actual.page()) - 1].rgba8.parts()[actual.layer() as usize],
+            reference.pages()[usize::from(expected.page()) - 1]
+                .rgba8
+                .parts()[expected.layer() as usize],
+        );
+    }
+}
+
+#[test]
+fn alternating_packed_subsets_stop_publishing_after_one_arrival() {
+    let mut base = ActorArtworkPages::default();
+    base.pages = vec![
+        render_model::ActorTexturePage {
+            width: 1,
+            height: 1,
+            layers: 1,
+            rgba8: [0; 4].into(),
+            multitexture: false,
+        };
+        render_model::MAX_ACTOR_TEXTURE_PAGES - 2
+    ]
+    .into();
+    let mut cache = ActorLayerCache::default();
+    let stable = raster();
+    let a = [stable.clone(), raster()];
+    let b = [stable.clone(), raster()];
+    publish(&mut cache, &base, &a).unwrap();
+    let before = cache.image_location(&stable);
+    let updates = [&b, &a, &b, &a]
+        .into_iter()
+        .filter(|images| publish(&mut cache, &base, images.as_slice()).is_some())
+        .count();
+    assert_eq!(updates, 1);
+    assert_eq!(cache.image_location(&stable), before);
+    assert!(cache.image_location(&a[1]).is_some());
+    assert!(cache.image_location(&b[1]).is_some());
+}

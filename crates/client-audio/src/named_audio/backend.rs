@@ -208,10 +208,7 @@ impl AudioDevice {
         let Some(output) = &self.output else {
             return false;
         };
-        if output.play_raw(source).is_err() {
-            return false;
-        }
-        true
+        output.play_raw(source).is_ok()
     }
 }
 

@@ -42,6 +42,7 @@ fn scene_texture(gpu: &Gpu) -> wgpu::TextureView {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
@@ -270,6 +271,7 @@ fn depth_through_pass(gpu: &Gpu, side: u32) -> Vec<u8> {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     };

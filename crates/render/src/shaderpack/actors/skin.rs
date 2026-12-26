@@ -60,7 +60,7 @@ impl SkinJob {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub(crate) struct SkinParams {
     pub camera: [f32; 4],
-    /// Rig dispatches: jobs, first job. Block-entity dispatches: vertices, first output
+    /// Rig dispatches: jobs, first job, total vertices. Block-entity dispatches: vertices, first output
     /// vertex, `mc_Entity` bits.
     pub counts: [u32; 4],
 }

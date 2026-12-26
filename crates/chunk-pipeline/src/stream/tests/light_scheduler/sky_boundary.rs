@@ -169,7 +169,7 @@ fn overworld_seeds_direct_sky_from_known_cells_at_dimension_top() {
 
     install_current_light(&mut stream, below, 1, 15, true);
     // A completed solve may leave an obsolete candidate in the ready heap. Keep that state
-    // explicit so this test covers the empty cleanup turn regardless of worker timing.
+    // explicit so this test covers stale queue entries regardless of worker timing.
     stream.lighting.jobs.lanes[0].ready.clear();
     stream.lighting.jobs.lanes[0]
         .ready
@@ -190,17 +190,7 @@ fn overworld_seeds_direct_sky_from_known_cells_at_dimension_top() {
         ));
     stream.mark_light_dirty_exact(top);
     stream.mark_light_dirty_exact(below);
-    // Nonurgent work enters the deferred heap. If ready held only obsolete revisions, one
-    // turn drains those before the next promotes deferred work; both cells must still be
-    // dispatched together in one batch, before any completion is accepted.
-    let mut dispatched = 0;
-    for _ in 0..2 {
-        dispatched = stream.dispatch_light_jobs([8.0, 296.0, 8.0], 1);
-        if dispatched != 0 {
-            break;
-        }
-    }
-    assert_eq!(dispatched, 2);
+    assert_eq!(stream.dispatch_light_jobs([8.0, 296.0, 8.0], 1), 2);
     assert!(stream.lighting.jobs.in_flight.contains_key(&top));
     assert!(stream.lighting.jobs.in_flight.contains_key(&below));
     assert!(stream.lighting.waiters.inputs().is_empty());

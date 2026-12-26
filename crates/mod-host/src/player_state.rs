@@ -1,12 +1,13 @@
 //! Bounded, read-only local player facts with callback-scoped reads and exact content tokens.
 
-use super::{MAX_IMPORT_WRITES, State, cinnabar};
+use super::{MAX_IMPORT_WRITES, State, cinnabar, observations::Sidebar};
 use crate::{PlayerStateItem, PlayerStateSlot, PlayerStateSnapshot};
 use anyhow::{Result, bail, ensure};
 use mod_api::{
     MAX_ITEM_IDENTIFIER_BYTES, MAX_PLAYER_STATE_EFFECTS, PLAYER_STATE_ARMOR_SLOTS,
     PLAYER_STATE_INVENTORY_SLOTS,
 };
+use std::sync::Arc;
 
 #[path = "player_state/split.rs"]
 mod split;
@@ -24,8 +25,8 @@ pub(super) struct PlayerState {
     pub observations: crate::module_observations::ModuleObservations,
     pub world: Option<crate::WorldObservation>,
     pub fps: Option<f32>,
-    pub sidebar: Option<crate::SidebarSnapshot>,
-    pub chat: Vec<crate::ObservedChatMessage>,
+    pub sidebar: Option<Sidebar>,
+    pub chat: Arc<[crate::ObservedChatMessage]>,
 }
 
 impl PlayerState {
@@ -106,7 +107,7 @@ impl PlayerState {
         self.world = None;
         self.fps = None;
         self.sidebar = None;
-        self.chat.clear();
+        self.chat = Arc::default();
     }
 
     /// Advances an instance-scoped content revision without wrapping the counter.
@@ -370,7 +371,12 @@ impl cinnabar::extension::player_state::Host for State {
         if !self.grants.player_state {
             return Ok(Err("player-state capability denied".into()));
         }
-        Ok(Ok(self.player_state.sidebar.clone()))
+        Ok(Ok(self.player_state.sidebar.as_ref().map(|sidebar| {
+            crate::SidebarSnapshot {
+                title: sidebar.title.to_string(),
+                rows: sidebar.rows.to_vec(),
+            }
+        })))
     }
     fn read_snapshot(&mut self) -> Result<Result<Option<PlayerStateSnapshot>, String>> {
         self.player_state.read_budget()?;

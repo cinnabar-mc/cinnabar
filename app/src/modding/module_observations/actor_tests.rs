@@ -161,3 +161,19 @@ fn rows_report_the_pose_presented_at_the_frame_partial_tick() {
     assert_eq!([position.0, position.1, position.2], presented);
     assert_ne!(presented, latest);
 }
+
+#[test]
+fn no_actor_reader_skips_both_the_ray_pick_and_row_capture() {
+    let (mut authority, world) = fixture();
+    spawn(&mut authority, 1, (2, 2), player(2), [1., 0., 0.], vec![]);
+    let (rows, work) = test_alloc::measure(|| {
+        capture_actors(false, &authority, &world, 1., || {
+            panic!("unexpected target pick")
+        })
+    });
+    assert!(rows.is_empty());
+    assert_eq!(work.calls, 0);
+    let rows = capture_actors(true, &authority, &world, 1., || Some(Some(2)));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].actor.hittable, Some(true));
+}

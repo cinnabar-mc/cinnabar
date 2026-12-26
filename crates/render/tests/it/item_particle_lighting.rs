@@ -123,6 +123,7 @@ fn items_and_particles_compose_native_rgb_in_darkness_and_daylight() {
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba8UnormSrgb,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 });
                 gpu.queue.write_texture(
@@ -320,6 +321,7 @@ fn particle_pixel(gpu: &Gpu, texels: &[u8], record: ParticleInstance) -> [u8; 4]
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     gpu.queue.write_texture(

@@ -17,12 +17,12 @@ URL = "https://github.com/cinnabar-mc/wgpu"
 def manifest(*revs: str) -> dict:
     patches = {name: {"git": URL, "rev": rev} for name, rev in zip(("wgpu", "naga", "wgpu-hal"), revs)}
     patches["other"] = {"git": "https://github.com/example/other", "rev": "f" * 40}
-    return {"workspace": {"dependencies": {"wgpu": {"version": "30.0.1"}}}, "patch": {"crates-io": patches}}
+    return {"workspace": {"dependencies": {"wgpu": {"version": "31.0.1"}}}, "patch": {"crates-io": patches}}
 
 
 class WgpuForkPinTests(unittest.TestCase):
     def test_derives_the_release_branch_from_the_wgpu_major(self):
-        self.assertEqual(fork_pin.pin(manifest("a" * 40, "a" * 40)), (URL.removeprefix(fork_pin.FORK_PREFIX), "a" * 40, "cinnabar-v30"))
+        self.assertEqual(fork_pin.pin(manifest("a" * 40, "a" * 40)), (URL.removeprefix(fork_pin.FORK_PREFIX), "a" * 40, "cinnabar-v31"))
 
     def test_rejects_crates_pinned_to_different_commits(self):
         with self.assertRaises(ValueError):
@@ -39,7 +39,12 @@ class WgpuForkPinTests(unittest.TestCase):
         repository, rev, branch = fork_pin.pin(tomllib.loads((root / "Cargo.toml").read_text()))
         self.assertEqual(repository, URL.removeprefix(fork_pin.FORK_PREFIX))
         self.assertEqual(len(rev), 40)
-        self.assertTrue(branch.startswith("cinnabar-v"))
+        packages = tomllib.loads((root / "Cargo.lock").read_text())["package"]
+        wgpu = next(package for package in packages if package["name"] == "wgpu")
+        self.assertEqual(branch, f"cinnabar-v{wgpu['version'].split('.')[0]}")
+        for package in packages:
+            if package["name"].split("-")[0] in {"wgpu", "naga"}:
+                self.assertEqual(package.get("source"), f"git+{URL}?rev={rev}#{rev}", package["name"])
 
 
 class WindowsBindingTests(unittest.TestCase):

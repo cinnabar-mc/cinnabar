@@ -164,6 +164,8 @@ pub struct ActorArtworkPages {
     entity_locations: Arc<BTreeSet<(ActorArtworkPageId, u32)>>,
     /// `(page, layer)` of every equipment raster; equipment rigs are not entity routes.
     equipment: Arc<BTreeSet<(ActorArtworkPageId, u32)>>,
+    /// Pages whose slots have changed owners, including edits the renderer may have skipped.
+    reassigned_pages: Arc<BTreeSet<usize>>,
     /// Immutable source identities retain their admitted equipment layer without scanning pixels.
     equipment_artwork: Arc<BTreeMap<[u8; 32], RetainedEquipmentArtwork>>,
     /// Session pack textures by pack-catalog source index, a separate index space.
@@ -306,6 +308,7 @@ impl ActorArtworkPages {
             pages: pages.into(),
             routes: Arc::new(routes),
             equipment: Arc::new(BTreeSet::new()),
+            reassigned_pages: Arc::default(),
             equipment_artwork: Arc::default(),
             pack_source_locations: Arc::default(),
             pack_locations: Arc::default(),
@@ -664,6 +667,7 @@ impl ActorArtworkPages {
             && Arc::ptr_eq(&self.source_locations, &other.source_locations)
             && Arc::ptr_eq(&self.entity_locations, &other.entity_locations)
             && Arc::ptr_eq(&self.equipment, &other.equipment)
+            && Arc::ptr_eq(&self.reassigned_pages, &other.reassigned_pages)
             && Arc::ptr_eq(&self.equipment_artwork, &other.equipment_artwork)
             && Arc::ptr_eq(&self.pack_source_locations, &other.pack_source_locations)
             && Arc::ptr_eq(&self.pack_locations, &other.pack_locations)

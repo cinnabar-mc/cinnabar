@@ -42,11 +42,7 @@ impl WorkerSubmitGate {
     }
 
     /// Submits `commands` once the gate is open, keeping it open until the submission is made.
-    fn submit(
-        &self,
-        queue: &RenderQueue,
-        commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
-    ) -> wgpu::SubmissionIndex {
+    fn submit(&self, queue: &RenderQueue, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) {
         let mut closed = self.0.closed.lock().unwrap_or_else(PoisonError::into_inner);
         while *closed {
             #[cfg(test)]
@@ -59,7 +55,7 @@ impl WorkerSubmitGate {
                 .wait(closed)
                 .unwrap_or_else(PoisonError::into_inner);
         }
-        queue.submit(commands)
+        queue.submit(commands);
     }
 }
 
@@ -83,13 +79,12 @@ pub(crate) fn with_gate<T>(gate: WorkerSubmitGate, work: impl FnOnce() -> T) -> 
 
 /// Submits `commands`, waiting for the frame's own submission first when this thread is a
 /// background worker inside [`with_gate`]. The render thread submits at once.
-pub(crate) fn submit(
-    queue: &RenderQueue,
-    commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
-) -> wgpu::SubmissionIndex {
+pub(crate) fn submit(queue: &RenderQueue, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) {
     match WORKER_GATE.with_borrow(Clone::clone) {
         Some(gate) => gate.submit(queue, commands),
-        None => queue.submit(commands),
+        None => {
+            queue.submit(commands);
+        }
     }
 }
 

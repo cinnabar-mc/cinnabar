@@ -137,7 +137,7 @@ jobs:
               -p experience-runtime
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
       - name: Restore Rust build cache
         id: rust-cache
         uses: ./.github/actions/build-cache
@@ -174,7 +174,7 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: rustfmt, clippy
       - name: Restore Rust build cache

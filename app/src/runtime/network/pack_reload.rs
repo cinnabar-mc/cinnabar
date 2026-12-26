@@ -149,6 +149,8 @@ enum Finished {
 /// Whose packs a reload composes above the player's, with the server facts it compiles against.
 enum ReloadScope {
     Menu,
+    /// Server layers have retired, but the next join may supersede the menu entirely.
+    Transfer,
     Session {
         generation: u64,
         server: Arc<ValidatedPackStack>,
@@ -161,7 +163,7 @@ impl ReloadScope {
     /// The session generation, or zero in the menus.
     fn generation(&self) -> u64 {
         match self {
-            Self::Menu => 0,
+            Self::Menu | Self::Transfer => 0,
             Self::Session { generation, .. } => *generation,
         }
     }
@@ -169,7 +171,7 @@ impl ReloadScope {
     /// The server's stack, which is empty in the menus.
     fn server(&self) -> Arc<ValidatedPackStack> {
         match self {
-            Self::Menu => empty_stack(),
+            Self::Menu | Self::Transfer => empty_stack(),
             Self::Session { server, .. } => server.clone(),
         }
     }
@@ -177,7 +179,7 @@ impl ReloadScope {
     /// The server's compile inputs, which are empty in the menus.
     fn inputs(&self) -> Arc<PackInputs> {
         match self {
-            Self::Menu => Arc::default(),
+            Self::Menu | Self::Transfer => Arc::default(),
             Self::Session { inputs, .. } => inputs.clone(),
         }
     }
@@ -185,7 +187,7 @@ impl ReloadScope {
     /// The server's item components, if a session declared any.
     fn items(&self) -> Option<Arc<SessionItemComponents>> {
         match self {
-            Self::Menu => None,
+            Self::Menu | Self::Transfer => None,
             Self::Session { items, .. } => items.clone(),
         }
     }
@@ -358,13 +360,28 @@ impl PackReload {
         matches!(self.scope, ReloadScope::Session { .. })
     }
 
-    /// Retires server layers and republishes the globals for the menus, even when a login
-    /// fails before its session begins.
+    /// A replacement login can fail before the launcher becomes visible.
     pub(crate) fn end_session(&mut self) {
+        if matches!(self.scope, ReloadScope::Transfer) {
+            return;
+        }
         self.scope = ReloadScope::Menu;
         self.aim_assist_textures = Default::default();
         self.replace_previous(None);
         self.revision += 1;
+    }
+
+    /// Fences the old ticket immediately, including transfers before login completes.
+    pub(crate) fn transfer(&mut self) {
+        self.end_session();
+        self.scope = ReloadScope::Transfer;
+    }
+
+    /// A failed or cancelled transfer needs the globals once the launcher is visible again.
+    pub(crate) fn show_menu(&mut self) {
+        if matches!(self.scope, ReloadScope::Transfer) {
+            self.scope = ReloadScope::Menu;
+        }
     }
 
     /// Retires the previous application's metadata off the frame.
@@ -643,10 +660,25 @@ impl PackReload {
             let _ = tx.send(result);
         };
         #[cfg(not(target_arch = "wasm32"))]
-        std::thread::spawn(work);
+        std::thread::spawn(move || {
+            if let Err(error) = on_reload_workers(work) {
+                bevy::log::error!("could not start resource pack workers: {error}");
+            }
+        });
         #[cfg(target_arch = "wasm32")]
         client_runtime::pack_jobs::reload(work);
     }
+}
+
+/// Keep nested joins and parallel archive reads off the frame's Rayon pool.
+#[cfg(not(target_arch = "wasm32"))]
+fn on_reload_workers<T: Send>(
+    work: impl FnOnce() -> T + Send,
+) -> Result<T, rayon::ThreadPoolBuildError> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(chunk_pipeline::logical_cores().min(2))
+        .thread_name(|index| format!("pack-reload-{index}"))
+        .build_scoped(|thread| thread.run(), |pool| pool.install(work))
 }
 
 /// Retires replacement work the renderer holds beside the published atlas.
@@ -840,7 +872,10 @@ pub(crate) fn reload_resource_packs(
             reload.complete(prepared.elapsed);
         }
     }
-    if reload.phase.is_at_rest() && reload.applied != reload.revision {
+    if reload.phase.is_at_rest()
+        && reload.applied != reload.revision
+        && !matches!(reload.scope, ReloadScope::Transfer)
+    {
         reload.start(
             world.runtime_assets.clone(),
             presentation

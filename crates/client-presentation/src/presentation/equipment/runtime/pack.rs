@@ -74,6 +74,7 @@ pub type PackEquipmentLayer = (
 pub struct PackEquipment {
     pub(super) assets: Arc<RuntimeEntityAssets>,
     pub(super) catalog: Option<Arc<RuntimeEquipmentCatalog>>,
+    pub(super) held_reaches: BTreeMap<Box<str>, f32>,
     pub(super) native_items: BTreeMap<Box<str>, super::native::NativeItem>,
     pub(super) texture_locations: BTreeMap<Box<str>, TextureArtwork>,
     pub(super) armor_geometry: BTreeMap<Box<str>, Option<Arc<ArmorGeometry>>>,
@@ -463,6 +464,7 @@ impl EquipmentRuntime {
         });
         self.bones.body.retain(|body, _| !is_pack_body_key(*body));
         self.pack = layer.map(|(assets, catalog, locations)| PackEquipment {
+            held_reaches: BTreeMap::new(),
             native_items: super::native::recognize(
                 &assets,
                 catalog.as_deref(),

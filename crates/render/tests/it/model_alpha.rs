@@ -21,6 +21,7 @@ fn displaced_models_preserve_opaque_texels_and_cutout_thresholds() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let pixels: Vec<_> = [0, 127, 128, 255]

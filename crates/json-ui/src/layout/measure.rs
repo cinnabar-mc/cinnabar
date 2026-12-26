@@ -176,7 +176,7 @@ thread_local! {
 
 #[derive(Default)]
 struct LayoutOverrides {
-    suppressed: HashSet<usize>,
+    suppressed: Memo<usize, Addresses>,
     geometry: Geometry,
 }
 
@@ -212,28 +212,46 @@ pub(super) fn reset() {
 pub(super) fn suppressed(control: &ResolvedControl) -> bool {
     SUPPRESSED.with(|live| {
         let set = &live.borrow().suppressed;
-        !set.is_empty() && set.contains(&std::ptr::from_ref(control).addr())
+        !set.is_empty() && set.contains_key(&std::ptr::from_ref(control).addr())
     })
 }
 
-/// Hide or show a scroll view's bar panel; when that changes, the measurements
-/// that saw the old visibility are dropped. Returns whether it changed.
-pub(super) fn suppress(panel: usize, hidden: bool) -> bool {
-    let changed = SUPPRESSED.with(|live| {
-        let set = &mut live.borrow_mut().suppressed;
-        if hidden {
-            set.insert(panel)
-        } else {
-            set.remove(&panel)
+/// Hiding or showing the panel changes child extents along its path to the root.
+pub(super) fn suppress(
+    panel: usize,
+    hidden: bool,
+    dependencies: impl FnOnce() -> Addresses,
+) -> bool {
+    SUPPRESSED.with(|live| {
+        let mut live = live.borrow_mut();
+        let LayoutOverrides {
+            suppressed,
+            geometry,
+        } = &mut *live;
+        if suppressed.contains_key(&panel) == hidden {
+            return false;
         }
-    });
-    if changed {
-        CHILDREN.with(|memo| memo.borrow_mut().clear());
-        SIZES.with(|memo| memo.borrow_mut().clear());
-        PLACED.with(|memo| memo.borrow_mut().clear());
-        geometry::keep_natural();
-    }
-    changed
+        let affected = dependencies();
+        CHILDREN.with(|memo| {
+            memo.borrow_mut()
+                .retain(|key, _| !affected.contains(&key.0))
+        });
+        SIZES.with(|memo| {
+            memo.borrow_mut()
+                .retain(|key, _| !affected.contains(&key.0))
+        });
+        PLACED.with(|memo| {
+            memo.borrow_mut()
+                .retain(|key, _| !affected.contains(&key.0))
+        });
+        geometry.forget_panel(&affected);
+        if hidden {
+            suppressed.insert(panel, affected);
+        } else {
+            suppressed.remove(&panel);
+        }
+        true
+    })
 }
 
 /// Measurements of one bound tree, reused by its later layouts. Start a new one
@@ -248,12 +266,9 @@ pub struct MeasureCache {
     placed: PlaceMemo,
     targets: TargetMemo,
     styles: Memo<usize, super::style::Style>,
-    suppressed: HashSet<usize>,
+    suppressed: Memo<usize, Addresses>,
     roles: super::scroll::RoleMemo,
     geometry: Geometry,
-    /// The last update started over for a suppressed scroll bar panel, which its
-    /// layouts will likely suppress again.
-    restarted: bool,
     /// The root's address last layout; a moved root's entries go stale. `ROOT` when it left none.
     root: usize,
     /// The last layout's placements and output, for splicing unchanged subtrees.
@@ -276,7 +291,6 @@ impl MeasureCache {
             suppressed,
             roles,
             geometry,
-            restarted: _,
             root: _,
             placements: _,
         } = self;
@@ -307,14 +321,7 @@ impl MeasureCache {
         }
     }
 
-    /// Whether a layout starting now records its placements: an update while a
-    /// scroll bar panel is suppressed starts the measurements over, records included.
-    pub(super) fn splices_next(&self) -> bool {
-        !self.restarted && self.suppressed.is_empty()
-    }
-
-    /// Controls the last layout placed rather than reused unchanged; a layout
-    /// that could not splice into the next records and reports none.
+    /// Controls the last layout placed rather than reused unchanged.
     pub fn placed(&self) -> usize {
         self.placements.placed_count()
     }
@@ -456,14 +463,14 @@ impl MeasureCache {
     /// Starts the next layout as a first one does, with no scroll bar panel suppressed yet:
     /// whether one fits depends on the sizes measured while it showed. Text stays measured.
     pub(crate) fn show_scroll_bars(&mut self) {
-        self.restarted = !self.suppressed.is_empty();
-        if self.restarted {
-            self.suppressed.clear();
-            self.children.clear();
-            self.sizes.clear();
-            self.placed.clear();
-            self.geometry.keep_natural();
+        if self.suppressed.is_empty() {
+            return;
         }
+        let affected: Addresses = self.suppressed.drain().flat_map(|(_, path)| path).collect();
+        self.children.retain(|key, _| !affected.contains(&key.0));
+        self.sizes.retain(|key, _| !affected.contains(&key.0));
+        self.placed.retain(|key, _| !affected.contains(&key.0));
+        self.geometry.forget_panel(&affected);
     }
 
     /// Drops the root's remaining entries, once a tick dropped those holding an extent, so
@@ -493,14 +500,7 @@ impl MeasureCache {
         // The root moves into the render call; its cached address differs from `tree`. The
         // placements key it apart from any address, and every change reaches it.
         dirty.extend([self.root, super::reuse::ROOT]);
-        if !self.suppressed.is_empty() {
-            *self = Self {
-                restarted: true,
-                ..Self::default()
-            };
-            return;
-        }
-        self.restarted = false;
+        self.show_scroll_bars();
         self.placements.unpin();
         if self.geometry.drives_any(&dirty) {
             // New endpoints freeze against authored sizes, so the next layout reads those

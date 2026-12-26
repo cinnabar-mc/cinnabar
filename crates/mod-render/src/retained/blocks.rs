@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -80,6 +80,7 @@ impl std::fmt::Debug for MeshContext {
 pub struct BlockGeometry {
     pub grid: BlockGrid,
     claimed: AtomicBool,
+    pub(super) mesh_revision: Option<Arc<AtomicU64>>,
     result: OnceLock<Result<Arc<BlockMesh>, DrawError>>,
     render_error: OnceLock<DrawError>,
     render_ready: AtomicBool,
@@ -173,7 +174,11 @@ impl BlockGeometry {
 
     /// Publishes the worker's whole result, including admission failures.
     pub fn complete(&self, result: Result<BlockMesh, DrawError>) {
-        let _ = self.result.set(result.map(Arc::new));
+        if self.result.set(result.map(Arc::new)).is_ok()
+            && let Some(revision) = &self.mesh_revision
+        {
+            revision.fetch_add(1, Ordering::Release);
+        }
     }
 
     /// Reads readiness without locking, copying cells or performing meshing work.
@@ -258,6 +263,7 @@ impl BlockGrid {
             blocks: Some(Arc::new(BlockGeometry {
                 grid: self,
                 claimed: AtomicBool::new(false),
+                mesh_revision: None,
                 result: OnceLock::new(),
                 render_error: OnceLock::new(),
                 render_ready: AtomicBool::new(false),
@@ -446,7 +452,6 @@ impl super::Store {
                 .get(&id)
                 .ok_or(error(ErrorCode::StaleHandle, "geometry"))?,
         );
-        drop(current);
         let block = old
             .blocks()
             .ok_or(error(ErrorCode::Invalid, "block geometry"))?;
@@ -503,11 +508,6 @@ impl super::Store {
             request.dirty = previous.as_ref().map(|_| dirty);
             request.previous = previous;
         }
-        let bytes = geometry.bytes;
-        self.edit_blocks(bytes, |resources| {
-            resources.geometry.insert(id, Arc::new(geometry));
-            resources.geometry_revision += 1;
-            Ok(())
-        })
+        self.edit_blocks(id, geometry)
     }
 }

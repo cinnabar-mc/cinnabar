@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import textwrap
+import tomllib
 import unittest
 
 
@@ -50,6 +51,16 @@ class CancelTests(unittest.TestCase):
 
 
 class GuardrailTests(unittest.TestCase):
+    def test_rust_pins_match_the_workspace_toolchain(self):
+        """The MSRV and every versioned Rust action follow the checked-in channel."""
+        root = WORKFLOW.parents[2]
+        channel = tomllib.loads((root / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+        workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
+        self.assertEqual(workspace["package"]["rust-version"], channel)
+        for workflow in WORKFLOW.parent.glob("*.yml"):
+            for version in re.findall(r"dtolnay/rust-toolchain@(\d[\w.-]*)", workflow.read_text()):
+                self.assertEqual(version, channel, workflow.name)
+
     def test_scripts_are_tested_on_every_run(self):
         """A path-filtered or Rust-only job would miss a change to a script."""
         self.assertNotRegex(jobs()["preflight"], r"(?m)^    if:")

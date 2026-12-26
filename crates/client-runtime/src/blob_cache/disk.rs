@@ -25,6 +25,7 @@ const MAX_DISK_ENTRIES: usize = protocol::MAX_CLIENT_BLOB_CACHE_ENTRIES * 4;
 const MAX_READ_REQUESTS: usize = 128;
 const MAX_READ_HASHES: usize = protocol::MAX_CLIENT_BLOB_CACHE_ENTRIES;
 const WRITE_BATCH_ENTRIES: usize = 256;
+const MAX_QUEUED_ENTRIES: usize = 2_048;
 const WRITE_BATCH_BYTES: usize = MAX_QUEUED_BYTES / 8;
 const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 const PREFETCH_BUDGET: Duration = Duration::from_millis(2);
@@ -38,6 +39,7 @@ struct ReadRequest {
 #[derive(Debug, Default)]
 struct Mailbox {
     writes: HashMap<u64, (Arc<[u8]>, u64)>,
+    write_order: VecDeque<u64>,
     touches: HashMap<u64, u64>,
     queued_bytes: usize,
     reads: VecDeque<ReadRequest>,
@@ -47,6 +49,34 @@ struct Mailbox {
     ready: bool,
     failed: bool,
     stopping: bool,
+}
+
+impl Mailbox {
+    /// Lets reads run between commits until shutdown, when one commit drains the queue.
+    fn take_writes(&mut self) -> HashMap<u64, (Arc<[u8]>, u64)> {
+        if self.stopping
+            || (self.writes.len() <= WRITE_BATCH_ENTRIES && self.queued_bytes <= WRITE_BATCH_BYTES)
+        {
+            self.queued_bytes = 0;
+            self.write_order.clear();
+            return std::mem::take(&mut self.writes);
+        }
+        let mut batch = HashMap::with_capacity(self.writes.len().min(WRITE_BATCH_ENTRIES));
+        let mut bytes = 0;
+        while let Some(&hash) = self.write_order.front() {
+            let size = self.writes[&hash].0.len();
+            if batch.len() == WRITE_BATCH_ENTRIES
+                || (!batch.is_empty() && bytes + size > WRITE_BATCH_BYTES)
+            {
+                break;
+            }
+            self.write_order.pop_front();
+            batch.insert(hash, self.writes.remove(&hash).expect("queued body"));
+            bytes += size;
+        }
+        self.queued_bytes -= bytes;
+        batch
+    }
 }
 
 #[derive(Debug, Default)]
@@ -106,12 +136,13 @@ impl BlobCacheStore for DiskCache {
             return;
         }
         let bytes = mailbox.queued_bytes.saturating_add(payload.len());
-        if bytes > MAX_QUEUED_BYTES || mailbox.writes.len() >= WRITE_BATCH_ENTRIES {
+        if bytes > MAX_QUEUED_BYTES || mailbox.writes.len() >= MAX_QUEUED_ENTRIES {
             return;
         }
         mailbox.clock = mailbox.clock.saturating_add(1);
         let stamp = mailbox.clock;
         mailbox.writes.insert(hash, (payload, stamp));
+        mailbox.write_order.push_back(hash);
         mailbox.queued_bytes = bytes;
         if bytes >= WRITE_BATCH_BYTES || mailbox.writes.len() >= WRITE_BATCH_ENTRIES {
             self.shared.wake.notify_one();
@@ -132,6 +163,10 @@ impl BlobCacheStore for DiskCache {
             }
             mailbox.clock = mailbox.clock.saturating_add(1);
             let stamp = mailbox.clock;
+            if let Some((_, queued_stamp)) = mailbox.writes.get_mut(hash) {
+                *queued_stamp = stamp;
+                continue;
+            }
             if mailbox.touches.len() < MAX_DISK_ENTRIES || mailbox.touches.contains_key(hash) {
                 mailbox.touches.insert(*hash, stamp);
             }

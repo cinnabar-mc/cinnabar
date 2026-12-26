@@ -13,7 +13,7 @@ use super::geometry::{
 use super::loader::PackGpu;
 use super::passes::{ViewState, clear_attachment, load_attachment, pass};
 use super::sky::{SkyGeometry, SkyInputs, sky_geometry};
-use super::targets::AtlasViews;
+use super::targets::{AtlasViews, ViewBindings};
 use crate::gpu_timing::{GpuTimestamps, within_stage};
 use bevy::render::render_phase::TrackedRenderPass;
 use bevy::render::renderer::RenderDevice;
@@ -370,34 +370,37 @@ fn record_depth_prepass(
 }
 
 /// Copies a depth attachment into float targets with the host's copy pipeline.
-fn copy_depth_to_floats(
+fn copy_depth_to_floats<'a>(
     device: &Device,
     encoder: &mut CommandEncoder,
     pack: &PackGpu,
+    bindings: &mut ViewBindings,
     source: &TextureView,
-    targets: &[&TextureView],
+    targets: impl Iterator<Item = &'a TextureView>,
 ) {
-    if targets.is_empty() {
-        return;
-    }
     for target in targets {
         let pipeline = pack.host.depth_copy_for(target.texture().format());
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shader pack depth copy"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(source),
-            }],
-        });
+        let group = bindings
+            .depth_copies
+            .entry((pipeline.clone(), source.clone()))
+            .or_insert_with(|| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("shader pack depth copy"),
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(source),
+                    }],
+                })
+            });
         let mut render = pass(
             encoder,
             "shader pack depth copy",
-            &[load_attachment(target)],
+            &[super::host_pipelines::blit_attachment(target, None)],
             None,
         );
         render.set_pipeline(pipeline);
-        render.set_bind_group(0, &group, &[]);
+        render.set_bind_group(0, &*group, &[]);
         render.draw(0..3, 0..1);
     }
 }
@@ -408,7 +411,7 @@ fn copy_depth_to_floats(
 fn copy_view_depth(
     device: &Device,
     encoder: &mut CommandEncoder,
-    state: &ViewState,
+    state: &mut ViewState,
     floats: &[usize],
     compares: &[usize],
 ) {
@@ -416,8 +419,15 @@ fn copy_view_depth(
     let Some(depth) = targets.geometry_depth.as_ref() else {
         return;
     };
-    let floats: Vec<&TextureView> = floats.iter().map(|i| targets.depth_view(*i)).collect();
-    copy_depth_to_floats(device, encoder, &state.pack, &depth.view, &floats);
+    let floats = floats.iter().map(|i| targets.depth_view(*i));
+    copy_depth_to_floats(
+        device,
+        encoder,
+        &state.pack,
+        &mut state.bindings,
+        &depth.view,
+        floats,
+    );
     for index in compares {
         if let Some(compare) = &targets.depth_compare[*index] {
             encoder.copy_texture_to_texture(
@@ -434,18 +444,25 @@ fn copy_view_depth(
 fn copy_shadow_depth(
     device: &Device,
     encoder: &mut CommandEncoder,
-    pack: &PackGpu,
+    state: &mut ViewState,
     indices: &[usize],
 ) {
+    let pack = &state.pack;
     let Some(shadow) = pack.shadow.as_ref() else {
         return;
     };
-    let floats: Vec<&TextureView> = indices
+    let floats = indices
         .iter()
         .filter_map(|i| shadow.slots.float[*i])
-        .map(|slot| &pack.constants.textures[slot].view)
-        .collect();
-    copy_depth_to_floats(device, encoder, pack, &shadow.depth_view, &floats);
+        .map(|slot| &pack.constants.textures[slot].view);
+    copy_depth_to_floats(
+        device,
+        encoder,
+        pack,
+        &mut state.bindings,
+        &shadow.depth_view,
+        floats,
+    );
     for slot in indices
         .iter()
         .filter_map(|i| shadow.slots.depth[*i])
@@ -545,7 +562,7 @@ pub(crate) fn record_shadow(
             .iter()
             .any(|d| d.kind == DrawKind::ShadowTranslucent);
     if translucent {
-        copy_shadow_depth(device, encoder, &pack, &[1]);
+        copy_shadow_depth(device, encoder, state, &[1]);
         record_kind(
             encoder,
             state,
@@ -555,9 +572,9 @@ pub(crate) fn record_shadow(
             depth,
             None,
         );
-        copy_shadow_depth(device, encoder, &pack, &[0]);
+        copy_shadow_depth(device, encoder, state, &[0]);
     } else {
-        copy_shadow_depth(device, encoder, &pack, &[0, 1]);
+        copy_shadow_depth(device, encoder, state, &[0, 1]);
     }
 }
 

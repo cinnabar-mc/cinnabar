@@ -91,6 +91,14 @@ fn reduced_layers_defer_full_output_to_the_upscaler_and_follow_resize() {
             "integer-load composite needs matching output pixels"
         );
     }
+    // The direct composite cannot apply the display's HDR transfer function.
+    world
+        .entity_mut(entity)
+        .insert(bevy::render::view::ViewDisplayTarget(
+            bevy::window::DisplayTarget::default().resolve(bevy::window::SurfaceColorSpace::Pq),
+        ));
+    world.run_system_once(prepare_ui_layers).unwrap();
+    assert!(!world.get::<UiLayerTexture>(entity).unwrap().direct_output);
 }
 
 /// Without a texture to compare while preparing, only a window's sole camera composites straight

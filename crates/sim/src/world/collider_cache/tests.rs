@@ -212,3 +212,51 @@ fn worlds_with_more_than_stored_terrain_are_read_directly() {
     assert_eq!(cached(&world, query, &mut cache), Ok(Vec::new()));
     assert_eq!(cache.palette_scans(), 1);
 }
+
+#[test]
+fn direct_fallback_survives_unrelated_writes_until_missing_terrain_arrives() {
+    let (mut store, registry) = fixture();
+    let missing = ChunkKey::new(0, 1, 0);
+    store.evict_chunk(missing);
+    let query = boxed([14.1, 4.1, 3.1], [14.9, 4.9, 3.9]);
+    let mut cache = ColliderCache::default();
+    for id in [SLAB, CUBE, AIR] {
+        place(&mut store, [-8, 4, 3], id);
+        let world = plain(&store, &registry);
+        assert_eq!(cached(&world, query, &mut cache), direct(&world, query));
+        assert_eq!(cache.palette_scans(), 1);
+    }
+    store.mark_chunk_loaded(missing).unwrap();
+    let world = plain(&store, &registry);
+    assert_eq!(cached(&world, query, &mut cache), direct(&world, query));
+    assert_eq!(cache.palette_scans(), 2);
+    assert!(!cache.scans[0].direct);
+}
+
+#[test]
+fn dense_sections_keep_direct_order_across_borders_and_reuse_scan_storage() {
+    let (mut store, registry) = fixture();
+    for x in -1..=1 {
+        store
+            .commit_sub_chunk(
+                SubChunkKey::new(0, x, 0, 0),
+                world::SubChunk::from_runtime_ids(&[CUBE; world::BLOCKS_PER_SUB_CHUNK]),
+            )
+            .unwrap();
+    }
+    let world = plain(&store, &registry);
+    let mut cache = ColliderCache::default();
+    let mut first = None;
+    for x in [-1, 3, 7, 11, 15] {
+        let query = boxed([x as f64 + 0.5, 3.5, 3.5], [x as f64 + 1.5, 4.5, 4.5]);
+        assert!(world.confined(registry.query_bounds(query).unwrap()));
+        assert_eq!(cached(&world, query, &mut cache), direct(&world, query));
+        let storage = cache.scans[0].colliders.as_ptr();
+        if x == -1 {
+            first = Some(storage);
+        }
+        if x == 15 {
+            assert_eq!(first, Some(storage));
+        }
+    }
+}

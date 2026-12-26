@@ -264,7 +264,7 @@ pub(super) struct EvalBudget<'a> {
     /// Operand stack lent to each expression run, so runs reuse one allocation.
     pub(super) stack: OperandStack,
     /// Tracks whether an attachable result reads only explicitly memoized inputs.
-    pub(super) static_draw: Option<bool>,
+    pub(super) static_draw: Option<attachable::static_draw::Proof<'a>>,
 }
 
 impl EvalBudget<'_> {

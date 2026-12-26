@@ -36,7 +36,6 @@ fn queued_light_urgency_promotes_once_and_retains_dependency_wakeups() {
     let revision = stream.mark_light_dirty_exact(key).unwrap();
     let queued_at = stream.lighting.jobs.pending[&key].queued_at;
     stream.lighting.waiters.await_input(dependency, key);
-    stream.lighting.wake_pending(key);
     for urgent in [false, true, true, false, true] {
         assert_eq!(
             stream.mark_light_dirty_exact_with_priority(key, urgent),
@@ -46,7 +45,7 @@ fn queued_light_urgency_promotes_once_and_retains_dependency_wakeups() {
     assert!(stream.lighting.jobs.pending[&key].urgent);
     assert_eq!(stream.lighting.jobs.pending[&key].queued_at, queued_at);
     assert_eq!(stream.lighting.jobs.scan.len(), 2);
-    assert!(stream.lighting.jobs.pending[&key].woken);
+    assert_eq!(stream.lighting.jobs.scan.front(), Some(&(key, revision)));
     assert!(stream.lighting.waiters.inputs()[&dependency].contains(&key));
 }
 

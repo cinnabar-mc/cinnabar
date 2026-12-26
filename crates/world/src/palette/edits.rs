@@ -23,6 +23,20 @@ pub(super) struct PaletteEdits {
 }
 
 impl PaletteEdits {
+    /// Dead slots can still name an index that now belongs to another value.
+    fn slot_for(&self, palette: &super::Palette, runtime_id: u32) -> Option<usize> {
+        let index = palette
+            .values
+            .iter()
+            .position(|&value| value == runtime_id)?;
+        if self.direct {
+            return Some(index);
+        }
+        self.slots
+            .iter()
+            .position(|slot| slot.count != 0 && usize::from(slot.palette_index) == index)
+    }
+
     /// Adopts counts from a verified canonical representation without visiting cells again.
     pub(super) fn new(counts: Vec<u16>) -> Self {
         debug_assert!((1..=BLOCKS_PER_SUB_CHUNK).contains(&counts.len()));
@@ -66,6 +80,53 @@ impl PaletteEdits {
 }
 
 impl PalettedStorage {
+    /// Returns `None` without changing the layer when a batch needs normalization.
+    pub(super) fn patch_batch(&mut self, updates: &[(usize, u32)]) -> Option<bool> {
+        // Bound duplicate and slot-delta checks to a small stack buffer.
+        const MAX_PATCHES: usize = 16;
+        if updates.len() > MAX_PATCHES {
+            return None;
+        }
+        let mut patches = [(0, 0, 0); MAX_PATCHES];
+        let mut len = 0;
+        for (i, &(linear, value)) in updates.iter().enumerate() {
+            if updates[i + 1..].iter().any(|&(cell, _)| cell == linear)
+                || self.palette.get(self.palette_index(linear)?)? == value
+            {
+                continue;
+            }
+            let destination = self.edits.as_ref()?.slot_for(&self.palette, value)?;
+            patches[len] = (linear, self.physical_index(linear)?, destination);
+            len += 1;
+        }
+        if len == 0 {
+            return Some(false);
+        }
+        let patches = &patches[..len];
+        let edits = self.edits.as_mut()?;
+        // Swaps can remove the last use of a slot and restore it in the same batch.
+        for &(_, source, _) in patches {
+            let count = usize::from(edits.slots[source].count);
+            if count <= len
+                && count
+                    == patches
+                        .iter()
+                        .filter(|(_, from, _)| *from == source)
+                        .count()
+                && !patches.iter().any(|&(_, _, to)| to == source)
+            {
+                return None;
+            }
+        }
+        edits.canonical_words.take();
+        for &(linear, source, destination) in patches {
+            edits.slots[source].count -= 1;
+            edits.slots[destination].count += 1;
+            write_palette_index(&mut self.words, self.bits_per_index, linear, destination);
+        }
+        Some(true)
+    }
+
     /// Changes one physical word and live palette bookkeeping, preserving canonical survivor order.
     pub(super) fn patch_edit(&mut self, linear: usize, runtime_id: u32) {
         let source = self
@@ -74,18 +135,7 @@ impl PalettedStorage {
         let edits = self.edits.as_mut().expect("verified editable palette");
         edits.canonical_words.take();
         let source_index = usize::from(edits.slots[source].palette_index);
-        let destination = self
-            .palette
-            .values
-            .iter()
-            .position(|&value| value == runtime_id)
-            .map(|index| {
-                edits
-                    .slots
-                    .iter()
-                    .position(|slot| slot.count != 0 && usize::from(slot.palette_index) == index)
-                    .expect("every live palette entry has one physical slot")
-            });
+        let destination = edits.slot_for(&self.palette, runtime_id);
         edits.slots[source].count -= 1;
         let removed = edits.slots[source].count == 0;
         if removed || destination.is_none() {

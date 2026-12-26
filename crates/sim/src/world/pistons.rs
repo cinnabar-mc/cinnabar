@@ -111,6 +111,17 @@ impl PaletteWorld<'_> {
             else {
                 continue;
             };
+            // Attached blocks stand one cell off either way. Distant pistons leave no trace, so
+            // they cannot use up the query's chunks.
+            let within_reach = |attached: &[i32; 3]| {
+                (0..3).all(|axis| {
+                    (floor[axis].saturating_sub(2)..=ceiling[axis].saturating_add(2))
+                        .contains(&attached[axis])
+                })
+            };
+            if !actor.piston_attached().iter().any(within_reach) {
+                continue;
+            }
             let column = ChunkKey::new(self.dimension, key.x >> 4, key.z >> 4);
             if self.store.collision_revision(column).is_none() {
                 continue;

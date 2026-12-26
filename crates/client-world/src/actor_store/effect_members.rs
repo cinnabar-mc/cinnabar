@@ -11,6 +11,8 @@ use super::{ActorSnapshot, entities, mob_effect_particles::shows_mob_effects};
 pub(super) struct EffectMembers {
     pub blocks: BTreeSet<u64>,
     pub ropes: BTreeSet<u64>,
+    hook_owner: BTreeMap<u64, i64>,
+    owned_hooks: BTreeSet<(i64, u64)>,
     pub tridents: BTreeSet<u64>,
     pub crystals: BTreeSet<u64>,
     pub dragons: BTreeSet<u64>,
@@ -36,6 +38,12 @@ impl EffectMembers {
             actor.status.sleep_rotation = None;
         }
         self.collidable.update(actor);
+        if class == NativeEntityClass::FishingHook {
+            let owner = entities::metadata_i64(actor, ActorDataKey::Owner.wire_value());
+            self.set_hook_owner(runtime, owner);
+        } else if self.ropes.contains(&runtime) {
+            self.set_hook_owner(runtime, None);
+        }
         set(
             &mut self.paintings,
             runtime,
@@ -74,10 +82,33 @@ impl EffectMembers {
         );
     }
 
+    /// Keeps each hook distinct when several hooks share an owner.
+    fn set_hook_owner(&mut self, runtime: u64, owner: Option<i64>) {
+        if self.hook_owner.get(&runtime).copied() == owner {
+            return;
+        }
+        if let Some(previous) = self.hook_owner.remove(&runtime) {
+            self.owned_hooks.remove(&(previous, runtime));
+        }
+        if let Some(owner) = owner {
+            self.hook_owner.insert(runtime, owner);
+            self.owned_hooks.insert((owner, runtime));
+        }
+    }
+
+    /// Includes hooks whose owner has not spawned yet.
+    pub fn has_fishing_hook(&self, owner: i64) -> bool {
+        self.owned_hooks
+            .range((owner, 0)..=(owner, u64::MAX))
+            .next()
+            .is_some()
+    }
+
     /// Removes every membership for an actor lifetime that has ended.
     pub fn remove(&mut self, runtime: u64) {
         self.blocks.remove(&runtime);
         self.ropes.remove(&runtime);
+        self.set_hook_owner(runtime, None);
         self.tridents.remove(&runtime);
         self.crystals.remove(&runtime);
         self.dragons.remove(&runtime);

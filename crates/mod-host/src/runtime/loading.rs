@@ -150,7 +150,7 @@ impl Instance {
         let mut store = Store::new(pre.engine(), state);
         let (exports, last_fuel) = Self::initialize(&pre, &mut store)?;
         Ok(Self {
-            store,
+            store: suspension::InstanceStore::new(store),
             pre,
             exports,
             status: InstanceStatus::Running,
@@ -173,6 +173,11 @@ impl Instance {
     ) -> Result<(exports::Exports, u64)> {
         // Fresh memory starts from admitted controls, without edits owned by the old guest.
         let state = store.data_mut();
+        state.imports_clock = pre
+            .component()
+            .component_type()
+            .imports(pre.engine())
+            .any(|(name, _)| name.split('@').next() == Some("cinnabar:extension/clock"));
         state.controls.panel = state
             .controls
             .bundle

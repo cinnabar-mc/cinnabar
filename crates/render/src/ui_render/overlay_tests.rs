@@ -117,6 +117,7 @@ fn identical_frames_retry_a_failed_model_depth_surface() {
         dimension: TextureDimension::D2,
         format: super::super::composite::UI_LAYER_FORMAT,
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let layer_view = texture.create_view(&TextureViewDescriptor::default());

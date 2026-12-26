@@ -27,13 +27,7 @@ impl LocalPhysicsController {
         if tick == 0 || tick >= state.tick {
             return TimelineSlot::Live;
         }
-        let retained = self.retained.history.state_at(tick).is_some()
-            && self
-                .retained
-                .sample_history
-                .iter()
-                .any(|sample| sample.tick == tick);
-        if retained {
+        if self.retains_tick(tick) {
             TimelineSlot::Rewind(tick)
         } else {
             TimelineSlot::Stale
@@ -49,11 +43,7 @@ impl LocalPhysicsController {
     pub(in crate::movement) fn retains_tick(&self, tick: u64) -> bool {
         tick != 0
             && self.retained.history.state_at(tick).is_some()
-            && self
-                .retained
-                .sample_history
-                .iter()
-                .any(|sample| sample.tick == tick)
+            && self.sample_at(tick).is_some()
     }
 
     /// Replaces the live velocity (`SetActorMotion`) and keeps a stamped replacement with the

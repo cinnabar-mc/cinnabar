@@ -144,3 +144,76 @@ fn empty_display_ignores_unused_display_name_and_criteria() {
     assert_eq!(store.retained_text_bytes(), 0);
     assert_eq!(store.diagnostics().text_field_rejections, 0);
 }
+
+#[test]
+fn below_name_index_preserves_entry_order_and_only_tracks_its_own_changes() {
+    let mut store = populated();
+    let player = ScoreOwner::Player(7);
+    let entity = ScoreOwner::Entity(7);
+    let fake = ScoreOwner::FakePlayer("Amber".into());
+    let batch = |entries: Vec<ScoreEntry>| ScoreboardEvent::Scores {
+        entries: entries.into(),
+    };
+    assert_eq!(store.below_name_revision(), 0);
+    store.apply(3, display("belowname", "round", 0)).unwrap();
+    assert_eq!(store.below_name_for_owner(&fake).unwrap().0, 42);
+    let revision = store.below_name_revision();
+    store.apply(4, display("sidebar", "time", 0)).unwrap();
+    store
+        .apply(
+            5,
+            batch(vec![
+                score("time", 7, 12, player.clone()),
+                score("round", 7, 42, fake.clone()),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(store.below_name_revision(), revision);
+    store
+        .apply(
+            6,
+            batch(vec![
+                score("round", 7, 17, player.clone()),
+                score("round", -1, 9, player.clone()),
+                score("round", 2, 8, player.clone()),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(store.below_name_revision(), revision + 1);
+    assert_eq!(store.below_name_for_owner(&fake), None);
+    assert_eq!(store.below_name_for_owner(&player).unwrap().0, 9);
+    store
+        .apply(7, batch(vec![score("round", -1, 10, entity.clone())]))
+        .unwrap();
+    assert_eq!(store.below_name_for_owner(&player).unwrap().0, 8);
+    assert_eq!(store.below_name_for_owner(&entity).unwrap().0, 10);
+    store
+        .apply(
+            8,
+            batch(vec![ScoreEntry {
+                action: ScoreAction::RemoveFromAll,
+                ..removed("", 2)
+            }]),
+        )
+        .unwrap();
+    assert_eq!(store.below_name_for_owner(&player).unwrap().0, 17);
+    let revision = store.below_name_revision();
+    let mut rename = display("list", "round", 0);
+    if let ScoreboardEvent::DisplayObjective { display_name, .. } = &mut rename {
+        *display_name = "Rounds".into();
+    }
+    store.apply(9, rename).unwrap();
+    assert_eq!(store.below_name_revision(), revision + 1);
+    assert_eq!(
+        store.below_name_for_owner(&player),
+        Some((17, "Rounds".into()))
+    );
+    let next = store.next_session();
+    assert_eq!(next.below_name_revision(), revision + 2);
+    assert_eq!(next.below_name_for_owner(&player), None);
+    store.apply(10, display("belowname", "", 0)).unwrap();
+    assert_eq!(store.below_name_revision(), revision + 2);
+    assert_eq!(store.below_name_for_owner(&player), None);
+    store.clear();
+    assert_eq!(store.below_name_revision(), revision + 2);
+}

@@ -134,6 +134,7 @@ fn non_mesh_execution_keeps_every_existing_bin_and_entity_order() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let target = texture.create_view(&Default::default());

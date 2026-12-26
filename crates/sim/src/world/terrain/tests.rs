@@ -351,6 +351,9 @@ fn piston_arm_collision_follows_owner_progress() {
         collision: true,
         selection: false,
     };
+    let mut cache = crate::ColliderCache::default();
+    store.mark_chunk_loaded(ChunkKey::new(0, 0, -1)).unwrap();
+    store.mark_chunk_loaded(ChunkKey::new(0, 1, -1)).unwrap();
     // Expanding for two ticks extends the arm; retracting for one draws it half a block in.
     for (state, ticks, shift) in [(1_i8, 2, 0.0), (3, 1, -0.5)] {
         let mut root = NbtCompound::default();
@@ -366,6 +369,24 @@ fn piston_arm_collision_follows_owner_progress() {
             .set_simulation_tick(store.simulation_tick() + ticks)
             .unwrap();
         let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+        use crate::CollisionWorld;
+        let query = Aabb::new(Vec3::new(15.5, 0.1, 0.1), Vec3::new(16.9, 0.9, 0.9));
+        let mut direct = Vec::new();
+        let mut cached = Vec::new();
+        world
+            .visit_colliders(query, &mut |shape| {
+                direct.push(shape);
+                std::ops::ControlFlow::Continue(())
+            })
+            .unwrap();
+        world
+            .visit_colliders_cached(query, Vec3::ONE, &mut cache, &mut |shape| {
+                cached.push(shape);
+                std::ops::ControlFlow::Continue(())
+            })
+            .unwrap();
+        assert!(!direct.is_empty());
+        assert_eq!(cached, direct);
         let sample = TerrainSampler::default()
             .sample(&world, [16, 0, 0], [1, 1, 1], collision, 64)
             .unwrap();

@@ -68,12 +68,12 @@ pub(super) fn observe_use_target(
                 let origin = vector(pick.origin);
                 let hit = if trigger == ItemUseTrigger::PlayerInput {
                     if liquids {
-                        pick.hits.liquid
+                        pick.liquid_hit()
                     } else {
                         pick.hits.ordinary
                     }
                 } else {
-                    super::pick::refresh(world, pick, liquids, state, reach, stream.authority())?
+                    super::pick::refresh(world, &pick, liquids, state, reach, stream.authority())?
                 };
                 let Some(hit) = hit else {
                     return Ok(None);

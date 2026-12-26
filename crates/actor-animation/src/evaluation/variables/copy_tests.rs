@@ -3,6 +3,47 @@
 use super::*;
 
 #[test]
+fn sparse_inheritance_and_isolation_preserve_live_slots() {
+    let layout = VariableLayout {
+        variable_count: 100_000,
+        temp_count: 40_000,
+        ..Default::default()
+    };
+    let mut variables = layout.fresh(7);
+    variables.set_string(Some(99_999), "last");
+    variables.set(Some(0), -0.0);
+    variables.set(Some(64), 1.0);
+    variables.clear(Some(64));
+    variables
+        .store(Place::Temporary(39_999), MolangValue::ActorReference(42))
+        .unwrap();
+    {
+        let mut layer = variables.isolate();
+        layer.clear_temporaries();
+        layer
+            .store(Place::Temporary(0), MolangValue::Number(3.0))
+            .unwrap();
+    }
+    assert_eq!(variables.buffers.live_temps, [39_999]);
+    assert_eq!(
+        variables.read(Place::Temporary(39_999)),
+        Some(MolangValue::ActorReference(42))
+    );
+    assert_eq!(variables.read(Place::Temporary(0)), None);
+    super::super::selection_work::take();
+    let values = variables.assigned_variables().collect::<Vec<_>>();
+    assert_eq!(super::super::selection_work::take().inherited, 3);
+    assert_eq!(values[0].1.number().to_bits(), (-0.0f32).to_bits());
+    assert_eq!(
+        values,
+        [
+            (0, MolangValue::Number(-0.0)),
+            (99_999, MolangValue::String(Arc::from("last")))
+        ]
+    );
+}
+
+#[test]
 fn copying_warm_sparse_variables_visits_only_assigned_slots() {
     let layout = VariableLayout {
         variable_count: 100_000,

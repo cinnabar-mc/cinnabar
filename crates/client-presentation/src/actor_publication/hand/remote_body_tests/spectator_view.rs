@@ -119,7 +119,7 @@ fn actors_animate_for_the_watched_players_view() {
                 renders_game: true,
                 hide_hand: true,
                 remote_emotes: Vec::new(),
-                remote_hats: Vec::new(),
+                remote_hats: Default::default(),
                 custom_emote: None,
             },
             |_| {},

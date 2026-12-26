@@ -341,7 +341,7 @@ pub(crate) fn advance_actor_frame(
         #[cfg(target_arch = "wasm32")]
         remote_emotes: Vec::new(),
         #[cfg(target_arch = "wasm32")]
-        remote_hats: Vec::new(),
+        remote_hats: Default::default(),
         custom_emote: ui
             .as_deref()
             .and_then(|ui| ui.emotes().playback())

@@ -158,7 +158,7 @@ pub(super) fn maintain_block_use(
             &mut context,
             &mut runtime,
             &selection,
-            pick,
+            &pick,
             &state,
             input_mode,
             trigger,

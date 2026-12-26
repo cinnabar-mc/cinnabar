@@ -214,6 +214,7 @@ fn metal_deferred_pass_markers_emit_readable_timestamps() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
@@ -322,6 +323,7 @@ fn metal_depth_resolve_uses_owned_pass_queries_without_extra_passes() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let depth = ViewDepthStencilTexture::new(
@@ -424,6 +426,7 @@ impl SpinWork {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         let buffer = |usage| {

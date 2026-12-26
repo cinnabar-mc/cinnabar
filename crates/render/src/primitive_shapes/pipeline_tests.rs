@@ -49,6 +49,7 @@ fn primitive_text_material_modes_keep_depth_background_and_facing() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     gpu.queue.write_texture(
@@ -189,7 +190,7 @@ fn shapes_and_text_preserve_the_scene_sample_count_in_each_material_mode() {
                         Key {
                             msaa,
                             format,
-                            gamma: format.is_srgb(),
+                            gamma: format.has_srgb_suffix(),
                             mode,
                         },
                         &mut pipeline,

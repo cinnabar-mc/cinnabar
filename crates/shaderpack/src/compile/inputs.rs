@@ -83,9 +83,7 @@ pub(super) fn validate(
 pub(super) fn module_info(
     module: &Module,
 ) -> Result<ModuleInfo, Box<naga::WithSpan<ValidationError>>> {
-    Validator::new(ValidationFlags::all(), Capabilities::all())
-        .validate(module)
-        .map_err(Box::new)
+    Validator::new(ValidationFlags::all(), Capabilities::all()).validate(module)
 }
 
 /// Removes stores into unread private globals, including synthetic varying-unpacking copies.

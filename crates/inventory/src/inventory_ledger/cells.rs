@@ -190,6 +190,8 @@ impl Cells {
     pub(super) fn shares_presentation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.player, &other.player)
             && Arc::ptr_eq(&self.storage, &other.storage)
+            && Arc::ptr_eq(&self.armor, &other.armor)
+            && self.offhand == other.offhand
             && Arc::ptr_eq(&self.craft, &other.craft)
             && self.created_output == other.created_output
     }

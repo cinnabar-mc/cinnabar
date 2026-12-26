@@ -296,7 +296,7 @@ fn additive_actor_material_adds_rgb_even_when_texture_alpha_is_zero() {
         blend.color.dst_factor,
         bevy::render::render_resource::BlendFactor::One
     );
-    let srgb = target.format.is_srgb();
+    let srgb = target.format.has_srgb_suffix();
     let gamma = fragment.shader_defs.iter().any(
         |define| matches!(define, ShaderDefVal::Bool(name, true) if name == "ACTOR_GAMMA_BLEND"),
     );
@@ -379,7 +379,7 @@ fn alpha_weighted_additive_actor_preserves_destination_and_fades_source() {
         blend.color.dst_factor,
         bevy::render::render_resource::BlendFactor::One
     );
-    let srgb = target.format.is_srgb();
+    let srgb = target.format.has_srgb_suffix();
     let gamma = fragment.shader_defs.iter().any(
         |define| matches!(define, ShaderDefVal::Bool(name, true) if name == "ACTOR_GAMMA_BLEND"),
     );
@@ -443,7 +443,11 @@ fn actor_material_black_plate_blends_encoded_destination_channels() {
         )
         .unwrap();
     let fragment = descriptor.fragment.unwrap();
-    let srgb = fragment.targets[0].as_ref().unwrap().format.is_srgb();
+    let srgb = fragment.targets[0]
+        .as_ref()
+        .unwrap()
+        .format
+        .has_srgb_suffix();
     let gamma = fragment.shader_defs.iter().any(
         |define| matches!(define, ShaderDefVal::Bool(name, true) if name == "ACTOR_GAMMA_BLEND"),
     );
@@ -511,7 +515,11 @@ fn always_passing_depth_materials_ignore_occluders_and_draw_after_opaque_geometr
         let gamma = fragment.shader_defs.iter().any(
             |define| matches!(define, ShaderDefVal::Bool(name, true) if name == "ACTOR_GAMMA_BLEND"),
         );
-        let srgb = fragment.targets[0].as_ref().unwrap().format.is_srgb();
+        let srgb = fragment.targets[0]
+            .as_ref()
+            .unwrap()
+            .format
+            .has_srgb_suffix();
         assert_eq!((gamma, srgb), (depth_always, !depth_always));
         let depth = descriptor.depth_stencil.unwrap();
         assert_eq!(depth.depth_write_enabled, Some(true));
@@ -574,7 +582,7 @@ fn ordinary_dissolve_color_finishes_before_depth_writing_transparency() {
             .as_ref()
             .unwrap()
             .format
-            .is_srgb()
+            .has_srgb_suffix()
     );
 }
 

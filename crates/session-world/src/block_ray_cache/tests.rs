@@ -258,3 +258,21 @@ fn a_world_or_registry_change_retires_cached_results() {
     assert_ne!(after, before);
     assert_eq!(entries(&cache), 3);
 }
+
+#[test]
+fn cached_and_fresh_rays_preserve_when_liquid_targeting_can_change_the_hit() {
+    let fixture = fixture();
+    let ids = fixture.ids();
+    let cache = BlockRayCache::default();
+    for _ in 0..2 {
+        for (eye, direction) in [(Vec3::new(4.5, 9.5, 8.5), UP), (EYE, TO_WATER)] {
+            let picks = fixture.picks(&cache, PickContext::default(), 1, &ids);
+            let actual = picks.ray_prefix(eye, direction, 5.7, 3.0);
+            let alternate = fixture
+                .uncached(liquids(), &ids)
+                .block_interaction_ray_prefix_current(eye, direction, 5.7, 3.0);
+            assert_eq!(picks.liquid_sensitive(), direction == TO_WATER);
+            assert_eq!(actual == alternate, !picks.liquid_sensitive());
+        }
+    }
+}

@@ -130,16 +130,16 @@ impl Store {
         resources.instances.retain(|_, instance| !matches!(instance.anchor, Anchor::Entity(anchor) if removed.contains(&anchor.entity)));
         clips::reconcile(&mut resources);
         resources.instance_revision += 1;
-        self.install(resources);
+        self.install(resources, &Default::default());
         self.staged = None;
         Ok(())
     }
 
     /// Issues owner-scoped references to the bounded current observation set atomically.
     pub fn observe_entities(&mut self) -> Result<Vec<(Handle, EntityKey)>, DrawError> {
-        let current = self.base();
+        let current = self.current();
         let mut result = Vec::new();
-        for key in self.entity_candidates.clone() {
+        for &key in &self.entity_candidates {
             let handle = if let Some((handle, _)) =
                 current.entities.iter().find(|(_, known)| **known == key)
             {
@@ -149,22 +149,17 @@ impl Store {
             };
             result.push((handle, key));
         }
-        self.edit(
-            result.len() * std::mem::size_of::<EntityKey>(),
-            |resources| {
-                let previous = resources.entities.len();
-                for (handle, key) in &result {
-                    resources.entities.insert(*handle, *key);
+        self.edit(result.len() * std::mem::size_of::<EntityKey>(), |stage| {
+            for &(handle, key) in &result {
+                if !stage.resources.entities.contains_key(&handle) {
+                    stage.writes.push(Write::Entity(handle, Some(key)));
                 }
-                if resources.entities.len() > mod_api::MAX_DRAW_ENTITIES {
-                    return Err(error(ErrorCode::BudgetExceeded, "entity handles"));
-                }
-                if resources.entities.len() != previous {
-                    resources.instance_revision += 1;
-                }
-                Ok(())
-            },
-        )?;
+            }
+            if stage.resources.entities.len() + stage.writes.len() > mod_api::MAX_DRAW_ENTITIES {
+                return Err(error(ErrorCode::BudgetExceeded, "entity handles"));
+            }
+            Ok(())
+        })?;
         Ok(result)
     }
 }

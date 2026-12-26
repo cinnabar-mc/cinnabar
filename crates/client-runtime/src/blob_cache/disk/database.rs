@@ -6,6 +6,7 @@ use std::{collections::BTreeSet, path::Path};
 pub(super) const BLOBS: TableDefinition<u64, &[u8]> = TableDefinition::new("blobs-v1");
 // Length and a persisted logical access timestamp; survives wall-clock changes and restarts.
 pub(super) const ACCESS: TableDefinition<u64, (u64, u64)> = TableDefinition::new("access-v1");
+pub(super) type ReadBatch = redb::ReadOnlyTable<u64, &'static [u8]>;
 const RECORD_BYTES: u64 = 32;
 const PAGE_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
@@ -20,6 +21,9 @@ pub(super) struct Store {
     pub(super) index: HashMap<u64, Entry>,
     pub(super) ages: BTreeSet<(u64, u64)>, // Access stamp, then hash for ties.
     cap: u64,
+    compact_above: u64,
+    #[cfg(test)]
+    pub(super) read_batches: std::cell::Cell<usize>,
     pub(super) bytes: u64,
 }
 
@@ -40,6 +44,9 @@ impl Store {
             index: HashMap::new(),
             ages: BTreeSet::new(),
             cap,
+            compact_above: next_compaction(cap, 0),
+            #[cfg(test)]
+            read_batches: Default::default(),
             bytes: 0,
         };
         let read = store.db.begin_read()?;
@@ -74,13 +81,24 @@ impl Store {
         self.bytes += entry.bytes + RECORD_BYTES;
     }
 
-    /// Reads one bounded body; hash validation and memory admission happen outside the database.
+    /// The table holds redb's read transaction open until the batch ends.
+    pub(super) fn read_batch(&self) -> Result<ReadBatch> {
+        #[cfg(test)]
+        self.read_batches.set(self.read_batches.get() + 1);
+        Ok(self.db.begin_read()?.open_table(BLOBS)?)
+    }
+
+    /// Opens a standalone snapshot for tests that inspect a single committed body.
+    #[cfg(test)]
     pub(super) fn read(&self, hash: u64) -> Result<Option<Arc<[u8]>>> {
+        self.read_in(&self.read_batch()?, hash)
+    }
+
+    /// Checks the indexed size before copying a body out of the snapshot.
+    pub(super) fn read_in(&self, table: &ReadBatch, hash: u64) -> Result<Option<Arc<[u8]>>> {
         let Some(entry) = self.index.get(&hash) else {
             return Ok(None);
         };
-        let read = self.db.begin_read()?;
-        let table = read.open_table(BLOBS)?;
         let Some(value) = table.get(hash)? else {
             return Ok(None);
         };
@@ -136,7 +154,25 @@ impl Store {
                     entry.stamp = stamp;
                 }
             }
-            while self.bytes > self.cap / 4 || self.index.len() > MAX_DISK_ENTRIES {
+            // Trim only the dimension under pressure. A single large body can use the entire tier.
+            let high = self.cap / 4;
+            let low = high - high / 8;
+            let byte_target = if self.bytes > high
+                && self
+                    .ages
+                    .last()
+                    .is_some_and(|(_, hash)| self.index[hash].bytes + RECORD_BYTES <= low)
+            {
+                low
+            } else {
+                high
+            };
+            let entry_target = if self.index.len() > MAX_DISK_ENTRIES {
+                MAX_DISK_ENTRIES - MAX_DISK_ENTRIES / 8
+            } else {
+                MAX_DISK_ENTRIES
+            };
+            while self.bytes > byte_target || self.index.len() > entry_target {
                 let (_, hash) = self.ages.pop_first().expect("nonempty blob cache");
                 let entry = self.index.remove(&hash).expect("selected victim");
                 self.bytes -= entry.bytes + RECORD_BYTES;
@@ -149,9 +185,18 @@ impl Store {
         Ok(evicted)
     }
 
-    /// Reclaims freed pages before growth uses the physical transaction headroom.
-    pub(super) fn compact(&mut self) -> Result<()> {
+    /// Retry only after meaningful growth, even if redb could not shrink the file.
+    pub(super) fn compact_if_needed(&mut self, path: &Path) -> Result<bool> {
+        if std::fs::metadata(path)?.len() <= self.compact_above {
+            return Ok(false);
+        }
         self.db.compact()?;
-        Ok(())
+        self.compact_above = next_compaction(self.cap, std::fs::metadata(path)?.len());
+        Ok(true)
     }
+}
+
+/// Require new allocations after an ineffective compaction, with half the file reserved for growth.
+pub(super) fn next_compaction(cap: u64, remaining: u64) -> u64 {
+    (cap / 2).max(remaining.saturating_add(cap / 16))
 }

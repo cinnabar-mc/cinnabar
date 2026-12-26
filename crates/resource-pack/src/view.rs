@@ -67,9 +67,7 @@ impl LayeredPackView {
     /// Returns a bounded read and its layer index, counting from the highest priority pack.
     #[must_use]
     pub fn read_capped_with_layer(&self, path: &str, limit: u64) -> Option<(usize, Box<[u8]>)> {
-        if let Some(dependencies) = &self.dependencies {
-            dependencies.file(path, limit);
-        }
+        self.track_file(path, limit);
         self.stack
             .packs()
             .iter()
@@ -93,9 +91,7 @@ impl LayeredPackView {
         path: &'a str,
         limit: u64,
     ) -> impl DoubleEndedIterator<Item = Box<[u8]>> + 'a {
-        if let Some(dependencies) = &self.dependencies {
-            dependencies.file(path, limit);
-        }
+        self.track_file(path, limit);
         self.stack
             .packs()
             .iter()
@@ -108,6 +104,13 @@ impl LayeredPackView {
             pack,
             dependencies: self.dependencies.as_ref(),
         })
+    }
+
+    /// Records an exact deferred read, including a missing file or a rejected override.
+    pub fn track_file(&self, path: &str, limit: u64) {
+        if let Some(dependencies) = &self.dependencies {
+            dependencies.file(path, limit);
+        }
     }
 
     /// Records that a later consumer may read any file under `prefix` after compilation ends.
@@ -137,12 +140,17 @@ impl LayeredPackView {
         paths.into_iter().collect()
     }
 
-    /// Lists only matching suffixes, recording that filtered namespace as the dependency.
-    #[must_use]
-    pub fn list_with_suffixes(&self, prefix: &str, suffixes: &[&str]) -> Vec<&str> {
+    /// Records a filtered name set independently of the layer that supplies each file.
+    pub fn track_directory_with_suffixes(&self, prefix: &str, suffixes: &[&str]) {
         if let Some(dependencies) = &self.dependencies {
             dependencies.directory_with_suffixes(prefix, suffixes);
         }
+    }
+
+    /// Lists only matching suffixes, recording that filtered namespace as the dependency.
+    #[must_use]
+    pub fn list_with_suffixes(&self, prefix: &str, suffixes: &[&str]) -> Vec<&str> {
+        self.track_directory_with_suffixes(prefix, suffixes);
         let mut paths = BTreeSet::new();
         for pack in self.stack.packs() {
             paths.extend(

@@ -110,6 +110,7 @@ fn raster_levels(gpu: &Gpu, mode: Mode, scene: &[u8], shapes: &[Shape], pruned: 
             dimension: wgpu::TextureDimension::D2,
             format: mode.format(),
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
         wgpu::util::TextureDataOrder::LayerMajor,
@@ -124,6 +125,7 @@ fn raster_levels(gpu: &Gpu, mode: Mode, scene: &[u8], shapes: &[Shape], pruned: 
         dimension: wgpu::TextureDimension::D2,
         format: PYRAMID_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let output = device.create_texture(&wgpu::TextureDescriptor {
@@ -134,6 +136,7 @@ fn raster_levels(gpu: &Gpu, mode: Mode, scene: &[u8], shapes: &[Shape], pruned: 
         dimension: wgpu::TextureDimension::D2,
         format: mode.format(),
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {

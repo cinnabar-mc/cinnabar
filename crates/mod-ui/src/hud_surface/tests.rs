@@ -11,7 +11,7 @@ use ui_engine::{
     text_metrics::TextMetrics,
 };
 
-const OWNER: PanelUiOwner = PanelUiOwner::Environment(0);
+pub(super) const OWNER: PanelUiOwner = PanelUiOwner::Environment(0);
 const OTHER: PanelUiOwner = PanelUiOwner::Environment(1);
 
 struct NoImages;
@@ -24,7 +24,7 @@ impl RemoteSource for NoImages {
 
 /// The real engine with an empty atlas and a small redistributable font fixture.
 pub(crate) struct Harness {
-    engine: FormEngine,
+    pub(super) engine: FormEngine,
     font: Arc<assets::RuntimeFontCatalog>,
     layouts: ui::TextLayoutCache,
     pub nodes: Vec<UiNode>,
@@ -53,8 +53,19 @@ impl Harness {
 
     /// Paints the gameplay layers, or the open panel, at a 1280 by 720 window and GUI scale 2.
     pub fn paint(&mut self, ui: &mut ModUi, panel: bool) {
-        self.nodes.clear();
         let icon = self.icon;
+        self.with_frame(|engine, frame| {
+            if panel {
+                ui.paint_mod_panel_with_icons(Some(engine), frame, &|_, _| icon);
+            } else {
+                ui.paint_hud_surfaces(Some(engine), frame, &|_, _| icon);
+            }
+        });
+    }
+
+    /// Runs one preparation against the harness's stable font and engine.
+    pub(super) fn with_frame(&mut self, draw: impl FnOnce(&FormEngine, &mut PaintFrame<'_>)) {
+        self.nodes.clear();
         let mut next = 1;
         let mut frame = PaintFrame {
             layouts: &mut self.layouts,
@@ -74,11 +85,7 @@ impl Harness {
             next: &mut next,
             renderers: &mut [],
         };
-        if panel {
-            ui.paint_mod_panel_with_icons(Some(&self.engine), &mut frame, &|_, _| icon);
-        } else {
-            ui.paint_hud_surfaces(Some(&self.engine), &mut frame, &|_, _| icon);
-        }
+        draw(&self.engine, &mut frame);
     }
 
     /// Painted rectangles as `[left, top, right, bottom]`, in logical pixels.
@@ -115,7 +122,7 @@ fn rect(offset: [f64; 2], bindings: Value) -> Value {
 
 /// A HUD surface with three cards: `#a` moves the first, `#b` the second, and the third is
 /// an item icon. A world label follows `#tag`.
-fn surface(bindings: Value) -> Arc<Surface> {
+pub(super) fn surface(bindings: Value) -> Arc<Surface> {
     Arc::new(
         serde_json::from_value(json!({
             "screen":"hud.root",
@@ -140,7 +147,7 @@ fn surface(bindings: Value) -> Arc<Surface> {
 }
 
 /// Publishes `surface` for `owner` at `revision` with full actor authority; whether any changed.
-fn publish(ui: &mut ModUi, layers: &[(PanelUiOwner, u64, &Arc<Surface>)]) -> bool {
+pub(super) fn publish(ui: &mut ModUi, layers: &[(PanelUiOwner, u64, &Arc<Surface>)]) -> bool {
     ui.set_hud_surfaces(
         layers
             .iter()

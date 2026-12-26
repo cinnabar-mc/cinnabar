@@ -172,6 +172,35 @@ fn low_poses_fit_a_one_block_gap_that_standing_does_not() {
     assert!(pose_fits(&world, feet, MovementMode::Swimming, false, current).unwrap());
 }
 
+/// A player standing inside scaffolding has room to stand up.
+#[test]
+fn scaffolding_around_the_feet_leaves_room_to_stand() {
+    let world = Solids {
+        boxes: vec![(unit_block(), [0, 0, 0])],
+        flags: BlockPhysicsFlags::SCAFFOLDING,
+    };
+    let fits = |feet| {
+        let feet = Vec3::new(0.5, feet, 0.5);
+        pose_fits(
+            &world,
+            feet,
+            MovementMode::Walking,
+            false,
+            SneakProfile::Current,
+        )
+        .unwrap()
+    };
+    assert!(fits(0.0));
+    assert!(fits(-1.0));
+    let stone = Solids {
+        flags: BlockPhysicsFlags::default(),
+        ..world
+    };
+    let feet = Vec3::new(0.5, 0.0, 0.5);
+    let standing = MovementMode::Walking;
+    assert!(!pose_fits(&stone, feet, standing, false, SneakProfile::Current).unwrap());
+}
+
 #[test]
 fn scaffolding_supports_from_above_and_is_passable_when_sneaking_or_beside() {
     let world = Solids {

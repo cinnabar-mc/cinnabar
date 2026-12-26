@@ -232,11 +232,42 @@ impl ParticleWorld for Shore {
 }
 
 #[test]
+fn only_compiled_water_queries_sample_the_world() {
+    #[derive(Default)]
+    struct Counted(std::cell::Cell<usize>);
+    impl ParticleWorld for Counted {
+        fn solid_boxes(&self, _: [f32; 3], _: [f32; 3], _: &mut Vec<[f32; 6]>) {}
+        fn light(&self, _: [i32; 3]) -> (u8, u8) {
+            (0, 15)
+        }
+        fn fluid(&self, _: [i32; 3]) -> Fluid {
+            self.0.set(self.0.get() + 1);
+            Fluid::Water
+        }
+    }
+    for (query, expected) in [
+        ("v.is_in_water", 0),
+        ("query.is_in_water_or_rain", 0),
+        ("Q.IS_IN_WATER", 1),
+        ("query.is_in_water", 1),
+    ] {
+        let mut effect = emitter(serde_json::json!({
+            "minecraft:particle_lifetime_expression": {"max_lifetime": 10, "expiration_expression": query}
+        }));
+        let world = Counted::default();
+        update(&mut effect, 0.01, &world);
+        assert_eq!(world.0.get(), expected, "{query}");
+        assert_eq!(effect.particles.is_empty(), expected == 1, "{query}");
+    }
+}
+
+#[test]
 fn an_effect_is_in_the_block_it_is_drawn_in() {
     // 32-bit positions are 1/64 block apart here, so all of these round to the shore.
     for (remainder, wet) in [(-0.004, true), (0.0, false), (0.004, false)] {
         let mut effect = emitter(serde_json::json!({
-            "minecraft:particle_expire_if_in_blocks": ["minecraft:water"]
+            "minecraft:particle_expire_if_in_blocks": ["minecraft:water"],
+            "minecraft:particle_initialization": {"per_update_expression": "v.wet = query.is_in_water;"}
         }));
         effect.place([150_000.0, 64.5, 0.5], [remainder, 0.0, 0.0], effect.basis);
         (effect.particles[0].pos, effect.particles[0].remainder) = (effect.pos, effect.remainder);

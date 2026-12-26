@@ -320,7 +320,7 @@ impl Emitter {
         let def = Arc::clone(&self.def);
         let local = def.emitter.local_position;
         // Actor-bound emitters keep the actor's water fact rather than their locator's cell.
-        if self.actor_attachment.is_none() {
+        if def.reads_in_water && self.actor_attachment.is_none() {
             let fluid = world.fluid(cell(self.pos, self.remainder));
             self.queries.is_in_water = f32::from(fluid == Fluid::Water);
         }

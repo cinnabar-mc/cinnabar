@@ -167,10 +167,11 @@ pub(super) fn sample_clips_reused<'a>(
                 _ => {}
             }
         }
-        if let Some(cacheable) = budget.static_draw.as_mut() {
-            *cacheable &= weighted.blend.is_none()
-                && clip.loop_mode != EntityAnimationLoop::Once
-                && clip.anim_time_update.is_none();
+        if weighted.blend.is_some()
+            || clip.loop_mode == EntityAnimationLoop::Once
+            || clip.anim_time_update.is_some()
+        {
+            budget.static_draw = None;
         }
         let length = clip.length_seconds.get();
         // A clip's own clock starts when its controller state was entered.
@@ -211,8 +212,8 @@ pub(super) fn sample_clips_reused<'a>(
             }
         }
         for channel in channels {
-            if let Some(cacheable) = budget.static_draw.as_mut() {
-                *cacheable &= channel.keyframe_count == 1;
+            if channel.keyframe_count != 1 {
+                budget.static_draw = None;
             }
             budget.charge_work()?;
             let Some(index) = channel_bones.resolve(channel) else {

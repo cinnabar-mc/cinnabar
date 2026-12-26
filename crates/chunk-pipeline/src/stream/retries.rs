@@ -61,15 +61,8 @@ impl WorldStream {
             self.requests.requested.remove(&chunk);
             if self.requests.collision_failures.contains(&chunk) {
                 self.unload_column(chunk);
-                return;
             }
-            self.residency.loaded_columns.insert(chunk);
-            if self.authority.mark_chunk_loaded(chunk).is_err() {
-                self.unload_column(chunk);
-                self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
-            } else {
-                self.note_far_column_complete(chunk);
-            }
+            self.finish_requested_column(chunk);
         }
     }
     pub(super) fn record_sub_chunk_reply_admissions(&mut self, batch: &SubChunkBatchEvent) {

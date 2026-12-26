@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{BlockEntityNbt, MAX_NBT_DEPTH};
+use super::{BlockEntityNbt, COMPOUND_TAG, MAX_NBT_DEPTH, Reader, ScanState};
 
 /// One decoded NBT value.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,29 +91,23 @@ impl NbtCompound {
         self.0.insert(key.into(), value);
     }
 
-    /// Checks whether the owned tree can be represented without changing tag types.
-    fn validate_encoding(&self) -> Result<(), &'static str> {
-        self.0
-            .values()
-            .try_for_each(|value| value.validate_encoding(1))
-    }
-
     /// Encodes a root, rejecting mixed list tags or excessive nesting.
     pub fn encode_root(&self) -> Result<Vec<u8>, &'static str> {
-        self.validate_encoding()?;
         let mut out = vec![10];
         write_string(&mut out, "");
-        self.write_payload(&mut out);
+        self.write_payload(&mut out, 1)?;
         Ok(out)
     }
 
-    fn write_payload(&self, out: &mut Vec<u8>) {
+    /// Checks nested values as they are emitted into the private root buffer.
+    fn write_payload(&self, out: &mut Vec<u8>, depth: usize) -> Result<(), &'static str> {
         for (name, value) in &self.0 {
             out.push(value.tag());
             write_string(out, name);
-            value.write_payload(out);
+            value.write_payload(out, depth)?;
         }
         out.push(0);
+        Ok(())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &NbtValue)> {
@@ -122,32 +116,6 @@ impl NbtCompound {
 }
 
 impl NbtValue {
-    /// Checks nested list tag homogeneity before the encoder writes any bytes.
-    fn validate_encoding(&self, depth: usize) -> Result<(), &'static str> {
-        if depth > MAX_NBT_DEPTH
-            || (matches!(self, Self::List(_) | Self::Compound(_)) && depth >= MAX_NBT_DEPTH)
-        {
-            return Err("NBT encoding exceeds its depth bound");
-        }
-        match self {
-            Self::List(items) => {
-                if let Some(first) = items.first()
-                    && items.iter().any(|item| item.tag() != first.tag())
-                {
-                    return Err("NBT list elements have different tag types");
-                }
-                items
-                    .iter()
-                    .try_for_each(|value| value.validate_encoding(depth + 1))
-            }
-            Self::Compound(compound) => compound
-                .0
-                .values()
-                .try_for_each(|value| value.validate_encoding(depth + 1)),
-            _ => Ok(()),
-        }
-    }
-
     const fn tag(&self) -> u8 {
         match self {
             Self::Byte(_) => 1,
@@ -165,7 +133,11 @@ impl NbtValue {
         }
     }
 
-    fn write_payload(&self, out: &mut Vec<u8>) {
+    /// Rejects unrepresentable containers before descending into their children.
+    fn write_payload(&self, out: &mut Vec<u8>, depth: usize) -> Result<(), &'static str> {
+        if matches!(self, Self::List(_) | Self::Compound(_)) && depth >= MAX_NBT_DEPTH {
+            return Err("NBT encoding exceeds its depth bound");
+        }
         match self {
             Self::Byte(value) => out.push(*value as u8),
             Self::Short(value) => out.extend_from_slice(&value.to_le_bytes()),
@@ -179,13 +151,17 @@ impl NbtValue {
             }
             Self::String(text) => write_string(out, text),
             Self::List(items) => {
-                out.push(items.first().map_or(0, Self::tag));
+                let tag = items.first().map_or(0, Self::tag);
+                out.push(tag);
                 write_var_u64(out, zigzag32(items.len() as i32));
                 for item in items {
-                    item.write_payload(out);
+                    if item.tag() != tag {
+                        return Err("NBT list elements have different tag types");
+                    }
+                    item.write_payload(out, depth + 1)?;
                 }
             }
-            Self::Compound(compound) => compound.write_payload(out),
+            Self::Compound(compound) => compound.write_payload(out, depth + 1)?,
             Self::IntArray(items) => {
                 write_var_u64(out, zigzag32(items.len() as i32));
                 for item in items {
@@ -199,6 +175,7 @@ impl NbtValue {
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -256,126 +233,127 @@ impl BlockEntityNbt {
     /// Decodes the retained root compound; `None` when the bytes do not parse.
     #[must_use]
     pub fn parse(&self) -> Option<NbtCompound> {
-        let mut reader = Cursor {
-            input: self.bytes(),
-            position: 0,
-        };
-        if reader.byte()? != 10 {
-            return None;
+        NbtCompound::read_root_prefix(self.bytes()).0
+    }
+}
+
+impl NbtCompound {
+    /// A non-compound consumes one byte. Malformed wire consumes the tail, while a bad
+    /// root field still leaves subsequent entries aligned.
+    pub(crate) fn read_root_prefix(input: &[u8]) -> (Option<Self>, usize) {
+        if input.first() != Some(&COMPOUND_TAG) {
+            return (None, input.len().min(1));
         }
-        let _root_name = reader.string()?;
-        reader.compound(0)
+        let mut cursor = Cursor {
+            reader: Reader::new(input),
+            state: ScanState::default(),
+            invalid_root: false,
+        };
+        let Some(root) = cursor.root() else {
+            return (None, input.len());
+        };
+        (
+            (!cursor.invalid_root).then_some(root),
+            cursor.reader.position(),
+        )
     }
 }
 
 struct Cursor<'a> {
-    input: &'a [u8],
-    position: usize,
+    reader: Reader<'a>,
+    state: ScanState,
+    invalid_root: bool,
 }
 
 impl Cursor<'_> {
-    fn take(&mut self, length: usize) -> Option<&[u8]> {
-        let end = self.position.checked_add(length)?;
-        let bytes = self.input.get(self.position..end)?;
-        self.position = end;
-        Some(bytes)
+    /// Reads a named root under the same bounds as the block-entity scanner.
+    fn root(&mut self) -> Option<NbtCompound> {
+        self.reader.read_u8("root tag").ok()?;
+        self.reader.read_string("root name").ok()?;
+        self.state.visit_tag().ok()?;
+        self.compound(0)
     }
 
-    fn byte(&mut self) -> Option<u8> {
-        Some(self.take(1)?[0])
-    }
-
-    fn var_u64(&mut self, max_bytes: usize) -> Option<u64> {
-        let mut value = 0_u64;
-        for index in 0..max_bytes {
-            let byte = self.byte()?;
-            value |= u64::from(byte & 0x7f) << (index * 7);
-            if byte & 0x80 == 0 {
-                return Some(value);
-            }
-        }
-        None
-    }
-
-    fn zigzag_i32(&mut self) -> Option<i32> {
-        let value = self.var_u64(5)? as u32;
-        Some(((value >> 1) as i32) ^ -((value & 1) as i32))
-    }
-
-    fn zigzag_i64(&mut self) -> Option<i64> {
-        let value = self.var_u64(10)?;
-        Some(((value >> 1) as i64) ^ -((value & 1) as i64))
-    }
-
+    /// Limits the number of decoded values before reserving their storage.
     fn length(&mut self) -> Option<usize> {
-        usize::try_from(self.zigzag_i32()?).ok()
+        let length = self.reader.read_collection_length("array or list").ok()?;
+        self.reader
+            .check_collection_limit(length, 1, "elements")
+            .ok()?;
+        Some(length)
     }
 
-    fn string(&mut self) -> Option<Box<str>> {
-        let length = usize::try_from(self.var_u64(5)?).ok()?;
-        Some(std::str::from_utf8(self.take(length)?).ok()?.into())
-    }
-
+    /// Keeps the scanner's root-field rules without constructing a temporary block entity.
     fn compound(&mut self, depth: usize) -> Option<NbtCompound> {
-        if depth > MAX_NBT_DEPTH {
-            return None;
-        }
+        let depth = self.state.enter_container(depth).ok()?;
         let mut entries = BTreeMap::new();
+        let mut axes = 0;
         loop {
-            let tag = self.byte()?;
+            let tag = self.reader.read_u8("compound tag").ok()?;
             if tag == 0 {
+                self.invalid_root |= axes != 0 && axes != 3;
                 return Some(NbtCompound(entries));
             }
-            let name = self.string()?;
-            entries.insert(name, self.value(tag, depth)?);
+            let name = self.reader.read_string("tag name").ok()?;
+            if depth == 1 {
+                match name {
+                    "id" => self.invalid_root |= tag != 8 || entries.contains_key(name),
+                    "x" | "y" | "z" => {
+                        self.invalid_root |= tag != 3 || entries.contains_key(name);
+                        axes += 1;
+                    }
+                    _ => {}
+                }
+            }
+            entries.insert(name.into(), self.value(tag, depth)?);
         }
     }
 
+    /// Builds each tree value during the bounded wire read.
     fn value(&mut self, tag: u8, depth: usize) -> Option<NbtValue> {
+        self.state.visit_tag().ok()?;
         Some(match tag {
-            1 => NbtValue::Byte(self.byte()? as i8),
-            2 => NbtValue::Short(i16::from_le_bytes(self.take(2)?.try_into().ok()?)),
-            3 => NbtValue::Int(self.zigzag_i32()?),
-            4 => NbtValue::Long(self.zigzag_i64()?),
-            5 => NbtValue::Float(f32::from_le_bytes(self.take(4)?.try_into().ok()?)),
-            6 => NbtValue::Double(f64::from_le_bytes(self.take(8)?.try_into().ok()?)),
+            1 => NbtValue::Byte(self.reader.read_u8("byte").ok()? as i8),
+            2 => NbtValue::Short(i16::from_le_bytes(
+                self.reader.read_exact(2, "short").ok()?.try_into().ok()?,
+            )),
+            3 => NbtValue::Int(self.reader.read_zigzag_i32("int").ok()?),
+            4 => NbtValue::Long(self.reader.read_zigzag_i64("long").ok()?),
+            5 => NbtValue::Float(f32::from_le_bytes(
+                self.reader.read_exact(4, "float").ok()?.try_into().ok()?,
+            )),
+            6 => NbtValue::Double(f64::from_le_bytes(
+                self.reader.read_exact(8, "double").ok()?.try_into().ok()?,
+            )),
             7 => {
-                let length = self.length()?;
-                NbtValue::ByteArray(self.take(length)?.to_vec())
+                let length = self.reader.read_collection_length("byte array").ok()?;
+                NbtValue::ByteArray(self.reader.read_exact(length, "byte array").ok()?.to_vec())
             }
-            8 => NbtValue::String(self.string()?),
+            8 => NbtValue::String(self.reader.read_string("string").ok()?.into()),
             9 => {
-                let element = self.byte()?;
+                let depth = self.state.enter_container(depth).ok()?;
+                let element = self.reader.read_u8("list element tag").ok()?;
                 let length = self.length()?;
-                if depth + 1 > MAX_NBT_DEPTH || length > self.input.len() {
-                    return None;
-                }
                 let mut items = Vec::with_capacity(length.min(64));
                 for _ in 0..length {
-                    items.push(self.value(element, depth + 1)?);
+                    items.push(self.value(element, depth)?);
                 }
                 NbtValue::List(items)
             }
-            10 => NbtValue::Compound(self.compound(depth + 1)?),
+            10 => NbtValue::Compound(self.compound(depth)?),
             11 => {
                 let length = self.length()?;
-                if length > self.input.len() {
-                    return None;
-                }
                 let mut items = Vec::with_capacity(length.min(64));
                 for _ in 0..length {
-                    items.push(self.zigzag_i32()?);
+                    items.push(self.reader.read_zigzag_i32("int array element").ok()?);
                 }
                 NbtValue::IntArray(items)
             }
             12 => {
                 let length = self.length()?;
-                if length > self.input.len() {
-                    return None;
-                }
                 let mut items = Vec::with_capacity(length.min(64));
                 for _ in 0..length {
-                    items.push(self.zigzag_i64()?);
+                    items.push(self.reader.read_zigzag_i64("long array element").ok()?);
                 }
                 NbtValue::LongArray(items)
             }
@@ -391,6 +369,34 @@ mod tests {
     fn string(out: &mut Vec<u8>, text: &str) {
         out.push(text.len() as u8);
         out.extend_from_slice(text.as_bytes());
+    }
+
+    #[test]
+    fn palette_boundaries_match_the_scanner_on_semantic_errors_and_truncation() {
+        let mut valid = NbtCompound::default();
+        valid.insert("states", NbtValue::List(vec![NbtValue::Long(i64::MIN)]));
+        let encoded = valid.encode_root().unwrap();
+        for bytes in [
+            encoded.as_slice(),
+            &[10, 0, 3, 1, b'x', 0, 0],
+            &[10, 0, 8, 2, b'i', b'd', 0, 8, 2, b'i', b'd', 0, 0],
+            &[10, 0, 9, 0, 0, 2, 0],
+            &[
+                10, 0, 4, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0,
+            ],
+        ] {
+            for length in 1..=bytes.len() {
+                let input = &bytes[..length];
+                let (tree, consumed) = NbtCompound::read_root_prefix(input);
+                match BlockEntityNbt::scan_prefix(input) {
+                    Ok((_, used, error)) => {
+                        assert_eq!(consumed, used);
+                        assert_eq!(tree.is_some(), error.is_none());
+                    }
+                    Err(_) => assert_eq!((tree, consumed), (None, input.len())),
+                }
+            }
+        }
     }
 
     #[test]

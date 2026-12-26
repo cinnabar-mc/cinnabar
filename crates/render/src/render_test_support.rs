@@ -98,6 +98,7 @@ pub(crate) fn camera(hdr: bool) -> ExtractedCamera {
         sorted_camera_index_for_target: 0,
         exposure: 1.0,
         hdr,
+        tonemap_in_shader: false,
     }
 }
 
