@@ -212,11 +212,14 @@ pub(super) fn resolves_lazily(world: &World, view: Entity) -> bool {
         .get_resource::<super::resolve_lut::ResolveLut>()
         .and_then(|lut| lut.get(format))
         .is_some()
-        && plain_output(world, view)
+        && world
+            .get::<crate::render_scale::RenderScaleOutput>(view)
+            .is_none()
+        && sdr_output(world, view)
 }
 
-/// Stock post-processing and scaled cameras require Bevy's resolved main texture.
-pub(super) fn plain_output(world: &World, view: Entity) -> bool {
+/// The scene and the upscaler can share the SDR output when no colour transform follows.
+pub(super) fn sdr_output(world: &World, view: Entity) -> bool {
     world.contains_resource::<crate::ui_render::composite::output::UiPresentInstalled>()
         && world
             .get::<ExtractedCamera>(view)
@@ -226,8 +229,5 @@ pub(super) fn plain_output(world: &World, view: Entity) -> bool {
             .is_some_and(|fxaa| fxaa.enabled)
         && world
             .get::<render_scene::shaderpack::ShaderPackRendering>(view)
-            .is_none()
-        && world
-            .get::<crate::render_scale::RenderScaleOutput>(view)
             .is_none()
 }
