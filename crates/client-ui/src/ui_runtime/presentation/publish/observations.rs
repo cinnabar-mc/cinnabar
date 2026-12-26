@@ -1,6 +1,12 @@
 //! Runtime observations that must precede the HUD publication.
 
-use crate::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
+use crate::ui_runtime::{
+    UiRuntime,
+    book_screen::{BookSource, BookState},
+    presentation::UiPresentationRuntime,
+};
+use std::sync::Arc;
+use world::NbtValue;
 
 /// Derives the armor stat from all four worn stacks, retaining unknown protection.
 pub(super) fn armor(
@@ -23,51 +29,85 @@ pub(super) fn armor(
         .map(|points| points.min(20) as u16)
 }
 
-/// Opens a lectern's first observed book before the active screen is selected.
-/// Whether a book opened.
+/// Applies an authoritative lectern change before selecting the active screen.
 pub(super) fn open_lectern(
     player_runtime: &player_state::PlayerState,
     runtime: &mut UiRuntime,
     world: Option<client_world::ui_read::InventoryUi<'_>>,
 ) -> bool {
-    if runtime.inventory_open()
-        && runtime.inventory_ledger(player_runtime).window_kind()
-            == Some(protocol::WindowKind::Lectern)
-        && runtime.screen_state().book.is_none()
-        && let Some(position) = runtime.inventory_ledger(player_runtime).window_position()
-        && let Some(nbt) = world.and_then(|world| world.block_entity_compound(position.into()))
+    if !runtime.inventory_open() {
+        return false;
+    }
+    let current = runtime.screen_state().book.as_ref();
+    if current.is_some_and(|book| matches!(book.source, BookSource::Held(_))) {
+        return false;
+    }
+    let ledger = runtime.inventory_ledger(player_runtime);
+    if ledger.window_kind() != Some(protocol::WindowKind::Lectern) {
+        if current.is_none() {
+            return false;
+        }
+        runtime.screen_state_mut().book = None;
+        runtime.session.inventory_open =
+            ledger.personal_inventory_desired_open() || ledger.storage_inventory_desired_open();
+        return true;
+    }
+    let (Some(world), Some(position)) = (world, ledger.window_position()) else {
+        return false;
+    };
+    let nbt = world.block_entity_compound(position.into());
+    if let (Some(book), Some(nbt)) = (current, &nbt)
+        && book.source == BookSource::Lectern(position)
+        && book
+            .lectern_nbt
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(old, nbt))
     {
-        let pages: Vec<String> = nbt
-            .compound("book")
-            .and_then(|book| book.compound("tag"))
-            .and_then(|tag| tag.list("pages"))
-            .map(|pages| {
-                pages
-                    .iter()
-                    .map(|page| match page {
-                        world::NbtValue::Compound(page) => {
-                            page.string("text").unwrap_or_default().to_owned()
-                        }
-                        _ => String::new(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut state = crate::ui_runtime::book_screen::BookState::new(
-            crate::ui_runtime::book_screen::BookSource::Lectern(position),
-            pages,
-            false,
-            String::new(),
-            String::new(),
-        );
-        state.page = nbt
-            .integer("page")
-            .and_then(|page| usize::try_from(page).ok())
-            .map_or(0, |page| page.min(state.pages.len() - 1));
-        runtime.open_book(state);
+        return false;
+    }
+    if let Some(book) = nbt.and_then(|nbt| lectern_book(position, nbt)) {
+        runtime.open_book(book);
+        return true;
+    }
+    // Losing the book dismisses the reader without a user exit packet.
+    if runtime.screen_state_mut().book.take().is_some() {
+        runtime.session.inventory_open = false;
         return true;
     }
     false
+}
+
+/// A present book can have zero pages. A saved spread of -1 invalidates the reader.
+fn lectern_book(position: [i32; 3], nbt: Arc<world::NbtCompound>) -> Option<BookState> {
+    if !matches!(nbt.get("hasBook"), Some(NbtValue::Byte(value)) if *value != 0) {
+        return None;
+    }
+    let spread = match nbt.get("page") {
+        Some(NbtValue::Int(-1)) => return None,
+        Some(NbtValue::Int(page)) => *page,
+        _ => 0,
+    };
+    let pages = nbt
+        .compound("book")?
+        .compound("tag")
+        .and_then(|tag| tag.list("pages"))
+        .unwrap_or_default()
+        .iter()
+        .map(|page| match page {
+            NbtValue::Compound(page) => page.string("text").unwrap_or_default().to_owned(),
+            _ => String::new(),
+        })
+        .collect();
+    let mut state = BookState::new(
+        BookSource::Lectern(position),
+        pages,
+        false,
+        String::new(),
+        String::new(),
+    );
+    state.page = usize::try_from(spread).unwrap_or_default() * 2;
+    state.lectern_nbt = Some(nbt);
+    Some(state)
 }
 
 /// Logs changed HUD counters once after the frame has been captured.

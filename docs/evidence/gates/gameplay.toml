@@ -572,6 +572,14 @@ summary = "Signed books send no XUID, and book photos are not supported."
 closes_when = "Both match a retail packet."
 
 [[gap]]
+id = "gameplay-lectern-updates"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/book_screen.rs", "crates/client-ui/src/ui_runtime/presentation/publish/observations.rs"]
+summary = "Lectern opening, page turns and closing lack a matched retail packet capture."
+closes_when = "Reopening on a saved spread, turning to an odd final page and closing with or without a turn match retail packet bodies, order and tick offsets."
+
+[[gap]]
 id = "gameplay-recipe-book-filter"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
