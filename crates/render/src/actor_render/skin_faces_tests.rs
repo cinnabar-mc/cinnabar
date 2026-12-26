@@ -636,6 +636,33 @@ fn queued_worn_armor_draws_opaque_then_cutout_charts() {
     );
 }
 
+/// Equal-depth armor keeps instance order even when both instances share split indices.
+#[test]
+fn queued_worn_armor_keeps_shared_mixed_instances_in_order() {
+    let mut app = fixture();
+    let mixed = [255, 0, 254];
+    let mut frame = armor(&[mixed, mixed, [255; 3], [255; 3]]);
+    let instances = Arc::make_mut(&mut frame.rig.instances);
+    instances[1].texture_layer = instances[0].texture_layer;
+    instances[3].texture_layer = instances[2].texture_layer;
+    draw_frame(&mut app, &frame);
+    compile(&mut app, ActorMaterial::default().legacy_worn(false));
+    drawn(&app);
+    let spans = draw_frame(&mut app, &next(&frame));
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].count, 4);
+    assert_eq!(
+        drawn(&app),
+        [
+            (true, (Some(0..6), 0..1)),
+            (false, (Some(6..18), 0..1)),
+            (true, (Some(0..6), 1..2)),
+            (false, (Some(6..18), 1..2)),
+            (true, (Some(18..36), 2..4)),
+        ]
+    );
+}
+
 /// The split only helps while the opaque pipeline has neither `discard` nor alpha to coverage.
 #[test]
 fn opaque_faces_have_a_prewarmed_pipeline_without_discard_or_coverage() {

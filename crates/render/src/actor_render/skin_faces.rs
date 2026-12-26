@@ -372,9 +372,11 @@ impl SkinFaceDraws {
         if span.page == 0 {
             return batch(span);
         }
-        // Different armor textures can coincide. Keep each run ahead of the next one's solids.
+        // A cutout at equal depth must stay ahead of the next instance's solids.
         let mut part = *span;
-        for run in self.span(span).chunk_by(PartialEq::eq) {
+        for run in self.span(span).chunk_by(|a, b| {
+            a == b && !a.is_some_and(|faces| faces.solid < faces.cutout && faces.cutout < faces.end)
+        }) {
             part.count = run.len() as u32;
             batch(&part);
             part.first += part.count;
