@@ -132,10 +132,9 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
             })
     });
     let frame = survivors.as_ref().unwrap_or(frame);
-    let seed_default = !input.touch
-        && engine_focus::needs_initial_focus(&entry.model, &runtime.server_forms().engine().view);
+    let action_menu = !input.touch && engine_focus::is_action_menu(&entry.model);
     let engine = runtime.server_forms_mut().engine_mut();
-    let dispatched = dispatch_frame(engine, frame, input, seed_default);
+    let dispatched = dispatch_frame(engine, frame, input, action_menu);
     let Some(entry) = runtime
         .server_forms()
         .active()
@@ -191,7 +190,7 @@ fn dispatch_frame(
     engine: &mut FormEngineState,
     frame: &EngineFrame,
     mut input: EngineInput<'_>,
-    seed_default: bool,
+    action_menu: bool,
 ) -> DispatchedInput {
     let point = input.cursor.map(|cursor| frame.to_virtual(cursor));
     let control = is_chat_edit_shortcut(input.keys);
@@ -232,7 +231,7 @@ fn dispatch_frame(
         &mut engine.view,
         &frame.hits,
         engine.keyboard_hover.is_none(),
-        seed_default,
+        action_menu,
     );
     changed |= engine.view.hovered != hovered;
     changed |= engine_scroll::step(engine, frame);

@@ -9,13 +9,12 @@ use semantic_input::KeyboardKey;
 use super::values::FormEngineState;
 use ui_engine::frame::EngineFrame;
 
-/// Action menus without interaction state give focus to a button when they open.
-pub(crate) fn needs_initial_focus(model: &ServerFormModel, view: &ViewState) -> bool {
+/// Forms that give a button focus on open with mouse or controller input.
+pub(crate) fn is_action_menu(model: &ServerFormModel) -> bool {
     matches!(
         model,
         ServerFormModel::TextMenu(_) | ServerFormModel::ElementMenu(_)
-    ) && view.focused.is_none()
-        && view.hovered.is_none()
+    )
 }
 
 /// Follows a focusable hover before considering the default, and shows focus as hover off controls.
@@ -23,26 +22,30 @@ pub(super) fn follow_hover(
     view: &mut ViewState,
     hits: &[HitRegion],
     follow_pointer: bool,
-    seed_default: bool,
+    action_menu: bool,
 ) -> bool {
-    let pointed = view.hovered.as_deref().filter(|&key| {
-        follow_pointer
-            && hits
-                .iter()
-                .any(|region| region.key == key && region.takes_focus())
-    });
-    let target = pointed.or_else(|| {
-        if seed_default {
-            json_ui::default_focus(hits, screen(hits).w).map(|region| region.key.as_str())
-        } else {
-            None
-        }
-    });
-    let changed = target.is_some_and(|key| view.focused.as_deref() != Some(key));
+    let hovered = view
+        .hovered
+        .as_deref()
+        .and_then(|key| hits.iter().find(|region| region.key == key));
+    let use_focus = view.hovered.is_none()
+        || (action_menu
+            && hovered
+                .is_some_and(|region| matches!(region.kind, HitKind::Panel | HitKind::Modal)));
+    let target = hovered
+        .filter(|region| follow_pointer && region.takes_focus())
+        .or_else(|| {
+            if action_menu && view.focused.is_none() {
+                json_ui::default_focus(hits, screen(hits).w)
+            } else {
+                None
+            }
+        });
+    let changed = target.is_some_and(|region| view.focused.as_deref() != Some(region.key.as_str()));
     if changed {
-        json_ui::set_focus(view, hits, target.map(str::to_owned));
+        json_ui::set_focus(view, hits, target.map(|region| region.key.clone()));
     }
-    if view.hovered.is_none() {
+    if use_focus && view.focused.is_some() {
         view.hovered.clone_from(&view.focused);
     }
     changed

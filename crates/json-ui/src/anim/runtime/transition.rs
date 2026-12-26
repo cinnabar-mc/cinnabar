@@ -12,6 +12,7 @@ use crate::anim::AnimGraph;
 use crate::anim::paint::moved;
 use crate::emit::RectOut;
 use crate::input::HitRegion;
+use crate::sidecar::TextureSource;
 
 /// The event a screen sends its controls before a transition plays.
 const RESET: &str = "screen_animation_reset";
@@ -155,38 +156,71 @@ impl Animator {
     /// same regions unless one is gone or an animation applied at paint holds one away from where
     /// layout placed it.
     pub fn drawn_hits(&self, hits: &Arc<[HitRegion]>) -> Arc<[HitRegion]> {
-        let mut sampled: Vec<(*const ControlAnims, Written)> = Vec::new();
-        let mut place = |movers: &[Arc<ControlAnims>], rect: RectOut| {
-            movers.iter().rev().fold(rect, |rect, mover| {
-                let id = Arc::as_ptr(mover);
-                let known = sampled.iter().find(|(known, _)| *known == id);
-                let written = known.map(|(_, written)| *written).unwrap_or_else(|| {
-                    let component = self.components.get(&mover.key);
-                    let written = component.map_or_else(Written::default, |found| found.written);
-                    sampled.push((id, written));
-                    written
-                });
-                moved(mover, &written, rect)
-            })
-        };
-        let mut drawn = None;
-        for (index, hit) in hits.iter().enumerate() {
-            let Some(anim) = &hit.anim else {
-                continue;
-            };
-            let rect = place(&anim.movers, hit.rect);
-            let clip = place(&anim.clip_movers, hit.clip);
-            if rect != hit.rect || clip != hit.clip {
-                let drawn = drawn.get_or_insert_with(|| hits.to_vec());
-                drawn[index].rect = rect;
-                drawn[index].clip = clip;
+        let drawn = place_hits(hits, |mover| {
+            self.components
+                .get(&mover.key)
+                .map_or_else(Written::default, |component| component.written)
+        });
+        self.without_destroyed_hits(drawn)
+    }
+
+    /// Samples input-region motion at `now` for focus or hit-testing before paint.
+    pub fn sample_hits(
+        &mut self,
+        hits: &Arc<[HitRegion]>,
+        now: f64,
+        textures: &dyn TextureSource,
+    ) -> Arc<[HitRegion]> {
+        let drawn = place_hits(hits, |mover| {
+            if mover.moves_at_paint() {
+                self.sample_loaded(mover, now, None, Some(textures))
+            } else {
+                Written::default()
             }
-        }
-        let drawn = drawn.map_or_else(|| Arc::clone(hits), Arc::<[_]>::from);
+        });
+        self.without_destroyed_hits(drawn)
+    }
+
+    /// Drops controls removed by an animation, keeping the original allocation when possible.
+    fn without_destroyed_hits(&self, drawn: Arc<[HitRegion]>) -> Arc<[HitRegion]> {
         let removed = |hit: &HitRegion| self.is_destroyed(&hit.key);
         if !drawn.iter().any(removed) {
             return drawn;
         }
         drawn.iter().filter(|hit| !removed(hit)).cloned().collect()
     }
+}
+
+/// Applies paint motion to both the hit rectangles and their clips.
+fn place_hits(
+    hits: &Arc<[HitRegion]>,
+    mut sample: impl FnMut(&Arc<ControlAnims>) -> Written,
+) -> Arc<[HitRegion]> {
+    let mut sampled: Vec<(*const ControlAnims, Written)> = Vec::new();
+    let mut place = |movers: &[Arc<ControlAnims>], rect: RectOut| {
+        movers.iter().rev().fold(rect, |rect, mover| {
+            let id = Arc::as_ptr(mover);
+            let known = sampled.iter().find(|(known, _)| *known == id);
+            let written = known.map(|(_, written)| *written).unwrap_or_else(|| {
+                let written = sample(mover);
+                sampled.push((id, written));
+                written
+            });
+            moved(mover, &written, rect)
+        })
+    };
+    let mut drawn = None;
+    for (index, hit) in hits.iter().enumerate() {
+        let Some(anim) = &hit.anim else {
+            continue;
+        };
+        let rect = place(&anim.movers, hit.rect);
+        let clip = place(&anim.clip_movers, hit.clip);
+        if rect != hit.rect || clip != hit.clip {
+            let drawn = drawn.get_or_insert_with(|| hits.to_vec());
+            drawn[index].rect = rect;
+            drawn[index].clip = clip;
+        }
+    }
+    drawn.map_or_else(|| Arc::clone(hits), Arc::<[_]>::from)
 }

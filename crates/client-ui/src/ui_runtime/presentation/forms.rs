@@ -801,7 +801,9 @@ impl UiPresentationRuntime {
                                 engine_input::initial_menu_view(view, hits, point, time.seconds());
                             };
                         let needs_focus = mode != json_ui::InputMode::Touch
-                            && engine_focus::needs_initial_focus(&entry.model, &state.view);
+                            && state.view.focused.is_none()
+                            && state.view.hovered.is_none()
+                            && engine_focus::is_action_menu(&entry.model);
                         let drawn = renderer.render_retained_with_initial_view(
                             reuse,
                             form,

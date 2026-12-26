@@ -1,40 +1,164 @@
 //! Keyboard focus and a resting pointer agree on which control shows hover.
 
 use super::*;
+use serde_json::{Value, json};
 
 fn highlight_presentation() -> UiPresentationRuntime {
+    restyled_highlight_presentation(|_| {})
+}
+
+fn restyled_highlight_presentation(restyle: impl FnOnce(&mut Value)) -> UiPresentationRuntime {
     let mut presentation = mini_engine_presentation();
+    let mut menu = json!({
+        "namespace": "server_form",
+        "main_screen_content": {
+            "type": "stack_panel", "size": [200, 60],
+            "controls": [
+                {"first@server_form.focus_button": {
+                    "collection_index": 0, "default_focus_precedence": 1,
+                    "reset_on_focus_lost": false, "$highlight": "First highlighted"
+                }},
+                {"second@server_form.focus_button": {
+                    "collection_index": 1, "$highlight": "Second highlighted"
+                }}
+            ]
+        },
+        "focus_button": {
+            "type": "button", "size": [200, 30], "focus_enabled": true,
+            "default_control": "rest", "hover_control": "highlight",
+            "controls": [
+                {"rest": {"type": "label", "text": "Rest"}},
+                {"highlight": {"type": "label", "text": "$highlight"}}
+            ]
+        }
+    });
+    restyle(&mut menu);
     presentation.set_server_ui_pack(&ServerUiPack {
         ui_layers: vec![vec![(
             "ui/server_form.json".into(),
-            br#"{
-                "namespace": "server_form",
-                "main_screen_content": {
-                    "type": "stack_panel", "size": [200, 60],
-                    "controls": [
-                        {"first@server_form.focus_button": {
-                            "collection_index": 0, "default_focus_precedence": 1,
-                            "reset_on_focus_lost": false, "$highlight": "First highlighted"
-                        }},
-                        {"second@server_form.focus_button": {
-                            "collection_index": 1, "$highlight": "Second highlighted"
-                        }}
-                    ]
-                },
-                "focus_button": {
-                    "type": "button", "size": [200, 30], "focus_enabled": true,
-                    "default_control": "rest", "hover_control": "highlight",
-                    "controls": [
-                        {"rest": {"type": "label", "text": "Rest"}},
-                        {"highlight": {"type": "label", "text": "$highlight"}}
-                    ]
-                }
-            }"#
-            .to_vec(),
+            serde_json::to_vec(&menu).unwrap(),
         )]],
         ..Default::default()
     });
     presentation
+}
+
+#[test]
+fn action_menu_highlight_survives_hovering_the_input_backdrop() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let mut presentation = restyled_highlight_presentation(|pack| {
+        let menu = pack["main_screen_content"].take();
+        pack["main_screen_content"] = json!({
+            "type": "input_panel", "size": ["100%", "100%"],
+            "button_mappings": [{
+                "from_button_id": "button.menu_select",
+                "to_button_id": "button.backdrop",
+                "mapping_type": "pressed"
+            }],
+            "controls": [{"menu": menu}]
+        });
+    });
+    let cursor = UiPoint::new(1.0, 1.0).unwrap();
+    presentation.set_form_pointer(Some(cursor));
+    let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
+        pack_harness::drawn_texts(&pack_harness::render(
+            presentation,
+            runtime,
+            [1280, 720],
+            1.0,
+        ))
+    };
+    let first_paint = draw(&mut presentation, &runtime);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let frame = presentation.form_engine_frame(identity).unwrap().clone();
+    let point = frame.to_virtual(cursor);
+    assert_eq!(
+        hit_test(&frame.hits, point).unwrap().pressed.as_deref(),
+        Some("button.backdrop")
+    );
+    assert!(
+        !frame
+            .hits
+            .iter()
+            .any(|hit| hit.takes_focus() && hit.contains(point))
+    );
+    assert_eq!(first_paint, ["First highlighted", "Rest"]);
+    for now in [0.0, 0.1] {
+        drive(
+            &mut runtime,
+            &frame,
+            EngineInput {
+                cursor: Some(cursor),
+                keys: &[],
+                pointer: PointerButtons::default(),
+                touch: false,
+                pointer_edges: Vec::new(),
+                wheel: Vec::new(),
+                typed: Vec::new(),
+                press_shortcuts: Vec::new(),
+                menu_cancel: None,
+                now,
+                animator: None,
+            },
+        );
+        assert_eq!(
+            draw(&mut presentation, &runtime),
+            ["First highlighted", "Rest"]
+        );
+    }
+}
+
+#[test]
+fn action_menu_highlight_uses_animated_hit_positions_on_first_paint() {
+    let mut player = player_state::PlayerState::new(1);
+    let runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let presentation = |animated| {
+        restyled_highlight_presentation(|pack| {
+            let menu = &mut pack["main_screen_content"];
+            menu["anchor_from"] = json!("top_left");
+            menu["anchor_to"] = json!("top_left");
+            menu["use_anchored_offset"] = json!(true);
+            menu["property_bag"] = json!({
+                "#anchored_offset_value_x": 0.5, "#anchored_offset_value_y": 0.5
+            });
+            if animated {
+                menu["offset"] = json!("@server_form.entrance");
+                pack["entrance"] = json!({
+                    "anim_type": "offset", "from": [20, "50%"], "to": ["50%", "50%"], "duration": 1
+                });
+            }
+        })
+    };
+    let paint = |presentation: &mut UiPresentationRuntime| {
+        pack_harness::render(presentation, &runtime, [1280, 720], 1.0)
+    };
+    let second_center = |animated| {
+        let mut presentation = presentation(animated);
+        paint(&mut presentation);
+        let frame = presentation.form_engine_frame(identity).unwrap();
+        let second = frame.hits.iter().find(|hit| hit.name == "second").unwrap();
+        UiPoint::new(
+            frame.origin[0] + (second.rect.x + second.rect.w / 2.0) as f32 * frame.scale,
+            frame.origin[1] + (second.rect.y + second.rect.h / 2.0) as f32 * frame.scale,
+        )
+        .unwrap()
+    };
+    let layout_cursor = second_center(false);
+    let painted_cursor = second_center(true);
+    assert_ne!(layout_cursor, painted_cursor);
+    for (cursor, expected) in [
+        (layout_cursor, ["First highlighted", "Rest"]),
+        (painted_cursor, ["Rest", "Second highlighted"]),
+    ] {
+        let mut presentation = presentation(true);
+        presentation.set_form_pointer(Some(cursor));
+        assert_eq!(
+            pack_harness::drawn_texts(&paint(&mut presentation)),
+            expected
+        );
+    }
 }
 
 #[test]

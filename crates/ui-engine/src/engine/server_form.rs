@@ -235,7 +235,7 @@ impl FormEngine {
         self.render_retained_with_initial_view(reuse, model, view, frame, None)
     }
 
-    /// Optionally projects initial focus and hover from current geometry before painting the form.
+    /// Optionally projects initial focus and hover from the supplied view's current animated hits.
     pub fn render_retained_with_initial_view(
         &mut self,
         reuse: bool,
@@ -308,8 +308,13 @@ impl FormEngine {
                     .as_mut()?
                     .layout(measure(env, root), env, root, view, passes)?
                     .frame(art.animator, now, env, view)?;
+                let hits = art
+                    .animator
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .sample_hits(&geometry.hits, now, env.textures);
                 let mut initial = view.clone();
-                initialize(&geometry.hits, &mut initial);
+                initialize(&hits, &mut initial);
                 Some(initial)
             })
         });
