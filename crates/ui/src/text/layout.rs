@@ -1,6 +1,4 @@
-//! Line building for a [`TextLayout`]: word wrap at the last fitting space,
-//! vanilla's chop of a word wider than the line, per-line alignment, line
-//! padding and `...` truncation at a line limit.
+//! Line breaks, alignment, padding and truncation for a [`TextLayout`].
 
 use assets::{CompiledFontCatalog, GlyphMetrics};
 
@@ -88,6 +86,13 @@ struct WrapPoint {
     resume: usize,
 }
 
+/// Kana, ideographs and East Asian punctuation need no hyphen at a forced break.
+fn is_cjk(ch: char) -> bool {
+    matches!(ch as u32,
+        0x3000..=0x30ff | 0x31f0..=0x31ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff
+        | 0xf900..=0xfaff | 0xff01..=0xff9f | 0x20000..=0x2fa1f | 0x30000..=0x3347f)
+}
+
 /// A glyph's line extent and pen after it, plus the character it came from.
 #[derive(Clone, Copy)]
 struct Mark {
@@ -101,12 +106,14 @@ struct Mark {
     pen_64: i64,
 }
 
-struct Glyph {
+struct Glyph<'a> {
     codepoint: char,
     resolved: char,
+    face: &'a CompiledFontCatalog,
     metrics: GlyphMetrics,
     draw_size_64: Option<[u32; 2]>,
     advance_64: i64,
+    baseline_64: i64,
     bold_offset_64: i64,
     units: Units,
     linear_sampling: bool,
@@ -154,20 +161,40 @@ fn snap_to_grid(offset_64: i64, grid_65536: u32) -> i64 {
     (steps * grid + 512).div_euclid(1024)
 }
 
-impl Lines<'_> {
+impl<'a> Lines<'a> {
     /// `codepoint` is the source character for the quad; `lookup` is the
     /// codepoint the font resolves, which shaping may have changed to a
     /// presentation form.
-    fn glyph(&self, codepoint: char, lookup: char, style: TextStyle) -> Result<Glyph, TextError> {
+    fn glyph(
+        &self,
+        codepoint: char,
+        lookup: char,
+        style: TextStyle,
+    ) -> Result<Glyph<'a>, TextError> {
         let (source, resolved, metrics) = resolve_glyph(self.request.font, lookup)?;
         // Device units are only selected for fonts without em metrics, so a rescaled
         // fallback glyph always measures in output units.
-        let units = match (self.request.font.line_metrics(), source.line_metrics()) {
-            (Some(primary), Some(fallback)) => Units::Output {
+        let mut units = self.metrics.units;
+        let mut baseline_64 = self.metrics.baseline_64;
+        if !std::ptr::eq(source, self.request.font)
+            && let (Some(primary), Some(fallback)) =
+                (self.request.font.line_metrics(), source.line_metrics())
+        {
+            units = Units::Output {
                 scale_1024: self.scale_1024 * i64::from(primary.em_64) / i64::from(fallback.em_64),
-            },
-            _ => self.metrics.units,
-        };
+            };
+            if self.request.wrap.label_inset_64 != 0 && is_cjk(resolved) {
+                // Keep one baseline for the whole fallback run, including short punctuation.
+                let inset = i64::from(self.request.wrap.label_inset_64);
+                let ascent = units.texels(i64::from(fallback.ascent_64))?;
+                let height = units.texels(i64::from(fallback.ascent_64 + fallback.descent_64))?;
+                if height <= self.metrics.height_64 {
+                    let top =
+                        (baseline_64 + inset - ascent).clamp(0, self.metrics.height_64 - height);
+                    baseline_64 = top + ascent - inset;
+                }
+            }
+        }
         let bold_offset_64 = if style.bold {
             i64::from(TEXT_BOLD_OFFSET_64)
         } else {
@@ -190,7 +217,9 @@ impl Lines<'_> {
         Ok(Glyph {
             codepoint,
             resolved,
+            face: source,
             metrics,
+            baseline_64,
             draw_size_64: source.draw_size_64(resolved),
             advance_64: advance_64
                 .checked_add(letter_spacing_64)
@@ -202,18 +231,30 @@ impl Lines<'_> {
         })
     }
 
-    fn candidate(&self, glyph: &Glyph) -> Result<LineCandidate, TextError> {
-        let pair = if self.glyphs.len() > self.line_start {
-            self.request.font.kerning_64(
-                self.glyphs.last().unwrap().resolved_codepoint,
-                glyph.resolved,
-            )
-        } else {
-            0
+    /// Only glyphs supplied by the same face can form a kerning pair.
+    fn pair_advance(&self, glyph: &Glyph<'_>) -> Result<i64, TextError> {
+        let Some(previous) = self.glyphs[self.line_start..].last() else {
+            return Ok(0);
         };
+        let left = previous.resolved_codepoint;
+        let pair = glyph.face.kerning_64(left, glyph.resolved);
+        if pair != 0
+            && !std::ptr::eq(glyph.face, self.request.font)
+            && self
+                .request
+                .font
+                .glyph_source(left)
+                .is_none_or(|(face, _)| !std::ptr::eq(face, glyph.face))
+        {
+            return Ok(0);
+        }
+        glyph.units.texels(i64::from(pair))
+    }
+
+    fn candidate(&self, glyph: &Glyph<'_>) -> Result<LineCandidate, TextError> {
         let x_64 = self
             .x_64
-            .checked_add(self.metrics.units.texels(i64::from(pair))?)
+            .checked_add(self.pair_advance(glyph)?)
             .ok_or(TextError::FixedPointOverflow)?;
         let bounds_64 = glyph_bounds(
             glyph.metrics,
@@ -221,7 +262,7 @@ impl Lines<'_> {
             x_64,
             self.line,
             self.metrics.pitch_64,
-            self.metrics.baseline_64,
+            glyph.baseline_64,
             glyph.units,
         )?;
         let pen_end_64 = x_64
@@ -257,7 +298,7 @@ impl Lines<'_> {
 
     fn push(
         &mut self,
-        glyph: Glyph,
+        glyph: Glyph<'_>,
         style: TextStyle,
         candidate: LineCandidate,
         source: usize,
@@ -300,7 +341,7 @@ impl Lines<'_> {
     /// widens the line, so wrapping never separates the two.
     fn push_mark(
         &mut self,
-        glyph: Glyph,
+        glyph: Glyph<'_>,
         style: TextStyle,
         base: usize,
         source: usize,
@@ -311,7 +352,7 @@ impl Lines<'_> {
             0,
             self.line,
             self.metrics.pitch_64,
-            self.metrics.baseline_64,
+            glyph.baseline_64,
             glyph.units,
         )?;
         let shift_64 = centring_64(&self.glyphs[base], bounds_64);
@@ -530,7 +571,9 @@ impl Lines<'_> {
                     }
                     continue;
                 }
-                if label {
+                let cjk_break =
+                    is_cjk(codepoint) || self.glyphs.last().is_some_and(|g| is_cjk(g.codepoint));
+                if label && !cjk_break {
                     let resume = self.chop(source)?;
                     breaks.push(resume);
                     index = resume;
