@@ -95,6 +95,11 @@ impl ResolvedContributors {
         self.primary
     }
 
+    /// Gives the two surface contributors that can supply model geometry.
+    pub(crate) const fn model_entries(self) -> [Option<ResolvedPaletteEntry>; 2] {
+        [self.primary, self.extra_model]
+    }
+
     pub(crate) const fn liquid_entry(self) -> Option<ResolvedPaletteEntry> {
         self.liquid
     }
@@ -509,8 +514,7 @@ impl<'a> PaletteFacts<'a> {
         if let Some((decoded, slot)) = self.decoded_slot(x, y, z) {
             return decoded.model_entries[slot];
         }
-        let contributors = self.contributors_at(x, y, z);
-        [contributors.primary, contributors.extra_model]
+        self.contributors_at(x, y, z).model_entries()
     }
 
     /// Visits every voxel with `classify` applied to its [`Self::at`] answer. A decoded section

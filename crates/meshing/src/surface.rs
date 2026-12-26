@@ -267,20 +267,13 @@ pub(crate) fn full_face(quad: &assets::ModelQuad) -> Option<Face> {
         6 => Face::PositiveZ,
         _ => return None,
     };
-    is_full_face(face, quad.positions).then_some(face)
-}
-
-/// Checks that the vertices occupy all four corners of the given cell face.
-pub(crate) fn is_full_face(face: Face, positions: [[i16; 3]; 4]) -> bool {
     let normal = face_offset(face, [0, 0, 1]);
-    let Some(axis) = normal.iter().position(|value| *value != 0) else {
-        return false;
-    };
+    let axis = normal.iter().position(|value| *value != 0)?;
     let plane = if normal[axis] > 0 { 256 } else { 0 };
     let mut seen = 0u8;
-    for position in positions {
+    for position in quad.positions {
         if position[axis] != plane {
-            return false;
+            return None;
         }
         let axes = match axis {
             0 => [1, 2],
@@ -289,11 +282,11 @@ pub(crate) fn is_full_face(face: Face, positions: [[i16; 3]; 4]) -> bool {
         };
         let [u, v] = [position[axes[0]], position[axes[1]]];
         if ![0, 256].contains(&u) || ![0, 256].contains(&v) {
-            return false;
+            return None;
         }
         seen |= 1 << ((u / 256) + 2 * (v / 256));
     }
-    seen == 15
+    (seen == 15).then_some(face)
 }
 
 /// Emits bounded face patches using the original model and texture table.

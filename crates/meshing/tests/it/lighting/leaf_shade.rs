@@ -185,7 +185,6 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
     let classifier = BlockClassifier::new(AIR);
     let block = [8, 8, 8];
     let face = Face::PositiveX;
-    let positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
     let sampler = |_| MeshLightSample::try_new(9, 4).unwrap();
     for (id, expected) in [(SOLID, [2, 0, 0, 2]), (EMITTING, [0; 4])] {
         let center = shade_test_chunk(
@@ -199,16 +198,16 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
             ],
         );
         let neighbourhood = MeshNeighbourhood::new(&center);
-        let direct = bake_quad_lighting(
+        let direct = bake_cube_face_lighting_with_sampler(
             &classifier,
             &assets,
             mode,
             &neighbourhood,
+            &FullBrightLightSampler,
             block,
             face,
-            positions,
         );
-        let sampled = bake_quad_lighting_with_sampler(
+        let sampled = bake_cube_face_lighting_with_sampler(
             &classifier,
             &assets,
             mode,
@@ -216,7 +215,6 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
             &sampler,
             block,
             face,
-            positions,
         );
         let mesh = meshing::mesh_sub_chunk_in_neighbourhood_with_lighting(
             &classifier,

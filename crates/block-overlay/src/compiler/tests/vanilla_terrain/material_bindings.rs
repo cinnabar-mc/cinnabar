@@ -168,11 +168,17 @@ fn blended_vanilla_cube_faces_keep_ground_ao_only_for_non_emitters() {
             layer[index([x, 7, z])] = 1;
         }
     }
-    let section = world::SubChunk::from_runtime_layers(&[layer]);
-    let neighbourhood = world::MeshNeighbourhood::new(&section);
     let classifier = meshing::BlockClassifier::new(2);
-    for emission in [0, 9] {
-        let base = base_with_first_emission(emission);
+    for (emission, other_emission) in [(0, None), (9, None), (0, Some(9)), (9, Some(0))] {
+        let mut layers = vec![layer];
+        if other_emission.is_some() {
+            let mut cube_layer = [2; world::BLOCKS_PER_SUB_CHUNK];
+            cube_layer[index(block)] = 1;
+            layers.insert(0, cube_layer);
+        }
+        let section = world::SubChunk::from_runtime_layers(&layers);
+        let neighbourhood = world::MeshNeighbourhood::new(&section);
+        let base = base_with_emissions([emission, other_emission.unwrap_or_default()]);
         let compiled = compile(&pack, &base, &keys());
         let runtime = base.with_block_overlay(2, &compiled.overlay).unwrap();
         let mode = NetworkIdMode::Sequential;
@@ -201,7 +207,11 @@ fn blended_vanilla_cube_faces_keep_ground_ao_only_for_non_emitters() {
             0,
         )
         .unwrap();
-        assert_eq!(direct[east], mesh.model_lighting()[east]);
+        assert_eq!(
+            direct[east],
+            mesh.model_lighting()[east],
+            "blended cube emission {emission}, other cube emission {other_emission:?}"
+        );
     }
 }
 

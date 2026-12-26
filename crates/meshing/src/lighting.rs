@@ -1,6 +1,8 @@
 use std::cell::Cell;
 
-use assets::{MODEL_QUAD_FLAG_FACE_MASK, ModelQuad, NetworkIdMode, RuntimeAssets, VisualKind};
+use assets::{
+    MODEL_QUAD_FLAG_FACE_MASK, ModelQuad, ModelTemplate, NetworkIdMode, RuntimeAssets, VisualKind,
+};
 use world::{MeshDependencyMask, MeshNeighbourhood, SubChunk};
 
 use crate::{BlockClassifier, ContributorResolver, Face, PackedQuadLighting};
@@ -68,7 +70,6 @@ impl MeshLightSampler for FullBrightLightSampler {
 }
 
 /// Bakes one face-specific four-vertex lighting sidecar.
-/// Uses the same face selection as [`bake_quad_lighting_with_sampler`].
 #[must_use]
 pub fn bake_quad_lighting(
     classifier: &BlockClassifier,
@@ -92,9 +93,7 @@ pub fn bake_quad_lighting(
 }
 
 /// Bakes one face sidecar from solved block/sky light and geometric AO.
-/// Direct bakes use the outward sampling plane for inset faces as well.
-/// A complete face of the cell's cube takes cube lighting. For a coincident
-/// authored quad, use [`bake_authored_quad_lighting_with_sampler`].
+/// Uses the outward sampling plane for inset faces and retains corner AO for full faces.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -110,25 +109,27 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     face: Face,
     positions: [[i16; 3]; 4],
 ) -> PackedQuadLighting {
-    DirectInputs {
+    let inputs = DirectInputs {
         classifier,
         assets,
         network_id_mode,
         neighbourhood,
         sampler: light_sampler,
-    }
-    .bake_face(block, face, positions, true)
+    };
+    bake_quad_with(
+        &inputs,
+        block,
+        face,
+        positions,
+        QuadLightingPath::Direct,
+        inputs.surface_emits(block),
+    )
 }
 
-/// Bakes a standalone authored quad with outward-plane lighting and corner AO,
-/// including when its vertices coincide with a cube face. Use the template baker
-/// for geometry that needs its template's lighting rules.
+/// Bakes a face of the cell's primary terrain cube in the mesher's vertex order.
+/// Emitting cubes suppress corner AO while retaining solved light samples.
 #[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches the standalone quad bake inputs"
-)]
-pub fn bake_authored_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
+pub fn bake_cube_face_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     classifier: &BlockClassifier,
     assets: &RuntimeAssets,
     network_id_mode: NetworkIdMode,
@@ -136,16 +137,21 @@ pub fn bake_authored_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     light_sampler: &S,
     block: [i32; 3],
     face: Face,
-    positions: [[i16; 3]; 4],
 ) -> PackedQuadLighting {
-    DirectInputs {
+    let inputs = DirectInputs {
         classifier,
         assets,
         network_id_mode,
         neighbourhood,
         sampler: light_sampler,
-    }
-    .bake_face(block, face, positions, false)
+    };
+    bake_quad(
+        &inputs,
+        block,
+        face,
+        cube_face_positions(face),
+        inputs.surface_emits(block),
+    )
 }
 
 /// One halo cell's inputs to a bake corner, read together.
@@ -211,40 +217,54 @@ impl<S: MeshLightSampler + ?Sized> LightingInputs for DirectInputs<'_, '_, S> {
 }
 
 impl<S: MeshLightSampler + ?Sized> DirectInputs<'_, '_, S> {
-    /// Resolves the emitting primary surface at this coordinate, if present.
-    fn surface_emitter(&self, coordinate: [i32; 3]) -> Option<crate::ResolvedContributors> {
-        let (chunk, local) = self.neighbourhood.block_source(coordinate)?;
-        let cell = ContributorResolver::resolve_direct(
+    /// Resolves the same cell contributors as the terrain mesher.
+    fn contributors(&self, block: [i32; 3]) -> crate::ResolvedContributors {
+        let Some((chunk, local)) = self.neighbourhood.block_source(block) else {
+            return crate::ResolvedContributors::default();
+        };
+        ContributorResolver::resolve_direct(
             *self.classifier,
             self.assets,
             self.network_id_mode,
             chunk,
             local,
-        );
-        let surface = self
-            .assets
-            .resolve(self.network_id_mode, cell.primary_network_value()?);
-        (surface.light_properties().emission() > 0).then_some(cell)
+        )
     }
 
-    /// Bakes a standalone face, selecting cube lighting only when the caller permits it.
-    fn bake_face(
-        &self,
-        block: [i32; 3],
-        face: Face,
-        positions: [[i16; 3]; 4],
-        allow_cube: bool,
-    ) -> PackedQuadLighting {
-        let emitter = self.surface_emitter(block);
-        let path = if allow_cube
-            && emitter.is_some_and(|cell| cell.geometry_entry().kind == VisualKind::Cube)
-            && crate::surface::is_full_face(face, positions)
-        {
-            QuadLightingPath::Cube
-        } else {
-            QuadLightingPath::Direct
-        };
-        bake_quad_with(self, block, face, positions, path, emitter.is_some())
+    /// Reads the emission of one contributor in the caller's network ID mode.
+    fn emits(&self, network_value: u32) -> bool {
+        self.assets
+            .resolve(self.network_id_mode, network_value)
+            .light_properties()
+            .emission()
+            > 0
+    }
+
+    /// Reads emission for a standalone bake from the cell's primary surface.
+    fn surface_emits(&self, block: [i32; 3]) -> bool {
+        self.contributors(block)
+            .primary_network_value()
+            .is_some_and(|id| self.emits(id))
+    }
+
+    /// Suppresses cube AO only when every matching contributor emits and at least one matches.
+    fn template_emits(&self, block: [i32; 3], template_id: u32) -> bool {
+        let templates = self.assets.model_templates();
+        let mut candidates = self
+            .contributors(block)
+            .model_entries()
+            .into_iter()
+            .flatten()
+            .filter(|entry| {
+                let first = entry.model_template;
+                template_id.checked_sub(first).is_some_and(|offset| {
+                    assets::model_template_span(templates, first).is_some_and(|span| offset < span)
+                })
+            });
+        candidates
+            .next()
+            .is_some_and(|entry| self.emits(entry.network_value))
+            && candidates.all(|entry| self.emits(entry.network_value))
     }
 
     /// Whether the storage-zero block is a leaf, which darkens shade whatever its solidity.
@@ -584,6 +604,8 @@ pub fn bake_template_lighting(
 }
 
 /// Bakes one sampler-driven sidecar for every immutable template quad.
+/// Generated cube geometry keeps AO when the template has no matching contributor
+/// or its contributors disagree on whether they emit.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -606,6 +628,15 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         neighbourhood,
         sampler: light_sampler,
     };
+    let (_, quads) = template_geometry(assets, template_id)?;
+    let emitting = if quads
+        .iter()
+        .any(|quad| quad.flags & assets::MODEL_QUAD_FLAG_CUBE_LIGHTING != 0)
+    {
+        inputs.template_emits(block, template_id)
+    } else {
+        inputs.surface_emits(block)
+    };
     let mut lighting = Vec::new();
     bake_template(
         &inputs,
@@ -614,10 +645,21 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         template_id,
         rotation,
         u32::MAX,
-        inputs.surface_emitter(block).is_some(),
+        emitting,
         &mut lighting,
     )
     .then_some(lighting)
+}
+
+/// Resolves a template and its complete quad span.
+fn template_geometry(
+    assets: &RuntimeAssets,
+    template_id: u32,
+) -> Option<(&ModelTemplate, &[ModelQuad])> {
+    let template = assets.model_templates().get(template_id as usize)?;
+    let start = template.quad_start as usize;
+    let end = start.checked_add(template.quad_count as usize)?;
+    Some((template, assets.model_quads().get(start..end)?))
 }
 
 /// Appends one record per template quad. A quad outside `visible` is never drawn, so its record
@@ -636,14 +678,7 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     emitting_block: bool,
     output: &mut Vec<PackedQuadLighting>,
 ) -> bool {
-    let Some(template) = assets.model_templates().get(template_id as usize) else {
-        return false;
-    };
-    let start = template.quad_start as usize;
-    let Some(end) = start.checked_add(template.quad_count as usize) else {
-        return false;
-    };
-    let Some(quads) = assets.model_quads().get(start..end) else {
+    let Some((template, quads)) = template_geometry(assets, template_id) else {
         return false;
     };
     // Lily pads, bubble columns and torches read light at their own cell.

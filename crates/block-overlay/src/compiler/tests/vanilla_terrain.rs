@@ -31,11 +31,11 @@ fn stack(layers: &[PackLayer<'_>]) -> LayeredPackView {
 
 /// Two block states keep different material ids even when they share one terrain key.
 fn base() -> RuntimeAssets {
-    base_with_first_emission(0)
+    base_with_emissions([0; 2])
 }
 
-/// Sets the first fixture state's emission while keeping both states opaque.
-fn base_with_first_emission(emission: u8) -> RuntimeAssets {
+/// Sets both fixture states' emission while keeping both states opaque.
+fn base_with_emissions(emissions: [u8; 2]) -> RuntimeAssets {
     let diagnostic = RuntimeAssets::diagnostic();
     let mut cube = super::super::diagnostic_visual();
     cube.kind = VisualKind::Cube;
@@ -46,12 +46,15 @@ fn base_with_first_emission(emission: u8) -> RuntimeAssets {
     second.faces = [2; 6];
     let compiled = assets::CompiledAssets {
         visuals: vec![cube, second].into(),
-        light_properties: vec![
-            assets::LightProperties::new(emission, assets::LightProperties::OPAQUE_DARK.filter())
-                .unwrap(),
-            assets::LightProperties::OPAQUE_DARK,
-        ]
-        .into(),
+        light_properties: emissions
+            .map(|emission| {
+                assets::LightProperties::new(
+                    emission,
+                    assets::LightProperties::OPAQUE_DARK.filter(),
+                )
+                .unwrap()
+            })
+            .into(),
         hashed: Box::new([]),
         materials: vec![Material::unvaried(); 3].into(),
         model_templates: Box::new([]),

@@ -8,7 +8,7 @@ use assets::{
 };
 use meshing::{
     BlockClassifier, FULL_BRIGHT_BLOCK_LIGHT, FULL_BRIGHT_SKY_LIGHT, Face, FullBrightLightSampler,
-    MeshLightSample, PackedQuad, PackedQuadLighting, bake_authored_quad_lighting_with_sampler,
+    MeshLightSample, PackedQuad, PackedQuadLighting, bake_cube_face_lighting_with_sampler,
     bake_quad_lighting, bake_quad_lighting_with_sampler, bake_template_lighting,
     bake_template_lighting_with_sampler, mesh_dependency_mask,
 };
@@ -797,7 +797,28 @@ fn assert_authored_face_keeps_ao_alongside_an_emitting_cube(compound: bool, turn
     assert_eq!(mesh.cube_lighting()[cube].samples(), [0x0849; 4]);
     assert_eq!(mesh.model_lighting(), expected_model_lighting);
 
-    let default = bake_quad_lighting(
+    let cube_default = bake_cube_face_lighting_with_sampler(
+        &classifier,
+        &assets,
+        mode,
+        &neighbourhood,
+        &FullBrightLightSampler,
+        block,
+        face,
+    );
+    let cube_sampled = bake_cube_face_lighting_with_sampler(
+        &classifier,
+        &assets,
+        mode,
+        &neighbourhood,
+        &sampler,
+        block,
+        face,
+    );
+    assert_eq!(cube_default.samples(), [0x08f0; 4]);
+    assert_eq!(cube_sampled, mesh.cube_lighting()[cube]);
+
+    let authored_default = bake_quad_lighting(
         &classifier,
         &assets,
         mode,
@@ -806,7 +827,7 @@ fn assert_authored_face_keeps_ao_alongside_an_emitting_cube(compound: bool, turn
         face,
         side.positions,
     );
-    let sampled = bake_quad_lighting_with_sampler(
+    let authored_sampled = bake_quad_lighting_with_sampler(
         &classifier,
         &assets,
         mode,
@@ -816,28 +837,15 @@ fn assert_authored_face_keeps_ao_alongside_an_emitting_cube(compound: bool, turn
         face,
         side.positions,
     );
-    assert_eq!(default.samples(), [0x08f0; 4]);
-    assert_eq!(sampled, mesh.cube_lighting()[cube]);
     let shade = [0x0a00, 0x0800, 0x0800, 0x0a00];
-    for (light, expected) in [
-        (
-            &FullBrightLightSampler as &dyn meshing::MeshLightSampler,
-            0xf0,
-        ),
-        (&sampler as &dyn meshing::MeshLightSampler, 0x49),
-    ] {
-        let authored = bake_authored_quad_lighting_with_sampler(
-            &classifier,
-            &assets,
-            mode,
-            &neighbourhood,
-            light,
-            block,
-            face,
-            side.positions,
-        );
-        assert_eq!(authored.samples(), shade.map(|sample| sample | expected));
-    }
+    assert_eq!(
+        authored_default.samples(),
+        shade.map(|sample| sample | 0xf0)
+    );
+    assert_eq!(
+        authored_sampled.samples(),
+        shade.map(|sample| sample | 0x49)
+    );
 }
 
 #[test]
