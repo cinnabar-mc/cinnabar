@@ -96,6 +96,9 @@ fn only_translucent_instances_enter_the_depth_sort() {
         [lists.opaque.len(), lists.blend.len(), lists.add.len()],
         [16; 3]
     );
-    assert_eq!(system.draw_scratch.order.len(), lists.blend.len());
+    assert_eq!(
+        system.draw_scratch.order.len(),
+        lists.blend.len() + lists.add.len()
+    );
     assert_eq!(std::mem::size_of_val(&system.draw_scratch.order[0]), 8);
 }

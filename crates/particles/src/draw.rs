@@ -44,7 +44,7 @@ pub struct DrawLists {
     pub opaque: Vec<ParticleInstance>,
     /// Blended materials, sorted far to near.
     pub blend: Vec<ParticleInstance>,
-    /// Additive materials in emission order, then the instances of each `custom_blends` run.
+    /// Additive instances followed by the `custom_blends` runs, each sorted far to near.
     pub add: Vec<ParticleInstance>,
     /// Pack-chosen blend modes and how many instances at the end of `add` each one draws.
     pub custom_blends: Vec<(ParticleBlend, u32)>,
@@ -503,8 +503,7 @@ impl ParticleSystem {
                 cos_limit,
                 &mut |relative, instance, material| match material {
                     Material::Alpha => lists.opaque.push(instance),
-                    Material::Add => lists.add.push(instance),
-                    Material::Blend | Material::Custom(_) => {
+                    Material::Blend | Material::Add | Material::Custom(_) => {
                         scratch
                             .order
                             .push((dot(relative, view.forward), scratch.instances.len() as u32));
@@ -532,6 +531,8 @@ impl ParticleSystem {
                     });
                 scratch.custom[slot].push(index);
                 lists.custom_blends[slot].1 += 1;
+            } else if *material == Material::Add {
+                lists.add.push(*instance);
             } else {
                 lists.blend.push(*instance);
             }
