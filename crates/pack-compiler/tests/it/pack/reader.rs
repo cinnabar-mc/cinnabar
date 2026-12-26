@@ -330,8 +330,7 @@ fn pillar_axis_permutations_move_caps_and_rotate_horizontal_sides() {
         "top",
         0,
     );
-    // `BlockTessellator::tessellateTreeInWorld` turns an x-axis bottom by native code 2 and
-    // its top, north and south by native code 1, opposite quarter turns.
+    // Only the bottom face of an x-axis pillar reverses the quarter turn.
     for (face, rotation) in [
         (BlockFace::Down, MATERIAL_FLAG_UV_ROTATE_270),
         (BlockFace::Up, MATERIAL_FLAG_ROTATE_UV),
