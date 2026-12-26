@@ -235,6 +235,7 @@ pub struct WorldsMenu {
     busy: bool,
     /// A submitted disk mutation still owns the busy state after navigation.
     mutation_pending: bool,
+    use_unastar: bool,
     setup: Option<Setup>,
     unavailable: Option<UnavailableReason>,
     pending: Option<Pending>,
@@ -286,7 +287,7 @@ impl WorldsMenu {
             progress: self.progress(),
             busy: self.busy,
             bds_can_run: self.bds_can_run(),
-            bds_unavailable: self.unavailable,
+            bds_unavailable: self.unavailable.filter(|_| !self.use_unastar),
             exported: self.exported.clone(),
         }
     }
@@ -350,11 +351,15 @@ impl WorldsMenu {
         Some(progress::progress(self.opening_status.as_ref(), name))
     }
 
-    /// False once the dedicated server is reported unable to run here.
+    /// Bypass cached Docker verdicts while the local server override is active.
+    pub fn set_use_unastar(&mut self, enabled: bool) {
+        self.use_unastar = enabled;
+    }
+
+    /// Whether the selected runner can open a BDS world.
     pub fn bds_can_run(&self) -> bool {
-        self.setup
-            .as_ref()
-            .is_none_or(|setup| setup.state != SetupState::Unsupported)
+        let state = self.setup.as_ref().map(|setup| setup.state);
+        self.use_unastar || state != Some(SetupState::Unsupported)
     }
 
     /// The Docker modal, while [`Screen::BackendPrompt`] is up.
@@ -385,6 +390,9 @@ impl WorldsMenu {
     }
 
     fn note_status(&mut self, status: &WorldStatus) {
+        if self.use_unastar && status.setup.is_none() {
+            return;
+        }
         self.unavailable = status.backend_unavailable_reason;
         if status.setup.is_some() {
             self.setup.clone_from(&status.setup);
@@ -401,7 +409,7 @@ impl WorldsMenu {
                 .is_some_and(|w| w.backend == Backend::Bds)
                 .then_some(PromptFor::Play),
         };
-        if blocking.is_some() && self.prompt_kind().is_some() {
+        if !self.use_unastar && blocking.is_some() && self.prompt_kind().is_some() {
             // The verdict may predate installing or starting Docker, so probe again before asking.
             self.pending = Some(pending);
             self.screen = Screen::BackendPrompt;
@@ -972,7 +980,9 @@ impl WorldsMenu {
                 self.opening = None;
                 self.opening_status = None;
                 // Docker stopped since it was detected: offer Retry instead of a dead end.
-                if self.unavailable == Some(UnavailableReason::DockerNotRunning) {
+                if !self.use_unastar
+                    && self.unavailable == Some(UnavailableReason::DockerNotRunning)
+                {
                     self.pending = Some(Pending::Play);
                     self.screen = Screen::BackendPrompt;
                 } else {

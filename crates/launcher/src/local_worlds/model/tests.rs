@@ -520,6 +520,33 @@ fn retry_redetects_and_continues_once_docker_is_up() {
 }
 
 #[test]
+fn unastar_bypasses_cached_docker_failures_for_play_and_create() {
+    let mut menu = docker_menu(UnavailableReason::DockerMissing, &["a"]);
+    menu.worlds[0].backend = Backend::Bds;
+    assert!(!menu.bds_can_run());
+    menu.set_use_unastar(true);
+    assert!(menu.bds_can_run());
+    assert_eq!(menu.view().bds_unavailable, None);
+    assert_eq!(menu.update(Input::Play), vec![Effect::Open("id0".into())]);
+    menu.apply(Event::Status(status(WorldState::Starting, "id0")));
+    menu.update(Input::Back);
+    menu.set_use_unastar(false);
+    assert_eq!(menu.update(Input::Play), vec![REDETECT]);
+
+    let mut menu = loaded(&[]);
+    menu.set_use_unastar(true);
+    menu.apply(Event::Prefs(
+        Prefs::default(),
+        with_reason(UnavailableReason::DockerNotRunning),
+    ));
+    menu.update(Input::BeginCreate);
+    assert!(matches!(
+        menu.update(Input::SubmitCreate).as_slice(),
+        [Effect::Create(_)]
+    ));
+}
+
+#[test]
 fn playing_a_dragonfly_world_skips_the_modal_but_a_bds_world_needs_docker() {
     let mut menu = docker_menu(UnavailableReason::DockerNotRunning, &["a"]);
     assert_eq!(

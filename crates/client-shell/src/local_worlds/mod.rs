@@ -1,4 +1,4 @@
-//! Local single-player worlds on BDS, run by the launcher.
+//! Local single-player worlds run by the launcher.
 //!
 //! [`WorldsMenu`] is a pure screen model; [`LocalWorlds`] wires it to the world manager and tells
 //! the attached core where the open world is. The menu module embeds it by calling `attach`,
@@ -120,6 +120,22 @@ impl LocalWorlds {
             manager.set_host(host.clone());
         }
         self.host = host;
+    }
+
+    /// Keep the menu and worker on the same runner before forwarding world actions.
+    pub(crate) fn set_use_unastar(&mut self, enabled: bool) {
+        self.menu.set_use_unastar(enabled);
+        if let Some(manager) = &self.manager
+            && manager.set_use_unastar(enabled)
+            && !enabled
+        {
+            self.dispatch(vec![Effect::LoadPrefs]);
+        }
+    }
+
+    /// The running server keeps its launch policy even if the setting changes mid-session.
+    pub(crate) fn unastar_active(&self) -> bool {
+        self.manager.as_ref().is_some_and(Manager::unastar_active)
     }
 
     /// Supplies the connected host's login name for commands targeting that player.

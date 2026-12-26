@@ -7,7 +7,7 @@ work: [the platform ledger](evidence/gates/platform.toml).
 
 ## Local server
 
-Every new or imported world uses Minecraft's official Bedrock Dedicated Server (BDS).
+New and imported worlds default to Minecraft's official Bedrock Dedicated Server (BDS).
 Infinite and Flat terrain use the same host. Creation waits for runtime detection and refuses
 unsupported hosts. Accepting the Minecraft EULA is required before downloading or opening BDS.
 
@@ -21,6 +21,18 @@ The exact server version and container image come from `assets/bedrock-target.js
 `docker_missing` and `docker_not_running` are reported in world status. Android acquires the
 Linux server and pinned guest runtime on first use and does not offer Docker installation.
 See [Android](android.md) for the remaining device and lifecycle acceptance work.
+
+### Experimental Unastar server
+
+Enable **Settings → General → Advanced → Experimental Unastar server (dev)** to run a
+protocol-matched NetherNet build of Unastar offline without Docker or BDS setup.
+Set `CINNABAR_UNASTAR_BIN` before starting Cinnabar or install `unastar` (`unastar.exe` on
+Windows) in `<user_data_root>/unastar/` or beside the core executable, in that order.
+
+Each world gets separate terrain and player data under `unastar/` in its save folder.
+BDS levels and packs stay separate. Turn the option off to reopen the BDS save.
+Both world types default to `super_flat`. For Infinite worlds, set
+`CINNABAR_UNASTAR_GENERATOR=bedrock` with a server built with `bedrock-worldgen`.
 
 ### Saved Dragonfly worlds
 

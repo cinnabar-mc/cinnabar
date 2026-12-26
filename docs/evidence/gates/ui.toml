@@ -141,7 +141,7 @@ tests = "Preparation tests move with it; menu integration tests stay in `app`; a
 [[gate.area]]
 title = "Local worlds"
 paths = ["docs/local-worlds.md"]
-built = "Creation and import use BDS only. Legacy Dragonfly saves are listed and editable but cannot open."
+built = "Local worlds default to BDS with an opt-in Unastar server for development. Legacy Dragonfly saves are listed and editable but cannot open."
 open = ["Android export and conversion", "settings, offline-play and platform acceptance"]
 
 [[area]]
