@@ -68,3 +68,32 @@ fn flat_positive_faces_beyond_unit_bounds_keep_the_own_cell_light() {
         assert_eq!(inputs.samples.get(), 1);
     }
 }
+
+#[test]
+fn emitting_cube_faces_keep_their_light_against_the_ground() {
+    struct Ground;
+
+    impl LightingInputs for Ground {
+        fn occludes(&self, [_, y, _]: [i32; 3]) -> bool {
+            y < 0
+        }
+
+        fn sample(&self, _: [i32; 3]) -> MeshLightSample {
+            MeshLightSample::try_new(4, 9).unwrap()
+        }
+    }
+
+    let face = Face::PositiveZ;
+    let positions = cube_face_positions(face);
+    let ordinary = bake_quad(&Ground, [0; 3], face, positions, false);
+    let emitting = bake_quad(&Ground, [0; 3], face, positions, true);
+    for ((position, shaded), lit) in positions
+        .into_iter()
+        .zip(ordinary.samples())
+        .zip(emitting.samples())
+    {
+        let ao = if position[1] == 0 { 2 } else { 0 };
+        assert_eq!(shaded, pack_sample(4, 9, ao));
+        assert_eq!(lit, pack_sample(4, 9, 0) | (1 << 11));
+    }
+}

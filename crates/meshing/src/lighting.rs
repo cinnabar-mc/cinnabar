@@ -357,7 +357,10 @@ pub(crate) fn bake_quad<I: LightingInputs + ?Sized>(
     positions: [[i16; 3]; 4],
     emitting_block: bool,
 ) -> PackedQuadLighting {
-    bake_quad_with(inputs, block, face, positions, false, emitting_block)
+    if emitting_block {
+        return bake_flat_quad(inputs, block, face, positions, true);
+    }
+    bake_quad_with(inputs, block, face, positions, false, false)
 }
 
 /// Current liquid tessellation never applies terrain AO;
