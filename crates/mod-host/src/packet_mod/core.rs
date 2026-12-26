@@ -65,7 +65,7 @@ impl Program {
         grants: &ModGrants,
     ) -> Result<(Self, usize)> {
         let module = workers
-            .compile(|| Module::new(engine, bytes))
+            .compile(engine, bytes, |engine, bytes| Module::new(engine, bytes))
             .context("compile packet mod")?;
         let image = module.image_range();
         let image_bytes = image.end as usize - image.start as usize;

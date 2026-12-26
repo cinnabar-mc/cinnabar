@@ -2221,6 +2221,7 @@ dependencies = [
  "assets",
  "bytes",
  "client-world",
+ "cpu-cores",
  "criterion",
  "crossbeam-channel",
  "far-terrain",
@@ -3199,6 +3200,10 @@ checksum = "f2bb79cb74d735044c972aae58ed0aaa9a837e85b01106a54c39e42e97f62253"
 dependencies = [
  "cfg-if",
 ]
+
+[[package]]
+name = "cpu-cores"
+version = "0.4.1"
 
 [[package]]
 name = "cpubits"
@@ -6093,6 +6098,7 @@ dependencies = [
  "brotli-decompressor",
  "bytes",
  "chrono",
+ "cpu-cores",
  "criterion",
  "experience-sdk",
  "libc",

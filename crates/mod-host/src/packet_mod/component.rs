@@ -101,7 +101,7 @@ impl Program {
         grants: &ModGrants,
     ) -> Result<(Self, usize)> {
         let component = workers
-            .compile(|| Component::new(engine, bytes))
+            .compile(engine, bytes, |engine, bytes| Component::new(engine, bytes))
             .context("compile packet mod")?;
         let image = component.image_range();
         let image_bytes = image.end as usize - image.start as usize;

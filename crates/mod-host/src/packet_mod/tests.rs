@@ -304,20 +304,24 @@ fn untrusted_cache_artifacts_cannot_replace_the_selected_source() {
     .unwrap();
     for (form, source) in programs(false) {
         let (engine, _ticker, workers) = execution::trusted_engine().unwrap();
-        let artifact = workers.compile(|| match form {
-            "core" => wasmtime::Module::new(&engine, &replacement)
+        let artifact = workers.compile(
+            &engine,
+            &replacement,
+            move |engine, replacement| match form {
+                "core" => wasmtime::Module::new(engine, replacement)
+                    .unwrap()
+                    .serialize()
+                    .unwrap(),
+                "component" => wasmtime::component::Component::new(
+                    engine,
+                    packet_mod_component(replacement).unwrap(),
+                )
                 .unwrap()
                 .serialize()
                 .unwrap(),
-            "component" => wasmtime::component::Component::new(
-                &engine,
-                packet_mod_component(&replacement).unwrap(),
-            )
-            .unwrap()
-            .serialize()
-            .unwrap(),
-            _ => unreachable!(),
-        });
+                _ => unreachable!(),
+            },
+        );
         // Seed the legacy source-adjacent filename with different, compatible native code.
         let mut settings = DefaultHasher::new();
         engine.precompile_compatibility_hash().hash(&mut settings);

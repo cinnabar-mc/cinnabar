@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use std::{
     io,
+    panic::{self, AssertUnwindSafe},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -70,12 +71,28 @@ impl CompileWorkers {
         Self { pool, threads }
     }
 
-    /// Runs one compile. The workers have ended when this returns.
-    pub(crate) fn compile<T: Send>(self, program: impl FnOnce() -> T + Send) -> T {
-        match &self.pool {
-            Some(pool) => pool.install(program),
-            None => program(),
-        }
+    /// Runs one compile of `binary`. The workers have ended when this returns. The caller blocks,
+    /// where `install` would make a rayon worker run its own pool's queued jobs meanwhile: one
+    /// could need a lock that the caller holds.
+    pub(crate) fn compile<T: Send + 'static>(
+        self,
+        engine: &Engine,
+        binary: &[u8],
+        program: impl FnOnce(&Engine, &[u8]) -> T + Send + 'static,
+    ) -> T {
+        let Some(pool) = &self.pool else {
+            return program(engine, binary);
+        };
+        let (engine, binary) = (engine.clone(), binary.to_vec());
+        let (done, compiled) = mpsc::channel();
+        pool.spawn(move || {
+            let compile = AssertUnwindSafe(move || program(&engine, &binary));
+            let _ = done.send(panic::catch_unwind(compile));
+        });
+        compiled
+            .recv()
+            .expect("a compile worker reports its result")
+            .unwrap_or_else(|panic| panic::resume_unwind(panic))
     }
 }
 
@@ -94,9 +111,9 @@ fn spawn_compile_worker(worker: rayon::ThreadBuilder) -> io::Result<JoinHandle<(
         .spawn(|| worker.run())
 }
 
-/// Threads that compile one mod on this machine.
+/// Threads that compile one mod on this machine, or on the smaller one a diagnostic run asks for.
 fn available_compile_threads() -> usize {
-    compile_threads(thread::available_parallelism().map_or(1, std::num::NonZero::get))
+    compile_threads(cpu_cores::available())
 }
 
 /// A quarter of the logical processors, leaving the rest to the running game.
@@ -367,12 +384,14 @@ pub(crate) mod tests {
         thread_local! {
             static HELD: std::cell::RefCell<Option<Arc<()>>> = const { std::cell::RefCell::new(None) };
         }
+        let engine = Engine::default();
         for _ in 0..100 {
             let live = Arc::new(());
+            let held = Arc::downgrade(&live);
             let workers = CompileWorkers::start(4, spawn_compile_worker);
-            workers.compile(|| {
-                rayon::broadcast(|_| HELD.set(Some(Arc::clone(&live))));
-                assert_eq!(Arc::strong_count(&live), 5);
+            workers.compile(&engine, &[], move |_, _| {
+                rayon::broadcast(|_| HELD.set(held.upgrade()));
+                assert_eq!(held.strong_count(), 5);
             });
             assert_eq!(Arc::strong_count(&live), 1);
         }
@@ -381,6 +400,7 @@ pub(crate) mod tests {
     /// At a thread limit a mod compiles on its caller, as it does on a small machine.
     #[test]
     fn a_compile_survives_workers_that_cannot_start() {
+        let engine = Engine::default();
         for allowed in 0..4 {
             let mut started = 0;
             let workers = CompileWorkers::start(4, |worker| {
@@ -391,9 +411,63 @@ pub(crate) mod tests {
                 spawn_compile_worker(worker)
             });
             assert!(workers.pool.is_none());
-            let compiled_on = workers.compile(|| thread::current().id());
+            let compiled_on = workers.compile(&engine, &[], |_, _| thread::current().id());
             assert_eq!(compiled_on, thread::current().id());
         }
+    }
+
+    /// A rayon worker that compiles a mod may hold a lock that its pool's next job takes.
+    #[test]
+    fn a_compile_never_runs_its_callers_queued_jobs() {
+        let engine = Engine::default();
+        let callers = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        for _ in 0..100 {
+            let workers = CompileWorkers::start(2, spawn_compile_worker);
+            let ran = Arc::new(AtomicBool::new(false));
+            let queued = Arc::clone(&ran);
+            let ran_during_compile = callers.install(|| {
+                rayon::spawn(move || queued.store(true, Ordering::Release));
+                workers.compile(&engine, &[], |_, _| ());
+                ran.load(Ordering::Acquire)
+            });
+            assert!(!ran_during_compile);
+        }
+    }
+
+    /// A panic in a compile reaches the caller instead of ending the process.
+    #[test]
+    fn a_compile_panic_reaches_its_caller() {
+        let workers = CompileWorkers::start(2, spawn_compile_worker);
+        let panicked = panic::catch_unwind(AssertUnwindSafe(|| {
+            workers.compile(&Engine::default(), &[], |_, _| panic!("compile"));
+        }));
+        assert_eq!(panicked.unwrap_err().downcast_ref(), Some(&"compile"));
+    }
+
+    /// A run capped to four cores compiles as a machine with four cores does.
+    #[test]
+    fn a_core_cap_makes_mods_compile_serially() {
+        const CAP: &str = "4";
+        if std::env::var(cpu_cores::CORES_ENV).as_deref() == Ok(CAP) {
+            let (_, _ticker, personal) = engine_with_policy(EnginePolicy::current()).unwrap();
+            let (_, _ticker, packet) = trusted_engine().unwrap();
+            assert!(personal.pool.is_none() && packet.pool.is_none());
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "execution::tests::a_core_cap_makes_mods_compile_serially",
+            ])
+            .env(cpu_cores::CORES_ENV, CAP)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{report}");
+        assert!(report.contains("1 passed"), "{report}");
     }
 
     /// A compile never takes more than a quarter of the machine.

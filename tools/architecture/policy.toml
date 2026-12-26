@@ -344,7 +344,7 @@ test_support_features = ["test-support"]
 name = "chunk-pipeline"
 path = "crates/chunk-pipeline"
 test_support_features = ["publication-test-support", "benchmark-support", "runtime-profile", "benchmark-mimalloc"]
-allowed_dependencies = ["simulation-clock", "actor-animation", "client-world", "far-terrain", "meshing", "assets", "world", "render-api", "test-time", "protocol-ids"]
+allowed_dependencies = ["cpu-cores", "simulation-clock", "actor-animation", "client-world", "far-terrain", "meshing", "assets", "world", "render-api", "test-time", "protocol-ids"]
 # Protocol is permitted only in fixtures; production consumes admitted world and publication contracts.
 forbidden_dependencies = ["asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler", "protocol"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler", "ui", "json-ui", "render"]
@@ -642,7 +642,7 @@ forbidden_dependencies = ["protocol"]
 [[crates]]
 name = "mod-host"
 path = "crates/mod-host"
-allowed_dependencies = ["assets", "experience-sdk", "mod-api", "mod-render", "server-experience", "ui", "test-alloc", "test-time"]
+allowed_dependencies = ["assets", "cpu-cores", "experience-sdk", "mod-api", "mod-render", "server-experience", "ui", "test-alloc", "test-time"]
 forbidden_dependencies = ["protocol", "world"]
 
 [[crates]]
@@ -1294,6 +1294,12 @@ name = "crash-monitor"
 path = "crates/crash-monitor"
 allowed_dependencies = ["bootstrap-ui", "crash-report", "diagnostics", "launcher", "launcher-host", "render-model", "test-time", "ui", "gilrs"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "render", "bevy", "bevy_*"]
+
+[[crates]]
+name = "cpu-cores"
+path = "crates/cpu-cores"
+allowed_dependencies = []
+dependency_free = true
 
 [[crates]]
 name = "simulation-clock"

@@ -55,7 +55,9 @@ impl CompiledComponent {
             return Ok(previous);
         }
         let (engine, ticker, workers) = execution::engine_with_policy(policy)?;
-        let component = workers.compile(|| Component::new(&engine, executable))?;
+        let component = workers.compile(&engine, executable, |engine, bytes| {
+            Component::new(engine, bytes)
+        })?;
         let compiled = Arc::new(Self {
             engine,
             component,
