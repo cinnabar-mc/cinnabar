@@ -224,13 +224,15 @@ fn check_dismiss_backdrop_highlight(focus_enabled: bool, confirm: bool) {
             );
         }
     }
-    assert!(runtime.server_forms().active().is_none());
     let expected = if confirm {
+        assert!(runtime.server_forms().handoff_pending());
+        assert_eq!(runtime.server_forms().active().unwrap().identity, identity);
         protocol::modal_form_submit_response(
             identity.form_id,
             protocol::ModalFormResponseSelection::ButtonIndex(0),
         )
     } else {
+        assert!(runtime.server_forms().active().is_none());
         protocol::modal_form_cancel_response(identity.form_id)
     };
     let mut sent = Vec::new();
