@@ -692,25 +692,95 @@ fn shared_tick_remainder_stays_below_one_tick() {
     assert!(remainder < simulation_clock::TICK_DURATION, "{remainder:?}");
 }
 
-/// The default item-use slowdown sends the forward axis scaled by 0.35 squared.
+/// Cancelling a bite with Forward still held must not count as a second forward tap.
 #[test]
-fn item_use_slowdown_scales_the_wire_move_vector_by_its_square() {
+fn releasing_food_resumes_walking_unless_sprint_is_held() {
+    let held = PlayerInputFlags::SPRINT_DOWN | PlayerInputFlags::SPRINTING;
+    let start = PlayerInputFlags::START_SPRINTING;
+    let stop = PlayerInputFlags::STOP_SPRINTING;
+    let using = PlayerInputFlags::START_USING_ITEM;
+    let mask = (held | start | stop | using).bits();
+    for (sprint, toggle) in [(false, false), (true, false), (true, true)] {
+        let (mut physics, mut ticker) = walked_physics(0);
+        let mut locals = super::LocomotionState::default();
+        let mut speed = super::LocalMovementSpeedAuthority::default();
+        let mut effects = super::LocalMovementEffectTimeline::default();
+        let floor = VersionedFloor(1);
+        for tick in 101..=103 {
+            let mut frame = speed_frame(semantic_input::ActionPhase {
+                held: sprint && (!toggle || tick == 101),
+                pressed: sprint && tick == 101,
+                released: toggle && tick == 102,
+            });
+            frame.toggle_sprint = toggle;
+            if tick == 102 {
+                assert!(ticker.mark_started_using_item(tick));
+                frame.item_use_modifier = Some(assets::item_use::DEFAULT_USE_MOVEMENT_MODIFIER);
+                frame.facts.sprint_start_blocked = true;
+            }
+            assert!(locals.advance(
+                frame,
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                &floor
+            ));
+        }
+        let packets = ticker.pending_snapshots();
+        let [before, eating, released] = packets.as_slice() else {
+            panic!("expected three movement ticks");
+        };
+        let request = if sprint {
+            held | start
+        } else {
+            PlayerInputFlags::NONE
+        };
+        assert_eq!(before.flags.bits() & mask, request.bits());
+        let eating_flags = if sprint { held | stop | using } else { using };
+        assert_eq!(eating.flags.bits() & mask, eating_flags.bits());
+        assert_eq!(eating.move_vector, [0.0, 0.35_f32 * 0.35_f32]);
+        assert_eq!(eating.raw_move_vector, [0.0, 1.0]);
+        assert_eq!(released.flags.bits() & mask, request.bits());
+        assert_eq!(released.move_vector, [0.0, 1.0]);
+        assert_eq!(physics.sample_at(103).unwrap().processed.sprinting, sprint);
+
+        reconcile_timeline_rewind(&mut ticker, &mut physics, before.tick, &floor).unwrap();
+        assert_eq!(ticker.pending_snapshots(), packets[1..]);
+    }
+}
+
+/// A use without slowdown leaves a real double tap available.
+#[test]
+fn full_speed_item_use_allows_a_forward_double_tap() {
     let (mut physics, mut ticker) = walked_physics(0);
     let mut locals = super::LocomotionState::default();
     let mut speed = super::LocalMovementSpeedAuthority::default();
     let mut effects = super::LocalMovementEffectTimeline::default();
-    let mut frame = speed_frame(Default::default());
-    frame.item_use_modifier = Some(0.35);
-    assert!(locals.advance(
-        frame,
-        &mut physics,
-        &mut ticker,
-        &mut effects,
-        &mut speed,
-        &VersionedFloor(1),
-    ));
-    let snapshot = *ticker.pending_snapshots().last().unwrap();
-    assert_eq!(snapshot.move_vector, [0.0, 0.35_f32 * 0.35_f32]);
+    for forward in [true, false, true] {
+        let mut frame = speed_frame(Default::default());
+        frame.facts.sprint_start_blocked = true;
+        frame.item_use_modifier = Some(f64::from(1.0 - f32::EPSILON));
+        if !forward {
+            frame.movement = [0.0; 2];
+            frame.raw_movement = frame.movement;
+            frame.analogue_movement = frame.movement;
+            frame.movement_buttons.forward = false;
+        }
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &VersionedFloor(1)
+        ));
+    }
+    let packets = ticker.pending_snapshots();
+    assert_ne!(
+        packets[2].flags.bits() & PlayerInputFlags::START_SPRINTING.bits(),
+        0
+    );
 }
 
 /// Holding sprint into a wall ends the sprint on the blocked tick. Render frames between
