@@ -45,7 +45,7 @@ const (
 // none answers. A nil trust joins any server. A nil relay, for signed-out joins, gathers local
 // candidates only.
 func remoteServerNetwork(logger *slog.Logger, trust minecraft.ServerTrust, relay *joinRelay) addressedServerNetwork {
-	dialer := nethernet.Dialer{Log: logger, AllowIdentitylessServer: true}
+	dialer := nethernet.Dialer{API: dialAPI(), Log: logger, AllowIdentitylessServer: true}
 	if relay != nil {
 		dialer.Credentials = relay.Credentials
 	}
@@ -409,7 +409,7 @@ func newScopedNetherNetNetwork(serviceSource service.TokenSource, logger *slog.L
 func (network scopedNetherNetNetwork) transport() minecraft.NetherNet {
 	return minecraft.NetherNet{
 		DialSignaling: network.signal,
-		Dialer:        nethernet.Dialer{Log: network.logger, AllowIdentitylessServer: true},
+		Dialer:        nethernet.Dialer{API: dialAPI(), Log: network.logger, AllowIdentitylessServer: true},
 	}
 }
 

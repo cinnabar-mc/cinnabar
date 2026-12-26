@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/df-mc/go-nethernet"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/pion/webrtc/v5"
 	"github.com/sandertv/gophertunnel/minecraft"
@@ -99,7 +98,7 @@ func NewSessionHandler(cfg SessionHandlerConfig) (*SessionHandler, error) {
 // peerFilteredAPI exchanges packets only with peers allow admits, whether a server names their
 // address in its answer or checks connectivity from it.
 func peerFilteredAPI(allow func(netip.Addr) bool) *webrtc.API {
-	settings := nethernet.NewSettingEngine()
+	settings := dialSettings()
 	settings.SetRemoteIPFilter(func(ip net.IP) bool {
 		addr, ok := netip.AddrFromSlice(ip)
 		return ok && allow(addr.Unmap())

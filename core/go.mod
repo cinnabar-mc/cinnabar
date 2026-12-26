@@ -17,6 +17,7 @@ require (
 	github.com/pion/logging v0.2.4
 	github.com/pion/sctp v1.12.1
 	github.com/pion/sdp/v3 v3.0.20
+	github.com/pion/transport/v5 v5.1.7
 	github.com/pion/webrtc/v5 v5.0.0-rc.5
 	github.com/quic-go/quic-go v0.62.0
 	github.com/quic-go/webtransport-go v0.13.0
@@ -43,7 +44,6 @@ require (
 	github.com/pion/rtp v1.10.6 // indirect
 	github.com/pion/srtp/v3 v3.1.3 // indirect
 	github.com/pion/stun/v5 v5.0.0-rc.4 // indirect
-	github.com/pion/transport/v5 v5.1.7 // indirect
 	github.com/pion/turn/v6 v6.0.0-rc.2 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect

@@ -77,7 +77,7 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 // localNetherNetAPI includes same-device routes even when every external interface is down.
 // External candidates remain available for container port mappings.
 func localNetherNetAPI() *webrtc.API {
-	settings := nethernet.NewSettingEngine()
+	settings := dialSettings()
 	settings.SetIncludeLoopbackCandidate(true)
 	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 }

@@ -154,6 +154,13 @@ summary = "The 5 MiB SCTP receive window comes from libwebrtc and BDS; the clien
 closes_when = "The client's window is read."
 
 [[gap]]
+id = "networking-ice-check-interval"
+kind = "unverified"
+paths = ["core/proxy/nethernet_checks.go"]
+summary = "A dial checks every candidate pair each 20 ms until one is selected; vanilla's pacing is unmeasured."
+closes_when = "Retail connectivity checks are captured and compared."
+
+[[gap]]
 id = "networking-host-candidates"
 kind = "defect"
 paths = ["core/proxy/nethernet_gathering.go"]
