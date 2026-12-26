@@ -39,7 +39,7 @@ open = ["full native trajectory, platform, live movement and performance accepta
 title = "Vehicle seats"
 built = "Server-defined seats and dismount requests."
 tests = "Actor-origin conversion, yaw, scale, link ordering, updates and removal; dismount vehicle controls, queue retries and session/input boundaries."
-open = ["authored seat fallbacks, special family placement, predictive exit placement and vehicle prediction"]
+open = ["authored seat fallbacks, special family placement, mounts that ride other mounts"]
 
 [[gate.area]]
 title = "Block friction and collision dispositions"
@@ -111,7 +111,7 @@ id = "movement-retail-packet-comparison"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/encoding.rs", "crates/gameplay/src/movement/evidence.rs"]
-summary = "No retail comparison covers the attack and mining packets, touch, gamepad, server friction, air drag and bounciness, raw jump and sneak flags under an input lock, or a full session of input packets."
+summary = "No retail comparison covers the attack and mining packets, server friction, air drag and bounciness, raw jump and sneak flags under an input lock, or a full session of input packets."
 closes_when = "Matched recordings agree byte for byte, with order and timing compared separately."
 
 [[gap]]
@@ -177,14 +177,6 @@ gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/world/current.rs"]
 summary = "Water currents ignore a custom block's minecraft:liquid_detection and assume red_shrub lets water past."
 closes_when = "Both follow their native property."
-
-[[gap]]
-id = "movement-refused-sprint-speed"
-kind = "unverified"
-gate = "P3-MOVEMENT"
-paths = ["crates/gameplay/src/movement/speed_authority.rs"]
-summary = "In one recording, retail keeps the walking speed after a tick that started and stopped a sprint, although the server's sprint flag and boosted speed follow."
-closes_when = "The native rule is read and a recording in the open matches."
 
 [[gap]]
 id = "movement-hunger-flight"
@@ -473,7 +465,7 @@ id = "movement-input-vector-carriers"
 kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/gameplay/src/movement/encoding.rs", "crates/input/src/axes.rs"]
-summary = "What vanilla puts in the raw, analogue and processed vectors for each device is unmeasured for touch and gamepad."
+summary = "The raw, analogue and processed vectors match retail for a scripted stick, but not yet for physical touch and gamepad input."
 closes_when = "Per-device retail captures match."
 
 [[gap]]
@@ -506,7 +498,7 @@ id = "movement-boat-prediction"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/vehicle.rs", "crates/sim/src/simulator/boat.rs"]
-summary = "Boats are accepted only for straight and turning rows; whether vanilla sends paddling flags from the keyboard and how it handles server motion of a predicted boat are unverified, and other input devices' steering flags are provisional."
+summary = "Boats are accepted only for straight and turning rows; whether vanilla sends paddling flags from the keyboard and how it handles server motion (not moves) of a predicted boat are unverified, and other input devices' steering flags are provisional."
 closes_when = "Retail captures settle each."
 
 [[gap]]
@@ -518,12 +510,12 @@ summary = "Missing for boats: collision with other boats, leashed momentum, snow
 closes_when = "Each matches native."
 
 [[gap]]
-id = "movement-horse-prediction"
+id = "movement-horse-gaps"
 kind = "defect"
 gate = "P3-MOVEMENT"
-paths = ["crates/gameplay/src/movement/vehicle.rs"]
-summary = "Horses are not client-predicted."
-closes_when = "Horse inputs, jumps and corrections match native."
+paths = ["crates/sim/src/simulator/mount.rs", "crates/sim/src/simulator/buoyancy.rs"]
+summary = "Missing for steered horses: buoyancy settings a pack changes, leashes, and the rider's own drawn seat while the horse rears."
+closes_when = "Each matches native."
 
 [[gap]]
 id = "movement-vehicle-correction-easing"
@@ -538,8 +530,8 @@ id = "movement-server-moved-mounts"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/client-world/src/actor_store/mount.rs"]
-summary = "Riding a mount the server moves has no live retail comparison, and a mount that is itself riding steps its rider once per tick."
-closes_when = "A live comparison passes, including stacked mounts."
+summary = "Riders of server-moved mounts match retail up to the unrecorded frame phase their seat turns with, while a mount that is itself riding steps its rider once per tick."
+closes_when = "A comparison with recorded frame times passes, including stacked mounts."
 
 [[gap]]
 id = "movement-boat-water-box"
@@ -570,7 +562,7 @@ id = "movement-dismount-placement"
 kind = "defect"
 gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/dismount.rs"]
-summary = "Dismount placement counts each block as one box, exempts only scaffolding by flag, and lacks legacy exit patterns and activator-rail ejection; server-moved mounts use the stored current pose, not vanilla's interpolation target; passing through the vehicle, open-water exits and the still-vehicle threshold lack a retail comparison."
+summary = "Dismount placement counts each block as one box, exempts only scaffolding by flag, and lacks legacy exit patterns and activator-rail ejection; passing through the vehicle, open-water exits and the still-vehicle threshold lack a retail comparison."
 closes_when = "Each matches native."
 
 [[gap]]
