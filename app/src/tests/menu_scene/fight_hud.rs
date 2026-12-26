@@ -163,3 +163,58 @@ fn instruction_budget_settled_fight_hud_frames() {
     assert_eq!(built, 0, "settled frames built the HUD");
     assert_hud_drawn(&world);
 }
+
+/// Moving the camera and advancing unused needles must leave a settled HUD published.
+#[test]
+fn turning_through_physics_ticks_repeats_the_survival_hud() {
+    use crate::ui_runtime::presentation::{
+        dials::advance_dials, prepare_ui_runtime, publish_ui_runtime,
+    };
+    use client_interaction::movement::LocalPhysicsController;
+    use client_presentation::local_player::LocalViewPose;
+    use render_model::UiPublication;
+
+    let mut world = fixture_world();
+    show_survival_hud(&mut world);
+    let mut clock = frame_clock(&world);
+    let mut frame = |world: &mut World| {
+        advance_frame_clock(world, &mut clock);
+        world.run_system_cached(advance_dials).unwrap();
+        world.run_system_cached(prepare_ui_runtime).unwrap();
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        world.increment_change_tick();
+        world
+            .resource::<UiPresentationResource>()
+            .last_publication()
+            .unwrap()
+    };
+    for _ in 0..WARM_FRAMES {
+        frame(&mut world);
+    }
+    test_time::eventually("the survival HUD settles", || {
+        frame(&mut world) == UiPublication::Repeated
+    });
+    let camera = world
+        .query_filtered::<Entity, With<Camera3d>>()
+        .single(&world)
+        .unwrap();
+    let before = super::fight_input::ui_input_ticks(&world);
+    let mut previous = None;
+    let mut moved = false;
+    for step in 0..60 {
+        let rotation = Quat::from_rotation_y(step as f32 * 0.1);
+        world.get_mut::<Transform>(camera).unwrap().rotation = rotation;
+        world.resource_mut::<LocalViewPose>().set_rotation(rotation);
+        if step % 3 == 0 {
+            world
+                .resource_mut::<LocalPhysicsController>()
+                .reanchor_network_position([0.0, 64.0, 1.0], step / 3, true);
+        }
+        assert_eq!(frame(&mut world), UiPublication::Repeated, "frame {step}");
+        assert_eq!(super::fight_input::ui_input_ticks(&world), before);
+        let dials = world.resource::<UiPresentationResource>().dial_frames();
+        moved |= previous.replace(dials).is_some_and(|old| old != dials);
+    }
+    assert!(moved, "the needles must actually advance");
+    assert_hud_drawn(&world);
+}

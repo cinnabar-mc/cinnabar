@@ -371,13 +371,21 @@ pub(crate) fn prepare_ui_runtime(
     let doll_state = client_world
         .stream()
         .and_then(|stream| observe_paper_doll(stream, &runtime, &player_runtime, &physics));
-    client_shell::ui_resources::update(&mut presentation, |presentation| {
-        presentation.observe_paper_doll(now_millis, doll_state)
-    });
+    let doll_requested = |view: &UiPresentationResource| {
+        view.hud_frame()
+            .paper_doll_requested(player_runtime.facts.player_game_mode(), &settings)
+    };
+    // The hold timer advances even when the player's settings hide the doll.
+    let was_requested = doll_requested(&presentation);
+    presentation
+        .bypass_change_detection()
+        .observe_paper_doll(now_millis, doll_state);
+    let requested = doll_requested(&presentation);
+    if requested != was_requested {
+        presentation.set_changed();
+    }
     // The HUD doll keeps animating under an open screen, beside that screen's own doll.
-    let hud_doll = presentation
-        .hud_frame()
-        .paper_doll_requested(player_runtime.facts.player_game_mode(), &settings)
+    let hud_doll = requested
         && settings.value(SettingId::HideHud) == 0
         && presentation.loading_stage().is_none()
         && !menu_visible;
@@ -585,7 +593,8 @@ pub(crate) fn prepare_ui_runtime(
         let hotbar_cooldowns = hotbar_cooldowns.map(ui_screens::hud_renderers::drawn_cooldown);
         let mut changed = store(&mut frame.hotbar_cooldowns, hotbar_cooldowns);
         changed |= store(&mut frame.player_block, player_block);
-        changed |= store(&mut frame.thunderstorm, weather.lightning_level() > 0.0);
+        changed |= store(&mut frame.thunderstorm, weather.lightning_level() > 0.0)
+            && runtime.local_sleeping();
         changed |= store(&mut frame.locator_view, locator_view);
         // Light still being solved keeps the last brightness instead of flashing. Publication
         // itself checks whether the vignette still draws alike under it.
@@ -596,7 +605,8 @@ pub(crate) fn prepare_ui_runtime(
             menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death),
         );
         changed |= store(&mut frame.dimension, dimension);
-        changed |= store(&mut frame.days_played, days_played);
+        changed |=
+            store(&mut frame.days_played, days_played) && runtime.gameplay_hud().show_days_played();
         changed | store(&mut frame.hand_rig_active, hand_rig.hand_is_active())
     });
     if hand_rig.hand_is_active() {

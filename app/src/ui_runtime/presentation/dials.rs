@@ -4,7 +4,7 @@
 use bevy::{
     ecs::system::SystemParam,
     math::EulerRot,
-    prelude::{Local, Res, ResMut},
+    prelude::{DetectChangesMut, Local, Res, ResMut},
     time::{Real, Time},
 };
 use client_shell::ui_resources::UiPresentationResource;
@@ -179,9 +179,11 @@ fn publish(
     equipment: Option<ResMut<client_presentation::presentation::equipment::EquipmentRuntime>>,
     frames: DialFrames,
 ) {
-    client_shell::ui_resources::update(presentation, |presentation| {
-        presentation.set_dial_frames(frames)
-    });
+    // HUD capture keys on these readings and marks changed icons. An unused recovery
+    // compass can spin every tick even when no slot displays a dial.
+    presentation
+        .bypass_change_detection()
+        .set_dial_frames(frames);
     if let Some(mut equipment) = equipment {
         equipment.set_dial_frames(frames);
     }

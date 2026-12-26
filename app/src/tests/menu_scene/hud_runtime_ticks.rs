@@ -47,6 +47,64 @@ fn hotbar_count(world: &World) -> Option<u16> {
         .map(|stack| stack.count)
 }
 
+/// Hidden timers and weather stay current without rebuilding until their line can draw.
+#[test]
+fn hidden_world_updates_repeat_and_a_shown_day_rollover_builds() {
+    use crate::ui_runtime::presentation::publish_ui_runtime;
+    use client_presentation::environment::{WeatherState, WorldClock};
+    use render_model::{UiPublication, UiRebuildCause};
+
+    let mut world = super::fight_input::fight_world();
+    let frame = |world: &mut World| {
+        world.run_system_cached(prepare_ui_runtime).unwrap();
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        world.increment_change_tick();
+        world
+            .resource::<UiPresentationResource>()
+            .last_publication()
+            .unwrap()
+    };
+    test_time::eventually("the HUD settles", || {
+        frame(&mut world) == UiPublication::Repeated
+    });
+    assert!(
+        world
+            .resource::<UiPresentationResource>()
+            .hud_frame()
+            .paper_doll_visible
+    );
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::from_secs(4));
+    world.insert_resource(WeatherState::default().with_visual_weather([1.0, 1.0]));
+    world.insert_resource(WorldClock::default().with_visual_time(world::TICKS_PER_DAY));
+    assert_eq!(frame(&mut world), UiPublication::Repeated);
+    let hud = world.resource::<UiPresentationResource>().hud_frame();
+    assert!(!hud.paper_doll_visible);
+    assert!(hud.thunderstorm);
+    assert_eq!(hud.days_played, Some(1.0));
+
+    world
+        .resource_mut::<UiRuntimeResource>()
+        .apply_hud_rules(protocol::HudRules {
+            show_days_played: Some(true),
+            ..Default::default()
+        });
+    assert!(matches!(frame(&mut world), UiPublication::Built(_)));
+    world.insert_resource(WorldClock::default().with_visual_time(2 * world::TICKS_PER_DAY));
+    assert_eq!(
+        frame(&mut world),
+        UiPublication::Built(UiRebuildCause::Presentation.into())
+    );
+    assert_eq!(
+        world
+            .resource::<UiPresentationResource>()
+            .hud_frame()
+            .days_played,
+        Some(2.0)
+    );
+}
+
 /// A hotbar change made while the window has no size, so preparation returns early, shows once
 /// the window can draw again.
 #[test]
