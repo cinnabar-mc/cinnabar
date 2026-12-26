@@ -109,12 +109,18 @@ fn side_heads_rotate_around_the_body_below_the_center_head() {
     let at = [0.0, 64.0, 0.0];
     let [center, first, second] = super::heads(at, 0.0, 1.0);
     assert_eq!(center, [0.0, 67.0, 0.0]);
-    assert_eq!(first, [1.3, 66.2, 0.0]);
-    assert_eq!(second, [-1.3, 66.2, 0.0]);
+    assert_eq!(first, [f64::from(1.3_f32), 64.0 + f64::from(2.2_f32), 0.0]);
+    assert_eq!(
+        second,
+        [f64::from(-1.3_f32), 64.0 + f64::from(2.2_f32), 0.0]
+    );
     let [rotated, first, second] = super::heads(at, 90.0, 1.0);
     assert_eq!(rotated, center);
     assert!(first[0].abs() < 1e-6 && second[0].abs() < 1e-6);
-    assert_eq!([first[2], second[2]], [1.3, -1.3]);
+    assert_eq!(
+        [first[2], second[2]],
+        [f64::from(1.3_f32), f64::from(-1.3_f32)]
+    );
 }
 
 #[test]
@@ -216,24 +222,25 @@ fn wither_wave_publishes_every_smoke_and_swirl_from_both_ticks() {
     let mut expected = Vec::new();
     for _ in 0..2 {
         stepped.advance_actor_interpolation_ticks(1);
-        let effects = stepped.take_committed_particles();
+        let effects = take_wave_effects(&mut stepped);
         assert_eq!(effects.len(), 30 * 9);
         expected.extend(effects);
     }
     let mut batched = wither_wave(30);
     batched.advance_actor_interpolation_frame(2);
-    let effects = batched.take_committed_particles();
+    let effects = take_wave_effects(&mut batched);
     assert_eq!(effects.len(), expected.len());
     assert_eq!(effects, expected);
     let mut explicit = wither_wave(30);
     explicit.advance_actor_interpolation_ticks(2);
-    assert_eq!(explicit.take_committed_particles(), expected);
+    assert_eq!(take_wave_effects(&mut explicit), expected);
 
     let mut inbox = crate::ParticleQueue::default();
     let mut mixed = wither_wave(30);
     let packet = |sequence| crate::CommittedParticleEvent {
         sequence,
         dimension: 0,
+        actor_origin: None,
         event: ParticleEvent::ActorCritical {
             actor_runtime_id: 7,
             magic: false,
@@ -249,7 +256,13 @@ fn wither_wave_publishes_every_smoke_and_swirl_from_both_ticks() {
     }
     inbox.append(mixed.take_committed_particle_queue());
     let mut effects = inbox.drain();
-    assert!(effects.by_ref().take(expected.len()).eq(expected));
+    assert!(
+        effects
+            .by_ref()
+            .take(expected.len())
+            .map(|event| normalize_wave_session(event, mixed.actor_session_id()))
+            .eq(expected)
+    );
     assert!(effects.map(|event| event.sequence).eq(37..=last));
 }
 
@@ -276,7 +289,7 @@ fn wither_backlog_retains_the_latest_complete_frame_when_the_consumer_stalls() {
     let mut inbox = crate::ParticleQueue::default();
     for tick in 0..frame_ticks * 3 {
         expected.advance_actor_interpolation_ticks(1);
-        let effects = expected.take_committed_particles();
+        let effects = take_wave_effects(&mut expected);
         assert_eq!(effects.len(), 30 * 9);
         if tick >= frame_ticks * 2 {
             retained.extend(effects);
@@ -287,13 +300,18 @@ fn wither_backlog_retains_the_latest_complete_frame_when_the_consumer_stalls() {
     }
     let mut batched = wither_wave(30);
     batched.advance_actor_interpolation_ticks(frame_ticks * 3);
-    let unread = unread.take_committed_particles();
+    let unread = take_wave_effects(&mut unread);
     assert_eq!(unread.len(), retained.len());
     assert_eq!(unread, retained);
-    let batched = batched.take_committed_particles();
+    let batched = take_wave_effects(&mut batched);
     assert_eq!(batched.len(), retained.len());
     assert_eq!(batched, retained);
-    assert!(inbox.drain().eq(retained));
+    assert!(
+        inbox
+            .drain()
+            .map(|event| normalize_wave_session(event, forwarded.actor_session_id()))
+            .eq(retained)
+    );
 }
 
 #[test]
@@ -303,12 +321,33 @@ fn a_small_wither_wave_keeps_the_existing_effect_history_capacity() {
     let mut unread = wither_wave(1);
     for _ in 0..100 {
         reference.advance_actor_interpolation_ticks(1);
-        expected.extend(reference.take_committed_particles());
+        expected.extend(take_wave_effects(&mut reference));
         unread.advance_actor_interpolation_ticks(1);
     }
-    let effects = unread.take_committed_particles();
+    let effects = take_wave_effects(&mut unread);
     assert_eq!(effects.len(), crate::COMMITTED_PARTICLE_CAPACITY);
     assert!(expected.ends_with(&effects));
+}
+
+/// Matches waves run in distinct sessions after checking each effect's actor namespace.
+fn take_wave_effects(authority: &mut crate::WorldAuthority) -> Vec<crate::CommittedParticleEvent> {
+    let session = authority.actor_session_id();
+    authority
+        .take_committed_particles()
+        .into_iter()
+        .map(|event| normalize_wave_session(event, session))
+        .collect()
+}
+
+/// Checks the session before removing its per-run allocation from fixture comparisons.
+fn normalize_wave_session(
+    mut event: crate::CommittedParticleEvent,
+    session: u64,
+) -> crate::CommittedParticleEvent {
+    let origin = event.actor_origin.as_mut().unwrap();
+    assert_eq!(origin.actor.session_id, session);
+    origin.actor.session_id = 0;
+    event
 }
 
 /// Creates a wave whose bosses emit smoke, shield swirls and spawn swirls on every tick.

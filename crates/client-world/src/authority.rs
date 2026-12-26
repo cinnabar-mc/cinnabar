@@ -85,8 +85,8 @@ pub use biomes::BiomeCommitReport;
 pub use block_events::BlockEventCue;
 pub use combat::{ActorCombatEvidence, ActorCombatKind};
 pub use contracts::{
-    CommittedAudioEvent, CommittedCameraEvent, CommittedControlEvent, CommittedParticleEvent,
-    CommittedUiEvent, PublisherViewGeometry, ViewCohort,
+    ActorParticleOrigin, CommittedAudioEvent, CommittedCameraEvent, CommittedControlEvent,
+    CommittedParticleEvent, CommittedUiEvent, PublisherViewGeometry, ViewCohort,
 };
 pub use map_data::MapImage;
 pub use movement_attribute::{MovementModifiers, MovementSpeedAttribute, SpeedEffect, approach};

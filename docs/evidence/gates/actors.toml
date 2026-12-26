@@ -658,8 +658,8 @@ id = "actors-wither-smoke"
 kind = "unverified"
 gate = "P4.4-LIVE-ACTOR"
 paths = ["crates/client-world/src/actor_store/wither_particles.rs"]
-summary = "Wither particles use a local random sequence, and their origins during turns and scale changes, spawn spread, custom-dimension rendering and frame timing lack matched retail measurements."
-closes_when = "Matched captures confirm the particle origins, spread and emission rates through spawn, flight, turns, scale changes and shield activation in built-in and custom dimensions."
+summary = "Wither particles use a local random sequence, and their origins during turns and scale changes, spawn spread, custom-dimension rendering, frame timing and particle admission during boss waves lack matched retail measurements."
+closes_when = "Matched captures confirm the particle origins, spread, emission rates and admission through spawn, flight, turns, scale changes and shield activation in built-in and custom dimensions."
 
 [[gap]]
 id = "actors-potion-swirls"

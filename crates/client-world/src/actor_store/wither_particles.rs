@@ -24,11 +24,19 @@ impl ActorStore {
             let shield = actor_animation::wither_shield_powered(actor);
             let invulnerable = actor_animation::wither_invulnerable_ticks(actor) != 0.0;
             let mut seed = actor.runtime_id ^ u64::from(actor.status.age_ticks).rotate_left(32);
-            let mut emit = |position: [f32; 3], effect: ParticleEffect| {
+            let lifetime = self.lifetime_for(actor);
+            let mut emit = |exact: [f64; 3], effect: ParticleEffect| {
+                let position = exact.map(|value| value as f32);
                 if position.iter().all(|value| value.is_finite()) {
                     effects.push(crate::CommittedParticleEvent {
                         sequence: self.latest_sequence,
                         dimension: self.dimension,
+                        actor_origin: Some(crate::ActorParticleOrigin {
+                            actor: lifetime,
+                            position_remainder: std::array::from_fn(|axis| {
+                                (exact[axis] - f64::from(position[axis])) as f32
+                            }),
+                        }),
                         event: ParticleEvent::Spawn(SpawnParticleEffectEvent {
                             dimension: self.dimension,
                             actor_unique_id: None,
@@ -52,7 +60,7 @@ impl ActorStore {
                     let [x, y, z] = gaussian(&mut seed);
                     let offset = x + y * 3.3 + z;
                     emit(
-                        head.map(|v| v + offset),
+                        head.map(|v| v + f64::from(offset)),
                         ParticleEffect::WitherBossInvulnerable,
                     );
                 }
@@ -63,22 +71,23 @@ impl ActorStore {
 }
 
 /// The central head is higher than the two heads that turn with the body.
-fn heads([x, y, z]: [f32; 3], yaw: f32, scale: f32) -> [[f32; 3]; 3] {
+fn heads(position: [f32; 3], yaw: f32, scale: f32) -> [[f64; 3]; 3] {
+    let [x, y, z] = position.map(f64::from);
     let (sin, cos) = yaw.to_radians().sin_cos();
-    let dx = cos * 1.3 * scale;
-    let dz = sin * 1.3 * scale;
-    let side_y = y + 2.2 * scale;
+    let dx = f64::from(cos * 1.3 * scale);
+    let dz = f64::from(sin * 1.3 * scale);
+    let side_y = y + f64::from(2.2 * scale);
     [
-        [x, y + 3.0 * scale, z],
+        [x, y + f64::from(3.0 * scale), z],
         [x + dx, side_y, z + dz],
         [x - dx, side_y, z - dz],
     ]
 }
 
 /// Applies independent scatter along the three world axes.
-fn jitter(head: [f32; 3], seed: &mut u64) -> [f32; 3] {
+fn jitter(head: [f64; 3], seed: &mut u64) -> [f64; 3] {
     let offset = gaussian(seed);
-    std::array::from_fn(|i| head[i] + 0.3 * offset[i])
+    std::array::from_fn(|i| head[i] + f64::from(0.3 * offset[i]))
 }
 
 /// Samples standard normals in pairs using the Box–Muller transform.

@@ -9,7 +9,7 @@ use bevy::prelude::{
     Update, With, resource_exists,
 };
 use chunk_pipeline::WorldStream;
-use client_world::{ActorStatusNotice, ParticleQueue};
+use client_world::{ActorParticleOrigin, ActorStatusNotice, ParticleQueue};
 use particles::{
     Fluid, ITEM_ICON_PARTICLES, LevelParticle, ParticleSystem, ParticleWorld, SpawnRequest,
     block_break_request, block_crack_request, burst_requests, classify_level_event,
@@ -78,6 +78,10 @@ mod fishing_tests;
 #[cfg(test)]
 #[path = "drive/worldless_tests.rs"]
 mod worldless_tests;
+
+#[cfg(test)]
+#[path = "drive/wither_tests.rs"]
+mod wither_tests;
 
 /// Committed particle triggers and actor status notices waiting for the next frame's drive.
 #[derive(Resource, Debug, Default)]
@@ -185,10 +189,12 @@ fn floor_cell(position: [f32; 3]) -> [i32; 3] {
     position.map(|c| c.floor() as i32)
 }
 
-fn spawn_spawn_packet(
+/// Routes either a wire spawn or a client-generated spawn from a completed actor tick.
+fn route_spawn(
     system: &mut ParticleSystem,
     stream: &WorldStream,
     event: &SpawnParticleEffectEvent,
+    origin: Option<ActorParticleOrigin>,
 ) {
     let mut position = event.position;
     let mut bound = None;
@@ -207,13 +213,23 @@ fn spawn_spawn_packet(
         .as_deref()
         .map(parse_molang_variables)
         .unwrap_or_default();
-    system.spawn(&SpawnRequest {
+    let request = SpawnRequest {
         effect: event.effect.to_string(),
         position,
+        position_remainder: origin.map_or([0.0; 3], |origin| origin.position_remainder),
         variables,
         bound,
         ..SpawnRequest::default()
-    });
+    };
+    if let Some(origin) = origin {
+        system.spawn_actor_tick(
+            &request,
+            origin.actor.runtime_id,
+            origin.actor.spawn_revision,
+        );
+    } else {
+        system.spawn(&request);
+    }
 }
 
 /// Everything a trigger needs to resolve blocks and items.
@@ -755,6 +771,15 @@ fn drive_particles(
         ambient.reset();
         cosmetics.reset();
     }
+    inbox.events.retain_live_sources(|lifetime| {
+        stream.authority().actor_lifetime(lifetime.runtime_id) == Some(lifetime)
+    });
+    system.stop_retired_actor_ticks(|runtime_id, revision| {
+        stream
+            .authority()
+            .actor(runtime_id)
+            .is_some_and(|actor| actor.spawn_revision == revision)
+    });
     let mode = stream.network_id_mode();
     let world = StreamParticleWorld::with_scratch(
         stream,
@@ -817,7 +842,9 @@ fn drive_particles(
                     committed.sequence,
                 );
             }
-            ParticleEvent::Spawn(spawn) => spawn_spawn_packet(&mut system, stream, spawn),
+            ParticleEvent::Spawn(spawn) => {
+                route_spawn(&mut system, stream, spawn, committed.actor_origin)
+            }
             ParticleEvent::ActorCritical {
                 actor_runtime_id,
                 magic,

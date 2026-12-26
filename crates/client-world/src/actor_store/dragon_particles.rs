@@ -87,6 +87,7 @@ pub(super) fn push_effect(
         sequence,
         dimension,
         event: ParticleEvent::Spawn(effect),
+        actor_origin: None,
     });
 }
 

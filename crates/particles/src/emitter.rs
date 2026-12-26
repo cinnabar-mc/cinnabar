@@ -119,6 +119,7 @@ pub struct Emitter {
     manual_pending: u32,
     /// Native biome-tinted effects share a manual emitter for each effect/RGBA8 pair.
     pub(super) biome_tinted_key: Option<[u8; 4]>,
+    pub(super) tick_source: Option<(u64, u64)>,
 }
 
 pub(super) fn transform(basis: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
@@ -220,6 +221,7 @@ impl Emitter {
             accum: 0.0,
             manual_pending: request.manual_count.unwrap_or(1),
             biome_tinted_key: None,
+            tick_source: None,
         }
     }
 

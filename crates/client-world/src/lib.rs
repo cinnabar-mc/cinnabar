@@ -50,11 +50,11 @@ pub use authority::{
     BiomeCommitReport, BlockPaletteIdentity, MAX_ACTOR_LIVES, PreparedBlockIdentities,
 };
 pub use authority::{
-    BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY, COMMITTED_CONTROL_CAPACITY,
-    COMMITTED_PARTICLE_CAPACITY, COMMITTED_UI_CAPACITY, CommitSlots, CommittedAudioEvent,
-    CommittedCameraEvent, CommittedControlEvent, CommittedParticleEvent, CommittedUiEvent,
-    MapImage, MovementModifiers, MovementSpeedAttribute, PublisherViewGeometry, SignEditRequest,
-    SpeedEffect, ViewCohort, WorldAuthority, approach,
+    ActorParticleOrigin, BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY,
+    COMMITTED_CONTROL_CAPACITY, COMMITTED_PARTICLE_CAPACITY, COMMITTED_UI_CAPACITY, CommitSlots,
+    CommittedAudioEvent, CommittedCameraEvent, CommittedControlEvent, CommittedParticleEvent,
+    CommittedUiEvent, MapImage, MovementModifiers, MovementSpeedAttribute, PublisherViewGeometry,
+    SignEditRequest, SpeedEffect, ViewCohort, WorldAuthority, approach,
 };
 pub use protocol::ItemAttackTiming;
 

@@ -117,6 +117,32 @@ impl ParticleQueue {
         });
     }
 
+    /// Removes pending actor-tick spawns whose original actor is no longer present.
+    pub fn retain_live_sources(
+        &mut self,
+        mut is_live: impl FnMut(actor_animation::ActorLifetimeId) -> bool,
+    ) {
+        let mut keep = |event: &CommittedParticleEvent| {
+            event
+                .actor_origin
+                .is_none_or(|origin| is_live(origin.actor))
+        };
+        self.entries.retain_mut(|entry| match entry {
+            Entry::Bounded(event) => {
+                let keep = keep(event);
+                self.bounded -= usize::from(!keep);
+                keep
+            }
+            Entry::ActorTick(events) => {
+                let before = events.len();
+                events.retain(&mut keep);
+                self.actor_effects -= before - events.len();
+                self.actor_ticks -= usize::from(events.is_empty());
+                !events.is_empty()
+            }
+        });
+    }
+
     /// Drains all effects in delivery order.
     pub fn drain(&mut self) -> impl Iterator<Item = CommittedParticleEvent> + '_ {
         self.bounded = 0;

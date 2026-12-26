@@ -584,6 +584,7 @@ impl WorldAuthority {
                         self.push_committed_particle(CommittedParticleEvent {
                             sequence,
                             dimension: self.current_dimension,
+                            actor_origin: None,
                             event: protocol::ParticleEvent::ActorCritical {
                                 actor_runtime_id,
                                 magic,
