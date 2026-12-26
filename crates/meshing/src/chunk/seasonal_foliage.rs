@@ -1,7 +1,7 @@
 //! Column shelter selection for native seasonal leaf materials.
 //!
-//! The shelter scan skips air, leaves and exempt blocks up to the height map. Snow defers
-//! to a non-air extra layer. Without one, only full-height snow shelters leaves.
+//! The shelter scan skips air, leaves and exempt blocks up to the height map. Layered snow
+//! defers to a non-air extra layer. Without one, it shelters leaves only at full height.
 //! Particle colours use the same shelter rule.
 
 use super::models::PaletteResolutionContext;

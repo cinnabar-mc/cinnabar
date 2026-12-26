@@ -10,7 +10,7 @@ pub enum ProfileTab {
     Stats,
 }
 
-/// Selects the default banner as Bedrock's `mZ` does, using JavaScript UTF-16 units.
+/// Returns the default banner index from the sum of the identifier's UTF-16 code units.
 pub fn profile_banner_index(identifier: &str, banner_count: usize) -> Option<usize> {
     if banner_count == 0 {
         return None;

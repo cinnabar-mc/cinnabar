@@ -531,7 +531,7 @@ fn vehicle_control_does_not_promote_a_later_player_after_removal() {
 }
 
 /// In 26.30, a player spawning in the same tick as the link keeps that link's place in
-/// arrival order. A player spawning later boards behind the others.
+/// arrival order. A player spawning later boards behind the other players.
 #[test]
 fn vehicle_control_resolves_an_earlier_unknown_player() {
     for (kind, ticked) in [ActorLinkType::Rider, ActorLinkType::Passenger]

@@ -88,7 +88,7 @@ impl WorldStream {
         Some((f32::from(sky) + added).min(FULL_AMBIENT_LIGHT) / FULL_AMBIENT_LIGHT)
     }
 
-    /// A lead shares the held actor's light and stays unlit until that light is known.
+    /// A lead uses full light until the leashed actor's light is known, then shares it.
     /// Fishing lines stay fully lit.
     #[must_use]
     pub fn rope_light(&self, rope: &client_world::RopeView) -> (u8, u8) {

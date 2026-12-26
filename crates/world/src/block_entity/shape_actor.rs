@@ -37,7 +37,7 @@ impl ShapeActor {
             return Self::None;
         };
         if nbt.id() == Some("PistonArm") {
-            // Only the state byte matters. Missing or mistyped values mean retracted.
+            // Only `State` sets the arm's motion. Missing or mistyped values mean retracted.
             let state = match root.get("State") {
                 Some(NbtValue::Byte(value)) => value.to_le_bytes()[0],
                 _ => 0,

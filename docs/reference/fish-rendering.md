@@ -30,9 +30,8 @@ degrees only while dry. False dry samples therefore caused the large tilt and
 subsequent upright snap the user observed.
 
 Cinnabar previously sampled a point at `actor.position.y + 0.1` against the
-fluid surface height and treated unreadable data as dry. Native LiquidPhysics
-instead tests body-volume material contact, which InWaterSensing publishes to
-the component read by `query.is_in_water`.
+fluid surface height and treated unreadable data as dry. Bedrock determines
+`query.is_in_water` by testing the actor's body for contact with water.
 
 For ordinary actors, the water probe shrinks the AABB by `[0.001, 0.401, 0.001]`;
 the lava probe uses `[0.1, 0.4, 0.1]`. An inverted axis collapses to its original

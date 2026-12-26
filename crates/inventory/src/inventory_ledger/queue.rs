@@ -517,8 +517,8 @@ impl PlayerInventoryLedger {
         }
     }
 
-    /// Each response consumes the next predicted cell with the same low byte, in request
-    /// order. Without a match the slot byte is the cell number.
+    /// Each storage response takes the next predicted cell with the same low byte in request
+    /// order. Unmatched slots and non-storage cells keep the container's usual mapping.
     fn response_cell(
         &self,
         request: &PendingRequest,

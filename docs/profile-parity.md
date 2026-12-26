@@ -6,10 +6,8 @@ The Profile target is the release client. The installed reference application's
 
 The reference root is
 `~/Library/Containers/io.playcover.PlayCover/Applications/com.mojang.minecraftpe.app/data`.
-In the notes below, **J** means
-`gui/dist/hbui/index-168bae443ec79c00823c.js`, **C** means
-`gui/dist/hbui/index-800b52fb984b5ed54515.css`, and **O** means
-`resource_packs/oreui/texts/en_US.lang`, all relative to that root.
+Under that root, **J** and **C** refer to the OreUI JavaScript and CSS
+bundles in `gui/dist/hbui/`. **O** refers to `resource_packs/oreui/texts/en_US.lang`.
 **P** means the worktree's
 `.local/assets/bedrock-samples/v1.26.50.4/full/resource_pack/texts/en_US.lang`.
 
