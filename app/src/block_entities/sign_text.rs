@@ -12,17 +12,15 @@ use render_model::TEXT_CELL;
 use std::hash::Hash;
 use std::hash::Hasher;
 use ui::{
+    FONT_DESIGN_PIXEL_TEXELS as TEXELS_PER_PIXEL, TEXT_BASELINE_64, TEXT_LINE_HEIGHT_64,
     TextLayoutCache, TextLayoutRequest, TextLineAlign, TextStyle, TextWrap, UiScale,
     active_formatting_codes,
 };
 
 const LINES: usize = 4;
 const LINE_PITCH_PIXELS: i32 = 10;
-const TEXELS_PER_PIXEL: u32 = 2;
 /// Wrap width wide enough that a measured line never wraps.
 const WIDTH_PROBE_PIXELS: u32 = 4_096;
-const ASCENT_TEXELS: u32 = 14;
-const LINE_HEIGHT_TEXELS: u32 = 18;
 const BLACK_OUTLINE_RGB: [u8; 3] = [0xF0, 0xEB, 0xCC];
 
 /// One face's text as stored in the block entity, with its canvas cache key computed once
@@ -123,8 +121,8 @@ pub(crate) fn line_width_design_pixels(
             text,
             style: TextStyle::default(),
             width_64: WIDTH_PROBE_PIXELS * TEXELS_PER_PIXEL * 64,
-            line_height_64: LINE_HEIGHT_TEXELS * 64,
-            baseline_64: ASCENT_TEXELS * 64,
+            line_height_64: TEXT_LINE_HEIGHT_64,
+            baseline_64: TEXT_BASELINE_64,
             scale: UiScale::default(),
             font,
             wrap: Default::default(),
@@ -153,8 +151,8 @@ fn layout_request<'a>(
         text,
         style: TextStyle::default(),
         width_64: wrap_width_pixels * TEXELS_PER_PIXEL * 64,
-        line_height_64: LINE_HEIGHT_TEXELS * 64,
-        baseline_64: ASCENT_TEXELS * 64,
+        line_height_64: TEXT_LINE_HEIGHT_64,
+        baseline_64: TEXT_BASELINE_64,
         scale: UiScale::default(),
         font,
         wrap: TextWrap {
@@ -181,7 +179,6 @@ pub(super) fn rasterize(
     // The layout centres lines inside its wrap column; the column itself is centred on the board.
     let left = (width - spec.wrap_width_pixels as i32) / 2;
     let texel_64 = (TEXELS_PER_PIXEL * 64) as f32;
-    let line_height_64 = (LINE_HEIGHT_TEXELS * 64) as i32;
     let mut first_row = 0;
     let mut inherited = String::new();
     for source in spec.text.split('\n') {
@@ -207,7 +204,8 @@ pub(super) fn rasterize(
                 break;
             }
             // Glyph bounds carry the layout's 9-pixel pitch; the board pitches rows 10 apart.
-            let within_line_64 = glyph.bounds_64[1] - i32::from(glyph.line) * line_height_64;
+            let within_line_64 =
+                glyph.bounds_64[1] - i32::from(glyph.line) * TEXT_LINE_HEIGHT_64 as i32;
             placed.push(Placed {
                 origin: [
                     left + (glyph.bounds_64[0] as f32 / texel_64).round() as i32,
@@ -234,27 +232,30 @@ pub(super) fn rasterize(
     canvas
 }
 
-/// Copies one glyph, halving the texel grid to design pixels; with `dilate`, writes the
-/// eight neighbors of every inked pixel that are still empty.
+/// Keeps one-texel strokes anywhere in a design pixel. Glow uses the same ink mask.
 fn blit(canvas: &mut [u8], font: &CompiledFontCatalog, glyph: &Placed, rgb: [u8; 3], dilate: bool) {
     let Some(page) = font.pages().get(glyph.page) else {
         return;
     };
     let [width, height] = TEXT_CELL.map(|value| value as i32);
-    let [x0, y0, x1, y1] = glyph.source.map(i32::from);
-    let columns = (x1 - x0 + 1) / TEXELS_PER_PIXEL as i32;
-    let rows = (y1 - y0 + 1) / TEXELS_PER_PIXEL as i32;
-    for row in 0..rows {
-        for column in 0..columns {
-            let source_x = x0 + column * TEXELS_PER_PIXEL as i32;
-            let source_y = y0 + row * TEXELS_PER_PIXEL as i32;
-            let Some(alpha) = page_alpha(page, source_x, source_y) else {
-                continue;
-            };
-            if alpha == 0 {
+    let [x0, y0, x1, y1] = glyph.source.map(u32::from);
+    let (x1, y1) = (x1.min(page.width), y1.min(page.height));
+    for (row, top) in (y0..y1).step_by(TEXELS_PER_PIXEL as usize).enumerate() {
+        for (column, left) in (x0..x1).step_by(TEXELS_PER_PIXEL as usize).enumerate() {
+            let ink = (top..(top + TEXELS_PER_PIXEL).min(y1)).any(|y| {
+                (left..(left + TEXELS_PER_PIXEL).min(x1)).any(|x| {
+                    page.pixels
+                        .texel((y * page.width + x) as usize)
+                        .is_some_and(|rgba| rgba[3] != 0)
+                })
+            });
+            if !ink {
                 continue;
             }
-            let (x, y) = (glyph.origin[0] + column, glyph.origin[1] + row);
+            let (x, y) = (
+                glyph.origin[0] + column as i32,
+                glyph.origin[1] + row as i32,
+            );
             let offsets: &[(i32, i32)] = if dilate {
                 &[
                     (-1, -1),
@@ -284,20 +285,11 @@ fn blit(canvas: &mut [u8], font: &CompiledFontCatalog, glyph: &Placed, rgb: [u8;
     }
 }
 
-fn page_alpha(page: &assets::FontTexturePage, x: i32, y: i32) -> Option<u8> {
-    let (x, y) = (u32::try_from(x).ok()?, u32::try_from(y).ok()?);
-    if x >= page.width || y >= page.height {
-        return None;
-    }
-    page.pixels
-        .texel((y * page.width + x) as usize)
-        .map(|texel| texel[3])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use client_ui::ui_runtime::sign_editor::{HANGING_WRAP_PIXELS, STANDING_WRAP_PIXELS};
+    use sha2::{Digest, Sha256};
 
     fn spec(text: &str) -> SignTextSpec {
         SignTextSpec::new(text.into(), -0x1000000, false, false, STANDING_WRAP_PIXELS)
@@ -339,6 +331,63 @@ mod tests {
             lines[usize::from(glyph.line)].push(glyph.codepoint);
         }
         lines
+    }
+
+    /// One-texel strokes on an odd grid, with ink just outside the glyph on both edges.
+    fn fine_stroke_font() -> CompiledFontCatalog {
+        let pixels: [[u8; 6]; 6] = [
+            [0, 255, 0, 0, 0, 255],
+            [0, 0, 255, 0, 0, 255],
+            [0, 0, 0, 0, 0, 255],
+            [0, 255, 0, 0, 0, 255],
+            [0, 0, 0, 0, 255, 255],
+            [255; 6],
+        ];
+        let pixels = pixels.as_flattened();
+        let page = assets::FontTexturePage {
+            source_path: "font/fine-strokes.png".into(),
+            source_bytes: pixels.len() as u32,
+            source_sha256: [1; 32],
+            pixels_sha256: Sha256::digest(pixels).into(),
+            width: 6,
+            height: 6,
+            pixels: assets::FontPixels::Coverage(pixels.into()),
+        };
+        let glyphs =
+            ['あ', 'カ', '日', char::REPLACEMENT_CHARACTER].map(|codepoint| assets::GlyphMetrics {
+                codepoint,
+                page: 0,
+                uv: [0, 0, 5, 5],
+                bearing: [0, -14],
+                advance_64: 6 * 64,
+            });
+        let bytes = assets::encode_font_catalog([1; 32], &glyphs, &[page]).unwrap();
+        CompiledFontCatalog::decode(&bytes, [1; 32]).unwrap()
+    }
+
+    #[test]
+    fn japanese_sign_strokes_survive_reduction_without_reading_adjacent_ink() {
+        let font = fine_stroke_font();
+        let mut layouts = TextLayoutCache::new(4, 64 * 1024);
+        let text = "あカ日";
+        let width = line_width_design_pixels(text, &font, &mut layouts).unwrap();
+        let canvas = rasterize(&spec(text), &font, &mut layouts);
+        let rows: Vec<_> = canvas
+            .chunks_exact(TEXT_CELL[0] as usize * 4)
+            .map(|row| {
+                row.chunks_exact(4)
+                    .map(|p| if p[3] == 0 { ' ' } else { '#' })
+                    .collect::<String>()
+            })
+            .filter(|row| row.contains('#'))
+            .collect();
+        assert_eq!(rows.len(), 3);
+        let start = rows[0].find('#').unwrap();
+        let end = rows[2].rfind('#').unwrap() + 1;
+        assert_eq!((end - start) as f32, width);
+        assert_eq!(&rows[0][start..end], "## ## ## ");
+        assert_eq!(&rows[1][start..end], "#  #  #  ");
+        assert_eq!(&rows[2][start..end], "  #  #  #");
     }
 
     #[test]

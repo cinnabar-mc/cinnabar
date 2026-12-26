@@ -241,6 +241,32 @@ fn steps_stay_on_the_painted_line_of_a_wrapped_run() {
     assert_eq!(visual_caret_step(text, 2, false, None), 12);
 }
 
+#[test]
+fn japanese_wraps_keep_punctuation_and_source_boundaries() {
+    for (first, second) in [
+        ("あイカ", "かな"),
+        ("あイ", "字、"),
+        ("カナ", "字。"),
+        ("日本", "語！"),
+        ("かな", "カ？"),
+        ("あイ", "「字」"),
+        ("あイ", "abc"),
+        ("あイ", "キャ"),
+        ("あイ", "カ\u{3099}"),
+    ] {
+        let text = format!("{first}{second}");
+        let layout = label(&text, &font(&text), 3);
+        assert_eq!(drawn(&layout), text);
+        assert_eq!(layout.line_count(), 2, "{text}");
+        let after = layout.carets(&text).stop(first.len());
+        assert_eq!((after.line, after.x_64), (1, 0), "{text}");
+        assert_eq!(
+            layout.glyph_source_indices(),
+            (0..text.chars().count()).map(Some).collect::<Vec<_>>()
+        );
+    }
+}
+
 /// Hidden text keeps its boundaries: a selection from the end takes one letter, not every line a
 /// full page left out.
 #[test]
