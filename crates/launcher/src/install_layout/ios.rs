@@ -5,7 +5,7 @@ use std::{
     sync::OnceLock,
 };
 
-use super::{InstallLayout, LayoutError};
+use super::{InstallLayout, LayoutError, vanilla_pack_relative};
 use assets::carriers::{Recipe, startup::delivery::startup_carriers};
 
 static CONFIGURED: OnceLock<InstallLayout> = OnceLock::new();
@@ -17,14 +17,15 @@ fn required_carriers() -> impl Iterator<Item = &'static str> {
         .map(|carrier| carrier.output)
 }
 
-/// Choose a whole set before the normal decoders validate its contents.
+/// Startup decoders validate file contents after path selection.
+fn nonempty_file(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|file| file.is_file() && file.len() > 0)
+}
+
+/// Carriers must come from a single directory.
 fn has_carriers(directory: &Path) -> bool {
-    required_carriers().all(|name| {
-        directory
-            .join(name)
-            .metadata()
-            .is_ok_and(|file| file.is_file() && file.len() > 0)
-    })
+    required_carriers().all(|name| nonempty_file(&directory.join(name)))
 }
 
 impl InstallLayout {
@@ -48,7 +49,11 @@ impl InstallLayout {
             runtime_root,
         };
         let prepared = layout.prepared_assets_dir();
-        if has_carriers(&prepared) && !has_carriers(&layout.compiled_assets) {
+        let prepared_pack = layout.user_data_root.join(vanilla_pack_relative());
+        if has_carriers(&prepared)
+            && !has_carriers(&layout.compiled_assets)
+            && nonempty_file(&prepared_pack.join("manifest.json"))
+        {
             // The pack follows its carriers. The pinned physics registry stays in the IPA.
             layout.resource_root = layout.user_data_root.clone();
             layout.compiled_assets = prepared;
@@ -102,6 +107,13 @@ mod tests {
         }
     }
 
+    /// Mark the pinned pack present without copying game content.
+    fn stage_pack(root: &Path) {
+        let pack = root.join(vanilla_pack_relative());
+        fs::create_dir_all(&pack).unwrap();
+        fs::write(pack.join("manifest.json"), b"{}").unwrap();
+    }
+
     /// A complete bundle wins even if a prior install left carriers in Documents.
     #[test]
     fn ios_reads_bundled_carriers_and_writes_only_to_its_container() {
@@ -115,14 +127,16 @@ mod tests {
             .join("private/var/mobile/Containers/Data/Application/Y");
         let executable = bundle.join("Cinnabar");
         stage_carriers(&resources.join("assets/compiled"));
+        stage_pack(&resources);
         stage_carriers(&container.join("Documents/data/assets/compiled"));
+        stage_pack(&container.join("Documents/data"));
         let layout = InstallLayout::ios(resources.clone(), &container, executable.clone())
             .with_prepared_assets();
         assert!(!layout.is_installed());
         assert_eq!(layout.compiled_assets, resources.join("assets/compiled"));
         assert_eq!(
             layout.vanilla_pack_dir(),
-            resources.join(super::super::vanilla_pack_relative())
+            resources.join(vanilla_pack_relative())
         );
         assert!(layout.physics_registry.starts_with(&resources));
         assert_eq!(layout.core_executable, executable);
@@ -135,6 +149,25 @@ mod tests {
         ] {
             assert!(written.starts_with(&container), "{}", written.display());
         }
+    }
+
+    /// A partial copy must not hide the bundled language list and textures.
+    #[test]
+    fn ios_keeps_the_bundled_pack_when_only_carriers_were_copied() {
+        let root = tempfile::tempdir().unwrap();
+        let bundle = root.path().join("Cinnabar.app");
+        let resources = bundle.join("local");
+        let home = root.path().join("guest");
+        let resolve = || InstallLayout::ios(resources.clone(), &home, bundle.join("Cinnabar"));
+        stage_pack(&resources);
+        let bundled = resolve();
+        stage_carriers(&bundled.prepared_assets_dir());
+        assert_eq!(resolve(), bundled);
+
+        let pack = bundled.user_data_root.join(vanilla_pack_relative());
+        fs::create_dir_all(&pack).unwrap();
+        fs::write(pack.join("manifest.json"), b"").unwrap();
+        assert_eq!(resolve(), bundled);
     }
 
     /// A guest's home can be separate from the host's Documents/Applications tree.
@@ -152,14 +185,16 @@ mod tests {
         let prepared = bundled.prepared_assets_dir();
         stage_carriers(&prepared);
         let data = guest.join("Documents/data");
-        let pack = data.join(super::super::vanilla_pack_relative());
-        fs::create_dir_all(&pack).unwrap();
+        stage_pack(&data);
 
         let layout = resolve().with_prepared_assets();
         assert!(!layout.is_installed());
         assert_eq!(layout.compiled_assets, data.join("assets/compiled"));
         assert!(atmosphere_asset_path(&layout.world_assets()).is_file());
-        assert_eq!(layout.vanilla_pack_dir(), pack);
+        assert_eq!(
+            layout.vanilla_pack_dir(),
+            data.join(vanilla_pack_relative())
+        );
         assert_eq!(layout.physics_registry, bundled.physics_registry);
         assert_eq!(layout.core_executable, bundle.join("Cinnabar"));
         assert_eq!(layout.log_dir(), data.join("logs"));
@@ -179,6 +214,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("guest");
         stage_carriers(&home.join("Documents/data/assets/compiled"));
+        stage_pack(&home.join("Documents/data"));
         let bundle = root.path().join("Cinnabar.app");
         let layout = InstallLayout::ios(bundle.join("local"), &home, bundle.join("Cinnabar"));
         let world = layout.world_assets();
