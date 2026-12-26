@@ -2,6 +2,47 @@
 use launcher::skin_import::{self, SkinPackEntry};
 use {super::*, launcher::install_layout::InstallLayout};
 
+/// Explicitly picked companions can live in separate document-provider directories.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) fn import_picked(
+    layout: &InstallLayout,
+    view: &mut DressingRoomView,
+    sources: &[impl AsRef<Path>],
+) -> Result<(), String> {
+    use skin_import::{SkinImportError, picked};
+
+    let hint = "Choose one .mcpack or a skin PNG and its matching .json or .geo.json file.";
+    let pair = match sources {
+        [] => return Ok(()),
+        [source] => return import(layout, view, source.as_ref()),
+        [first, second] => [first.as_ref(), second.as_ref()],
+        _ => return Err(hint.into()),
+    };
+    let mut files = Vec::with_capacity(pair.len());
+    for path in pair {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(hint)?;
+        let bytes = match path.extension() {
+            Some(ext) if ext.eq_ignore_ascii_case("png") => png_bytes(path)?,
+            Some(ext) if ext.eq_ignore_ascii_case("json") => {
+                read_bounded(path, render_api::MAX_SKIN_GEOMETRY_SOURCE_BYTES as u64)?
+            }
+            _ => return Err(hint.into()),
+        };
+        files.push(picked::PickedFile {
+            name: name.to_owned(),
+            bytes,
+        });
+    }
+    let entry = picked::loose(files).map_err(|error| match error {
+        SkinImportError::MissingFile | SkinImportError::Metadata => hint.to_owned(),
+        _ => error.to_string(),
+    })?;
+    import_entries(layout, view, vec![entry])
+}
+
 /// Imports a loose PNG and sibling JSON, or every skin declared by a skin-pack archive.
 pub fn import(
     layout: &InstallLayout,
@@ -67,6 +108,15 @@ pub fn import(
             engine_version: render_api::DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION.into(),
         }]
     };
+    import_entries(layout, view, entries)
+}
+
+/// Publishes the selection only after every new file and the catalog have been saved.
+fn import_entries(
+    layout: &InstallLayout,
+    view: &mut DressingRoomView,
+    entries: Vec<SkinPackEntry>,
+) -> Result<(), String> {
     let mut library = Additions::new(view);
     let mut files = Vec::new();
     let result: Result<DressingRoomView, String> = (|| {

@@ -311,10 +311,17 @@ impl Screen for OreUiScreen {
                 }
                 MenuScreen::DressingRoom => {
                     canvas.capture_focus = true;
+                    // The toolbar and empty collection share an import action. Only navigation
+                    // should reveal its first target when the pointer is over the second.
+                    let focused = view
+                        .focused_action
+                        .filter(|_| view.navigation_focus_visible);
                     let rollback = (canvas.nodes.len(), *canvas.next);
                     for attempt in 0..2 {
                         dressing_preview = Some(dressing_room::draw(&mut canvas, view, size)?);
-                        if !scroll_focus::reveal(&mut canvas, scrolls, view) || attempt == 1 {
+                        if !scroll_focus::reveal_action(&mut canvas, scrolls, view, focused)
+                            || attempt == 1
+                        {
                             break;
                         }
                         canvas.nodes.truncate(rollback.0);

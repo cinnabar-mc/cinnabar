@@ -167,7 +167,7 @@ Menus account for display cutouts on Android 9 and newer and rounded corners on 
 and newer. The game world still fills the screen.
 
 Import buttons for resource packs, mods, skins and capes open Android's document picker.
-A skin PNG imports without its separate geometry JSON; import a skin pack to keep custom geometry.
+For custom geometry, select the skin PNG and its matching JSON together or choose one `.mcpack`.
 
 Launcher text fields, including server addresses and the People drawer, and the in-game chat
 request the on-screen keyboard; tap the chat draft to reopen it after dismissing it. People
