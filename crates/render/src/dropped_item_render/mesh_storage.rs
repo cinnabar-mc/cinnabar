@@ -1,88 +1,81 @@
-//! Aggregate vertex admission for the dropped-item upload.
+//! Range placement for the mesh buffer and layered item texture.
 
-use render_model::ItemMeshVertex;
-use std::ops::Deref;
+use std::ops::Range;
 
-/// Retained meshes bounded by both the device buffer and shared storage policy.
-pub(super) struct MeshStorage {
-    vertices: Vec<ItemMeshVertex>,
-    max_vertices: usize,
+/// Each slot either keeps its range or asks for a hole of the given length.
+pub(super) struct Slot {
+    pub(super) length: u32,
+    pub(super) retained: Option<Range<u32>>,
 }
 
-impl MeshStorage {
-    /// Allows UV adjustment within already admitted storage without changing its length.
-    pub(super) fn vertices_mut(&mut self) -> &mut [ItemMeshVertex] {
-        &mut self.vertices
+/// Preserves resident offsets until fragmentation would reject an admitted model.
+pub(super) fn place(slots: &[Slot], first: u32, limit: u32) -> Vec<Range<u32>> {
+    let mut occupied: Vec<_> = slots
+        .iter()
+        .filter_map(|slot| slot.retained.clone())
+        .collect();
+    occupied.sort_unstable_by_key(|range| range.start);
+    let mut cursor = first;
+    let mut holes = Vec::new();
+    for range in occupied {
+        if cursor < range.start {
+            holes.push(cursor..range.start);
+        }
+        cursor = range.end;
     }
-
-    /// Uses the complete vertex limit already calculated by shared admission.
-    pub(super) fn with_capacity_limit(max_vertices: usize) -> Self {
-        Self {
-            vertices: Vec::new(),
-            max_vertices,
+    if cursor <= limit {
+        holes.push(cursor..limit);
+        let mut ranges = Vec::with_capacity(slots.len());
+        for slot in slots {
+            if let Some(range) = &slot.retained {
+                ranges.push(range.clone());
+            } else if slot.length == 0 {
+                ranges.push(0..0);
+            } else if let Some(hole) = holes
+                .iter_mut()
+                .find(|hole| hole.end - hole.start >= slot.length)
+            {
+                let start = hole.start;
+                hole.start += slot.length;
+                ranges.push(start..hole.start);
+            } else {
+                break;
+            }
+        }
+        if ranges.len() == slots.len() {
+            return ranges;
         }
     }
 
-    /// Whether this mesh could fit if all other admitted geometry were removed.
-    pub(super) fn fits_empty(&self, vertices: usize) -> bool {
-        vertices <= self.max_vertices
-    }
-
-    /// Appends an entire mesh if it fits, leaving storage unchanged on rejection.
-    pub(super) fn append(&mut self, mesh: Vec<ItemMeshVertex>) -> bool {
-        if mesh.len() > self.max_vertices.saturating_sub(self.vertices.len()) {
-            return false;
-        }
-        let required = self.vertices.len() + mesh.len();
-        if required > self.vertices.capacity() {
-            let capacity = required
-                .max(self.vertices.capacity().saturating_mul(2))
-                .min(self.max_vertices);
-            self.vertices.reserve_exact(capacity - self.vertices.len());
-        }
-        self.vertices.extend(mesh);
-        true
-    }
-}
-
-impl Deref for MeshStorage {
-    type Target = [ItemMeshVertex];
-
-    /// Exposes only admitted vertices for bounds calculation and upload.
-    fn deref(&self) -> &Self::Target {
-        &self.vertices
-    }
+    // Moving a resident costs a device copy, never another mesh build or pixel upload.
+    let mut cursor = first;
+    slots
+        .iter()
+        .map(|slot| {
+            let start = cursor;
+            cursor += slot.length;
+            debug_assert!(cursor <= limit);
+            start..cursor
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use render_model::dropped_item::ITEM_MESH_VERTEX_BYTES;
-
-    /// Creates an original vertex without relying on device state.
-    fn vertex() -> ItemMeshVertex {
-        ItemMeshVertex {
-            position: [0.; 3],
-            uv: [0.; 2],
-            normal: [0., 1., 0.],
-            layer: 0,
-            color: render_model::OPAQUE_WHITE,
-            glint_scale: [0.0; 2],
-        }
-    }
 
     #[test]
-    fn aggregate_mesh_admission_respects_a_smaller_device_buffer() {
-        let budget = render_model::dropped_item::ItemModelBudget::new(
-            assets::texture::policy::device_policy(),
-            render_model::MAX_ITEM_LAYERS,
-            (ITEM_MESH_VERTEX_BYTES * 3 - 1) as u64,
-        );
-        let mut storage = MeshStorage::with_capacity_limit(budget.max_vertices());
-        assert!(storage.append(vec![vertex()]));
-        assert!(!storage.append(vec![vertex(); 2]));
-        assert_eq!(storage.len(), 1);
-        assert!(storage.append(vec![vertex()]));
-        assert_eq!(storage.len(), 2);
+    fn fills_holes_before_growing_and_compacts_only_at_the_limit() {
+        let resident = || Slot {
+            length: 2,
+            retained: Some(3..5),
+        };
+        let new = |length| Slot {
+            length,
+            retained: None,
+        };
+        assert_eq!(place(&[resident(), new(2)], 1, 6), [3..5, 1..3]);
+        assert_eq!(place(&[resident(), new(3)], 1, 8), [3..5, 5..8]);
+        assert_eq!(place(&[resident(), new(3)], 1, 6), [1..3, 3..6]);
     }
 }

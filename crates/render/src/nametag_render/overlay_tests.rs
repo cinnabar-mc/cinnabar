@@ -339,6 +339,7 @@ fn overlay_world() -> (World, Entity) {
     let device = RenderDevice::from(device);
     let mut world = World::new();
     world.insert_resource(device.clone());
+    world.insert_resource(PipelineCache::new(device.clone(), true));
     world.init_resource::<ClearColor>();
     world.init_resource::<TextureCache>();
     world.init_resource::<ViewTargetAttachments>();
@@ -383,6 +384,36 @@ fn overlay_world() -> (World, Entity) {
         .id();
     world.run_system_once(prepare_view_targets).unwrap();
     (world, view)
+}
+
+#[test]
+fn queued_overlay_composites_are_reused_when_the_layer_is_recreated() {
+    let (mut world, entity) = overlay_world();
+    world.add_schedule(Schedule::new(Core3d));
+    overlay::install_graph(&mut world);
+    world
+        .entity_mut(entity)
+        .insert(render_scene::shaderpack::ShaderPackRendering);
+    let mut prepare = Schedule::default();
+    prepare.add_systems(overlay::prepare);
+    prepare.run(&mut world);
+    let id = world.get::<overlay::Overlay>(entity).unwrap().composite;
+    assert!(
+        world
+            .resource::<PipelineCache>()
+            .get_render_pipeline(id)
+            .is_none()
+    );
+    world.resource_mut::<PipelineCache>().process_queue();
+    assert!(
+        world
+            .resource::<PipelineCache>()
+            .get_render_pipeline(id)
+            .is_some()
+    );
+    world.entity_mut(entity).remove::<overlay::Overlay>();
+    prepare.run(&mut world);
+    assert_eq!(world.get::<overlay::Overlay>(entity).unwrap().composite, id);
 }
 
 /// Leaving the pack releases the full-screen label layer; returning prepares a fresh one.

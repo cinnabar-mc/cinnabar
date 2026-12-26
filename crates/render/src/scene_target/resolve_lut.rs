@@ -57,11 +57,43 @@ pub(super) fn resolve_flags(
     }
 }
 
-/// Formats that can build a table and any failed allocations still backing off.
+type Encoded = (wgpu::TextureView, wgpu::CommandBuffer);
+
+/// One build per format, including while views switch targets.
+#[derive(Default)]
+struct Pending {
+    task: Option<bevy::tasks::Task<Option<Encoded>>>,
+    failures: u32,
+    wait: u32,
+}
+
+impl Pending {
+    /// Only the render thread submits a completed, validated command buffer.
+    fn advance(
+        &mut self,
+        device: &RenderDevice,
+        queue: &wgpu::Queue,
+        launch: impl FnOnce() -> bevy::tasks::Task<Option<Encoded>>,
+    ) -> Option<wgpu::TextureView> {
+        if self.wait > 0 {
+            self.wait -= 1;
+            return None;
+        }
+        let task = self.task.get_or_insert_with(launch);
+        let encoded = bevy::tasks::futures::check_ready(task)?;
+        self.task = None;
+        let view = encoded.and_then(|encoded| submit(device, queue, encoded));
+        if view.is_none() {
+            self.failures = self.failures.saturating_add(1);
+            self.wait = crate::gpu_allocation::retry_frames(self.failures);
+        }
+        view
+    }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct ResolveLutBuilder {
-    pending: Vec<TextureFormat>,
-    failed: crate::gpu_allocation::FailedRequests<TextureFormat>,
+    pending: Vec<(TextureFormat, Pending)>,
 }
 
 /// No GPU allocation is needed until a view actually uses two samples.
@@ -74,42 +106,45 @@ pub(super) fn init(mut commands: Commands, adapter: Res<RenderAdapter>, device: 
                     .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
                 && resolve_flags(&adapter, *format).sample_count_supported(2)
         })
+        .map(|format| (format, Pending::default()))
         .collect();
-    commands.insert_resource(ResolveLutBuilder {
-        pending,
-        ..default()
-    });
+    commands.insert_resource(ResolveLutBuilder { pending });
 }
 
 /// Build at most one table per format. Missing tables keep the ordinary resolve.
 pub(super) fn build(
     mut commands: Commands,
     mut builder: ResMut<ResolveLutBuilder>,
-    views: Query<(Entity, &Msaa, Option<&ExtractedView>)>,
+    views: Query<(&Msaa, Option<&ExtractedView>)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut tables: Option<ResMut<ResolveLut>>,
 ) {
-    if builder.pending.is_empty() {
-        return;
-    }
-    builder.failed.retain(|entity| views.contains(entity));
     let mut first = ResolveLut::default();
-    for (entity, msaa, view) in &views {
-        if *msaa != Msaa::Sample2 {
-            continue;
-        }
-        let format = view.map_or(render_scene::SCENE_COLOR_FORMAT, |view| view.target_format);
-        let lut = tables.as_deref_mut().unwrap_or(&mut first);
-        if builder.pending.contains(&format)
-            && let Some(view) = builder
-                .failed
-                .attempt(entity, format, || table(&device, &queue, format))
+    builder.pending.retain_mut(|(format, pending)| {
+        let format = *format;
+        if pending.task.is_none()
+            && !views.iter().any(|(msaa, view)| {
+                *msaa == Msaa::Sample2
+                    && view.map_or(render_scene::SCENE_COLOR_FORMAT, |view| view.target_format)
+                        == format
+            })
         {
-            lut.0.push(view.into());
-            builder.pending.retain(|&remaining| remaining != format);
+            return true;
         }
-    }
+        let Some(view) = pending.advance(&device, &queue, || {
+            let device = device.clone();
+            crate::scene_sampling::compile_on_worker(move || prepare(&device, format))
+        }) else {
+            return true;
+        };
+        tables
+            .as_deref_mut()
+            .unwrap_or(&mut first)
+            .0
+            .push(view.into());
+        false
+    });
     if !first.0.is_empty() {
         commands.insert_resource(first);
     }
@@ -158,29 +193,30 @@ fn fault_after(gpu: &wgpu::Device, step: Step) {
     }
 }
 
-/// Builds the table and submits its construction, returning its sRGB view; `None`, with
-/// nothing submitted, when any step of the build failed.
-///
-/// Every step, from the first texture through `finish`, runs inside one pair of
-/// out-of-memory and validation error scopes ([`crate::gpu_allocation::fallible`]): a step
-/// that runs out of memory returns an invalid handle, and a later step given that handle
-/// fails validation, so both kinds are captured and none reaches the uncaptured error handler.
-/// The finished commands are submitted only once both scopes come back clean, and the
-/// submission runs in scopes of its own, since it can also run out of memory; the table is
-/// returned only when those come back clean too.
-///
-/// An out-of-memory error that invalidates the device while encoding or submitting is not
-/// recoverable here: wgpu treats it as device loss for every encoder, the frame's main one
-/// included, and the renderer's device-loss handling deals with it.
+/// Runs both stages inline for standalone raster fixtures.
+#[cfg(test)]
 pub(crate) fn table(
     device: &RenderDevice,
     queue: &wgpu::Queue,
     format: TextureFormat,
 ) -> Option<wgpu::TextureView> {
+    submit(device, queue, prepare(device, format)?)
+}
+
+/// Validation and allocation scopes stay on the worker that owns the entire build.
+fn prepare(device: &RenderDevice, format: TextureFormat) -> Option<Encoded> {
     let bytes = u64::from(CODES) * u64::from(CODES) * 4 * 3;
-    let (view, commands) = crate::gpu_allocation::fallible(device, BUILD_LABEL, bytes, || {
+    crate::gpu_allocation::fallible(device, BUILD_LABEL, bytes, || {
         encode(device.wgpu_device(), format)
-    })?;
+    })
+}
+
+/// Publishes the view only after the submission itself has passed both error scopes.
+fn submit(
+    device: &RenderDevice,
+    queue: &wgpu::Queue,
+    (view, commands): Encoded,
+) -> Option<wgpu::TextureView> {
     crate::gpu_allocation::fallible(device, SUBMIT_LABEL, 0, || {
         #[cfg(test)]
         SUBMITTED.set(SUBMITTED.get() + 1);

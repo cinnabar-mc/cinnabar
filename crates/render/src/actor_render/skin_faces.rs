@@ -113,8 +113,8 @@ pub(super) struct SkinFaceDraws {
     /// Indices written since the buffer was last emptied.
     used: usize,
     sorted: HashMap<(u32, Source), Sorted>,
-    /// Equipment layers with identical indices share an offset until the last owner retires.
-    equipment: HashMap<(u32, Vec<u16>), u32>,
+    /// Identical packed faces share an offset until the last texture retires.
+    shared: HashMap<(u32, Vec<u16>), u32>,
     skins: Arc<ActorSkinResidency>,
     pages: Option<Weak<[ActorTexturePage]>>,
     geometry_revision: u64,
@@ -218,9 +218,7 @@ impl SkinFaceDraws {
             {
                 let model = Arc::clone(model);
                 budget -= 1;
-                let can_sort = model.len() <= MAX_SORTED_VERTICES
-                    && (matches!(source, Source::Equipment(..))
-                        || self.used + model.len() <= INDEX_CAPACITY);
+                let can_sort = model.len() <= MAX_SORTED_VERTICES;
                 let faces = can_sort
                     .then(|| source.sort(frame, instance.texture_layer, &model))
                     .flatten()
@@ -280,22 +278,21 @@ impl SkinFaceDraws {
         self.skins = Arc::clone(&frame.skins);
         self.pages = Some(Arc::downgrade(pages));
         let mut live = 0;
-        let mut live_equipment = HashSet::new();
-        for ((_, source), sorted) in &self.sorted {
+        let mut live_ranges = HashSet::new();
+        for sorted in self.sorted.values() {
             if let Some(faces) = sorted.faces
                 && faces.solid != faces.end
-                && (!matches!(source, Source::Equipment(..)) || live_equipment.insert(faces.solid))
+                && live_ranges.insert(faces.solid)
             {
                 live += ((faces.end - faces.solid) as usize).next_multiple_of(INDEX_ALIGNMENT);
             }
         }
         if self.used - live > INDEX_CAPACITY / 2 {
             self.sorted.clear();
-            self.equipment.clear();
+            self.shared.clear();
             self.used = 0;
         } else {
-            self.equipment
-                .retain(|_, first| live_equipment.contains(first));
+            self.shared.retain(|_, first| live_ranges.contains(first));
         }
     }
 
@@ -317,13 +314,13 @@ impl SkinFaceDraws {
         {
             return None;
         }
-        let first = if matches!(source, Source::Equipment(..)) && !indices.is_empty() {
+        let first = if source != Source::Model && !indices.is_empty() {
             let key = (geometry, indices);
-            if let Some(&first) = self.equipment.get(&key) {
+            if let Some(&first) = self.shared.get(&key) {
                 first
             } else {
                 let first = self.write_indices(&key.1, device, queue)?;
-                self.equipment.insert(key, first);
+                self.shared.insert(key, first);
                 first
             }
         } else {
@@ -435,8 +432,12 @@ impl SkinFaceDraws {
         pass.set_index_buffer(buffer.slice(..), IndexFormat::Uint16);
         let mut batch = |span: &ActorDrawSpan| {
             for (pipeline, is_solid) in [(solid, true), (cutout, false)] {
-                for (indices, instances) in self.draws(span, is_solid) {
-                    pass.set_render_pipeline(pipeline);
+                let mut draws = self.draws(span, is_solid).peekable();
+                if draws.peek().is_none() {
+                    continue;
+                }
+                pass.set_render_pipeline(pipeline);
+                for (indices, instances) in draws {
                     #[cfg(test)]
                     self.drawn
                         .lock()

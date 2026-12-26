@@ -3,7 +3,7 @@ use super::pipeline::Key;
 use bevy::{
     prelude::*,
     render::{render_resource::*, renderer::RenderDevice},
-    tasks::{AsyncComputeTaskPool, Task},
+    tasks::Task,
 };
 use mod_api::drawing::DrawingHandle;
 use mod_render::{material::Material, retained::Resources};
@@ -81,14 +81,13 @@ impl Materials {
             *left -= 1;
             let device = device.clone();
             let layout = cache.get_bind_group_layout(layout);
-            let shader = source(&material.shader, include_str!("drawing.wgsl"));
-            let task = async move { compile(&device, &layout, &shader, key) };
-            let state = if cfg!(any(target_os = "macos", target_arch = "wasm32")) {
-                bevy::tasks::block_on(task).map_or(State::Failed, State::Ready)
-            } else {
-                State::Creating(AsyncComputeTaskPool::get().spawn(task))
-            };
-            slot.insert(state);
+            let material = material.clone();
+            slot.insert(State::Creating(crate::scene_sampling::compile_on_worker(
+                move || {
+                    let shader = source(&material.shader, include_str!("drawing.wgsl"));
+                    compile(&device, &layout, &shader, key)
+                },
+            )));
         }
         matches!(entry.variants.get(&key), Some(State::Ready(_)))
     }
@@ -108,48 +107,41 @@ fn compile(
     shader: &str,
     key: Key,
 ) -> Option<RenderPipeline> {
-    let validation = device
-        .wgpu_device()
-        .push_error_scope(wgpu::ErrorFilter::Validation);
-    let module = device.create_and_validate_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("mod drawing material"),
-        source: wgpu::ShaderSource::Wgsl(shader.into()),
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("mod drawing material"),
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("mod drawing material"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("vertex"),
-            compilation_options: default(),
-            buffers: &[],
-        },
-        primitive: default(),
-        depth_stencil: Some(super::pipeline::depth(key)),
-        multisample: MultisampleState {
-            count: key.msaa.samples(),
-            ..default()
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("material_fragment"),
-            compilation_options: default(),
-            targets: &[Some(super::pipeline::target(key))],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-    if let Some(error) = bevy::tasks::block_on(validation.pop()) {
-        warn!("mod drawing material rejected by device: {error}");
-        None
-    } else {
-        Some(pipeline)
-    }
+    crate::gpu_allocation::fallible(device, "mod drawing material", 0, || {
+        let module = device.create_and_validate_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mod drawing material"),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mod drawing material"),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mod drawing material"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vertex"),
+                compilation_options: default(),
+                buffers: &[],
+            },
+            primitive: default(),
+            depth_stencil: Some(super::pipeline::depth(key)),
+            multisample: MultisampleState {
+                count: key.msaa.samples(),
+                ..default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("material_fragment"),
+                compilation_options: default(),
+                targets: &[Some(super::pipeline::target(key))],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    })
 }
 
 impl Materials {

@@ -277,6 +277,25 @@ fn a_beam_leaves_the_settled_layers_in_place() {
 }
 
 #[test]
+fn animation_ranges_survive_motion_and_change_with_the_static_layout() {
+    let mut scene = animated_scene();
+    let mut submissions = [chest(0, 1.0), beacon(2, 1), chest(3, 1.0)];
+    let mut update = |ticks, submissions: &[BlockEntitySubmission]| {
+        scene
+            .update(SceneClock { ticks }, &[], submissions)
+            .animated
+            .clone()
+            .unwrap()
+    };
+    let first = update(0., &submissions);
+    assert!(!first.overlay.is_empty());
+    assert!(first.solid.is_empty());
+    assert!(Arc::ptr_eq(&first, &update(1., &submissions)));
+    submissions[0].block[1] += 1;
+    assert!(!Arc::ptr_eq(&first, &update(2., &submissions)));
+}
+
+#[test]
 fn every_change_beside_moving_models_matches_a_full_rebuild() {
     type Change = fn(&mut Vec<BlockEntitySubmission>, &mut Vec<CrackInstance>);
     let changes: [Change; 21] = [

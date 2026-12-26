@@ -317,6 +317,7 @@ struct CellPool {
     /// The slot holding each `Some` entry of `keys`, so a hit needs no scan of every slot.
     slots_by_key: HashMap<u64, usize, FixedState>,
     last_used: Vec<u64>,
+    previous_start: u64,
     clock: u64,
     /// The first clock value of the current frame; slots used since then are never evicted.
     frame_start: u64,
@@ -337,8 +338,9 @@ impl CellPool {
             canvases: Vec::new(),
             slots_by_key: HashMap::with_hasher(FixedState::default()),
             last_used: Vec::new(),
+            previous_start: 0,
             clock: 0,
-            frame_start: 0,
+            frame_start: 1,
             made_this_frame: 0,
             revision: 0,
             capped: false,
@@ -374,10 +376,11 @@ impl CellPool {
         if self.made_this_frame >= MAX_NEW_CELLS_PER_FRAME {
             return None;
         }
+        // A miss may precede this frame's hits. Only reclaim a cell after a full scan
+        // without demand, even at the page limit.
         let free = self.keys.iter().position(Option::is_none).or_else(|| {
-            (0..self.keys.len())
-                .filter(|slot| self.last_used[*slot] < self.frame_start)
-                .min_by_key(|slot| self.last_used[*slot])
+            let oldest = (0..self.keys.len()).min_by_key(|&slot| self.last_used[slot])?;
+            (self.last_used[oldest] < self.previous_start).then_some(oldest)
         });
         let slot = match free {
             Some(slot) => slot,
@@ -413,6 +416,27 @@ impl CellPool {
         Some(slot)
     }
 
+    /// A retained submission can keep using a rect without requesting its key again.
+    fn protect(&mut self, rect: AtlasRect, static_height: u32, pages: &[u32]) {
+        let [width, height] = self.cell;
+        let Some(y) = (rect.y as u32).checked_sub(static_height) else {
+            return;
+        };
+        let Some(page) = pages.partition_point(|&start| start <= y).checked_sub(1) else {
+            return;
+        };
+        let column = rect.x as u32 / width;
+        let row = (y - pages[page]) / height;
+        if column >= self.columns || row >= self.rows_per_page {
+            return;
+        }
+        let slot = page * self.page_slots() + (row * self.columns + column) as usize;
+        if self.last_used[slot] < self.frame_start && self.keys[slot].is_some() {
+            self.clock += 1;
+            self.last_used[slot] = self.clock;
+        }
+    }
+
     /// Occupied cells with their places in the dynamic rows, given each page's first row.
     fn placed<'a>(&'a self, page_rows: &'a [u32]) -> impl Iterator<Item = DynamicCanvas> + 'a {
         let [width, height] = self.cell;
@@ -444,6 +468,32 @@ pub struct DynamicCells {
 }
 
 impl DynamicCells {
+    /// Pins previously returned rects still referenced by visible submissions.
+    pub(super) fn protect_visible(
+        &mut self,
+        static_height: u32,
+        submissions: &[super::scene::BlockEntitySubmission],
+    ) {
+        use super::scene::BlockEntityKind;
+        for submission in submissions {
+            match &submission.kind {
+                BlockEntityKind::Sign(sign) => {
+                    for face in [sign.front, sign.back].into_iter().flatten() {
+                        self.text
+                            .protect(face.rect, static_height, &self.layout.text);
+                    }
+                }
+                BlockEntityKind::ItemFrame(frame) => {
+                    if let Some(map) = frame.map {
+                        self.maps
+                            .protect(map.image, static_height, &self.layout.maps);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Whether the atlas stride fits every dynamic row within the texture-side limit.
     pub(super) const fn accepts_width(atlas_width: u32) -> bool {
         atlas_width >= MIN_DYNAMIC_ATLAS_WIDTH && atlas_width <= MAX_ATLAS_SIDE
@@ -471,10 +521,10 @@ impl DynamicCells {
         Some(())
     }
 
-    /// Ends the frame whose rects were just submitted; their slots become evictable again and
-    /// the next frame may rasterize its own budget of canvases.
+    /// Resets the raster budget and protects the last scan's demand until this scan ends.
     pub fn begin_frame(&mut self) {
         for pool in [&mut self.text, &mut self.maps] {
+            pool.previous_start = pool.frame_start;
             pool.frame_start = pool.clock + 1;
             pool.made_this_frame = 0;
         }
@@ -738,7 +788,15 @@ mod tests {
         text.begin_frame();
         settle(&mut text, &all, 3);
         assert!(text.text_slot(9_999, || canvas(4)).is_none());
-        // Next frame the least recently used cell (key 1000's) is reclaimed instead of growing.
+        // The new miss precedes every hit. Only key 1000 leaves demand for a full frame.
+        text.begin_frame();
+        assert!(text.text_slot(9_999, || panic!("still visible")).is_none());
+        for key in &all[1..] {
+            assert!(
+                text.text_slot(*key, || panic!("live text evicted"))
+                    .is_some()
+            );
+        }
         text.begin_frame();
         assert_eq!(text.text_slot(9_999, || canvas(4)), Some(TEXT_SLOT_COUNT));
         assert_eq!(text.text_pages() as usize, MAX_TEXT_PAGES);

@@ -65,8 +65,7 @@ fn quads(copies: usize) -> Vec<ActorRigVertex> {
         .collect()
 }
 
-/// One player per skin, all drawing `model` with the player material. Skin slots follow the list,
-/// so another list reuses the same slots for other texels.
+/// Skin slots follow list order, so another list reuses the same slots for other texels.
 fn players(generation: u64, skins: &[SkinRgba8], model: Vec<ActorRigVertex>) -> ActorRenderFrame {
     let mut frame = publication(generation, &vec![0; skins.len()], 1);
     let material = player_material();
@@ -486,8 +485,9 @@ fn whole_models_share_indices_across_textures_until_geometry_changes() {
 /// An unpaired triangle pads only the upload, never the draw or its neighbor.
 #[test]
 fn odd_triangle_counts_keep_the_next_upload_aligned() {
-    let model = quads(1)[..3].to_vec();
-    let frame = players(1, &[skin([255; 3], 1), skin([255; 3], 2)], model);
+    let quads = quads(1);
+    let model = [&quads[..3], &quads[6..9]].concat();
+    let frame = players(1, &[skin([255, 0, 0], 1), skin([0, 255, 0], 2)], model);
     let mut fixture = Fixture::new();
     let [solid, cutout] = fixture.prepare(&frame);
     assert!(cutout.is_empty());
@@ -544,21 +544,24 @@ fn a_changed_skin_or_model_is_sorted_again() {
 }
 
 #[test]
-fn a_joining_crowd_is_sorted_over_several_frames() {
-    let count = SORTED_PER_FRAME + 3;
-    let skins: Vec<_> = (0..count).map(|index| skin(DRESSED, index as u8)).collect();
-    let frame = players(1, &skins, quads(1));
+fn a_joining_crowd_with_distinct_skins_and_one_mask_settles_into_two_draws() {
+    let skins: Vec<_> = (0..128).map(|index| skin(DRESSED, index)).collect();
+    let mut frame = players(1, &skins, quads(1));
     let mut fixture = Fixture::new();
     let [solid, cutout] = fixture.prepare(&frame);
-    assert_eq!(solid.len(), SORTED_PER_FRAME);
-    let waiting = SORTED_PER_FRAME as u32..count as u32;
-    assert_eq!(
-        cutout.last(),
-        Some(&(None, waiting)),
-        "players still waiting draw their whole model"
-    );
-    fixture.prepare(&next(&frame));
-    assert_eq!(fixture.split(), count);
+    let sorted = SORTED_PER_FRAME as u32;
+    assert_eq!(solid, [(Some(0..6), 0..sorted)]);
+    assert_eq!(cutout, [(Some(6..12), 0..sorted), (None, sorted..128)]);
+    for _ in 1..skins.len().div_ceil(SORTED_PER_FRAME) {
+        frame = next(&frame);
+        fixture.prepare(&frame);
+    }
+    assert_eq!(fixture.split(), skins.len());
+    frame.rig.geometry_revision += 1;
+    let [solid, cutout] = fixture.prepare(&frame);
+    assert_eq!(solid, [(Some(0..6), 0..128)]);
+    assert_eq!(cutout, [(Some(6..12), 0..128)]);
+    assert_eq!(fixture.faces.used, 12);
 }
 
 /// Skins that come and go must neither fill the buffer nor make a full one sort every frame.
@@ -573,23 +576,18 @@ fn the_index_buffer_is_reused_and_overflow_draws_whole() {
         assert!(fixture.faces.used <= INDEX_CAPACITY);
     }
 
-    let fits = INDEX_CAPACITY / model.len();
-    let skins: Vec<_> = (0..fits + 4)
-        .map(|index| skin([255; 3], index as u8))
-        .collect();
-    let mut frame = players(50, &skins, model);
+    let skins = [skin([255; 3], 0), skin(DRESSED, 1), skin([255; 3], 2)];
+    let frame = players(50, &skins, model.clone());
     let mut fixture = Fixture::new();
-    for _ in 0..skins.len().div_ceil(SORTED_PER_FRAME) {
-        fixture.prepare(&frame);
-        frame = next(&frame);
+    fixture.faces.retire(&frame);
+    fixture.faces.used = INDEX_CAPACITY - model.len();
+    for _ in 0..2 {
+        let [solid, cutout] = fixture.prepare(&frame);
+        assert_eq!(fixture.faces.used, INDEX_CAPACITY);
+        assert_eq!(solid.len(), 2);
+        assert_eq!(solid[0].0, solid[1].0, "a shared range still fits");
+        assert_eq!(cutout, [(None, 1..2)]);
     }
-    assert_eq!(
-        (fixture.split(), fixture.faces.sorted.len()),
-        (fits, skins.len())
-    );
-    let used = fixture.faces.used;
-    fixture.prepare(&frame);
-    assert_eq!((fixture.split(), fixture.faces.used), (fits, used));
 
     let large = players(1, &[skin(DRESSED, 0)], quads(MAX_SORTED_VERTICES / 18 + 1));
     let [solid, cutout] = Fixture::new().prepare(&large);
@@ -738,10 +736,10 @@ fn queued_draws_put_opaque_faces_before_cutout_ones() {
         drawn(&app),
         [
             (true, (Some(0..6), 0..1)),
-            (true, (Some(12..24), 1..2)),
-            (true, (Some(24..30), 2..3)),
+            (true, (Some(0..12), 1..2)),
+            (true, (Some(0..6), 2..3)),
             (false, (Some(6..12), 0..1)),
-            (false, (Some(30..36), 2..3)),
+            (false, (Some(6..12), 2..3)),
         ]
     );
 }

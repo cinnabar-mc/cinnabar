@@ -10,6 +10,7 @@ mod animated;
 mod bounds;
 #[path = "scene/cache.rs"]
 mod cache;
+pub use animated::AnimatedRanges;
 use animated::RebuiltLayout;
 use bounds::GeometryBoxes;
 pub use bounds::{WorldBox, beacon_beam_box, block_reach_box};
@@ -179,6 +180,7 @@ pub struct BlockEntityFrame {
     pub revision: u64,
     pub atlas: Option<Arc<BlockEntityAtlasImage>>,
     pub dynamic_revision: u64,
+    pub animated: Option<Arc<AnimatedRanges>>,
     /// Maps and texts drawn in the atlas rows below the static ones.
     pub canvases: Arc<[DynamicCanvas]>,
     pub solid: Arc<[BlockEntityVertex]>,
@@ -383,7 +385,8 @@ impl BlockEntityScene {
         submissions: &[BlockEntitySubmission],
     ) -> &BlockEntityFrame {
         // This frame's text and map rects are all requested before its update.
-        if let Some(text) = self.text.as_mut() {
+        if let (Some(text), Some(atlas)) = (self.text.as_mut(), self.atlas.as_ref()) {
+            text.protect_visible(atlas.static_height(), submissions);
             text.begin_frame();
         }
         let (Some(atlas), Some(text)) = (self.atlas.as_ref(), self.text.as_ref()) else {
@@ -476,6 +479,7 @@ impl BlockEntityScene {
             revision: self.frame.revision.wrapping_add(1),
             atlas: self.image.clone(),
             dynamic_revision: text.revision(),
+            animated: layout.ranges(),
             canvases: if dynamic_changed || self.frame.atlas.is_none() {
                 text.canvases()
             } else {

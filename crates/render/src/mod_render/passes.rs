@@ -4,23 +4,24 @@
 use crate::queue_writes::ProfiledQueue as _;
 use bevy::prelude::IntoScheduleConfigs;
 use bevy::prelude::Vec4Swizzles;
-use bevy::tasks::{AsyncComputeTaskPool, Task};
+use bevy::tasks::Task;
 use bevy::{
     core_pipeline::{Core3d, Core3dSystems},
     prelude::{
         Commands, Entity, Local, Query, Res, ResMut, Resource, SubApp, SystemSet, Time, UVec2,
-        World, default, warn,
+        World, default,
     },
     render::{
         Render, RenderStartup, RenderSystems,
         render_resource::{
             AddressMode, BindGroup, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
             BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
-            BufferDescriptor, BufferSize, BufferUsages, ColorTargetState, ColorWrites, Extent3d,
-            FilterMode, LoadOp, Operations, PipelineCache, RenderPassColorAttachment,
-            RenderPassDescriptor, RenderPipeline, Sampler, SamplerBindingType, SamplerDescriptor,
-            ShaderStages, StoreOp, Texture, TextureDescriptor, TextureDimension, TextureFormat,
-            TextureSampleType, TextureUsages, TextureView, TextureViewDimension, TextureViewId,
+            BufferDescriptor, BufferSize, BufferUsages, CachedRenderPipelineId, ColorTargetState,
+            ColorWrites, Extent3d, FilterMode, LoadOp, Operations, PipelineCache,
+            RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, Sampler,
+            SamplerBindingType, SamplerDescriptor, ShaderStages, StoreOp, Texture,
+            TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+            TextureView, TextureViewDimension, TextureViewId,
         },
         renderer::{RenderContext, RenderDevice, RenderQueue},
         view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
@@ -58,6 +59,7 @@ pub(crate) struct PassGpu {
     /// Owned rather than in Bevy's append-only cache, so dropping an entry frees it.
     pub(crate) pipelines: HashMap<(u64, TextureFormat), PipelineState>,
     uniforms: HashMap<(Entity, u64), mod_render::GpuAllocation<Buffer>>,
+    resolve: CachedRenderPipelineId,
     resolved_depth: HashMap<Entity, ResolvedDepth>,
 }
 
@@ -139,19 +141,16 @@ impl PassGpu {
     }
 }
 
-/// Compiles off the render thread where Bevy does, and inline where it compiles inline.
+/// A pass owns its compile so removal can reclaim even a pending variant.
 fn compile(
     device: RenderDevice,
     layout: BindGroupLayout,
     shader: std::sync::Arc<str>,
     format: TextureFormat,
 ) -> PipelineState {
-    let task = async move { create_pipeline(&device, &layout, &shader, format) };
-    if cfg!(any(target_os = "macos", target_arch = "wasm32")) {
-        bevy::tasks::block_on(task).map_or(PipelineState::Failed, PipelineState::Ready)
-    } else {
-        PipelineState::Creating(AsyncComputeTaskPool::get().spawn(task))
-    }
+    PipelineState::Creating(crate::scene_sampling::compile_on_worker(move || {
+        create_pipeline(&device, &layout, &shader, format)
+    }))
 }
 
 /// Builds a checked pipeline; validation errors are logged rather than reaching the device.
@@ -161,45 +160,38 @@ pub(crate) fn create_pipeline(
     shader: &str,
     format: TextureFormat,
 ) -> Option<RenderPipeline> {
-    let wgpu_device = device.wgpu_device();
-    let validation = wgpu_device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let module = device.create_and_validate_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("mod post pass"),
-        source: wgpu::ShaderSource::Wgsl(shader.into()),
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("mod post pass"),
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("mod post pass"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some(VERTEX_ENTRY),
-            compilation_options: default(),
-            buffers: &[],
-        },
-        primitive: default(),
-        depth_stencil: None,
-        multisample: default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some(FRAGMENT_ENTRY),
-            compilation_options: default(),
-            targets: &[Some(color_target(format))],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-    match bevy::tasks::block_on(validation.pop()) {
-        None => Some(pipeline),
-        Some(error) => {
-            warn!("mod post pass rejected by the device: {error}");
-            None
-        }
-    }
+    crate::gpu_allocation::fallible(device, "mod post pass", 0, || {
+        let module = device.create_and_validate_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mod post pass"),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mod post pass"),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mod post pass"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some(VERTEX_ENTRY),
+                compilation_options: default(),
+                buffers: &[],
+            },
+            primitive: default(),
+            depth_stencil: None,
+            multisample: default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(FRAGMENT_ENTRY),
+                compilation_options: default(),
+                targets: &[Some(color_target(format))],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    })
 }
 
 /// Each pass replaces the scene colour outright.
@@ -293,7 +285,11 @@ pub(super) fn install(render_app: &mut SubApp) {
     install_graph(render_app.world_mut());
 }
 
-pub(crate) fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
+pub(crate) fn init_gpu(
+    mut commands: Commands,
+    device: Res<RenderDevice>,
+    mut cache: ResMut<PipelineCache>,
+) {
     let dummy_depth = device.create_texture(&TextureDescriptor {
         label: Some("mod pass absent depth"),
         size: Extent3d {
@@ -329,6 +325,7 @@ pub(crate) fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
         _dummy_depth: dummy_depth,
         pipelines: HashMap::new(),
         uniforms: HashMap::new(),
+        resolve: crate::scene_sampling::queue_resolve(&mut cache, true),
         resolved_depth: HashMap::new(),
         bind_groups: Mutex::new(HashMap::new()),
     });
@@ -412,11 +409,13 @@ fn prepare(
                 .get(&entity)
                 .is_none_or(|resolved| !resolved.matches(depth))
             {
-                // Without a resolve the pass binds its placeholder depth instead.
+                let Some(pipeline) = cache.get_render_pipeline(gpu.resolve) else {
+                    gpu.resolved_depth.remove(&entity);
+                    continue;
+                };
                 let source = crate::scene_sampling::view_depth(depth).id();
-                let previous = gpu.resolved_depth.get(&entity);
                 match failed.attempt(entity, source, || {
-                    ResolvedDepth::new(&device, depth, stage, previous)
+                    ResolvedDepth::with_pipeline(&device, depth, stage, pipeline)
                 }) {
                     Some(resolved) => gpu.resolved_depth.insert(entity, resolved),
                     None => gpu.resolved_depth.remove(&entity),
@@ -599,7 +598,8 @@ pub(crate) fn mod_passes(
         .unwrap_or(&gpu.dummy_depth_view);
     for (slot, pass) in scene.passes.iter().enumerate() {
         let (true, Some(pipeline), Some(uniform)) = (
-            pass.enabled,
+            pass.enabled
+                && !(pass.depth && resolved.is_none() && depth.is_some_and(multisample_depth)),
             gpu.pipeline(pass.revision, format),
             gpu.uniforms.get(&(view, pass.revision)),
         ) else {
