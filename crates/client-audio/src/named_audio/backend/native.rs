@@ -1,9 +1,9 @@
 //! Device changes and stream failures replace the transport while retaining mixer sources.
 
-use super::{CAPTURE_CHANNELS, CaptureMixer, MIXER_RATE};
+use super::{CAPTURE_CHANNELS, CaptureMixer, MIXER_RATE, MixerInput, mixer};
 #[cfg(not(any(windows, target_os = "macos")))]
 use rodio::cpal::traits::DeviceTrait;
-use rodio::{Source, cpal::traits::HostTrait, dynamic_mixer};
+use rodio::{Source, cpal::traits::HostTrait};
 
 use std::{
     sync::{
@@ -27,14 +27,14 @@ pub(super) type Opening<H = SharedOutput> = Receiver<Option<(H, Sender<()>)>>;
 
 /// What the owner thread shares with the game thread once the output route exists.
 pub(super) struct SharedOutput {
-    pub(super) mixer: Arc<dynamic_mixer::DynamicMixerController<f32>>,
+    pub(super) mixer: Arc<MixerInput>,
     /// Set while the default output has stayed unopenable for a sustained outage.
     pub(super) unavailable: Arc<AtomicBool>,
 }
 
 /// Keeps a shared mixer reachable while its hardware stream lives on another thread.
 pub(super) struct Output {
-    pub(super) mixer: Arc<dynamic_mixer::DynamicMixerController<f32>>,
+    pub(super) mixer: Arc<MixerInput>,
     pub(super) unavailable: Arc<AtomicBool>,
     pub(super) _release: Sender<()>,
 }
@@ -43,16 +43,6 @@ impl Output {
     /// Whether the hardware output has been unavailable for a sustained outage.
     pub(super) fn unavailable(&self) -> bool {
         self.unavailable.load(Ordering::Relaxed)
-    }
-
-    /// Adds a source to the same mixer across hardware output changes.
-    pub(super) fn play_raw(
-        &self,
-        source: impl Source<Item = f32> + Send + 'static,
-    ) -> Result<(), rodio::PlayError> {
-        // The mixer remains valid when hardware changes after a caller's readiness check.
-        self.mixer.add(source);
-        Ok(())
     }
 }
 
@@ -185,7 +175,7 @@ pub(super) fn open_default_output() -> Option<(
     Route<rodio::cpal::Device, rodio::cpal::Stream>,
     SharedOutput,
 )> {
-    let (controller, mixer) = dynamic_mixer::mixer::<f32>(CAPTURE_CHANNELS, MIXER_RATE);
+    let (controller, mixer) = mixer(CAPTURE_CHANNELS, MIXER_RATE);
     let mut route = Route {
         stream: None,
         mixer: Arc::new(Mutex::new(Some(mixer))),

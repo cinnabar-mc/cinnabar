@@ -1,11 +1,12 @@
 use super::*;
+use crate::audio::engine::MAX_VOICES;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn short_resampled_voices_hold_hardware_slots_until_the_mixer_pulls() {
     use crate::audio::voice::{Pcm, VoiceShared};
 
-    let (controller, mut hardware) = rodio::dynamic_mixer::mixer::<f32>(2, 44_100);
+    let (controller, mut hardware) = mixer(2, 44_100);
     let mut device = AudioDevice {
         test_output: Some(controller),
         ..AudioDevice::disabled()

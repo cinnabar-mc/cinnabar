@@ -146,6 +146,7 @@ struct Voice {
     position: Option<[f32; 3]>,
     rolloff: Rolloff,
     key: Option<&'static str>,
+    managed: bool,
     jukebox: Option<[i32; 3]>,
     priority: u8,
     gain: f32,
@@ -276,12 +277,7 @@ impl AudioEngine {
     /// Applies the same stop request to live voices and recordings still being drained.
     fn stop_voices(&self, matches: impl Fn(&str, AudioCategory, Option<[i32; 3]>, bool) -> bool) {
         for voice in &self.voices {
-            if matches(
-                &voice.name,
-                voice.category,
-                voice.jukebox,
-                voice.key.is_some(),
-            ) {
+            if matches(&voice.name, voice.category, voice.jukebox, voice.managed) {
                 voice.shared.cancel();
             }
         }
@@ -459,22 +455,25 @@ impl AudioEngine {
         self.output
             .hardware_staged
             .retain(|source| !source.cancelled());
-        self.voices.retain(|voice| {
-            if voice.shared.finished() {
-                return false;
+        self.output
+            .retained_loops
+            .retain(|voice| !voice.shared.finished());
+        self.voices.retain(|voice| !voice.shared.finished());
+        for voice in self
+            .voices
+            .extract_if(.., |voice| voice.shared.detached_capture())
+        {
+            let stop = self.output.recordings.signal(
+                Arc::clone(&voice.name),
+                voice.category,
+                voice.jukebox,
+                voice.managed,
+            );
+            voice.shared.detach(stop);
+            if voice.managed {
+                self.output.retained_loops.push(voice);
             }
-            if voice.shared.detached_capture() {
-                let stop = self.output.recordings.signal(
-                    Arc::clone(&voice.name),
-                    voice.category,
-                    voice.jukebox,
-                    voice.key.is_some(),
-                );
-                voice.shared.detach(stop);
-                return false;
-            }
-            true
-        });
+        }
         self.clock += f64::from(dt.max(0.0));
         let mut started = Vec::new();
         self.resume_decoded(&mut started, listener, settings);
@@ -581,7 +580,11 @@ impl AudioEngine {
 
     /// Updates existing loop fades before deciding which replacement starts are missing.
     fn update_loop_targets(&mut self) {
-        for voice in &mut self.voices {
+        for voice in self
+            .voices
+            .iter_mut()
+            .chain(&mut self.output.retained_loops)
+        {
             let Some(key) = voice.key else { continue };
             match self.loops.get(key) {
                 Some(spec) if spec.sound.name == voice.name => {
@@ -615,7 +618,11 @@ impl AudioEngine {
     }
 
     fn refresh(&mut self, listener: Option<Listener>, dt: f32, settings: &AudioSettings) {
-        for voice in &mut self.voices {
+        for voice in self
+            .voices
+            .iter_mut()
+            .chain(&mut self.output.retained_loops)
+        {
             let step = voice.fade_per_second * dt;
             voice.level = if step.is_finite() && voice.fade_per_second > 0.0 {
                 if voice.level < voice.target_level {
@@ -664,7 +671,11 @@ impl AudioEngine {
     }
 
     /// Admits a stronger voice without freeing a slot still owned by stalled hardware.
-    fn reserve_voice(&mut self, priority: u8, gain: f32) -> bool {
+    fn reserve_voice(
+        &mut self,
+        priority: u8,
+        gain: f32,
+    ) -> Result<Option<std::sync::Weak<()>>, ()> {
         let reserves_hardware = self.output.reserves_hardware();
         let mut count = 0;
         let victim = self
@@ -678,24 +689,29 @@ impl AudioEngine {
             })
             .inspect(|_| count += 1)
             .min_by(|(_, a), (_, b)| {
-                (a.priority, a.gain)
-                    .partial_cmp(&(b.priority, b.gain))
+                (a.priority, a.gain, a.shared.cancelled())
+                    .partial_cmp(&(b.priority, b.gain, b.shared.cancelled()))
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
         if count < MAX_VOICES {
-            return true;
+            return Ok(None);
         }
         let Some((index, victim)) = victim else {
-            return false;
+            return Err(());
         };
         if (priority, gain) > (victim.priority, victim.gain) {
+            let slot = if victim.shared.cancelled() {
+                None
+            } else {
+                victim.shared.hardware_slot().cloned()
+            };
             victim.shared.cancel();
             if reserves_hardware || !victim.shared.on_hardware() {
                 self.voices.remove(index);
             }
-            return true;
+            return Ok(slot);
         }
-        false
+        Err(())
     }
 
     fn start_rolled(
@@ -816,11 +832,21 @@ impl AudioEngine {
         } else {
             new_gain * level
         };
-        if self.voices.len() >= MAX_VOICES && !self.reserve_voice(new_priority, admission_gain) {
-            self.stats.voice_limit += 1;
-            return None;
-        }
+        let replacement = if self.voices.len() >= MAX_VOICES {
+            match self.reserve_voice(new_priority, admission_gain) {
+                Ok(replacement) => replacement,
+                Err(()) => {
+                    self.stats.voice_limit += 1;
+                    return None;
+                }
+            }
+        } else {
+            None
+        };
         let shared = VoiceShared::new(new_gain * level, 0.0, pitch);
+        if let Some(slot) = replacement {
+            shared.replace(slot);
+        }
         let source = VoiceSource::new(Arc::clone(&pcm), Arc::clone(&shared), request.looping);
         self.voices.push(Voice {
             shared,
@@ -833,6 +859,7 @@ impl AudioEngine {
             position,
             rolloff,
             key: managed,
+            managed: managed.is_some(),
             jukebox: request.jukebox,
             priority: new_priority,
             gain: admission_gain,

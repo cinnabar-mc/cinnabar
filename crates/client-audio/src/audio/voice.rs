@@ -3,6 +3,7 @@
 use super::recordings::StopSignal;
 use rodio::Source;
 use std::{
+    cell::RefCell,
     sync::{
         Arc, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -32,7 +33,7 @@ impl Pcm {
 /// The mixer that received the source. Recording ownership ends even if a caller keeps its mixer.
 #[derive(Debug)]
 enum VoiceSink {
-    Hardware,
+    Hardware(Weak<()>),
     Capture(Weak<()>, OnceLock<Arc<StopSignal>>),
 }
 
@@ -40,6 +41,7 @@ enum VoiceSink {
 #[derive(Debug)]
 pub struct VoiceShared {
     sink: OnceLock<VoiceSink>,
+    replacement: OnceLock<Weak<()>>,
     cancel: AtomicBool,
     done: AtomicBool,
     gain: AtomicU32,
@@ -51,6 +53,7 @@ impl VoiceShared {
     pub fn new(gain: f32, pan: f32, pitch: f32) -> Arc<Self> {
         Arc::new(Self {
             sink: OnceLock::new(),
+            replacement: OnceLock::new(),
             cancel: AtomicBool::new(false),
             done: AtomicBool::new(false),
             gain: AtomicU32::new(finite_or(gain, 0.0).to_bits()),
@@ -86,16 +89,35 @@ impl VoiceShared {
     }
 
     /// Associates the submitted source with the destination that consumes it.
-    pub(crate) fn submit(&self, capture: Option<&Arc<()>>) {
-        let sink = capture.map_or(VoiceSink::Hardware, |owner| {
-            VoiceSink::Capture(Arc::downgrade(owner), OnceLock::new())
-        });
+    pub(crate) fn submit(&self, capture: Option<&Arc<()>>, slot: &Arc<()>) {
+        let sink = capture.map_or_else(
+            || VoiceSink::Hardware(Arc::downgrade(slot)),
+            |owner| VoiceSink::Capture(Arc::downgrade(owner), OnceLock::new()),
+        );
         self.sink.set(sink).expect("a voice is submitted once");
     }
 
     /// A staged or recorded source never occupies a hardware slot.
     pub(super) fn on_hardware(&self) -> bool {
-        matches!(self.sink.get(), Some(VoiceSink::Hardware))
+        matches!(self.sink.get(), Some(VoiceSink::Hardware(_)))
+    }
+
+    /// Identifies the submitted hardware slot this voice can take over when played directly.
+    pub(super) fn hardware_slot(&self) -> Option<&Weak<()>> {
+        match self.sink.get() {
+            Some(VoiceSink::Hardware(slot)) => Some(slot),
+            _ => self.replacement(),
+        }
+    }
+
+    pub(super) fn replace(&self, slot: Weak<()>) {
+        self.replacement
+            .set(slot)
+            .expect("one hardware victim per voice");
+    }
+
+    pub(crate) fn replacement(&self) -> Option<&Weak<()>> {
+        self.replacement.get()
     }
 
     /// Keeps the last mix and shares only a stop signal once recording has ended.
@@ -251,20 +273,60 @@ impl Iterator for VoiceSource {
     }
 }
 
+thread_local! {
+    static SOURCE_VOICES: RefCell<Option<Vec<Arc<VoiceShared>>>> = const { RefCell::new(None) };
+}
+
+/// Identifies voices through ordinary Source queries without pulling the adapter or its PCM.
+pub(crate) fn observe_voices(source: &impl Source<Item = f32>) -> Vec<Arc<VoiceShared>> {
+    struct Restore(Option<Vec<Arc<VoiceShared>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SOURCE_VOICES.replace(self.0.take());
+        }
+    }
+
+    let _restore = Restore(SOURCE_VOICES.replace(Some(Vec::new())));
+    let _ = source.current_frame_len();
+    let _ = source.channels();
+    let _ = source.sample_rate();
+    let _ = source.total_duration();
+    SOURCE_VOICES.take().unwrap_or_default()
+}
+
+impl VoiceSource {
+    fn report_voice(&self) {
+        SOURCE_VOICES.with_borrow_mut(|observed| {
+            if let Some(observed) = observed
+                && self.shared.sink.get().is_none()
+                && !observed
+                    .iter()
+                    .any(|voice| Arc::ptr_eq(voice, &self.shared))
+            {
+                observed.push(Arc::clone(&self.shared));
+            }
+        });
+    }
+}
+
 impl Source for VoiceSource {
     fn current_frame_len(&self) -> Option<usize> {
+        self.report_voice();
         None
     }
 
     fn channels(&self) -> u16 {
+        self.report_voice();
         2
     }
 
     fn sample_rate(&self) -> u32 {
+        self.report_voice();
         OUTPUT_RATE
     }
 
     fn total_duration(&self) -> Option<Duration> {
+        self.report_voice();
         None
     }
 }

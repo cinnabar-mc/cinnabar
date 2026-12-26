@@ -321,12 +321,13 @@ fn direct_playback_after_capture_stop_cannot_overfill_hardware() {
     let mut engine = world.resource_mut::<AudioEngine>();
     engine.enqueue(SoundRequest::new("first"));
     let source = engine.pump(None, 0.0, &settings).pop().unwrap();
-    assert!(!world.non_send_mut::<AudioDevice>().play_source(source));
+    assert!(world.non_send_mut::<AudioDevice>().play_source(source));
     let raw = rodio::source::Zero::<f32>::new(
         crate::named_audio::CAPTURE_CHANNELS,
         super::super::OUTPUT_RATE,
     );
     assert!(!world.non_send_mut::<AudioDevice>().play_source(raw));
+    world.resource_mut::<AudioEngine>().stop_named("ambience");
     assert!(hardware.next().is_some_and(|sample| sample > 0.0));
 
     world.resource_mut::<AudioEngine>().stop_all();

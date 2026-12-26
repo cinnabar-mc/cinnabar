@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use super::{AudioEngine, VoiceSource};
+use super::{AudioEngine, Voice, VoiceSource};
 use crate::named_audio::AudioDevice;
 
 /// Sources awaiting playback and the current destination for new admissions.
@@ -13,6 +13,7 @@ use crate::named_audio::AudioDevice;
 pub(super) struct VoiceOutput {
     pub(super) staged: Vec<VoiceSource>,
     pub(super) hardware_staged: Vec<VoiceSource>,
+    pub(super) retained_loops: Vec<Voice>,
     pub(super) recordings: crate::audio::recordings::Recordings,
     capture_active: Weak<AtomicBool>,
 }

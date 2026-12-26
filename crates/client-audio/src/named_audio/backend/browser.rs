@@ -1,14 +1,12 @@
 //! Web Audio output for the existing admitted Rodio sources.
 
-use rodio::{
-    Source,
-    cpal::{
-        self,
-        traits::{DeviceTrait, HostTrait, StreamTrait},
-    },
-    dynamic_mixer::{DynamicMixerController, mixer},
+use rodio::cpal::{
+    self,
+    traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+use super::{MixerInput, mixer};
 
 /// Page control of the mixer; dropping it releases the same stream as the audio device.
 pub struct BrowserAudio {
@@ -32,7 +30,7 @@ impl Drop for BrowserAudio {
 /// Retains CPAL's scheduled Web Audio callbacks and the shared source mixer.
 pub(super) struct Output {
     stream: Rc<RefCell<Option<cpal::Stream>>>,
-    mixer: Arc<DynamicMixerController<f32>>,
+    mixer: Arc<MixerInput>,
 }
 
 impl Output {
@@ -42,7 +40,7 @@ impl Output {
             let device = cpal::default_host().default_output_device()?;
             let config = device.default_output_config().ok()?.config();
             let rate = config.sample_rate.0;
-            let (controller, mut mixer) = mixer::<f32>(config.channels, rate);
+            let (controller, mut mixer) = mixer(config.channels, rate);
             let stream = device
                 .build_output_stream(
                     &config,
@@ -86,16 +84,8 @@ impl Output {
         self.stream.borrow().is_some()
     }
 
-    /// Adds an admitted source to the same mixer used by the native audio engine.
-    pub(super) fn play_raw(
-        &self,
-        source: impl Source<Item = f32> + Send + 'static,
-    ) -> Result<(), rodio::PlayError> {
-        if self.stream.borrow().is_none() {
-            return Err(rodio::PlayError::NoDevice);
-        }
-        self.mixer.add(source);
-        Ok(())
+    pub(super) fn input(&self) -> Option<&MixerInput> {
+        self.available().then_some(&self.mixer)
     }
 }
 
