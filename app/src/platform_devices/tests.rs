@@ -2,20 +2,27 @@ use bevy::{
     ecs::system::RunSystemOnce,
     input::{
         ButtonInput,
-        keyboard::KeyCode,
+        gamepad::{RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent},
+        keyboard::{Key, KeyCode, KeyboardInput},
         mouse::{AccumulatedMouseMotion, MouseButton},
         touch::{TouchInput, TouchPhase},
     },
     math::Vec2,
-    prelude::App,
+    prelude::{App, Update},
+    window::{CursorGrabMode, CursorOptions},
 };
 use client_shell::menu::MenuRuntime;
 use client_state::{
     ConnectedPhysicalDevices, DetectedGameplayInputMode, EffectiveGameplayInputMode, ScreenFocus,
+    SemanticInputSnapshot,
 };
-use semantic_input::InputMode;
+use semantic_input::{Action, InputMode};
 
 use super::*;
+use crate::semantic_controls::{
+    PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
+    collect_raw_input, finalize_semantic_input_after_ui_authority, route_semantic_input,
+};
 use crate::ui_runtime::touch_pointer::UiTouchStarts;
 
 fn setup_test_app() -> App {
@@ -30,6 +37,7 @@ fn setup_test_app() -> App {
     app.init_resource::<UiTouchStarts>();
     app.init_resource::<ScreenFocus>();
     app.add_message::<TouchInput>();
+    app.add_message::<GamepadEvent>();
     app
 }
 
@@ -392,24 +400,27 @@ fn gameplay_touch_after_physical_input_selects_touch() {
     );
 }
 
-/// The touch that switches back to Touch finds the touch controls already shown, so gameplay
-/// touch sampling later in the same frame can capture it.
-#[test]
-fn switching_to_touch_shows_touch_controls_before_gameplay_sampling() {
-    let mut app = scheduled_arbitration_app(1, 0);
-    app.world_mut()
-        .resource_mut::<EffectiveGameplayInputMode>()
-        .0 = InputMode::KeyboardMouse;
+/// Provides the mobile HUD without a renderer.
+fn install_touch_controls(app: &mut App, enabled: bool) {
     let mut menu = MenuRuntime::new(false, 1, "Test".into());
     menu.set_touch_available(true);
     let mut presentation = client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
         ui_engine::test_support::fixture_font(),
     )
     .unwrap();
-    presentation.enable_touch_controls(false);
+    presentation.enable_touch_controls(enabled);
     app.insert_resource(menu)
         .insert_resource(UiPresentationResource(Box::new(presentation)));
+}
 
+/// The switching touch finds the controls before gameplay samples it.
+#[test]
+fn switching_to_touch_shows_touch_controls_before_gameplay_sampling() {
+    let mut app = scheduled_arbitration_app(1, 0);
+    app.world_mut()
+        .resource_mut::<EffectiveGameplayInputMode>()
+        .0 = InputMode::KeyboardMouse;
+    install_touch_controls(&mut app, false);
     app.world_mut().write_message(gameplay_touch_start(6));
     app.update();
 
@@ -490,6 +501,7 @@ fn hybrid_input_app_in_touch_mode() -> App {
         .add_message::<WindowEvent>()
         .add_message::<CursorMoved>();
     configure_hybrid_input(&mut app);
+    configure_android_devices(&mut app);
     ingress::set_platform_physical_devices(1, 0);
     app.update();
     assert_eq!(
@@ -589,4 +601,265 @@ fn mouse_release_and_touch_emulated_press_keep_touch_mode() {
         InputMode::Touch
     );
     reset_platform_globals();
+}
+
+/// Runs mobile arbitration, physical sampling and HUD publication in frame order.
+fn mobile_app(android: bool) -> (App, Entity) {
+    let mut app = App::new();
+    app.add_plugins((bevy::prelude::MinimalPlugins, bevy::input::InputPlugin))
+        .add_message::<WindowEvent>()
+        .add_message::<CursorMoved>()
+        .init_resource::<UiTouchStarts>()
+        .init_resource::<ScreenFocus>()
+        .init_resource::<SemanticTouchTargets>()
+        .init_resource::<PendingDeviceFrame>()
+        .init_resource::<SemanticInputRuntime>()
+        .init_resource::<SemanticRouteState>()
+        .init_resource::<SemanticInputSnapshot>()
+        .init_resource::<client_state::GameplayScreenControls>()
+        .add_systems(
+            Update,
+            (
+                collect_raw_input,
+                route_semantic_input,
+                finalize_semantic_input_after_ui_authority,
+                client_shell::menu::screen_focus::publish_gameplay_screen_controls,
+            )
+                .chain(),
+        );
+    configure_hybrid_input(&mut app);
+    if android {
+        configure_android_devices(&mut app);
+    }
+    install_touch_controls(&mut app, true);
+    let window = app
+        .world_mut()
+        .spawn((
+            Window {
+                focused: true,
+                ..Default::default()
+            },
+            CursorOptions {
+                grab_mode: CursorGrabMode::Locked,
+                visible: false,
+                ..Default::default()
+            },
+            PrimaryWindow,
+        ))
+        .id();
+    (app, window)
+}
+
+/// The HUD and the gameplay sample must switch together, including idle frames.
+fn expect_mode(app: &mut App, mode: InputMode) {
+    app.update();
+    let world = app.world();
+    assert_eq!(world.resource::<DetectedGameplayInputMode>().0, mode);
+    assert_eq!(world.resource::<EffectiveGameplayInputMode>().0, mode);
+    assert_eq!(
+        world
+            .resource::<SemanticInputSnapshot>()
+            .snapshot()
+            .unwrap()
+            .input_mode,
+        mode
+    );
+    assert_eq!(
+        world
+            .resource::<UiPresentationResource>()
+            .touch_controls_enabled(),
+        mode == InputMode::Touch
+    );
+}
+
+/// A paired controller yields to touch and can be used again without reconnecting.
+#[test]
+fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {
+    let _globals = ingress::lock_test_globals();
+    reset_platform_globals();
+    for android in [true, false] {
+        let (mut app, _) = mobile_app(android);
+        expect_mode(&mut app, InputMode::Touch);
+        let contact = semantic_input::TouchContact {
+            contact_id: 29,
+            activity_sequence: 0,
+            position: [0.5, 0.5],
+            delta: [0.0; 2],
+            hit_id: Some(semantic_input::touch::JUMP),
+        };
+        app.world_mut()
+            .resource_mut::<UiPresentationResource>()
+            .set_touch_contacts(vec![contact]);
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        expect_mode(&mut app, InputMode::GamePad);
+        assert!(
+            !app.world_mut()
+                .resource_mut::<UiPresentationResource>()
+                .set_touch_contacts(Vec::new())
+        );
+        expect_mode(&mut app, InputMode::GamePad);
+
+        app.world_mut().resource_mut::<UiTouchStarts>().0.push(30);
+        app.world_mut().write_message(gameplay_touch_start(30));
+        expect_mode(&mut app, InputMode::GamePad);
+        app.world_mut().write_message(gameplay_touch_start(31));
+        expect_mode(&mut app, InputMode::Touch);
+        expect_mode(&mut app, InputMode::Touch);
+
+        let jump = |value| {
+            RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                pad,
+                GamepadButton::South,
+                value,
+            ))
+        };
+        app.world_mut().write_message(jump(1.0));
+        expect_mode(&mut app, InputMode::GamePad);
+        assert!(
+            app.world()
+                .resource::<SemanticInputSnapshot>()
+                .phase(Action::Jump)
+                .pressed
+        );
+        app.world_mut().write_message(gameplay_touch_start(32));
+        expect_mode(&mut app, InputMode::Touch);
+        assert!(
+            app.world()
+                .resource::<SemanticInputSnapshot>()
+                .phase(Action::Jump)
+                .released
+        );
+        app.world_mut().write_message(jump(0.0));
+        expect_mode(&mut app, InputMode::Touch);
+        app.world_mut().write_message(jump(1.0));
+        app.world_mut().write_message(gameplay_touch_start(36));
+        expect_mode(&mut app, InputMode::Touch);
+        app.world_mut().write_message(jump(0.0));
+        expect_mode(&mut app, InputMode::Touch);
+
+        for (id, axis) in [
+            (33, GamepadAxis::LeftStickX),
+            (34, GamepadAxis::RightStickY),
+        ] {
+            let stick =
+                |value| RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(pad, axis, value));
+            app.world_mut().write_message(stick(0.1));
+            expect_mode(&mut app, InputMode::Touch);
+            app.world_mut().write_message(stick(0.9));
+            expect_mode(&mut app, InputMode::GamePad);
+            app.world_mut().write_message(gameplay_touch_start(id));
+            expect_mode(&mut app, InputMode::Touch);
+            app.world_mut().write_message(stick(0.0));
+            expect_mode(&mut app, InputMode::Touch);
+        }
+
+        app.world_mut()
+            .write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                pad,
+                GamepadButton::RightTrigger2,
+                0.4,
+            )));
+        expect_mode(&mut app, InputMode::GamePad);
+        app.world_mut().write_message(gameplay_touch_start(35));
+        expect_mode(&mut app, InputMode::Touch);
+        app.world_mut()
+            .write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+                pad,
+                GamepadAxis::LeftStickX,
+                0.1,
+            )));
+        expect_mode(&mut app, InputMode::Touch);
+        app.world_mut().write_message(jump(1.0));
+        expect_mode(&mut app, InputMode::GamePad);
+        app.world_mut().despawn(pad);
+        expect_mode(&mut app, InputMode::Touch);
+    }
+}
+
+/// A hardware key forwarded by the window backend.
+fn key_press(window: Entity, key_code: KeyCode) -> KeyboardInput {
+    KeyboardInput {
+        key_code,
+        logical_key: Key::Character("w".into()),
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window,
+    }
+}
+
+/// Only Android requires a matching count from the activity.
+#[test]
+fn physical_keys_and_relative_motion_hide_android_and_ios_touch_controls() {
+    let _globals = ingress::lock_test_globals();
+    reset_platform_globals();
+    for android in [true, false] {
+        let (mut app, window) = mobile_app(android);
+        expect_mode(&mut app, InputMode::Touch);
+        if android {
+            ingress::set_platform_physical_devices(1, 1);
+            expect_mode(&mut app, InputMode::KeyboardMouse);
+            app.world_mut().write_message(gameplay_touch_start(40));
+            expect_mode(&mut app, InputMode::Touch);
+        }
+        let key = key_press(window, KeyCode::KeyW);
+        app.world_mut().write_message(key.clone());
+        app.world_mut()
+            .write_message(WindowEvent::KeyboardInput(key));
+        expect_mode(&mut app, InputMode::KeyboardMouse);
+        expect_mode(&mut app, InputMode::KeyboardMouse);
+        app.world_mut().write_message(gameplay_touch_start(41));
+        expect_mode(&mut app, InputMode::Touch);
+        app.world_mut()
+            .write_message(MouseMotion { delta: Vec2::X });
+        expect_mode(&mut app, InputMode::KeyboardMouse);
+        app.world_mut().write_message(gameplay_touch_start(42));
+        expect_mode(&mut app, InputMode::Touch);
+        reset_platform_globals();
+    }
+}
+
+/// Text editing and pointer emulation on iOS do not imply a hardware keyboard or mouse.
+#[test]
+fn ios_soft_keyboard_and_emulated_mouse_keep_touch_controls() {
+    let (mut app, window) = mobile_app(false);
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .ime_enabled = true;
+    app.world_mut()
+        .write_message(key_press(window, KeyCode::Backspace));
+    app.world_mut().write_message(MouseButtonInput {
+        window,
+        state: ButtonState::Pressed,
+        button: MouseButton::Left,
+    });
+    expect_mode(&mut app, InputMode::Touch);
+}
+
+/// Disconnecting an unrelated device must not revive the touch controls.
+#[test]
+fn android_keeps_the_active_physical_device_until_it_leaves() {
+    let _globals = ingress::lock_test_globals();
+    reset_platform_globals();
+    let (mut app, _) = mobile_app(true);
+    ingress::set_platform_physical_devices(1, 0);
+    expect_mode(&mut app, InputMode::KeyboardMouse);
+    let pad = app.world_mut().spawn(Gamepad::default()).id();
+    expect_mode(&mut app, InputMode::GamePad);
+    ingress::set_platform_physical_devices(0, 0);
+    expect_mode(&mut app, InputMode::GamePad);
+    ingress::set_platform_physical_devices(1, 0);
+    expect_mode(&mut app, InputMode::KeyboardMouse);
+    app.world_mut()
+        .write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+            pad,
+            GamepadAxis::RightStickX,
+            1.0,
+        )));
+    expect_mode(&mut app, InputMode::GamePad);
+    app.world_mut().despawn(pad);
+    expect_mode(&mut app, InputMode::KeyboardMouse);
+    reset_platform_globals();
+    expect_mode(&mut app, InputMode::Touch);
 }

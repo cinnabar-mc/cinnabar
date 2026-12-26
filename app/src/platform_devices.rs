@@ -5,10 +5,11 @@ use bevy::{
     app::App,
     input::{
         ButtonInput, InputSystems,
+        gamepad::{Gamepad, GamepadAxis, GamepadButton, GamepadEvent},
         keyboard::KeyCode,
         touch::{TouchInput, TouchPhase},
     },
-    prelude::{IntoScheduleConfigs, Local, PreUpdate, Res},
+    prelude::{DetectChanges, IntoScheduleConfigs, Local, PreUpdate, Ref, Res},
 };
 use bevy::{
     ecs::entity::Entity,
@@ -28,25 +29,28 @@ use client_shell::{
 use client_state::ConnectedPhysicalDevices;
 #[cfg(not(target_arch = "wasm32"))]
 use client_state::{DetectedGameplayInputMode, EffectiveGameplayInputMode};
+#[cfg(not(target_arch = "wasm32"))]
+use semantic_input::InputMode;
 
 pub mod ingress;
 
-/// Registers physical device tracking, platform mouse ingress and automatic `Touch` /
-/// `KeyboardMouse` arbitration for platforms whose edge reports physical devices (Android).
-///
-/// Other platforms leave the input-mode resources absent, so their keyboard, mouse and touch
-/// routing is unchanged.
+/// Android reports physical device counts and captured mouse events through the activity.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn configure_hybrid_input(app: &mut App) {
+pub(crate) fn configure_android_devices(app: &mut App) {
     app.init_resource::<ConnectedPhysicalDevices>()
-        .init_resource::<PlatformMouseActivity>()
         .init_resource::<PlatformButtonModifiers>()
-        .insert_resource(DetectedGameplayInputMode(semantic_input::InputMode::Touch))
-        .insert_resource(EffectiveGameplayInputMode(semantic_input::InputMode::Touch))
         .add_systems(
             PreUpdate,
             (sync_connected_physical_devices, drain_platform_mouse_events).before(InputSystems),
-        )
+        );
+}
+
+/// Selects the mobile controls before the first gameplay touch is sampled.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn configure_hybrid_input(app: &mut App) {
+    app.init_resource::<PlatformMouseActivity>()
+        .insert_resource(DetectedGameplayInputMode(InputMode::Touch))
+        .insert_resource(EffectiveGameplayInputMode(InputMode::Touch))
         .add_systems(
             PreUpdate,
             (
@@ -81,15 +85,46 @@ pub struct PreviousDeviceCounts {
     pub keyboards: u32,
 }
 
-/// Automatically arbitrates between `Touch` and `KeyboardMouse` modes based on
-/// physical device connections, physical mouse/keyboard activity, and gameplay touch contacts.
+/// A held stick or trigger must not reclaim input when an unrelated control changes.
+#[cfg(not(target_arch = "wasm32"))]
+fn gamepad_used(pads: &Query<Ref<Gamepad>>, events: &mut MessageReader<GamepadEvent>) -> bool {
+    let mut used = pads
+        .iter()
+        .any(|pad| pad.is_added() || pad.get_just_pressed().next().is_some());
+    for event in events.read() {
+        used |= match event {
+            GamepadEvent::Button(button) => {
+                matches!(
+                    button.button,
+                    GamepadButton::LeftTrigger2 | GamepadButton::RightTrigger2
+                ) && button.value > 0.0
+                    && pads.contains(button.entity)
+            }
+            GamepadEvent::Axis(axis) => pads.get(axis.entity).is_ok_and(|pad| {
+                let stick = match axis.axis {
+                    GamepadAxis::LeftStickX | GamepadAxis::LeftStickY => pad.left_stick(),
+                    GamepadAxis::RightStickX | GamepadAxis::RightStickY => pad.right_stick(),
+                    _ => return false,
+                };
+                stick.length() > semantic_input::DEFAULT_GAMEPAD_DEADZONE
+            }),
+            GamepadEvent::Connection(_) => false,
+        };
+    }
+    used
+}
+
+/// Switches on physical input or an unclaimed gameplay touch, keeping the mode on idle frames.
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn arbitrate_gameplay_input_mode(
-    devices: Res<ConnectedPhysicalDevices>,
+    devices: Option<Res<ConnectedPhysicalDevices>>,
     mut prev_counts: Local<PreviousDeviceCounts>,
     mouse_activity: Option<Res<PlatformMouseActivity>>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    pads: Query<Ref<Gamepad>>,
+    mut pad_events: MessageReader<GamepadEvent>,
     mut touch_input: MessageReader<TouchInput>,
     claimed_touches: Option<Res<crate::ui_runtime::touch_pointer::UiTouchStarts>>,
     player: Option<Res<client_state::PlayerRuntime>>,
@@ -100,19 +135,18 @@ pub(crate) fn arbitrate_gameplay_input_mode(
     mut detected: ResMut<DetectedGameplayInputMode>,
     mut effective: ResMut<EffectiveGameplayInputMode>,
 ) {
-    let mut target_mode = None;
+    // iOS forwards hardware events without Android's device counts.
+    let mouse_active = mouse_activity.is_some_and(|activity| activity.0)
+        && devices.as_ref().is_none_or(|devices| devices.mice > 0);
+    let typed_backspace = devices.is_none() && windows.single().is_ok_and(|w| w.ime_enabled);
+    let keyboard_active = devices.as_ref().is_none_or(|devices| devices.keyboards > 0)
+        && keys.as_ref().is_some_and(|keys| {
+            keys.get_just_pressed()
+                .any(|key| client_shell::input_activity::physical_key(*key, typed_backspace))
+        });
+    let gamepad_active = gamepad_used(&pads, &mut pad_events);
 
-    // 1. Physical mouse activity, from the platform rather than touch-emulated UI presses:
-    let mouse_active = mouse_activity.is_some_and(|activity| activity.0) && devices.mice > 0;
-
-    // 2. Physical keyboard activity. Unidentified keys include the platform Back gesture.
-    let has_key_press = keys.as_ref().is_some_and(|k| {
-        k.get_just_pressed()
-            .any(|key| !matches!(key, KeyCode::Unidentified(_)))
-    });
-    let keyboard_active = has_key_press && devices.keyboards > 0;
-
-    // 3. Device connection / disconnection transitions:
+    let devices = devices.as_deref().copied().unwrap_or_default();
     let mice_arrived = prev_counts.mice == 0 && devices.mice > 0;
     let keyboards_arrived = prev_counts.keyboards == 0 && devices.keyboards > 0;
     let all_disconnected = devices.mice == 0 && devices.keyboards == 0;
@@ -155,27 +189,34 @@ pub(crate) fn arbitrate_gameplay_input_mode(
         }
     }
 
-    // Physical keyboard/mouse activity or connection wins, then a gameplay touch, then the last
-    // physical device leaving.
-    if mouse_active || keyboard_active || mice_arrived || keyboards_arrived {
-        target_mode = Some(semantic_input::InputMode::KeyboardMouse);
-    } else if gameplay_touch_started || disconnected_all_devices {
-        target_mode = Some(semantic_input::InputMode::Touch);
-    }
+    // A new gameplay touch wins over a pad event in the same frame.
+    let target_mode = if gamepad_active && !gameplay_touch_started {
+        InputMode::GamePad
+    } else if mouse_active || keyboard_active || mice_arrived || keyboards_arrived {
+        InputMode::KeyboardMouse
+    } else if gameplay_touch_started
+        || (effective.0 == InputMode::KeyboardMouse && disconnected_all_devices)
+    {
+        InputMode::Touch
+    } else if effective.0 == InputMode::GamePad && pads.is_empty() {
+        if all_disconnected {
+            InputMode::Touch
+        } else {
+            InputMode::KeyboardMouse
+        }
+    } else {
+        return;
+    };
 
-    if let Some(mode) = target_mode {
-        detected.0 = mode;
-        if effective.0 != mode {
-            effective.0 = mode;
-            // Show or hide touch controls now, so the touch that switched to Touch reaches
-            // gameplay touch sampling later this frame.
-            if let (Some(menu), Some(presentation)) = (menu.as_deref(), presentation.as_mut()) {
-                client_shell::menu::screen_focus::sync_touch_controls(
-                    menu,
-                    Some(mode),
-                    presentation,
-                );
-            }
+    detected.0 = target_mode;
+    if effective.0 != target_mode {
+        effective.0 = target_mode;
+        if let (Some(menu), Some(presentation)) = (menu.as_deref(), presentation.as_mut()) {
+            client_shell::menu::screen_focus::sync_touch_controls(
+                menu,
+                Some(target_mode),
+                presentation,
+            );
         }
     }
 }

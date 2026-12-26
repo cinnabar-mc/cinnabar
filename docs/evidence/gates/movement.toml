@@ -486,11 +486,11 @@ closes_when = "A controller comparison passes."
 
 [[gap]]
 id = "movement-controller-touch-controls"
-kind = "defect"
+kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
-paths = ["app/src/platform_devices.rs", "crates/client-shell/src/menu/screen_focus.rs"]
-summary = "On Android and iOS the touch controls stay on screen while the player uses a controller, where vanilla switches to its controller mode; Android arbitrates only touch and keyboard and mouse, and iOS arbitrates nothing for them."
-closes_when = "Using a controller hides them and a gameplay touch brings them back on both."
+paths = ["app/src/platform_devices.rs", "crates/input/src/router.rs", "crates/client-shell/src/menu/screen_focus.rs"]
+summary = "Android and iOS switch the touch HUD and gameplay input together. Controller arrival, keyboard-only input and simultaneous devices still need a retail comparison."
+closes_when = "Both platforms match retail controls and input packets through controller, keyboard, mouse and touch switches."
 
 [[gap]]
 id = "movement-raw-mouse-reports"

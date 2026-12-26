@@ -148,6 +148,7 @@ impl UiPresentationRuntime {
     pub fn enable_touch_controls(&mut self, enabled: bool) {
         self.screens.touch.enabled = enabled;
         if !enabled {
+            self.screens.touch.contacts.clear();
             self.close_touch_utilities();
             self.cancel_hud_touch();
         }
