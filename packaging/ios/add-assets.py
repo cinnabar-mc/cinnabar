@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adds a user's own compiled carriers and vanilla resource pack to an unsigned Cinnabar IPA.
 
-The CI IPA carries no Mojang-derived files. This copies every entry of that IPA into a new one
+The CI IPA carries no game art, audio or pack files. This copies every IPA entry into a new archive
 and adds `<local>/assets/compiled/**` and the installed vanilla pack below the app's resource
 root at the same `.local`-relative paths the client reads on desktop. Entries already at those
 paths are replaced, so an IPA produced by this script can be refreshed. The IPA stays unsigned;

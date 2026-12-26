@@ -41,7 +41,7 @@ class PackageBinariesTests(unittest.TestCase):
             self.assertNotIn("--features", calls[0])
 
     def test_package_build_includes_the_client_and_compiler(self):
-        """Shipping builds include the client and asset compiler without optional feature arguments."""
+        """Shipping builds disable checkout detection without changing the feature set."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "commands.jsonl"
@@ -49,18 +49,21 @@ class PackageBinariesTests(unittest.TestCase):
             stub.write_text(
                 "import json, os, sys\n"
                 "with open(os.environ['PACKAGE_TEST_LOG'], 'a') as log:\n"
-                "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                "    log.write(json.dumps([os.getenv('CINNABAR_PACKAGED_BUILD'), *sys.argv[1:]]) + '\\n')\n"
             )
             command = f"{shlex.quote(sys.executable)} {shlex.quote(str(stub))}"
             log.write_text("")
+            env = {**os.environ, "PACKAGE_TEST_LOG": str(log)}
+            env.pop("CINNABAR_PACKAGED_BUILD", None)
             subprocess.run(
                 ["make", "--no-print-directory", "package-binaries",
                  f"CARGO={command} cargo", f"GO={command} go"],
-                cwd=ROOT, env={**os.environ, "PACKAGE_TEST_LOG": str(log)},
+                cwd=ROOT, env=env,
                 capture_output=True, text=True, check=True,
             )
             calls = [json.loads(line) for line in log.read_text().splitlines()]
-            args = next(args for tool, *args in calls if tool == "cargo")
+            packaged, args = next((flag, args) for flag, tool, *args in calls if tool == "cargo")
+            self.assertEqual(packaged, "1")
             self.assertNotIn("--features", args)
             packages = [args[index + 1] for index, arg in enumerate(args) if arg == "-p"]
             self.assertIn("cinnabar", packages)

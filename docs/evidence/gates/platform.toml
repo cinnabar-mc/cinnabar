@@ -274,10 +274,17 @@ summary = "The AtlasOS marker that lets Windows drop its store source is a regis
 closes_when = "The marker cannot be forged locally."
 
 [[gap]]
+id = "platform-android-ownership-account"
+kind = "defect"
+paths = ["crates/launcher/src/ownership.rs", "crates/first-run/src/lib.rs", "packaging/android/client/src/android/bootstrap.rs"]
+summary = "Android disables account proof because a restored game can skip setup and cannot prompt for sign-in, leaving no gate when Google Play is unavailable."
+closes_when = "Both fresh and restored launches can verify account ownership or prompt for sign-in without Google Play."
+
+[[gap]]
 id = "platform-android-ownership"
 kind = "defect"
 paths = ["crates/launcher/src/ownership/android.rs"]
-summary = "Without usable Google Play there is no account source; Amazon copies fail, old adb installs pass and some carried-over Play installs fail."
+summary = "Amazon copies fail, old adb installs can pass and some carried-over Play installs fail."
 closes_when = "Each install type gets the right answer."
 
 [[gap]]

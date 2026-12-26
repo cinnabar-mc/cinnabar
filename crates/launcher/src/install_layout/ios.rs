@@ -36,6 +36,7 @@ impl InstallLayout {
         let documents = container.join("Documents");
         let runtime_root = container.join("tmp/run");
         let mut layout = Self {
+            installed: false,
             compiled_assets: resource_root.join("assets/compiled"),
             physics_registry: resource_root
                 .join("assets")

@@ -1,9 +1,6 @@
 //! Install and development path resolution tests.
 
-use super::{
-    InstallEnvironment, InstallLayout, LayoutError, Platform, cargo_artifact_path,
-    vanilla_pack_relative,
-};
+use super::{InstallEnvironment, InstallLayout, LayoutError, Platform, vanilla_pack_relative};
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -30,7 +27,7 @@ fn physics_filename_follows_the_carrier_registry_for_every_layout() {
         if platform == Platform::Windows {
             env.local_app_data = Some(PathBuf::from("C:/Users/dev/AppData/Local"));
         }
-        let layout = InstallLayout::resolve(platform, &env).unwrap();
+        let layout = InstallLayout::resolve_for_build::<false>(platform, &env, None).unwrap();
         assert_eq!(
             layout.physics_registry.file_name().unwrap(),
             assets::carriers::physics_registry_basename()
@@ -79,7 +76,7 @@ fn shaderpack_worker_is_the_packaged_runtime_binary_beside_the_core() {
         if platform == Platform::Windows {
             env.local_app_data = Some(PathBuf::from("C:/Users/dev/AppData/Local"));
         }
-        let layout = InstallLayout::resolve(platform, &env).unwrap();
+        let layout = InstallLayout::resolve_for_build::<false>(platform, &env, None).unwrap();
         assert_eq!(
             layout.shaderpack_worker.parent(),
             layout.core_executable.parent()
@@ -100,17 +97,65 @@ fn shaderpack_worker_is_the_packaged_runtime_binary_beside_the_core() {
 fn external_build_dir_tests_resolve_their_workspace() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = manifest.ancestors().nth(2).unwrap();
-    let shared = PathBuf::from("/cache/build/cinnabar/debug/deps/launcher-0123");
+    let shared = environment("/cache/build/debug/deps/launcher-0123", "/home/dev");
+    let layout =
+        InstallLayout::resolve_for_build::<false>(Platform::Linux, &shared, Some(manifest))
+            .unwrap();
+    assert_eq!(layout.resource_root, root.join(".local"));
     assert_eq!(
-        cargo_artifact_path(shared.clone(), Some(manifest)),
-        root.join("target/debug/deps/launcher-0123")
+        layout.core_executable,
+        root.join("target/debug/bedrock-core")
     );
-    assert_eq!(cargo_artifact_path(shared.clone(), None), shared);
-    let checkout = PathBuf::from("/work/cinnabar/target/debug/cinnabar");
-    assert_eq!(
-        cargo_artifact_path(checkout.clone(), Some(manifest)),
-        checkout
+    assert!(InstallLayout::resolve_for_build::<false>(Platform::Linux, &shared, None).is_err());
+}
+
+#[test]
+fn packaged_builds_ignore_checkout_paths_and_cargo_manifests() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        manifest
+            .ancestors()
+            .any(|dir| dir.join("Cargo.lock").is_file())
     );
+    let env = environment("/opt/bin/cinnabar", "/home/dev");
+    let installed =
+        InstallLayout::resolve_for_build::<true>(Platform::Linux, &env, Some(manifest)).unwrap();
+    assert!(installed.is_installed());
+    assert_eq!(installed.resource_root, Path::new("/opt/share/cinnabar"));
+
+    for profile in ["debug", "release", "play"] {
+        let prefix = format!("/work/target/{profile}");
+        let env = environment(&format!("{prefix}/bin/cinnabar"), "/home/dev");
+        let packaged =
+            InstallLayout::resolve_for_build::<true>(Platform::Linux, &env, None).unwrap();
+        assert!(packaged.is_installed());
+        assert_eq!(
+            packaged.resource_root,
+            Path::new(&prefix).join("share/cinnabar")
+        );
+        let checkout =
+            InstallLayout::resolve_for_build::<false>(Platform::Linux, &env, Some(manifest))
+                .unwrap();
+        assert!(!checkout.is_installed());
+        assert_eq!(checkout.resource_root, Path::new("/work/.local"));
+        assert_eq!(
+            InstallLayout::resolve(Platform::Linux, &env)
+                .unwrap()
+                .is_installed(),
+            super::PACKAGED_BUILD
+        );
+    }
+}
+
+#[test]
+fn preparing_carriers_under_the_resource_root_keeps_the_gate() {
+    let mut env = environment("/opt/bin/cinnabar", "/home/dev");
+    env.xdg_data_home = Some("/opt/share".into());
+    let layout = InstallLayout::resolve(Platform::Linux, &env)
+        .unwrap()
+        .with_prepared_assets();
+    assert_eq!(layout.resource_root, layout.user_data_root);
+    assert!(layout.is_installed());
 }
 
 fn environment(executable: &str, home: &str) -> InstallEnvironment {
@@ -149,7 +194,7 @@ fn isolated_user_root_keeps_resources_and_all_user_paths_separate() {
         env.home = None;
         env.user_root = Some(PathBuf::from(root));
         env.xdg_runtime_dir = Some(PathBuf::from("/run/user/1000"));
-        let layout = InstallLayout::resolve(platform, &env).unwrap();
+        let layout = InstallLayout::resolve_for_build::<false>(platform, &env, None).unwrap();
         let root = PathBuf::from(root);
         assert_eq!(layout.user_config_root, root.join("config"));
         assert_eq!(layout.user_data_root, root.join("data"));
@@ -179,7 +224,7 @@ fn isolated_user_root_rejects_relative_and_empty_paths() {
             let mut env = environment("/work/cinnabar/target/debug/cinnabar", "/home/dev");
             env.user_root = Some(PathBuf::from(root));
             assert!(matches!(
-                InstallLayout::resolve(platform, &env),
+                InstallLayout::resolve_for_build::<false>(platform, &env, None),
                 Err(LayoutError::InvalidUserRoot {
                     variable: render_api::USER_ROOT_ENV,
                     ..
@@ -192,9 +237,10 @@ fn isolated_user_root_rejects_relative_and_empty_paths() {
 /// `make play` builds into `target/play`, which must still use the checkout's `.local`.
 #[test]
 fn play_profile_binary_uses_the_development_layout() {
-    let layout = InstallLayout::resolve(
+    let layout = InstallLayout::resolve_for_build::<false>(
         Platform::Linux,
         &environment("/work/cinnabar/target/play/cinnabar", "/home/dev"),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -205,9 +251,10 @@ fn play_profile_binary_uses_the_development_layout() {
 
 #[test]
 fn resolves_development_layout_from_target_ancestor() {
-    let layout = InstallLayout::resolve(
+    let layout = InstallLayout::resolve_for_build::<false>(
         Platform::Linux,
         &environment("/work/cinnabar/target/debug/deps/client-test", "/home/dev"),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -435,9 +482,10 @@ fn installed_layout_without_bundled_carriers_uses_prepared_assets() {
 
 #[test]
 fn development_layout_is_not_installed() {
-    let layout = InstallLayout::resolve(
+    let layout = InstallLayout::resolve_for_build::<false>(
         Platform::Linux,
         &environment("/work/cinnabar/target/release/cinnabar", "/home/dev"),
+        None,
     )
     .unwrap()
     .with_prepared_assets();

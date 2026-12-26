@@ -31,8 +31,8 @@ Pinned values (bundle id, deployment target, Xcode version) live in
 
 ## Add your assets
 
-The IPA carries no Mojang-derived files. Compile the carriers on your own computer, then copy
-them and the vanilla resource pack into the IPA:
+The IPA carries no game art, audio or pack files. Compile the carriers on your own computer,
+then copy them and the vanilla resource pack into the IPA.
 
 ```sh
 make assets

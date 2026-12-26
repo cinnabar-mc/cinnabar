@@ -52,22 +52,16 @@ pub const GAMING_SERVICES_PACKAGE_FAMILY: &str = "Microsoft.GamingServices_8weky
 #[cfg(windows)]
 #[must_use]
 pub fn probe_local() -> LocalProbe {
-    let found = registered(MINECRAFT_PACKAGE_FAMILY);
-    let atlas_os = !found && atlas_os();
-    LocalProbe::windows(
-        found,
-        atlas_os,
-        atlas_os && registered(GAMING_SERVICES_PACKAGE_FAMILY),
-    )
+    let install = registered(MINECRAFT_PACKAGE_FAMILY);
+    let services = (install == policy::LocalInstall::NotFound && atlas_os())
+        .then(|| registered(GAMING_SERVICES_PACKAGE_FAMILY));
+    LocalProbe::windows(install, services)
 }
 
 /// Whether a package of `family` is registered for the current user.
 #[cfg(windows)]
-fn registered(family: &str) -> bool {
-    use windows_sys::Win32::{
-        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS},
-        Storage::Packaging::Appx::GetPackagesByPackageFamily,
-    };
+fn registered(family: &str) -> policy::LocalInstall {
+    use windows_sys::Win32::Storage::Packaging::Appx::GetPackagesByPackageFamily;
     let family: Vec<u16> = family.encode_utf16().chain(Some(0)).collect();
     let (mut count, mut length) = (0u32, 0u32);
     // SAFETY: the family name is NUL-terminated; null buffers with zero lengths ask only for counts.
@@ -80,7 +74,20 @@ fn registered(family: &str) -> bool {
             std::ptr::null_mut(),
         )
     };
-    matches!(status, ERROR_SUCCESS | ERROR_INSUFFICIENT_BUFFER) && count > 0
+    package_install(status, count)
+}
+
+/// The sizing call reports the package count even when the name buffers are too small.
+#[cfg(any(windows, test))]
+fn package_install(status: u32, count: u32) -> policy::LocalInstall {
+    use policy::LocalInstall::{Found, NotFound, Unreadable};
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
+
+    match (status, count) {
+        (ERROR_SUCCESS, 0) => NotFound,
+        (ERROR_SUCCESS | ERROR_INSUFFICIENT_BUFFER, 1..) => Found,
+        _ => Unreadable,
+    }
 }
 
 /// Whether this Windows carries the markers AtlasOS's playbook writes.

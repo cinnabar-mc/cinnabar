@@ -4,6 +4,7 @@ set -euo pipefail
 source packaging/common/stage-payload.sh
 
 export CARGO_BUILD_JOBS="${FLATPAK_BUILDER_N_JOBS:-4}"
+export CINNABAR_PACKAGED_BUILD=1
 export CINNABAR_BUILD_COMMIT="$(cat packaging/flatpak/source-commit)"
 mapfile -t rust_bins < <(awk '$2 != "-" {print "-p"; print $2; print "--bin"; print $1}' "$runtime_binary_list")
 cargo build --offline --locked --release --no-default-features "${rust_bins[@]}" -p asset-compiler --bin assetc
