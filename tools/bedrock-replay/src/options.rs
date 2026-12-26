@@ -1,5 +1,5 @@
 use anyhow::{Result, bail, ensure};
-use std::{path::PathBuf, time::Duration};
+use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
 /// Replay ceilings leave room for session framing inside the client's transport limits.
 pub const MAX_BURST_BYTES: usize = 8 << 20;
@@ -10,6 +10,10 @@ pub struct Options {
     pub capture: PathBuf,
     pub socket_dir: PathBuf,
     pub report: PathBuf,
+    pub outgoing_summary: bool,
+    pub record_outgoing: Option<PathBuf>,
+    pub expect_outgoing: Option<PathBuf>,
+    pub outgoing_ids: BTreeSet<u32>,
     pub packs: Vec<PathBuf>,
     /// AES content keys in pack order. Either this list is empty, or every pack
     /// has an entry, with an empty string for each unencrypted pack.
@@ -17,7 +21,7 @@ pub struct Options {
     pub burst_packets: usize,
     pub burst_bytes: usize,
     pub interval: Duration,
-    /// Sends each burst when its packets originally arrived; needs a v2 capture.
+    /// Sends each burst when its packets originally arrived; needs a v2/v3 capture.
     pub original_timing: bool,
     pub timeout: Duration,
     pub hold: Duration,
@@ -30,6 +34,10 @@ impl Options {
             capture: PathBuf::new(),
             socket_dir: PathBuf::new(),
             report: PathBuf::new(),
+            outgoing_summary: false,
+            record_outgoing: None,
+            expect_outgoing: None,
+            outgoing_ids: BTreeSet::new(),
             packs: Vec::new(),
             pack_keys: Vec::new(),
             burst_packets: 32,
@@ -57,8 +65,13 @@ impl Options {
                 None => (flag, None),
             };
             // A Go boolean flag takes no separate value.
-            if name == "original-timing" {
-                result.original_timing = value.map_or(Ok(true), |value| value.parse())?;
+            if matches!(name, "original-timing" | "outgoing-summary") {
+                let enabled = value.map_or(Ok(true), |value| value.parse())?;
+                if name == "original-timing" {
+                    result.original_timing = enabled;
+                } else {
+                    result.outgoing_summary = enabled;
+                }
                 continue;
             }
             let value = match value {
@@ -71,6 +84,13 @@ impl Options {
                 "capture" => result.capture = value.into(),
                 "socket-dir" => result.socket_dir = value.into(),
                 "report" => result.report = value.into(),
+                "record-outgoing" => result.record_outgoing = Some(value.into()),
+                "expect-outgoing" => result.expect_outgoing = Some(value.into()),
+                "outgoing-id" => {
+                    let id = value.parse()?;
+                    ensure!(id <= 0x3ff, "outgoing ID does not fit the Bedrock header");
+                    result.outgoing_ids.insert(id);
+                }
                 "resource-pack" => result.packs.push(value.into()),
                 "content-key" => result.pack_keys.push(value),
                 "burst-packets" => result.burst_packets = value.parse()?,
@@ -96,6 +116,13 @@ impl Options {
         ensure!(
             result.pack_keys.is_empty() || result.pack_keys.len() == result.packs.len(),
             "provide one content key per resource pack, using -content-key= for plain packs"
+        );
+        ensure!(
+            result.outgoing_ids.is_empty()
+                || result.outgoing_summary
+                || result.record_outgoing.is_some()
+                || result.expect_outgoing.is_some(),
+            "outgoing-id needs outgoing-summary, record-outgoing or expect-outgoing"
         );
         Ok(Some(result))
     }
@@ -167,4 +194,4 @@ fn parse_duration(text: &str) -> Result<Duration> {
     Ok(Duration::from_nanos(nanos as u64))
 }
 
-pub const HELP: &str = "bedrock-replay -capture raw.bin -socket-dir DIR -report report.json\n  -resource-pack FILE (repeat in stack order)\n  -content-key KEY (one per resource pack, in stack order; use -content-key= for plain packs)\n    Omit all content keys when every pack is plain.\n  -burst-packets 32 -burst-bytes 8388608 -burst-interval 50ms\n  -original-timing (v2 captures: send bursts at their recorded arrival times)\n  -timeout 2m -hold 0s\n";
+pub const HELP: &str = "bedrock-replay -capture raw.bin -socket-dir DIR -report report.json\n  -resource-pack FILE (repeat in stack order)\n  -content-key KEY (one per resource pack, in stack order; use -content-key= for plain packs)\n    Omit all content keys when every pack is plain.\n  -burst-packets 32 -burst-bytes 8388608 -burst-interval 50ms\n  -outgoing-summary (count emitted replies by packet ID)\n  -record-outgoing FILE (new v3 capture of emitted replies)\n  -expect-outgoing FILE (match v2/v3 serverbound IDs and raw bodies in order)\n  -outgoing-id ID (repeat to select decimal reply IDs)\n  -original-timing (v2/v3 captures: send bursts at their recorded arrival times)\n  -timeout 2m -hold 0s\n";

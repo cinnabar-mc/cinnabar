@@ -1,0 +1,14 @@
+{
+  "format_version": "1.16.100",
+  "minecraft:fog_settings": {
+    "description": { "identifier": "test:red" },
+    "distance": {
+      "air": {
+        "fog_start": -2,
+        "fog_end": 24,
+        "fog_color": "#ff0000",
+        "render_distance_type": "fixed"
+      }
+    }
+  }
+}

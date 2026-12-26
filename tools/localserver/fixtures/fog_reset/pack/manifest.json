@@ -1,0 +1,17 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Fog reset",
+    "description": "Red air fog and neutral distance panels",
+    "uuid": "025799f0-149c-4002-8771-31f61db71d15",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 16, 100]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "36617969-3fa7-44c1-b7a7-df6ba51ece73",
+      "version": [1, 0, 0]
+    }
+  ]
+}

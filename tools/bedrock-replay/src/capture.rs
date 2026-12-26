@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
-use protocol::capture::{CaptureRecord, MAX_CAPTURE_BYTES, is_capture_v2};
+use protocol::capture::{CaptureFile, CaptureRecord, MAX_CAPTURE_BYTES, is_capture_v2};
 use protocol::packet_tap::PacketDirection;
 use protocol::session_wire::{
     CapturedPacketKind, captured_packet_kind, packet_from_body, validate_replay_cache_mode,
@@ -49,17 +49,32 @@ struct Entry {
     elapsed: Option<Duration>,
 }
 
-/// Validates a whole capture, v1 or v2, before publishing any endpoint.
-///
-/// v1 repeats a little-endian `u32` packet ID, `u32` body length and the body. v2 starts with
-/// the `CNBRCAP2` magic; its serverbound records are counted and ignored.
-pub fn read_capture(reader: impl Read) -> Result<Capture> {
+/// Bounds both replay and expectation files before decoding them.
+pub fn capture_bytes(reader: impl Read) -> Result<Bytes> {
     let mut data = Vec::new();
     reader.take(MAX_CAPTURE_BYTES + 1).read_to_end(&mut data)?;
     ensure!(
         data.len() as u64 <= MAX_CAPTURE_BYTES,
         "capture exceeds the 512 MiB fixture limit"
     );
+    Ok(data.into())
+}
+
+/// Checks the protocol pin for either direction of a versioned capture.
+pub fn versioned_capture(data: Bytes) -> Result<CaptureFile> {
+    let file = protocol::capture::read_capture(data)?;
+    ensure!(
+        file.header.protocol_version == protocol::PROTOCOL_VERSION,
+        "capture protocol {} differs from the pinned protocol {}",
+        file.header.protocol_version,
+        protocol::PROTOCOL_VERSION
+    );
+    Ok(file)
+}
+
+/// Only clientbound packets enter the replay schedule.
+pub fn read_capture(reader: impl Read) -> Result<Capture> {
+    let data = capture_bytes(reader)?;
     let mut summary = CaptureSummary {
         format: 1,
         sha256: format!("{:x}", Sha256::digest(&data)),
@@ -75,7 +90,6 @@ pub fn read_capture(reader: impl Read) -> Result<Capture> {
         capture_started_unix_ms: None,
         original_timing: "not recorded; fixed burst schedule",
     };
-    let data = Bytes::from(data);
     let entries = if is_capture_v2(&data) {
         read_v2(data, &mut summary)?
     } else {
@@ -158,14 +172,8 @@ fn read_v1(data: &Bytes, summary: &mut CaptureSummary) -> Result<Vec<Entry>> {
 /// Reads a v2 capture, keeping clientbound packets with their arrival times and counting what
 /// replay leaves out.
 fn read_v2(data: Bytes, summary: &mut CaptureSummary) -> Result<Vec<Entry>> {
-    let file = protocol::capture::read_capture(data)?;
+    let file = versioned_capture(data)?;
     let header = file.header;
-    ensure!(
-        header.protocol_version == protocol::PROTOCOL_VERSION,
-        "capture protocol {} differs from the pinned protocol {}",
-        header.protocol_version,
-        protocol::PROTOCOL_VERSION
-    );
     let records = file.records;
     summary.format = file.version;
     summary.records = records.len();

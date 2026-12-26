@@ -22,17 +22,8 @@ fn unframe(batch: &[u8]) -> Vec<u8> {
         panic!("batch");
     };
     assert_eq!(packets.len(), 1);
-    let packet = &packets[0];
-    let mut id = 0u32;
-    let mut length = 0;
-    for &byte in packet.iter().take(5) {
-        id |= u32::from(byte & 0x7f) << (7 * length);
-        length += 1;
-        if byte & 0x80 == 0 {
-            break;
-        }
-    }
-    record(id & 0x3ff, &packet[length..])
+    let (id, body) = crate::outgoing::split_packet(&packets[0]).unwrap();
+    record(id, &body)
 }
 
 /// Verifies the checked-in fixture hash before removing its batch and subclient envelope.

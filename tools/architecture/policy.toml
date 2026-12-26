@@ -151,6 +151,10 @@ ownership_record = "THIRD_PARTY_NOTICES.md"
 path = "tools/localserver/testdata/player-preview-layers/textures/"
 ownership_record = "tools/localserver/testdata/player-preview-layers/README.md"
 
+[[owned_artifacts]]
+path = "tools/localserver/fixtures/fog_reset/pack/textures/"
+ownership_record = "tools/localserver/fixtures/fog_reset/README.md"
+
 # Generated metadata owned by assets, rather than runtime pack content.
 [[owned_artifacts]]
 path = "crates/assets/data/entity-facts-v2259.bin"

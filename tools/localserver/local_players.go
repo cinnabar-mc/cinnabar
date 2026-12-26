@@ -23,6 +23,7 @@ type localPlayerHandler struct {
 	player.NopHandler
 	host   localExperienceHost
 	flight flySpeedState
+	fog    *fogResetFixture
 }
 
 // HandleItemUseOnEntity forwards accepted entity interactions to the installed runtime.
