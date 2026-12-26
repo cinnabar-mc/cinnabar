@@ -25,7 +25,7 @@ impl CollisionRegistry {
             return false;
         };
         block.random_offset = Some((component, component.offset([0; 3])));
-        self.has_shape_offsets = true;
+        block.include_offset_halo(&mut self.offset_halo);
         true
     }
 
@@ -42,7 +42,7 @@ impl CollisionRegistry {
             return false;
         };
         block.random_offset = Some((component, [0.0; 3]));
-        self.has_shape_offsets = true;
+        block.include_offset_halo(&mut self.offset_halo);
         for shape in block
             .shapes
             .iter()
@@ -86,6 +86,22 @@ impl CollisionRegistry {
 }
 
 impl BlockPhysics {
+    /// Rounding the displaced origin before adding the shape can move it a full cell.
+    pub(super) fn include_offset_halo(&self, halo: &mut [(i32, i32); 3]) {
+        let Some((component, origin)) = self.random_offset else {
+            return;
+        };
+        for (i, (lo, hi)) in halo.iter_mut().enumerate() {
+            let shift = i32::from(component.axes[i].range != [origin[i]; 2]);
+            *lo = (*lo).min(-shift);
+            *hi = (*hi).max(shift);
+            for shape in &*self.shapes {
+                *lo = (*lo).min(-shift - i32::from(shape.max[i] > 1.0));
+                *hi = (*hi).max(shift + i32::from(shape.min[i] < 0.0));
+            }
+        }
+    }
+
     /// Adds the sampled displacement after rounding the owner coordinate to float precision.
     pub(super) fn shape_offset(&self, position: [i32; 3]) -> Vec3 {
         let offset =
