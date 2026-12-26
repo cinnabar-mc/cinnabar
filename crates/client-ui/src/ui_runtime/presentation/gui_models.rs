@@ -472,7 +472,7 @@ impl UiPresentationRuntime {
                 view,
                 targets.in_hud,
                 held,
-                |cache, mask, indices, batches| {
+                |cache, kept, indices, batches| {
                     let prospective = ui::UiTree::check_visual_budget_with_mesh(
                         nodes
                             .iter()
@@ -486,7 +486,7 @@ impl UiPresentationRuntime {
                     match prospective {
                         Ok(bound) if bound <= UiLimits::MAX_DRAW_BATCHES => true,
                         Ok(_) => {
-                            let Some(probe) = cache.batch_probe(mask) else {
+                            let Some(probe) = cache.batch_probe(kept) else {
                                 return false;
                             };
                             let mut baseline = nodes.to_vec();

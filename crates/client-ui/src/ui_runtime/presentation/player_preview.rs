@@ -232,7 +232,7 @@ impl UiPresentationRuntime {
     /// Shares owner selection, artwork fallback and atlas placement for every preview caller.
     pub(in crate::ui_runtime::presentation) fn set_preview_gear(
         &mut self,
-        armor: [Option<PreviewArmor<'_>>; 4],
+        armor: [Option<equipment::PreviewArmor<'_>>; 4],
         hands: [Option<(PreviewHandItem, bool)>; 2],
         owner: Option<PreviewEquipmentOwner<'_>>,
     ) {
@@ -257,13 +257,18 @@ impl UiPresentationRuntime {
         let resolved: [_; 4] = std::array::from_fn(|slot| {
             let (_, dye, _, _) = armor[slot]?;
             let selection = selected[slot].as_ref()?;
-            worn_armor(selection.binding, pack.as_deref(), base.as_deref(), dye)
-                .map(|(preview, path)| (selection.binding, preview, path))
-                .or_else(|| {
-                    let binding = selection.startup?;
-                    worn_armor(binding, None, base.as_deref(), dye)
-                        .map(|(preview, path)| (binding, preview, path))
-                })
+            equipment::worn_armor(selection.binding, pack.as_deref(), base.as_deref(), dye)
+                .or_else(|| equipment::worn_armor(selection.startup?, None, base.as_deref(), dye))
+        });
+        let models = std::array::from_fn(|slot| {
+            let (identifier, _, _, trim) = armor[slot]?;
+            equipment::PreviewWornModel::armor(
+                slot,
+                resolved[slot].as_ref()?,
+                selected[slot].as_ref()?,
+                self.gui_models.trim_icons.wearable_slot(identifier),
+                trim.is_some(),
+            )
         });
         self.prepare_preview_hands(
             &hands,
@@ -286,14 +291,12 @@ impl UiPresentationRuntime {
                 && self.gui_models.pack_equipment.region(slot).is_none()
             {
                 let (_, dye, _, _) = armor[slot]?;
-                let binding = selection.startup?;
-                let (preview, path) = worn_armor(binding, None, base.as_deref(), dye)?;
-                (binding, preview, path)
+                equipment::worn_armor(selection.startup?, None, base.as_deref(), dye)?
             } else {
                 let (binding, preview, path) = resolved[slot].as_ref()?;
                 (*binding, preview.clone(), *path)
             };
-            if let Some(worn) = equipment::PreviewElytra::worn(slot, binding, selection) {
+            if let Some(worn) = equipment::PreviewWornModel::elytra(slot, binding, selection) {
                 elytra = Some(worn);
                 return None;
             }
@@ -340,6 +343,7 @@ impl UiPresentationRuntime {
         });
         self.preview.player_preview_gear = PreviewEquipment {
             armor,
+            models,
             elytra,
             armor_glint: [false; 4],
             held,
@@ -357,33 +361,6 @@ impl UiPresentationRuntime {
             .as_ref()
             .map_or_else(Vec::new, |rasters| rasters.preview.clone())
     }
-}
-
-/// The selected worn texture, tinted only when the binding's
-/// material is a color mask, and that texture's identifier.
-/// One worn armor piece: item identifier, leather dye, enchantment glint and trim.
-pub(in crate::ui_runtime::presentation) type PreviewArmor<'a> =
-    (&'a str, Option<u32>, bool, Option<&'a render_api::ItemTrim>);
-
-fn worn_armor<'a>(
-    binding: &assets::EquipmentBinding,
-    artwork: Option<&'a RuntimeEquipmentCatalog>,
-    base: Option<&'a RuntimeEquipmentCatalog>,
-    dye: Option<u32>,
-) -> Option<(PreviewTexture, &'a str)> {
-    let texture = artwork
-        .and_then(|artwork| artwork.texture(&binding.texture.identifier))
-        .or_else(|| base?.texture(&binding.texture.identifier))?;
-    let tint = binding
-        .color_mask_rgb(dye)
-        .map(|rgb| [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]);
-    let preview = PreviewTexture {
-        rgba: Arc::clone(&texture.rgba8),
-        width: texture.width,
-        height: texture.height,
-        tint,
-    };
-    Some((preview, &*texture.identifier))
 }
 
 pub const PREVIEW_WIDTH: u32 = 96;

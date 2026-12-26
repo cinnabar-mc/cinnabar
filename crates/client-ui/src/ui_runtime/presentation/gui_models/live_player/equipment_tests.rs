@@ -80,7 +80,7 @@ fn live_ui_evaluates_multibone_attachable_and_its_ui_controller() {
 }
 
 /// Rewrites an authored fixture document before compilation, preserving the runtime path.
-fn edit_item(
+pub(super) fn edit_item(
     files: &mut [(Box<str>, Vec<u8>)],
     path: &str,
     edit: impl FnOnce(&mut serde_json::Value),

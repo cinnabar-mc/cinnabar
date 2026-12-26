@@ -238,6 +238,23 @@ impl<'a> AttachableRigSnapshot<'a> {
             })
     }
 
+    /// The body bone that bone `index` of a worn model copies: the one sharing its name, unless
+    /// the bone [leaves the body](Self::leaves_body).
+    pub fn body_bone(
+        &self,
+        geometry: u32,
+        index: usize,
+        owner: crate::attachment::OwnerSkeleton<'_>,
+    ) -> Option<usize> {
+        let (_, names) = self.skeleton(geometry)?;
+        let name = names.get(index)?;
+        let body = owner
+            .names
+            .iter()
+            .position(|body| body.eq_ignore_ascii_case(name))?;
+        (!self.leaves_body(geometry, index, owner)).then_some(body)
+    }
+
     fn skeleton(&self, geometry: u32) -> Option<(&'a [RuntimeBone], &'a [Box<str>])> {
         if geometry == self.geometry {
             return Some((self.bones, self.bone_names));

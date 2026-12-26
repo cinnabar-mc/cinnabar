@@ -11,6 +11,35 @@ use super::super::{
     player_preview::{self, PreviewHeldModel, PreviewView, Rig},
 };
 
+/// What an admission candidate draws beside the body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Kept {
+    pub(super) hands: [bool; 2],
+    /// Worn pieces' own models; the armor boxes stand in for them otherwise.
+    armor_models: bool,
+}
+
+impl Kept {
+    /// Every candidate, best first: held items go before worn models.
+    fn candidates() -> impl Iterator<Item = Self> {
+        [true, false].into_iter().flat_map(|armor_models| {
+            [[true; 2], [true, false], [false, true], [false; 2]].map(|hands| Self {
+                hands,
+                armor_models,
+            })
+        })
+    }
+}
+
+/// A source the mesh can leave out to fit its frame.
+#[derive(Clone, Copy)]
+enum Optional {
+    Hand(usize),
+    ArmorModel,
+    /// The armor box standing in for a left-out armor model.
+    ArmorBox,
+}
+
 /// One immutable material keeps its source allocation alive as an exact cache witness.
 struct Source {
     vertices: Arc<[ActorRigVertex]>,
@@ -22,10 +51,23 @@ struct Source {
     glint: bool,
     bounds: Vec<Option<(Vec3, Vec3)>>,
     effect: bool,
-    hand: Option<usize>,
+    /// `None` always draws.
+    optional: Option<Optional>,
     visible: bool,
     projected: (Vec3, Vec3),
     material: (ui::UiBlendMode, bool, bool, Option<f32>),
+}
+
+impl Source {
+    /// Whether a mesh of `kept` draws this source.
+    fn shown(&self, kept: Kept) -> bool {
+        match self.optional {
+            None => true,
+            Some(Optional::Hand(hand)) => kept.hands[hand],
+            Some(Optional::ArmorModel) => kept.armor_models,
+            Some(Optional::ArmorBox) => !kept.armor_models,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -49,7 +91,7 @@ pub(in crate::ui_runtime::presentation) struct HudModel {
     fire_batches: Vec<UiMeshBatch>,
     /// Controls drawing this model's mesh in the current frame.
     scopes: Vec<u32>,
-    admitted: [bool; 2], // hands the last admitted mesh kept
+    admitted: Kept, // what the last admitted mesh kept
 }
 
 impl HudModel {
@@ -151,7 +193,7 @@ impl HudModel {
                 glint: icon.glint,
                 bounds,
                 effect: false,
-                hand: None,
+                optional: None,
                 visible: true,
                 projected: (Vec3::ZERO, Vec3::ZERO),
                 material: (
@@ -169,7 +211,7 @@ impl HudModel {
             self.dirty = true;
         }
         let source = &mut self.sources[index];
-        source.hand = None;
+        source.optional = None;
         let mut projected = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
         for ((screen, light), bounds) in frames.zip(light_frames).zip(&source.bounds) {
             let Some((low, high)) = bounds else { continue };
@@ -331,19 +373,23 @@ impl HudModel {
     /// Admits static topology once and normalizes the shared reverse-Z interval on the palette.
     fn finish(
         &mut self,
-        mut admit: impl FnMut(&Self, [bool; 2], usize, usize) -> bool,
+        mut admit: impl FnMut(&Self, Kept, usize, usize) -> bool,
     ) -> Option<Arc<UiMesh>> {
         if self.cursor != self.sources.len() {
             self.sources.truncate(self.cursor);
             self.dirty = true;
         }
-        let mask = [[true; 2], [true, false], [false, true], [false; 2]]
-            .into_iter()
-            .find(|mask| {
+        let has_models = self
+            .sources
+            .iter()
+            .any(|source| matches!(source.optional, Some(Optional::ArmorModel)));
+        let kept = Kept::candidates()
+            .filter(|kept| kept.armor_models || has_models)
+            .find(|kept| {
                 let (indices, batches) = self
                     .sources
                     .iter()
-                    .filter(|source| source.hand.is_none_or(|hand| mask[hand]))
+                    .filter(|source| source.shown(*kept))
                     .fold((0, 0), |(indices, batches), source| {
                         (
                             indices + source.vertices.len(),
@@ -351,11 +397,11 @@ impl HudModel {
                         )
                     });
                 UiMesh::check_size(indices, indices, batches).is_ok()
-                    && admit(self, *mask, indices, batches)
+                    && admit(self, *kept, indices, batches)
             })?;
-        self.admitted = mask;
+        self.admitted = kept;
         for source in &mut self.sources {
-            let visible = source.hand.is_none_or(|hand| mask[hand]);
+            let visible = source.shown(kept);
             self.dirty |= source.visible != visible;
             source.visible = visible;
             if visible {
@@ -436,12 +482,14 @@ impl HudModel {
     }
 
     /// Probes actual batch coalescing only when the conservative frame bound is exceeded.
-    pub(super) fn batch_probe(&self, mask: [bool; 2]) -> Option<Arc<UiMesh>> {
+    pub(super) fn batch_probe(&self, kept: Kept) -> Option<Arc<UiMesh>> {
         let mut vertices = Vec::new();
         let mut batches = Vec::new();
-        for source in self.sources.iter().filter(|source| {
-            !source.vertices.is_empty() && source.hand.is_none_or(|hand| mask[hand])
-        }) {
+        for source in self
+            .sources
+            .iter()
+            .filter(|source| !source.vertices.is_empty() && source.shown(kept))
+        {
             let start = vertices.len() as u32;
             vertices.extend(
                 [UiMeshVertex {

@@ -36,12 +36,44 @@ impl PreviewTexture {
     }
 }
 
+/// One worn armor piece: item identifier, leather dye, enchantment glint and trim.
+pub(in crate::ui_runtime::presentation) type PreviewArmor<'a> =
+    (&'a str, Option<u32>, bool, Option<&'a render_api::ItemTrim>);
+
+/// A worn piece's definition, its texture and that texture's identifier.
+pub(super) type WornArmor<'a> = (&'a assets::EquipmentBinding, PreviewTexture, &'a str);
+
+/// The texture `binding` wears, from `artwork` before `base`, tinted only when its material is a
+/// color mask.
+pub(super) fn worn_armor<'a>(
+    binding: &'a assets::EquipmentBinding,
+    artwork: Option<&'a assets::RuntimeEquipmentCatalog>,
+    base: Option<&'a assets::RuntimeEquipmentCatalog>,
+    dye: Option<u32>,
+) -> Option<WornArmor<'a>> {
+    let texture = artwork
+        .and_then(|artwork| artwork.texture(&binding.texture.identifier))
+        .or_else(|| base?.texture(&binding.texture.identifier))?;
+    let tint = binding
+        .color_mask_rgb(dye)
+        .map(|rgb| [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]);
+    let preview = PreviewTexture {
+        rgba: Arc::clone(&texture.rgba8),
+        width: texture.width,
+        height: texture.height,
+        tint,
+    };
+    Some((binding, preview, &*texture.identifier))
+}
+
 /// The armor pieces worn (helmet, chestplate, leggings, boots) and the held item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewEquipment {
     /// Pieces drawn on the humanoid boxes; a worn elytra leaves its slot empty.
     pub armor: [Option<PreviewTexture>; 4],
-    pub elytra: Option<PreviewElytra>,
+    /// Pieces a captured actor wears as their own models; other previews paint `armor`.
+    pub models: [Option<PreviewWornModel>; 4],
+    pub elytra: Option<PreviewWornModel>,
     /// Effective shine already resolved for each worn stack.
     pub armor_glint: [bool; 4],
     /// Small compatibility raster only; GPU previews use `hands` and real models.
@@ -57,6 +89,7 @@ impl Default for PreviewEquipment {
     fn default() -> Self {
         Self {
             armor: [const { None }; 4],
+            models: [const { None }; 4],
             elytra: None,
             armor_glint: [false; 4],
             held: None,
@@ -67,27 +100,72 @@ impl Default for PreviewEquipment {
     }
 }
 
-/// The admitted attachable of a worn elytra, whose wings only a captured actor can pose.
+/// The admitted attachable of a worn piece, whose own model only a captured actor can pose.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PreviewElytra {
+pub struct PreviewWornModel {
     pub attachable: Arc<str>,
     /// Whether the session pack, not the startup catalog, defines the attachable.
     pub from_pack: bool,
+    /// Dye of a color-mask material.
+    pub tint: Option<[u8; 3]>,
+    /// The piece's own texture, when the stack has a trim to compose over it.
+    pub trimmed: Option<Arc<str>>,
+    /// Whether the item names no worn slot, so bones the body also has keep their own animation.
+    pub slotless: bool,
 }
 
-impl PreviewElytra {
+impl PreviewWornModel {
+    /// `binding`'s attachable, undyed and untrimmed, given the `selection` it was drawn from.
+    fn new(
+        binding: &assets::EquipmentBinding,
+        selection: &super::selection::SelectedBinding<'_>,
+    ) -> Self {
+        Self {
+            attachable: binding.attachable_identifier().into(),
+            from_pack: selection.from_pack && std::ptr::eq(binding, selection.binding),
+            tint: None,
+            trimmed: None,
+            slotless: false,
+        }
+    }
+
     /// The elytra `binding` puts on the chest, given the `selection` it was drawn from.
-    pub(super) fn worn(
+    pub(super) fn elytra(
         slot: usize,
         binding: &assets::EquipmentBinding,
         selection: &super::selection::SelectedBinding<'_>,
     ) -> Option<Self> {
         (slot == assets::ArmorSlot::Chestplate as usize
             && binding.category == assets::EquipmentCategory::Elytra)
-            .then(|| Self {
-                attachable: binding.attachable_identifier().into(),
-                from_pack: selection.from_pack && std::ptr::eq(binding, selection.binding),
-            })
+            .then(|| Self::new(binding, selection))
+    }
+
+    /// The own model a worn piece draws in armor `slot`, given the `selection` it was drawn from
+    /// and the item's declared `wearable` slot. Startup armor has none, as the armor boxes are its
+    /// model; an attachable without a worn slot draws in whichever slot holds it.
+    pub(super) fn armor(
+        slot: usize,
+        (binding, texture, identifier): &WornArmor<'_>,
+        selection: &super::selection::SelectedBinding<'_>,
+        wearable: Option<assets::ArmorSlot>,
+        trimmed: bool,
+    ) -> Option<Self> {
+        use assets::EquipmentCategory::{Armor, ArmorAndHeld, Held};
+        let model = Self::new(binding, selection);
+        let category = binding.category.with_wearable_slot(wearable);
+        let drawn = match category {
+            Armor { slot: worn } | ArmorAndHeld { slot: worn } => {
+                model.from_pack && worn as usize == slot
+            }
+            Held => true,
+            _ => false,
+        };
+        drawn.then(|| Self {
+            tint: texture.tint,
+            trimmed: trimmed.then(|| Arc::from(*identifier)),
+            slotless: category == Held,
+            ..model
+        })
     }
 }
 
