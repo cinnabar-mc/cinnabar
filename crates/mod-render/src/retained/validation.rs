@@ -94,72 +94,114 @@ pub(super) fn geometry(spec: GeometrySpec) -> Result<Geometry, DrawError> {
     })
 }
 
+/// Immutable storage charged for live geometry and renderer-held generations.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Storage {
+    cells: usize,
+    expanded: usize,
+    geometries: usize,
+    vertices: usize,
+    indices: usize,
+    bytes: usize,
+}
+
+impl Storage {
+    /// Adds or releases one allocation without walking its payload.
+    pub fn adjust(&mut self, geometry: &Geometry, add: bool) {
+        let adjust = |total: usize, amount| if add { total + amount } else { total - amount };
+        self.geometries = adjust(self.geometries, 1);
+        self.cells = adjust(
+            self.cells,
+            geometry.blocks().map_or(0, |g| g.grid.cells.len()),
+        );
+        self.expanded = adjust(self.expanded, geometry.expanded_vertices);
+        self.vertices = adjust(self.vertices, geometry.vertices.len());
+        self.indices = adjust(self.indices, geometry.indices.len());
+        self.bytes = adjust(self.bytes, geometry.bytes);
+    }
+
+    /// Keeps local and transferred drawings on the same limits and error ordering.
+    pub fn check(
+        &self,
+        retired: &Self,
+        instances: usize,
+        blocks: usize,
+        triangles: usize,
+    ) -> Result<(), DrawError> {
+        for (amount, limit, label) in [
+            (
+                self.cells + retired.cells,
+                drawing::MAX_BLOCK_CELLS,
+                "block cells",
+            ),
+            (
+                blocks,
+                drawing::MAX_BLOCK_DRAW_TRIANGLES,
+                "block draw triangles",
+            ),
+            (
+                triangles.saturating_mul(3),
+                MAX_DRAW_VERTEX_WORK,
+                "vertex work",
+            ),
+            (
+                self.expanded + retired.expanded,
+                MAX_DRAW_EXPANDED_VERTICES,
+                "expanded vertices",
+            ),
+            (
+                self.geometries + retired.geometries,
+                MAX_DRAW_GEOMETRIES,
+                "geometries",
+            ),
+            (instances, MAX_DRAW_INSTANCES, "instances"),
+            (
+                self.vertices + retired.vertices,
+                MAX_DRAW_VERTICES,
+                "vertices",
+            ),
+            (self.indices + retired.indices, MAX_DRAW_INDICES, "indices"),
+            (
+                self.bytes + retired.bytes,
+                MAX_DRAW_GEOMETRY_BYTES,
+                "geometry bytes",
+            ),
+        ] {
+            if amount > limit {
+                return Err(error(ErrorCode::BudgetExceeded, label));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Accounts retiring snapshots until their renderer references have been released.
 pub(super) fn budget(resources: &Resources, retired: &[Arc<Geometry>]) -> Result<(), DrawError> {
-    let geometries: Vec<_> = resources
+    let mut storage = Storage::default();
+    for geometry in resources
         .geometry
         .values()
         .chain(retired.iter().filter(|g| {
             Arc::strong_count(g) > 1
                 && !resources.geometry.values().any(|live| Arc::ptr_eq(g, live))
         }))
-        .collect();
-    let block_cells: usize = geometries
-        .iter()
-        .filter_map(|g| g.blocks())
-        .map(|g| g.grid.cells.len())
-        .sum();
-    if block_cells > drawing::MAX_BLOCK_CELLS {
-        return Err(error(ErrorCode::BudgetExceeded, "block cells"));
+    {
+        storage.adjust(geometry, true);
     }
-    let block_draw_work = resources
-        .instances
-        .values()
-        .try_fold(0usize, |sum, instance| {
-            let triangles = resources
-                .geometry
-                .get(&instance.geometry)
-                .and_then(|geometry| geometry.blocks())
-                .and_then(|block| block.result())
-                .and_then(|result| result.as_ref().ok())
-                .map_or(0, |mesh| mesh.triangles);
-            sum.checked_add(triangles)
-        })
-        .ok_or(error(ErrorCode::BudgetExceeded, "block draw triangles"))?;
-    if block_draw_work > drawing::MAX_BLOCK_DRAW_TRIANGLES {
-        return Err(error(ErrorCode::BudgetExceeded, "block draw triangles"));
-    }
-    let vertex_work = resources.static_triangle_work().saturating_mul(3);
-    for (amount, limit, label) in [
-        (vertex_work, MAX_DRAW_VERTEX_WORK, "vertex work"),
-        (
-            geometries.iter().map(|g| g.expanded_vertices).sum(),
-            MAX_DRAW_EXPANDED_VERTICES,
-            "expanded vertices",
-        ),
-        (geometries.len(), MAX_DRAW_GEOMETRIES, "geometries"),
-        (resources.instances.len(), MAX_DRAW_INSTANCES, "instances"),
-        (
-            geometries.iter().map(|g| g.vertices.len()).sum(),
-            MAX_DRAW_VERTICES,
-            "vertices",
-        ),
-        (
-            geometries.iter().map(|g| g.indices.len()).sum(),
-            MAX_DRAW_INDICES,
-            "indices",
-        ),
-        (
-            geometries.iter().map(|g| g.bytes).sum(),
-            MAX_DRAW_GEOMETRY_BYTES,
-            "geometry bytes",
-        ),
-    ] {
-        if amount > limit {
-            return Err(error(ErrorCode::BudgetExceeded, label));
-        }
-    }
-    Ok(())
+    let blocks = resources.instances.values().fold(0usize, |sum, instance| {
+        let triangles = resources
+            .geometry
+            .get(&instance.geometry)
+            .filter(|geometry| geometry.blocks().is_some())
+            .map_or(0, |geometry| geometry.triangles());
+        sum.saturating_add(triangles)
+    });
+    storage.check(
+        &Storage::default(),
+        resources.instances.len(),
+        blocks,
+        resources.static_triangle_work(),
+    )
 }
 
 /// Validates finite TRS, bounded transformed extent, references and elevated draw authority.

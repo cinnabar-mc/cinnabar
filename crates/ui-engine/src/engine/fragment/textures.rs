@@ -5,7 +5,7 @@ use crate::{
     textures::Textures,
 };
 use json_ui::DrawNode;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Sample {
@@ -29,7 +29,7 @@ fn sample(textures: &Textures<'_>, path: &str) -> Sample {
 /// Keeps dependency keys and texture placements without rebuilding a path set every frame.
 #[derive(Default)]
 pub struct CachedFragmentTextures {
-    nodes: Option<Arc<[DrawNode]>>,
+    nodes: Option<Weak<[DrawNode]>>,
     source: Option<(usize, u64)>,
     paths: Box<[Box<str>]>,
     keys: Vec<String>,
@@ -60,13 +60,14 @@ impl FormEngine {
         cache: &mut CachedFragmentTextures,
         nodes: &Arc<[DrawNode]>,
     ) -> bool {
+        let identity = Arc::downgrade(nodes);
         let changed_nodes = !cache
             .nodes
             .as_ref()
-            .is_some_and(|old| Arc::ptr_eq(old, nodes));
+            .is_some_and(|old| Weak::ptr_eq(old, &identity));
         if changed_nodes {
             cache.paths = dependencies::retained_paths(nodes);
-            cache.nodes = Some(Arc::clone(nodes));
+            cache.nodes = Some(identity);
         }
         if cache.paths.is_empty() {
             cache.samples.clear();
@@ -203,6 +204,11 @@ mod tests {
         }]);
         let mut cache = CachedFragmentTextures::default();
         engine.refresh_fragment_textures(&mut cache, &nodes);
+        assert_eq!(
+            Arc::strong_count(&nodes),
+            1,
+            "layout can move retained draws"
+        );
         assert_eq!(cache.samples, [Sample::default()]);
         let metadata = engine.textures.metadata_revision();
         test_time::eventually("HUD preview worker texture becomes resident", || {

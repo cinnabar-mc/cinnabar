@@ -285,6 +285,8 @@ fn lay_out<'a>(
         &Inherited::default(),
         &mut ctx,
     );
+    let Rect { x, y, w, h } = laid.rect;
+    ctx.report.root_rect = [x, y, w, h];
     (laid, ctx.report)
 }
 

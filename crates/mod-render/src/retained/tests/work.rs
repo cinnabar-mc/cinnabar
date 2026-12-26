@@ -185,3 +185,97 @@ fn unchanged_instance_updates_stage_nothing_and_allocate_nothing() {
     assert_eq!(before.geometry_revision, store.snapshot().geometry_revision);
     assert_eq!(before.instance_revision, store.snapshot().instance_revision);
 }
+
+#[test]
+fn batch_edits_allocate_for_touched_keys_and_publish_once() {
+    const COUNT: usize = 600;
+    let mut store = Store::default();
+    let geometry = store.create_geometry(mesh()).unwrap();
+    store.commit();
+    let mut transaction = store.transaction();
+    let mut ids = Vec::with_capacity(COUNT);
+    let (_, allocations) = test_alloc::count(|| {
+        for _ in 0..COUNT {
+            ids.push(
+                transaction
+                    .create(drawing(geometry), DrawingPermissions::ALL)
+                    .unwrap(),
+            );
+        }
+        for &id in &ids {
+            let mut moved = drawing(geometry);
+            moved.transform.translation[0] = 2.;
+            transaction
+                .update(id, moved, DrawingPermissions::ALL)
+                .unwrap();
+        }
+        for &id in &ids[..COUNT / 2] {
+            transaction.remove(id).unwrap();
+        }
+    });
+    assert!(allocations < COUNT * 4, "{allocations} allocations");
+    assert!(store.snapshot().instances.is_empty());
+    store.accept(transaction);
+    let snapshot = store.snapshot();
+    assert_eq!(snapshot.instance_revision, 1);
+    assert_eq!(snapshot.instances.len(), COUNT / 2);
+    for id in &ids[COUNT / 2..] {
+        assert_eq!(snapshot.instances[id].transform.translation[0], 2.);
+    }
+}
+
+#[test]
+fn refused_group_and_update_restore_the_last_accepted_budget_and_references() {
+    let mut store = Store::default();
+    let small = store.create_geometry(mesh()).unwrap();
+    let GeometrySpec::Triangles { vertices, .. } = mesh() else {
+        unreachable!()
+    };
+    let indices = [0, 1, 2]
+        .into_iter()
+        .cycle()
+        .take(mod_api::MAX_DRAW_INDICES - 3)
+        .collect();
+    let large = store
+        .create_geometry(GeometrySpec::Triangles { vertices, indices })
+        .unwrap();
+    let id = store
+        .create(drawing(small), DrawingPermissions::ALL)
+        .unwrap();
+    store.commit();
+    let before = Arc::clone(store.snapshot());
+    let count = mod_api::MAX_DRAW_VERTEX_WORK / mod_api::MAX_DRAW_INDICES;
+    let mut transaction = store.transaction();
+    let group = |n| vec![drawing(large); n];
+    transaction
+        .replace_group("live".into(), group(count), DrawingPermissions::ALL)
+        .unwrap();
+    let charged = transaction.mutation_bytes;
+    for _ in 0..2 {
+        let err = transaction
+            .update(id, drawing(large), DrawingPermissions::ALL)
+            .unwrap_err();
+        assert_eq!(err.detail, "vertex work");
+        let err = transaction
+            .replace_group("live".into(), group(count + 1), DrawingPermissions::ALL)
+            .unwrap_err();
+        assert_eq!(err.detail, "vertex work");
+        assert_eq!(transaction.mutation_bytes, charged);
+        assert_eq!(transaction.instance_count(), count + 1);
+        assert_eq!(
+            transaction.remove(small).unwrap_err().code,
+            ErrorCode::InUse
+        );
+    }
+    transaction
+        .replace_group("live".into(), Vec::new(), DrawingPermissions::ALL)
+        .unwrap();
+    transaction
+        .update(id, drawing(large), DrawingPermissions::ALL)
+        .unwrap();
+    transaction
+        .update(id, drawing(small), DrawingPermissions::ALL)
+        .unwrap();
+    store.accept(transaction);
+    assert!(Arc::ptr_eq(&before, store.snapshot()));
+}

@@ -119,7 +119,7 @@ pub struct NametagTextCache {
 struct CachedNametagText {
     name: Arc<str>,
     score: Option<Arc<str>>,
-    scoreboard_revision: Option<u64>,
+    below_name_revision: Option<u64>,
     lines: Arc<[Arc<str>]>,
     queried: bool,
 }
@@ -179,9 +179,9 @@ impl NametagTextCache {
             Some(ActorMetadataValue::String(score)) if near_score => Some(Arc::clone(score)),
             _ => None,
         };
-        let scoreboard_revision = scoreboards
+        let below_name_revision = scoreboards
             .filter(|_| near_score && score.is_none())
-            .map(ui::ScoreboardStore::revision);
+            .map(ui::ScoreboardStore::below_name_revision);
         let key = (actor.runtime_id, actor.unique_id);
         if let Some(cached) = self.entries.get_mut(&key) {
             let same_score = match (&cached.score, &score) {
@@ -191,7 +191,7 @@ impl NametagTextCache {
             };
             if Arc::ptr_eq(&cached.name, &name)
                 && same_score
-                && cached.scoreboard_revision == scoreboard_revision
+                && cached.below_name_revision == below_name_revision
             {
                 cached.queried = true;
                 return nametag_with_lines(actor, position, view, Arc::clone(&cached.lines));
@@ -204,7 +204,7 @@ impl NametagTextCache {
             CachedNametagText {
                 name,
                 score,
-                scoreboard_revision,
+                below_name_revision,
                 lines: Arc::clone(&lines),
                 queried: true,
             },
@@ -815,7 +815,7 @@ mod selection_work_tests {
                 CachedNametagText {
                     name: Arc::from("cached"),
                     score: None,
-                    scoreboard_revision: None,
+                    below_name_revision: None,
                     lines: Arc::clone(&lines),
                     queried: true,
                 },

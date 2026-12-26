@@ -95,13 +95,12 @@ impl Store {
         permissions: DrawingPermissions,
     ) -> Result<Handle, DrawError> {
         let handle = self.token()?;
-        self.edit(size_of::<Clip>(), |resources| {
-            validate(&clip, resources, permissions)?;
-            if resources.clips.len() >= mod_api::drawing::MAX_DRAW_CLIPS {
+        self.edit(size_of::<Clip>(), |stage| {
+            validate(&clip, &stage.resources, permissions)?;
+            if stage.resources.clips.len() >= mod_api::drawing::MAX_DRAW_CLIPS {
                 return Err(error(ErrorCode::BudgetExceeded, "clips"));
             }
-            resources.clips.insert(handle, clip);
-            resources.instance_revision += 1;
+            stage.writes.push(Write::Clip(handle, Some(clip)));
             Ok(())
         })?;
         Ok(handle)

@@ -1,3 +1,5 @@
+mod below_name;
+
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -48,11 +50,7 @@ pub enum ScoreSortOrder {
     Unsupported(i32),
 }
 
-/// How a displayed objective's scores present, classified from the wire's
-/// criteria/render-type name. Bedrock carries no separate render-type field,
-/// so this classification is explicitly provisional pending native evidence:
-/// the known health-style criteria select a bounded hearts presentation and
-/// every other name keeps integer text.
+/// Health criteria provisionally select hearts until the wire classification is verified.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ScoreRenderType {
     #[default]
@@ -88,7 +86,7 @@ pub enum ScoreAction {
     RemoveFromAll,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ScoreOwner {
     Player(i64),
     Entity(i64),
@@ -114,11 +112,7 @@ impl ScoreOwner {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScoreEntry {
-    /// Whether this entry sets or clears a score.
-    ///
-    /// Bedrock 1.26.40 moved the verb from the packet header onto each entry, so
-    /// one SetScore packet may mix removals with changes (gophertunnel's
-    /// `ScoreboardEntry.Marshal` tags every entry independently).
+    /// Since 1.26.40 one packet may mix score removals and changes.
     pub action: ScoreAction,
     pub scoreboard_id: i64,
     pub objective_name: Arc<str>,
@@ -208,6 +202,8 @@ fn is_retained(staged: &StagedScores, objective: &ObjectiveState, key: &(Arc<str
 #[derive(Clone, Debug, Default)]
 pub struct ScoreboardStore {
     revision: u64,
+    below_name_revision: u64,
+    below_name: below_name::BelowName,
     last_sequence: Option<u64>,
     objectives: BTreeMap<Arc<str>, ObjectiveState>,
     slots: BTreeMap<DisplaySlot, Arc<str>>,
@@ -221,14 +217,15 @@ impl ScoreboardStore {
     pub fn next_session(&self) -> Self {
         Self {
             revision: self.revision.saturating_add(1),
+            below_name_revision: self
+                .below_name_revision
+                .saturating_add(u64::from(self.slots.contains_key(&DisplaySlot::BelowName))),
             ..Self::default()
         }
     }
 
     pub fn clear(&mut self) {
-        let revision = self.revision.saturating_add(1);
-        *self = Self::default();
-        self.revision = revision;
+        *self = self.next_session();
     }
 
     pub const fn revision(&self) -> u64 {
@@ -265,6 +262,7 @@ impl ScoreboardStore {
                 actual: sequence,
             });
         }
+        let display = !matches!(event, ScoreboardEvent::Scores { .. });
         let result = match event {
             ScoreboardEvent::DisplayObjective {
                 display_slot,
@@ -287,6 +285,9 @@ impl ScoreboardStore {
         self.last_sequence = Some(sequence);
         if result == RetainedUiApply::Applied {
             self.revision = self.revision.saturating_add(1);
+            if display {
+                self.sync_below_name();
+            }
         }
         Ok(result)
     }
@@ -303,24 +304,7 @@ impl ScoreboardStore {
         self.projection(DisplaySlot::BelowName)
     }
 
-    /// The single below-name score for one entity, the way a nameplate
-    /// presents it: the owner's value under the below-name objective, with the
-    /// objective display name as the suffix label. `None` when no below-name
-    /// objective is displayed or the owner has no score in it.
-    pub fn below_name_for_owner(&self, owner: &ScoreOwner) -> Option<(i32, Arc<str>)> {
-        let objective_name = self.slots.get(&DisplaySlot::BelowName)?;
-        let objective = self.objectives.get(objective_name)?;
-        let score = objective
-            .scores
-            .values()
-            .find(|score| &score.owner == owner)?;
-        Some((score.score, Arc::clone(&objective.display_name)))
-    }
-
-    /// Resolves a rawtext score component: the value a named owner holds in an
-    /// objective, independent of display slots. Only fake-player rows carry a
-    /// display name inside the store; entity/player rows require the actor
-    /// authority a caller may layer on top.
+    /// Only fake players carry literal names in the store.
     pub fn score_for_named_owner(&self, objective: &str, owner_name: &str) -> Option<i32> {
         self.score_for_resolved_owner(objective, owner_name, |_| None)
     }
@@ -658,10 +642,18 @@ impl ScoreboardStore {
                 self.diagnostics.missing_objectives.saturating_add(1);
             return RetainedUiApply::Ignored;
         }
+        let mut below_changed = false;
         for ((objective_name, entry_id), replacement) in staged {
             let Some(objective) = self.objectives.get_mut(&objective_name) else {
                 return RetainedUiApply::Ignored;
             };
+            if self.slots.get(&DisplaySlot::BelowName) == Some(&objective_name) {
+                let old = objective.scores.get(&entry_id);
+                if old != replacement.as_ref() {
+                    self.below_name.replace(entry_id, old, replacement.as_ref());
+                    below_changed = true;
+                }
+            }
             match replacement {
                 Some(score) => {
                     objective.scores.insert(entry_id, score);
@@ -671,6 +663,9 @@ impl ScoreboardStore {
                 }
             }
         }
+        self.below_name_revision = self
+            .below_name_revision
+            .saturating_add(u64::from(below_changed));
         self.score_count = next_score_count;
         self.retained_text_bytes = next_text_bytes;
         RetainedUiApply::Applied
