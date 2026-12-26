@@ -539,9 +539,9 @@ closes_when = "Captures record each within budget."
 id = "rendering-memory-pressure"
 kind = "unverified"
 gate = "P5.7-PARITY-PERF"
-paths = ["crates/render-scene/src/device_memory.rs", "crates/render/src/chunk/gpu/upload.rs", "crates/render/src/gpu_allocation.rs"]
-summary = "The renderer keeps resident terrain on failed arena growth and skips failed panorama and hand uploads, but recovery, discrete GPU placement and Bevy view targets remain unverified on low-VRAM hardware."
-closes_when = "Low-VRAM captures confirm buffer placement, visible terrain and stable frame times through view target allocation and upload retries."
+paths = ["crates/render-scene/src/device_memory.rs", "crates/render/src/chunk/gpu/upload.rs", "crates/render/src/far_terrain/gpu.rs", "crates/render/src/gpu_allocation.rs"]
+summary = "The renderer preserves terrain when the chunk arena cannot grow and skips failed panorama and hand uploads, but failure to grow the quad buffer for one oversized far tile still invalidates the terrain generation."
+closes_when = "Low-VRAM captures verify discrete GPU placement, terrain visibility and stable frame times through far tile growth, Bevy view target allocation and upload retries."
 
 [[gap]]
 id = "rendering-device-loss"
