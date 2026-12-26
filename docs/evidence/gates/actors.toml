@@ -279,8 +279,8 @@ closes_when = "The native default is read and captures match."
 id = "actors-texture-only-spears"
 kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"
-paths = ["docs/reference/spear-actions.md", "crates/client-presentation/src/presentation/equipment/runtime/native.rs"]
-summary = "Texture-only spears and tridents draw through their stock attachable, with no native capture to compare."
+paths = ["docs/reference/spear-actions.md", "crates/client-presentation/src/presentation/equipment/runtime/native.rs", "crates/pack-runtime/src/entity_pack/equipment_artwork.rs"]
+summary = "Texture-only spears and tridents draw through their stock attachable but lack matched captures for plain images, extensionless files and texture sets."
 closes_when = "A native capture matches."
 
 [[gap]]
@@ -786,8 +786,8 @@ closes_when = "Each draws as native."
 id = "actors-held-item-acceptance"
 kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"
-paths = ["docs/reference/held-block-items.md"]
-summary = "Held stairs, slabs, carpets, trapdoors, buttons, plates, fences, walls, gates and panes, animated carried materials, held lighting, large catalogues, cache pressure, decorated-pot pose and diagnostic art fallbacks lack acceptance."
+paths = ["docs/reference/held-block-items.md", "crates/block-overlay/src/compiler/vanilla.rs"]
+summary = "Fixed terrain tints on inventory and held cubes, held stairs, slabs, carpets, trapdoors, buttons, plates, fences, walls, gates and panes, animated carried materials, held lighting, large catalogues, cache pressure, decorated-pot pose and diagnostic art fallbacks lack acceptance."
 closes_when = "Matched frames pass for each."
 
 [[gap]]
