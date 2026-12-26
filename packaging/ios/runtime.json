@@ -2,6 +2,17 @@
   "bundle_id": "app.cinnabar.client",
   "executable": "Cinnabar",
   "resource_dir": "local",
+  "required_carriers": [
+    "item-facts-v2259.bin",
+    "vanilla-v1.mcbeatm",
+    "vanilla-v1.mcbeent",
+    "entity-facts-v2259.bin",
+    "vanilla-v1.mcbehud",
+    "vanilla-v1.mcbelang",
+    "vanilla-v1.mcbeico",
+    "vanilla-v1.mcbeui",
+    "vanilla-v1.mcbeact"
+  ],
   "deployment_target": "17.0",
   "xcode": "27.2"
 }
