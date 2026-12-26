@@ -1,6 +1,6 @@
 //! Re-emits only the clock-driven models of a scene whose settled geometry has not changed.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use super::{
     BlockEntityFrame, BlockEntitySubmission, BlockEntityVertex, CrackInstance, LayerBuffers,
@@ -13,6 +13,15 @@ use super::{
 struct AnimatedSpan {
     submission: usize,
     layers: [Range<usize>; 5],
+}
+
+/// The same allocation identifies all frames with identical settled vertices and span offsets.
+#[derive(Debug)]
+pub struct AnimatedRanges {
+    pub solid: Vec<Range<usize>>,
+    pub overlay: Vec<Range<usize>>,
+    pub portal: Vec<Range<usize>>,
+    pub additive: Vec<Range<usize>>,
 }
 
 /// What the last full rebuild laid out besides its static submissions, whose fragments keep
@@ -48,6 +57,26 @@ impl RebuiltLayout {
     /// Whether nothing in the layout follows the scene clock.
     pub(super) fn is_static(&self) -> bool {
         self.animated.is_empty()
+    }
+
+    /// One shared version per rebuild. Selection still owns the tail of the crack buffer.
+    pub(super) fn ranges(&self) -> Option<Arc<AnimatedRanges>> {
+        if self.is_static() {
+            return None;
+        }
+        let ranges = |layer: usize| {
+            self.animated
+                .iter()
+                .map(|span| span.layers[layer].clone())
+                .filter(|range| !range.is_empty())
+                .collect()
+        };
+        Some(Arc::new(AnimatedRanges {
+            solid: ranges(0),
+            overlay: ranges(1),
+            portal: ranges(3),
+            additive: ranges(4),
+        }))
     }
 
     /// Whether these inputs repeat the rebuild's cracks and `fragments` in order, with

@@ -64,6 +64,18 @@ pub(crate) trait PendingPipelines: Resource {
     fn pending(&self) -> bool;
 }
 
+/// Keeps transient shader and pipeline objects inside the worker's autorelease pool on Metal.
+pub(crate) fn compile_on_worker<T: Send + 'static>(
+    build: impl FnOnce() -> T + Send + 'static,
+) -> bevy::tasks::Task<T> {
+    bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
+        #[cfg(target_os = "macos")]
+        return objc2::rc::autoreleasepool(|_| build());
+        #[cfg(not(target_os = "macos"))]
+        build()
+    })
+}
+
 #[derive(Resource, Default)]
 struct WarmupRegistry {
     views: Vec<WarmView>,
@@ -351,6 +363,11 @@ fn prewarm_owner<T: PrewarmPipelines>(
 
 fn owner_pending<T: PendingPipelines>(owner: Option<Res<T>>, mut registry: ResMut<WarmupRegistry>) {
     registry.pending |= owner.is_some_and(|owner| owner.pending());
+}
+
+/// A cached dependency holds readiness until it compiles or fails permanently.
+pub(crate) fn cache_pending(cache: &PipelineCache, id: CachedRenderPipelineId) -> bool {
+    !progress::settled(cache.get_render_pipeline_state(id))
 }
 
 fn publish_readiness(

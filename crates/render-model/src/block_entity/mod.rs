@@ -79,9 +79,9 @@ pub use overlay_item::overlay_item_transform;
 pub use piston::PistonArmModel;
 pub use pot::{DecoratedPotModel, sherd_pattern};
 pub use scene::{
-    BLOCK_ENTITY_REACH_BLOCKS, BlockEntityAtlasImage, BlockEntityFrame, BlockEntityKind,
-    BlockEntityLight, BlockEntityScene, BlockEntitySubmission, CrackInstance, SceneClock, WorldBox,
-    beacon_beam_box, block_reach_box,
+    AnimatedRanges, BLOCK_ENTITY_REACH_BLOCKS, BlockEntityAtlasImage, BlockEntityFrame,
+    BlockEntityKind, BlockEntityLight, BlockEntityScene, BlockEntitySubmission, CrackInstance,
+    SceneClock, WorldBox, beacon_beam_box, block_reach_box,
 };
 pub use selection::{BLOCK_SELECTION_VERTICES_PER_EDGE, BlockSelectionFrame, BlockSelectionTarget};
 pub use shulker::ShulkerModel;

@@ -133,12 +133,28 @@ impl Client {
         let uploaded = gpu.upload_calls != uploads;
         let drawn = !frame.instances.is_empty() || !frame.dynamic.is_empty();
         if drawn {
-            for (packed, instance) in gpu.instance_scratch.iter().zip(&frame.instances) {
-                assert_eq!(
-                    bytemuck::bytes_of(packed),
-                    bytemuck::bytes_of(&glint::pack_instance(instance))
-                );
+            let mut expected: Vec<_> = frame
+                .instances
+                .iter()
+                .map(|item| {
+                    let range = &gpu.ranges[item.model as usize];
+                    let packed = glint::pack_instance(
+                        item,
+                        range.placement(gpu._atlas.as_ref().unwrap().width()),
+                    );
+                    (range.vertices.clone(), bytemuck::bytes_of(&packed).to_vec())
+                })
+                .collect();
+            for (draw, packed) in gpu.draws.iter().zip(&gpu.instance_scratch) {
+                let index = expected
+                    .iter()
+                    .position(|(vertices, bytes)| {
+                        *vertices == draw.vertices && bytes == bytemuck::bytes_of(packed)
+                    })
+                    .expect("mesh and packed instance must move together");
+                expected.swap_remove(index);
             }
+            assert!(expected.is_empty());
             let environment = gpu.environment_bits.unwrap().map(f32::from_bits);
             assert_eq!(environment[0], frame.daylight);
             if frame.instances.iter().any(|instance| instance.glint) {
@@ -323,4 +339,112 @@ fn a_settled_scene_is_prepared_again_after_a_failed_upload_or_a_new_device() {
     client.render.run_system_once(init_gpu).unwrap();
     assert!(client.run(&frame), "new buffers must be filled");
     assert!(!client.run(&frame));
+}
+
+#[test]
+fn disjoint_models_batch_without_reordering_coplanar_copies() {
+    let mut client = Client::new();
+    let mut frame = frame();
+    client.run(&frame);
+    let runs = |client: &Client| {
+        let gpu = client.render.resource::<ItemGpu>();
+        let mut runs = Vec::new();
+        for_each_instanced_run(&gpu.draws, None, |vertices, copies, _| {
+            runs.push((vertices, copies));
+        });
+        runs
+    };
+    let gpu = client.render.resource::<ItemGpu>();
+    let first = gpu.ranges[0].vertices.clone();
+    let second = gpu.ranges[1].vertices.clone();
+    assert_eq!(
+        runs(&client),
+        [(first.clone(), 0..2), (second.clone(), 2..3)]
+    );
+    assert_eq!(
+        gpu.instance_scratch[1].rows,
+        frame.instances[2].world_from_item
+    );
+    for item in &mut frame.instances {
+        item.world_from_item = instance(0, 0.0).world_from_item;
+    }
+    client.run(&frame);
+    assert_eq!(
+        runs(&client),
+        [(first.clone(), 0..1), (second, 1..2), (first, 2..3)]
+    );
+}
+
+#[test]
+fn model_replacement_eviction_and_growth_write_only_new_slots() {
+    use std::{cell::RefCell, rc::Rc};
+    let mut world = item_world();
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let _record = crate::gpu_allocation::inject({
+        let writes = writes.clone();
+        move |label, bytes| {
+            if matches!(
+                label,
+                "dropped item texture layers upload" | "dropped item mesh upload"
+            ) {
+                writes.borrow_mut().push((label.to_owned(), bytes));
+            }
+            false
+        }
+    });
+    let mut publish = |revision, models: Vec<DroppedItemModel>| {
+        writes.borrow_mut().clear();
+        world.resource_mut::<DroppedItemScene>().publish(
+            revision,
+            models.into(),
+            &[],
+            &[],
+            &[],
+            1.,
+        );
+        world.run_system_once(prepare_items).unwrap();
+        let gpu = world.resource::<ItemGpu>();
+        assert!(!gpu.upload.failed());
+        let resident = &gpu.ranges[1];
+        let atlas = gpu._atlas.as_ref().unwrap();
+        (
+            resident.layers.clone(),
+            resident.vertices.clone(),
+            atlas.id(),
+            gpu.mesh_buffer.as_ref().unwrap().id(),
+        )
+    };
+    let resident = sprite(8, &[1]);
+    let original = publish(1, vec![sprite(1, &[]), resident.clone()]);
+    assert_eq!(
+        publish(2, vec![DroppedItemModel::Vacant, resident.clone()]),
+        original
+    );
+    assert!(writes.borrow().is_empty());
+    assert_eq!(
+        publish(3, vec![sprite(1, &[0]), resident.clone()]),
+        original
+    );
+    let count = |kind: &str| {
+        writes
+            .borrow()
+            .iter()
+            .filter(|(label, _)| label == kind)
+            .count()
+    };
+    assert_eq!(count("dropped item mesh upload"), 1);
+    assert_eq!(count("dropped item texture layers upload"), 1);
+    let grown = publish(4, vec![sprite(1, &[0]), resident.clone(), sprite(128, &[])]);
+    assert_eq!((&grown.0, &grown.1), (&original.0, &original.1));
+    assert_ne!(grown.2, original.2);
+    assert_ne!(grown.3, original.3);
+    assert_eq!(count("dropped item mesh upload"), 1);
+    assert_eq!(count("dropped item texture layers upload"), 1);
+    assert_eq!(
+        publish(5, vec![sprite(1, &[0]), resident.clone(), sprite(128, &[])]),
+        grown
+    );
+    assert!(writes.borrow().is_empty());
+    assert_eq!(publish(6, vec![sprite(1, &[0]), resident]), grown);
+    assert!(writes.borrow().is_empty());
 }

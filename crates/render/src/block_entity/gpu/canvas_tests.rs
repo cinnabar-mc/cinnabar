@@ -533,3 +533,85 @@ fn a_changed_canvas_costs_its_own_pixels_instead_of_the_whole_strip() {
         );
     }
 }
+
+#[test]
+fn growth_uploads_only_the_new_page_and_preserves_prior_demand() {
+    let mut street = Street::new();
+    for _ in 0..4 {
+        for key in 0..TEXT_SLOT_COUNT as u64 {
+            street.scene.text_rect(key, || canvas(TEXT_CELL, key));
+        }
+        for key in 0..16 {
+            street.scene.map_rect(key, || canvas(MAP_CELL, key));
+        }
+        street.draw();
+    }
+    let first = street.scene.atlas().unwrap().size();
+    let _guard = crate::gpu_allocation::inject(|label, _| {
+        assert_ne!(
+            label, "block-entity atlas upload",
+            "static rows already resident"
+        );
+        false
+    });
+    // The first miss in a reordered scan must leave all prior visible keys resident.
+    street
+        .scene
+        .map_rect(1000, || canvas(MAP_CELL, 1000))
+        .unwrap();
+    for key in 0..16 {
+        street
+            .scene
+            .map_rect(key, || panic!("visible map evicted"))
+            .unwrap();
+    }
+    for key in 0..TEXT_SLOT_COUNT as u64 {
+        street
+            .scene
+            .text_rect(key, || panic!("visible sign evicted"))
+            .unwrap();
+    }
+    street.draw();
+    let writes = &street.world.resource::<BlockEntityGpu>().canvases.writes;
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].1, MAP_CELL);
+    let second = street.scene.atlas().unwrap().size();
+    assert!(second[1] > first[1]);
+
+    street
+        .scene
+        .text_rect(1000, || canvas(TEXT_CELL, 1000))
+        .unwrap();
+    for key in 0..TEXT_SLOT_COUNT as u64 {
+        street
+            .scene
+            .text_rect(key, || panic!("visible sign evicted"))
+            .unwrap();
+    }
+    street.draw();
+    let writes = &street.world.resource::<BlockEntityGpu>().canvases.writes;
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].1, TEXT_CELL);
+    assert!(street.scene.atlas().unwrap().size()[1] > second[1]);
+}
+
+#[test]
+fn retained_sign_rects_stay_pinned_without_repeating_key_lookups() {
+    let mut street = Street::new();
+    for scan in 0..6 {
+        for slot in 0..16 {
+            let key = 1000 + scan * 16 + slot;
+            street
+                .scene
+                .text_rect(key, || canvas(TEXT_CELL, key))
+                .unwrap();
+        }
+        street.draw();
+    }
+    for key in 0..Street::SIGNS {
+        street
+            .scene
+            .text_rect(key, || panic!("visible sign evicted"))
+            .unwrap();
+    }
+}

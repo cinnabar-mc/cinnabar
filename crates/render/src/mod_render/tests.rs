@@ -137,6 +137,36 @@ fn compile_error_scopes_are_isolated_per_thread() {
 }
 
 #[test]
+fn a_pending_pass_skips_drawing_until_its_worker_finishes() {
+    use crate::pipeline_warmup::PendingPipelines as _;
+    use bevy::render::{render_resource::PipelineCache, renderer::RenderDevice};
+    let (mut app, _) = fixture::app();
+    app.world_mut().run_system_once(passes::init_gpu).unwrap();
+    let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(0).build();
+    let pass = pass("pending", 1);
+    let format = render_scene::SCENE_COLOR_FORMAT;
+    app.world_mut()
+        .resource_scope(|world, mut gpu: Mut<passes::PassGpu>| {
+            let device = world.resource::<RenderDevice>();
+            let cache = world.resource::<PipelineCache>();
+            gpu.pipelines.insert(
+                (pass.revision, format),
+                passes::PipelineState::Creating(pool.spawn_local(async { None })),
+            );
+            gpu.ensure_pipeline(device, cache, &pass, format);
+            assert!(gpu.pending());
+            assert!(gpu.pipeline(pass.revision, format).is_none());
+            pool.with_local_executor(|executor| assert!(executor.try_tick()));
+            gpu.ensure_pipeline(device, cache, &pass, format);
+            assert!(!gpu.pending());
+            assert!(matches!(
+                gpu.pipelines[&(pass.revision, format)],
+                passes::PipelineState::Failed
+            ));
+        });
+}
+
+#[test]
 fn pass_pipelines_compile_for_each_view_format_without_blending() {
     let (mut app, _) = fixture::app();
     app.world_mut().run_system_once(passes::init_gpu).unwrap();

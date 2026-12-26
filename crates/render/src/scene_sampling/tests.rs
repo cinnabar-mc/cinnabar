@@ -67,9 +67,9 @@ fn unchanged_depth_attachments_reuse_sampling_views_and_resolves() {
     }
 }
 
-/// A resize must not recompile the resolve; a source format or sample count change must.
+/// Input format and dimensions can share the same depth binding type.
 #[test]
-fn resized_resolves_keep_their_pipeline_until_format_or_samples_change() {
+fn resized_resolves_keep_their_pipeline_until_the_binding_type_changes() {
     let (app, _) = crate::queue_review_support::app();
     let device = app.world().resource::<RenderDevice>();
     let depth = |width, format, sample_count| {
@@ -93,31 +93,50 @@ fn resized_resolves_keep_their_pipeline_until_format_or_samples_change() {
             texture,
         })
     };
-    let resolve = |depth: &ViewDepthStencilTexture, previous: Option<&ResolvedDepth>| {
-        ResolvedDepth::new(device, depth, RuntimeStage::GpuPost, previous).unwrap()
+    let single = ResolvedDepth::new(
+        device,
+        &depth(2, wgpu::TextureFormat::Depth32Float, 1),
+        RuntimeStage::GpuPost,
+        None,
+    )
+    .unwrap();
+    let multi = ResolvedDepth::new(
+        device,
+        &depth(2, wgpu::TextureFormat::Depth32Float, 4),
+        RuntimeStage::GpuPost,
+        None,
+    )
+    .unwrap();
+    let resolve = |depth: &ViewDepthStencilTexture| {
+        let pipeline = if depth.texture().sample_count() > 1 {
+            &multi.pipeline
+        } else {
+            &single.pipeline
+        };
+        ResolvedDepth::with_pipeline(device, depth, RuntimeStage::GpuPost, pipeline).unwrap()
     };
     let format = wgpu::TextureFormat::Depth32Float;
     for (samples, other_samples) in [(1, 4), (4, 1)] {
-        let first = resolve(&depth(2, format, samples), None);
+        let first = resolve(&depth(2, format, samples));
         let larger = depth(4, format, samples);
         assert!(!first.matches(&larger));
 
-        let resized = resolve(&larger, Some(&first));
+        let resized = resolve(&larger);
         assert!(resized.matches(&larger));
-        assert_eq!(resized.pipeline, first.pipeline);
+        assert_eq!(resized.pipeline.id(), first.pipeline.id());
         assert_eq!(resized._texture.size(), larger.texture().size());
         assert_ne!(resized._texture.id(), first._texture.id());
         assert_ne!(resized.view.id(), first.view.id());
         assert_ne!(resized.binding, first.binding);
 
-        for changed in [
-            depth(4, format, other_samples),
-            depth(4, wgpu::TextureFormat::Depth24Plus, samples),
-        ] {
-            let recompiled = resolve(&changed, Some(&resized));
-            assert!(recompiled.matches(&changed));
-            assert_ne!(recompiled.pipeline, resized.pipeline);
-        }
+        let changed = depth(4, format, other_samples);
+        let rebound = resolve(&changed);
+        assert!(rebound.matches(&changed));
+        assert_ne!(rebound.pipeline.id(), resized.pipeline.id());
+        let changed = depth(4, wgpu::TextureFormat::Depth24Plus, samples);
+        let rebound = resolve(&changed);
+        assert!(rebound.matches(&changed));
+        assert_eq!(rebound.pipeline.id(), resized.pipeline.id());
     }
 }
 
@@ -462,4 +481,15 @@ fn scene_depth_shader_validates() {
     )
     .validate(&module)
     .unwrap();
+}
+
+#[test]
+fn a_queued_depth_resolve_is_pending_until_the_cache_is_processed() {
+    let (app, _) = crate::queue_review_support::app();
+    let device = app.world().resource::<RenderDevice>().clone();
+    let mut cache = PipelineCache::new(device, true);
+    let id = queue_resolve(&mut cache, true);
+    assert!(cache.get_render_pipeline(id).is_none());
+    cache.process_queue();
+    assert!(cache.get_render_pipeline(id).is_some());
 }
