@@ -500,6 +500,29 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
     (owned, view, schedule, RenderAdapter::new(adapter))
 }
 
+/// Only HDR targets can run a separate tonemapping pass.
+#[test]
+fn scene_format_changes_keep_the_tonemapping_path_compatible() {
+    use bevy::render::view::Tonemapping;
+    let (mut world, view, mut schedule) = msaa_view_fixture();
+    for (hdr, method, in_shader) in [
+        (false, Tonemapping::Linear, true),
+        (true, Tonemapping::Linear, false),
+        (false, Tonemapping::None, false),
+    ] {
+        world.get_mut::<ExtractedCamera>(view).unwrap().hdr = hdr;
+        world.entity_mut(view).insert(method);
+        schedule.run(&mut world);
+        assert_eq!(
+            world
+                .get::<ExtractedCamera>(view)
+                .unwrap()
+                .tonemap_in_shader,
+            in_shader
+        );
+    }
+}
+
 #[test]
 fn metal_sdr_windows_keep_bgra_across_fifo_and_mailbox_switches() {
     use bevy::render::{texture::OutputColorAttachment, view::ViewTargetAttachments};

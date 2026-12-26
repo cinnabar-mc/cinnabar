@@ -393,15 +393,23 @@ fn init_metal_scene_samples(mut commands: Commands, adapter: Option<Res<RenderAd
     }
 }
 
+type SceneFormatView<'a> = (
+    Entity,
+    &'a mut ExtractedCamera,
+    &'a mut ExtractedView,
+    Option<&'a Msaa>,
+    Option<&'a bevy::render::view::Tonemapping>,
+);
+
 /// Metal SDR windows keep the same scene pipelines across VSync changes and mailbox failures.
 fn prepare_scene_formats(
     mut formats: ResMut<CameraMainPassTextureFormats>,
-    mut views: Query<(Entity, &ExtractedCamera, &mut ExtractedView, Option<&Msaa>), With<Camera3d>>,
+    mut views: Query<SceneFormatView, With<Camera3d>>,
     metal: Option<Res<MetalSceneSamples>>,
 ) {
     use bevy::camera::NormalizedRenderTarget;
     use render_scene::{SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
-    for (entity, camera, mut view, msaa) in &mut views {
+    for (entity, mut camera, mut view, msaa, tonemapping) in &mut views {
         let format = if camera.hdr {
             SCENE_HDR_FORMAT
         } else if matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
@@ -412,6 +420,9 @@ fn prepare_scene_formats(
         } else {
             SCENE_COLOR_FORMAT
         };
+        // Bevy's separate tonemapping pass requires a floating-point main texture.
+        camera.tonemap_in_shader =
+            !camera.hdr && tonemapping.is_some_and(|method| method.is_enabled());
         view.target_format = format;
         formats.insert(entity, format);
     }
