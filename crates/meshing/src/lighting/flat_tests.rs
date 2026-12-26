@@ -37,7 +37,14 @@ fn flat_lighting_samples_once_without_ao_and_preserves_emission() {
                 let inputs = FlatInputs {
                     samples: Cell::new(0),
                 };
-                let actual = bake_quad_with(&inputs, [0; 3], face, positions, true, emitting);
+                let actual = bake_quad_with(
+                    &inputs,
+                    [0; 3],
+                    face,
+                    positions,
+                    QuadLightingPath::Template,
+                    emitting,
+                );
                 let expected =
                     pack_sample(if boundary { 12 } else { 3 }, 7, 0) | (u16::from(emitting) << 11);
                 assert_eq!(
@@ -63,7 +70,14 @@ fn flat_positive_faces_beyond_unit_bounds_keep_the_own_cell_light() {
         let inputs = FlatInputs {
             samples: Cell::new(0),
         };
-        let actual = bake_quad_with(&inputs, [0; 3], face, positions, true, false);
+        let actual = bake_quad_with(
+            &inputs,
+            [0; 3],
+            face,
+            positions,
+            QuadLightingPath::Template,
+            false,
+        );
         assert_eq!(actual.samples(), [pack_sample(3, 7, 0); 4]);
         assert_eq!(inputs.samples.get(), 1);
     }

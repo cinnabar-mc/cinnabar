@@ -91,6 +91,7 @@ pub fn bake_quad_lighting(
 }
 
 /// Bakes one face sidecar from solved block/sky light and geometric AO.
+/// Direct bakes use the outward sampling plane for inset faces as well.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -107,6 +108,12 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     positions: [[i16; 3]; 4],
 ) -> PackedQuadLighting {
     let emitter = surface_emitter(classifier, assets, network_id_mode, neighbourhood, block);
+    let path = if emitter == Some(VisualKind::Cube) && crate::surface::is_full_face(face, positions)
+    {
+        QuadLightingPath::Cube
+    } else {
+        QuadLightingPath::Direct
+    };
     bake_quad_with(
         &DirectInputs {
             classifier,
@@ -118,7 +125,7 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         block,
         face,
         positions,
-        emitter.is_some_and(|kind| kind != VisualKind::Cube),
+        path,
         emitter.is_some(),
     )
 }
@@ -353,7 +360,14 @@ pub(crate) fn bake_quad<I: LightingInputs + ?Sized>(
     positions: [[i16; 3]; 4],
     emitting_block: bool,
 ) -> PackedQuadLighting {
-    bake_quad_with(inputs, block, face, positions, false, emitting_block)
+    bake_quad_with(
+        inputs,
+        block,
+        face,
+        positions,
+        QuadLightingPath::Cube,
+        emitting_block,
+    )
 }
 
 /// Current liquid tessellation never applies terrain AO;
@@ -372,31 +386,37 @@ pub(crate) fn bake_liquid_quad<I: LightingInputs + ?Sized>(
     // which is not carried by LightingInputs and is not the solid-render bit
     // (ordinary ice is non-solid but retains 0.0 here). Preserve the existing
     // top light/admission until that independent native property is available.
-    let top = bake_quad_in_plane(inputs, block, face, positions, false, true, false);
+    let top = bake_quad_in_plane(
+        inputs,
+        block,
+        face,
+        positions,
+        QuadLightingPath::LiquidTop,
+        false,
+    );
     PackedQuadLighting::new(top.samples().map(|sample| sample & 0x00ff))
 }
 
-/// Templates check their bounds; cube faces are known to lie on a block boundary.
-pub(crate) fn bake_quad_with<I: LightingInputs + ?Sized>(
+enum QuadLightingPath {
+    Cube,
+    Direct,
+    Template,
+    LiquidTop,
+}
+
+/// Bakes lighting for the selected face path in either smooth or flat mode.
+fn bake_quad_with<I: LightingInputs + ?Sized>(
     inputs: &I,
     block: [i32; 3],
     face: Face,
     positions: [[i16; 3]; 4],
-    model_face: bool,
+    path: QuadLightingPath,
     emitting_block: bool,
 ) -> PackedQuadLighting {
     if !inputs.smooth_lighting() {
         return bake_flat_quad(inputs, block, face, positions, emitting_block);
     }
-    bake_quad_in_plane(
-        inputs,
-        block,
-        face,
-        positions,
-        model_face,
-        false,
-        emitting_block,
-    )
+    bake_quad_in_plane(inputs, block, face, positions, path, emitting_block)
 }
 
 /// Repeats one face light sample without corner interpolation or ambient occlusion.
@@ -433,14 +453,13 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
     block: [i32; 3],
     face: Face,
     positions: [[i16; 3]; 4],
-    model_face: bool,
-    liquid_outward_center: bool,
+    path: QuadLightingPath,
     emitting_block: bool,
 ) -> PackedQuadLighting {
     let (normal, tangent_a, tangent_b) = face_basis(face);
     let outward = add_normal(block, normal);
     let axis = normal.iter().position(|&n| n != 0).expect("face axis");
-    let boundary = !model_face
+    let boundary = !matches!(path, QuadLightingPath::Template)
         || positions.iter().all(|p| {
             let position = f32::from(p[axis]) / 256.0;
             if normal[axis] < 0 {
@@ -451,17 +470,19 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
         });
     // Vanilla moves only the center light sample when the OWN block's
     // cached solid bit is set. Tangential AO/light samples follow boundary alone.
-    let light_origin = if boundary && (liquid_outward_center || inputs.occludes(block)) {
-        outward
-    } else {
-        block
-    };
+    let light_origin =
+        if boundary && (matches!(path, QuadLightingPath::LiquidTop) || inputs.occludes(block)) {
+            outward
+        } else {
+            block
+        };
     let plane_normal = if boundary { normal } else { [0; 3] };
     // Native AO/flat tessellation reads the rendered block’s emission
     // from the rendered contributor, not the union of colocated storage layers.
     // Solved light samples still include every contributor's physical emission.
     let emitter = u16::from(emitting_block) << 11;
     let shade_face = u8::from(inputs.shade_darkened(outward));
+    let suppress_shade = emitting_block && matches!(path, QuadLightingPath::Cube);
     let origin_light = inputs.sample(light_origin);
     // Two corners share each side cell.
     let (mut sides_a, mut sides_b) = ([None; 2], [None; 2]);
@@ -493,11 +514,7 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
             + u8::from(b.shade_darkened)
             + u8::from(diagonal.shade_darkened);
         let light = maximum_light([origin_light, a.light, b.light, diagonal.light]);
-        let shade = if emitting_block && !model_face {
-            0
-        } else {
-            ao + shade_face
-        };
+        let shade = if suppress_shade { 0 } else { ao + shade_face };
         pack_sample(light.block(), light.sky(), shade) | emitter
     });
     PackedQuadLighting::new(samples)
@@ -620,7 +637,14 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
         } else if let Some(face) = model_quad_face(*quad, rotation) {
             // A component sample holds darkness where others flag an emitter.
             let emitting = emitting_block && !component;
-            bake_quad_with(inputs, block, face, positions, true, emitting)
+            bake_quad_with(
+                inputs,
+                block,
+                face,
+                positions,
+                QuadLightingPath::Template,
+                emitting,
+            )
         } else {
             lighting_at(inputs.sample(block))
         });
@@ -877,8 +901,8 @@ mod tests {
     use std::cell::Cell;
 
     use super::{
-        CellInputs, HALO_VOLUME, LightingInputs, MeshLightSample, bake_quad, bake_quad_with,
-        halo_index,
+        CellInputs, HALO_VOLUME, LightingInputs, MeshLightSample, QuadLightingPath, bake_quad,
+        bake_quad_with, halo_index,
     };
     use crate::Face;
 
@@ -964,7 +988,7 @@ mod tests {
             [0, 0, 0],
             Face::NegativeX,
             positions,
-            true,
+            QuadLightingPath::Template,
             false,
         );
         let plain = bake_quad(

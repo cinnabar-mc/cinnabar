@@ -106,7 +106,7 @@ fn bake_alone(inputs: &VariedInputs, quad: ModelQuad, rotation: u32) -> PackedQu
                 face,
                 quad.positions
                     .map(|position| crate::overlays::turn_model_position(position, rotation)),
-                true,
+                QuadLightingPath::Template,
                 true,
             )
         },

@@ -711,6 +711,79 @@ fn emitting_model_face_keeps_corner_shading_in_public_bakes() {
     assert_eq!(template, [sampled]);
 }
 
+#[test]
+fn inset_public_quad_bakes_keep_outward_corner_lighting() {
+    let mut side = model_quad(4);
+    side.positions = [[128, 0, 0], [128, 256, 0], [128, 256, 256], [128, 0, 256]];
+    let assets = runtime_assets_with_model_geometry(
+        vec![ModelTemplate {
+            quad_start: 0,
+            quad_count: 1,
+            flags: 0,
+        }],
+        vec![side],
+    );
+    let classifier = BlockClassifier::new(AIR);
+    let mode = NetworkIdMode::Sequential;
+    let block = [8, 8, 8];
+    let sampler = |[x, _, _]: [i32; 3]| {
+        let (block_light, sky_light) = if x == 9 { (7, 4) } else { (1, 2) };
+        MeshLightSample::try_new(block_light, sky_light).unwrap()
+    };
+    let expected_ao_and_emission = [0x0a00, 0x0800, 0x0800, 0x0a00];
+
+    for emitter in [EMITTING_MODEL, EMITTING] {
+        let mut bytes = vec![9, 2, 0];
+        bytes.extend(packed_storage(&[AIR, emitter], &[[8, 8, 8]]));
+        bytes.extend(packed_storage(
+            &[AIR, SOLID],
+            &[[9, 7, 7], [9, 7, 8], [9, 7, 9]],
+        ));
+        let center = SubChunk::decode(&bytes, &RawBlockIds { air: AIR });
+        let neighbourhood = MeshNeighbourhood::new(&center);
+        let default = bake_quad_lighting(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            block,
+            Face::PositiveX,
+            side.positions,
+        );
+        let sampled = bake_quad_lighting_with_sampler(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &sampler,
+            block,
+            Face::PositiveX,
+            side.positions,
+        );
+        let template = bake_template_lighting_with_sampler(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &sampler,
+            block,
+            0,
+            0,
+        )
+        .unwrap();
+
+        assert_eq!(
+            default.samples(),
+            expected_ao_and_emission.map(|sample| sample | 0xf0)
+        );
+        assert_eq!(
+            sampled.samples(),
+            expected_ao_and_emission.map(|sample| sample | 0x47)
+        );
+        assert_eq!(template, [PackedQuadLighting::new([0x0821; 4])]);
+    }
+}
+
 fn rotate_test_position([x, y, z]: [i16; 3], rotation: u32) -> [i16; 3] {
     match rotation & 3 {
         1 => [256 - z, y, x],
