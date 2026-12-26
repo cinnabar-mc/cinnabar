@@ -455,8 +455,8 @@ fn hud_held_fallback_reuses_the_admitted_mesh() {
     let held = held_sprite();
     let sample = || {
         presentation
-            .hud_player_mesh([Some(held.clone()), Some(held.clone())], |_, mask, _, _| {
-                mask == [false; 2]
+            .hud_player_mesh([Some(held.clone()), Some(held.clone())], |_, kept, _, _| {
+                kept.hands == [false; 2]
             })
             .unwrap()
     };

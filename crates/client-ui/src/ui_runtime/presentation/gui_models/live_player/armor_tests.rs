@@ -57,6 +57,22 @@ fn wear(ui: &mut UiPresentationRuntime, items: [Option<&str>; 4]) {
     ui.set_player_preview_gear(items.map(|item| item.map(|item| (item, None))), None);
 }
 
+/// Sets the armor slot the session's items declare for `item`.
+fn declare_slot(ui: &mut UiPresentationRuntime, item: &str, slot: Option<&str>) {
+    let items = crate::ui_runtime::item_facts::SessionItemComponents::from_iter(slot.map(|slot| {
+        (
+            Arc::from(item),
+            protocol::ItemComponents {
+                wearable_slot: Some(Arc::from(slot)),
+                ..protocol::ItemComponents::default()
+            },
+        )
+    }));
+    ui.gui_models
+        .trim_icons
+        .observe_session_items(Some(&Arc::new(items)));
+}
+
 /// Faces the captured player draws in `view`.
 fn faces(
     ui: &mut UiPresentationRuntime,
@@ -120,19 +136,17 @@ fn custom_helmet_draws_its_own_model_on_the_posed_head() {
                 uv: source.uv,
                 part: 6,
             });
-            let extent = [
-                player_preview::PREVIEW_WIDTH,
-                player_preview::PREVIEW_HEIGHT,
-            ];
-            for axis in 0..2 {
-                let expected = expected.screen[axis] / extent[axis] as f32;
-                assert!(
-                    (actual.position[axis] - expected).abs() < 1e-4,
-                    "{view:?} bone {} axis {axis}: {} instead of {expected}",
-                    source.bone_index,
-                    actual.position[axis]
-                );
-            }
+            let extent = glam::Vec2::new(
+                player_preview::PREVIEW_WIDTH as f32,
+                player_preview::PREVIEW_HEIGHT as f32,
+            );
+            let expected = glam::Vec2::from_array(expected.screen) / extent;
+            let actual = glam::Vec2::from_array(actual.position);
+            assert!(
+                actual.abs_diff_eq(expected, 1e-4),
+                "{view:?} bone {}: {actual} instead of {expected}",
+                source.bone_index
+            );
         }
     }
 }
@@ -261,24 +275,122 @@ fn custom_items_draw_their_model_with_or_without_a_declared_slot() {
     const ITEM: &str = "fixture:shell";
     for declared in [None, Some("slot.armor.head")] {
         let (mut ui, stream) = fixture_with(helmet(ITEM));
-        let items = Arc::new(
-            crate::ui_runtime::item_facts::SessionItemComponents::from_iter(declared.map(|slot| {
-                (
-                    Arc::from(ITEM),
-                    protocol::ItemComponents {
-                        wearable_slot: Some(Arc::from(slot)),
-                        ..protocol::ItemComponents::default()
-                    },
-                )
-            })),
-        );
-        ui.gui_models.trim_icons.observe_session_items(Some(&items));
+        declare_slot(&mut ui, ITEM, declared);
         let bare = faces(&mut ui, &stream, PreviewView::Hud);
         wear(&mut ui, [Some(ITEM), None, None, None]);
         assert_eq!(
             faces(&mut ui, &stream, PreviewView::Hud),
             bare + HELMET_TRIANGLES,
             "{declared:?}"
+        );
+    }
+}
+
+/// An item without a worn slot animates the bones it shares with the body, which declared armor
+/// leaves on the body.
+#[test]
+fn only_slotless_items_animate_the_bones_they_share_with_the_body() {
+    const ITEM: &str = "fixture:shell";
+    let mut files = helmet(ITEM);
+    edit_item(&mut files, "attachables/shell.json", |document| {
+        let description = &mut document["minecraft:attachable"]["description"];
+        description["animations"] = serde_json::json!({"lift":"animation.shell.lift"});
+        description["scripts"] = serde_json::json!({"animate":["lift"]});
+    });
+    files.push((
+        "animations/shell.json".into(),
+        br#"{"format_version":"1.8.0","animations":{"animation.shell.lift":{"loop":true,"bones":{"head":{"position":[0,4,0]}}}}}"#
+            .to_vec(),
+    ));
+    for (declared, lift) in [(None, 4.0), (Some("slot.armor.head"), 0.0)] {
+        let (mut ui, stream) = fixture_with(files.clone());
+        declare_slot(&mut ui, ITEM, declared);
+        wear(&mut ui, [Some(ITEM), None, None, None]);
+        draw(&mut ui, &stream, PreviewView::Hud).unwrap();
+        let live = &ui.gui_models.live_player;
+        let head = live.frame * render_matrix(&live.head_bone.unwrap()).unwrap();
+        let shell = &ui.gui_models.live_equipment.armor[0].as_ref().unwrap()[0].model;
+        let pivot = Vec3::from_array(shell.geometry.as_ref().unwrap().bone_pivots[0]);
+        let origin = (head.inverse() * shell.transforms[0]).transform_point3(pivot);
+        let expected = Vec3::Y * lift / 16.0;
+        assert!(
+            origin.abs_diff_eq(expected, 1e-4),
+            "{declared:?}: {origin} instead of {expected}"
+        );
+    }
+}
+
+/// Armor too large for any frame falls back to its box, never to an empty preview.
+#[test]
+fn oversized_custom_armor_falls_back_to_the_helmet_box() {
+    for view in VIEWS {
+        let (mut ui, stream) = fixture_with(helmet(HELMET));
+        let bare = faces(&mut ui, &stream, view);
+        wear(&mut ui, [Some(HELMET), None, None, None]);
+        draw(&mut ui, &stream, view).unwrap();
+        let layers = ui.gui_models.live_equipment.armor[0].as_mut().unwrap();
+        let geometry = layers[0].model.geometry.as_mut().unwrap();
+        geometry.vertices = geometry
+            .vertices
+            .iter()
+            .copied()
+            .cycle()
+            .take((ui::UiLimits::MAX_UI_VERTICES / 3 + 1) * 3)
+            .collect();
+        let (mesh, drawn) = draw_captured(&mut ui, view).unwrap();
+        assert_eq!(triangles(&drawn), bare + BOX_TRIANGLES, "{view:?}");
+        let (repeated, _) = draw_captured(&mut ui, view).unwrap();
+        assert!(
+            Arc::ptr_eq(&mesh, &repeated),
+            "{view:?} keeps the fallback mesh resident"
+        );
+    }
+}
+
+/// A material without the overlay keeps its own colors while its wearer flashes hurt.
+#[test]
+fn hurt_tint_skips_armor_whose_material_takes_no_overlay() {
+    const HURT: [f32; 4] = [1.0, 0.0, 0.0, 0.25];
+    for (material, overlay) in [("entity_alphatest", HURT), ("plain_shell", [0.0; 4])] {
+        let mut files = helmet(HELMET);
+        edit_item(&mut files, "attachables/shell.json", |document| {
+            document["minecraft:attachable"]["description"]["materials"]["default"] =
+                material.into();
+        });
+        files.push((
+            "materials/shell.material".into(),
+            br#"{"materials":{"version":"1.0.0","plain_shell:entity_alphatest":{"-defines":["USE_OVERLAY"]}}}"#
+                .to_vec(),
+        ));
+        let (mut ui, mut stream) = fixture_with(files);
+        stream
+            .submit(
+                2,
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Status(
+                    protocol::ActorStatusEvent {
+                        runtime_id: 1,
+                        kind: protocol::ActorStatusKind::Hurt,
+                        data: 0,
+                    },
+                )),
+            )
+            .unwrap();
+        wear(&mut ui, [Some(HELMET), None, None, None]);
+        let (mesh, drawn) = draw(&mut ui, &stream, PreviewView::Hud).unwrap();
+        assert_eq!(ui.gui_models.live_player.overlay_color, HURT);
+        let page = ui.gui_models.live_equipment.armor[0].as_ref().unwrap()[0]
+            .icon
+            .page;
+        let batch = mesh
+            .batches()
+            .iter()
+            .find(|batch| batch.texture_page == page)
+            .unwrap();
+        assert!(
+            drawn[batch.index_range.start as usize..batch.index_range.end as usize]
+                .iter()
+                .all(|vertex| vertex.overlay_color == overlay),
+            "{material}"
         );
     }
 }

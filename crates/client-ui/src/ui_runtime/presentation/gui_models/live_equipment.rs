@@ -118,12 +118,20 @@ impl Capture<'_> {
             .collect::<Option<Vec<_>>>()?;
         for draw in &mut draws {
             let layer = &mut draw.layer;
+            let allows_overlay = render_model::ActorMaterial {
+                kind: layer.material,
+                state: layer.material_state,
+                ..Default::default()
+            }
+            .allows_overlay();
             if layer.material_state.is_none() || layer.render_state.is_none() {
                 layer.material_state = Some(material::ELYTRA_MATERIAL_STATE);
                 layer.render_state = Some(material::UNAUTHORED_RENDER_STATE);
             }
             // Armor keeps an overlay its controller authored.
-            if wings || layer.overlay[3] == 0.0 {
+            if !allows_overlay {
+                layer.overlay = [0.0; 4];
+            } else if wings || layer.overlay[3] == 0.0 {
                 layer.overlay = self.live.overlay_color;
             }
         }
@@ -131,8 +139,8 @@ impl Capture<'_> {
     }
 
     /// Places worn armor's bones as the world does and marks those turning with the head. A bone
-    /// the body also has copies the body's, any other hangs from its root's owner bone, and one
-    /// whose owner bone is missing hides.
+    /// the body also has copies the body's unless the piece is `slotless`, any other hangs from
+    /// its root's owner bone, and one whose owner bone is missing hides.
     fn armor_pose(
         &self,
         evaluated: &AttachableRigSnapshot<'_>,
@@ -141,6 +149,7 @@ impl Capture<'_> {
         rig: &ActorRigSnapshot<'_>,
         input: AttachableAnimationInput<'_>,
         scale: [f32; 3],
+        slotless: bool,
     ) -> (Vec<RenderBoneTransform>, Vec<bool>) {
         const HIDDEN: RenderBoneTransform = RenderBoneTransform {
             rotation: [0.0, 0.0, 0.0, 1.0],
@@ -153,7 +162,11 @@ impl Capture<'_> {
             .enumerate()
             .map(|(index, local)| {
                 let root = evaluated.bone_parent(geometry, index);
-                let body = evaluated.body_bone(geometry, index, owner);
+                let body = if slotless {
+                    None
+                } else {
+                    evaluated.body_bone(geometry, index, owner)
+                };
                 let placed = match body {
                     Some(body) => bones.get(body).copied(),
                     None => root
@@ -226,8 +239,8 @@ impl Capture<'_> {
         let scale = evaluated
             .axis_scale
             .map(|axis| axis * evaluated.scale * input.main_hand_scale());
-        let (pose, head_bones) = if armor.is_some() {
-            self.armor_pose(evaluated, geometry, pose, rig, input, scale)
+        let (pose, head_bones) = if let Some(armor) = armor {
+            self.armor_pose(evaluated, geometry, pose, rig, input, scale, armor.slotless)
         } else {
             let bones = &self.live.bones;
             let pose = pose

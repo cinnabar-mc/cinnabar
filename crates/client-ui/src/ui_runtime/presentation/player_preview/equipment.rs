@@ -110,6 +110,8 @@ pub struct PreviewWornModel {
     pub tint: Option<[u8; 3]>,
     /// The piece's own texture, when the stack has a trim to compose over it.
     pub trimmed: Option<Arc<str>>,
+    /// Whether the item names no worn slot, so bones the body also has keep their own animation.
+    pub slotless: bool,
 }
 
 impl PreviewWornModel {
@@ -123,6 +125,7 @@ impl PreviewWornModel {
             from_pack: selection.from_pack && std::ptr::eq(binding, selection.binding),
             tint: None,
             trimmed: None,
+            slotless: false,
         }
     }
 
@@ -149,7 +152,8 @@ impl PreviewWornModel {
     ) -> Option<Self> {
         use assets::EquipmentCategory::{Armor, ArmorAndHeld, Held};
         let model = Self::new(binding, selection);
-        let drawn = match binding.category.with_wearable_slot(wearable) {
+        let category = binding.category.with_wearable_slot(wearable);
+        let drawn = match category {
             Armor { slot: worn } | ArmorAndHeld { slot: worn } => {
                 model.from_pack && worn as usize == slot
             }
@@ -159,6 +163,7 @@ impl PreviewWornModel {
         drawn.then(|| Self {
             tint: texture.tint,
             trimmed: trimmed.then(|| Arc::from(*identifier)),
+            slotless: category == Held,
             ..model
         })
     }

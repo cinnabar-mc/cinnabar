@@ -8,7 +8,7 @@ impl UiPresentationRuntime {
     pub(in super::super) fn hud_player_mesh(
         &self,
         held: [Option<PreviewHeldModel>; 2],
-        admit: impl FnMut(&HudModel, [bool; 2], usize, usize) -> bool,
+        admit: impl FnMut(&HudModel, Kept, usize, usize) -> bool,
     ) -> Option<Arc<UiMesh>> {
         self.live_player_mesh(PreviewView::Hud, true, held, admit)
     }
@@ -30,7 +30,7 @@ impl UiPresentationRuntime {
             view,
             true,
             self.preview_held_models([true; 2]),
-            |cache, mask, _, _| mask == cache.admitted,
+            |cache, kept, _, _| kept == cache.admitted,
         )
     }
 
@@ -40,7 +40,7 @@ impl UiPresentationRuntime {
         view: PreviewView,
         in_hud: bool,
         held: [Option<PreviewHeldModel>; 2],
-        admit: impl FnMut(&HudModel, [bool; 2], usize, usize) -> bool,
+        admit: impl FnMut(&HudModel, Kept, usize, usize) -> bool,
     ) -> Option<Arc<UiMesh>> {
         let live = &self.gui_models.live_player;
         let controllers = &self.gui_models.player_layers;
@@ -86,7 +86,7 @@ impl UiPresentationRuntime {
                          icon: IconRef,
                          turned: &dyn Fn(usize) -> bool,
                          layer: Option<&actor_animation::RenderTextureLayer>,
-                         hand: Option<usize>|
+                         optional: Option<Optional>|
          -> Option<()> {
             let geometry = model.geometry.as_ref()?;
             let posed = |(bone, frame): (usize, &Affine3A)| {
@@ -128,7 +128,7 @@ impl UiPresentationRuntime {
                 cache.style_last_layer(start, layer);
             }
             let index = cache.cursor - 1;
-            cache.sources[index].hand = hand;
+            cache.sources[index].optional = optional;
             Some(())
         };
         if body_visible {
@@ -191,7 +191,13 @@ impl UiPresentationRuntime {
                     .and_then(|texture| self.gui_models.trim_icons.region(texture))
                     .map_or(draw.icon, |trimmed| trimmed.with_glint(draw.icon.glint));
                 let turned = |bone: usize| draw.head_bones.get(bone).copied().unwrap_or(false);
-                model(&draw.model, icon, &turned, Some(&draw.layer), None)?;
+                model(
+                    &draw.model,
+                    icon,
+                    &turned,
+                    Some(&draw.layer),
+                    Some(Optional::ArmorModel),
+                )?;
             }
         }
         for item in self
@@ -243,7 +249,7 @@ impl UiPresentationRuntime {
                         draw.icon,
                         &|_| false,
                         Some(&draw.layer),
-                        Some(hand),
+                        Some(Optional::Hand(hand)),
                     )?;
                 }
             }
@@ -270,7 +276,8 @@ impl UiPresentationRuntime {
             )?;
         }
         for (slot, model) in worn_models.iter().enumerate() {
-            if model.is_some() {
+            // Armor its controllers hide has no box to stand in for it.
+            if model.as_ref().is_some_and(Vec::is_empty) {
                 continue;
             }
             let Some(texture) = &gear.armor[slot] else {
@@ -301,6 +308,10 @@ impl UiPresentationRuntime {
                 texture.tint,
                 live.overlay_color,
             )?;
+            if model.is_some() {
+                let index = cache.cursor - 1;
+                cache.sources[index].optional = Some(Optional::ArmorBox);
+            }
         }
         for (hand, model) in held.iter().enumerate() {
             if ui_context && self.gui_models.live_equipment.hands[hand].is_some() {
@@ -348,7 +359,7 @@ impl UiPresentationRuntime {
             let changed = cache.sources[index].material.3 != cutoff;
             cache.sources[index].material.3 = cutoff;
             cache.dirty |= changed;
-            cache.sources[index].hand = Some(hand);
+            cache.sources[index].optional = Some(Optional::Hand(hand));
         }
         if let Some(fire) = self.gui_fire_frame(view) {
             let mut vertices = std::mem::take(&mut cache.fire_vertices);
