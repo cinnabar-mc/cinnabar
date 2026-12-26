@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use zeroize::Zeroizing;
 
-use super::selected_subpack_logical_path;
+use super::MountedSubpack;
 use crate::{
     AdmissionError,
     crypto::{ContentKey, contents_file_keys, is_encrypted_index},
@@ -22,27 +22,28 @@ type FileKeys = HashMap<Box<str>, ContentKey>;
 type KeyPositions = HashMap<Box<str>, usize>;
 
 /// Matches the index name within the chosen directory.
-pub(super) fn is_contents_index(path: &str, subpack: &str) -> bool {
-    let name = if subpack.is_empty() {
+pub(super) fn is_contents_index(path: &str, subpack: MountedSubpack<'_>) -> bool {
+    let name = if subpack.folder.is_empty() {
         Some(path)
     } else {
-        selected_subpack_logical_path(path, subpack)
+        subpack.logical_path(path)
     };
     name.is_some_and(|name| name.eq_ignore_ascii_case(CONTENTS_INDEX_NAME))
 }
 
-/// Keeps the first usable index, or a marker for a present but unreadable one.
+/// Prefers usable indexes in the declared folder, then usable aliases in ZIP order.
 pub(super) fn loose_index<'a>(
     indexes: impl Iterator<Item = IndexEntry<'a>>,
-    subpack: &str,
+    subpack: MountedSubpack<'_>,
 ) -> Option<IndexEntry<'a>> {
-    let mut matches = indexes.filter(|(path, _)| is_contents_index(path, subpack));
-    let first = matches.next()?;
-    if first.1.is_some() {
-        Some(first)
-    } else {
-        matches.find(|(_, entry)| entry.is_some()).or(Some(first))
-    }
+    indexes
+        .filter(|(path, _)| is_contents_index(path, subpack))
+        .min_by_key(|(path, entry)| {
+            (
+                entry.is_none(),
+                entry.map(|entry| subpack.priority(path, entry)),
+            )
+        })
 }
 
 /// Returns listed keys and whether parsing used the advertised cipher.
@@ -104,7 +105,7 @@ fn file_binding<'a>(
 pub(super) fn attach_file_keys(
     rooted: &mut HashMap<Box<str>, EntryIndex>,
     root_keys: &KeyPositions,
-    selected: &str,
+    selected: MountedSubpack<'_>,
     subpack_keys: &KeyPositions,
 ) {
     for (path, entry) in rooted.iter_mut() {
@@ -112,7 +113,8 @@ pub(super) fn attach_file_keys(
             continue;
         }
         entry.key = file_binding(path, entry, |path| {
-            selected_subpack_logical_path(path, selected)
+            selected
+                .logical_path(path)
                 .and_then(|logical| subpack_keys.get(logical))
         })
         .or_else(|| file_binding(path, entry, |path| root_keys.get(path)));

@@ -327,14 +327,7 @@ fn unusable_contents_index_is_not_treated_as_plaintext() {
         ("wrapped/manifest.json", manifest.as_bytes()),
         ("./wrapped\\contents.json", b"{}"),
     ]);
-    let central = archive
-        .windows(4)
-        .enumerate()
-        .filter(|(_, window)| *window == b"PK\x01\x02")
-        .nth(1)
-        .unwrap()
-        .0;
-    archive[central + 8..central + 10].copy_from_slice(&1u16.to_le_bytes());
+    mark_zip_member_unreadable(&mut archive, 1);
     assert_eq!(
         validate_archive_parts(
             PACK_ID,
@@ -347,6 +340,18 @@ fn unusable_contents_index_is_not_treated_as_plaintext() {
         .unwrap_err(),
         AdmissionError::MissingContentsIndex,
     );
+}
+
+/// Sets the ZIP encryption flag, which makes a member unusable for content decryption.
+fn mark_zip_member_unreadable(archive: &mut [u8], member: usize) {
+    let central = archive
+        .windows(4)
+        .enumerate()
+        .filter(|(_, window)| *window == b"PK\x01\x02")
+        .nth(member)
+        .unwrap()
+        .0;
+    archive[central + 8..central + 10].copy_from_slice(&1u16.to_le_bytes());
 }
 
 #[test]
@@ -431,26 +436,112 @@ fn case_only_subpack_sibling_cannot_shadow_selected_files_or_index() {
     );
     let mut data = b"selected file".to_vec();
     encrypt(KEY, &mut data);
-    let archive = zip_files(&[
-        ("wrapper/manifest.json", manifest.as_bytes()),
-        ("wrapper/subpacks/High/contents.json", b"malformed"),
-        ("wrapper/subpacks/High/shared.txt", b"unselected file"),
-        ("wrapper/subpacks/high/CONTENTS.JSON", &index),
-        ("wrapper/subpacks/high/shared.txt", &data),
-    ]);
-    let (pack, _) = validate_archive_parts(
-        PACK_ID,
-        Version([1, 2, 3]),
-        "high",
-        archive,
-        ContentKey::new(KEY),
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        pack.read_file("shared.txt").unwrap().as_deref(),
-        Some(b"selected file".as_slice())
+    for with_index in [false, true] {
+        let mut files = vec![
+            ("wrapper/manifest.json", manifest.as_bytes()),
+            ("wrapper/subpacks/High/contents.json", b"malformed"),
+            ("wrapper/subpacks/High/shared.txt", b"unselected file"),
+        ];
+        if with_index {
+            files.push(("wrapper/subpacks/high/CONTENTS.JSON", &index));
+            files.push(("wrapper/subpacks/high/shared.txt", &data));
+        } else {
+            files.push(("wrapper/subpacks/high/shared.txt", b"selected file"));
+        }
+        let (pack, _) = validate_archive_parts(
+            PACK_ID,
+            Version([1, 2, 3]),
+            "high",
+            zip_files(&files),
+            ContentKey::new(KEY),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            pack.read_file("shared.txt").unwrap().as_deref(),
+            Some(b"selected file".as_slice())
+        );
+        assert_eq!(
+            pack.read_file("contents.json").unwrap().is_some(),
+            with_index
+        );
+    }
+}
+
+#[test]
+fn selected_subpack_reads_index_across_folder_spellings() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    let manifest =
+        manifest(r#", "subpacks":[{"folder_name":"high","name":"High","memory_tier":1}]"#);
+    let index = encrypted_index(
+        KEY,
+        br#"{"content":[{"path":"data.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
     );
+    let mut data = b"selected file".to_vec();
+    encrypt(KEY, &mut data);
+    let container = optimizer_fixture(&[("CoNTENTS.JSON", &index)]);
+    let container_path = brarchive_path("subpacks/High");
+    for index_entry in [
+        ("subpacks/High/CoNTENTS.JSON", index.as_slice()),
+        (container_path.as_str(), container.as_slice()),
+    ] {
+        let archive = zip_files(&[
+            ("manifest.json", manifest.as_bytes()),
+            index_entry,
+            ("subpacks/High/Data.txt", b"shadowed"),
+            ("subpacks/high/data.txt", &data),
+        ]);
+        let (pack, _) = validate_archive_parts(
+            PACK_ID,
+            Version([1, 2, 3]),
+            "high",
+            archive,
+            ContentKey::new(KEY),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            pack.read_file("data.txt").unwrap().as_deref(),
+            Some(b"selected file".as_slice())
+        );
+        assert_eq!(
+            pack.read_file("contents.json").unwrap().as_deref(),
+            Some(index.as_slice())
+        );
+    }
+}
+
+#[test]
+fn selected_subpack_rejects_bad_index_across_folder_spellings() {
+    const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    let manifest =
+        manifest(r#", "subpacks":[{"folder_name":"high","name":"High","memory_tier":1}]"#);
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        ("subpacks/High/CoNTENTS.JSON", b"malformed"),
+        ("subpacks/high/data.txt", b"data"),
+    ]);
+    let mut unreadable = archive.clone();
+    mark_zip_member_unreadable(&mut unreadable, 1);
+    for (archive, expected) in [
+        (archive, AdmissionError::MalformedContentsIndex),
+        (unreadable, AdmissionError::MissingContentsIndex),
+    ] {
+        assert_eq!(
+            validate_archive_parts(
+                PACK_ID,
+                Version([1, 2, 3]),
+                "high",
+                archive,
+                ContentKey::new(KEY),
+                None,
+            )
+            .unwrap_err(),
+            expected,
+        );
+    }
 }
 
 #[test]

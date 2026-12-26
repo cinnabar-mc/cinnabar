@@ -433,7 +433,7 @@ fn admit_index(
     let (keys, root_encrypted) = load_index_keys(
         &pack,
         key.as_ref(),
-        loose_index(loose_indexes.clone(), ""),
+        loose_index(loose_indexes.clone(), MountedSubpack::default()),
         None,
     )?;
     let file_keys = store_file_keys(&mut pack.keys, keys);
@@ -456,55 +456,53 @@ fn admit_index(
             .find(|pack| pack.folder == sub_pack_name)
             .map_or("", |pack| pack.folder.as_str())
     };
-    let mounted = if selected.is_empty()
-        || manifest
-            .subpacks
-            .iter()
-            .any(|pack| pack.folder != selected && pack.folder.eq_ignore_ascii_case(selected))
+    let mounted = MountedSubpack {
+        folder: selected,
+        allow_aliases: key.is_some()
+            && !selected.is_empty()
+            && !manifest
+                .subpacks
+                .iter()
+                .any(|pack| pack.folder != selected && pack.folder.eq_ignore_ascii_case(selected)),
+    };
+    if pack
+        .files
+        .keys()
+        .any(|path| is_subpack_manifest(path) && mounted.logical_path(path).is_some())
     {
-        selected
-    } else {
-        // Keep case-insensitive lookup for a lone declaration, preferring its exact folder.
-        pack.files
-            .keys()
-            .map(Box::as_ref)
-            .chain(loose_indexes.clone().map(|(path, _)| path))
-            .filter_map(subpack_folder)
-            .chain(containers.iter().filter_map(|container| {
-                brarchive_subpack_folder(container.path.strip_prefix(root.as_str())?)
-            }))
-            .filter(|folder| folder.eq_ignore_ascii_case(selected))
-            .min_by_key(|&folder| (folder != selected, folder))
-            .unwrap_or(selected)
-    }
-    .to_owned();
-    if pack.files.keys().any(|path| {
-        is_subpack_manifest(path) && selected_subpack_logical_path(path, &mounted).is_some()
-    }) {
         return Err(AdmissionError::InvalidSubpack);
     }
+    let mut has_loose_aliases = false;
     pack.files.retain(|path, _| {
-        !is_physical_subpack_path(path) || selected_subpack_logical_path(path, &mounted).is_some()
+        let Some(folder) = subpack_folder(path) else {
+            return true;
+        };
+        let keep = mounted.logical_path(path).is_some();
+        has_loose_aliases |= keep && folder != selected;
+        keep
     });
+    if has_loose_aliases {
+        pack.skipped_entries += mounted.dedup_loose_files(&mut pack.files);
+    }
     containers.retain(|container| {
         // Only the selected subpack is mounted, so the others are never decoded.
         container
             .path
             .strip_prefix(root.as_str())
             .and_then(brarchive_subpack_folder)
-            .is_none_or(|folder| !folder.is_empty() && folder == mounted)
+            .is_none_or(|folder| mounted.contains(folder))
     });
     if caches.expand_containers && !containers.is_empty() {
-        expand_brarchives(&mut pack, &containers, &root, &mounted, room)?;
+        expand_brarchives(&mut pack, &containers, &root, mounted, room)?;
     }
-    let (keys, subpack_encrypted) = if mounted.is_empty() || key.is_none() {
+    let (keys, subpack_encrypted) = if selected.is_empty() || key.is_none() {
         (Default::default(), false)
     } else {
         let archived_index = pack.files.iter().find_map(|(path, entry)| {
-            (entry.member.is_some() && is_contents_index(path, &mounted))
+            (entry.member.is_some() && is_contents_index(path, mounted))
                 .then_some((path.as_ref(), Some(entry)))
         });
-        let index = archived_index.or_else(|| loose_index(loose_indexes, &mounted));
+        let index = archived_index.or_else(|| loose_index(loose_indexes, mounted));
         load_index_keys(&pack, key.as_ref(), index, Some(&file_keys))?
     };
     if key.is_some_and(|key| key.requires_encrypted_index) && !root_encrypted && !subpack_encrypted
@@ -513,9 +511,9 @@ fn admit_index(
     }
     let subpack_keys = store_file_keys(&mut pack.keys, keys);
     if !file_keys.is_empty() || !subpack_keys.is_empty() {
-        attach_file_keys(&mut pack.files, &file_keys, &mounted, &subpack_keys);
+        attach_file_keys(&mut pack.files, &file_keys, mounted, &subpack_keys);
     }
-    pack.files = logical_files(&pack.files, &mounted)?;
+    pack.files = logical_files(&pack.files, mounted)?;
     if memory.is_some() {
         pack.sub_pack_name = selected.into();
     }
@@ -626,7 +624,7 @@ fn expand_brarchives(
     pack: &mut ValidatedPack,
     mut containers: &[BrArchiveContainer],
     root: &str,
-    selected: &str,
+    selected: MountedSubpack<'_>,
     room: StackRoom,
 ) -> Result<(), AdmissionError> {
     let mut folded = pack
@@ -683,14 +681,14 @@ fn index_brarchive(
     pack: &mut ValidatedPack,
     folded: &mut HashMap<String, Box<str>>,
     archive: &VerifiedBrArchive,
-    selected: &str,
+    selected: MountedSubpack<'_>,
     room: StackRoom,
 ) -> Result<(), AdmissionError> {
     let directory = &archive.directory;
     // Lookups use the mounted path, without the selected subpack's folder. The folder is held
     // to the same limit because every member's indexed path repeats it.
     let folder = match subpack_folder(directory) {
-        Some(folder) if folder == selected => "subpacks//".len() + folder.len(),
+        Some(folder) if selected.contains(folder) => "subpacks//".len() + folder.len(),
         _ => 0,
     };
     if folder > BRARCHIVE_MAX_PATH_BYTES {
@@ -837,7 +835,7 @@ fn brarchive_container(path: &str) -> Option<(&str, &str)> {
 /// and every other subpack is hidden. The root manifest cannot be shadowed.
 fn logical_files(
     rooted: &HashMap<Box<str>, EntryIndex>,
-    sub_pack_name: &str,
+    selected: MountedSubpack<'_>,
 ) -> Result<HashMap<Box<str>, EntryIndex>, AdmissionError> {
     let mut files = HashMap::with_capacity(rooted.len());
     let mut logical_keys = HashMap::with_capacity(rooted.len());
@@ -847,11 +845,11 @@ fn logical_files(
             logical_keys.insert(path.to_ascii_lowercase(), path.clone());
         }
     }
-    if sub_pack_name.is_empty() {
+    if selected.folder.is_empty() {
         return Ok(files);
     }
     for (path, entry) in rooted {
-        let Some(logical) = selected_subpack_logical_path(path, sub_pack_name) else {
+        let Some(logical) = selected.logical_path(path) else {
             continue;
         };
         if MANIFEST_NAMES
@@ -896,12 +894,52 @@ fn is_subpack_manifest(path: &str) -> bool {
         })
 }
 
-fn selected_subpack_logical_path<'a>(path: &'a str, selected: &str) -> Option<&'a str> {
-    let mut parts = path.splitn(3, '/');
-    let root = parts.next()?;
-    let name = parts.next()?;
-    let logical = parts.next()?;
-    (root.eq_ignore_ascii_case("subpacks") && name == selected).then_some(logical)
+#[derive(Clone, Copy, Default)]
+struct MountedSubpack<'a> {
+    folder: &'a str,
+    allow_aliases: bool,
+}
+
+impl MountedSubpack<'_> {
+    /// Case aliases belong to the selection only when the manifest has no case-only sibling.
+    fn contains(self, folder: &str) -> bool {
+        !self.folder.is_empty()
+            && (folder == self.folder
+                || (self.allow_aliases && folder.eq_ignore_ascii_case(self.folder)))
+    }
+
+    /// Returns the path relative to the selected subpack folder.
+    fn logical_path<'a>(self, path: &'a str) -> Option<&'a str> {
+        let (root, rest) = path.split_once('/')?;
+        let (folder, logical) = rest.split_once('/')?;
+        (root.eq_ignore_ascii_case("subpacks") && self.contains(folder)).then_some(logical)
+    }
+
+    /// Prefers the declared spelling, then the first ZIP entry.
+    fn priority(self, path: &str, entry: &EntryIndex) -> (bool, usize) {
+        (
+            subpack_folder(path) != Some(self.folder),
+            entry.archive_index,
+        )
+    }
+
+    /// Collapses loose aliases before containers can replace them by folded path.
+    fn dedup_loose_files(self, files: &mut HashMap<Box<str>, EntryIndex>) -> usize {
+        let mut winners = HashMap::new();
+        for (path, entry) in files.iter() {
+            if self.logical_path(path).is_some() {
+                let priority = self.priority(path, entry);
+                let winner = winners.entry(path.to_ascii_lowercase()).or_insert(priority);
+                *winner = (*winner).min(priority);
+            }
+        }
+        let before = files.len();
+        files.retain(|path, entry| {
+            self.logical_path(path).is_none()
+                || winners[&path.to_ascii_lowercase()] == self.priority(path, entry)
+        });
+        before - files.len()
+    }
 }
 
 pub(crate) const MANIFEST_NAMES: [&str; 2] = ["manifest.json", "pack_manifest.json"];
