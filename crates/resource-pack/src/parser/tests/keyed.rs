@@ -716,6 +716,8 @@ fn selected_subpack_index_can_be_encrypted_as_a_root_listed_file() {
     let container_path = brarchive_path("subpacks/high");
     for body in [
         br#"{"content":[{"path":"data.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#.as_slice(),
+        br#"{"content":[{"path":"data.txt","key":"abcdefghijklmnopqrstuvwxyz012345"},
+            {"path":"data.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
         b"{\"content\":[{\"path\":\"data.txt\",\"key\":\" 0123456789abcdefghijklmnopqrstuv\"}]}\0pad",
         br#"{"content":null,"content":[null,{},false,
             {"path":null,"key":5},

@@ -282,18 +282,31 @@ fn required_encrypted_pack_preserves_whitespace_padded_legacy_keys() {
 
     const PACK_KEY: &str = "0123456789abcdef";
     const FILE_KEY: &str = "legacy-file-key-24-bytes";
+    const EXACT_KEY: &str = "0123456789abcdefghijklmnopqrstu ";
     let index = encrypted_index(
         PACK_KEY.as_bytes(),
-        format!(r#"{{"content":[{{"path":"data.bin","key":"{FILE_KEY:>32}"}}]}}"#).as_bytes(),
+        format!(
+            r#"{{"content":[{{"path":"data.bin","key":"{FILE_KEY:>32}"}},{{"path":"exact.bin","key":"{EXACT_KEY}"}}]}}"#,
+        )
+        .as_bytes(),
     );
     let mut data = b"legacy asset\0\xff".to_vec();
     encrypt(FILE_KEY.as_bytes(), &mut data);
+    let mut exact = b"byte-exact asset\0\xff".to_vec();
+    encrypt(EXACT_KEY.as_bytes(), &mut exact);
     for advertised in [PACK_KEY.to_owned(), format!("{PACK_KEY:<32}")] {
         let archive = ResourcePackArchive::with_content_key(
             PACK_ID,
             "1.2.3".into(),
             String::new(),
-            pack_zip(PACK_ID, &[("contents.json", &index), ("data.bin", &data)]),
+            pack_zip(
+                PACK_ID,
+                &[
+                    ("contents.json", &index),
+                    ("data.bin", &data),
+                    ("exact.bin", &exact),
+                ],
+            ),
             advertised.into_bytes(),
         );
         let stack = validate_handoff(handoff(vec![archive]).with_required(true));
@@ -301,6 +314,10 @@ fn required_encrypted_pack_preserves_whitespace_padded_legacy_keys() {
         assert_eq!(
             stack.packs()[0].read_file("data.bin").unwrap().as_deref(),
             Some(b"legacy asset\0\xff".as_slice())
+        );
+        assert_eq!(
+            stack.packs()[0].read_file("exact.bin").unwrap().as_deref(),
+            Some(b"byte-exact asset\0\xff".as_slice())
         );
     }
 }

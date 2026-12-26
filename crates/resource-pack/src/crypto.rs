@@ -41,7 +41,7 @@ impl ContentKey {
         Self::from_trimmed(bytes)
     }
 
-    /// Short AES keys use the legacy whitespace rules for listed keys.
+    /// Short AES keys prefer the legacy whitespace rules for listed keys.
     pub(crate) fn is_short(&self) -> bool {
         self.0.len() < 32
     }
@@ -260,16 +260,16 @@ pub(crate) fn contents_file_keys(
     encrypted_file_keys(contents, true)
 }
 
-/// Reads a headerless index after decryption, preserving ordinary file key normalization.
+/// Reads a headerless index after decryption with ordinary index duplicate and key rules.
 pub(crate) fn decrypted_file_keys(body: &[u8]) -> Result<FileKeys, AdmissionError> {
     let contents = parse_decrypted_contents(body).ok_or(AdmissionError::MalformedContentsIndex)?;
-    file_keys(contents, true, ContentKey::from_trimmed)
+    file_keys(contents, false, ContentKey::from_trimmed)
 }
 
-/// Preserves byte-exact keys for current encrypted indexes and trimmed keys for legacy ones.
+/// Legacy envelopes prefer a valid trimmed key but can also list byte-exact keys.
 fn encrypted_file_keys(contents: Contents, legacy: bool) -> Result<FileKeys, AdmissionError> {
     let parse_key = if legacy {
-        ContentKey::from_trimmed
+        |bytes: &[u8]| ContentKey::from_trimmed(bytes).or_else(|| ContentKey::new(bytes))
     } else {
         ContentKey::new
     };
