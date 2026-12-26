@@ -126,9 +126,7 @@ impl WorldStream {
             };
             report.light_results += batch.len();
             self.service_item("light_result", |stream| {
-                for completion in batch {
-                    stream.accept_light_completion(completion);
-                }
+                stream.accept_light_batch(batch);
             });
         }
         if self.service_yield_requested() {
@@ -377,6 +375,24 @@ impl WorldStream {
         let Some(center) = self.authority.terrain().sub_chunk(key) else {
             return CameraMedium::Air;
         };
+        let local_position = std::array::from_fn(|axis| {
+            block[axis].rem_euclid(16) as f32 + position[axis].rem_euclid(1.0)
+        });
+        // The surface sampler consults neighbours only for a liquid in the probe cell.
+        let local = local_position.map(|value| value.floor() as u8);
+        if local.iter().all(|&v| v < 16)
+            && ::meshing::ContributorResolver::resolve_direct(
+                self.mesh_inputs.classifier,
+                self.authority.runtime_assets(),
+                self.authority.network_id_mode(),
+                &center,
+                local,
+            )
+            .liquid_network_value()
+            .is_none()
+        {
+            return CameraMedium::Air;
+        }
         let mut adjacent: [Option<Arc<SubChunk>>; 27] = std::array::from_fn(|_| None);
         for offset @ [dx, dy, dz] in MeshNeighbourhood::liquid_sample_offsets() {
             if offset == [0, 0, 0] {
@@ -402,9 +418,6 @@ impl WorldStream {
                 debug_assert!(inserted);
             }
         }
-        let local_position = std::array::from_fn(|axis| {
-            block[axis].rem_euclid(16) as f32 + position[axis].rem_euclid(1.0)
-        });
         sample_camera_medium(
             self.mesh_inputs.classifier,
             self.authority.runtime_assets(),

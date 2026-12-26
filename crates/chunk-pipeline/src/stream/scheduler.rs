@@ -131,6 +131,7 @@ impl Lane {
 pub(super) struct SchedulerRefresh<const L: usize> {
     previous: [Lane; L],
     view: Option<SchedulerView>,
+    woken_members: HashSet<SubChunkKey>,
     woken: Vec<SubChunkKey>, // nearby work made ready without a new scan record
 }
 
@@ -139,6 +140,7 @@ impl<const L: usize> Default for SchedulerRefresh<L> {
         Self {
             previous: std::array::from_fn(|_| Lane::default()),
             view: None,
+            woken_members: HashSet::new(),
             woken: Vec::new(),
         }
     }
@@ -154,13 +156,14 @@ impl<const L: usize> SchedulerRefresh<L> {
 
     /// Keeps an unexamined key for a later dispatch, even if the camera has moved.
     pub(super) fn requeue_woken(&mut self, key: SubChunkKey) {
-        if !self.woken.contains(&key) {
+        if self.woken_members.insert(key) {
             self.woken.push(key);
         }
     }
 
     /// Drains the keys [`Self::wake_near`] offered since the last dispatch.
     pub(super) fn take_woken(&mut self) -> Vec<SubChunkKey> {
+        self.woken_members.clear();
         std::mem::take(&mut self.woken)
     }
 

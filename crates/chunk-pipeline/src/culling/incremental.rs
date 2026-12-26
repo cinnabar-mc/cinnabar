@@ -67,7 +67,7 @@ pub(super) fn update_incrementally(
     for change in grid.changes_since(scratch.checkpoint.2) {
         match *change {
             GraphChange::Opened(_) => {}
-            GraphChange::Narrowed => scratch.mark_superset(),
+            GraphChange::Narrowed(_) => scratch.mark_superset(),
             GraphChange::Removed(key, cell) => {
                 scratch.forget(grid, key, cell);
                 scratch.mark_superset();

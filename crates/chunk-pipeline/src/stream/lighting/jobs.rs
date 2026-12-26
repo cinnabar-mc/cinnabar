@@ -445,6 +445,27 @@ impl WorldStream {
         )
     }
     pub(in crate::stream) fn accept_light_completion(&mut self, completion: LightCompletion) {
+        self.accept_light_batch([completion]);
+    }
+
+    /// Settles solver dependencies in order and publishes mesh invalidations once per column.
+    pub(in crate::stream) fn accept_light_batch(
+        &mut self,
+        completions: impl IntoIterator<Item = LightCompletion>,
+    ) {
+        let mut fanout = dirty::LightFanout::default();
+        for completion in completions {
+            self.land_light_completion(completion, &mut fanout);
+        }
+        fanout.flush(self, Instant::now(), true);
+    }
+
+    /// Commits a current solve before offering any neighbouring mesh.
+    fn land_light_completion(
+        &mut self,
+        completion: LightCompletion,
+        fanout: &mut dirty::LightFanout,
+    ) {
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("light.completion", key = ?completion.key).entered();
         self.stats.publication_stages.light_jobs_completed = self
@@ -510,16 +531,17 @@ impl WorldStream {
             used_uniform_fast_path,
             light_levels_changed,
             direct_sky_changed,
-            changed_faces,
-            equal_prior,
+            boundary,
+            boundary_prior,
         } = solved;
-        let monotonic_faces = if equal_prior.as_ref().is_some_and(|prior| {
+        let changed_faces = boundary.changed;
+        let monotonic_faces = if boundary_prior.as_ref().is_some_and(|prior| {
             prior.matches(
                 self.lighting.store.light(completion.key),
                 self.lighting.sections.direct_sky(completion.key),
             )
         }) {
-            [true; 6]
+            boundary.monotonic
         } else {
             self.monotonic_light_faces(completion.key, &replacement, direct_sky.as_ref())
         };
@@ -555,6 +577,7 @@ impl WorldStream {
             self.stats.max_light_duration = self.stats.max_light_duration.max(completion.duration);
             self.stats.accepted_light_jobs = self.stats.accepted_light_jobs.saturating_add(1);
             self.stats.noop_light_jobs = self.stats.noop_light_jobs.saturating_add(1);
+            fanout.add(self, completion.key, 0, false);
             self.finish_accepted_light_completion_with_dominance(
                 completion.key,
                 completion.identity.batch_id,
@@ -589,6 +612,7 @@ impl WorldStream {
             self.stats.accepted_light_jobs = self.stats.accepted_light_jobs.saturating_add(1);
             self.stats.provenance_only_light_jobs =
                 self.stats.provenance_only_light_jobs.saturating_add(1);
+            fanout.add(self, completion.key, 0, false);
             self.finish_accepted_light_completion_with_dominance(
                 completion.key,
                 completion.identity.batch_id,
@@ -623,13 +647,12 @@ impl WorldStream {
         self.stats.accepted_light_jobs = self.stats.accepted_light_jobs.saturating_add(1);
         self.stats.value_changed_light_jobs = self.stats.value_changed_light_jobs.saturating_add(1);
         self.stats.light_mesh_invalidations = self.stats.light_mesh_invalidations.saturating_add(1);
-        self.mark_changed_light_mesh_dependents(
+        fanout.add(
+            self,
             completion.key,
-            changed_faces,
-            Instant::now(),
+            boundary.meshes,
             completion.identity.urgent,
         );
-
         self.finish_accepted_light_completion_with_dominance(
             completion.key,
             completion.identity.batch_id,
@@ -662,6 +685,9 @@ impl WorldStream {
             urgent,
             [false; 6],
         );
+        let mut fanout = dirty::LightFanout::default();
+        fanout.add(self, key, 0, false);
+        fanout.flush(self, Instant::now(), true);
     }
     fn finish_accepted_light_completion_with_dominance(
         &mut self,
@@ -735,19 +761,6 @@ impl WorldStream {
             }
             if invalidated.contains(&neighbour) {
                 self.mark_light_dirty_exact_with_priority(neighbour, urgent);
-            }
-        }
-        // Geometry dispatch checks each notified key after all accepted light invalidations.
-        let observed = self.mesh.wait_profile.as_ref().map(|_| Instant::now());
-        for dependent in key.mesh_neighbourhood_dependents() {
-            if self.mesh.mesh_jobs.pending.contains_key(&dependent) {
-                self.mesh
-                    .mesh_jobs
-                    .notify_deferred(RESIDENT_MESH_LANE, dependent);
-                self.mesh.mesh_jobs.refresh.wake_near(dependent);
-                if let Some(now) = observed {
-                    self.observe_mesh_arrival(dependent, now, Some(key));
-                }
             }
         }
     }

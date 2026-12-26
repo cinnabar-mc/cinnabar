@@ -308,8 +308,11 @@ impl ActorStore {
         self.local_feed.local_view_dirty |=
             self.hands.local_equipment_count != feed.equipment_count;
         self.hands.local_equipment_count = feed.equipment_count;
-        self.local_feed.local_view_dirty |= self.hands.local_slot_ids != feed.slot_network_ids;
-        self.hands.local_slot_ids = feed.slot_network_ids;
+        if self.hands.local_slot_ids != feed.slot_network_ids {
+            self.local_feed.local_view_dirty = true;
+            self.hands.local_slot_ids = feed.slot_network_ids;
+            self.hands.local_slot_items = None;
+        }
         self.hands.local_held_network_ids = feed.held_network_ids;
         self.hands.local_main_metadata = feed.main_hand_metadata;
         self.hands.local_held_variants = feed.held_variants;
@@ -352,6 +355,8 @@ impl ActorStore {
             } = &mut actor.kind
                 && *current_uuid != uuid
             {
+                self.roster.ready_appearances.changed(*current_uuid);
+                self.roster.ready_appearances.changed(uuid);
                 *current_uuid = uuid;
                 *current_username = std::sync::Arc::clone(&username);
                 changed = true;
@@ -423,6 +428,7 @@ impl ActorStore {
         self.unique_to_runtime.insert(unique_id, runtime_id);
         self.effect_members.update(&mut actor);
         self.bind_actor_seat(&actor);
+        self.roster.ready_appearances.changed(uuid);
         self.actors.insert(runtime_id, actor);
         self.apply_pending_local_health(runtime_id);
         self.apply_pending_local_death(runtime_id);
@@ -825,6 +831,9 @@ impl ActorStore {
         self.animation.set_pack(assets);
         // Cinnabar live reload also rebinds actors already present in the world.
         for actor in self.actors.values() {
+            if let ActorKind::Player { uuid, .. } = &actor.kind {
+                self.roster.ready_appearances.changed(*uuid);
+            }
             self.animation
                 .insert(self.session_id, self.dimension, actor);
         }

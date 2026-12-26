@@ -12,6 +12,25 @@ struct HeldLookups<'a> {
     attack: Option<&'a protocol::ItemAttackTiming>,
 }
 
+impl LocalHands {
+    /// Slot changes clear the cache. A registry replacement invalidates unchanged IDs too.
+    fn slot_items(
+        &mut self,
+        items: &crate::item::ItemStateStore,
+    ) -> std::sync::Arc<actor_animation::SlotItems> {
+        use std::sync::Arc;
+        let registry = items.presentation_generation();
+        if let Some((generation, slots)) = &self.local_slot_items
+            && Arc::ptr_eq(generation, registry)
+        {
+            return Arc::clone(slots);
+        }
+        let slots = Arc::new(slot_items(items, &self.local_slot_ids));
+        self.local_slot_items = Some((Arc::clone(registry), Arc::clone(&slots)));
+        slots
+    }
+}
+
 impl ActorStore {
     /// Local torso and leg ticks follow this simulation identity rather than the remote actor clock.
     pub(crate) fn set_local_motion_authority(
@@ -239,11 +258,7 @@ impl ActorStore {
             let air_block_network_id = self.facts.air_block_network_id;
             let local_hands = self.hands.local_hands.clone();
             let local_equipment_count = self.hands.local_equipment_count;
-            let slot_items = slot_items(&self.items, &self.hands.local_slot_ids);
-            if *self.hands.local_slot_items != slot_items {
-                self.hands.local_slot_items = std::sync::Arc::new(slot_items);
-            }
-            let local_slot_items = std::sync::Arc::clone(&self.hands.local_slot_items);
+            let local_slot_items = self.hands.slot_items(&self.items);
             let local_held_network_ids = self.hands.local_held_network_ids;
             let local_item_use = self.hands.local_item_use;
             let local_main_metadata = self.hands.local_main_metadata;
@@ -521,11 +536,18 @@ fn worn_armor(
     snapshot.map_or_else(Default::default, |armor| armor.pieces().map(piece))
 }
 
+#[cfg(test)]
+thread_local! {
+    static SLOT_ITEM_REBUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Names what the local player's own slots hold.
 fn slot_items(
     items: &crate::item::ItemStateStore,
     ids: &crate::LocalSlotIds,
 ) -> actor_animation::SlotItems {
+    #[cfg(test)]
+    SLOT_ITEM_REBUILDS.set(SLOT_ITEM_REBUILDS.get() + 1);
     let name = |id: i32| {
         (id != 0)
             .then(|| items.identifier_for_network_id(id))
@@ -555,6 +577,55 @@ fn rider_contexts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_names_rebuild_once_per_slot_or_registry_change() {
+        use crate::actor_store::local_tests::local_feed;
+        use protocol::test_support::items::named_empty_item_registry;
+
+        let mut store = ActorStore::new(1, 0);
+        store.exclude_remote_state_for(1);
+        let mut feed = local_feed(0.0, 0.0);
+        feed.slot_network_ids.armor[0] = store.item_network_id("minecraft:iron_helmet").unwrap();
+        feed.slot_network_ids.hotbar[3] = store.item_network_id("minecraft:iron_sword").unwrap();
+        feed.slot_network_ids.inventory[7] = store.item_network_id("minecraft:apple").unwrap();
+
+        let check = |store: &mut ActorStore, feed: &LocalPlayerFeed| {
+            let expected = slot_items(&store.items, &feed.slot_network_ids);
+            let before = SLOT_ITEM_REBUILDS.get();
+            store.sync_local_player(1, 1, feed);
+            let slots = store.hands.slot_items(&store.items);
+            assert_eq!(*slots, expected);
+            for _ in 0..4 {
+                store.sync_local_player(1, 1, feed);
+                let again = store.hands.slot_items(&store.items);
+                assert!(std::sync::Arc::ptr_eq(&slots, &again));
+            }
+            assert_eq!(SLOT_ITEM_REBUILDS.get(), before + 1);
+            slots
+        };
+        let first = check(&mut store, &feed);
+        assert_eq!(first.armor[0].as_deref(), Some("minecraft:iron_helmet"));
+        assert_eq!(first.hotbar[3].as_deref(), Some("minecraft:iron_sword"));
+        assert_eq!(first.inventory[7].as_deref(), Some("minecraft:apple"));
+
+        let bread = store.item_network_id("minecraft:bread").unwrap();
+        feed.slot_network_ids.inventory[7] = bread;
+        let changed = check(&mut store, &feed);
+        assert_eq!(changed.inventory[7].as_deref(), Some("minecraft:bread"));
+
+        let registry = named_empty_item_registry("fixture:loaf", bread.try_into().unwrap(), false);
+        assert!(store.seed_item_registry(registry));
+        let remapped = check(&mut store, &feed);
+        assert_eq!(remapped.inventory[7].as_deref(), Some("fixture:loaf"));
+
+        store.items.clear();
+        assert_eq!(
+            *check(&mut store, &feed),
+            actor_animation::SlotItems::default()
+        );
+    }
+
     #[test]
     fn review_riding_contexts_visit_each_link_once_and_retain_missing_riders() {
         let visits = std::cell::Cell::new(0);

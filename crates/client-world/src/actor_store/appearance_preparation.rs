@@ -1,6 +1,6 @@
 //! Publishes an actor's pixels, cape and model together after immutable worker preparation.
 use super::{ActorKind, ActorStore, PlayerProfile, PlayerSkin, retained_skin_bytes};
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Maximum appearances published per frame to smooth bursts; the local player publishes first.
@@ -10,9 +10,26 @@ pub(crate) const MAX_APPEARANCES_PUBLISHED_PER_FRAME: usize = 8;
 pub(super) struct ReadyAppearances {
     pub(super) profiles: HashMap<[u8; 16], PlayerProfile>,
     bytes: usize,
+    dirty: HashSet<[u8; 16]>,
+    #[cfg(test)]
+    pub(super) visits: usize,
 }
 
 impl ReadyAppearances {
+    /// Rechecks only the final profile and actor for a UUID after a burst of changes.
+    pub(super) fn changed(&mut self, uuid: [u8; 16]) {
+        self.dirty.insert(uuid);
+    }
+
+    /// A vanished unpublished identity has no retained appearance to release.
+    pub(super) fn retired(&mut self, uuid: [u8; 16]) {
+        if self.profiles.contains_key(&uuid) {
+            self.changed(uuid);
+        } else {
+            self.dirty.remove(&uuid);
+        }
+    }
+
     /// Admits a prepared first appearance, a retained replacement, or an unlisted default.
     pub(super) fn admits(
         &self,
@@ -37,78 +54,96 @@ impl ActorStore {
     /// Publishes bounded ready profiles, retaining old replacements until a tick.
     /// First appearances may publish without a tick; retained bytes have their own ceiling.
     pub(crate) fn prepare_appearances(&mut self, tick: bool) {
-        if !self.animation.has_skin_preparation() {
+        let ready = &mut self.roster.ready_appearances;
+        if !self.animation.has_skin_preparation()
+            || (!tick && ready.dirty.is_empty() && !self.animation.skin_preparation_pending())
+        {
             return;
         }
         self.animation.begin_skin_preparation();
-        let ready = &mut self.roster.ready_appearances;
-        ready.profiles.retain(|uuid, profile| {
-            let present = self.roster.players.get(uuid).or_else(|| self.roster.unlisted_players.get(uuid))
-                .is_some_and(|current| current.unique_id == profile.unique_id)
-                && self.unique_to_runtime.get(&profile.unique_id)
-                    .and_then(|runtime| self.actors.get(runtime))
-                    .is_some_and(|actor| matches!(&actor.kind, ActorKind::Player { uuid: current, .. } if current == uuid));
-            if !present { ready.bytes -= retained_skin_bytes(&profile.skin); }
-            present
-        });
+        let profile_for = |uuid: &[u8; 16]| {
+            self.roster
+                .players
+                .get(uuid)
+                .or_else(|| self.roster.unlisted_players.get(uuid))
+        };
+        let runtime_for = |uuid: &[u8; 16], unique_id: i64| {
+            let runtime = *self.unique_to_runtime.get(&unique_id)?;
+            let actor = self.actors.get(&runtime)?;
+            matches!(&actor.kind, ActorKind::Player { uuid: current, .. } if current == uuid)
+                .then_some(runtime)
+        };
+        // Release stale charges before applying the frame's byte budget.
+        for uuid in &ready.dirty {
+            if let Some(previous) = ready.profiles.get(uuid)
+                && (profile_for(uuid).is_none_or(|profile| profile.unique_id != previous.unique_id)
+                    || runtime_for(uuid, previous.unique_id).is_none())
+            {
+                ready.bytes -= retained_skin_bytes(&previous.skin);
+                ready.profiles.remove(uuid);
+            }
+        }
+        // Every pass through the worker cache must keep published custom sources pinned.
         for profile in ready.profiles.values() {
             if let Some(source) = geometry_source(profile) {
                 self.animation.request_skin_preparation(source);
             }
         }
-        let local = self.remote_state_excluded_runtime_id;
-        let actors = local
+        let local = self
+            .remote_state_excluded_runtime_id
             .and_then(|runtime| self.actors.get(&runtime))
-            .into_iter()
-            .chain(
-                self.actors
-                    .values()
-                    .filter(|actor| Some(actor.runtime_id) != local),
-            );
+            .and_then(|actor| match &actor.kind {
+                ActorKind::Player { uuid, .. } => Some(*uuid),
+                _ => None,
+            });
         let mut published = 0;
-        for actor in actors {
-            let ActorKind::Player { uuid, .. } = &actor.kind else {
-                continue;
+        let mut pending = |uuid: &[u8; 16]| {
+            #[cfg(test)]
+            {
+                ready.visits += 1;
+            }
+            let Some(profile) = profile_for(uuid) else {
+                return false;
             };
-            let Some(profile) = self
-                .roster
-                .players
-                .get(uuid)
-                .or_else(|| self.roster.unlisted_players.get(uuid))
-                .filter(|profile| profile.unique_id == actor.unique_id)
-            else {
-                continue;
+            let Some(runtime) = runtime_for(uuid, profile.unique_id) else {
+                return false;
             };
-            let previous_source = ready.profiles.get(uuid).and_then(geometry_source);
+            let previous = ready.profiles.get(uuid);
+            let previous_source = previous.and_then(geometry_source);
             let prepared = geometry_source(profile).is_none_or(|source| {
                 self.animation
                     .request_replacing_skin_preparation(source, previous_source)
             });
-            let previous = ready.profiles.get(uuid);
+            let unchanged =
+                previous.is_some_and(|previous| same_profile_allocation(previous, profile));
             if !prepared
                 || published >= MAX_APPEARANCES_PUBLISHED_PER_FRAME
-                || previous
-                    .is_some_and(|previous| !tick || same_profile_allocation(previous, profile))
+                || unchanged
+                || (previous.is_some() && !tick)
             {
-                // A re-added rig still needs the published model before its first tick.
-                if let Some(previous) = previous {
-                    self.animation
-                        .sync_skin_model(actor.runtime_id, geometry_source(previous));
+                if previous.is_some() {
+                    self.animation.sync_skin_model(runtime, previous_source);
                 }
-                continue;
+                return !prepared || !unchanged;
             }
             let bytes = ready
                 .bytes
                 .saturating_sub(previous.map_or(0, |p| retained_skin_bytes(&p.skin)))
                 .saturating_add(retained_skin_bytes(&profile.skin));
             if bytes > self.roster.max_player_skin_bytes {
-                continue;
+                return true;
             }
             ready.bytes = bytes;
             ready.profiles.insert(*uuid, profile.clone());
             self.animation
-                .sync_skin_model(actor.runtime_id, geometry_source(profile));
+                .sync_skin_model(runtime, geometry_source(profile));
             published += 1;
+            false
+        };
+        let local = local.filter(|uuid| ready.dirty.remove(uuid) && pending(uuid));
+        ready.dirty.retain(pending);
+        if let Some(uuid) = local {
+            ready.dirty.insert(uuid);
         }
         self.animation.submit_skin_preparation();
     }

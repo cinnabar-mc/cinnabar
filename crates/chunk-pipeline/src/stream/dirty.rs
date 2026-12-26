@@ -1,5 +1,8 @@
 use super::*;
 
+/// One halo bit above and below the source heights.
+const COLUMN_HEIGHTS: i32 = u64::BITS as i32 - 2;
+
 /// Dependency facts stay valid while the section's blocks and asset registry stay the same.
 pub(super) struct RegisteredMeshDependencies {
     #[cfg(test)]
@@ -156,17 +159,79 @@ impl WorldStream {
             NeighbourReach::ALL,
             None,
         );
-        self.mark_changed_sources_with_mesh_dirty_priority(
-            sources,
-            preexpanded_dirty,
-            now,
-            ChangeScope {
-                urgent: false,
-                relight: false,
-                reach: NeighbourReach::ALL,
-                cells: None,
-            },
-        );
+        let mut dirty = preexpanded_dirty.into_iter().collect::<BTreeSet<_>>();
+        let mut columns = BTreeMap::<_, Vec<_>>::new();
+        for key in &sources {
+            columns.entry(key.chunk()).or_default().push(key.y);
+        }
+        for (column, heights) in columns {
+            if self.far_terrain_enabled() {
+                self.note_far_change(column);
+            }
+            let highest = *heights.last().expect("source column");
+            if let Some(chunk) = self.authority.terrain().chunk(column) {
+                for (y, _) in chunk.sub_chunks().take_while(|(y, _)| *y < highest) {
+                    let key = SubChunkKey::from_chunk(column, y);
+                    if self.residency.resident.contains(&key)
+                        && self
+                            .current_mesh_dependency_mask(key)
+                            .is_none_or(|mask| mask.seasonal_foliage)
+                    {
+                        dirty.insert(key);
+                    }
+                }
+            }
+            let mut remaining = heights.as_slice();
+            while let Some(&base) = remaining.first() {
+                let count = remaining.partition_point(|y| y.abs_diff(base) < COLUMN_HEIGHTS as u32);
+                let bits = remaining[..count]
+                    .iter()
+                    .fold(0_u64, |bits, y| bits | (2 << (y - base)));
+                remaining = &remaining[count..];
+                self.expand_column_dirty(SubChunkKey::from_chunk(column, base), bits, &mut dirty);
+            }
+        }
+        self.invalidate_changed_meshes(sources, dirty, now, false);
+    }
+
+    /// Combines vertically adjacent sources before consulting any resident dependency.
+    fn expand_column_dirty(&self, base: SubChunkKey, bits: u64, dirty: &mut BTreeSet<SubChunkKey>) {
+        let origin = SubChunkKey::new(0, 0, 0, 0);
+        let mut liquids = [0_u64; 9];
+        for offset in origin.liquid_mesh_dependents() {
+            let column = ((offset.x + 1) * 3 + offset.z + 1) as usize;
+            liquids[column] |= match offset.y {
+                -1 => bits >> 1,
+                0 => bits,
+                _ => bits << 1,
+            };
+        }
+        let halo = bits | bits >> 1 | bits << 1;
+        for (column, liquid) in liquids.into_iter().enumerate() {
+            let dx = column as i32 / 3 - 1;
+            let dz = column as i32 % 3 - 1;
+            let faces = match dx.abs() + dz.abs() {
+                0 => halo,
+                1 => bits,
+                _ => 0,
+            };
+            let mut remaining = halo;
+            while remaining != 0 {
+                let y = remaining.trailing_zeros();
+                remaining &= remaining - 1;
+                let Some(key) = offset_sub_chunk_key(base, [dx, y as i32 - 1, dz]) else {
+                    continue;
+                };
+                if faces & (1 << y) != 0
+                    || (self.residency.resident.contains(&key)
+                        && self.current_mesh_dependency_mask(key).is_none_or(|mask| {
+                            mask.diagonal_ao || (mask.liquid && liquid & (1 << y) != 0)
+                        }))
+                {
+                    dirty.insert(key);
+                }
+            }
+        }
     }
     pub(super) fn mark_changed_sources_with_mesh_dirty(
         &mut self,
@@ -260,6 +325,17 @@ impl WorldStream {
                 }
             }
         }
+        self.invalidate_changed_meshes(sources, dirty, now, urgent);
+    }
+
+    /// Own changes also retire sections that disappeared or became air.
+    fn invalidate_changed_meshes(
+        &mut self,
+        sources: BTreeSet<SubChunkKey>,
+        dirty: BTreeSet<SubChunkKey>,
+        now: Instant,
+        urgent: bool,
+    ) {
         for dependent in dirty {
             // Only resident, non-empty neighbours sample this source; own changes still apply.
             if !sources.contains(&dependent)
@@ -426,6 +502,7 @@ impl WorldStream {
             }
         }
     }
+    #[cfg(test)]
     pub(super) fn mark_changed_light_mesh_dependents(
         &mut self,
         source: SubChunkKey,
@@ -433,28 +510,27 @@ impl WorldStream {
         now: Instant,
         urgent: bool,
     ) {
-        for dependent in source.mesh_neighbourhood_dependents() {
-            let dx = dependent.x - source.x;
-            let dy = dependent.y - source.y;
-            let dz = dependent.z - source.z;
-            let samples_changed_light = (dx == 0 || changed_faces[usize::from(dx > 0)])
-                && (dy == 0 || changed_faces[2 + usize::from(dy > 0)])
-                && (dz == 0 || changed_faces[4 + usize::from(dz > 0)]);
-            if samples_changed_light
-                && (urgent
-                    || self
-                        .retention
-                        .edge_meshes
-                        .get(&dependent.chunk())
-                        .is_none_or(|heights| !heights.contains(&dependent.y)))
-                && self.residency.resident.contains(&dependent)
-                && self.authority.terrain().sub_chunk(dependent).is_some()
-                && !self.has_settled_air_publication(dependent)
-            {
-                self.invalidate_mesh_with_priority(dependent, now, urgent);
-            }
+        let mut batch = LightFanout::default();
+        batch.add(self, source, synthetic_face_mask(changed_faces), urgent);
+        batch.flush(self, now, false);
+    }
+
+    /// Urgent changes also reach retained edge meshes.
+    fn apply_light_target(&mut self, key: SubChunkKey, now: Instant, urgent: bool) {
+        if (urgent
+            || self
+                .retention
+                .edge_meshes
+                .get(&key.chunk())
+                .is_none_or(|heights| !heights.contains(&key.y)))
+            && self.residency.resident.contains(&key)
+            && self.authority.terrain().contains_sub_chunk(key)
+            && !self.has_settled_air_publication(key)
+        {
+            self.invalidate_mesh_with_priority(key, now, urgent);
         }
     }
+
     /// Pending work takes its snapshot at dispatch, so repeated invalidations need one record.
     pub(super) fn invalidate_mesh_with_priority(
         &mut self,
@@ -543,4 +619,118 @@ impl WorldStream {
         }
         self.retain_mesh_changes(|change| !matches!(change, WorldMeshChange::Upsert { .. }));
     }
+}
+
+/// One column of solved sections, with a spare bit above and below for the halo.
+#[derive(Default)]
+pub(super) struct LightFanout {
+    top: Option<SubChunkKey>,
+    settled: u64,
+    changed: [u64; 9],
+    urgent: [u64; 9],
+}
+
+impl LightFanout {
+    /// Coalesces a descending column batch, flushing first if a different column arrives.
+    pub(super) fn add(
+        &mut self,
+        stream: &mut WorldStream,
+        key: SubChunkKey,
+        mut mask: u32,
+        urgent: bool,
+    ) {
+        if self.top.is_some_and(|top| {
+            top.chunk() != key.chunk()
+                || !(0..i64::from(COLUMN_HEIGHTS)).contains(&(i64::from(top.y) - i64::from(key.y)))
+        }) {
+            self.flush(stream, Instant::now(), true);
+        }
+        let top = *self.top.get_or_insert(key);
+        let y = COLUMN_HEIGHTS - (top.y - key.y);
+        self.settled |= 1 << y;
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let column = i / 9 * 3 + i % 3;
+            let bit = 1 << (y - 1 + (i / 3 % 3) as i32);
+            self.changed[column] |= bit;
+            if urgent {
+                self.urgent[column] |= bit;
+            }
+        }
+    }
+
+    /// Visits each overlapping halo once, in the first source's X/Y/Z order.
+    fn visit_targets(&self, mut visit: impl FnMut(i32, i32, i32)) {
+        let mut remaining = self.settled;
+        let mut visited = 0_u64;
+        while remaining != 0 {
+            let center = remaining.ilog2();
+            remaining ^= 1 << center;
+            let band = 7_u64 << (center - 1);
+            let fresh = band & !visited;
+            visited |= band;
+            for dx in -1..=1 {
+                let mut heights = fresh;
+                while heights != 0 {
+                    let y = heights.trailing_zeros() as i32;
+                    heights &= heights - 1;
+                    for dz in -1..=1 {
+                        visit(dx, y, dz);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Each target sees the union of changed cells and the highest contributing priority.
+    pub(super) fn flush(&mut self, stream: &mut WorldStream, now: Instant, notify: bool) {
+        let Some(top) = self.top else { return };
+        self.visit_targets(|dx, y, dz| {
+            let Some(key) = offset_sub_chunk_key(top, [dx, y - COLUMN_HEIGHTS, dz]) else {
+                return;
+            };
+            let column = ((dx + 1) * 3 + dz + 1) as usize;
+            let bit = 1_u64 << y;
+            if self.changed[column] & bit != 0 {
+                stream.apply_light_target(key, now, self.urgent[column] & bit != 0);
+            }
+            if !notify || !stream.mesh.mesh_jobs.pending.contains_key(&key) {
+                return;
+            }
+            stream
+                .mesh
+                .mesh_jobs
+                .notify_deferred(RESIDENT_MESH_LANE, key);
+            stream.mesh.mesh_jobs.refresh.wake_near(key);
+            if stream.mesh.wait_profile.is_some() {
+                for dy in -1..=1 {
+                    if (1..=COLUMN_HEIGHTS).contains(&(y + dy))
+                        && self.settled & (1 << (y + dy)) != 0
+                        && let Some(source) =
+                            offset_sub_chunk_key(top, [0, y - COLUMN_HEIGHTS + dy, 0])
+                    {
+                        stream.observe_mesh_arrival(key, now, Some(source));
+                    }
+                }
+            }
+        });
+        *self = Self::default();
+    }
+}
+
+/// Legacy synthetic completions specify only faces, including every intersection.
+#[cfg(test)]
+pub(super) fn synthetic_face_mask(faces: [bool; 6]) -> u32 {
+    let mut mask = 0;
+    for i in 0..27 {
+        if [i / 9, i / 3 % 3, i % 3]
+            .into_iter()
+            .enumerate()
+            .all(|(axis, step)| step == 1 || faces[2 * axis + step / 2])
+        {
+            mask |= 1 << i;
+        }
+    }
+    mask
 }

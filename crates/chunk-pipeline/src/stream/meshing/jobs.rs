@@ -105,19 +105,17 @@ impl WorldStream {
         };
         // Fresh and woken nearby keys compete beside the lanes without leaving them, so lane
         // rotation is unchanged and a blocked neighbour keeps its deferral.
+        let mut already_probed: HashSet<_> = resident_candidates
+            .iter()
+            .map(|(candidate, _, _)| candidate.key)
+            .collect();
         for key in woken {
-            if !resident_candidates
-                .iter()
-                .any(|(candidate, _, _)| candidate.key == key)
+            if already_probed.insert(key)
                 && let Some(candidate) = probe(key)
             {
                 resident_candidates.push(candidate);
             }
         }
-        let mut already_probed: HashSet<_> = resident_candidates
-            .iter()
-            .map(|(candidate, _, _)| candidate.key)
-            .collect();
         if view.startup_center.is_none() {
             resident_candidates.extend(self.mesh_retry_candidates(view, &already_probed));
         }
@@ -147,21 +145,24 @@ impl WorldStream {
         let mut notification_budget = MAX_PENDING_SCHEDULER_SCANS_PER_POLL;
         let mut seen = HashSet::new();
         loop {
-            if dispatched < worker_budget && (!examined || !self.poll_budget_exhausted()) {
-                let other_best = self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
-                    .ready
-                    .peek()
-                    .copied()
-                    .into_iter()
-                    .chain(probed.peek().map(|(candidate, _, _)| *candidate))
-                    .max();
-                self.promote_mesh_dependency_wakeups(
-                    view,
-                    &already_probed,
-                    other_best,
-                    &mut notification_budget,
-                );
-            }
+            let promoted =
+                if dispatched < worker_budget && (!examined || !self.poll_budget_exhausted()) {
+                    let other_best = self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                        .ready
+                        .peek()
+                        .copied()
+                        .into_iter()
+                        .chain(probed.peek().map(|(candidate, _, _)| *candidate))
+                        .max();
+                    self.promote_mesh_dependency_wakeups(
+                        view,
+                        &already_probed,
+                        other_best,
+                        &mut notification_budget,
+                    )
+                } else {
+                    None
+                };
             // The ready lane yields in rank order beside the probed candidates, one pop at a
             // time, so work this call cannot dispatch stays queued rather than cycling through.
             let ready_first = ready_pops < MAX_PENDING_SCHEDULER_SCANS_PER_POLL
@@ -251,7 +252,15 @@ impl WorldStream {
                 }
                 continue;
             }
-            examined = true;
+            // An expired poll gets one FIFO attempt without sacrificing a ready dispatch
+            // when that retry cannot fit. The remaining FIFO entries are already requeued.
+            if origin == MeshCandidateOrigin::Retry
+                && seen.len() > 1
+                && self.poll_budget_exhausted()
+            {
+                continue;
+            }
+            examined |= origin != MeshCandidateOrigin::Retry;
             self.mesh
                 .mesh_jobs
                 .consume_dependency_notification(RESIDENT_MESH_LANE, key);
@@ -277,13 +286,10 @@ impl WorldStream {
                 }
                 continue;
             };
-            let overlays = self.overlay_hosts(key);
-            let Some(mut output_permit) = self.mesh.mesh_memory.try_admit(
-                &center,
-                self.authority.runtime_assets(),
-                self.authority.network_id_mode(),
-                overlays.count(),
-            ) else {
+            let Some(admission) = promoted
+                .filter(|admission| admission.key == key)
+                .or_else(|| self.admit_mesh(key, &center))
+            else {
                 self.mesh.mesh_jobs.retries.block(key, pending.revision);
                 if origin == MeshCandidateOrigin::Queued {
                     self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
@@ -292,7 +298,10 @@ impl WorldStream {
                 }
                 continue;
             };
-            let snapshot = self.mesh_snapshot_with_overlays(key, center, light_halo, overlays);
+            examined = true;
+            let mut output_permit = admission.permit;
+            let snapshot =
+                self.mesh_snapshot_with_overlays(key, center, light_halo, admission.overlays);
             self.mesh.mesh_jobs.remove_pending(&key);
             let job = MeshJob::new(pending.revision, pending.urgent);
             let cancelled = job.cancellation();
@@ -316,11 +325,22 @@ impl WorldStream {
                 let source = Arc::clone(&snapshot.center);
                 let biome_sources = snapshot.biomes.clone();
                 let light_halo = snapshot.light_halo.clone();
-                let biome = biome_records.record(&biome_sources);
+                let biome = std::cell::LazyCell::new(|| biome_records.record(&biome_sources));
                 let mesh = if cancelled.load(Ordering::Acquire) {
                     ChunkMesh::default()
                 } else {
-                    snapshot.mesh(classifier, &runtime_assets, network_id_mode, &biome, &mut scratch.mesh)
+                    snapshot.mesh_with_tint(
+                        classifier,
+                        &runtime_assets,
+                        network_id_mode,
+                        || biome.uniform_tint_index().is_none(),
+                        &mut scratch.mesh,
+                    )
+                };
+                let biome = if mesh.is_empty() && mesh.terrain_markers().is_empty() {
+                    PackedBiomeRecord::fallback()
+                } else {
+                    (*biome).clone()
                 };
                 let dependency_mask = if cancelled.load(Ordering::Acquire) {
                     MeshDependencyMask::default()

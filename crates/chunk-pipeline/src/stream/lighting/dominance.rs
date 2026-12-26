@@ -22,6 +22,16 @@ impl WorldStream {
             }
             None => return [false; 6],
         };
+        if previous_direct.is_none_or(|mask| matches!(mask.as_ref(), DirectSkyMask::Uniform(false)))
+            && [LightChannel::Block, LightChannel::Sky]
+                .into_iter()
+                .all(|channel| {
+                    previous.channel(channel).is_uniform()
+                        && previous.get(channel, 0, 0, 0) == Some(0)
+                })
+        {
+            return [true; 6];
+        }
         let uniform_channels =
             [LightChannel::Block, LightChannel::Sky]
                 .into_iter()

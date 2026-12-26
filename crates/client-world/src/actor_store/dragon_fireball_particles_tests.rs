@@ -119,3 +119,17 @@ fn invalid_trail_origins_are_skipped_without_removing_the_actor() {
     store.advance_dragon_fireball_particles();
     assert_eq!(store.take_particle_effects().len(), 1);
 }
+
+#[test]
+fn replacing_a_runtime_moves_it_between_effect_indexes() {
+    let mut store = store();
+    assert!(store.effect_members.dragon_fireballs.contains(&7));
+    store.apply(1, 2, fireball("minecraft:area_effect_cloud"));
+    assert!(store.effect_members.dragon_fireballs.is_empty());
+    assert!(store.effect_members.clouds.contains(&7));
+    store.apply(1, 3, fireball("minecraft:ender_dragon"));
+    assert!(store.effect_members.clouds.is_empty());
+    assert!(store.effect_members.dragons.contains(&7));
+    store.reset_dimension(1, 4, 2);
+    assert!(store.effect_members.dragons.is_empty());
+}

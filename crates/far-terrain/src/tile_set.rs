@@ -5,9 +5,8 @@ use std::{collections::BTreeMap, sync::Arc, time::Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
-    ColumnPos, ColumnSummary, EncodedSummary, SummaryBudget, SummaryStore, SurfaceColumn,
-    SurfacePalette, SurfaceResolver, TerrainForm, TileCoverage, TileGrid, TileKey, TileLimits,
-    TileMesh, TileView,
+    ColumnPos, ColumnSummary, EncodedSummary, SummaryBudget, SummaryStore, SurfacePalette,
+    SurfaceResolver, TerrainForm, TileCoverage, TileGrid, TileKey, TileLimits, TileMesh, TileView,
     config::{
         DETAIL_STEPS, LEVEL_COUNT, MAX_TILE_BUILDS, TILE_BUILD_BYTES_PER_UPDATE,
         TILE_BUILD_COLUMNS_PER_UPDATE, TILE_REBUILD_INTERVAL,
@@ -49,18 +48,14 @@ impl TileBuild {
     #[must_use]
     pub fn run(self) -> (Sender<BuiltTile>, BuiltTile) {
         let mut resolver = SurfaceResolver::new(&self.palette).with_form(self.form);
-        let surfaces: Vec<(ColumnPos, SurfaceColumn)> = self
-            .columns
-            .into_iter()
-            .filter_map(|(pos, encoded)| {
-                let summary = ColumnSummary::decode_verified(&encoded)?;
-                Some((pos, resolver.column(&summary)))
-            })
-            .collect();
+        let surfaces = self.columns.into_iter().filter_map(|(pos, encoded)| {
+            let summary = ColumnSummary::decode_verified(&encoded)?;
+            Some((pos, resolver.column(&summary)))
+        });
         let built = BuiltTile {
             key: self.key,
             token: self.token,
-            mesh: mesh_tile(&TileGrid::build(self.key, &surfaces)),
+            mesh: mesh_tile(&TileGrid::reduce(self.key, surfaces)),
         };
         (self.results, built)
     }
@@ -121,6 +116,7 @@ pub struct FarTiles {
     next_token: u64,
     in_flight: usize,
     max_builds: usize,
+    near_work: fn() -> bool,
     executor: Executor,
     tx: Sender<BuiltTile>,
     rx: Receiver<BuiltTile>,
@@ -148,6 +144,7 @@ impl FarTiles {
             next_token: 0,
             in_flight: 0,
             max_builds: max_builds.clamp(1, MAX_TILE_BUILDS),
+            near_work: || false,
             executor: Box::new(executor),
             tx,
             rx,
@@ -155,6 +152,13 @@ impl FarTiles {
             due: Vec::new(),
             gathering: None,
         }
+    }
+
+    /// Allows one outstanding build while the shared executor has near terrain waiting.
+    #[must_use]
+    pub fn with_near_work(mut self, pending: fn() -> bool) -> Self {
+        self.near_work = pending;
+        self
     }
 
     /// Reads later builds' columns as terrain of `form`; set it while no tile is selected, as
@@ -299,7 +303,7 @@ impl FarTiles {
     pub fn mark_changed(&mut self, columns: &[ColumnPos]) {
         let mut changed = false;
         for column in columns {
-            for (dx, dz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx, dz))) {
+            for (dx, dz) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
                 let x = (column.x + dx) * COLUMN_SIDE as i32;
                 let z = (column.z + dz) * COLUMN_SIDE as i32;
                 for level in 0..LEVEL_COUNT {
@@ -329,10 +333,15 @@ impl FarTiles {
         self.relieve_quads();
         let mut budget =
             SummaryBudget::new(TILE_BUILD_COLUMNS_PER_UPDATE, TILE_BUILD_BYTES_PER_UPDATE);
-        if !self.gather(store, &mut budget) {
+        let limit = if (self.near_work)() {
+            1
+        } else {
+            self.max_builds
+        };
+        if self.in_flight >= limit || !self.gather(store, &mut budget) {
             return self.revision != before;
         }
-        if self.in_flight < self.max_builds {
+        if self.in_flight < limit {
             let mut due = std::mem::take(&mut self.due);
             due.extend(
                 self.selected
@@ -348,7 +357,7 @@ impl FarTiles {
                     .map(|(key, _)| *key),
             );
             for key in due.drain(..) {
-                if self.in_flight >= self.max_builds {
+                if self.in_flight >= limit {
                     break;
                 }
                 self.start_gather(key, now);

@@ -352,6 +352,15 @@ impl WorldPool {
         self.size
     }
 
+    /// Queued urgent, mesh, decode and light jobs limit new far-tile builds.
+    pub(super) fn near_work_pending(&self) -> bool {
+        let queues = self.shared.lock();
+        !queues.urgent.is_empty()
+            || !queues.mesh.is_empty()
+            || !queues.decode.is_empty()
+            || !queues.light.is_empty()
+    }
+
     /// Accepts a finite job without running it on the submitting thread.
     pub(super) fn spawn(&self, lane: Lane, job: impl FnOnce() + Send + 'static) {
         #[cfg(feature = "tracy")]
@@ -396,7 +405,6 @@ pub(super) struct DispatchBatch<'a> {
 impl DispatchBatch<'_> {
     /// Adds an independent task without waking or locking the pool yet; an `urgent` one, for a
     /// block the local player just changed, runs ahead of every lane's backlog.
-    #[cfg(test)]
     pub(super) fn spawn(&mut self, urgent: bool, job: impl FnOnce() + Send + 'static) {
         self.spawn_with_scratch(urgent, move |_| job());
     }

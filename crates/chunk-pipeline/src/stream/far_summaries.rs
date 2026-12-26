@@ -39,6 +39,7 @@ pub fn far_tiles() -> FarTiles {
     FarTiles::new(workers::pool_size().background - 1, |build| {
         spawn_tile_build(&workers::WORKERS, build);
     })
+    .with_near_work(|| workers::WORKERS.near_work_pending())
 }
 
 /// Queues a far tile's mesh on `pool`.

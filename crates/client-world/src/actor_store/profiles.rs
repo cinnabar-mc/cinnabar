@@ -186,6 +186,7 @@ impl ActorStore {
         }
         self.roster.unlisted_players.remove(&uuid);
         self.roster.players.insert(uuid, profile);
+        self.roster.ready_appearances.changed(uuid);
         true
     }
 
@@ -197,6 +198,7 @@ impl ActorStore {
             .remove(uuid)
             .or_else(|| self.roster.unlisted_players.remove(uuid))
         {
+            self.roster.ready_appearances.retired(*uuid);
             self.roster.retained_player_skin_bytes = self
                 .roster
                 .retained_player_skin_bytes

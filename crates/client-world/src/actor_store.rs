@@ -633,7 +633,10 @@ struct LocalHands {
     local_hands: [Option<std::sync::Arc<str>>; 2],
     local_equipment_count: u8,
     local_slot_ids: LocalSlotIds,
-    local_slot_items: std::sync::Arc<actor_animation::SlotItems>,
+    local_slot_items: Option<(
+        std::sync::Arc<()>,
+        std::sync::Arc<actor_animation::SlotItems>,
+    )>,
     local_held_network_ids: [i32; 2],
     local_main_metadata: u32,
     local_held_variants: [actor_animation::StackVariant; 2],

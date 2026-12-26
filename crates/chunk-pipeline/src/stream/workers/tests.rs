@@ -49,6 +49,7 @@ fn far_tiles_build_on_the_summary_lane() {
         })
         .expect("the column's tile is dispatched");
     super::super::far_summaries::spawn_tile_build(&pool, build);
+    assert!(!pool.near_work_pending(), "summaries are far work");
     {
         let queues = pool.shared.lock();
         assert_eq!(queues.summary.len(), 1);
@@ -369,34 +370,44 @@ fn overdue_lower_lanes_jump_a_mesh_flood() {
     );
 }
 
-/// A batch becomes visible together while each job retains the pool's lane ordering.
+/// A mesh or decode batch signals near work from publication until the last job is taken.
 #[test]
 fn dispatch_batch_publishes_independent_jobs_together() {
-    let pool = WorldPool {
-        shared: Arc::default(),
-        size: PoolSize {
-            foreground: 0,
-            background: 0,
-        },
-    };
-    let (done, completed) = crossbeam_channel::unbounded();
-    let mut batch = pool.batch(Lane::Mesh);
-    for index in 0..16 {
-        let done = done.clone();
-        batch.spawn(false, move || done.send(index).unwrap());
+    const JOBS: usize = 16;
+    for lane in [Lane::Mesh, Lane::Decode] {
+        let pool = WorldPool {
+            shared: Arc::default(),
+            size: PoolSize {
+                foreground: 0,
+                background: 0,
+            },
+        };
+        let (done, completed) = crossbeam_channel::unbounded();
+        let mut batch = pool.batch(lane);
+        for index in 0..JOBS {
+            let done = done.clone();
+            batch.spawn(false, move || done.send(index).unwrap());
+        }
+        assert!(pool.shared.lock().queue(lane).is_empty());
+        assert!(!pool.near_work_pending());
+        drop(batch);
+        assert_eq!(pool.shared.lock().queue(lane).len(), JOBS);
+        let mut scratch = WorkerScratch::default();
+        for _ in 0..JOBS {
+            assert!(pool.near_work_pending(), "{lane:?} must pace far builds");
+            let taken = pool
+                .shared
+                .lock()
+                .take(Worker::Foreground, Moment::default())
+                .unwrap();
+            (taken.job)(&mut scratch);
+        }
+        assert!(!pool.near_work_pending());
+        assert_eq!(
+            completed.try_iter().collect::<Vec<_>>(),
+            (0..JOBS).collect::<Vec<_>>()
+        );
     }
-    assert!(pool.shared.lock().mesh.is_empty());
-    drop(batch);
-    let mut queues = pool.shared.lock();
-    assert_eq!(queues.mesh.len(), 16);
-    let mut scratch = WorkerScratch::default();
-    while let Some(Taken { job, .. }) = queues.take(Worker::Foreground, Moment::default()) {
-        job(&mut scratch);
-    }
-    assert_eq!(
-        completed.try_iter().collect::<Vec<_>>(),
-        (0..16).collect::<Vec<_>>()
-    );
 }
 
 /// Work on the borrowed world cores runs as wide as the world pool, below frame priority, so a

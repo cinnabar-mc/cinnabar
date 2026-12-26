@@ -9,7 +9,7 @@ impl WorldStream {
         already_probed: &HashSet<SubChunkKey>,
         other_best: Option<PendingSchedulerCandidate>,
         budget: &mut usize,
-    ) {
+    ) -> Option<super::retries::MeshAdmission> {
         let other_best = other_best.map(|mut candidate| {
             candidate.refresh_rank(view);
             candidate
@@ -58,12 +58,15 @@ impl WorldStream {
                 break;
             }
             examined = true;
-            if self.mesh_retry_is_ready(candidate.key, candidate.revision, now) {
+            if let Some(source) = self.mesh_retry_source(candidate.key, candidate.revision, now)
+                && let Some(admission) = self.admit_mesh(candidate.key, &source)
+            {
                 self.mesh
                     .mesh_jobs
                     .wake_deferred(RESIDENT_MESH_LANE, candidate.key, view);
-                break;
+                return Some(admission);
             }
         }
+        None
     }
 }

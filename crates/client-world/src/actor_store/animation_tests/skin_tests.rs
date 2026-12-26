@@ -41,6 +41,11 @@ fn add_player(store: &mut ActorStore, id: u8, skin: protocol::PlayerSkin) {
             }]),
         }),
     );
+    spawn_player(store, sequence, [id; 16], id);
+}
+
+/// Links a new actor lifetime to a UUID without relisting it.
+fn spawn_player(store: &mut ActorStore, sequence: u64, uuid: [u8; 16], id: u8) {
     store.apply(
         1,
         sequence,
@@ -49,7 +54,7 @@ fn add_player(store: &mut ActorStore, id: u8, skin: protocol::PlayerSkin) {
             unique_id: i64::from(id),
             runtime_id: u64::from(id),
             kind: ActorKind::Player {
-                uuid: [id; 16],
+                uuid,
                 username: "fixture".into(),
             },
             position: [0.0; 3],
@@ -91,33 +96,7 @@ fn profile_skin(byte: u8) -> protocol::PlayerSkin {
 #[test]
 fn withdrawing_and_restoring_the_rig_for_appearance_readiness_changes_the_revision() {
     let mut store = player_store();
-    let spawn = |store: &mut ActorStore| {
-        store.apply(
-            1,
-            1,
-            protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
-                dimension: 0,
-                unique_id: 1,
-                runtime_id: 1,
-                kind: ActorKind::Player {
-                    uuid: [1; 16],
-                    username: "fixture".into(),
-                },
-                position: [0.0; 3],
-                velocity: [0.0; 3],
-                pitch: 0.0,
-                yaw: 0.0,
-                head_yaw: 0.0,
-                body_yaw: 0.0,
-                held_item: Default::default(),
-                metadata: Arc::from([]),
-                attributes: Arc::from([]),
-                properties: Arc::from([]),
-                links: Arc::from([]),
-            }),
-        );
-    };
-    spawn(&mut store);
+    spawn_player(&mut store, 1, [1; 16], 1);
     store.advance_interpolation_frame(1);
     assert!(store.actor_rig(1).is_some(), "an unlisted player draws");
     let drawn = store.presentation_revision(1).unwrap();
@@ -162,6 +141,39 @@ fn queued_appearance_does_not_publish_new_pixels_before_model_readiness() {
     store.advance_interpolation_frame(0);
     assert!(store.actor_rig(1).is_some());
     assert_eq!(store.actor_name_tag(1).as_deref(), Some("fixture"));
+}
+
+#[test]
+fn unlisted_replacement_inherits_pending_skin_after_the_old_actor_despawns() {
+    let mut store = player_store();
+    let skin = profile_skin(1);
+    add_player(&mut store, 1, skin.clone());
+    store.prepare_appearances(false);
+    assert!(store.player_profile(1).is_none());
+
+    let uuid = [1; 16];
+    store.apply(
+        1,
+        3,
+        protocol::ActorEvent::PlayerList(protocol::PlayerListUpdateEvent {
+            entries: Arc::from([protocol::PlayerListEntry::Remove { uuid }]),
+        }),
+    );
+    spawn_player(&mut store, 4, uuid, 2);
+    store.apply(
+        1,
+        5,
+        protocol::ActorEvent::Remove(protocol::ActorRemoveEvent {
+            dimension: 0,
+            unique_id: 1,
+        }),
+    );
+    assert_eq!(store.player_count(), 0);
+    assert!(store.get(1).is_none());
+    store.finish_appearance_fixture_batch();
+    store.advance_interpolation_frame(0);
+    assert_eq!(store.player_profile(2).unwrap().skin, skin);
+    assert!(drawn_with_model(&store, 2));
 }
 
 #[test]
@@ -446,30 +458,7 @@ fn custom_model_crowd_publishes_a_bounded_number_per_frame() {
 #[test]
 fn model_installed_between_ticks_advances_the_drawn_rig_generation() {
     let mut store = player_store();
-    store.apply(
-        1,
-        1,
-        protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
-            dimension: 0,
-            unique_id: 1,
-            runtime_id: 1,
-            kind: ActorKind::Player {
-                uuid: [1; 16],
-                username: "fixture".into(),
-            },
-            position: [0.0; 3],
-            velocity: [0.0; 3],
-            pitch: 0.0,
-            yaw: 0.0,
-            head_yaw: 0.0,
-            body_yaw: 0.0,
-            held_item: Default::default(),
-            metadata: Arc::from([]),
-            attributes: Arc::from([]),
-            properties: Arc::from([]),
-            links: Arc::from([]),
-        }),
-    );
+    spawn_player(&mut store, 1, [1; 16], 1);
     store.advance_interpolation_ticks(1);
     let drawn = store
         .actor_rig(1)
@@ -497,4 +486,26 @@ fn model_installed_between_ticks_advances_the_drawn_rig_generation() {
     assert!(rig.skin_geometry.is_some());
     // Cached pose conversions key on this; reused pose buffers must not keep the old skeleton.
     assert_ne!(rig.reset_generation, generation);
+}
+
+#[test]
+fn idle_frames_skip_published_players_and_one_replacement_waits_for_its_tick() {
+    let mut store = player_store();
+    for id in 1..=4 {
+        add_player(&mut store, id, ready_standard_skin(id));
+    }
+    store.prepare_appearances(false);
+    let visits = store.roster.ready_appearances.visits;
+    assert_eq!(visits, 4);
+    for _ in 0..8 {
+        store.prepare_appearances(false);
+    }
+    assert_eq!(store.roster.ready_appearances.visits, visits);
+    let replacement = ready_standard_skin(8);
+    store.apply_skin_update([2; 16], replacement.clone());
+    store.prepare_appearances(false);
+    assert_ne!(store.player_profile(2).unwrap().skin, replacement);
+    store.prepare_appearances(true);
+    assert_eq!(store.player_profile(2).unwrap().skin, replacement);
+    assert_eq!(store.roster.ready_appearances.visits, visits + 2);
 }

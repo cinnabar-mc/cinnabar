@@ -5,6 +5,8 @@ pub(in crate::stream) const MAX_MESH_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 /// Reserves packed output before jobs enter Rayon; oversized work runs alone.
 pub(in crate::stream) struct MeshMemoryBudget {
     pub(in crate::stream) retained: Arc<AtomicU64>,
+    #[cfg(test)]
+    pub(in crate::stream) attempts: AtomicU64,
     bounds: ::meshing::MeshOutputBounds,
     pub(in crate::stream) surface_rules: Arc<[::meshing::surface::SurfaceRule]>,
 }
@@ -14,6 +16,8 @@ impl MeshMemoryBudget {
     pub(in crate::stream) fn new(assets: &RuntimeAssets) -> Self {
         Self {
             retained: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            attempts: AtomicU64::new(0),
             bounds: ::meshing::MeshOutputBounds::new(assets),
             surface_rules: Arc::from([]),
         }
@@ -32,16 +36,21 @@ impl MeshMemoryBudget {
         mode: NetworkIdMode,
         overlays: usize,
     ) -> Option<MeshMemoryPermit> {
-        MeshMemoryPermit::reserve(
-            &self.retained,
-            self.bounds.for_sub_chunk_with_surface_patches(
-                source,
-                assets,
-                mode,
-                &self.surface_rules,
-            ) + self.bounds.for_overlays(overlays)
-                + std::mem::size_of::<MeshCompletion>() as u64,
-        )
+        #[cfg(test)]
+        self.attempts.fetch_add(1, Ordering::Relaxed);
+        // Only this owner adds reservations. Workers can only free more credit.
+        let overhead = self.bounds.for_overlays(overlays) + size_of::<MeshCompletion>() as u64;
+        let retained = self.retained.load(Ordering::Acquire);
+        let available = MAX_MESH_OUTPUT_BYTES
+            .saturating_sub(retained)
+            .saturating_sub(overhead);
+        if retained != 0 && available < ::meshing::MeshOutputBounds::minimum_section_bytes() {
+            return None;
+        }
+        let bytes = self
+            .bounds
+            .within_credit(source, assets, mode, &self.surface_rules, available);
+        MeshMemoryPermit::reserve(&self.retained, bytes + overhead)
     }
 }
 
