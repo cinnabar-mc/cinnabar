@@ -279,14 +279,8 @@ impl SubChunk {
             updates_by_layer[layer].push((linear, update.runtime_id));
         }
         for (layer, layer_updates) in updates_by_layer.iter().enumerate() {
-            match layer_updates.as_slice() {
-                [] => {}
-                &[(linear, runtime_id)] => {
-                    changed |= storages[layer].apply_runtime_update(linear, runtime_id);
-                }
-                updates => {
-                    changed |= storages[layer].apply_runtime_updates(updates);
-                }
+            if !layer_updates.is_empty() {
+                changed |= storages[layer].apply_block_edits(layer_updates);
             }
         }
         while storages
