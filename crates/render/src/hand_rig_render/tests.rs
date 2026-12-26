@@ -14,10 +14,7 @@ use {
 fn compact_hand_uploads_both_pose_endpoints_with_four_storage_buffers() {
     use bevy::ecs::system::RunSystemOnce;
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
-        required_limits: wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 4,
-            ..Default::default()
-        },
+        required_limits: crate::device_settings::with_storage_buffer_limit(Default::default(), 4),
         ..Default::default()
     });
     let mut world = World::new();
@@ -64,10 +61,7 @@ fn compact_hand_uploads_both_pose_endpoints_with_four_storage_buffers() {
 fn changed_pose_under_a_reused_revision_uploads() {
     use bevy::ecs::system::RunSystemOnce;
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
-        required_limits: wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 4,
-            ..Default::default()
-        },
+        required_limits: crate::device_settings::with_storage_buffer_limit(Default::default(), 4),
         ..Default::default()
     });
     let mut world = World::new();
@@ -99,10 +93,7 @@ fn changed_pose_under_a_reused_revision_uploads() {
 fn scene_only_publications_keep_unchanged_pose_streams() {
     use bevy::ecs::system::RunSystemOnce;
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
-        required_limits: wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 4,
-            ..Default::default()
-        },
+        required_limits: crate::device_settings::with_storage_buffer_limit(Default::default(), 4),
         ..Default::default()
     });
     let mut world = World::new();

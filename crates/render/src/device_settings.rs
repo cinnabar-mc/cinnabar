@@ -36,6 +36,14 @@ pub(crate) fn storage_buffers(
         .count() as u32
 }
 
+/// Sets the effective storage budget. wgpu takes the largest of the three stage limits.
+pub fn with_storage_buffer_limit(mut limits: wgpu::Limits, count: u32) -> wgpu::Limits {
+    limits.max_storage_buffers_per_shader_stage = count;
+    limits.max_storage_buffers_in_vertex_stage = count;
+    limits.max_storage_buffers_in_fragment_stage = count;
+    limits
+}
+
 /// Applies the renderer's storage limits, allocator and label policy and the platform's device
 /// policy.
 pub fn configure(settings: &mut WgpuSettings) {
