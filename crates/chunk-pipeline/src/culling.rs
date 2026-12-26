@@ -88,6 +88,8 @@ pub struct CaveVisibilityScratch {
     built_outward_only: bool,
     /// Updates since the traversal became a superset of the exact one, while it is one.
     superset_updates: Option<u32>,
+    /// An incomplete traversal cannot be extended. Keep all loaded keys visible until replaced.
+    unproven: bool,
 }
 
 impl CaveVisibilityScratch {
@@ -222,6 +224,17 @@ pub(crate) fn fill_visible(
     scratch: &mut CaveVisibilityScratch,
     visible: &mut CaveVisibleSet,
 ) {
+    fill_visible_with_limit(camera, grid, scratch, visible, usize::MAX);
+}
+
+/// A search that runs out of exits publishes the conservative missing-camera result.
+fn fill_visible_with_limit(
+    camera: SubChunkKey,
+    grid: &ConnectivityGrid,
+    scratch: &mut CaveVisibilityScratch,
+    visible: &mut CaveVisibleSet,
+    limit: usize,
+) {
     for &node in &scratch.touched {
         if (node as usize) < scratch.visited.len() {
             scratch.visited[node as usize] = 0;
@@ -234,6 +247,7 @@ pub(crate) fn fill_visible(
     scratch.checkpoint = grid.checkpoint();
     scratch.camera_present = grid.contains_key(&camera);
     scratch.superset_updates = None;
+    scratch.unproven = false;
     scratch.work = CaveVisibilityWork {
         rebuilt: true,
         ..Default::default()
@@ -255,7 +269,14 @@ pub(crate) fn fill_visible(
     };
     let cells = grid.cell_count() as u32;
     scratch.reach(cells, camera, camera_node, touched_faces(camera_bits));
-    propagate(grid, scratch);
+    if !propagate(grid, scratch, limit) {
+        scratch.unproven = true;
+        scratch.mark_superset();
+        for key in grid.keys() {
+            visible.insert(key);
+        }
+        return;
+    }
     // Visibility is per entity: retain exactly one loaded neighbour shell around reached nodes,
     // except under Sodium's rule, which shows only what it reaches.
     let shell = !scratch.built_outward_only;
@@ -288,12 +309,12 @@ pub(crate) fn fill_visible(
 }
 
 /// Explores each newly reachable exit once; retained exits need no repeated traversal.
-fn propagate(grid: &ConnectivityGrid, scratch: &mut CaveVisibilityScratch) {
+fn propagate(grid: &ConnectivityGrid, scratch: &mut CaveVisibilityScratch, limit: usize) -> bool {
     match scratch.camera {
         Some(camera) if scratch.built_outward_only => {
-            propagate_with(grid, scratch, |key| outward_exits(key, camera));
+            propagate_with(grid, scratch, limit, |key| outward_exits(key, camera))
         }
-        _ => propagate_with(grid, scratch, |_| FACE_MASK),
+        _ => propagate_with(grid, scratch, limit, |_| FACE_MASK),
     }
 }
 
@@ -301,14 +322,19 @@ fn propagate(grid: &ConnectivityGrid, scratch: &mut CaveVisibilityScratch) {
 fn propagate_with(
     grid: &ConnectivityGrid,
     scratch: &mut CaveVisibilityScratch,
+    limit: usize,
     allowed: impl Fn(SubChunkKey) -> u64,
-) {
+) -> bool {
     let cells = grid.cell_count() as u32;
     // Leaving through an exit enters the neighbour by the opposite face whatever the entry
     // was, so each (node, exit) needs exploring once; the reached set is order-independent.
     while let Some((key, exits)) = scratch.stack.pop() {
         let mut exits = u64::from(exits);
-        scratch.work.explored_exits += exits.count_ones() as usize;
+        let count = exits.count_ones() as usize;
+        if scratch.work.explored_exits + count > limit {
+            return false;
+        }
+        scratch.work.explored_exits += count;
         while exits != 0 {
             let exit = Face::ALL[exits.trailing_zeros() as usize];
             exits &= exits - 1;
@@ -323,6 +349,7 @@ fn propagate_with(
             scratch.reach(cells, next, next_node, leaves);
         }
     }
+    true
 }
 
 /// The camera node may leave through any face its own air touches: the matrix diagonal.

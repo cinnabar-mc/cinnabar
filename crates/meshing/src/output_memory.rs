@@ -88,7 +88,7 @@ impl MeshOutputBounds {
         }
     }
 
-    /// Reserves the largest model the source palette can emit, including selected alternatives.
+    /// Reserves model output for the cells that reference each source palette entry.
     #[must_use]
     pub fn for_sub_chunk(
         &self,
@@ -108,45 +108,72 @@ impl MeshOutputBounds {
         mode: NetworkIdMode,
         rules: &[crate::surface::SurfaceRule],
     ) -> u64 {
-        let model_bytes = source
-            .storages()
-            .iter()
-            .flat_map(|storage| storage.palette().values())
-            .filter_map(|&id| {
-                let visual = assets.resolve(mode, id);
-                let index = visual.model_template()? as usize;
-                let selection = assets
-                    .model_templates()
-                    .get(index)
-                    .map(|template| model_template_selection(visual.kind(), template.flags));
-                let bound = match (self.model_templates.get(index), selection) {
-                    (Some(&bound), Some(ModelTemplateSelection::Fixed)) => bound,
-                    _ => self.fallback_model,
-                };
-                let extra = if !visual
-                    .flags()
-                    .contains(assets::BlockFlags::OCCLUDES_FULL_FACE)
-                    && rules
-                        .iter()
-                        .any(|rule| rule.states.binary_search(&id).is_ok())
-                {
-                    match selection {
-                        Some(ModelTemplateSelection::Fixed) => self
-                            .surface_extra
-                            .get(index)
-                            .copied()
-                            .unwrap_or(self.fallback_surface_extra),
-                        _ => self.fallback_surface_extra,
+        let model_bytes = |id: u32| {
+            let visual = assets.resolve(mode, id);
+            let Some(index) = visual.model_template().map(|id| id as usize) else {
+                return 0;
+            };
+            let selection = assets
+                .model_templates()
+                .get(index)
+                .map(|template| model_template_selection(visual.kind(), template.flags));
+            let bound = match (self.model_templates.get(index), selection) {
+                (Some(&bound), Some(ModelTemplateSelection::Fixed)) => bound,
+                _ => self.fallback_model,
+            };
+            let extra = if !visual
+                .flags()
+                .contains(assets::BlockFlags::OCCLUDES_FULL_FACE)
+                && rules
+                    .iter()
+                    .any(|rule| rule.states.binary_search(&id).is_ok())
+            {
+                match selection {
+                    Some(ModelTemplateSelection::Fixed) => self
+                        .surface_extra
+                        .get(index)
+                        .copied()
+                        .unwrap_or(self.fallback_surface_extra),
+                    _ => self.fallback_surface_extra,
+                }
+            } else {
+                0
+            };
+            let count = if matches!(selection, Some(ModelTemplateSelection::Fence(_))) {
+                MAX_SELECTED_MODEL_TEMPLATES as u64
+            } else {
+                1
+            };
+            count * (bound + extra)
+        };
+        // Each layer can supply a separate contributor, including a plant under snow.
+        let mut total = plain_bound();
+        for storage in source.storages() {
+            let palette = storage.palette().values();
+            if let Some(id) = storage.uniform_runtime_id() {
+                total += BLOCKS_PER_SUB_CHUNK as u64 * model_bytes(id);
+                continue;
+            }
+            let mut bounds = Vec::new();
+            for (index, charge) in palette.iter().copied().map(model_bytes).enumerate() {
+                if charge != 0 {
+                    if bounds.is_empty() {
+                        bounds.resize(palette.len(), 0);
                     }
-                } else {
-                    0
-                };
-                Some(bound + extra)
-            })
-            .max()
-            .unwrap_or(0);
-        plain_bound()
-            + BLOCKS_PER_SUB_CHUNK as u64 * MAX_SELECTED_MODEL_TEMPLATES as u64 * model_bytes
+                    bounds[index] = charge;
+                }
+            }
+            if !bounds.is_empty() {
+                let mut indices = [0; BLOCKS_PER_SUB_CHUNK];
+                storage.palette_indices(&mut indices);
+                // A missing index yields diagnostic cube geometry, covered by plain_bound.
+                total += indices
+                    .iter()
+                    .filter_map(|&i| bounds.get(i as usize))
+                    .sum::<u64>();
+            }
+        }
+        total
     }
 
     /// What `overlays` cell overlays can add to a sub-chunk's mesh: each draws one model.

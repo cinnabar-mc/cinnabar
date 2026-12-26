@@ -466,6 +466,9 @@ struct Retention {
     /// Resident columns due to retire when unfinished retention retired one beside them, so left
     /// unmarked. A restarted pass keeps them; any that outlive its scan are marked whole.
     unmarked_neighbours: BTreeSet<ChunkKey>,
+    /// Published sections outside draw distance whose neighbours retired.
+    edge_meshes: BTreeMap<ChunkKey, BTreeSet<i32>>,
+    edge_cursor: Option<ChunkKey>,
     chunk_radius: Option<i32>,
     /// The view radius the player asked the server for; it sets the render distance.
     requested_radius: Option<i32>,

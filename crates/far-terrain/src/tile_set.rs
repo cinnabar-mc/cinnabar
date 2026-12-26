@@ -53,8 +53,8 @@ impl TileBuild {
             .columns
             .into_iter()
             .filter_map(|(pos, encoded)| {
-                let summary = ColumnSummary::decode(&encoded.bytes).ok()?;
-                (summary.content_hash() == encoded.hash).then(|| (pos, resolver.column(&summary)))
+                let summary = ColumnSummary::decode_verified(&encoded)?;
+                Some((pos, resolver.column(&summary)))
             })
             .collect();
         let built = BuiltTile {
@@ -269,6 +269,9 @@ impl FarTiles {
         };
         let (step, wanted) = self.fit(view);
         self.step = step;
+        if self.selected.keys().eq(&wanted) {
+            return;
+        }
         let mut kept = BTreeMap::new();
         for key in wanted {
             kept.insert(key, self.selected.remove(&key).unwrap_or_default());

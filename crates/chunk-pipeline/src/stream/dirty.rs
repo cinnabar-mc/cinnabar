@@ -354,6 +354,12 @@ impl WorldStream {
         now: Instant,
         urgent: bool,
     ) -> u64 {
+        if let Some(heights) = self.retention.edge_meshes.get_mut(&key.chunk()) {
+            heights.remove(&key.y);
+            if heights.is_empty() {
+                self.retention.edge_meshes.remove(&key.chunk());
+            }
+        }
         let urgent = urgent
             || self
                 .mesh
@@ -435,6 +441,12 @@ impl WorldStream {
                 && (dy == 0 || changed_faces[2 + usize::from(dy > 0)])
                 && (dz == 0 || changed_faces[4 + usize::from(dz > 0)]);
             if samples_changed_light
+                && (urgent
+                    || self
+                        .retention
+                        .edge_meshes
+                        .get(&dependent.chunk())
+                        .is_none_or(|heights| !heights.contains(&dependent.y)))
                 && self.residency.resident.contains(&dependent)
                 && self.authority.terrain().sub_chunk(dependent).is_some()
                 && !self.has_settled_air_publication(dependent)

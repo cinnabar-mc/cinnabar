@@ -264,7 +264,7 @@ impl Shared {
     }
 }
 
-/// World queues; native light jobs run on the lowered-priority background share.
+/// World queues; native light jobs share background workers with streaming.
 pub(super) struct WorldPool {
     shared: Arc<Shared>,
     size: PoolSize,

@@ -28,9 +28,6 @@ impl WorldStream {
                 break;
             };
             *budget -= 1;
-            if already_probed.contains(&notification.key) {
-                continue;
-            }
             let Some(candidate) = self
                 .mesh
                 .mesh_jobs
@@ -51,7 +48,10 @@ impl WorldStream {
                     .requeue_dependency_notification(RESIDENT_MESH_LANE, notification);
                 continue;
             }
-            if other_best.is_some_and(|ready| ready >= notification) {
+            // A selected probe can still run out of worker slots before it checks readiness.
+            if already_probed.contains(&notification.key)
+                || other_best.is_some_and(|ready| ready >= notification)
+            {
                 self.mesh
                     .mesh_jobs
                     .requeue_dependency_notification(RESIDENT_MESH_LANE, notification);

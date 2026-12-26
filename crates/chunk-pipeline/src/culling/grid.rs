@@ -154,6 +154,10 @@ impl ConnectivityGrid {
     /// only the outermost columns of a round view then share cells through the overflow map.
     /// A grid never shrinks; an empty one allocates the layout at its first insertion.
     pub(crate) fn reserve_view(&mut self, radius: u32, height: u32) {
+        // A detail limit can arrive after the server radius but before the first column.
+        if self.cells.is_empty() {
+            self.reserved = (INITIAL_XZ_BITS, INITIAL_Y_BITS);
+        }
         let bits = |extent: u32| extent.max(1).next_power_of_two().trailing_zeros();
         let y_bits = bits(height).max(self.reserved.1);
         let xz_bits = bits(radius.saturating_mul(2))
@@ -181,7 +185,7 @@ impl ConnectivityGrid {
         (self.xz_bits, self.y_bits)
     }
 
-    pub(super) const fn cell_count(&self) -> usize {
+    pub(crate) const fn cell_count(&self) -> usize {
         self.cells.len()
     }
 
@@ -335,6 +339,50 @@ impl ConnectivityGrid {
             .chain(self.overflow.keys().copied())
     }
 
+    /// A one-section crossing exposes one plane. Use its slots only when cheaper than the reached list.
+    pub(super) fn visit_crossed_plane(
+        &self,
+        from: SubChunkKey,
+        to: SubChunkKey,
+        reached: usize,
+        mut visit: impl FnMut(SubChunkKey),
+    ) -> bool {
+        let distance = from
+            .x
+            .abs_diff(to.x)
+            .saturating_add(from.y.abs_diff(to.y))
+            .saturating_add(from.z.abs_diff(to.z));
+        if distance != 1 {
+            return false;
+        }
+        let (shift, bits, axis): (_, _, fn(SubChunkKey) -> i32) = if from.x != to.x {
+            (0, self.xz_bits, |key| key.x)
+        } else if from.z != to.z {
+            (self.xz_bits, self.xz_bits, |key| key.z)
+        } else {
+            (2 * self.xz_bits, self.y_bits, |key| key.y)
+        };
+        if (self.cells.len() >> bits) + self.overflow.len() >= reached {
+            return false;
+        }
+        let width = 1_usize << shift;
+        let coordinate = axis(to);
+        let start = (coordinate as usize & ((1 << bits) - 1)) << shift;
+        for slab in self.cells.chunks_exact(width << bits) {
+            for cell in &slab[start..start + width] {
+                if cell.bits & PRESENT != 0 && axis(cell.key) == coordinate {
+                    visit(cell.key);
+                }
+            }
+        }
+        for &key in self.overflow.keys() {
+            if axis(key) == coordinate {
+                visit(key);
+            }
+        }
+        true
+    }
+
     fn place(&mut self, key: SubChunkKey, value: FaceConnectivity) -> Option<FaceConnectivity> {
         let index = self.index(key);
         let cell = &mut self.cells[index];
@@ -476,6 +524,39 @@ pub(super) fn cell_index(xz_bits: u32, y_bits: u32, key: SubChunkKey) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wrapped plane includes its overflow occupants and excludes its toroidal aliases.
+    #[test]
+    fn crossed_planes_match_loaded_keys_on_each_axis() {
+        let to = SubChunkKey::new(0, -1, -2, -3);
+        let mut grid = ConnectivityGrid::default();
+        for x in [to.x, to.x + 32] {
+            for y in [to.y, to.y + 32] {
+                for z in [to.z, to.z + 32] {
+                    grid.insert(SubChunkKey::new(0, x, y, z), FaceConnectivity::all());
+                }
+            }
+        }
+        for from in [
+            SubChunkKey::new(0, to.x - 1, to.y, to.z),
+            SubChunkKey::new(0, to.x, to.y + 1, to.z),
+            SubChunkKey::new(0, to.x, to.y, to.z - 1),
+        ] {
+            let mut found = BTreeSet::new();
+            assert!(grid.visit_crossed_plane(from, to, usize::MAX, |key| {
+                assert!(found.insert(key));
+            }));
+            let expected = grid
+                .keys()
+                .filter(|key| {
+                    (from.x == to.x || key.x == to.x)
+                        && (from.y == to.y || key.y == to.y)
+                        && (from.z == to.z || key.z == to.z)
+                })
+                .collect::<BTreeSet<_>>();
+            assert_eq!(found, expected);
+        }
+    }
 
     /// Compares the derived home index with its authoritative overflow entries.
     fn assert_home_index(grid: &ConnectivityGrid) {

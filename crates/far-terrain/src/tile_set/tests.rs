@@ -783,3 +783,39 @@ fn empty_tiles_still_stop_at_the_gather_column_budget() {
     );
     assert!(tiles.gathering.is_some(), "paused mid-tile at the budget");
 }
+
+/// The tile decoder accepts the encoder's planes and rejects a stale content hash.
+#[test]
+fn tile_decode_checks_original_planes() {
+    let summary = flat();
+    let mut encoded = summary.encode();
+    assert_eq!(ColumnSummary::decode_verified(&encoded), Some(summary));
+    encoded.hash ^= 1;
+    assert_eq!(ColumnSummary::decode_verified(&encoded), None);
+}
+
+/// A new view with identical coverage preserves the published tile revision.
+#[test]
+fn unchanged_selection_keeps_revision() {
+    let mut tiles = inline_tiles();
+    let view = TileView {
+        centre: [8.0, 8.0],
+        near_blocks: 64.0,
+        settled_blocks: 64.0,
+        skip_blocks: 0.0,
+        far_blocks: 448.0,
+    };
+    tiles.set_view(view);
+    assert!(!tiles.selected.is_empty());
+    let before = tiles.revision();
+    tiles.set_view(TileView {
+        skip_blocks: 1.0,
+        ..view
+    });
+    assert_eq!(tiles.revision(), before);
+    tiles.set_view(TileView {
+        centre: [2048.0, 0.0],
+        ..view
+    });
+    assert!(tiles.revision() > before);
+}

@@ -384,3 +384,107 @@ fn the_real_worker_returns_the_same_visibility_as_synchronous_traversal() {
     assert_eq!(rebuild.stats().started, 1);
     assert_eq!(rebuild.stats().completed, 1);
 }
+
+/// An inconclusive reverse probe can retain a closed superset without a second search.
+#[test]
+fn distant_crossing_keeps_covered_exits_until_worker_publication() {
+    let mut graph = corridor(128);
+    let hidden = key(200);
+    graph.insert(hidden, FaceConnectivity::all());
+    let mut test = Controlled::new();
+    assert!(test.step(key(0), &graph));
+    assert!(!test.step(key(100), &graph));
+    assert_eq!(test.scratch.work().proof_exits, CAMERA_PROOF_BUDGET);
+    assert_eq!(test.scratch.work().explored_exits, 0);
+    assert!(!test.scratch.is_exact());
+    assert!(!test.allows(hidden));
+    assert!((0..128).all(|x| test.allows(key(x))));
+    test.finish();
+    assert!(test.step(key(100), &graph));
+    test.assert_exact(key(100), &graph);
+}
+
+/// The new origin permits a return along X after climbing on the crossed plane.
+#[test]
+fn outward_crossings_reveal_new_exits_and_reject_old_worker_origins() {
+    let origin = key(0);
+    let first = key(1);
+    let up = SubChunkKey::new(0, 1, 1, 0);
+    let back = SubChunkKey::new(0, 0, 1, 0);
+    let only_x = FaceConnectivity::from_bits(1 << (meshing::Face::PositiveX as u64 * 7));
+    let mut graph = corridor(128);
+    graph.insert(origin, only_x);
+    graph.insert(up, FaceConnectivity::all());
+    graph.insert(back, FaceConnectivity::all());
+    let mut test = Controlled::new();
+    test.scratch.set_outward_only(true);
+    assert!(test.step(origin, &graph));
+    assert!(!test.allows(back));
+    assert!(!test.step(first, &graph));
+    assert!(test.allows(back));
+    assert!(!test.scratch.work().rebuilt);
+    assert!(test.scratch.work().explored_exits <= CAMERA_PROOF_BUDGET);
+    assert!(!test.step(origin, &graph));
+    test.finish();
+    assert!(!test.step(origin, &graph));
+    assert_eq!(test.rebuild.stats().discarded, 1);
+    test.finish();
+    assert!(test.step(origin, &graph));
+    test.assert_exact(origin, &graph);
+    assert!(!test.allows(back));
+}
+
+/// A disconnected move cannot reuse the previous proof or hide the end of a long tunnel.
+#[test]
+fn incomplete_local_search_never_publishes_a_partial_cave() {
+    let mut graph = corridor(128);
+    let outside = key(-100);
+    graph.insert(outside, FaceConnectivity::all());
+    let mut test = Controlled::new();
+    assert!(test.step(outside, &graph));
+    assert!(test.step(key(0), &graph));
+    assert!(test.scratch.work().explored_exits <= CAMERA_PROOF_BUDGET);
+    assert!(test.allows(key(127)));
+    assert!(!test.scratch.is_exact());
+    graph.insert(key(128), FaceConnectivity::all());
+    assert!(!test.step(key(0), &graph));
+    assert!(test.allows(key(128)));
+    assert_eq!(test.scratch.work().explored_exits, 0);
+    test.finish();
+    assert!(test.step(key(0), &graph));
+    test.assert_exact(key(0), &graph);
+    assert!(!test.allows(outside));
+}
+
+/// Directed portals and openings across all three axes must never hide an exact result.
+#[test]
+fn moving_supersets_cover_fresh_searches_while_the_worker_lags() {
+    let mut rng = crate::culling::tests::Rng(0x332b_a413);
+    let keys: Vec<_> = (-4..=4)
+        .flat_map(|x| {
+            (-2..=2).flat_map(move |y| (-4..=4).map(move |z| SubChunkKey::new(0, x, y, z)))
+        })
+        .collect();
+    for outward in [false, true] {
+        let mut graph = grid(keys.iter().map(|&key| (key, rng.connectivity())));
+        let mut test = Controlled::new();
+        test.scratch.set_outward_only(outward);
+        let mut exact = CaveVisibilityScratch::default();
+        exact.set_outward_only(outward);
+        let mut expected = CaveVisibleSet::default();
+        for step in 0..64 {
+            let camera = keys[rng.below(keys.len() as u64) as usize];
+            let changed = keys[rng.below(keys.len() as u64) as usize];
+            graph.insert(changed, rng.connectivity());
+            if step % 4 == 0 && test.rebuild.pending {
+                test.finish();
+            }
+            test.step(camera, &graph);
+            fill_visible(camera, &graph, &mut exact, &mut expected);
+            assert!(
+                expected.iter().all(|key| test.allows(key)),
+                "{outward} {step}"
+            );
+        }
+    }
+}

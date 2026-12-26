@@ -130,6 +130,7 @@ impl WorldStream {
         for (candidate, _, origin) in truncated {
             self.requeue_mesh_candidate(candidate, origin);
         }
+        already_probed.clear();
         let mut dispatch = workers::WORKERS.batch(workers::Lane::Mesh);
         let mut dispatched = 0;
         let mut examined = false;
@@ -251,6 +252,9 @@ impl WorldStream {
                 continue;
             }
             examined = true;
+            self.mesh
+                .mesh_jobs
+                .consume_dependency_notification(RESIDENT_MESH_LANE, key);
             self.mesh.mesh_jobs.retries.enqueue(key, pending.revision);
             let terrain_ready = !self.mesh_neighbour_is_due(key, now);
             let inputs = if terrain_ready
