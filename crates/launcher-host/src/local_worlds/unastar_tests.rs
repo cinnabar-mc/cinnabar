@@ -1,0 +1,314 @@
+use std::{fs, path::Path};
+
+use bridge::{Backend, Transport, WorldState};
+use launcher::{
+    install_layout::Platform,
+    local_worlds::world::{NewWorld, SetupState, UnavailableReason},
+};
+
+use super::*;
+use crate::local_worlds::{
+    Host, Manager, lock,
+    manager::Parts,
+    provision::{Provisioner, RuntimeInfo},
+    store::{LEVEL_DIR, META_FILE, Store},
+    test_support::{FakeRunner, scratch, spec},
+};
+
+/// Isolate both overrides without changing the environment of other tests.
+fn runner(root: &Path) -> UnastarRunner {
+    let layout = launcher::test_support::scratch_at(Platform::Linux, root);
+    UnastarRunner {
+        binary_override: None,
+        generator: None,
+        ..UnastarRunner::new(&layout)
+    }
+}
+
+#[test]
+fn explicit_binary_must_exist_and_precedes_install_then_core_sibling() {
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    let WorldError::Failed(message) = runner.binary().unwrap_err() else {
+        panic!("missing Unastar must explain where to install it");
+    };
+    assert!(message.contains(BIN_ENV));
+    assert!(message.contains(&runner.installed.display().to_string()));
+    let name = if cfg!(windows) {
+        "unastar.exe"
+    } else {
+        "unastar"
+    };
+    let layout = launcher::test_support::scratch_at(Platform::Linux, dir.path());
+    let sibling = layout.core_executable.with_file_name(name);
+    let installed = layout.user_data_root.join("unastar").join(name);
+    fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+    fs::write(&sibling, []).unwrap();
+    assert_eq!(runner.binary().unwrap(), sibling);
+    fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    fs::write(&installed, []).unwrap();
+    runner.binary_override = Some(PathBuf::new());
+    assert_eq!(runner.binary().unwrap(), installed);
+    let explicit = dir.path().join("my build");
+    runner.binary_override = Some(explicit.clone());
+    let message = runner.binary().unwrap_err().to_string();
+    assert!(message.contains(BIN_ENV) && message.contains(&explicit.display().to_string()));
+    fs::write(&explicit, []).unwrap();
+    assert_eq!(runner.binary().unwrap(), explicit);
+}
+
+#[test]
+fn normal_world_generator_is_opt_in_and_cannot_inject_config() {
+    let dir = scratch();
+    let mut spec = spec(dir.path());
+    let quoted = "bedrock\"\n[server]\nonline_mode = true\n#\\";
+    for (generator, choice, expected) in [
+        (Generator::Flat, Some("bedrock"), "super_flat"),
+        (Generator::Normal, None, "super_flat"),
+        (Generator::Normal, Some(""), "super_flat"),
+        (Generator::Normal, Some("bedrock"), "bedrock"),
+        (Generator::Normal, Some(quoted), quoted),
+    ] {
+        spec.world.generator = generator;
+        let value: toml::Value = toml::from_str(&config(&spec, 5050, 1, choice).unwrap()).unwrap();
+        assert_eq!(value["world"]["generator"]["kind"].as_str(), Some(expected));
+        assert_eq!(value["server"]["online_mode"].as_bool(), Some(false));
+    }
+}
+
+#[test]
+fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
+    let dir = scratch();
+    let runner = runner(dir.path());
+    let mut spec = spec(dir.path());
+    let xuid = "2535400000000001";
+    spec.host_xuid = Some(xuid.into());
+    spec.view_distance = Some(24);
+    spec.world.name = "test;save".into();
+    assert_eq!(runner.host_grant(), HostGrant::AtLaunch);
+    runner.configure(&spec, 5050, 3).unwrap();
+    let read = |name| fs::read_to_string(runner.runtime.join(name)).unwrap();
+    let value: toml::Value = toml::from_str(&read(CONFIG_FILE)).unwrap();
+    let server = &value["server"];
+    for (key, expected) in [
+        ("transport", "nethernet"),
+        ("bind_address", "127.0.0.1:5050"),
+        ("bind_address_v6", ""),
+        ("default_gamemode", "survival"),
+        ("difficulty", "easy"),
+        ("level_name", spec.world.id.as_str()),
+    ] {
+        assert_eq!(server[key].as_str(), Some(expected), "{key}");
+    }
+    for key in ["online_mode", "lan_visibility", "encryption_enabled"] {
+        assert_eq!(server[key].as_bool(), Some(false), "{key}");
+    }
+    assert_eq!(server["allow_legacy_auth"].as_bool(), Some(true));
+    assert_eq!(server["max_chunk_radius"].as_integer(), Some(24));
+    assert_eq!(server["max_players"].as_integer(), Some(3));
+    assert_eq!(
+        value["players"]["data_dir"].as_str().unwrap(),
+        format!("worlds/{}/playerdata", spec.world.id)
+    );
+    let properties = read(bds::PROPERTIES_FILE);
+    assert!(!properties.contains(';'));
+    for line in [
+        "level-name=0123456789abcdef",
+        "level-seed=-7",
+        "gamemode=survival",
+        "difficulty=easy",
+        "view-distance=24",
+        "online-mode=false",
+        "server-udp-ports=5050-5052",
+    ] {
+        assert!(
+            properties.lines().any(|property| property == line),
+            "{line}"
+        );
+    }
+    let permissions =
+        || serde_json::from_str::<serde_json::Value>(&read(bds::PERMISSIONS_FILE)).unwrap();
+    assert_eq!(
+        permissions(),
+        serde_json::json!([{"permission":"operator","xuid":xuid}])
+    );
+    spec.host_xuid = None;
+    runner.configure(&spec, 5050, 1).unwrap();
+    assert_eq!(permissions(), serde_json::json!([]));
+    #[cfg(unix)]
+    for file in [CONFIG_FILE, bds::PROPERTIES_FILE, bds::PERMISSIONS_FILE] {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = runner
+            .runtime
+            .join(file)
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+}
+
+#[test]
+fn manager_pins_the_selected_runner_and_restores_bds_gates_on_the_next_open() {
+    let dir = scratch();
+    let store = Arc::new(Store::open(dir.path().join("worlds")).unwrap());
+    let mut parts = Parts::new(store.clone());
+    let bds = Arc::new(FakeRunner::default());
+    let unastar = Arc::new(FakeRunner {
+        host_grant: Some(HostGrant::AtLaunch),
+        ..Default::default()
+    });
+    let setup = Arc::new(Provisioner::new(dir.path().join("bds"), String::new()));
+    setup.set_runtime(RuntimeInfo::none(
+        "no Docker",
+        Some(UnavailableReason::DockerMissing),
+    ));
+    parts.setup = Some(setup.clone());
+    parts.runner = Some(bds.clone());
+    parts.unastar = Some(unastar.clone());
+    let manager = Manager::from_parts(parts);
+    let new = NewWorld {
+        name: "world".into(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        manager.create(&new),
+        Err(WorldError::BackendUnavailable)
+    ));
+
+    manager.set_use_unastar(true);
+    assert!(manager.status().setup.is_none());
+    assert!(manager.status().backend_unavailable_reason.is_none());
+    let world = manager.create(&new).unwrap();
+    let metadata = store.dir(&world.id).unwrap().join(META_FILE);
+    let before = fs::read(&metadata).unwrap();
+    let xuid = "2535400000000001";
+    manager.set_host(Host::Xuid(xuid.into()));
+    manager.open(&world.id, None).unwrap();
+    manager.set_use_unastar(false);
+    test_time::eventually("Unastar started", || {
+        manager.status().state == WorldState::Running
+    });
+    assert!(manager.unastar_active());
+    assert!(manager.core_report().world.unwrap().multiplayer_disabled);
+    assert_eq!(
+        manager.core_report().target.unwrap().transport,
+        Transport::NetherNet
+    );
+    assert_eq!(lock(&unastar.hosts).as_slice(), &[Some(xuid.to_owned())]);
+    assert!(lock(&bds.made).is_empty());
+    manager.shutdown();
+    assert_eq!(fs::read(metadata).unwrap(), before);
+    assert_eq!(manager.get(&world.id).unwrap().backend, Backend::Bds);
+    assert!(matches!(
+        manager.open(&world.id, None),
+        Err(WorldError::BackendUnavailable)
+    ));
+    setup.set_runtime(RuntimeInfo::native());
+    assert!(matches!(
+        manager.open(&world.id, None),
+        Err(WorldError::EulaRequired)
+    ));
+    assert_eq!(
+        manager.status().setup.unwrap().state,
+        SetupState::EulaRequired
+    );
+    manager.accept_eula().unwrap();
+    manager.open(&world.id, None).unwrap();
+    test_time::eventually("BDS started", || {
+        manager.status().state == WorldState::Running
+    });
+    assert!(!manager.unastar_active());
+    assert_eq!(lock(&bds.made).len(), 1);
+    assert_eq!(lock(&unastar.made).len(), 1);
+    manager.shutdown();
+}
+
+/// Stand in for the server without relying on a shell installed outside Windows.
+#[cfg(windows)]
+fn mock_server(root: &Path) -> PathBuf {
+    let path = root.join("server.cmd");
+    fs::write(
+        &path,
+        r#"@echo off
+if not exist "%UNASTAR_CONFIG%" exit /b 1
+if not "%RUST_LOG%"=="info" exit /b 2
+if not exist server.properties exit /b 3
+echo [INFO] Server ready, entering tick loop
+set /p line=
+if not "%line%"=="stop" exit /b 4
+echo saved>stopped
+exit /b 0
+"#
+        .replace('\n', "\r\n"),
+    )
+    .unwrap();
+    path
+}
+
+/// Verify the working directory and process contract through real pipes.
+#[cfg(unix)]
+fn mock_server(root: &Path) -> PathBuf {
+    let path = root.join("server");
+    crate::local_worlds::test_support::write_script(
+        &path,
+        br#"#!/bin/sh
+set -eu
+test -f "$UNASTAR_CONFIG"
+test "$RUST_LOG" = info
+test -f server.properties
+echo '[INFO] Server ready, entering tick loop'
+IFS= read -r line
+test "$line" = stop
+echo saved > stopped
+"#,
+    );
+    path
+}
+
+#[test]
+fn standalone_server_links_only_its_own_save_and_stops_gracefully() {
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(mock_server(dir.path()));
+    let runtime = runner.runtime.clone();
+    let store = Arc::new(Store::open(dir.path().join("worlds")).unwrap());
+    let mut parts = Parts::new(store.clone());
+    parts.unastar = Some(Arc::new(runner));
+    let manager = Manager::from_parts(parts);
+    manager.set_use_unastar(true);
+    let world = manager
+        .create(&NewWorld {
+            name: "world".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let world_dir = store.dir(&world.id).unwrap();
+    let bds_level = world_dir.join(LEVEL_DIR);
+    fs::create_dir(&bds_level).unwrap();
+    fs::write(bds_level.join("marker"), b"original").unwrap();
+    manager.open(&world.id, None).unwrap();
+    test_time::eventually("Unastar start finished", || {
+        manager.status().state != WorldState::Starting
+    });
+    let link = runtime.join(WORLDS_DIR).join(&world.id);
+    let linked = link.canonicalize();
+    let report = manager.core_report();
+    manager.shutdown();
+    assert_eq!(report.state, WorldState::Running, "{:?}", report.error);
+    assert_eq!(
+        linked.unwrap(),
+        world_dir.join("unastar").canonicalize().unwrap()
+    );
+    let value: toml::Value =
+        toml::from_str(&fs::read_to_string(runtime.join(CONFIG_FILE)).unwrap()).unwrap();
+    let target = report.target.unwrap();
+    assert_eq!(
+        value["server"]["bind_address"].as_str(),
+        Some(target.address.as_str())
+    );
+    assert!(runtime.join("stopped").is_file());
+    assert!(fs::symlink_metadata(&link).is_err());
+    assert_eq!(fs::read(bds_level.join("marker")).unwrap(), b"original");
+}

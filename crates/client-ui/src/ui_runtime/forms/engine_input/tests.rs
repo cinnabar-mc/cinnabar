@@ -134,7 +134,7 @@ fn review_escape_dispatches_the_vanilla_form_screen_cancel() {
         KeyboardKey::Escape,
         None,
         false,
-        0.0,
+        false,
         &mut PlatformClipboard,
     );
     assert!(events.iter().any(|event| matches!(event,
@@ -275,7 +275,7 @@ fn screen_cancel_ignores_unmapped_any_events_but_respects_a_consuming_control() 
         KeyboardKey::Escape,
         None,
         false,
-        0.0,
+        false,
         &mut PlatformClipboard,
     );
     assert!(events.iter().any(
@@ -288,13 +288,14 @@ fn screen_cancel_ignores_unmapped_any_events_but_respects_a_consuming_control() 
     let region = &mut std::sync::Arc::make_mut(&mut frame.hits)[0];
     region.widget.consume = true;
     region.input.mappings = vec![mapping];
+    runtime.server_forms_mut().engine_mut().clock = 1.0;
     let events = keyboard(
         runtime.server_forms_mut().engine_mut(),
         &frame,
         KeyboardKey::Escape,
         None,
         false,
-        1.0,
+        false,
         &mut PlatformClipboard,
     );
     assert!(events.iter().any(|event| matches!(event, ScreenEvent::Button(button) if button.id == "button.dropdown_exit" && button.down)));

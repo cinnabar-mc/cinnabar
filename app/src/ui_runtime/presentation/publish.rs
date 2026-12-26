@@ -46,6 +46,7 @@ pub(crate) fn observe_mount_jump_input(
 /// Resources beyond Bevy's sixteen-parameter limit.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct PublishExtras<'w, 's> {
+    pointer_source: Option<Res<'w, crate::ui_runtime::touch_pointer::UiPointerSource>>,
     frame_poll: Res<'w, WorldStreamFramePoll>,
     #[cfg(not(target_arch = "wasm32"))]
     menu_runtime: Res<'w, client_shell::menu::MenuRuntime>,
@@ -111,6 +112,7 @@ pub(crate) fn prepare_ui_runtime(
     mut hand: crate::presentation::viewmodel::ViewmodelPublish,
 ) {
     let PublishExtras {
+        pointer_source,
         frame_poll,
         #[cfg(not(target_arch = "wasm32"))]
         menu_runtime,
@@ -200,6 +202,12 @@ pub(crate) fn prepare_ui_runtime(
         hand.clear();
         return;
     };
+    presentation.bypass_change_detection().set_form_pointer(
+        window
+            .cursor_position()
+            .and_then(|point| ui::UiPoint::new(point.x, point.y).ok()),
+        pointer_source.as_ref().is_some_and(|source| source.0),
+    );
     let physical_size = [window.physical_width(), window.physical_height()];
     if physical_size.contains(&0) {
         hand.clear();

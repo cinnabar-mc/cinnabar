@@ -242,6 +242,8 @@ pub struct Widget {
     pub toggle_manager: Option<ToggleManager>,
     pub slider_manager: Option<SliderManager>,
     pub sounds: Option<SoundMeta>,
+    /// An enabled control that switches visual states on hover without taking focus.
+    pub hover_without_focus: bool,
     /// A button's `consume_event` (default true).
     pub consume: bool,
     /// `gesture_tracking_button`: the button whose hold turns pointer motion into gesture deltas.
@@ -262,6 +264,7 @@ impl Widget {
             toggle_manager: ToggleManager::read(control),
             slider_manager: SliderManager::read(control),
             sounds: SoundMeta::read(control, matches!(kind, "button" | "toggle" | "dropdown")),
+            hover_without_focus: false,
             consume: crate::widgets::bound_bool(control, "consume_event").unwrap_or(true),
             gesture: text_of(control, "gesture_tracking_button"),
         }

@@ -392,11 +392,30 @@ pub(crate) fn server_properties(
     max_players: u32,
     lan_visible: bool,
 ) -> String {
+    local_properties(
+        spec,
+        port,
+        max_players,
+        lan_visible,
+        &spec.world.name,
+        bds_udp_mapping(port, port, max_players),
+    )
+}
+
+/// Both servers read the same world options but accept different MOTDs and UDP mappings.
+pub(super) fn local_properties(
+    spec: &StartSpec,
+    port: u16,
+    max_players: u32,
+    lan_visible: bool,
+    server_name: &str,
+    udp_ports: String,
+) -> String {
     let world = &spec.world;
     let (view, _) = view_and_tick(spec);
     let mut properties = String::new();
     for (key, value) in [
-        ("server-name", sanitize_property(&world.name)),
+        ("server-name", sanitize_property(server_name)),
         ("gamemode", wire_name(world.game_mode)),
         ("force-gamemode", FORCE_GAME_MODE.to_string()),
         ("difficulty", wire_name(world.difficulty)),
@@ -405,7 +424,7 @@ pub(crate) fn server_properties(
         ("allow-list", "false".to_owned()),
         ("server-port", port.to_string()),
         ("server-ip", LOCAL_SERVER_HOST.to_owned()),
-        ("server-udp-ports", bds_udp_mapping(port, port, max_players)),
+        ("server-udp-ports", udp_ports),
         ("level-name", world.id.clone()),
         ("level-seed", world.seed.to_string()),
         ("level-type", level_type(world.generator).to_owned()),
@@ -424,7 +443,8 @@ pub(crate) fn server_properties(
     properties
 }
 
-fn write_properties(install: &Path, properties: &str) -> Result<(), WorldError> {
+/// Replaces the server configuration before launch.
+pub(super) fn write_properties(install: &Path, properties: &str) -> Result<(), WorldError> {
     write_private(&install.join(PROPERTIES_FILE), properties.as_bytes())
         .map_err(|error| failed(format!("write server.properties: {error}")))
 }

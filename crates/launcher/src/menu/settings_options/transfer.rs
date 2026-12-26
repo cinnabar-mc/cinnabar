@@ -17,6 +17,7 @@ const LOCAL_OPTIONS: &[SettingId] = &[
     SettingId::RecordNetworkSession,
     SettingId::RecordReplays,
     SettingId::VerboseLogging,
+    SettingId::ExperimentalUnastarServer,
     SettingId::CinnabarVisible,
     SettingId::CinnabarBadges,
     SettingId::DiscordPresence,

@@ -118,6 +118,27 @@ fn hits_travel_with_the_entrance() {
     assert_eq!(pressed(&settled, 97.0), Some("slot"));
 }
 
+#[test]
+fn sampling_hits_keeps_an_active_entrance_clock_running() {
+    let (nodes, hits) = pressable(SCREEN);
+    let mut animator = Animator::new();
+    let push = [("screen.entrance_push", 10.0)];
+    assert!(near(slot(&mut animator, &nodes, 10.0, &push), [195.0, 0.0]));
+
+    let clocks = BTreeMap::from([(push[0].0.to_owned(), push[0].1)]);
+    let sampled = animator.sample_hits(&hits, 10.2, Some(&clocks), &Strip);
+    assert_eq!(pressed(&sampled, 109.5), Some("slot"));
+    assert_eq!(pressed(&sampled, 97.0), None);
+    assert!(near(
+        slot(&mut animator, &nodes, 10.2, &push),
+        [107.5, 0.875]
+    ));
+    animator.finish_hit_sample();
+
+    assert!(near(slot(&mut animator, &nodes, 10.4, &push), [95.0, 1.0]));
+    assert_eq!(pressed(&animator.drawn_hits(&hits), 97.0), Some("slot"));
+}
+
 // A press must not reach a control its finished entrance took off the screen.
 #[test]
 fn a_control_its_entrance_removed_takes_no_press() {

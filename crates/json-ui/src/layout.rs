@@ -256,7 +256,10 @@ fn lay_out<'a>(
         env,
         state,
         cull,
-        report: LayoutReport::default(),
+        report: LayoutReport {
+            viewport: root_size,
+            ..Default::default()
+        },
         scrolls: Vec::new(),
         sliders: Vec::new(),
         ancestors: Vec::new(),

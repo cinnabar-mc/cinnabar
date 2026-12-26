@@ -139,6 +139,13 @@ summary = "Creation, offline play, reload, import, persistence and teardown lack
 closes_when = "Each platform passes."
 
 [[gap]]
+id = "platform-unastar-acceptance"
+kind = "unverified"
+paths = ["crates/launcher-host/src/local_worlds/unastar.rs"]
+summary = "Offline joins, host permissions, save and reload, shutdown and switching back to BDS need desktop acceptance with a real Unastar build."
+closes_when = "Windows, macOS and Linux pass with a matching NetherNet server."
+
+[[gap]]
 id = "platform-local-world-options"
 kind = "defect"
 paths = ["crates/launcher/src/local_worlds"]

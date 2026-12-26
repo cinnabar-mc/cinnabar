@@ -211,6 +211,11 @@ impl SettingsOptions {
         self.value(SettingId::RecordNetworkSession) != 0
     }
 
+    /// Whether the next local world opens on a developer-supplied Unastar server.
+    pub fn experimental_unastar_server(&self) -> bool {
+        self.value(SettingId::ExperimentalUnastarServer) != 0
+    }
+
     /// Whether new menu screens use the additional accessibility scale step.
     pub fn extra_large_ui(&self) -> bool {
         self.value(SettingId::GuiAccessibilityScaling) != 0

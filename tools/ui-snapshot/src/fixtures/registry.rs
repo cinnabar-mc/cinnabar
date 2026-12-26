@@ -857,7 +857,7 @@ pub(super) const STATES: &[State] = &[
         name: "settings-general-advanced",
         size: SIZE,
         gui_scale: GUI_SCALE,
-        fixture: || settings_screens::settings_general_toggle(SettingId::RecordNetworkSession),
+        fixture: || settings_screens::settings_general_toggle(SettingId::ExperimentalUnastarServer),
     },
     State {
         name: "settings-general-advanced-on",

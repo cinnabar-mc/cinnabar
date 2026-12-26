@@ -99,6 +99,8 @@ impl Content<'_, '_> {
             "Use custom hotbar textures from active resource packs when available. Turn off to keep the vanilla hotbar.".to_owned()
         } else if id == SettingId::RecordNetworkSession {
             "Save each new server session's packets to the logs folder. The recording contains chat messages and player names. It stays on this device and is never uploaded.".to_owned()
+        } else if id == SettingId::ExperimentalUnastarServer {
+            "Open local worlds with a separately installed Unastar server. Unastar saves terrain and players separately from BDS. Applies the next time you open a world.".to_owned()
         } else if description.is_empty() {
             let fallback = super::localization::fallback(&description_key);
             if fallback == description_key {
