@@ -8,14 +8,14 @@ use bevy::{
     render::{
         camera::ExtractedCamera,
         render_resource::{
-            CachedRenderPipelineId, LoadOp, Operations, RenderPassColorAttachment,
-            RenderPassDescriptor, StoreOp, TextureViewId,
+            LoadOp, Operations, RenderPassColorAttachment, RenderPassDescriptor, StoreOp,
+            TextureViewId,
         },
         renderer::RenderContext,
         view::{ViewDepthStencilTexture, ViewTarget},
     },
 };
-use std::{collections::HashMap, sync::Mutex};
+use std::sync::Mutex;
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct NametagOverlay;
@@ -102,6 +102,22 @@ pub(super) fn release_disabled(
 
 const COMPOSITE: Handle<Shader> = uuid_handle!("995c8221-7847-45b5-83af-4084e53eddf7");
 
+impl NametagPipeline {
+    /// Warmup and overlay preparation share one pipeline per target format and sample type.
+    pub(super) fn composite(
+        &mut self,
+        cache: &PipelineCache,
+        format: TextureFormat,
+        msaa: Msaa,
+    ) -> CachedRenderPipelineId {
+        let multi = msaa.samples() > 1;
+        *self
+            .composites
+            .entry((format, multi))
+            .or_insert_with(|| queue_composite(cache, format, multi))
+    }
+}
+
 /// The encoded layer has one binding per sample type and shares a scene input.
 fn queue_composite(
     cache: &PipelineCache,
@@ -155,7 +171,7 @@ pub(super) fn prepare(
     device: Res<RenderDevice>,
     views: Query<OverlayView>,
     cache: Res<PipelineCache>,
-    mut variants: Local<HashMap<(TextureFormat, bool), CachedRenderPipelineId>>,
+    mut pipeline: ResMut<NametagPipeline>,
     mut failed: Local<crate::gpu_allocation::FailedRequests<(Extent3d, TextureFormat, u32)>>,
 ) {
     failed.retain(|view| views.contains(view));
@@ -197,10 +213,7 @@ pub(super) fn prepare(
             continue;
         };
         let view = layer.create_view(&default());
-        let key = (target.main_texture_format(), msaa.samples() > 1);
-        let composite = *variants
-            .entry(key)
-            .or_insert_with(|| queue_composite(&cache, key.0, key.1));
+        let composite = pipeline.composite(&cache, target.main_texture_format(), *msaa);
         commands.entity(entity).insert(Overlay {
             layer,
             view,

@@ -318,7 +318,7 @@ fn ordinary_views_do_not_warm_shader_pack_label_variants() {
             &mut ids,
         )
         .unwrap();
-    assert_eq!(ids.len(), 2 * NametagDepth::ALL.len());
+    assert_eq!(ids.len(), 2 * NametagDepth::ALL.len() + 1);
 }
 
 /// Builds a noop view with compatible colour and depth for overlay preparation.
@@ -340,6 +340,7 @@ fn overlay_world() -> (World, Entity) {
     let mut world = World::new();
     world.insert_resource(device.clone());
     world.insert_resource(PipelineCache::new(device.clone(), true));
+    world.init_resource::<NametagPipeline>();
     world.init_resource::<ClearColor>();
     world.init_resource::<TextureCache>();
     world.init_resource::<ViewTargetAttachments>();
@@ -387,17 +388,31 @@ fn overlay_world() -> (World, Entity) {
 }
 
 #[test]
-fn queued_overlay_composites_are_reused_when_the_layer_is_recreated() {
+fn the_first_overlay_and_recreated_layers_reuse_the_prewarmed_composite() {
+    use crate::pipeline_warmup::{PrewarmPipelines, WarmView};
     let (mut world, entity) = overlay_world();
     world.add_schedule(Schedule::new(Core3d));
     overlay::install_graph(&mut world);
     world
         .entity_mut(entity)
         .insert(render_scene::shaderpack::ShaderPackRendering);
+    let view = WarmView {
+        msaa: Msaa::Off,
+        format: render_scene::SCENE_COLOR_FORMAT,
+        shader_pack: true,
+        output: None,
+    };
+    let mut ids = Vec::new();
+    world.resource_scope(|world, mut pipeline: Mut<NametagPipeline>| {
+        pipeline
+            .prewarm(world.resource::<PipelineCache>(), view, &mut ids)
+            .unwrap();
+    });
     let mut prepare = Schedule::default();
     prepare.add_systems(overlay::prepare);
     prepare.run(&mut world);
     let id = world.get::<overlay::Overlay>(entity).unwrap().composite;
+    assert!(ids.contains(&id));
     assert!(
         world
             .resource::<PipelineCache>()

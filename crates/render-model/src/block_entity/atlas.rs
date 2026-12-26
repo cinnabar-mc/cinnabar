@@ -376,15 +376,20 @@ impl CellPool {
         if self.made_this_frame >= MAX_NEW_CELLS_PER_FRAME {
             return None;
         }
-        // A miss may precede this frame's hits. Only reclaim a cell after a full scan
-        // without demand, even at the page limit.
+        // Grow before evicting a late hit. At the cap a repaint needs the old cell now.
+        let can_grow = self.pages() < self.max_pages;
         let free = self.keys.iter().position(Option::is_none).or_else(|| {
             let oldest = (0..self.keys.len()).min_by_key(|&slot| self.last_used[slot])?;
-            (self.last_used[oldest] < self.previous_start).then_some(oldest)
+            let protected_since = if can_grow {
+                self.previous_start
+            } else {
+                self.frame_start
+            };
+            (self.last_used[oldest] < protected_since).then_some(oldest)
         });
         let slot = match free {
             Some(slot) => slot,
-            None if self.pages() < self.max_pages => {
+            None if can_grow => {
                 let slot = self.keys.len();
                 self.add_page();
                 slot
@@ -521,7 +526,7 @@ impl DynamicCells {
         Some(())
     }
 
-    /// Resets the raster budget and protects the last scan's demand until this scan ends.
+    /// Resets the raster budget and records the last scan's demand for pools that can grow.
     pub fn begin_frame(&mut self) {
         for pool in [&mut self.text, &mut self.maps] {
             pool.previous_start = pool.frame_start;
@@ -788,18 +793,47 @@ mod tests {
         text.begin_frame();
         settle(&mut text, &all, 3);
         assert!(text.text_slot(9_999, || canvas(4)).is_none());
-        // The new miss precedes every hit. Only key 1000 leaves demand for a full frame.
+        // At the cap the first miss can immediately replace the oldest key, 1000.
         text.begin_frame();
-        assert!(text.text_slot(9_999, || panic!("still visible")).is_none());
+        assert_eq!(text.text_slot(9_999, || canvas(4)), Some(TEXT_SLOT_COUNT));
         for key in &all[1..] {
             assert!(
                 text.text_slot(*key, || panic!("live text evicted"))
                     .is_some()
             );
         }
-        text.begin_frame();
-        assert_eq!(text.text_slot(9_999, || canvas(4)), Some(TEXT_SLOT_COUNT));
+        assert!(
+            text.text_slot(1_000, || panic!("all slots in use"))
+                .is_none()
+        );
         assert_eq!(text.text_pages() as usize, MAX_TEXT_PAGES);
+    }
+
+    #[test]
+    fn an_animated_map_repaints_in_place_every_frame_at_the_page_cap() {
+        let mut cells = DynamicCells::new(MIN_DYNAMIC_ATLAS_WIDTH).unwrap();
+        cells.set_height_limit(cells.reserved_height()).unwrap();
+        let slots = cells.maps.page_slots();
+        let canvas = |value| vec![value; (MAP_CELL[0] * MAP_CELL[1] * 4) as usize];
+        for key in 0..slots {
+            assert_eq!(cells.map_slot(key as u64, || canvas(0)), Some(key));
+        }
+        for frame in 1..=4 {
+            cells.begin_frame();
+            for key in 1..slots {
+                assert_eq!(
+                    cells.map_slot(key as u64, || panic!("unchanged map evicted")),
+                    Some(key)
+                );
+            }
+            let key = slots as u64 + u64::from(frame);
+            assert_eq!(
+                cells.map_slot(key, || canvas(frame)),
+                Some(0),
+                "frame {frame}"
+            );
+            assert_eq!(cells.canvases()[0].rgba8[0], frame);
+        }
     }
 
     #[test]

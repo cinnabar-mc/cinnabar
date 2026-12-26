@@ -353,6 +353,11 @@ fn owner_pending<T: PendingPipelines>(owner: Option<Res<T>>, mut registry: ResMu
     registry.pending |= owner.is_some_and(|owner| owner.pending());
 }
 
+/// A cached dependency holds readiness until it compiles or fails permanently.
+pub(crate) fn cache_pending(cache: &PipelineCache, id: CachedRenderPipelineId) -> bool {
+    !progress::settled(cache.get_render_pipeline_state(id))
+}
+
 fn publish_readiness(
     cache: Res<PipelineCache>,
     mut registry: ResMut<WarmupRegistry>,

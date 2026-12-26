@@ -8,8 +8,8 @@ use bevy::tasks::Task;
 use bevy::{
     core_pipeline::{Core3d, Core3dSystems},
     prelude::{
-        Commands, Entity, Local, Query, Res, ResMut, Resource, SubApp, SystemSet, Time, UVec2,
-        World, default,
+        Commands, Entity, Local, Msaa, Query, Res, ResMut, Resource, SubApp, SystemSet, Time,
+        UVec2, World, default,
     },
     render::{
         Render, RenderStartup, RenderSystems,
@@ -28,7 +28,7 @@ use bevy::{
     },
 };
 use mod_render::shader::{FRAGMENT_ENTRY, FRAME_UNIFORM_BYTES, VERTEX_ENTRY};
-use render_scene::ModRenderScene;
+use render_scene::{ModRenderScene, SampleCountPreflight};
 use std::{collections::HashMap, sync::Mutex};
 use {crate::scene_sampling::ResolvedDepth, render_scene::RuntimeStage};
 
@@ -60,6 +60,7 @@ pub(crate) struct PassGpu {
     pub(crate) pipelines: HashMap<(u64, TextureFormat), PipelineState>,
     uniforms: HashMap<(Entity, u64), mod_render::GpuAllocation<Buffer>>,
     resolve: CachedRenderPipelineId,
+    resolve_pending: bool,
     resolved_depth: HashMap<Entity, ResolvedDepth>,
 }
 
@@ -85,18 +86,20 @@ struct BindGroupKey {
 
 impl crate::pipeline_warmup::PendingPipelines for PassGpu {
     fn pending(&self) -> bool {
-        self.pipelines
-            .values()
-            .any(|state| matches!(state, PipelineState::Creating(_)))
+        self.resolve_pending
+            || self
+                .pipelines
+                .values()
+                .any(|state| matches!(state, PipelineState::Creating(_)))
     }
 }
 
 impl PassGpu {
-    /// Drops pipelines whose pass revision is no longer in the scene.
-    /// Holds no pipeline, frame uniform, resolved depth or bind group of an earlier pass.
+    /// No work remains to retire after the last pass leaves.
     fn at_rest(&self) -> bool {
         self.pipelines.is_empty()
             && self.uniforms.is_empty()
+            && !self.resolve_pending
             && self.resolved_depth.is_empty()
             && self
                 .bind_groups
@@ -105,6 +108,7 @@ impl PassGpu {
                 .is_empty()
     }
 
+    /// Drops pipelines whose pass revision is no longer in the scene.
     pub(crate) fn retain_pipelines(&mut self, scene: &ModRenderScene) {
         let current = |revision: u64| scene.passes.iter().any(|p| p.revision == revision);
         self.pipelines.retain(|(revision, _), _| current(*revision));
@@ -326,6 +330,7 @@ pub(crate) fn init_gpu(
         pipelines: HashMap::new(),
         uniforms: HashMap::new(),
         resolve: crate::scene_sampling::queue_resolve(&mut cache, true),
+        resolve_pending: false,
         resolved_depth: HashMap::new(),
         bind_groups: Mutex::new(HashMap::new()),
     });
@@ -369,7 +374,7 @@ fn has_passes(scene: Option<Res<ModRenderScene>>) -> bool {
 
 fn prepare(
     scene: Option<Res<ModRenderScene>>,
-    time: Res<Time>,
+    (time, preflight): (Res<Time>, Res<SampleCountPreflight>),
     (device, queue, cache): (Res<RenderDevice>, Res<RenderQueue>, Res<PipelineCache>),
     gpu: Option<ResMut<PassGpu>>,
     masks: Option<Res<crate::actor_render::masks::MaskGpu>>,
@@ -399,11 +404,16 @@ fn prepare(
                 .get(*entity)
                 .is_ok_and(|(_, _, _, depth)| depth.is_some_and(multisample_depth))
     });
+    // The requested sample count may need the resolver before any view uses MSAA.
+    let mut needs_resolve = preflight
+        .requested()
+        .is_some_and(|request| request.samples != Msaa::Off);
     if let Some(stage) = depth_stage {
         for (entity, _, _, depth) in &views {
             let Some(depth) = depth.filter(|depth| multisample_depth(depth)) else {
                 continue;
             };
+            needs_resolve = true;
             if gpu
                 .resolved_depth
                 .get(&entity)
@@ -425,6 +435,9 @@ fn prepare(
             }
         }
     }
+    gpu.resolve_pending = depth_stage.is_some()
+        && needs_resolve
+        && crate::pipeline_warmup::cache_pending(&cache, gpu.resolve);
     let retired: Vec<_> = gpu
         .uniforms
         .extract_if(|(view, revision), _| !(views.contains(*view) && current(*revision)))
@@ -710,36 +723,68 @@ pub(crate) fn mod_passes(
 #[cfg(test)]
 mod rest_tests {
     use super::*;
+    use crate::pipeline_warmup::PendingPipelines as _;
     use bevy::ecs::system::RunSystemOnce;
 
-    /// Pass preparation keeps running until a removed pass's pipeline is released, then stops,
-    /// and the node runs only while the scene has passes.
+    /// A single pass with the requested depth binding.
+    fn grade(depth: bool) -> mod_render::Pass {
+        let source = "fn effect(uv: vec2<f32>) -> vec3<f32> { return scene(uv); }";
+        mod_render::Pass {
+            name: "grade".into(),
+            order: 0,
+            depth,
+            masks: Vec::new(),
+            source: source.into(),
+            shader: mod_render::shader::compose(source, depth).unwrap().into(),
+            revision: 1,
+            enabled: true,
+            params: [0.0; 16],
+        }
+    }
+
+    #[test]
+    fn requested_msaa_waits_for_the_depth_resolver_before_the_view_switches() {
+        let (mut app, _) = crate::queue_review_support::app();
+        let world = app.world_mut();
+        let device = world.resource::<RenderDevice>().clone();
+        world.insert_resource(PipelineCache::new(device, true));
+        world.init_resource::<Time>();
+        world.init_resource::<SampleCountPreflight>();
+        world.init_resource::<ModRenderScene>();
+        world
+            .resource_mut::<ModRenderScene>()
+            .passes
+            .push(grade(true));
+        world.run_system_once(init_gpu).unwrap();
+        world.run_system_once(prepare).unwrap();
+        assert!(!world.resource::<PassGpu>().pending());
+
+        world.resource_mut::<SampleCountPreflight>().request(Some(
+            render_scene::SampleCountRequest {
+                samples: Msaa::Sample4,
+                hdr: false,
+            },
+        ));
+        world.run_system_once(prepare).unwrap();
+        assert!(world.resource::<PassGpu>().pending());
+        world.resource_mut::<PipelineCache>().process_queue();
+        world.run_system_once(prepare).unwrap();
+        assert!(!world.resource::<PassGpu>().pending());
+    }
+
+    /// Pass preparation idles once a removed pass's pipeline is released.
     #[test]
     fn pass_preparation_idles_once_removed_pipelines_are_released() {
         let (mut app, _) = crate::queue_review_support::app();
-        app.init_resource::<Time>();
+        app.init_resource::<Time>()
+            .init_resource::<SampleCountPreflight>();
         app.world_mut().run_system_once(init_gpu).unwrap();
         app.insert_resource(ModRenderScene::default());
         let has_work =
             |app: &mut bevy::app::App| app.world_mut().run_system_once(has_pass_work).unwrap();
         assert!(!has_work(&mut app));
         bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
-        let shader = mod_render::shader::compose(
-            "fn effect(uv: vec2<f32>) -> vec3<f32> { return scene(uv); }",
-            false,
-        )
-        .unwrap();
-        let pass = mod_render::Pass {
-            name: "grade".into(),
-            order: 0,
-            depth: false,
-            masks: Vec::new(),
-            source: "".into(),
-            shader: shader.into(),
-            revision: 1,
-            enabled: true,
-            params: [0.0; 16],
-        };
+        let pass = grade(false);
         app.world_mut()
             .resource_scope(|world, mut gpu: bevy::prelude::Mut<PassGpu>| {
                 let device = world.resource::<RenderDevice>().clone();
