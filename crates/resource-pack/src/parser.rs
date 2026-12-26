@@ -906,7 +906,7 @@ impl MountedSubpack<'_> {
     }
 
     /// Returns the path relative to the selected subpack folder.
-    fn logical_path<'a>(self, path: &'a str) -> Option<&'a str> {
+    fn logical_path(self, path: &str) -> Option<&str> {
         let (root, rest) = path.split_once('/')?;
         let (folder, logical) = rest.split_once('/')?;
         (root.eq_ignore_ascii_case("subpacks") && self.contains(folder)).then_some(logical)
