@@ -2579,6 +2579,7 @@ dependencies = [
  "protocol-ids",
  "resource-pack",
  "rodio",
+ "scoped-tls",
  "serde_json",
  "server-experience",
  "sim",

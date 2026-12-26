@@ -392,7 +392,13 @@ fn capture_respects_live_hardware_slots_and_voice_priority() {
     }
     frame(&mut world);
     assert_eq!(world.resource::<AudioEngine>().stats.voice_limit, 2);
-    assert!(mixer.by_ref().take(64).any(|sample| sample > 0.0));
+    let mut reference = super::super::engine::tests::engine(&[("first", "ui")]);
+    reference.enqueue(SoundRequest::new("first"));
+    let expected = reference.pump(None, 0.0, &AudioSettings::default())[0]
+        .next()
+        .unwrap();
+    assert!(expected > 0.0);
+    assert_eq!(mixer.next(), Some(expected));
     world.non_send_mut::<AudioDevice>().stop_capture();
     world
         .resource_mut::<AudioEngine>()

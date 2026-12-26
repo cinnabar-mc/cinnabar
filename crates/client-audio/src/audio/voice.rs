@@ -42,7 +42,6 @@ enum VoiceSink {
 pub struct VoiceShared {
     sink: OnceLock<VoiceSink>,
     replacement: OnceLock<Weak<()>>,
-    buffered: AtomicBool,
     stop: OnceLock<Arc<StopSignal>>,
     cancel: AtomicBool,
     done: AtomicBool,
@@ -56,7 +55,6 @@ impl VoiceShared {
         Arc::new(Self {
             sink: OnceLock::new(),
             replacement: OnceLock::new(),
-            buffered: AtomicBool::new(false),
             stop: OnceLock::new(),
             cancel: AtomicBool::new(false),
             done: AtomicBool::new(false),
@@ -85,11 +83,6 @@ impl VoiceShared {
     /// Whether the source belongs to a recording that stopped receiving new sounds.
     pub(super) fn detached_capture(&self) -> bool {
         matches!(self.sink.get(), Some(VoiceSink::Capture(owner)) if owner.strong_count() == 0)
-    }
-
-    /// A buffer without an explicit mixer route owns its playback independently.
-    pub(super) fn caller_buffered(&self) -> bool {
-        self.sink.get().is_none() && self.buffered.load(Ordering::Acquire)
     }
 
     /// Whether the source still plays on hardware or in the current capture.
@@ -160,6 +153,7 @@ pub struct VoiceSource {
     looping: bool,
     gain: f32,
     pending_right: Option<f32>,
+    buffered: bool,
 }
 
 impl VoiceSource {
@@ -177,13 +171,18 @@ impl VoiceSource {
             looping,
             gain,
             pending_right: None,
+            buffered: false,
         }
     }
 
-    /// Transfers playback to a cloneable buffer whose cached frames hide the original source.
-    pub fn buffered(self) -> rodio::source::Buffered<Self> {
-        self.shared.buffered.store(true, Ordering::Release);
-        Source::buffered(self)
+    /// Retains the route and stop controls even when Rodio caches the entire voice.
+    pub fn buffered(mut self) -> BufferedVoice {
+        self.buffered = true;
+        let playback = Arc::new(BufferedPlayback(Arc::clone(&self.shared)));
+        BufferedVoice {
+            samples: Source::buffered(self),
+            playback: Some(playback),
+        }
     }
 
     /// Returns the control block shared with the engine for this source.
@@ -240,18 +239,17 @@ impl VoiceSource {
         }
     }
 
-    /// A hardware resampler can reach EOF while its mixer still holds this source.
-    fn exhausted(&self) -> Option<f32> {
-        if !self.shared.on_hardware() {
+    /// A buffer can read to EOF before playback begins. Its last cursor reports completion.
+    fn finish(&self) {
+        if !self.buffered {
             self.shared.done.store(true, Ordering::Release);
         }
-        None
     }
 }
 
 impl Drop for VoiceSource {
     fn drop(&mut self) {
-        self.shared.done.store(true, Ordering::Release);
+        self.finish();
     }
 }
 
@@ -259,7 +257,7 @@ impl Iterator for VoiceSource {
     type Item = f32;
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.report_voice();
+        report_voice(&self.shared);
         (usize::from(self.pending_right.is_some()), None)
     }
 
@@ -268,12 +266,14 @@ impl Iterator for VoiceSource {
             return Some(right);
         }
         if self.shared.cancelled() {
-            return self.exhausted();
+            self.finish();
+            return None;
         }
         if self.cursor == self.filled {
             self.refill();
             if self.filled == 0 {
-                return self.exhausted();
+                self.finish();
+                return None;
             }
         }
         self.gain += (load(&self.shared.gain) - self.gain) * GAIN_SLEW;
@@ -289,61 +289,117 @@ impl Iterator for VoiceSource {
     }
 }
 
-thread_local! {
-    static SOURCE_VOICES: RefCell<Option<Vec<Arc<VoiceShared>>>> = const { RefCell::new(None) };
+scoped_tls::scoped_thread_local!(static VOICE_QUERY: RefCell<Vec<Arc<VoiceShared>>>);
+
+/// Rodio adapters forward metadata queries without exposing their sources. Borrow the
+/// caller's collection only during these queries, without pulling any PCM.
+pub(crate) fn observe_voices(source: &impl Source<Item = f32>) -> Vec<Arc<VoiceShared>> {
+    let voices = RefCell::new(Vec::new());
+    VOICE_QUERY.set(&voices, || {
+        let _ = source.current_frame_len();
+        let _ = source.channels();
+        let _ = source.sample_rate();
+        let _ = source.total_duration();
+        let _ = source.size_hint();
+    });
+    voices.into_inner()
 }
 
-/// Identifies voices through metadata queries without pulling the adapter or its PCM.
-pub(crate) fn observe_voices(source: &impl Source<Item = f32>) -> Vec<Arc<VoiceShared>> {
-    struct Restore(Option<Vec<Arc<VoiceShared>>>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            SOURCE_VOICES.replace(self.0.take());
+fn report_voice(shared: &Arc<VoiceShared>) {
+    if !VOICE_QUERY.is_set() || shared.sink.get().is_some() {
+        return;
+    }
+    VOICE_QUERY.with(|voices| {
+        let mut voices = voices.borrow_mut();
+        if !voices.iter().any(|voice| Arc::ptr_eq(voice, shared)) {
+            voices.push(Arc::clone(shared));
+        }
+    });
+}
+
+struct BufferedPlayback(Arc<VoiceShared>);
+
+impl Drop for BufferedPlayback {
+    fn drop(&mut self) {
+        self.0.done.store(true, Ordering::Release);
+    }
+}
+
+/// A cloneable cursor over Rodio's cached samples with the original voice controls.
+#[derive(Clone)]
+pub struct BufferedVoice {
+    samples: rodio::source::Buffered<VoiceSource>,
+    playback: Option<Arc<BufferedPlayback>>,
+}
+
+impl BufferedVoice {
+    fn report(&self) {
+        if let Some(playback) = &self.playback {
+            report_voice(&playback.0);
         }
     }
-
-    let _restore = Restore(SOURCE_VOICES.replace(Some(Vec::new())));
-    let _ = source.current_frame_len();
-    let _ = source.channels();
-    let _ = source.sample_rate();
-    let _ = source.total_duration();
-    let _ = source.size_hint();
-    SOURCE_VOICES.take().unwrap_or_default()
 }
 
-impl VoiceSource {
-    fn report_voice(&self) {
-        SOURCE_VOICES.with_borrow_mut(|observed| {
-            if let Some(observed) = observed
-                && self.shared.sink.get().is_none()
-                && !observed
-                    .iter()
-                    .any(|voice| Arc::ptr_eq(voice, &self.shared))
-            {
-                observed.push(Arc::clone(&self.shared));
-            }
-        });
+impl Iterator for BufferedVoice {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        let playback = self.playback.as_ref()?;
+        if !playback.0.cancelled()
+            && let Some(sample) = self.samples.next()
+        {
+            return Some(sample);
+        }
+        self.playback = None;
+        None
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.report();
+        self.samples.size_hint()
+    }
+}
+
+impl Source for BufferedVoice {
+    fn current_frame_len(&self) -> Option<usize> {
+        self.report();
+        self.samples.current_frame_len()
+    }
+
+    fn channels(&self) -> u16 {
+        self.report();
+        self.samples.channels()
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.report();
+        self.samples.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.report();
+        self.samples.total_duration()
     }
 }
 
 impl Source for VoiceSource {
     fn current_frame_len(&self) -> Option<usize> {
-        self.report_voice();
+        report_voice(&self.shared);
         None
     }
 
     fn channels(&self) -> u16 {
-        self.report_voice();
+        report_voice(&self.shared);
         2
     }
 
     fn sample_rate(&self) -> u32 {
-        self.report_voice();
+        report_voice(&self.shared);
         OUTPUT_RATE
     }
 
     fn total_duration(&self) -> Option<Duration> {
-        self.report_voice();
+        report_voice(&self.shared);
         None
     }
 }
@@ -492,6 +548,21 @@ mod tests {
         assert_eq!(out.len(), 8);
         assert!(shared.finished());
         assert!(out.iter().all(|value| *value > 0.0));
+    }
+
+    #[test]
+    fn cached_audio_finishes_after_the_last_cursor() {
+        let shared = VoiceShared::new(1.0, 0.0, 1.0);
+        let source = VoiceSource::new(pcm(vec![16384; 4], 1, OUTPUT_RATE), shared.clone(), false);
+        let mut buffered = source.buffered();
+        let mut other = buffered.clone();
+        assert!(!shared.finished());
+        assert_eq!(buffered.by_ref().count(), 8);
+        assert!(!shared.finished());
+        assert_eq!(other.next(), Some(0.5));
+        shared.cancel();
+        assert_eq!(other.next(), None);
+        assert!(shared.finished());
     }
 
     #[test]

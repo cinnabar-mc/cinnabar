@@ -747,3 +747,64 @@ fn manually_pulled_voices_keep_live_controls_and_admission() {
         assert_eq!(source.next(), None);
     }
 }
+
+#[test]
+fn buffered_hardware_loops_stay_in_the_live_budget_during_capture() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
+    let (mut device, mut hardware) = AudioDevice::memory_mixer();
+    let settings = AudioSettings::default();
+    for _ in 0..MAX_VOICES {
+        let mut request = SoundRequest::new("high");
+        request.looping = true;
+        engine.enqueue(request);
+    }
+    for source in engine.pump(None, 0.0, &settings) {
+        assert!(device.play_source(source.buffered()));
+    }
+    assert!(hardware.next().is_some_and(|v| v > 0.0));
+    let _capture = device.start_capture();
+    engine.enqueue(SoundRequest::new("low"));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    assert!(engine.is_playing_category(AudioCategory::Ui));
+}
+
+#[test]
+fn delayed_capture_voices_yield_to_immediate_priority_winners() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
+    let mut device = AudioDevice::disabled();
+    let mut capture = device.start_capture();
+    let settings = AudioSettings::default();
+    for _ in 0..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("low"));
+    }
+    for source in engine.pump(None, 0.0, &settings) {
+        assert!(device.play_source(source.delay(std::time::Duration::from_secs(1))));
+    }
+    engine.enqueue(SoundRequest::new("high"));
+    let winner = engine.pump(None, 0.0, &settings).pop().unwrap();
+    assert!(device.play_source(winner));
+    assert!(capture.next().is_some_and(|v| v > 0.0));
+}
+
+#[test]
+fn finished_music_releases_its_category_while_the_mix_continues() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("track", "music")]);
+    let (mut device, mut hardware) = AudioDevice::memory_mixer();
+    engine.enqueue(SoundRequest::new("track"));
+    let source = engine
+        .pump(None, 0.0, &AudioSettings::default())
+        .pop()
+        .unwrap();
+    let independent = rodio::source::Zero::<f32>::new(2, crate::audio::OUTPUT_RATE);
+    assert!(device.play_source(source.mix(independent)));
+    assert!(engine.is_playing_category(AudioCategory::Music));
+    assert_eq!(hardware.by_ref().take(20_000).count(), 20_000);
+    assert!(!engine.is_playing_category(AudioCategory::Music));
+    assert_eq!(hardware.next(), Some(0.0));
+}

@@ -459,9 +459,10 @@ impl AudioEngine {
             .retained_loops
             .retain(|voice| !voice.shared.finished());
         self.voices.retain(|voice| !voice.shared.finished());
-        for voice in self.voices.extract_if(.., |voice| {
-            voice.shared.detached_capture() || voice.shared.caller_buffered()
-        }) {
+        for voice in self
+            .voices
+            .extract_if(.., |voice| voice.shared.detached_capture())
+        {
             let stop = self.output.recordings.signal(
                 Arc::clone(&voice.name),
                 voice.category,
