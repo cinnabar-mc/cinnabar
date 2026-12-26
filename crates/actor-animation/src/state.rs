@@ -48,6 +48,7 @@ pub(super) fn with_ordinary_budget<T>(run: impl FnOnce() -> T) -> T {
 
 #[derive(Debug)]
 pub(super) struct ActorRigState {
+    pub(super) parent_setups: Option<Arc<evaluation::parent_setup::Setups>>,
     pub(super) placement_frame: assets::placement::EntityPlacementFrame,
     /// Resolved from the session pack catalog rather than the vanilla one.
     pub(super) pack: bool,

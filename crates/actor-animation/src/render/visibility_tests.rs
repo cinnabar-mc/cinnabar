@@ -817,3 +817,189 @@ fn engine_variable_gates_keep_the_full_samplers_budget_fallback() {
         }
     }
 }
+
+/// Four skin bones follow player defaults. A changing tint forces a fresh frame sample.
+fn armor_fixture() -> CompiledEntityAssets {
+    use MolangOp::*;
+    use assets::entity::EngineVariable as V;
+    let scalar = crate::test_support::scalar;
+    let mut compiled = crate::test_support::counting_random_compiled("minecraft:player");
+    compiled.animation_keyframes[0].expressions = [None; 3];
+    compiled.molang_ops = Box::new([]);
+    compiled.molang_expressions = Box::new([]);
+    compiled.molang_symbols = [
+        (MolangSymbolKind::Name, "wield"),
+        (MolangSymbolKind::Query, "query.frame_alpha"),
+        (MolangSymbolKind::Query, "query.has_head_gear"),
+        (MolangSymbolKind::Variable, V::BootLayerVisible.name()),
+        (MolangSymbolKind::Variable, V::ChestLayerVisible.name()),
+        (MolangSymbolKind::Variable, V::HelmetLayerVisible.name()),
+        (MolangSymbolKind::Variable, V::LegLayerVisible.name()),
+    ]
+    .map(|(kind, name)| MolangSymbol {
+        kind,
+        identifier: name.into(),
+    })
+    .into();
+    let pre = expression(
+        &mut compiled,
+        vec![
+            LoadQuery(2),
+            Not,
+            StoreVariable(5),
+            Push(scalar(1.0)),
+            StoreVariable(4),
+            Push(scalar(1.0)),
+            StoreVariable(6),
+            Push(scalar(1.0)),
+            StoreVariable(3),
+            Push(scalar(0.0)),
+        ],
+    );
+    compiled.rig_bindings[0].pre_animation = Some(pre);
+    let tint = expression(&mut compiled, vec![LoadQuery(1)]);
+    compiled.render.layers[0].color = Some([tint; 4]);
+    let mut bones = compiled.geometries[0].bones.to_vec();
+    let mut rules = Vec::new();
+    for (name, symbol) in [
+        ("helmet", 5),
+        ("bodyarmor", 4),
+        ("leftlegging", 6),
+        ("leftboot", 3),
+    ] {
+        let mut bone = bones[0].clone();
+        bone.name = name.into();
+        bones.push(bone);
+        rules.push(assets::EntityRenderVisibility {
+            pattern: name.into(),
+            condition: expression(&mut compiled, vec![LoadVariable(symbol)]),
+            hide_only: false,
+        });
+    }
+    compiled.geometries[0].bones = bones.into();
+    compiled.render.layers[0].visibility_count = rules.len() as u16;
+    compiled.render.visibility = rules.into();
+    compiled
+}
+
+/// Equips an owner and checks both the committed and replayed render-controller results.
+fn check_armor(
+    store: &mut ActorAnimationStore,
+    actor: &TestActor,
+    items: &[(usize, &str)],
+    hidden: &[u32],
+) {
+    let mut context = ActorTickContext::default();
+    for &(slot, item) in items {
+        context.armor[slot] = Some(WornArmor {
+            item: item.into(),
+            fact: assets::facts::ItemFacts::builtin()
+                .unwrap()
+                .by_identifier(item)
+                .copied()
+                .unwrap_or_default(),
+            dye_rgb: None,
+        });
+    }
+    store.advance_tick(
+        &HashMap::from([(actor.runtime_id, actor.clone())]),
+        None,
+        None,
+        true,
+        true,
+        |_| context.clone(),
+    );
+    let rig = store.get(actor.runtime_id).unwrap();
+    assert_eq!(&*rig.render[0].hidden_bones, hidden, "tick {items:?}");
+    let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
+    let frame = store
+        .render_layers(actor, 0.625, [0.0; 2], [0.0; 3], &mut budget, false)
+        .unwrap();
+    assert_eq!(frame.render[0].color[0], 0.625);
+    assert_eq!(&*frame.render[0].hidden_bones, hidden, "frame {items:?}");
+}
+
+#[test]
+fn worn_pieces_hide_only_their_skin_bones_after_pre_animation() {
+    let (mut store, actor) = store(armor_fixture());
+    let armor = [
+        (0, "minecraft:iron_helmet"),
+        (1, "minecraft:diamond_chestplate"),
+        (2, "minecraft:leather_leggings"),
+        (3, "minecraft:chainmail_boots"),
+    ];
+    check_armor(&mut store, &actor, &armor, &[1, 2, 3, 4]);
+    for (slot, item) in armor.into_iter().chain([
+        (1, "minecraft:elytra"),
+        (0, "minecraft:carved_pumpkin"),
+        (0, "minecraft:zombie_head"),
+    ]) {
+        check_armor(&mut store, &actor, &[(slot, item)], &[slot as u32 + 1]);
+        check_armor(&mut store, &actor, &[], &[]);
+    }
+    check_armor(&mut store, &actor, &[(1, "pack:shirt")], &[]);
+}
+
+#[test]
+fn worn_pack_scripts_share_the_owners_variables_in_slot_order() {
+    use MolangOp::*;
+    use assets::entity::EngineVariable as V;
+    let (mut store, actor) = store(armor_fixture());
+    let mut compiled = crate::test_support::compiled_fixture();
+    compiled.molang_symbols[2].identifier = "query.has_head_gear".into();
+    compiled.rig_bindings[0].item_condition = Some(3);
+    let mut pack = RuntimeEntityAssets::from_compiled(compiled).unwrap();
+    let script = |source: V, target: V| {
+        let mut names = [source.name(), target.name()];
+        names.sort_unstable();
+        let from = u32::from(names[1] == source.name());
+        let ops = [
+            LoadVariable(from),
+            StoreVariable(1 - from),
+            Push(crate::test_support::scalar(0.0)),
+        ];
+        assets::MolangProgram::new(
+            names
+                .map(|name| MolangSymbol {
+                    kind: MolangSymbolKind::Variable,
+                    identifier: name.into(),
+                })
+                .into(),
+            [CompiledMolangExpression {
+                first_op: 0,
+                op_count: ops.len() as u16,
+                max_stack: 1,
+            }]
+            .into(),
+            ops.into(),
+            Box::new([]),
+            Box::new([]),
+        )
+    };
+    pack.bind_parent_setup(
+        "pack:crown",
+        0,
+        Some(script(V::HelmetLayerVisible, V::LegLayerVisible)),
+    );
+    pack.bind_parent_setup(
+        "pack:vest",
+        0,
+        Some(script(V::LegLayerVisible, V::BootLayerVisible)),
+    );
+    pack.bind_parent_setup("minecraft:elytra", 0, None);
+    store.set_pack(Some((Arc::new(pack), vec![])));
+    store.insert(1, 0, &actor);
+    check_armor(
+        &mut store,
+        &actor,
+        &[(0, "pack:crown"), (1, "pack:vest")],
+        &[1, 3, 4],
+    );
+    check_armor(
+        &mut store,
+        &actor,
+        &[(0, "pack:crown"), (1, "minecraft:elytra")],
+        &[1, 3],
+    );
+    check_armor(&mut store, &actor, &[(1, "minecraft:elytra")], &[2]);
+}

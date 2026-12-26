@@ -138,7 +138,7 @@ impl<'a> ActorRenderFrame<'a> {
                 .filter(|state| !state.reset_pending)
                 .is_some_and(|state| {
                     state.render_frame.as_ref().is_some_and(|frame| {
-                        state.samples_layers(actor)
+                        state.samples_layers(actor, &frame.motion.context)
                             || state.samples_swing_poses
                             || frame.needs_swell_sampling(actor)
                             || frame.needs_rotation_sampling()

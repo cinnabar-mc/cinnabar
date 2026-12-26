@@ -197,7 +197,7 @@ query_manifest! {
     HasCollision => ("query.has_collision", MolangQueryHandler::Flag(ActorFlag::HasCollision.wire_value()), 0, 0, Number, Implemented, Tick),
     HasDashCooldown => ("query.has_dash_cooldown", MolangQueryHandler::Flag(ActorFlag::HasDashTimeout.wire_value()), 0, 0, Number, Implemented, Tick),
     HasGravity => ("query.has_gravity", MolangQueryHandler::Flag(ActorFlag::HasGravity.wire_value()), 0, 0, Number, Implemented, Tick),
-    HasHeadGear => ("query.has_head_gear", MolangQueryHandler::Unimplemented, 0, 0, Number, Unimplemented, Tick),
+    HasHeadGear => ("query.has_head_gear", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     HasOwner => ("query.has_owner", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     HasPlayerRider => ("query.has_player_rider", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     HasProperty => ("query.has_property", MolangQueryHandler::Evaluator, 1, 1, Number, Implemented, Tick),

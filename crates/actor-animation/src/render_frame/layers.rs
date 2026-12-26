@@ -152,7 +152,8 @@ impl ActorAnimationStore {
         let local_walk = frame.samples_local_walk(state);
         let walk_changed = frame.needs_walk_sampling() || local_walk;
         let motion_changed = swell_changed || rotation_changed || walk_changed;
-        if !state.samples_layers(actor) && !swing_changed && !motion_changed {
+        if !state.samples_layers(actor, &frame.motion.context) && !swing_changed && !motion_changed
+        {
             return Some(completed());
         }
         let camera_inputs_changed = std::iter::once(&frame.motion)
@@ -305,11 +306,12 @@ impl ActorAnimationStore {
                 java,
                 revision,
             );
-            if revision.is_none_or(|revision| revision.due)
-                && frame.motion.sampling.as_ref().is_some_and(|plan| {
-                    !plan.covers(state.controllers.len())
-                        && !tick_only_blink(&evaluator, state, |count| plan.covers(count))
-                })
+            if state.has_worn_setup(context)
+                || revision.is_none_or(|revision| revision.due)
+                    && frame.motion.sampling.as_ref().is_some_and(|plan| {
+                        !plan.covers(state.controllers.len())
+                            && !tick_only_blink(&evaluator, state, |count| plan.covers(count))
+                    })
             {
                 retained.begin(key);
             } else if let Some(layers) =
@@ -560,7 +562,11 @@ impl ActorAnimationStore {
                 .map(|()| current.variables.publish_writes(&mut variables)),
             None => scheduled.apply(&mut variables),
         };
-        if applied.is_err() {
+        if applied.is_err()
+            || state
+                .apply_parent_setup(&evaluator, &mut variables, &mut budget)
+                .is_err()
+        {
             return Some(fallback());
         }
         let render_rig = render::RenderRig {
@@ -597,6 +603,12 @@ impl ActorAnimationStore {
         {
             // Authored writes retain each geometry endpoint's ordinary inputs.
             for endpoint in [previous, current] {
+                if state
+                    .apply_parent_setup(&endpoint.evaluator, &mut endpoint.variables, &mut budget)
+                    .is_err()
+                {
+                    return Some(fallback());
+                }
                 if !matches!(
                     render::evaluate_render(
                         &endpoint.evaluator,

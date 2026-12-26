@@ -834,3 +834,56 @@ fn disk_entries_stream_large_equipment_rasters_without_staging_copies() {
         load.bytes
     );
 }
+
+#[test]
+fn attachable_parent_setup_survives_a_disk_hit_with_its_item_condition() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = crate::compile_cache::CompileCache::new(dir.path().into(), 1 << 30);
+    let stack = crate::test_support::stack(&[(
+        "attachables/vest.json",
+        br#"{
+        "format_version":"1.10.0",
+        "minecraft:attachable":{"description":{
+            "identifier":"fixture:player_vest",
+            "item":{"fixture:vest":"query.owner_identifier == 'minecraft:player'"},
+            "materials":{"default":"entity_alphatest"},
+            "textures":{"default":"textures/entity/vest"},
+            "geometry":{"default":"geometry.player.armor.chestplate"},
+            "scripts":{"parent_setup":["variable.hide = 1;", "variable.show = !variable.hide;"]},
+            "render_controllers":["controller.render.vest"]
+        }}
+    }"#,
+    )]);
+    for cached in [false, true] {
+        let view = resource_pack::LayeredPackView::tracked(stack.clone());
+        let pack = super::EntityCache::default()
+            .get_or_compile(
+                inputs(None),
+                &view,
+                Some(&disk),
+                &|| false,
+                |view, vanilla, dir, equipment, fancy, encode, cancelled| {
+                    assert!(!cached, "expected a disk hit");
+                    super::super::compile_encoded(
+                        view, vanilla, dir, equipment, fancy, encode, cancelled,
+                    )
+                },
+            )
+            .flatten()
+            .unwrap();
+        let [setup] = pack.assets.parent_setups() else {
+            panic!("missing vest mapping");
+        };
+        assert_eq!(&*setup.item, "fixture:vest");
+        assert!(setup.condition.is_some());
+        let script = setup.script.as_ref().unwrap();
+        assert_eq!(
+            script
+                .ops
+                .iter()
+                .filter(|op| matches!(op, assets::MolangOp::StoreVariable(_)))
+                .count(),
+            2
+        );
+    }
+}
