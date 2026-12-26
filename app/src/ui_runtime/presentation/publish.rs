@@ -469,6 +469,13 @@ pub(crate) fn prepare_ui_runtime(
                 },
                 |rig| rig.java_equipped.is_some(),
             );
+    let preview = PreviewCapture {
+        ready: preview_ready,
+        skin,
+        pose,
+        shown: runtime.inventory_open() || menu_visible || hud_doll || runtime.emotes().is_open(),
+        hands: first_person && !hide_hand && !hand_rig.hand_is_active() && !java_held_item,
+    };
     client_shell::ui_resources::update(&mut runtime, |runtime| {
         client_ui::ui_runtime::presentation::forms::observe_station_block(
             &player_runtime,
@@ -528,20 +535,12 @@ pub(crate) fn prepare_ui_runtime(
     let hud_scene_visible = |view: &mut UiPresentationRuntime, runtime: &UiRuntime| {
         gameplay_hud_enabled && view.hud_scene_may_draw(&player_runtime, runtime, menu)
     };
-    let other_preview = runtime.inventory_open() || menu_visible || runtime.emotes().is_open();
-    let doll_changed = requested != was_requested;
-    let hud_visible = (doll_changed || (hud_doll && !other_preview))
-        && hud_scene_visible(presentation.bypass_change_detection(), &runtime);
-    if doll_changed && hud_visible {
+    // A pack's crosshair can draw the preview independently of the main HUD.
+    if requested != was_requested
+        && hud_scene_visible(presentation.bypass_change_detection(), &runtime)
+    {
         presentation.set_changed();
     }
-    let preview = PreviewCapture {
-        ready: preview_ready,
-        skin,
-        pose,
-        shown: other_preview || (hud_doll && hud_visible),
-        hands: first_person && !hide_hand && !hand_rig.hand_is_active() && !java_held_item,
-    };
     let item_icons = capture.icons;
     let hotbar_cooldowns = cooldowns::hotbar_cooldowns(
         &player_runtime,

@@ -82,7 +82,8 @@ impl UiPresentationRuntime {
         };
         runtime
             .scenes_in(player, host, &self.screen_settings)
-            .is_visible(scene)
+            .visible(false)
+            .contains(&scene)
     }
 
     /// Input-absorbing screens stop gameplay independently of their background policy. A client
