@@ -254,6 +254,19 @@ fn wither_wave_publishes_every_smoke_and_swirl_from_both_ticks() {
 }
 
 #[test]
+fn a_frame_without_a_tick_keeps_unpresented_wither_effects() {
+    let mut authority = wither_wave(1);
+    let mut inbox = crate::ParticleQueue::default();
+    authority.advance_actor_interpolation_frame(1);
+    inbox.append(authority.take_committed_particle_queue());
+    authority.advance_actor_interpolation_frame(0);
+    inbox.append(authority.take_committed_particle_queue());
+    inbox.retain_dimension(0);
+    assert_eq!(inbox.drain().count(), 9);
+    assert_eq!(inbox.drain().count(), 0);
+}
+
+#[test]
 fn wither_backlog_retains_the_latest_complete_frame_when_the_consumer_stalls() {
     let frame_ticks = simulation_clock::MAX_TICKS_PER_FRAME;
     let mut expected = wither_wave(30);

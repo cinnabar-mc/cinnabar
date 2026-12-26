@@ -741,7 +741,6 @@ fn drive_particles(
     };
     drain_committed_particles(stream, &mut inbox);
     let Ok((transform, camera_remainder, projection)) = cameras.single() else {
-        inbox.events.discard_actor_ticks();
         return;
     };
     let identity = (

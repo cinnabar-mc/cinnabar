@@ -100,14 +100,6 @@ impl ParticleQueue {
         })
     }
 
-    /// Discards tick batches when the consumer has no view in which to present them.
-    pub fn discard_actor_ticks(&mut self) {
-        self.entries
-            .retain(|entry| matches!(entry, Entry::Bounded(_)));
-        self.actor_ticks = 0;
-        self.actor_effects = 0;
-    }
-
     /// Drops pending effects from other dimensions. A simulation tick occurs in one dimension.
     pub fn retain_dimension(&mut self, dimension: i32) {
         self.entries.retain(|entry| {
