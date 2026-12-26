@@ -164,14 +164,17 @@ fn instruction_budget_settled_fight_hud_frames() {
     assert_hud_drawn(&world);
 }
 
-/// Moving the camera and advancing unused needles must leave a settled HUD published.
+/// Camera turns, unused needles and a hidden day rollover leave a settled HUD published.
 #[test]
 fn turning_through_physics_ticks_repeats_the_survival_hud() {
     use crate::ui_runtime::presentation::{
         dials::advance_dials, prepare_ui_runtime, publish_ui_runtime,
     };
     use client_interaction::movement::LocalPhysicsController;
-    use client_presentation::local_player::LocalViewPose;
+    use client_presentation::{
+        environment::{WeatherState, WorldClock, apply_environment_control},
+        local_player::LocalViewPose,
+    };
     use render_model::UiPublication;
 
     let mut world = fixture_world();
@@ -194,6 +197,25 @@ fn turning_through_physics_ticks_repeats_the_survival_hud() {
     test_time::eventually("the survival HUD settles", || {
         frame(&mut world) == UiPublication::Repeated
     });
+    let mut world_clock = WorldClock::default()
+        .with_visual_time(world::TICKS_PER_DAY - simulation_clock::TICKS_PER_SECOND / 2);
+    assert!(apply_environment_control(
+        client_world::CommittedControlEvent::DaylightCycle {
+            sequence: 1,
+            update: protocol::DaylightCycleUpdateEvent { enabled: true },
+        },
+        &mut world_clock,
+        &mut WeatherState::default(),
+        world.resource::<Time<Real>>().elapsed_secs_f64(),
+    ));
+    world.insert_resource(world_clock);
+    assert_eq!(
+        world
+            .resource::<UiPresentationResource>()
+            .hud_frame()
+            .days_played,
+        Some(0.0)
+    );
     let camera = world
         .query_filtered::<Entity, With<Camera3d>>()
         .single(&world)
@@ -216,6 +238,13 @@ fn turning_through_physics_ticks_repeats_the_survival_hud() {
         moved |= previous.replace(dials).is_some_and(|old| old != dials);
     }
     assert!(moved, "the needles must actually advance");
+    assert_eq!(
+        world
+            .resource::<UiPresentationResource>()
+            .hud_frame()
+            .days_played,
+        Some(1.0)
+    );
     assert_hud_drawn(&world);
 }
 
@@ -286,4 +315,33 @@ fn hidden_hud_repeats_when_the_doll_expires_and_days_roll_over() {
         .set_session_option(SettingId::HideHud, Some(0));
     assert!(matches!(frame(&mut world), UiPublication::Built(_)));
     assert_hud_drawn(&world);
+
+    assert!(world.resource_mut::<MenuRuntime>().open_death());
+    frame(&mut world);
+    assert!(
+        world
+            .resource::<UiPresentationResource>()
+            .hud_frame()
+            .death_screen
+    );
+    test_time::eventually("death screen inputs settle", || {
+        let ticks = super::fight_input::ui_input_ticks(&world);
+        frame(&mut world);
+        super::fight_input::ui_input_ticks(&world) == ticks
+    });
+    let ticks = super::fight_input::ui_input_ticks(&world);
+    world.insert_resource(WorldClock::default().with_visual_time(2 * world::TICKS_PER_DAY));
+    frame(&mut world);
+    assert_eq!(
+        super::fight_input::ui_input_ticks(&world),
+        ticks,
+        "death screen rollover"
+    );
+    assert_eq!(
+        world
+            .resource::<UiPresentationResource>()
+            .hud_frame()
+            .days_played,
+        Some(2.0)
+    );
 }

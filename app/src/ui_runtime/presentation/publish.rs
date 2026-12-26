@@ -302,6 +302,8 @@ pub(crate) fn prepare_ui_runtime(
     };
     let settings = Arc::clone(&settings_snapshot.0);
     let hide_hud = settings.value(SettingId::HideHud) != 0;
+    let death_screen = menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death);
+    let gameplay_hud_enabled = !hide_hud && !death_screen;
     let show_custom_item_models = settings.value(SettingId::ShowCustomItemModels) != 0;
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_preview_equipment_assets(
@@ -382,7 +384,7 @@ pub(crate) fn prepare_ui_runtime(
         .bypass_change_detection()
         .observe_paper_doll(now_millis, doll_state);
     let requested = doll_requested(&presentation);
-    if !hide_hud && requested != was_requested {
+    if gameplay_hud_enabled && requested != was_requested {
         presentation.set_changed();
     }
     // The HUD doll keeps animating under an open screen, beside that screen's own doll.
@@ -599,13 +601,10 @@ pub(crate) fn prepare_ui_runtime(
         // itself checks whether the vignette still draws alike under it.
         frame.ambient_brightness =
             ambient_brightness.or(frame.ambient_brightness.filter(|_| in_world));
-        changed |= store(
-            &mut frame.death_screen,
-            menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death),
-        );
+        changed |= store(&mut frame.death_screen, death_screen);
         changed |= store(&mut frame.dimension, dimension);
         changed |= store(&mut frame.days_played, days_played)
-            && !hide_hud
+            && gameplay_hud_enabled
             && runtime.gameplay_hud().show_days_played();
         changed | store(&mut frame.hand_rig_active, hand_rig.hand_is_active())
     });
