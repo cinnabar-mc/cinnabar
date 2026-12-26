@@ -94,7 +94,7 @@ pub(super) struct ControlState {
     pub text_events: Vec<ui::mod_panel::TextEvent>,
     pub field_events: Vec<ui::mod_panel::FieldEvent>,
     in_frame_callback: bool,
-    pub panel: Option<Panel>,
+    pub panel: Option<Arc<Panel>>,
     pub bundle: Option<Arc<ValidPanelBundle>>,
     pub open: bool,
     pub open_requested: bool,
@@ -111,8 +111,8 @@ pub(super) struct ControlState {
     pub keys: Vec<String>,
     pub interaction: InteractionOutput,
     pub dirty_settings: Option<String>,
-    settings: String,
-    pending_panel: Option<Option<Panel>>,
+    settings: Arc<String>,
+    pending_panel: Option<Option<Arc<Panel>>>,
     pending_open: Option<bool>,
     pending_keys: Option<Vec<String>>,
     pending_scroll_keys: Option<Vec<String>>,
@@ -183,7 +183,7 @@ impl ControlState {
             .iter_mut()
             .chain(self.pending_panel.iter_mut().flatten())
         {
-            super::world_lifecycle::clear_surface_world(&mut panel.surface);
+            super::world_lifecycle::clear_surface_world(&mut Arc::make_mut(panel).surface);
         }
     }
 
@@ -257,7 +257,7 @@ impl ControlState {
             keys: Vec::new(),
             interaction: InteractionOutput::default(),
             dirty_settings: None,
-            settings,
+            settings: Arc::new(settings),
             pending_panel: None,
             pending_open: None,
             pending_keys: None,
@@ -306,7 +306,7 @@ impl ControlState {
             self.scroll_keys = keys;
         }
         if let Some(settings) = self.pending_settings.take() {
-            self.settings.clone_from(&settings);
+            Arc::make_mut(&mut self.settings).clone_from(&settings);
             self.dirty_settings = Some(settings);
         }
         self.interaction = std::mem::take(&mut self.pending_interaction);
@@ -401,8 +401,10 @@ pub(super) fn queue_text_events(
             .map_err(anyhow::Error::msg)?;
     }
     for event in &events {
-        if let Some(ui::mod_panel::Control::Text { value, .. }) =
-            panel.controls.iter_mut().find(|c| c.id() == event.id)
+        if let Some(ui::mod_panel::Control::Text { value, .. }) = Arc::make_mut(panel)
+            .controls
+            .iter_mut()
+            .find(|c| c.id() == event.id)
         {
             value.clone_from(&event.value);
         }
@@ -640,7 +642,7 @@ impl cinnabar::extension::panel::Host for State {
         if let Err(error) = super::hud::surface::actor_authority(self, &panel.surface) {
             return Ok(Err(error));
         }
-        self.controls.pending_panel = Some(Some(panel));
+        self.controls.pending_panel = Some(Some(Arc::new(panel)));
         Ok(Ok(()))
     }
 
@@ -673,7 +675,7 @@ impl cinnabar::extension::panel::Host for State {
                 super::hud::surface::actor_authority(self, &panel.surface).map(|()| panel)
             }) {
             Ok(panel) => {
-                self.controls.pending_panel = Some(Some(panel));
+                self.controls.pending_panel = Some(Some(Arc::new(panel)));
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(format!("invalid panel update: {error}"))),
@@ -854,7 +856,10 @@ pub(super) fn queue_field_events(
                 min_chars,
                 max_chars,
                 ..
-            }) = panel.controls.iter_mut().find(|c| c.id() == e.id)
+            }) = Arc::make_mut(panel)
+                .controls
+                .iter_mut()
+                .find(|c| c.id() == e.id)
             && ui::mod_panel::validate_text_value(&e.value, *min_chars, *max_chars).is_ok()
         {
             value.clone_from(&e.value);

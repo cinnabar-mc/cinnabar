@@ -1,8 +1,8 @@
 //! Cinnabar extension: optional resource packs can change without leaving a world.
 #[cfg(target_arch = "wasm32")]
-use client_packs::compile_execution::join;
+use client_packs::compile_execution::join as parallel;
 #[cfg(not(target_arch = "wasm32"))]
-use rayon::join;
+use rayon::join as parallel;
 
 use bevy::prelude::{Res, ResMut, Resource};
 use client_packs::reload_environment::{
@@ -22,6 +22,9 @@ use web_time::Instant;
 
 use pack_runtime::PackInputs;
 use pack_runtime::entity_pack::CompileContext;
+
+mod join;
+pub(crate) use join::JoinLayers;
 
 #[cfg(test)]
 mod leave_tests;
@@ -201,7 +204,7 @@ fn empty_stack() -> Arc<ValidatedPackStack> {
 #[derive(Resource)]
 pub(crate) struct PackReload {
     geometry: client_runtime::pack_geometry::GeometryPreparation,
-    globals: Arc<ValidatedPackStack>,
+    globals: JoinLayers,
     scope: ReloadScope,
     phase: ReloadPhase,
     /// The newest request.
@@ -227,7 +230,7 @@ impl Default for PackReload {
     fn default() -> Self {
         Self {
             geometry: Default::default(),
-            globals: empty_stack(),
+            globals: JoinLayers::new(empty_stack()),
             scope: ReloadScope::Menu,
             phase: ReloadPhase::Idle,
             revision: 0,
@@ -290,7 +293,7 @@ impl PackReload {
         stack: Arc<ValidatedPackStack>,
         show_cover: bool,
     ) -> u64 {
-        self.globals = stack;
+        self.globals = JoinLayers::new(stack);
         self.requested_at = Some(Instant::now());
         self.revision += 1;
         self.covered_revision = show_cover.then_some(self.revision);
@@ -299,7 +302,7 @@ impl PackReload {
     }
 
     /// The player's active packs, for a join to compile below the server's.
-    pub(crate) fn globals(&self) -> &Arc<ValidatedPackStack> {
+    pub(crate) fn globals(&self) -> &JoinLayers {
         &self.globals
     }
 
@@ -362,6 +365,7 @@ impl PackReload {
 
     /// A replacement login can fail before the launcher becomes visible.
     pub(crate) fn end_session(&mut self) {
+        self.discard_join();
         if matches!(self.scope, ReloadScope::Transfer) {
             return;
         }
@@ -474,7 +478,7 @@ impl PackReload {
         current_artwork: Option<render_model::ActorArtworkPages>,
         block_items: Option<client_presentation::presentation::equipment::BlockItemPreparer>,
     ) {
-        let globals = self.globals.clone();
+        let globals = self.globals.stack.clone();
         let server = self.scope.server();
         let inputs = self.scope.inputs();
         let items = self.scope.items();
@@ -501,7 +505,7 @@ impl PackReload {
             let result = ValidatedPackStack::compose_session(&globals, &server)
                 .map_err(|error| error.to_string())
                 .map(|stack| {
-                    let changes = {
+                    let mut changes = {
                         let _zone = bevy::log::info_span!("pack_apply.diff").entered();
                         pack_runtime::reload_diff::Changes::between(
                             &stack,
@@ -510,10 +514,15 @@ impl PackReload {
                                 .map(|old| (&old.admission, old.dependencies.as_ref())),
                         )
                     };
+                    // A stale join handoff recorded these reads without publishing either resource.
+                    if previous_assets.is_none() {
+                        changes.atmosphere = true;
+                        changes.particles = true;
+                    }
                     let stack = Arc::new(stack);
                     let view = resource_pack::LayeredPackView::new(stack.clone());
                     // Environment layers and the other subscribers read the stack independently.
-                    let (environment, mut application) = join(
+                    let (environment, mut application) = parallel(
                         || {
                             let _zone = bevy::log::info_span!("pack_apply.environment").entered();
                             environment_base
@@ -552,28 +561,7 @@ impl PackReload {
                             !same_optional(&old.block_overlay, &application.block_overlay)
                         });
                     if biomes_changed {
-                        let _zone = bevy::log::info_span!("pack_apply.biome_overlay").entered();
-                        let mut biome_overlay = assets::BlockOverlay::default();
-                        let biome_view =
-                            resource_pack::LayeredPackView::tracked(view.shared_stack());
-                        apply_biome_overlay(&biome_view, &base, &mut biome_overlay);
-                        Arc::make_mut(&mut application.dependencies)
-                            .entry(pack_runtime::reload_diff::Subscriber::Blocks)
-                            .or_default()
-                            .extend(biome_view.dependencies().expect("tracked view").snapshot());
-                        if biome_overlay.biomes.is_some() {
-                            let overlay = application.block_overlay.get_or_insert_with(|| {
-                                Arc::new(block_overlay::CompiledBlockOverlay {
-                                    overlay: assets::BlockOverlay {
-                                        base_texture_pages: base.texture_pages().len() as u32,
-                                        ..Default::default()
-                                    },
-                                    gaps: Default::default(),
-                                    vanilla_carried: Vec::new(),
-                                })
-                            });
-                            Arc::make_mut(overlay).overlay.biomes = biome_overlay.biomes;
-                        }
+                        join::prepare_biomes(&mut application, &stack, &base);
                     }
                     let ids = application.block_overlay.as_ref().map(|overlay| {
                         let start = base.visual_count() as u32;
@@ -713,6 +701,9 @@ pub(crate) fn reload_resource_packs(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::PackReload));
+    reload
+        .globals
+        .capture(&world.runtime_assets, &environment, equipment.as_deref());
     let gpu_reload = gpu_reload.as_deref();
     if let (Some(gpu), Some(current)) = (gpu_reload, textures.as_deref()) {
         start_early_geometry(&mut reload, world.stream(), current, &chunks, gpu);

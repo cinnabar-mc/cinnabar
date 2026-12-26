@@ -205,3 +205,30 @@ fn connectivity_generation_changes_only_when_the_graph_changes() {
     stream.evict_column(key.chunk());
     assert_ne!(stream.connectivity_generation(), inserted);
 }
+
+/// A distant retained view must not preallocate a full graph for terrain drawn by tiles.
+#[test]
+fn graph_reservation_tracks_full_detail_without_truncating_paths() {
+    let mut stream = light_scheduler::lit_stream(0);
+    stream
+        .submit(1, WorldEvent::ChunkRadiusUpdated(128))
+        .unwrap();
+    stream.set_full_detail_radius(Some(4));
+    let key = |x| SubChunkKey::new(0, x, 0, 0);
+    for x in 0..=48 {
+        stream.record_known_air(key(x));
+    }
+    let mut unlimited = light_scheduler::lit_stream(0);
+    unlimited
+        .submit(1, WorldEvent::ChunkRadiusUpdated(128))
+        .unwrap();
+    unlimited.record_known_air(key(0));
+    assert!(
+        stream.residency.connectivity.cell_count() < unlimited.residency.connectivity.cell_count()
+    );
+    assert!(stream.cave_visible_sub_chunks(key(0)).contains(&key(48)));
+    let mut scratch = crate::CaveVisibilityScratch::default();
+    let mut visible = crate::CaveVisibleSet::default();
+    stream.cave_visible_sub_chunks_into(key(0), &mut scratch, &mut visible);
+    assert_eq!(visible.len(), 49);
+}

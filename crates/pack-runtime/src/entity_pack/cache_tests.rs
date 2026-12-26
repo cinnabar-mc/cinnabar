@@ -289,8 +289,7 @@ fn a_fresh_compile_returns_before_its_disk_entry_is_written() {
     );
 }
 
-// Deferred writes run in order on one thread, never one thread per join; while one runs and
-// another waits, a third is skipped rather than holding a third pack.
+// One cold join fits on the writer, and only a fourth outstanding write is skipped.
 #[test]
 fn deferred_writes_run_one_at_a_time_on_one_writer() {
     use std::sync::mpsc::channel;
@@ -304,19 +303,23 @@ fn deferred_writes_run_one_at_a_time_on_one_writer() {
             as Box<dyn FnOnce() + Send>
     };
     super::store_in_background(Box::new(move || {
-        started.send(()).unwrap();
+        started.send(std::thread::current().id()).unwrap();
         held.recv().unwrap();
     }));
-    running.recv_timeout(timeout).unwrap();
-    super::store_in_background(report("waiting"));
+    let writer = running.recv_timeout(timeout).unwrap();
+    assert_ne!(writer, std::thread::current().id());
+    super::store_in_background(report("icons"));
+    super::store_in_background(report("entities"));
     super::store_in_background(report("skipped"));
+    assert_eq!(
+        super::PENDING_STORES.load(std::sync::atomic::Ordering::Acquire),
+        super::MAX_PENDING_STORES
+    );
     release.send(()).unwrap();
-    let waiting = runs.recv_timeout(timeout).unwrap();
+    assert_eq!(runs.recv_timeout(timeout).unwrap(), ("icons", writer));
     super::store_in_background(report("later"));
-    let later = runs.recv_timeout(timeout).unwrap();
-    assert_eq!((waiting.0, later.0), ("waiting", "later"));
-    assert_eq!(waiting.1, later.1, "one writer thread");
-    assert_ne!(waiting.1, std::thread::current().id());
+    assert_eq!(runs.recv_timeout(timeout).unwrap(), ("entities", writer));
+    assert_eq!(runs.recv_timeout(timeout).unwrap(), ("later", writer));
 }
 
 // A cancelled join stops its entity compile at the next step and keeps nothing, so a later

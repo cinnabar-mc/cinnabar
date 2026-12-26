@@ -81,6 +81,11 @@ impl FrameClock {
         self.now_seconds
     }
 
+    /// Menu motion and preview animation report their own bounds at publication.
+    pub(super) fn menu_seconds(&self) -> f64 {
+        self.now_seconds
+    }
+
     /// A clock at exactly `seconds`, for tests that step screens by fractions of a millisecond.
     #[cfg(any(test, feature = "test-support"))]
     pub fn at_seconds(seconds: f64) -> Self {

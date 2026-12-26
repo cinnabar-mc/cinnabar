@@ -24,6 +24,11 @@ pub struct CreativeEntries<'a> {
 }
 
 impl<'a> CreativeEntries<'a> {
+    /// Identifies this catalog, registry, tab and translated search result across paints.
+    pub(crate) fn identity(&self) -> Option<Arc<[usize]>> {
+        self.indexes.clone()
+    }
+
     /// Returns the number of retained matches.
     pub fn len(&self) -> usize {
         self.indexes.as_ref().map_or(0, |indexes| indexes.len())

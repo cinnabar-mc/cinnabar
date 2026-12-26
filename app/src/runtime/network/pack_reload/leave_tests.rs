@@ -91,6 +91,26 @@ fn ending_without_a_session_leaves_the_menu_packs_applied() {
     assert!(app.world().resource::<PackReload>().progress().is_none());
 }
 
+#[test]
+fn browser_transfer_without_a_replacement_restores_globals_once() {
+    let transfer = EndCause::Transferred(session_world::TransferNotice {
+        host: "next.example.net".into(),
+        port: 19132,
+    });
+    for joined in [false, true] {
+        let mut reload = PackReload::default();
+        if joined {
+            reload.begin_session(1, &PackApplication::default());
+        }
+        let previous = reload.revision;
+        transfer.retire_packs(&mut reload, false, true);
+        transfer.retire_packs(&mut reload, false, false);
+        assert!(matches!(reload.scope, ReloadScope::Menu));
+        assert_eq!(reload.revision, previous + 1);
+        assert!(reload.progress().is_some());
+    }
+}
+
 /// Retire a joined world before the receiving server has supplied its packs.
 fn transferring() -> App {
     let mut app = app();

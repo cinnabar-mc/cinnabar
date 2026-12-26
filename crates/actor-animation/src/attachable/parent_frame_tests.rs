@@ -18,6 +18,7 @@ fn skeleton(specs: &[(&str, Option<usize>, bool)]) -> render::LayerSkeleton {
         crate::attachment::OwnerSkeleton::body(&[], &[], &["rightitem".into(), "head".into()]),
     );
     render::LayerSkeleton {
+        composition: Arc::new(pose::Composition::new(&bones).unwrap()),
         bones,
         names,
         channels: Default::default(),
@@ -176,12 +177,10 @@ fn nested_bones_leave_their_parents_for_the_owner_bones_they_match() {
 
     let local = [pose::LocalDelta::default(); 5];
     let composed = pose::compose_pose(&skeleton.bones, &local).unwrap();
-    let mut planned = vec![BoneTransform::default(); 5];
-    pose::Composition::new(&skeleton.bones)
-        .unwrap()
-        .compose_into(&skeleton.bones, |index| local[index], &mut planned)
-        .unwrap();
+    skeleton.composition = Arc::new(pose::Composition::new(&skeleton.bones).unwrap());
+    let (planned, allocations) = test_alloc::measure(|| skeleton.compose(&local).unwrap());
     assert_eq!(composed, planned);
+    assert_eq!(allocations.calls, 1);
     let offset = |index: usize| {
         let [x, y, z, _] = composed[index].translation_scale;
         [x, y, z]

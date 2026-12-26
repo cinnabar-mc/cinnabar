@@ -108,7 +108,7 @@ pub(crate) fn far_terrain<const AFTER_PACK: bool>(
         "far terrain",
         false,
         state.translucent.draws.is_empty(),
-        &[&state.steady, &state.handoff],
+        &[&state.solid, &state.steady, &state.handoff],
         |draw| &draw.quads,
     );
     draw(

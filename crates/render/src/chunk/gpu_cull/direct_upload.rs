@@ -4,6 +4,75 @@ use super::super::model::CullRecord;
 use super::*;
 
 impl DirectOcclusion {
+    /// Only a common frustum can rule out an edit for both applied and in-flight verdicts.
+    fn verdict_frustum(&self) -> Option<Frustum> {
+        let (_, basis, frustum) = self.last_view?;
+        (self.history.world() == basis.world
+            && self.history.active_basis().is_none_or(|old| *old == basis)
+            && self
+                .verdicts
+                .tags
+                .iter()
+                .flatten()
+                .all(|tag| tag.basis.world != basis.world || tag.basis == basis))
+        .then_some(frustum)
+    }
+
+    /// Tests both sides of moves before replacing the old records, invalidating at most once.
+    pub(super) fn sync_records(
+        &mut self,
+        changed: &ChangedAllocations,
+        removed: impl Iterator<Item = Entity>,
+        tint: ChunkBiomeTintIdentity,
+        hidden: &mut ChunkHiddenEntities,
+    ) {
+        let frustum = self.verdict_frustum();
+        let bounds = bounds::aabb(true);
+        let visible = |record: &CullRecord| {
+            frustum.as_ref().is_none_or(|frustum| {
+                let origin = Vec3::from_array(record.origin.map(|axis| axis as f32));
+                visibility::bevy_visible(frustum, origin, &bounds)
+            })
+        };
+        let mut uncovered = self.tint.replace(tint).is_some_and(|old| old != tint);
+        for entity in hidden.changed.drain(..) {
+            uncovered |= self.table.record(entity).is_some_and(visible);
+        }
+        for entity in removed {
+            if self.table.contains(entity) {
+                uncovered |= self.table.record(entity).is_none_or(visible);
+                self.table.remove(entity);
+                self.generations.remove(&entity);
+            }
+        }
+        let none = HashSet::new();
+        for (entity, allocation, instance) in changed {
+            let record = cull_record(allocation, instance);
+            let slot = allocation.metadata_index;
+            let fresh = !self.table.contains(entity);
+            let same = self.generations.insert(entity, allocation.generation)
+                == Some(allocation.generation)
+                && self.table.record(entity) == Some(&record);
+            if fresh || !same {
+                let relevant =
+                    visible(&record) || (!fresh && self.table.record(entity).is_none_or(visible));
+                if relevant {
+                    uncovered |= !fresh;
+                    self.history.assign(slot, self.frame);
+                } else {
+                    self.history.reset_slot(slot, self.frame);
+                }
+            }
+            self.table
+                .update(entity, slot, allocation.tint_identity, record, &none);
+        }
+        if uncovered {
+            self.history.invalidate_world();
+            self.stats.world_invalidations += 1;
+        }
+        self.table.trim();
+    }
+
     /// Keeps old storage on failure without publishing an incomplete table.
     pub(super) fn upload(
         &mut self,

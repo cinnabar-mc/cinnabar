@@ -3,6 +3,7 @@
 use super::*;
 use assets::EquipmentBinding;
 use bevy::math::Vec3;
+use bevy::platform::collections::HashMap;
 use render_model::{
     HELD_SPRITE_BOUNDS,
     equipment::{ItemDisplay, held_block_display_for_hand},
@@ -20,18 +21,17 @@ const BLOCK_BOUNDS: [[f32; 3]; 2] = [[-0.5; 3], [0.5; 3]];
 /// when terrain cannot hide the item, whatever its size.
 pub(super) type BoneReaches = Option<Arc<[(Box<str>, f32)]>>;
 
-/// Reaches measured this frame, so a crowd in one kit measures each item once. A frame draws few
-/// distinct items, and scanning them keeps the storage between frames.
+/// Retain one variant per item and slot so changing metadata cannot grow a session's cache.
 #[derive(Default)]
 pub(super) struct FrameReaches {
-    held: Vec<(Arc<str>, HeldFacts, f32)>,
-    worn: Vec<(Arc<str>, (ArmorSlot, HeldKind), WornReach)>,
+    held: HashMap<(Arc<str>, bool), (HeldFacts, f32)>,
+    worn: HashMap<(Arc<str>, u8), WornMeasurement>,
     #[cfg(test)]
     measured: usize,
 }
 
 impl FrameReaches {
-    /// Forgets every measurement, as its frame or the artwork it read is over.
+    /// Replaced artwork or item models invalidate both measurements.
     pub(super) fn clear(&mut self) {
         self.held.clear();
         self.worn.clear();
@@ -45,9 +45,33 @@ struct HeldFacts {
     kind: HeldKind,
     grip: assets::item::grip::ItemGrip,
     placement: render_api::HeldItemPlacement,
-    off_hand: bool,
     java_hand: bool,
-    custom_models: bool,
+    dial: Option<u32>,
+}
+
+/// Each body geometry resolves the armor's bone names once.
+struct WornMeasurement {
+    kind: HeldKind,
+    reach: WornReach,
+    by_rig: HashMap<u32, (actor_animation::OwnerBoneNames, f32)>,
+}
+
+impl WornMeasurement {
+    /// Custom skins can share a rig id while supplying different skeletons.
+    fn on(&mut self, rig: &actor_animation::ActorRigSnapshot<'_>) -> f32 {
+        if self.reach.armor.is_none() {
+            return self.reach.fixed;
+        }
+        if rig.bone_names.is_empty() {
+            return self.reach.on(&[]);
+        }
+        let (names, reach) = self.by_rig.entry(rig.rig.0).or_default();
+        if !names.matches(rig.bone_names, rig.presentation_revision) {
+            names.retain(rig.bone_names, rig.presentation_revision);
+            *reach = self.reach.on(rig.bone_names);
+        }
+        *reach
+    }
 }
 
 /// One worn item's reach before the wearer's skeleton is known.
@@ -130,49 +154,39 @@ impl EquipmentRuntime {
         ];
         for (slot, item) in slots.into_iter().zip(&input.armor) {
             if let Some(item) = item {
-                reach = reach.max(self.worn_reach(item, slot, rig.bone_names));
+                reach = reach.max(self.worn_reach(item, slot, rig));
             }
         }
         reach
     }
 
-    /// Held and worn items measured since the runtime was built; clearing a frame keeps the count.
+    /// Held and worn items measured since the runtime was built.
     #[cfg(test)]
     pub(in crate::presentation::equipment) fn measured_reaches(&self) -> usize {
         self.worn.frame_reaches.measured
     }
 
-    /// This frame's held reach of `item`, measured for the first player holding it.
+    /// Dial animation can change a held sprite's dimensions independently of its stack.
     fn held_reach(&mut self, item: &WornItem, off_hand: bool, java_hand: bool) -> f32 {
         let facts = HeldFacts {
             metadata: item.metadata,
             kind: item.kind,
             grip: item.grip,
             placement: item.use_facts.held_placement,
-            off_hand,
             java_hand,
-            custom_models: self.show_custom_item_models,
+            dial: assets::icon::dial::dial_strip(&item.identifier)
+                .and_then(|strip| self.dial_frames.frame(strip.kind)),
         };
-        let known = self
-            .worn
-            .frame_reaches
-            .held
-            .iter()
-            .find(|(identifier, known, _)| *known == facts && *identifier == item.identifier)
-            .map(|(_, _, reach)| *reach);
-        if let Some(reach) = known {
-            debug_assert_eq!(
-                reach,
-                self.measure_held(item, off_hand, java_hand),
-                "held reach reads a fact its memo does not compare"
-            );
+        let key = (Arc::clone(&item.identifier), off_hand);
+        if let Some(&(known, reach)) = self.worn.frame_reaches.held.get(&key)
+            && known == facts
+        {
+            debug_assert_eq!(reach, self.measure_held(item, off_hand, java_hand));
             return reach;
         }
         let reach = self.measure_held(item, off_hand, java_hand);
         let reaches = &mut self.worn.frame_reaches;
-        reaches
-            .held
-            .push((Arc::clone(&item.identifier), facts, reach));
+        reaches.held.insert(key, (facts, reach));
         #[cfg(test)]
         {
             reaches.measured += 1;
@@ -316,29 +330,29 @@ impl EquipmentRuntime {
         reach.is_finite().then_some(reach)
     }
 
-    /// This frame's reach of worn `item` on a wearer with `bones`, measured for its first wearer.
-    fn worn_reach(&mut self, item: &WornItem, slot: ArmorSlot, bones: &[Box<str>]) -> f32 {
-        let facts = (slot, item.kind);
-        let known = self
-            .worn
-            .frame_reaches
-            .worn
-            .iter()
-            .find(|(identifier, known, _)| *known == facts && *identifier == item.identifier)
-            .map(|(_, _, reach)| reach.clone());
-        if let Some(reach) = known {
-            debug_assert!(
-                reach == self.measure_worn(item, slot),
-                "worn reach reads a fact its memo does not compare"
-            );
-            return reach.on(bones);
+    /// Measures an item once, then projects it onto each wearer's skeleton.
+    fn worn_reach(
+        &mut self,
+        item: &WornItem,
+        slot: ArmorSlot,
+        rig: &actor_animation::ActorRigSnapshot<'_>,
+    ) -> f32 {
+        let key = (Arc::clone(&item.identifier), slot as u8);
+        if let Some(known) = self.worn.frame_reaches.worn.get_mut(&key)
+            && known.kind == item.kind
+        {
+            let reach = known.on(rig);
+            debug_assert_eq!(reach, self.measure_worn(item, slot).on(rig.bone_names));
+            return reach;
         }
-        let measured = self.measure_worn(item, slot);
-        let reach = measured.on(bones);
+        let mut measured = WornMeasurement {
+            kind: item.kind,
+            reach: self.measure_worn(item, slot),
+            by_rig: Default::default(),
+        };
+        let reach = measured.on(rig);
         let reaches = &mut self.worn.frame_reaches;
-        reaches
-            .worn
-            .push((Arc::clone(&item.identifier), facts, measured));
+        reaches.worn.insert(key, measured);
         #[cfg(test)]
         {
             reaches.measured += 1;

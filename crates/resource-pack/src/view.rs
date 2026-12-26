@@ -67,6 +67,12 @@ impl LayeredPackView {
     /// Returns a bounded read and its layer index, counting from the highest priority pack.
     #[must_use]
     pub fn read_capped_with_layer(&self, path: &str, limit: u64) -> Option<(usize, Box<[u8]>)> {
+        self.read_shared_with_layer(path, limit)
+            .map(|(index, bytes)| (index, Box::from(bytes.as_ref())))
+    }
+
+    /// Shares the winning plaintext without allocating another copy for a decoder.
+    pub fn read_shared_with_layer(&self, path: &str, limit: u64) -> Option<(usize, Arc<[u8]>)> {
         self.track_file(path, limit);
         self.stack
             .packs()
@@ -74,7 +80,7 @@ impl LayeredPackView {
             .rev()
             .enumerate()
             .find_map(|(index, pack)| {
-                let bytes = pack.read_file_with_limit(path, limit).ok()??;
+                let bytes = pack.read_shared(path, limit).ok()??;
                 Some((index, bytes))
             })
     }
@@ -194,6 +200,14 @@ impl<'a> PackLayer<'a> {
             dependencies.file(path, u64::MAX);
         }
         self.pack.read_file(path)
+    }
+
+    /// Shares a layer's bytes and records the same dependency as an owned read.
+    pub fn read_shared(&self, path: &str) -> Result<Option<Arc<[u8]>>, AdmissionError> {
+        if let Some(dependencies) = self.dependencies {
+            dependencies.file(path, u64::MAX);
+        }
+        self.pack.read_shared(path, u64::MAX)
     }
 
     /// The indexed entry size without a read; changes still invalidate the subscriber.

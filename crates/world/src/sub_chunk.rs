@@ -1,5 +1,7 @@
 mod payload;
 
+use std::sync::Arc;
+
 use crate::{
     BlockUpdate, PalettedStorage,
     palette::{BLOCKS_PER_SUB_CHUNK, PACKED_BITS, word_count},
@@ -95,7 +97,7 @@ impl BlockIds for RawBlockIds {
 pub struct SubChunk {
     version: u8,
     y_index: Option<i8>,
-    storages: Box<[PalettedStorage]>,
+    storages: Arc<[PalettedStorage]>,
     inline_payload: payload::InlinePayloadCache,
 }
 
@@ -183,7 +185,7 @@ impl SubChunk {
             return Self {
                 version,
                 y_index: None,
-                storages: Box::new([]),
+                storages: Arc::default(),
                 inline_payload: payload::InlinePayloadCache::default(),
             };
         }
@@ -251,9 +253,21 @@ impl SubChunk {
             // still supports synthetic i32 Y values through the v8 shape.
             version: if y_index.is_some() { 9 } else { 8 },
             y_index,
-            storages: Box::new([]),
+            storages: Arc::default(),
             inline_payload: payload::InlinePayloadCache::default(),
         }
+    }
+
+    /// A matching write still changes a section when it trims trailing air layers.
+    pub(crate) fn matches_updates(&self, updates: &[BlockUpdate], air: u32) -> bool {
+        updates.iter().all(|u| {
+            self.runtime_id(u.layer as usize, u.x, u.y, u.z)
+                .unwrap_or(air)
+                == u.runtime_id
+        }) && self
+            .storages
+            .last()
+            .is_none_or(|layer| !layer.contains_only(air))
     }
 
     /// Returns exact representation change without observing lazy canonical words: each layer
@@ -263,17 +277,27 @@ impl SubChunk {
         updates: &[BlockUpdate],
         air_runtime_id: u32,
     ) -> bool {
-        self.inline_payload.clear();
         let previous_layers = self.storages.len();
+        if self.matches_updates(updates, air_runtime_id) {
+            return false;
+        }
+        self.inline_payload.clear();
         let mut changed = false;
-        let mut storages = std::mem::take(&mut self.storages).into_vec();
+        let required = updates
+            .iter()
+            .map(|u| u.layer as usize + 1)
+            .max()
+            .unwrap_or(0);
+        if required > previous_layers {
+            let mut layers = self.storages.to_vec();
+            layers.resize_with(required, || PalettedStorage::uniform(air_runtime_id));
+            self.storages = layers.into();
+        }
+        let storages = Arc::make_mut(&mut self.storages);
         let mut updates_by_layer: [Vec<(usize, u32)>; MAX_STORAGE_COUNT] =
             std::array::from_fn(|_| Vec::new());
         for update in updates {
             let layer = update.layer as usize;
-            while storages.len() <= layer {
-                storages.push(PalettedStorage::uniform(air_runtime_id));
-            }
             let linear =
                 (usize::from(update.x) << 8) | (usize::from(update.z) << 4) | usize::from(update.y);
             updates_by_layer[layer].push((linear, update.runtime_id));
@@ -283,13 +307,13 @@ impl SubChunk {
                 changed |= storages[layer].apply_block_edits(layer_updates);
             }
         }
-        while storages
-            .last()
-            .is_some_and(|storage| storage.contains_only(air_runtime_id))
-        {
-            storages.pop();
+        let retained = storages
+            .iter()
+            .rposition(|layer| !layer.contains_only(air_runtime_id))
+            .map_or(0, |last| last + 1);
+        if retained < storages.len() {
+            self.storages = Arc::from(&storages[..retained]);
         }
-        self.storages = storages.into_boxed_slice();
         changed || self.storages.len() != previous_layers
     }
 }
@@ -424,9 +448,9 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::word_count;
-
     use super::{BlockIds, PalettedStorage, RawBlockIds, SubChunk};
     use crate::{NbtCompound, NbtValue};
+    use std::sync::Arc;
 
     #[test]
     fn blocks_match_compares_every_xzy_cell_across_different_packings() {
@@ -434,16 +458,16 @@ mod tests {
             .map(|i| (i as u32).wrapping_mul(0x0102_0408))
             .collect();
         let mut a = SubChunk::for_block_updates(0);
-        a.storages = Box::new([PalettedStorage::new(1, words.clone(), vec![13, 27])]);
+        a.storages = Arc::new([PalettedStorage::new(1, words.clone(), vec![13, 27])]);
         let mut b = a.clone();
         let reverse: Vec<_> = words.iter().map(|word| !word).collect();
-        b.storages[0] = PalettedStorage::new(1, reverse.clone(), vec![27, 13]);
+        Arc::make_mut(&mut b.storages)[0] = PalettedStorage::new(1, reverse.clone(), vec![27, 13]);
         assert_ne!(a, b);
         assert!(a.blocks_match(&b));
         for index in [0, 1, 15, 16, 255, 256, 4095] {
             let mut changed = reverse.clone();
             changed[index / 32] ^= 1 << (index % 32);
-            b.storages[0] = PalettedStorage::new(1, changed, vec![27, 13]);
+            Arc::make_mut(&mut b.storages)[0] = PalettedStorage::new(1, changed, vec![27, 13]);
             assert!(!a.blocks_match(&b), "linear index {index}");
         }
         assert!(!a.blocks_match(&SubChunk::for_block_updates(0)));

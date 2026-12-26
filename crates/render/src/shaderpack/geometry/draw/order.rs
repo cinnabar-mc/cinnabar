@@ -65,43 +65,50 @@ impl ViewDraws {
         let metric = TransparentFaceMetric::new(camera);
         let mut written = 0usize..0;
         for section in &inputs.sections {
-            let Some(order) = self.orders.get_mut(&section.stamp) else {
-                continue;
-            };
-            let class = metric.class(section_key(section));
-            let held = &mut self.translucent_indices[order.indices.clone()];
-            if order.class == class
-                && (matches!(class, FaceOrderClass::Far(_))
-                    || order.camera == camera
-                    || still_ordered(section, metric, held))
-            {
-                order.camera = camera;
-                continue;
-            }
-            let indices = sorted_indices(section, camera);
-            order.class = class;
-            order.camera = camera;
-            if held != indices.as_slice() {
+            if let Some(range) = self.refresh_section(section, camera, metric, queue) {
                 written.start = if written.is_empty() {
-                    order.indices.start
+                    range.start
                 } else {
-                    written.start.min(order.indices.start)
+                    written.start.min(range.start)
                 };
-                written.end = written.end.max(order.indices.end);
-                held.copy_from_slice(&indices);
+                written.end = written.end.max(range.end);
             }
         }
         self.key = Some(key);
-        if !written.is_empty() {
-            queue.write_buffer(
-                self.translucent_buffer
-                    .as_ref()
-                    .expect("sorted indices have a buffer"),
-                (written.start * size_of::<u32>()) as u64,
-                bytemuck::cast_slice(&self.translucent_indices[written.clone()]),
-            );
-        }
         Some(written)
+    }
+
+    /// Returns the exact range uploaded, leaving intervening sections on the GPU.
+    pub(crate) fn refresh_section(
+        &mut self,
+        section: &ResidentFaces,
+        camera: Vec3,
+        metric: TransparentFaceMetric,
+        queue: &RenderQueue,
+    ) -> Option<Range<usize>> {
+        let order = self.orders.get_mut(&section.stamp)?;
+        let class = metric.class(section_key(section));
+        let held = &mut self.translucent_indices[order.indices.clone()];
+        let reusable = order.class == class
+            && (matches!(class, FaceOrderClass::Far(_)) || order.camera == camera);
+        order.class = class;
+        order.camera = camera;
+        if reusable || still_ordered(section, metric, held) {
+            return None;
+        }
+        let indices = sorted_indices(section, camera);
+        if held == indices.as_slice() {
+            return None;
+        }
+        held.copy_from_slice(&indices);
+        queue.write_buffer(
+            self.translucent_buffer
+                .as_ref()
+                .expect("sorted indices have a buffer"),
+            (order.indices.start * size_of::<u32>()) as u64,
+            bytemuck::cast_slice(held),
+        );
+        Some(order.indices.clone())
     }
 
     /// Each section's order class from `eye` and its sorted indices, in the order given:

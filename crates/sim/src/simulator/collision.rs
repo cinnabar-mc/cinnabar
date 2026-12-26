@@ -56,12 +56,12 @@ pub(super) fn resolve_motion<W: CollisionWorld>(
     }
     let ejection_limit = raised_ejection_limit(world, ActorMover::Player, start, ejection_limit);
     let mut colliders = shapes.within(sweep(start, velocity))?;
-    let mut identity = colliders.identity.clone();
+    let mut identity = colliders.identity;
     let (mut normal_box, mut normal, overlapped) =
         resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     if overlapped {
         colliders = shapes.within(collision_volume(start, velocity, step_height))?;
-        identity = identity.merge(&colliders.identity)?;
+        identity.merge_in_place(&colliders.identity)?;
         (normal_box, normal, _) =
             resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     }
@@ -72,7 +72,7 @@ pub(super) fn resolve_motion<W: CollisionWorld>(
     let (resolved_box, resolved, stepped, support) = if can_step && normal_horizontal_collision {
         if !overlapped {
             colliders = shapes.within(collision_volume(start, velocity, step_height))?;
-            identity = identity.merge(&colliders.identity)?;
+            identity.merge_in_place(&colliders.identity)?;
         }
         let (step_box, step) = resolve_step(
             start,
@@ -269,7 +269,7 @@ pub(super) fn guard_sneak_edge<W: CollisionWorld>(
     *retained_velocity = Some(retained);
     next.velocity = clipped;
     if let Some(edge_identity) = edge_identity {
-        *identity = identity.merge(&edge_identity)?;
+        identity.merge_in_place(&edge_identity)?;
     }
     Ok(())
 }
@@ -303,10 +303,7 @@ fn clip_sneak_edge<W: CollisionWorld>(
             let mut probe = Vec3::new(0.0, -SNEAK_SUPPORT_DEPTH, 0.0);
             probe[axis] = clipped[axis];
             let query = shapes.within(player.translated(probe))?;
-            identity = Some(match identity {
-                None => query.identity,
-                Some(previous) => previous.merge(&query.identity)?,
-            });
+            WorldCollisionIdentity::accumulate(&mut identity, query.identity)?;
             if !query.value.is_empty() {
                 break;
             }
@@ -319,10 +316,7 @@ fn clip_sneak_edge<W: CollisionWorld>(
             -SNEAK_SUPPORT_DEPTH,
             clipped.z,
         )))?;
-        identity = Some(match identity {
-            None => query.identity,
-            Some(previous) => previous.merge(&query.identity)?,
-        });
+        WorldCollisionIdentity::accumulate(&mut identity, query.identity)?;
         if !query.value.is_empty() {
             break;
         }

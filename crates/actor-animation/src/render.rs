@@ -3,11 +3,7 @@ mod pass;
 
 use pass::Pass;
 
-use super::{
-    evaluation::Evaluator,
-    pose::{compose_pose, sample_clips_reused},
-    *,
-};
+use super::{evaluation::Evaluator, pose::sample_clips_reused, *};
 use assets::entity_render_pattern_matches as pattern_matches;
 
 /// Controller activation distinguishes intentional no-draw from unavailable artwork.
@@ -135,9 +131,17 @@ pub(super) struct LayerSkeleton {
     pub(super) bones: Vec<RuntimeBone>,
     pub(super) names: Vec<Box<str>>,
     pub(super) channels: Arc<pose::ChannelBindings>,
+    pub(super) composition: Arc<pose::Composition>,
 }
 
 impl LayerSkeleton {
+    /// Missing channels retain their rest transforms.
+    pub(super) fn compose(&self, local: &[pose::LocalDelta]) -> Option<Vec<BoneTransform>> {
+        self.composition.compose(&self.bones, |index| {
+            local.get(index).copied().unwrap_or_default()
+        })
+    }
+
     /// The skeleton's bones and their lowercase names.
     pub(super) fn rest(&self) -> (&[RuntimeBone], &[Box<str>]) {
         (&self.bones, &self.names)
@@ -189,6 +193,7 @@ pub(super) fn layer_skeletons(
                 let (bones, names) = resolve_bones(assets, choice.geometry as usize)?;
                 Some(Arc::new(LayerSkeleton {
                     channels: Arc::new(pose::ChannelBindings::new(&names)),
+                    composition: Arc::new(pose::Composition::new(&bones)?),
                     bones,
                     names,
                 }))
@@ -212,6 +217,7 @@ pub(super) fn pose_layers(
     budget: &mut EvalBudget<'_>,
 ) -> Result<(), EvalError> {
     let mut failure = None;
+    let mut mapped = Vec::new();
     for index in 0..layers.len() {
         let Some(geometry) = layers[index].geometry else {
             continue;
@@ -224,19 +230,27 @@ pub(super) fn pose_layers(
             .find(|earlier| earlier.geometry == Some(geometry))
         {
             Some(earlier) => Some(Arc::clone(&earlier.pose)),
-            None => sample_layer_local(evaluator, variables, skeletons, clips, geometry, budget)
-                .inspect_err(|error| {
-                    failure.get_or_insert(*error);
-                })
-                .ok()
-                .and_then(|local| {
-                    let pose = compose_pose(&skeleton.bones, &local).map(Arc::from);
-                    if let Some(locals) = locals.as_deref_mut() {
-                        locals.insert(geometry, local.into_vec());
-                    }
-                    pose
-                })
-                .or_else(|| compose_pose(&skeleton.bones, &[]).map(Arc::from)),
+            None => sample_layer_local(
+                evaluator,
+                variables,
+                skeletons,
+                clips,
+                geometry,
+                &mut mapped,
+                budget,
+            )
+            .inspect_err(|error| {
+                failure.get_or_insert(*error);
+            })
+            .ok()
+            .and_then(|local| {
+                let pose = skeleton.compose(&local).map(Arc::from);
+                if let Some(locals) = locals.as_deref_mut() {
+                    locals.insert(geometry, local.into_vec());
+                }
+                pose
+            })
+            .or_else(|| skeleton.compose(&[]).map(Arc::from)),
         };
         if let Some(pose) = pose {
             layers[index].pose = pose;
@@ -254,6 +268,7 @@ pub(super) fn sample_layer_local(
     skeletons: &BTreeMap<u32, Option<Arc<LayerSkeleton>>>,
     clips: &[super::tick::WeightedClip],
     geometry: u32,
+    mapped: &mut Vec<super::tick::WeightedClip>,
     budget: &mut EvalBudget<'_>,
 ) -> Result<pose::PoseBuffer, EvalError> {
     let skeleton = skeletons
@@ -261,10 +276,12 @@ pub(super) fn sample_layer_local(
         .and_then(Option::as_ref)
         .ok_or(EvalError::Invalid)?;
     let assets = evaluator.assets;
-    let mapped: Vec<_> = clips
-        .iter()
-        .filter_map(|weighted| clip_for_layer(assets, *weighted, geometry))
-        .collect();
+    mapped.clear();
+    mapped.extend(
+        clips
+            .iter()
+            .filter_map(|weighted| clip_for_layer(assets, *weighted, geometry)),
+    );
     // Keyframe scripts already ran for the rig; scratch variables keep their writes isolated.
     let mut scratch = variables.isolate();
     let local = sample_clips_reused(
@@ -272,7 +289,7 @@ pub(super) fn sample_layer_local(
         &mut scratch,
         &skeleton.bones,
         pose::ChannelBones::bound(&skeleton.names, &skeleton.channels),
-        &mapped,
+        mapped,
         budget,
     )?;
     Ok(local)

@@ -158,14 +158,7 @@ impl ModHost {
         &mut self,
         catalog: Option<&std::sync::Arc<assets::RuntimeEquipmentCatalog>>,
     ) {
-        let current = self.instance.food_catalog();
-        let unchanged = match (current.as_ref(), catalog) {
-            (Some(current), Some(catalog)) => std::sync::Arc::ptr_eq(current, catalog),
-            (current, catalog) => current.is_none() && catalog.is_none(),
-        };
-        if !unchanged {
-            self.instance.set_food_catalog(catalog.cloned());
-        }
+        self.instance.set_food_catalog(catalog);
     }
 
     /// Supplies the effects that show nothing to `facts.read-invisible-effects`, as IDs in

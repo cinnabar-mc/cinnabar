@@ -45,14 +45,18 @@ impl ChunkStore {
         let replacement: BTreeMap<_, _> = replacement
             .filter_map(|(key, nbt)| Some((key, geometry(nbt)?)))
             .collect();
-        let previous: BTreeMap<_, _> = self
-            .chunks
-            .get(&chunk)
-            .into_iter()
-            .flat_map(|chunk| chunk.block_entities.iter())
-            .filter(|(key, _)| scope.is_none_or(|scope| key.sub_chunk() == scope))
-            .filter_map(|(&key, nbt)| Some((key, geometry(nbt)?)))
-            .collect();
+        let previous: BTreeMap<_, _> = match (self.chunks.get(&chunk), scope) {
+            (Some(column), Some(key)) => column
+                .sub_chunk_block_entities(key)
+                .filter_map(|(key, nbt)| Some((key, geometry(nbt)?)))
+                .collect(),
+            (Some(column), None) => column
+                .block_entities
+                .iter()
+                .filter_map(|(&key, nbt)| Some((key, geometry(nbt)?)))
+                .collect(),
+            (None, _) => BTreeMap::new(),
+        };
         self.reserve_actor_change(chunk, previous != replacement)
     }
 

@@ -7,18 +7,70 @@ use wgpu::{CommandEncoder, Device, Queue, TextureView};
 
 use super::ActorSources;
 use super::skin::{self, SKIN_PARAMS_BYTES, SKIN_WORKGROUP_SIZE, SkinJob, SkinParams};
-use super::view::{Dispatch, NeutralTextures, Slot, ViewActors};
+use super::view::{BindingKey, Dispatch, NeutralTextures, Slot, ViewActors};
 use crate::shaderpack::draws::DrawKind;
-use crate::shaderpack::frame_geometry::open_kind;
+use crate::shaderpack::frame_geometry::ActiveGeometryPass;
 use crate::shaderpack::geometry::{CONSTANT_VERTEX_BUFFER, GEOMETRY_VERTEX_BUFFER};
 use crate::shaderpack::passes::ViewState;
 use crate::shaderpack::targets::{
     AtlasViews, draw_reads, draws_into_geometry_depth, exchanged_by, pass_bind_groups,
 };
-use crate::shaderpack::uniforms::patch_block;
 
 /// Compute dispatch dimension limit.
 pub(super) const MAX_WORKGROUPS: u32 = 65_535;
+
+/// Per-view storage for matching this frame's requests to existing draw slots.
+#[derive(Default)]
+pub(super) struct SlotScratch {
+    pending: HashMap<(DrawKind, BindingKey), u32>,
+    free: HashMap<DrawKind, Vec<u32>>,
+    next: HashMap<DrawKind, u32>,
+}
+
+/// Reserves matching bindings before recycling slots. Duplicates need distinct uniform copies.
+pub(super) fn assign_slots(
+    requests: impl Iterator<Item = (DrawKind, Option<BindingKey>)>,
+    held: impl Iterator<Item = (DrawKind, u32, Option<BindingKey>)>,
+    assigned: &mut Vec<u32>,
+    scratch: &mut SlotScratch,
+) {
+    let SlotScratch {
+        pending,
+        free,
+        next,
+    } = scratch;
+    next.clear();
+    for slots in free.values_mut() {
+        slots.clear();
+    }
+    assigned.clear();
+    // While matching, each entry links to the previous request for this artwork.
+    for (kind, key) in requests {
+        let previous = key.and_then(|key| pending.insert((kind, key), assigned.len() as u32));
+        assigned.push(previous.unwrap_or(u32::MAX));
+    }
+    for (kind, slot, key) in held {
+        next.insert(kind, slot + 1);
+        if let Some(head) = key.and_then(|key| pending.get_mut(&(kind, key)))
+            && *head != u32::MAX
+        {
+            *head = std::mem::replace(&mut assigned[*head as usize], slot);
+        } else {
+            free.entry(kind).or_default().push(slot);
+        }
+    }
+    for ((kind, _), mut head) in pending.drain() {
+        while head != u32::MAX {
+            let slot = free.get_mut(&kind).and_then(Vec::pop).unwrap_or_else(|| {
+                let next = next.entry(kind).or_default();
+                let slot = *next;
+                *next += 1;
+                slot
+            });
+            head = std::mem::replace(&mut assigned[head as usize], slot);
+        }
+    }
+}
 
 /// Plans, uploads and skins this frame's actor geometry for `state`'s view, and updates the
 /// draws' uniforms and bind groups. Draw uniforms must have been written for this frame.
@@ -80,17 +132,34 @@ pub(crate) fn prepare(
     let neutral = actors
         .neutral
         .get_or_insert_with(|| NeutralTextures::new(device, queue));
-    let mut next_slot: HashMap<DrawKind, u32> = HashMap::new();
-    for draw in &actors.draws {
+    assign_slots(
+        actors.draws.iter().map(|draw| {
+            let key = actors
+                .views
+                .get(&draw.texture)
+                .map(|view| (draw.texture, view.generation));
+            (draw.kind, key)
+        }),
+        actors.slots.iter().flat_map(|(&kind, slots)| {
+            slots
+                .iter()
+                .enumerate()
+                .map(move |(index, slot)| (kind, index as u32, slot.texture))
+        }),
+        &mut actors.slot_of,
+        &mut actors.slot_scratch,
+    );
+    for (draw, &slot_index) in actors.draws.iter().zip(&actors.slot_of) {
+        let Some(view) = actors.views.get(&draw.texture) else {
+            continue;
+        };
         let Some(index) = pack.draws.iter().position(|d| d.kind == draw.kind) else {
-            actors.slot_of.push(u32::MAX);
             continue;
         };
         let geometry = &pack.draws[index];
         let program = &pack.programs[geometry.program];
-        let slot_index = next_slot.entry(draw.kind).or_default();
         let slots = actors.slots.entry(draw.kind).or_default();
-        if slots.len() <= *slot_index as usize {
+        while slots.len() <= slot_index as usize {
             let size = program
                 .reflection
                 .uniforms
@@ -107,18 +176,13 @@ pub(crate) fn prepare(
                 groups: Default::default(),
             });
         }
-        let slot = &mut slots[*slot_index as usize];
-        actors.slot_of.push(*slot_index);
-        *slot_index += 1;
+        let slot = &mut slots[slot_index as usize];
         if let Some(block) = &program.reflection.uniforms {
             actors.scratch.clone_from(&bindings.draws[index].base);
             actors.scratch.resize(block.size as usize, 0);
-            patch_block(block, &draw.values.uniforms(), &mut actors.scratch);
+            pack.uniform_plans.draws[index].patch(&draw.values.uniforms(), &mut actors.scratch);
             queue.write_buffer(&slot.uniforms, 0, &actors.scratch);
         }
-        let Some(view) = actors.views.get(&draw.texture) else {
-            continue;
-        };
         let texture = (draw.texture, view.generation);
         if slot.texture != Some(texture) {
             let atlas = AtlasViews {
@@ -303,21 +367,21 @@ fn skin_page(
     Some(())
 }
 
-/// Each invocation writes both sides of one vertex in a contiguous run of jobs.
+/// Source vertices in a contiguous run of two-sided jobs.
 pub(super) fn rig_vertices(jobs: &[SkinJob]) -> u32 {
     jobs.iter().map(|job| job.vertex_count).sum()
 }
 
-/// Workgroups covering `count` invocations, continuing in y past the x limit.
+/// One invocation per complete triangle, continuing in y past the x limit.
 pub(crate) fn linear_workgroups(count: u32) -> [u32; 3] {
-    let groups = count.div_ceil(SKIN_WORKGROUP_SIZE).max(1);
-    let x = groups.min(MAX_WORKGROUPS);
-    [x, groups.div_ceil(x), 1]
+    let groups = (count / 3).div_ceil(SKIN_WORKGROUP_SIZE).max(1);
+    let y = groups.div_ceil(MAX_WORKGROUPS);
+    [groups.div_ceil(y), y, 1]
 }
 
 /// Records the pack's draw of `kind` over every actor draw of that kind.
-pub(crate) fn record(
-    encoder: &mut CommandEncoder,
+pub(in crate::shaderpack) fn record(
+    passes: &mut ActiveGeometryPass<'_, '_>,
     state: &mut ViewState,
     kind: DrawKind,
     write_alt: u32,
@@ -332,14 +396,15 @@ pub(crate) fn record(
         .iter()
         .any(|draw| draw.kind == kind && draw.emulation.is_some())
     {
-        record_emulated(encoder, state, kind, write_alt, depth);
+        record_emulated(passes.encoder(), state, kind, write_alt, depth);
         return;
     }
     let constant = state.pack.host.constant_stream.clone();
     let pack = Arc::clone(&state.pack);
-    let Some((mut render, index)) = open_kind(encoder, state, kind, write_alt, depth) else {
+    let Some((tracked, index)) = passes.open(state, kind, write_alt, depth) else {
         return;
     };
+    let render = tracked.wgpu_pass();
     render.set_vertex_buffer(CONSTANT_VERTEX_BUFFER, constant.slice(..));
     let geometry = &pack.draws[index];
     let mut strict = false;

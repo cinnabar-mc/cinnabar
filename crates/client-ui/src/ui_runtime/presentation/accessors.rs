@@ -161,6 +161,11 @@ impl UiPresentationRuntime {
         scene
     }
 
+    /// The font drawing text now, even while a replacement is decoding.
+    pub fn installed_font(&self) -> &Arc<RuntimeFontCatalog> {
+        &self.text.font
+    }
+
     /// Installs this session's font before label bounds reserve presentation resources; whether
     /// the session's art or fonts changed, which the UI frame also draws.
     pub fn prepare_nametag_layout(&mut self, runtime: &UiRuntime) -> bool {

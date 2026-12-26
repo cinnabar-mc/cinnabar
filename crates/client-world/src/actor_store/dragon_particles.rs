@@ -17,12 +17,11 @@ impl ActorStore {
         self.advance_cloud_particles();
         self.advance_dragon_fireball_particles();
         let dimension = u8::try_from(self.dimension).ok();
-        for actor in self.actors.values_mut() {
-            if actor.entity_fact.native_class
-                != assets::facts::entity::NativeEntityClass::EnderDragon
-                || !actor.status.dead
-                || actor.status.dragon_death_time >= DRAGON_DEATH_TICKS
-            {
+        for runtime in &self.effect_members.dragons {
+            let Some(actor) = self.actors.get_mut(runtime) else {
+                continue;
+            };
+            if !actor.status.dead || actor.status.dragon_death_time >= DRAGON_DEATH_TICKS {
                 continue;
             }
             actor.status.dragon_death_time += 1;

@@ -152,6 +152,10 @@ fn camera_medium_samples_exposed_and_waterlogged_liquid_layers_without_flattenin
         .unwrap();
 
     assert_eq!(
+        stream.camera_medium([3.999, 4.5, 4.5]),
+        ::meshing::CameraMedium::Air
+    );
+    assert_eq!(
         stream.camera_medium([4.5, 4.5, 4.5]),
         ::meshing::CameraMedium::Water
     );

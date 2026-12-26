@@ -14,8 +14,8 @@ mod split;
 
 #[derive(Default)]
 pub(super) struct PlayerState {
-    pub snapshot: Option<PlayerStateSnapshot>,
-    comparison_snapshot: Option<PlayerStateSnapshot>,
+    pub snapshot: Option<Arc<PlayerStateSnapshot>>,
+    comparison_snapshot: Option<Arc<PlayerStateSnapshot>>,
     comparison_revision: u64,
     current_revision: Option<u64>,
     revision: u64,
@@ -81,14 +81,14 @@ impl PlayerState {
             self.current_revision = None;
             return Ok(());
         };
-        let revision = if self.comparison_snapshot.as_ref() == Some(&snapshot) {
-            self.comparison_revision
+        if self.comparison_snapshot.as_deref() == Some(&snapshot) {
+            self.current_revision = Some(self.comparison_revision);
+            self.snapshot.clone_from(&self.comparison_snapshot);
         } else {
             self.advance_revision()?;
-            self.revision
-        };
-        self.current_revision = Some(revision);
-        self.snapshot = Some(snapshot);
+            self.current_revision = Some(self.revision);
+            self.snapshot = Some(Arc::new(snapshot));
+        }
         Ok(())
     }
 
@@ -384,15 +384,13 @@ impl cinnabar::extension::player_state::Host for State {
             return Ok(Err("player-state capability denied".into()));
         }
         if let Some(snapshot) = self.player_state.snapshot.as_ref() {
-            if self.player_state.comparison_snapshot.as_ref() != Some(snapshot) {
-                self.player_state.comparison_snapshot = Some(snapshot.clone());
-            }
+            self.player_state.comparison_snapshot = Some(Arc::clone(snapshot));
             self.player_state.comparison_revision = self
                 .player_state
                 .current_revision
                 .expect("a current player-state snapshot has a revision");
         }
-        Ok(Ok(self.player_state.snapshot.clone()))
+        Ok(Ok(self.player_state.snapshot.as_deref().cloned()))
     }
 
     fn read_revisions(
@@ -405,7 +403,7 @@ impl cinnabar::extension::player_state::Host for State {
         Ok(Ok(self
             .player_state
             .split
-            .observe(self.player_state.snapshot.as_ref())?))
+            .observe(self.player_state.snapshot.as_deref())?))
     }
 
     fn read_equipment(
@@ -417,13 +415,14 @@ impl cinnabar::extension::player_state::Host for State {
         }
         self.player_state
             .split
-            .observe(self.player_state.snapshot.as_ref())?;
+            .observe(self.player_state.snapshot.as_deref())?;
         Ok(Ok(self
             .player_state
             .split
             .equipment
-            .clone()
-            .filter(|_| self.player_state.snapshot.is_some())))
+            .as_deref()
+            .filter(|_| self.player_state.snapshot.is_some())
+            .cloned()))
     }
 
     fn read_effects(
@@ -435,13 +434,14 @@ impl cinnabar::extension::player_state::Host for State {
         }
         self.player_state
             .split
-            .observe(self.player_state.snapshot.as_ref())?;
+            .observe(self.player_state.snapshot.as_deref())?;
         Ok(Ok(self
             .player_state
             .split
             .effects
-            .clone()
-            .filter(|_| self.player_state.snapshot.is_some())))
+            .as_deref()
+            .filter(|_| self.player_state.snapshot.is_some())
+            .cloned()))
     }
 
     /// Charges its own allowance, so polling the selection cannot exhaust snapshot reads.

@@ -23,7 +23,7 @@ struct VertexInput {
     @location(3) row_0: vec4<f32>,
     @location(4) row_1: vec4<f32>,
     @location(5) row_2: vec4<f32>,
-    // x = model index, y = block light level, z = sky light level, w = packed RGBA8 overlay.
+    // x = first layer and UV divisor (two u16s), y = block light level, z = sky light level, w = packed RGBA8 overlay.
     @location(6) packed: vec4<u32>,
     @location(7) layer: u32,
     @location(8) color: vec4<f32>,
@@ -65,13 +65,14 @@ fn item_vertex(input: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     out.world_position = view.world_position + offset;
-    out.uv = input.uv;
-    out.layer = input.layer;
+    let divisor = f32(max(1u, input.packed.x >> 16u));
+    out.uv = input.uv / divisor;
+    out.layer = input.layer + (input.packed.x & 0xffffu);
     out.color = input.color;
     out.overlay = unpack4x8unorm(input.packed.w);
     out.shade = SHADE_BASE + SHADE_SLOPE * world_normal.y;
     out.levels = vec2(input.packed.y, input.packed.z);
-    out.glint_scale = input.glint_scale * input.glint.x;
+    out.glint_scale = input.glint_scale * (input.glint.x * divisor);
     return out;
 }
 

@@ -65,6 +65,7 @@ struct Entry {
 /// Entries expire with the ordinary equipment pose retention policy.
 #[derive(Default)]
 pub(super) struct PlacementCache {
+    layers: bevy::platform::collections::HashMap<(u64, u8), RetainedLayer>,
     entries: bevy::platform::collections::HashMap<(u64, bool, u8), Entry>,
 }
 
@@ -73,6 +74,7 @@ impl PlacementCache {
     pub(super) fn retain(&mut self, frame: u64) {
         let oldest = frame.saturating_sub(POSE_MEMO_RETENTION_FRAMES);
         self.entries.retain(|_, entry| entry.frame >= oldest);
+        self.layers.retain(|_, entry| entry.frame >= oldest);
     }
 
     /// Skips parent interpolation and matrix reconstruction when every dependency matches.
@@ -108,7 +110,7 @@ impl PlacementCache {
         if let Some(entry) = self.entries.get_mut(&key)
             && entry.lifetime == lifetime
             && Arc::ptr_eq(&entry.assets, assets)
-            && entry.bones == *bones
+            && (Arc::ptr_eq(&entry.bones, bones) || entry.bones == *bones)
             && entry.owner_names.matches(owner_names, owner_revision)
             && entry.owner_layers.len() == owner_draws(owner_layers).count()
             && entry
@@ -305,4 +307,283 @@ pub(super) fn alpha(
             )
         }))
     .then_some(alpha)
+}
+
+/// Inputs after controller evaluation. Material, placement and glint still come from this draw.
+enum LayerPlan {
+    Held(usize, render_model::equipment::ItemDisplay),
+    Armor {
+        map: ArmorBoneMap,
+        authored: Option<RenderPose>,
+        hidden: Option<Arc<[u32]>>,
+        off_body: Vec<u32>,
+    },
+}
+
+struct RetainedLayer {
+    plan: LayerPlan,
+    owner: [RenderPose; 2],
+    result: [RenderPose; 2],
+    frame: u64,
+}
+
+impl RetainedLayer {
+    /// Retained Arcs keep both allocation identities valid until eviction.
+    fn follows(&self, body: &ActorRigSubmission) -> bool {
+        Arc::ptr_eq(&self.owner[0], &body.input.previous_bones)
+            && Arc::ptr_eq(&self.owner[1], &body.input.current_bones)
+    }
+}
+
+impl PoseCaches {
+    /// Reuses both endpoints only for an unchanged grip on the same body poses.
+    pub(super) fn held_poses(
+        &mut self,
+        body: &ActorRigSubmission,
+        layer: u8,
+        hand: usize,
+        display: render_model::equipment::ItemDisplay,
+    ) -> Option<[RenderPose; 2]> {
+        use render_model::equipment::attach_to_bone;
+        let key = (body.input.identity.runtime_id, layer);
+        if let Some(entry) = self.attachments.layers.get_mut(&key)
+            && entry.follows(body)
+            && let LayerPlan::Held(index, known) = &entry.plan
+            && *index == hand
+            && *known == display
+        {
+            entry.frame = self.memo.frame;
+            return Some(entry.result.clone());
+        }
+        let previous = attach_to_bone(*body.input.previous_bones.get(hand)?, display)?;
+        let current = attach_to_bone(*body.input.current_bones.get(hand)?, display)?;
+        let poses = self.memo.share(body, layer, [&[previous], &[current]]);
+        self.remember(body, layer, LayerPlan::Held(hand, display), poses.clone());
+        Some(poses)
+    }
+
+    /// Remaps only when the body or the controller's overrides have changed.
+    pub(super) fn armor_poses(
+        &mut self,
+        body: &ActorRigSubmission,
+        layer: u8,
+        map: ArmorBoneMap,
+        selected: Option<&types::WornRender>,
+    ) -> [RenderPose; 2] {
+        let key = (body.input.identity.runtime_id, layer);
+        let overrides = selected.map(|draw| &draw.pose);
+        let mask = selected.map(|draw| &draw.layer.hidden_bones);
+        let detached = selected.map_or(&[][..], |draw| draw.off_body.as_slice());
+        if let Some(entry) = self.attachments.layers.get_mut(&key)
+            && entry.follows(body)
+            && let LayerPlan::Armor {
+                map: known,
+                authored,
+                hidden,
+                off_body,
+            } = &entry.plan
+            && Arc::ptr_eq(known, &map)
+            && hidden.as_ref() == mask
+            && off_body.as_slice() == detached
+            && match (authored, overrides) {
+                (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                (None, None) => true,
+                _ => false,
+            }
+        {
+            entry.frame = self.memo.frame;
+            return entry.result.clone();
+        }
+        for (poses, bones) in self
+            .armor
+            .iter_mut()
+            .zip([&body.input.previous_bones, &body.input.current_bones])
+        {
+            poses.clear();
+            poses.extend(remap_pose(&map, bones));
+            if let Some(selected) = selected {
+                for (index, pose) in poses.iter_mut().enumerate() {
+                    if selected.layer.hidden_bones.contains(&(index as u32)) {
+                        *pose = hidden_bone();
+                    } else if (map[index].is_none() || detached.contains(&(index as u32)))
+                        && let Some(authored) = selected.pose.get(index)
+                    {
+                        *pose = *authored;
+                    }
+                }
+            }
+        }
+        let [previous, current] = &self.armor;
+        let poses = self.memo.share(body, layer, [previous, current]);
+        let plan = LayerPlan::Armor {
+            map,
+            authored: overrides.cloned(),
+            hidden: mask.cloned(),
+            off_body: detached.to_vec(),
+        };
+        self.remember(body, layer, plan, poses.clone());
+        poses
+    }
+
+    /// A layer may switch between a held model and armor on the same actor.
+    fn remember(
+        &mut self,
+        body: &ActorRigSubmission,
+        layer: u8,
+        plan: LayerPlan,
+        result: [RenderPose; 2],
+    ) {
+        self.attachments.layers.insert(
+            (body.input.identity.runtime_id, layer),
+            RetainedLayer {
+                plan,
+                owner: [
+                    Arc::clone(&body.input.previous_bones),
+                    Arc::clone(&body.input.current_bones),
+                ],
+                result,
+                frame: self.memo.frame,
+            },
+        );
+    }
+}
+
+/// Item-use clocks observable by a worn definition. Unknown scripts keep all inputs.
+#[derive(Clone, Copy, Default)]
+pub(in crate::presentation::equipment) struct WornClocks {
+    using: bool,
+    elapsed: bool,
+    duration: bool,
+    frame: bool,
+}
+
+impl WornClocks {
+    /// Only plain, single-geometry armor can omit clocks from the evaluator's static key.
+    pub(in crate::presentation::equipment) fn inspect(
+        assets: &RuntimeEntityAssets,
+        index: usize,
+    ) -> Option<Self> {
+        let rig = &assets.rig_bindings()[index];
+        if rig.geometry_count != 1
+            || rig.initialize.is_some()
+            || rig.pre_animation.is_some()
+            || rig.scale_expressions.is_some()
+            || rig.held_item_scale.is_some()
+            || rig.hide_held_items.is_some()
+        {
+            return None;
+        }
+        let model = &assets.rig_geometries()[rig.first_geometry as usize];
+        if model.controller_count != 0 || model.condition.is_some() {
+            return None;
+        }
+        let mut clocks = Self::default();
+        let data = assets.render_data();
+        for layer in assets.render_layers(index) {
+            let choices = &data.geometries[layer.first_geometry as usize..]
+                [..usize::from(layer.geometry_count)];
+            if choices
+                .iter()
+                .any(|choice| choice.geometry != model.geometry)
+            {
+                return None;
+            }
+            for expression in data.layer_expressions(layer).expressions {
+                clocks.read(assets, expression)?;
+            }
+        }
+        let animations = &assets.rig_animations()[model.first_animation as usize..]
+            [..usize::from(model.animation_count)];
+        for animation in animations {
+            if animation.weight.is_some() {
+                return None;
+            }
+            let clip = &assets.animation_clips()[animation.clip as usize];
+            if clip.anim_time_update.is_some()
+                || assets
+                    .clip_for_geometry(clip.symbol, model.geometry)
+                    .is_some_and(|id| id != animation.clip)
+            {
+                return None;
+            }
+            for channel in &assets.animation_channels()[clip.first_channel as usize..]
+                [..clip.channel_count as usize]
+            {
+                if channel.keyframe_count != 1 {
+                    return None;
+                }
+                let key = &assets.animation_keyframes()[channel.first_keyframe as usize];
+                for expression in key.expressions.into_iter().flatten() {
+                    clocks.read(assets, expression)?;
+                }
+            }
+        }
+        Some(clocks)
+    }
+
+    /// Check both sides of branches, including paths inactive on the first draw.
+    fn read(&mut self, assets: &RuntimeEntityAssets, expression: u32) -> Option<()> {
+        use assets::{MolangOp as Op, MolangQuery as Query, entity::EngineVariable as V};
+        let expression = &assets.molang_expressions()[expression as usize];
+        for op in
+            &assets.molang_ops()[expression.first_op as usize..][..usize::from(expression.op_count)]
+        {
+            match *op {
+                Op::LoadQuery(symbol) | Op::CallQuery(assets::MolangCall { symbol, .. }) => {
+                    let name = &assets.molang_symbols()[symbol as usize].identifier;
+                    match Query::from_name(name)? {
+                        Query::GetAnimationFrame => self.frame = true,
+                        Query::MainHandItemMaxDuration => self.duration = true,
+                        Query::IsUsingItem => self.using = true,
+                        Query::MainHandItemUseDuration | Query::ItemRemainingUseDuration => {
+                            self.elapsed = true;
+                            self.duration = true;
+                        }
+                        Query::GetRootLocatorOffset
+                            if matches!(
+                                Query::GetRootLocatorOffset.descriptor().handler,
+                                assets::MolangQueryHandler::Unimplemented
+                            ) => {}
+                        _ => return None,
+                    }
+                }
+                Op::LoadVariable(symbol) => {
+                    let name = assets.molang_symbols()[symbol as usize].identifier.as_ref();
+                    if name != V::HasTrim.name() && name != V::IsEnchanted.name() {
+                        return None;
+                    }
+                }
+                Op::Push(_)
+                | Op::PushString(_)
+                | Op::Pop
+                | Op::Negate
+                | Op::Not
+                | Op::Truthy
+                | Op::Equal
+                | Op::NotEqual
+                | Op::Jump(_)
+                | Op::JumpIfFalse(_)
+                | Op::JumpIfTrue(_)
+                | Op::Return => {}
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
+    /// Selection already saw the original input. Only the worn model sees this reduced key.
+    pub(in crate::presentation::equipment) fn apply(
+        self,
+        input: &mut actor_animation::AttachableAnimationInput<'_>,
+    ) {
+        if !self.elapsed {
+            input.use_elapsed_ticks = input.use_elapsed_ticks.filter(|_| self.using).map(|_| 0);
+        }
+        if !self.duration {
+            input.max_use_ticks = 0;
+        }
+        if !self.frame {
+            input.animation_frame = 0;
+        }
+    }
 }

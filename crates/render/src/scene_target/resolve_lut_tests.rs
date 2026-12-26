@@ -327,11 +327,59 @@ fn build_world(fixture: &crate::gpu_snapshot::Gpu, msaa: Msaa) -> (World, Entity
     world.insert_resource(RenderDevice::from(fixture.device.clone()));
     world.insert_resource(RenderQueue::new(fixture.queue.clone()));
     world.insert_resource(ResolveLutBuilder {
-        pending: vec![render_scene::SCENE_COLOR_FORMAT],
-        failed: Default::default(),
+        pending: vec![(render_scene::SCENE_COLOR_FORMAT, Pending::default())],
     });
     let view = world.spawn(msaa).id();
     (world, view)
+}
+
+/// Executes worker scopes on the fixture thread for thread-local GPU fault injection.
+fn advance(
+    pending: &mut Pending,
+    device: &RenderDevice,
+    queue: &wgpu::Queue,
+) -> Option<wgpu::TextureView> {
+    let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(0).build();
+    pending.advance(device, queue, || {
+        let device = device.clone();
+        let task =
+            pool.spawn_local(async move { prepare(&device, render_scene::SCENE_COLOR_FORMAT) });
+        pool.with_local_executor(|executor| assert!(executor.try_tick()));
+        task
+    })
+}
+
+#[test]
+fn a_two_sample_view_is_required_and_pending_work_keeps_the_plain_resolve() {
+    use bevy::ecs::system::RunSystemOnce;
+    let Some(fixture) =
+        two_sample_fixture("pending resolve table", render_scene::SCENE_COLOR_FORMAT)
+    else {
+        return;
+    };
+    let (mut world, view) = build_world(&fixture, Msaa::Off);
+    world.run_system_once(build).unwrap();
+    assert!(
+        world.resource::<ResolveLutBuilder>().pending[0]
+            .1
+            .task
+            .is_none()
+    );
+    let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(0).build();
+    world.resource_mut::<ResolveLutBuilder>().pending[0].1.task =
+        Some(pool.spawn_local(async { None }));
+    world.entity_mut(view).insert(Msaa::Sample2);
+    world.run_system_once(build).unwrap();
+    assert!(!world.contains_resource::<ResolveLut>());
+    assert!(
+        world.resource::<ResolveLutBuilder>().pending[0]
+            .1
+            .task
+            .is_some()
+    );
+    pool.with_local_executor(|executor| assert!(executor.try_tick()));
+    world.run_system_once(build).unwrap();
+    assert!(world.resource::<ResolveLutBuilder>().pending[0].1.wait > 0);
 }
 
 /// The table allocates nothing until a two-sample view needs it, and a build or submission
@@ -340,7 +388,6 @@ fn build_world(fixture: &crate::gpu_snapshot::Gpu, msaa: Msaa) -> (World, Entity
 /// nothing.
 #[test]
 fn the_table_waits_for_a_two_sample_view_and_survives_a_failed_build_or_submission() {
-    use bevy::ecs::system::RunSystemOnce;
     use std::{cell::Cell, rc::Rc};
     let Some(fixture) = two_sample_fixture(
         "lazily built two-sample resolve table",
@@ -349,7 +396,8 @@ fn the_table_waits_for_a_two_sample_view_and_survives_a_failed_build_or_submissi
         return;
     };
     for failing in [BUILD_LABEL, SUBMIT_LABEL] {
-        let (mut world, view) = build_world(&fixture, Msaa::Off);
+        let device = RenderDevice::from(fixture.device.clone());
+        let mut pending = Pending::default();
         let attempts = Rc::new(Cell::new(0));
         let counted = attempts.clone();
         let _failure = crate::gpu_allocation::inject(move |label, _| {
@@ -358,26 +406,19 @@ fn the_table_waits_for_a_two_sample_view_and_survives_a_failed_build_or_submissi
             fails
         });
         SUBMITTED.set(0);
-        world.run_system_once(build).unwrap();
-        assert_eq!(attempts.get(), 0, "no table while anti-aliasing is off");
-        world.entity_mut(view).insert(Msaa::Sample2);
-        world.run_system_once(build).unwrap();
-        assert_eq!(attempts.get(), 1, "a two-sample view builds the table");
-        assert!(
-            !world.contains_resource::<ResolveLut>(),
-            "a failed {failing} leaves the plain resolve"
-        );
+        assert!(advance(&mut pending, &device, &fixture.queue).is_none());
+        assert_eq!(attempts.get(), 1);
         if failing == BUILD_LABEL {
             assert_eq!(SUBMITTED.get(), 0, "a failed build submits nothing");
         }
         for _ in 0..16 {
-            world.run_system_once(build).unwrap();
+            assert!(advance(&mut pending, &device, &fixture.queue).is_none());
         }
         assert!(
             attempts.get() > 1,
             "the build retries after a failed {failing}"
         );
-        assert!(!world.contains_resource::<ResolveLut>());
+        assert!(pending.failures > 1);
     }
 }
 
@@ -386,7 +427,6 @@ fn the_table_waits_for_a_two_sample_view_and_survives_a_failed_build_or_submissi
 /// with nothing submitted, and the retried build succeeds once the error is gone.
 #[test]
 fn an_error_at_any_build_step_keeps_the_plain_resolve_until_a_clean_retry() {
-    use bevy::ecs::system::RunSystemOnce;
     let Some(fixture) = two_sample_fixture(
         "two-sample resolve table build steps",
         render_scene::SCENE_COLOR_FORMAT,
@@ -402,13 +442,14 @@ fn an_error_at_any_build_step_keeps_the_plain_resolve_until_a_clean_retry() {
         Step::Passes,
         Step::Finish,
     ] {
-        let (mut world, _) = build_world(&fixture, Msaa::Sample2);
+        let device = RenderDevice::from(fixture.device.clone());
+        let mut pending = Pending::default();
         SUBMITTED.set(0);
         FAULT_AFTER.set(Some(step));
-        world.run_system_once(build).unwrap();
+        let result = advance(&mut pending, &device, &fixture.queue);
         FAULT_AFTER.set(None);
         assert!(
-            !world.contains_resource::<ResolveLut>(),
+            result.is_none(),
             "an error after {step:?} leaves the plain resolve"
         );
         assert_eq!(
@@ -416,14 +457,8 @@ fn an_error_at_any_build_step_keeps_the_plain_resolve_until_a_clean_retry() {
             0,
             "an error after {step:?} submits nothing"
         );
-        for _ in 0..16 {
-            if world.contains_resource::<ResolveLut>() {
-                break;
-            }
-            world.run_system_once(build).unwrap();
-        }
         assert!(
-            world.contains_resource::<ResolveLut>(),
+            (0..16).any(|_| advance(&mut pending, &device, &fixture.queue).is_some()),
             "the build after an error at {step:?} recovers"
         );
         assert_eq!(SUBMITTED.get(), 1);

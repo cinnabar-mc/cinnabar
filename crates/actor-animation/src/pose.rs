@@ -505,7 +505,7 @@ fn sample_channel(
     }
 }
 
-/// Composes skeletons without retained programs, including alternate render and skin layers.
+/// Composes skeletons without retained programs.
 pub(super) fn compose_pose(
     bones: &[RuntimeBone],
     local: &[LocalDelta],

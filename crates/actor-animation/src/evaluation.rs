@@ -88,9 +88,11 @@ pub(super) struct VariableLayout {
     state_inputs: Vec<PresentationReads>,
     presentation_symbols: Vec<PresentationReads>,
     expression_inputs: Vec<PresentationReads>,
-    /// Pure numeric plans bound to this catalog's immutable bytecode and variable slots.
+    /// Numeric plans bound to this catalog's immutable bytecode and variable slots.
     numeric: Vec<Option<numeric::Program>>,
     pub(super) engine: EngineSlots,
+    pub(super) blink_controller: Option<usize>,
+    owner_slots: std::sync::OnceLock<owner_variables::OwnerSlots>,
     /// Immutable analysis cached only for this finalized layout and its exact catalog.
     pub(super) plans: rig_plans::RigPlans,
 }
@@ -240,6 +242,8 @@ impl VariableLayout {
             presentation_symbols: Vec::new(),
             expression_inputs: Vec::new(),
             numeric: Vec::new(),
+            blink_controller: None,
+            owner_slots: Default::default(),
             engine: EngineSlots {
                 seeded: SEEDED_VARIABLES
                     .iter()
@@ -426,6 +430,7 @@ pub(super) struct Evaluator<'a> {
     pub(super) actor: &'a dyn AnimatedActor,
     pub(super) input: &'a ActorTickInput,
     pub(super) context: &'a ActorTickContext,
+    pub(super) frame: Option<query::FrameInputs>,
     pub(super) anim_tick: u64,
     /// The clip clock while its time expression or bone channels are evaluated.
     pub(super) anim_time: Option<f32>,
@@ -448,6 +453,11 @@ pub(super) struct Evaluator<'a> {
 }
 
 impl Evaluator<'_> {
+    /// Overrides only presentation inputs, leaving equipment and world facts borrowed.
+    pub(super) fn frame_inputs(&self) -> query::FrameInputs {
+        self.frame.unwrap_or_else(|| self.context.into())
+    }
+
     /// Sets the elapsed time seen by expressions in one controller state.
     pub(super) fn for_controller_state(self, entered_tick: u64) -> Self {
         Self {
@@ -600,7 +610,7 @@ impl Evaluator<'_> {
             bones: self.bones,
             bone_names: self.bone_names,
         };
-        query::query(&inputs, binding, arguments)
+        query::query_at(&inputs, binding, arguments, self.frame_inputs())
     }
 
     /// Selects a collection item; indices wrap past the end and clamp below zero.

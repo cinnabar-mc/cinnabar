@@ -806,14 +806,22 @@ fn sampled_blocks_match_first_seen_order_and_only_competitive_faces_cast_rays() 
     ] {
         frame.visibility_queries = 0;
         frame.target = None;
+        if mode == CameraAimAssistTargetMode::Distance {
+            frame.blocks.reverse();
+        }
+        let lookups = std::cell::Cell::new(0);
         frame.select_blocks(
             &blocks,
             frustum,
             mode,
             ServerAimAssist::default().category(None),
-            |_| Some("stone"),
+            |_| {
+                lookups.set(lookups.get() + 1);
+                Some("stone")
+            },
             |_| &[],
         );
+        assert_eq!(lookups.get(), 1);
         let expected = frustum.select(
             mode,
             reference.iter().map(|hit| {

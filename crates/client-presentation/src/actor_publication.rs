@@ -413,7 +413,7 @@ pub fn prepare_actor_render_frame(
         layers::LayerPoses {
             local_runtime_id: bodies.local_runtime_id,
             local_equipment: &input.local_equipment,
-            java_posed: &bodies.java_posed,
+            java_posed: &mut bodies.java_posed,
             combat_visuals: state.combat_visuals,
             local_emote_pose: bodies.local_emote_pose.as_ref(),
             remote_emote_poses: &bodies.remote_emote_poses,
@@ -423,6 +423,7 @@ pub fn prepare_actor_render_frame(
             native_pose: &state.java_hand.native_pose,
         },
         layers::LayerCaches {
+            java_poses: &mut state.java_poses,
             layer_poses: &mut state.layer_poses,
             equipment: params.equipment.as_deref_mut(),
             remote_equipment: &mut bodies.remote_equipment,

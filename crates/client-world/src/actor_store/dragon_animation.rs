@@ -1,5 +1,4 @@
 //! Fixed-tick dragon flap phase and the yaw/height history supplied to its authored rig.
-use assets::facts::entity::NativeEntityClass;
 use protocol_ids::{ActorFlag, Attribute};
 
 use super::ActorStore;
@@ -78,10 +77,10 @@ impl State {
 
 impl ActorStore {
     pub(super) fn advance_dragon_animation(&mut self) {
-        for actor in self.actors.values_mut() {
-            if actor.entity_fact.native_class != NativeEntityClass::EnderDragon {
+        for runtime in &self.effect_members.dragons {
+            let Some(actor) = self.actors.get_mut(runtime) else {
                 continue;
-            }
+            };
             let dead = actor.status.dead
                 || actor
                     .attributes

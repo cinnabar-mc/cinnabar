@@ -293,18 +293,19 @@ pub(crate) fn reconcile_world_stream_before_physics(
     respawn.synchronize_session(Some(clock.session_generation()));
     let controls = stream.take_committed_controls();
     respawn.retain_committed_input_hold(&controls);
-    if network
+    let latency_blocked = network
         .as_ref()
-        .is_some_and(|network| network.flush_latency_reply().is_err())
-    {
+        .is_some_and(|network| network.flush_latency_reply().is_err());
+    // The UI drain still runs when a latency reply holds back the control queue.
+    client_shell::ui_resources::update(&mut ui_runtime, |ui| {
+        refresh_player_list_cache_for_controls(stream, ui, &controls)
+    });
+    if latency_blocked {
         movement.set_control_fence_pending(true);
         stream.restore_committed_controls(controls.into_iter());
         return;
     }
     movement.set_control_fence_pending(false);
-    client_shell::ui_resources::update(&mut ui_runtime, |ui| {
-        refresh_player_list_cache_for_controls(stream, ui, &controls)
-    });
 
     let mut controls = controls.into_iter();
     while let Some(control) = controls.next() {

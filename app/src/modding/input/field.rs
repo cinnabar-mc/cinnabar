@@ -134,13 +134,13 @@ pub(super) fn route_sample(
     }
 }
 
-/// Enables platform composition for our focused field without publishing unchanged window state.
+/// Syncs platform composition and reports whether the panel lost its preedit.
 pub(super) fn sync_ime(
     physical: &mut PhysicalControls,
     window: &mut Mut<Window>,
     ui: &mut mod_ui::ModUi,
     accepting: bool,
-) {
+) -> bool {
     let enabled = accepting && ui.mod_panel_field_focused();
     if (enabled || physical.ime_owned) && window.ime_enabled != enabled {
         window.ime_enabled = enabled;
@@ -152,9 +152,11 @@ pub(super) fn sync_ime(
         }
     }
     physical.ime_owned = enabled;
-    if !enabled {
+    let cleared = !enabled && ui.mod_panel_composing();
+    if cleared {
         ui.mod_panel_preedit("", None);
     }
+    cleared
 }
 
 #[cfg(test)]

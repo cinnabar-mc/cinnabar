@@ -180,7 +180,7 @@ struct FramePublication {
     /// Scene assembly keeps its capacity across unchanged frames and failed builds.
     assembly_nodes: Vec<UiNode>,
     /// Immutable geometry reuses storage only after all render readers release it.
-    vertex_buffers: render_model::FrameBuffers<render_model::UiRenderVertex>,
+    vertex_buffers: render_model::UiVertexBuffers,
     #[cfg(test)]
     tree_builds: usize,
     /// Nodes emitted again by frames drawn from the last frame's draw list.

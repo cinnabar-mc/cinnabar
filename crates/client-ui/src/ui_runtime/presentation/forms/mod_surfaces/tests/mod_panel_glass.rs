@@ -201,3 +201,19 @@ fn rotated_glass_samples_the_backdrop_where_it_is_drawn() {
     let [turned_x, turned_y] = centre(turned);
     assert!((x - turned_x).abs() < 1.0 && (y - turned_y).abs() < 1.0);
 }
+
+#[test]
+fn settled_panel_replays_its_glass_with_the_same_backdrop() {
+    let mut presentation = open(&glass_panel(Some(3.0), 0.0));
+    for time in [1000, 1250, 1500, 1750] {
+        frame_at(&mut presentation, time);
+    }
+    let paints = presentation.mod_ui().retained_panel().unwrap().paints;
+    let first = backdrops(&frame_at(&mut presentation, 2000));
+    let second = backdrops(&frame_at(&mut presentation, 2250));
+    assert_eq!(first, second);
+    assert_eq!(
+        presentation.mod_ui().retained_panel().unwrap().paints,
+        paints
+    );
+}

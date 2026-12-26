@@ -16,14 +16,19 @@ fn screen_options(mut options: FurnaceOptions) -> FurnaceOptions {
 }
 
 impl UiRuntime {
-    /// Starts one controller per window generation, retaining incoming updates separately.
-    pub fn observe_inventory_window(&mut self, player: &player_state::PlayerState) {
-        self.session
-            .screen
-            .observe_window(player.inventory.ledger().storage_generation());
+    /// Returns whether the window changed or a screen controller started or stopped.
+    pub fn observe_inventory_window(&mut self, player: &player_state::PlayerState) -> bool {
+        let generation = player.inventory.ledger().storage_generation();
+        let mut changed = !self.session.screen.observes_window(generation);
+        self.session.screen.observe_window(generation);
         if self.inventory_open() {
+            let previous = self.session.screen.inventory;
             self.initialize_inventory_controller(player);
+            changed |= self.session.screen.inventory != previous;
         } else {
+            changed |= self.session.screen.inventory.is_some()
+                || self.session.screen.search_focused
+                || self.session.screen.anvil_focused;
             self.session.screen.inventory = None;
             self.session.screen.search_focused = false;
             self.session.screen.anvil_focused = false;
@@ -37,7 +42,9 @@ impl UiRuntime {
         {
             self.session.screen.furnace =
                 Some(screen_options(player.inventory.furnace_options(kind)));
+            changed = true;
         }
+        changed
     }
 
     /// Reads the open controller's choices, or its initial snapshot before input runs.

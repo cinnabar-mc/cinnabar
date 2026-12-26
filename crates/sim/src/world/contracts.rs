@@ -234,6 +234,22 @@ pub trait CollisionWorld {
         Ok(())
     }
 
+    /// Reads all layers and folds their authority into this query's previous reads.
+    fn sample_layers(
+        &self,
+        block: [i32; 3],
+        identity: &mut Option<super::WorldCollisionIdentity>,
+    ) -> Result<super::PhysicsLayers, WorldQueryError> {
+        let sample = self.block_physics(block)?;
+        super::WorldCollisionIdentity::accumulate(identity, sample.identity)?;
+        Ok(super::PhysicsLayers::Owned(sample.layers))
+    }
+
+    /// False only if no primary block in this vertical span could provide the response.
+    fn may_have_surface(&self, _bottom: [i32; 3], _top: i32, _surface: SurfaceResponse) -> bool {
+        true
+    }
+
     fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
         let origin = Vec3::new(
             f64::from(block[0]),

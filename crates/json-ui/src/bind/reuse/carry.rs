@@ -21,10 +21,14 @@ impl Below {
 
 /// Whether sorted `reads` hold any of `changes`.
 fn meets(reads: &[u64], changes: &Changes) -> bool {
-    changes
-        .0
-        .iter()
-        .any(|hash| reads.binary_search(hash).is_ok())
+    if changes.0.len() <= 4 && changes.0.len() < reads.len() {
+        changes
+            .0
+            .iter()
+            .any(|hash| reads.binary_search(hash).is_ok())
+    } else {
+        reads.iter().any(|hash| changes.0.contains(hash))
+    }
 }
 
 /// A `factory` control's creations join its parent, so only the parent can rebuild it.
@@ -184,5 +188,23 @@ impl Binder<'_> {
             previous.track.repeat,
             Some(previous),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changed_keys_match_independently_of_order_and_duplicates() {
+        let mut changes = Changes::default();
+        let reads: Vec<u64> = (0..4096).map(|i| i * 2).collect();
+        for key in (0..1024).rev() {
+            changes.0.insert(key * 2 + 1);
+        }
+        assert!(!meets(&reads, &changes));
+        changes.0.insert(8190);
+        changes.0.insert(8190);
+        assert!(meets(&reads, &changes));
     }
 }

@@ -175,6 +175,7 @@ type ContainerCells = std::sync::OnceLock<(
 /// What the last build exposes to input and the next build; reset as each build starts.
 #[derive(Default)]
 pub(super) struct FrameProjections {
+    chat_painted: bool,
     /// The server form drawn this build.
     pub(super) form: FormProjection,
     /// The container screen the engine drew this build, with its cell layout.
@@ -504,11 +505,20 @@ impl UiPresentationRuntime {
     /// Ticks the drawn server form's animations at `now_millis` without drawing; `false` when a
     /// paint would now draw differently. Ticking again at the same time changes nothing.
     pub(super) fn form_animations_hold(&self, now_millis: u64) -> bool {
-        self.projections.form.frame.is_none()
-            || self
-                .engine
-                .as_deref()
-                .is_some_and(|engine| engine.repeat_form(now_millis as f64 / 1_000.0))
+        let now = now_millis as f64 / 1_000.0;
+        let engine = self.engine.as_deref();
+        let repeat = |paint: Option<&ui_engine::engine::RetainedPaint>| {
+            engine
+                .zip(paint)
+                .is_some_and(|(engine, paint)| engine.repeat_retained(paint, now))
+        };
+        (self.projections.form.frame.is_none()
+            || engine.is_some_and(|engine| engine.repeat_form(now)))
+            && (!self.projections.chat_painted || repeat(self.screens.chat.retained_paint()))
+            && (self.projections.container.is_none()
+                || repeat(self.screens.containers.retained_paint()))
+            && (!self.screens.mod_ui.mod_panel_painting()
+                || repeat(self.screens.mod_ui.retained_panel()))
     }
 
     /// Keeps `TextureSet`'s hotbar pack-override toggle matched to persisted settings.

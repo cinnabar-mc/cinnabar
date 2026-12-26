@@ -493,6 +493,8 @@ pub(crate) struct FrameSamplingCache {
     current: evaluation::variables::frame::FrameVariables,
     layers: render::cache::RenderCache,
     compositions: composition::Compositions,
+    mask: Vec<[u8; 3]>,
+    mapped: Vec<tick::WeightedClip>,
     retained: Option<retained::Sample>,
     visibility: Option<visibility::Plan>,
     /// Survives ticks, so a held actor still wakes when its state changes.
@@ -501,15 +503,10 @@ pub(crate) struct FrameSamplingCache {
 
 impl FrameSamplingCache {
     /// A tick replaces frozen inputs while preserving storage and immutable expression plans.
-    fn rebase(
-        &mut self,
-        current: &MolangVariables,
-        previous: &MolangVariables,
-        sampling: Option<&motion_sampling::MotionSampling>,
-    ) {
-        self.variables.rebase(current);
-        self.current.rebase(current);
-        self.previous.rebase(previous);
+    fn rebase(&mut self, sampling: Option<&motion_sampling::MotionSampling>) {
+        self.variables.rebase();
+        self.current.rebase();
+        self.previous.rebase();
         if let Some(sampling) = sampling {
             if let Some(retained) = &mut self.retained {
                 retained.rebase(sampling.frame_queries());
@@ -591,11 +588,7 @@ impl FrameState {
         self.swelling[0] = self.swelling[1];
         if let Some(previous) = self.previous_motion.as_mut() {
             previous.clone_from(&self.motion);
-            self.cache
-                .get_mut()
-                .unwrap()
-                .previous
-                .rebase(&previous.variables);
+            self.cache.get_mut().unwrap().previous.rebase();
         }
         for poses in self
             .motion_poses
@@ -686,15 +679,10 @@ pub(super) fn carry_motion_history(
             advance,
         );
     }
-    next.cache.get_mut().unwrap().rebase(
-        &next.motion.variables,
-        &next
-            .previous_motion
-            .as_ref()
-            .unwrap_or(&next.motion)
-            .variables,
-        next.motion.sampling.as_deref(),
-    );
+    next.cache
+        .get_mut()
+        .unwrap()
+        .rebase(next.motion.sampling.as_deref());
 }
 
 impl MotionPoses {

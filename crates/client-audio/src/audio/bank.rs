@@ -69,6 +69,7 @@ pub struct SoundBank {
     failed: HashSet<Box<str>>,
     decoder: Option<Decoder>,
     decode_generation: u64,
+    definitions: Arc<()>,
     /// Paths being decoded, with their stream flag and compressed size.
     in_flight: HashMap<Box<str>, (bool, usize)>,
     in_flight_bytes: usize,
@@ -339,6 +340,7 @@ impl SoundBank {
             failed: HashSet::new(),
             decoder: None,
             decode_generation: 0,
+            definitions: Arc::new(()),
             in_flight: HashMap::new(),
             in_flight_bytes: 0,
             ready_streams: HashMap::new(),
@@ -460,6 +462,7 @@ impl SoundBank {
         self.ready_streams.retain(|path, _| !overridden(path));
         self.failed.clear();
         self.server = pack;
+        self.definitions = Arc::new(());
         self.decode_generation = self.decode_generation.wrapping_add(1);
         if let Some(decoder) = &self.decoder {
             *decoder
@@ -474,6 +477,11 @@ impl SoundBank {
         self.in_flight.clear();
         self.in_flight_bytes = 0;
         self.prewarm_common();
+    }
+
+    /// Identifies the active definitions across pack swaps and complete bank replacements.
+    pub(super) fn definition_generation(&self) -> &Arc<()> {
+        &self.definitions
     }
 
     /// Definition by name, the server pack winning over the vanilla catalog.

@@ -717,25 +717,29 @@ pub(crate) fn pack_block(
     }
 }
 
-/// Overwrites, in `out` packed for `block`, the members `values` name: a member's name, or
-/// `member[element]` for one element of an array member. Unknown names are ignored.
+/// Resolves one loose uniform or indexed element to its std140 destination.
+fn patch_slot(block: &UniformBlock, name: &str) -> Option<(usize, ValueType)> {
+    let (base, element) = match name.split_once('[') {
+        Some((base, rest)) => (base, Some(rest.trim_end_matches(']').parse::<u32>().ok()?)),
+        None => (name, None),
+    };
+    let member = block.members.iter().find(|m| m.name == base)?;
+    let offset = match (member.array, element) {
+        (Some((count, stride)), Some(element)) if element < count => {
+            member.offset + element * stride
+        }
+        (_, None) => member.offset,
+        _ => return None,
+    };
+    Some((offset as usize, member.ty))
+}
+
+/// Overwrites named members of a packed block, leaving unknown names alone.
 pub(crate) fn patch_block(block: &UniformBlock, values: &[(&str, HostValue)], out: &mut [u8]) {
     for (name, value) in values {
-        let (base, element) = match name.split_once('[') {
-            Some((base, rest)) => (base, rest.trim_end_matches(']').parse::<u32>().ok()),
-            None => (*name, None),
-        };
-        let Some(member) = block.members.iter().find(|m| m.name == base) else {
-            continue;
-        };
-        let offset = match (member.array, element) {
-            (Some((count, stride)), Some(element)) if element < count => {
-                member.offset + element * stride
-            }
-            (_, None) => member.offset,
-            _ => continue,
-        };
-        write_value(out, offset as usize, member.ty, value);
+        if let Some((offset, ty)) = patch_slot(block, name) {
+            write_value(out, offset, ty, value);
+        }
     }
 }
 

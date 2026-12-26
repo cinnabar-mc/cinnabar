@@ -3,6 +3,7 @@ mod face_overrides;
 #[cfg(test)]
 mod geometry_tests;
 mod hashed_ids;
+pub use hashed_ids::NetworkHashIndex;
 mod id_remap;
 mod overlay;
 mod server_defined_blocks;

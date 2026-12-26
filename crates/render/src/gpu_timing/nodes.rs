@@ -311,10 +311,10 @@ fn begin_frame(mut timer: ResMut<NodeTimer>) {
                 let tick = |query: usize| {
                     u64::from_le_bytes(bytes[query * 8..query * 8 + 8].try_into().unwrap())
                 };
-                for span in 0..slot.spans as usize {
+                for (span, &node) in slot.nodes[..slot.spans as usize].iter().enumerate() {
                     let (begin, end) = (tick(span * 2), tick(span * 2 + 1));
                     if span_validity(begin, end) == SpanValidity::Valid
-                        && let Some(total) = totals.get_mut(usize::from(slot.nodes[span]))
+                        && let Some(total) = totals.get_mut(usize::from(node))
                     {
                         *total += end - begin;
                     }

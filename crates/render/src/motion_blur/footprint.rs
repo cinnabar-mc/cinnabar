@@ -15,7 +15,8 @@ pub(super) const ROW_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 pub(super) struct Footprint {
     pub texture: Texture,
     pub view: TextureView,
-    pub bindings: [BindGroup; 2],
+    pub bindings: [BindGroup; 3],
+    pub tile_view: TextureView,
     pub rows: Texture,
     pub row_view: TextureView,
     motion: TextureViewId,
@@ -29,7 +30,7 @@ impl Footprint {
         state: &mut Option<Self>,
         device: &RenderDevice,
         cache: &PipelineCache,
-        layouts: [&BindGroupLayoutDescriptor; 2],
+        layouts: [&BindGroupLayoutDescriptor; 3],
         uniform: &Buffer,
         motion: &TextureView,
         size: Extent3d,
@@ -67,13 +68,15 @@ impl Footprint {
                 })
             })
         };
-        let (Some(texture), Some(rows)) = (
+        let (Some(texture), Some(tiles), Some(rows)) = (
+            allocate("actor motion dilation", size, FORMAT),
             allocate("actor motion tiles", size, FORMAT),
             allocate("actor motion row winners", row_size, ROW_FORMAT),
         ) else {
             return true;
         };
         let view = texture.create_view(&Default::default());
+        let tile_view = tiles.create_view(&Default::default());
         let row_view = rows.create_view(&Default::default());
         let row_binding = device.create_bind_group(
             "actor motion row source",
@@ -97,10 +100,19 @@ impl Footprint {
                 resource: BindingResource::TextureView(&row_view),
             }],
         );
+        let dilate_binding = device.create_bind_group(
+            "actor motion tile winners",
+            &cache.get_bind_group_layout(layouts[2]),
+            &[BindGroupEntry {
+                binding: 5,
+                resource: BindingResource::TextureView(&tile_view),
+            }],
+        );
         *state = Some(Self {
             texture,
             view,
-            bindings: [row_binding, tile_binding],
+            bindings: [row_binding, tile_binding, dilate_binding],
+            tile_view,
             rows,
             row_view,
             motion: motion.id(),
@@ -109,8 +121,8 @@ impl Footprint {
     }
 }
 
-/// Row reduction shares exact resolved motion; the final reduction reads only row winners.
-pub(super) fn layouts() -> [BindGroupLayoutDescriptor; 2] {
+/// The three stages read motion, row winners and tile winners respectively.
+pub(super) fn layouts() -> [BindGroupLayoutDescriptor; 3] {
     let texture = |binding| BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::FRAGMENT,
@@ -139,14 +151,20 @@ pub(super) fn layouts() -> [BindGroupLayoutDescriptor; 2] {
             ],
         ),
         BindGroupLayoutDescriptor::new("actor motion row winners", &[texture(8)]),
+        BindGroupLayoutDescriptor::new("actor motion tile winners", &[texture(5)]),
     ]
 }
 
-/// Queues both short reductions during warmup, before a moving actor reaches the view.
-pub(super) fn queue(cache: &PipelineCache) -> [CachedRenderPipelineId; 2] {
+/// Queues the reductions and dilation during warmup, before a moving actor reaches the view.
+pub(super) fn queue(cache: &PipelineCache) -> [CachedRenderPipelineId; 3] {
     let layouts = layouts();
     let mut layouts = layouts.into_iter();
-    [("row_fragment", ROW_FORMAT), ("tile_fragment", FORMAT)].map(|(entry, format)| {
+    [
+        ("row_fragment", ROW_FORMAT),
+        ("tile_fragment", FORMAT),
+        ("dilate_fragment", FORMAT),
+    ]
+    .map(|(entry, format)| {
         let layout = layouts.next().unwrap();
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some("actor motion reduction".into()),

@@ -166,3 +166,26 @@ fn an_inner_corner_closes_the_side_its_front_neighbor_backs_onto() {
     assert_eq!(corner(back_east), Some((PUSH, 0.0)));
     assert_eq!(corner(STONE), Some((PUSH, 0.0)));
 }
+
+#[test]
+fn current_across_a_section_edge_keeps_both_columns_and_replays_the_same_flow() {
+    let registry = registry();
+    let mut store = ChunkStore::new();
+    for (chunk, x, depth) in [(0, 15, 1), (1, 0, 2)] {
+        store.mark_chunk_loaded(ChunkKey::new(0, chunk, 0)).unwrap();
+        store
+            .update_block(
+                SubChunkKey::new(0, chunk, 0, 0),
+                BlockUpdate::new(x, 1, 8, 0, WATER + depth),
+                AIR,
+            )
+            .unwrap();
+    }
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let body = Aabb::player_at(Vec3::new(16.0, 1.0, 8.5));
+    let current = world.liquid_current(body).unwrap().unwrap();
+    assert_eq!(current.value, Vec3::new(PUSH, 0.0, 0.0));
+    assert_eq!(current.identity.chunks.len(), 2);
+    let replay = world.snapshot().unwrap();
+    assert_eq!(replay.liquid_current(body).unwrap(), Some(current));
+}

@@ -41,7 +41,7 @@ pub fn render_prepared_ui(
     presentation
         .nametags
         .nametag_atlas
-        .set_animation_seed(prepared.now_millis);
+        .set_animation_time(prepared.now_millis);
     presentation.publication.last_publication = None;
     let inputs = CapturedInputs::of(&prepared);
     let reuse = if !changed.is_empty() {
@@ -214,6 +214,16 @@ pub fn refresh_hud_frame(
 }
 
 impl UiPresentationRuntime {
+    /// Publishes a built frame with the vertex checks from this presentation.
+    pub fn publish_frame(
+        &self,
+        scene: &mut render_model::UiRenderScene,
+        input: UiRenderInput,
+        stats: &render_model::UiRenderStats,
+    ) -> Result<(), render_model::UiRenderReject> {
+        scene.publish_with(input, stats, Some(&self.publication.vertex_buffers))
+    }
+
     /// Returns the previous frame when only the revision would differ, so the
     /// renderer keeps its accepted publication and skips re-uploading.
     pub(in crate::ui_runtime::presentation) fn stabilize_revision(
@@ -222,7 +232,9 @@ impl UiPresentationRuntime {
     ) -> UiRenderInput {
         if let Some(previous) = &self.publication.last_input {
             input.revision = previous.revision;
-            if *previous == input {
+            if (input.shares_draw_buffers(previous) && Arc::ptr_eq(&input.models, &previous.models))
+                || *previous == input
+            {
                 return previous.clone();
             }
         }

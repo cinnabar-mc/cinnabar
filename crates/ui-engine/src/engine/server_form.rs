@@ -255,7 +255,11 @@ impl FormEngine {
             };
             let rebound = matches!(cache.tree, Some(FormTree::Bound(_)));
             let last = cache.laid.take_if(|laid| {
-                rebound || laid.measured != measured || !laid.view.same_layout(view)
+                let same = match cache.tree.as_ref() {
+                    Some(FormTree::Static(tree)) => tree.render().same_layout(&laid.view, view),
+                    _ => laid.view.same_layout(view),
+                };
+                rebound || laid.measured != measured || !same
             });
             if cache.laid.is_none() {
                 let measures = last.is_some_and(|last| last.measured == measured);

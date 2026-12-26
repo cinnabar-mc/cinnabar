@@ -87,26 +87,38 @@ pub(super) fn retextured_visuals(
     visuals: &[BlockVisual],
     materials: &[Material],
 ) -> Box<[u32]> {
-    let art = |table: &[Material], id: u32| {
+    fn art(table: &[Material], id: u32) -> Option<(&Material, &[Material])> {
         let material = table.get(id as usize)?;
         let start = material.variation_start as usize;
         let leaves = table.get(start..start + material.variation_count as usize)?;
-        Some((*material, leaves.to_vec()))
+        Some((material, leaves))
+    }
+    let mut material_changes = vec![None; base.materials.len()];
+    let mut changed = |id: u32| {
+        let compare =
+            || id != crate::DIAGNOSTIC_MATERIAL && art(&base.materials, id) != art(materials, id);
+        match material_changes.get_mut(id as usize) {
+            Some(entry) => *entry.get_or_insert_with(compare),
+            None => compare(),
+        }
     };
-    let changed = |id: u32| {
-        id != crate::DIAGNOSTIC_MATERIAL && art(&base.materials, id) != art(materials, id)
-    };
-    let model_changed = |template: u32| {
-        crate::model_template_parts(&base.model_templates, template)
-            .into_iter()
-            .flatten()
-            .filter_map(|part| {
-                let start = part.quad_start as usize;
-                base.model_quads
-                    .get(start..start + part.quad_count as usize)
-            })
-            .flatten()
-            .any(|quad| changed(quad.material))
+    let mut model_changes = vec![None; base.model_templates.len()];
+    let mut model_changed = |template: u32, changed: &mut dyn FnMut(u32) -> bool| {
+        let Some(entry) = model_changes.get_mut(template as usize) else {
+            return false;
+        };
+        *entry.get_or_insert_with(|| {
+            crate::model_template_parts(&base.model_templates, template)
+                .into_iter()
+                .flatten()
+                .filter_map(|part| {
+                    let start = part.quad_start as usize;
+                    base.model_quads
+                        .get(start..start + part.quad_count as usize)
+                })
+                .flatten()
+                .any(|quad| changed(quad.material))
+        })
     };
     base.visuals
         .iter()
@@ -117,8 +129,29 @@ pub(super) fn retextured_visuals(
                 || before.model_template != after.model_template
                 || before.faces.iter().any(|&face| changed(face))
                 || (before.model_template != crate::NO_MODEL_TEMPLATE
-                    && model_changed(before.model_template))
+                    && model_changed(before.model_template, &mut changed))
         })
         .map(|(index, _)| index as u32)
         .collect()
+}
+
+#[test]
+fn shared_weighted_faces_compare_leaves_once_without_copying_them() {
+    let mut base = super::RuntimeAssets::diagnostic();
+    base.materials = vec![Material::unvaried(); 3].into();
+    base.materials[1].variation_start = 2;
+    base.materials[1].variation_count = 1;
+    base.visuals[0].faces = [1; 6];
+    base.visuals = vec![base.visuals[0]; 256].into();
+    let mut overlay = base.materials.clone();
+    let (same, allocations) =
+        test_alloc::count(|| retextured_visuals(&base, &base.visuals, &overlay));
+    assert!(same.is_empty());
+    assert!(
+        allocations <= 3,
+        "{allocations} allocations for repeated faces"
+    );
+    overlay[2].variation_weight = 1.0_f32.to_bits();
+    let changed = retextured_visuals(&base, &base.visuals, &overlay);
+    assert!(changed.iter().copied().eq(0..256));
 }

@@ -241,11 +241,11 @@ impl ActorRenderFrame<'_> {
                 layers::Request::Held
             };
         }
-        // A due sample must not be delayed again by the remote player's alpha reuse window.
-        if drawn.java {
-            layers::Request::Java
-        } else {
-            layers::Request::Paced
+        // Keep the snapshot stamp, but never apply a second pacing window to a due sample.
+        match request {
+            layers::Request::Java => request,
+            layers::Request::Remote(stamp) => layers::Request::Paced(Some(stamp)),
+            _ => layers::Request::Paced(None),
         }
     }
 }

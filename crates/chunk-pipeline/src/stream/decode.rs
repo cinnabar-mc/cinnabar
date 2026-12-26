@@ -68,6 +68,7 @@ impl WorldStream {
         let _zone = tracing::info_span!("decode.dispatch").entered();
         let budget = DECODE_DISPATCH_BUDGET_PER_POLL
             .min(MAX_IN_FLIGHT_DECODE_JOBS.saturating_sub(self.decode.in_flight_decode_jobs));
+        let mut dispatch = workers::WORKERS.batch(workers::Lane::Decode);
         // Enqueueing is count-bounded; spent commit time must not idle the decode lane.
         for _ in 0..budget {
             if self.service_yield_requested() {
@@ -84,7 +85,7 @@ impl WorldStream {
                 .decode_jobs_dispatched
                 .saturating_add(1);
             let tx = self.decode.decode_tx.clone();
-            workers::WORKERS.spawn(workers::Lane::Decode, move || {
+            dispatch.spawn(false, move || {
                 #[cfg(feature = "tracy")]
                 let _zone = tracing::info_span!("decode.work").entered();
                 let completion = job.run(queued_at);

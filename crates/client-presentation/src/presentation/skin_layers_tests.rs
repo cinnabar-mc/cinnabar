@@ -338,3 +338,42 @@ fn alternating_packed_subsets_stop_publishing_after_one_arrival() {
     assert!(cache.image_location(&a[1]).is_some());
     assert!(cache.image_location(&b[1]).is_some());
 }
+
+/// Changing one image's dimensions keeps other groups' allocations and page ids.
+#[test]
+fn a_new_packed_dimension_preserves_unaffected_groups() {
+    let base = ActorArtworkPages::default();
+    let images: Vec<_> = (0..=MAX_RESIDENT_SKIN_IMAGES)
+        .map(|i| EquipmentRaster {
+            width: 1,
+            height: 1,
+            rgba8: (i as u32).to_le_bytes().into(),
+        })
+        .collect();
+    let mut cache = ActorLayerCache::default();
+    let first = publish(&mut cache, &base, &images).unwrap();
+    assert!(cache.packed);
+    let stable = cache.image_location(&images[0]).unwrap();
+    let mut changed = images.clone();
+    *changed.last_mut().unwrap() = raster();
+    let second = publish(&mut cache, &base, &changed).unwrap();
+    assert_eq!(cache.image_location(&images[0]), Some(stable));
+    let page = usize::from(stable.page()) - 1;
+    assert!(
+        first.pages()[page]
+            .rgba8
+            .ptr_eq(&second.pages()[page].rgba8)
+    );
+    let location = cache.image_location(changed.last().unwrap()).unwrap();
+    assert_eq!(
+        second.pages()[usize::from(location.page()) - 1].dimensions(),
+        (24, 512)
+    );
+    assert!(publish(&mut cache, &base, &changed).is_none());
+    let restored = publish(&mut cache, &base, &images).unwrap();
+    assert!(
+        first.pages()[page]
+            .rgba8
+            .ptr_eq(&restored.pages()[page].rgba8)
+    );
+}

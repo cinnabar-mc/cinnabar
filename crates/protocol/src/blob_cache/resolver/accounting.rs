@@ -94,20 +94,29 @@ impl BlobCacheResolver {
                 )
                 .sum::<usize>()
         );
-    }
-
-    pub(crate) fn retained_ordinary_bytes(&self) -> Result<usize, BlobCacheError> {
-        self.immediate_ready
-            .len()
-            .checked_mul(size_of::<(u64, ImmediateReady)>())
-            .and_then(|bytes| {
-                self.immediate_ready
+        debug_assert_eq!(
+            self.stats.ordinary_ready_bytes,
+            self.immediate_ready
+                .values()
+                .map(|item| size_of::<(u64, ImmediateReady)>() + item.accounted_bytes)
+                .sum::<usize>()
+        );
+        debug_assert_eq!(
+            self.stats.recovery_ready_bytes,
+            self.recovery_ready
+                .values()
+                .map(RecoveryReady::retained_bytes)
+                .sum::<usize>()
+        );
+        debug_assert_eq!(
+            self.by_column.len(),
+            self.retained_column_slots
+                + self
+                    .immediate_ready
                     .values()
-                    .try_fold(bytes, |total, ready| {
-                        total.checked_add(ready.accounted_bytes)
-                    })
-            })
-            .ok_or(BlobCacheError::ByteCountOverflow)
+                    .map(|item| item.columns.len())
+                    .sum::<usize>()
+        );
     }
 
     pub(super) fn retained_reconstructed_bytes(&self) -> Result<usize, BlobCacheError> {
@@ -130,22 +139,19 @@ impl BlobCacheResolver {
         self.stats.retained_cached_transactions =
             self.pending.len().saturating_add(self.ready.len());
         self.stats.ordinary_ready_events = self.immediate_ready.len();
-        self.stats.ordinary_ready_bytes = self.retained_ordinary_bytes()?;
         self.stats.recovery_ready_events = self.recovery_ready.len();
-        self.stats.recovery_ready_bytes =
-            self.recovery_ready
-                .values()
-                .try_fold(0_usize, |bytes, recovery| {
-                    let ys_bytes = recovery
-                        .requested_sub_chunk_ys
-                        .as_ref()
-                        .map_or(0, |ys| ys.len().saturating_mul(size_of::<i32>()));
-                    bytes
-                        .checked_add(size_of::<RecoveryReady>())
-                        .and_then(|bytes| bytes.checked_add(ys_bytes))
-                        .ok_or(BlobCacheError::ByteCountOverflow)
-                })?;
         Ok(())
+    }
+}
+
+impl RecoveryReady {
+    /// Counts each retained Y once, even after overlapping requests coalesce.
+    pub(super) fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self
+                .requested_sub_chunk_ys
+                .as_ref()
+                .map_or(0, |ys| ys.len() * size_of::<i32>())
     }
 }
 

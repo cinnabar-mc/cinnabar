@@ -253,3 +253,98 @@ fn ui_import_keeps_local_values_and_the_random_stream() {
     assert_eq!(ui.read(Place::Temporary(0)), None);
     assert_eq!(ui.random_state(), seed);
 }
+
+#[test]
+fn frame_leases_journal_each_persistent_slot_once_and_preserve_nested_temps() {
+    let layout = VariableLayout {
+        variable_count: 130,
+        temp_count: 2,
+        ..Default::default()
+    };
+    let mut source = layout.fresh(7);
+    source.set_string(Some(0), "baseline");
+    source.set_actor_reference(Some(129), 42);
+    let mut pool = frame::FrameVariables::default();
+    for _ in 0..3 {
+        let mut lease = pool.lease(&source);
+        assert_eq!(lease.variable(0), source.variable(0));
+        assert_eq!(lease.variable(129), source.variable(129));
+        assert_eq!(lease.variable(64), None);
+        assert_eq!(lease.read(Place::Temporary(0)), None);
+        for value in 0..128 {
+            lease.set(Some(0), value as f32);
+            lease.clear(Some(129));
+            lease.set_string(Some(64), "scratch");
+            lease.clear_temporaries();
+            lease
+                .store(Place::Temporary(0), MolangValue::Number(value as f32))
+                .unwrap();
+        }
+        {
+            let mut nested = lease.isolate();
+            nested.clear_temporaries();
+            nested
+                .store(Place::Temporary(1), MolangValue::ActorReference(3))
+                .unwrap();
+            nested.set_string(Some(0), "nested");
+            nested.set(Some(0), 8.0);
+            assert_eq!(nested.frame.as_ref().unwrap().undo.len(), 1);
+        }
+        assert_eq!(lease.get(Some(0)), Some(127.0));
+        assert_eq!(
+            lease.read(Place::Temporary(0)),
+            Some(MolangValue::Number(127.0))
+        );
+        assert_eq!(lease.read(Place::Temporary(1)), None);
+        assert_eq!(lease.frame.as_ref().unwrap().undo.len(), 3);
+    }
+}
+
+#[test]
+fn unsampled_baselines_copy_nothing_and_only_the_newest_one_is_leased() {
+    let mut pool = frame::FrameVariables::default();
+    let mut source = MolangVariables::slots(1);
+    source.set(Some(0), 1.0);
+    drop(pool.lease(&source));
+    super::super::selection_work::take();
+    for value in 2..=10 {
+        source = MolangVariables::slots(1);
+        source.set(Some(0), value as f32);
+        pool.rebase();
+    }
+    assert_eq!(super::super::selection_work::take().copied, 0);
+    for _ in 0..3 {
+        assert_eq!(pool.lease(&source).get(Some(0)), Some(10.0));
+    }
+    assert_eq!(super::super::selection_work::take().copied, 1);
+    source.set(Some(0), 11.0);
+    assert_eq!(pool.lease(&source).get(Some(0)), Some(11.0));
+}
+
+#[test]
+fn nested_effects_recycle_both_buffers_and_keep_outer_writes() {
+    let mut variables = MolangVariables::slots(130);
+    let mut effects = MolangEffects::default();
+    let mut spare = Vec::new();
+    let outer = variables.begin_effects();
+    variables
+        .store(Place::Variable(0), MolangValue::Number(-0.0))
+        .unwrap();
+    for (round, slot) in [129, 64, 129, 64].into_iter().enumerate() {
+        let (bitmap, allocations) = test_alloc::measure(|| {
+            let capture = variables.begin_effects_in(spare);
+            variables
+                .store(Place::Variable(slot), MolangValue::Number(slot as f32))
+                .unwrap();
+            variables.finish_effects_in(capture, &mut effects)
+        });
+        if round > 0 {
+            assert_eq!(allocations, test_alloc::Allocations::default());
+        }
+        spare = bitmap;
+        assert!(
+            matches!(&effects.writes[..], [(Place::Variable(index), Some(MolangValue::Number(value)))] if *index == slot && *value == slot as f32)
+        );
+    }
+    assert_eq!(variables.finish_effects(outer).writes.len(), 3);
+}

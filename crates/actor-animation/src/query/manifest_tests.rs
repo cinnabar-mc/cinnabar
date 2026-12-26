@@ -96,6 +96,14 @@ fn check_typed_item_use_queries(attachable: bool) {
         bones: &[],
         bone_names: &[],
     };
+    let MolangValue::String(identifier) = query(&inputs, Q::OwnerIdentifier, &[]) else {
+        panic!("expected a string")
+    };
+    if attachable {
+        assert!(Arc::ptr_eq(&identifier, owner_identifier(&actor)));
+    } else {
+        assert!(identifier.is_empty());
+    }
     assert_eq!(
         query(&inputs, Q::MainHandItemUseDuration, &[]).number(),
         20.0

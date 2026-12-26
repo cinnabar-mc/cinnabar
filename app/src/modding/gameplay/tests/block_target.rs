@@ -67,3 +67,48 @@ fn block_target_reads_selectable_cell_overlays() {
         })
     );
 }
+
+#[test]
+fn current_actor_ray_shares_block_centers_only_for_matching_reach() {
+    use client_shell::ui_resources::UiRuntimeResource;
+    let (mut world, _captured) = crate::block_use::published_tests::fixture();
+    let mut clock = client_presentation::environment::WorldClock::default();
+    let mut weather = client_presentation::environment::WeatherState::default();
+    client_presentation::environment::bind_session_generation(&mut clock, &mut weather, 7);
+    world.insert_resource(clock);
+    world.init_resource::<client_presentation::aim_assist::AimAssistFrame>();
+    world
+        .run_system_cached(|context: GameplayContext, ui: Res<UiRuntimeResource>| {
+            let fresh = context.block_target().unwrap();
+            let mut pick = BlockPick::Fresh;
+            assert_eq!(current_target(&context, &ui, None, &mut pick), Some(None));
+            assert!(matches!(pick, BlockPick::Shared(Some([4, 2, 6]))));
+            assert_eq!(
+                context
+                    .facts(true, Some(pick), None, None, None)
+                    .block_target,
+                Some(fresh)
+            );
+            assert_eq!(
+                context.facts(true, None, None, None, None).block_target,
+                None
+            );
+            let changed = crate::interaction_override::ModInteraction {
+                attack_reach: Some(1.),
+                ..Default::default()
+            };
+            let mut pick = BlockPick::Fresh;
+            assert_eq!(
+                current_target(&context, &ui, Some(&changed), &mut pick),
+                Some(None)
+            );
+            assert!(matches!(pick, BlockPick::Fresh));
+            assert_eq!(
+                context
+                    .facts(true, Some(pick), None, None, None)
+                    .block_target,
+                Some(fresh)
+            );
+        })
+        .unwrap();
+}

@@ -1,8 +1,22 @@
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 use launcher::menu::MenuView;
 
+/// New artwork can change pixels even if every icon keeps its atlas coordinates.
+pub(super) fn sync_view(presentation: &mut UiPresentationRuntime, view: Option<MenuView>) -> bool {
+    let Some(mut view) = view else {
+        return presentation.set_menu_view(None);
+    };
+    let artwork = presentation.sync_menu_artwork_view(&view);
+    for server in view.featured.iter_mut() {
+        server.icon = presentation.menu_artwork_icon(&server.image_path);
+    }
+    install(presentation, &mut view);
+    view.profile_icon = presentation.player_preview_icon();
+    presentation.set_menu_view(Some(view)) || artwork
+}
+
 /// Resolves navigation artwork through canonical item identities.
-pub(super) fn install(presentation: &UiPresentationRuntime, view: &mut MenuView) {
+fn install(presentation: &UiPresentationRuntime, view: &mut MenuView) {
     view.featured_icon =
         presentation.item_icon(assets::facts::UiItemIcon::Featured.identifier(), 0);
     view.realm_icon = presentation.item_icon(assets::facts::UiItemIcon::Realm.identifier(), 0);

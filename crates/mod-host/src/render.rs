@@ -18,8 +18,53 @@ fn admission(code: ErrorCode, detail: impl Into<String>) -> DrawError {
     }
 }
 
+/// Native and guest share only committed masks. The first writer forks the read view,
+/// preserving the common token allocator even when that invocation is discarded.
+#[derive(Clone, Default)]
+pub(super) struct Masks(Arc<mod_render::masks::MaskStore>);
+
+impl std::ops::Deref for Masks {
+    type Target = mod_render::masks::MaskStore;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Masks {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        if Arc::get_mut(&mut self.0).is_none() {
+            self.0 = Arc::new(self.0.transaction());
+        }
+        Arc::get_mut(&mut self.0).expect("detached masks")
+    }
+}
+
+impl Masks {
+    /// Shared views have no staging to discard.
+    fn begin(&mut self) {
+        if let Some(store) = Arc::get_mut(&mut self.0) {
+            store.begin();
+        }
+    }
+
+    /// Despawns still apply when the guest never wrote to the shared store.
+    fn publish(&mut self, guest: Self, removed: &[mod_api::drawing::MaskEntity]) {
+        if Arc::ptr_eq(&self.0, &guest.0) {
+            drop(guest);
+            if !removed.is_empty() {
+                self.remove_entities(removed);
+            }
+        } else if let Some(delta) = Arc::into_inner(guest.0) {
+            self.accept(delta, removed);
+        } else if !removed.is_empty() {
+            self.remove_entities(removed);
+        }
+    }
+}
+
 pub(crate) struct RenderState {
-    pub(super) masks: mod_render::masks::MaskStore,
+    pub(super) masks: Masks,
     committed: RenderOutput,
     pub(super) retained: mod_render::retained::Store,
     generation: u64,
@@ -38,7 +83,7 @@ impl RenderState {
         let retained = self.retained.transaction();
         retained.track_entities(self.masks.entity_keys().map(Into::into));
         Self {
-            masks: self.masks.transaction(),
+            masks: self.masks.clone(),
             committed: RenderOutput {
                 passes: self.committed.passes.clone(),
                 primitives: Arc::clone(&self.committed.primitives),
@@ -79,7 +124,7 @@ impl RenderState {
             .map(Into::into)
             .collect::<Vec<_>>();
         self.retained.accept(retained);
-        self.masks.accept(masks, &removed);
+        self.masks.publish(masks, &removed);
         self.compiles_left = self.compiles_left.min(compiles_left);
         self.staged_passes = staged_passes;
         self.staged_primitives = staged_primitives;
@@ -103,7 +148,7 @@ impl RenderState {
 
     pub fn new() -> Self {
         Self {
-            masks: mod_render::masks::MaskStore::default(),
+            masks: Masks::default(),
             committed: RenderOutput::default(),
             retained: Default::default(),
             generation: mod_render::next_owner(),

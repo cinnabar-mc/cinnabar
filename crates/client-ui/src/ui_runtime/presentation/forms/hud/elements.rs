@@ -138,9 +138,13 @@ fn offset(extent: [f32; 4], origin: [f32; 2]) -> [f32; 4] {
 
 /// Whether `node` lies under a control named `control`.
 fn under(node: &DrawNode, control: &str) -> bool {
-    node.key
-        .split('/')
-        .any(|part| part.split(['[', '~']).next() == Some(control))
+    node.key.match_indices(control).any(|(start, _)| {
+        (start == 0 || node.key.as_bytes()[start - 1] == b'/')
+            && matches!(
+                node.key.as_bytes().get(start + control.len()),
+                None | Some(b'/' | b'[' | b'~')
+            )
+    })
 }
 
 /// The union `[x, y, width, height]` of matching nodes' destinations.

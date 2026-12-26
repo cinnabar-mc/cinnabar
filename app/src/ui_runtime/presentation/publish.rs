@@ -465,25 +465,18 @@ pub(crate) fn prepare_ui_runtime(
         shown: runtime.inventory_open() || menu_visible || hud_doll || runtime.emotes().is_open(),
         hands: first_person && !hide_hand && !hand_rig.hand_is_active() && !java_held_item,
     };
-    // It observes only an open station's block.
-    let station_open = {
-        let ledger = runtime.inventory_ledger(&player_runtime);
-        ledger.window_kind().is_some() && ledger.window_position().is_some()
-    };
-    client_ui::ui_runtime::presentation::forms::observe_station_block(
-        &player_runtime,
-        if station_open {
-            &mut runtime
-        } else {
-            runtime.bypass_change_detection()
-        },
-        client_world
-            .stream()
-            .map(|stream| stream.authority().inventory_ui()),
-        |position| station_triggered(client_world.stream()?, collisions.as_deref()?, position),
-        |position| beacon_level(client_world.stream()?, collisions.as_deref()?, position),
-        now_millis,
-    );
+    client_shell::ui_resources::update(&mut runtime, |runtime| {
+        client_ui::ui_runtime::presentation::forms::observe_station_block(
+            &player_runtime,
+            runtime,
+            client_world
+                .stream()
+                .map(|stream| stream.authority().inventory_ui()),
+            |position| station_triggered(client_world.stream()?, collisions.as_deref()?, position),
+            |position| beacon_level(client_world.stream()?, collisions.as_deref()?, position),
+            now_millis,
+        )
+    });
     let icon_frames = ItemIconFrames(std::array::from_fn(|slot| {
         client_world.stream().and_then(|stream| {
             item_use.inventory_animation_frame(
@@ -776,20 +769,11 @@ pub(crate) fn prepare_ui_runtime(
         presentation.set_chat_settings_snapshot(settings_snapshot)
     });
     #[cfg(not(target_arch = "wasm32"))]
-    let menu_view = menu_visible.then(|| {
-        let mut view = menu_runtime.view();
-        presentation.sync_menu_artwork_view(&view);
-        for server in view.featured.iter_mut() {
-            server.icon = presentation.menu_artwork_icon(&server.image_path);
-        }
-        menu_icons::install(&presentation, &mut view);
-        view.profile_icon = presentation.player_preview_icon();
-        view
-    });
+    let menu_view = menu_visible.then(|| menu_runtime.view());
     #[cfg(target_arch = "wasm32")]
     let menu_view = None;
     client_shell::ui_resources::update(&mut presentation, |presentation| {
-        presentation.set_menu_view(menu_view)
+        menu_icons::sync_view(presentation, menu_view)
             | presentation.refresh_scoreboard_owner_names(
                 runtime.scoreboards(),
                 client_world

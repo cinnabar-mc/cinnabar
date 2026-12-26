@@ -695,3 +695,104 @@ fn partial_summary_builds_never_prove_unknown_columns_or_replace_their_fallback(
     assert!(!gpu.resident.contains_key(&coarse));
     assert!(gpu.covers_column(unknown));
 }
+
+#[test]
+fn indexed_overlaps_match_both_directions_at_negative_tile_edges() {
+    let (device, queue) = device(64);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let old = meshes((-4..4).map(|x| TileKey { level: 1, x, z: -1 }));
+    populate(&mut gpu, &device, &queue, &old);
+    let wanted = HashSet::from([
+        TileKey {
+            level: 0,
+            x: -3,
+            z: -1,
+        },
+        TileKey {
+            level: 2,
+            x: 0,
+            z: -1,
+        },
+        TileKey {
+            level: 3,
+            x: 1,
+            z: 0,
+        },
+    ]);
+    let mut index = coverage::Overlaps::default();
+    index.rebuild(&wanted, &gpu.resident);
+    for &key in &wanted {
+        let actual = index.of(key).collect::<HashSet<_>>();
+        for mesh in &old {
+            assert_eq!(actual.contains(&mesh.key), key.overlaps(mesh.key));
+            assert_eq!(
+                index.of(mesh.key).any(|other| other == key),
+                key.overlaps(mesh.key)
+            );
+        }
+    }
+}
+
+#[test]
+fn stalled_replacement_sleeps_until_a_new_selection_fits() {
+    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    let (device, queue) = device(1);
+    let mut world = World::new();
+    world.insert_resource(FarTerrainGpu::new(&device));
+    world.insert_resource(device);
+    world.insert_resource(queue);
+    let old = meshes([TileKey {
+        level: 2,
+        x: 0,
+        z: 0,
+    }]);
+    world.insert_resource(FarTerrainScene {
+        tiles: old.clone().into(),
+        ..Default::default()
+    });
+    world.run_system_once(prepare_far_terrain).unwrap();
+    let next = meshes(fine_keys(1));
+    world.resource_mut::<FarTerrainScene>().tiles = next.clone().into();
+    world.run_system_once(prepare_far_terrain).unwrap();
+    let revision = world.resource::<FarTerrainGpu>().publication_revision();
+    world.run_system_once(prepare_far_terrain).unwrap();
+    let gpu = world.resource::<FarTerrainGpu>();
+    assert_eq!(gpu.publication_revision(), revision);
+    assert_covered(gpu, &old);
+    world.resource_mut::<FarTerrainScene>().tiles = Arc::from(&next[..1]);
+    world.run_system_once(prepare_far_terrain).unwrap();
+    assert!(world.resource::<FarTerrainGpu>().current(&next[0]));
+}
+
+#[test]
+fn repeated_misses_yield_to_a_later_fitting_tile_and_reset_on_retarget() {
+    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    let (device, queue) = capacity_device(8, Some(2));
+    let mut world = World::new();
+    world.insert_resource(FarTerrainGpu::new(&device));
+    world.insert_resource(device);
+    world.insert_resource(queue);
+    let mut tiles = sized_meshes((0..40).map(|x| TileKey { level: 0, x, z: 0 }), 3);
+    let last = tiles.last_mut().unwrap();
+    Arc::get_mut(last).unwrap().quads = vec![[0, 64]].into_boxed_slice();
+    let last = Arc::clone(last);
+    world.insert_resource(FarTerrainScene {
+        tiles: tiles.into(),
+        ..Default::default()
+    });
+    world.run_system_once(prepare_far_terrain).unwrap();
+    assert!(world.resource::<FarTerrainGpu>().scratch.admissions.resume > 0);
+    for _ in 0..2 {
+        world.run_system_once(prepare_far_terrain).unwrap();
+    }
+    assert!(world.resource::<FarTerrainGpu>().current(&last));
+    world.run_system_once(prepare_far_terrain).unwrap();
+    let replacement = meshes([TileKey {
+        level: 0,
+        x: -1,
+        z: -1,
+    }]);
+    world.resource_mut::<FarTerrainScene>().tiles = replacement.clone().into();
+    world.run_system_once(prepare_far_terrain).unwrap();
+    assert!(world.resource::<FarTerrainGpu>().current(&replacement[0]));
+}

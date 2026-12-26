@@ -65,6 +65,7 @@ pub(crate) struct SessionTransport<R = FramedReader> {
     timers: bridge::tasks::Timers,
     writer: BatchWriter,
     relay: Option<RelayLink>,
+    relaying: Option<Relaying>,
     prefer_injected: bool, // alternate ready upstream frames and relay injections
     startup: VecDeque<Bytes>, // startup batch bodies, read before any core frame
     received: VecDeque<RawPacket>, // packets split from a batch but not yet read
@@ -81,6 +82,13 @@ pub(crate) struct SessionTransport<R = FramedReader> {
     split_frames: u64,              // batch frames split so far; startup batches count as 0
     unknown_packets: u64,           // well-formed entries skipped for an undefined packet ID
     delivered: crate::packet_tap::PacketOrigin, // frame and index of the packet `recv` returned last
+}
+
+/// The original frame stays available for policy checks and pass-through after cancellation.
+struct Relaying {
+    body: Bytes,
+    frame: u64,
+    response: tokio::sync::oneshot::Receiver<Option<Bytes>>,
 }
 
 /// The last delivered packet, kept until the session asks for the next one so an outcome
@@ -134,6 +142,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
             timers,
             writer: BatchWriter::direct(frames),
             relay: None,
+            relaying: None,
             prefer_injected: false,
             startup: startup_batches(startup).into(),
             received: VecDeque::new(),
@@ -225,6 +234,20 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
 
     /// Expands the next batch window before reading any later startup, relayed or core frame.
     async fn receive_more(&mut self) -> Result<(), SessionError> {
+        if let Some(inflight) = &mut self.relaying {
+            let replaced = (&mut inflight.response).await.unwrap_or_default();
+            let Relaying { body, frame, .. } = self.relaying.take().expect("awaited relay");
+            if let Some(replaced) = replaced
+                && self
+                    .relay
+                    .as_ref()
+                    .is_some_and(|relay| relay.valid(&replaced))
+            {
+                self.receive_relayed(body, replaced, frame);
+                return Ok(());
+            }
+            return self.split_batch(body, frame);
+        }
         if self.pending_batch.is_some() {
             self.receive_window();
             return Ok(());
@@ -338,15 +361,19 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
 
     /// Startup and live server bodies share the same relay before packet decoding and observation.
     fn receive_server_batch(&mut self, body: Bytes, frame: u64) -> Result<(), SessionError> {
-        let replaced = self
+        if let Some(response) = self
             .relay
             .as_ref()
-            .and_then(|relay| relay.inbound(&body, self.joining));
-        match replaced {
-            Some(replaced) => self.receive_relayed(body, replaced, frame),
-            None => self.split_batch(body, frame)?,
+            .and_then(|relay| relay.inbound(&body, self.joining))
+        {
+            self.relaying = Some(Relaying {
+                body,
+                frame,
+                response,
+            });
+            return Ok(());
         }
-        Ok(())
+        self.split_batch(body, frame)
     }
 
     /// Reads core frames ahead of [`Self::recv`], unparsed, until `max_bytes` are held or the core

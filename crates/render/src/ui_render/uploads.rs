@@ -9,11 +9,13 @@ use render_model::{FontAtlasFrame, UiRenderInput};
 pub(super) struct BufferUploads {
     indices: Arc<[u32]>,
     valid: bool,
+    pub(super) touches: super::damage::VertexUses,
+    pub(super) patch: Option<super::damage::Patch>,
 }
 
 pub(super) struct UploadPlan {
-    pub(super) vertices: Range<usize>,
-    pub(super) indices: Range<usize>,
+    pub(super) vertices: Vec<Range<usize>>,
+    pub(super) indices: Vec<Range<usize>>,
 }
 
 impl BufferUploads {
@@ -26,17 +28,21 @@ impl BufferUploads {
         fresh_indices: bool,
     ) -> UploadPlan {
         UploadPlan {
-            vertices: changed_range(
+            vertices: changed_ranges(
                 &fonts.previous_vertices,
                 &fonts.vertices,
                 fresh_vertices || !self.valid,
             ),
-            indices: changed_range(&self.indices, &input.indices, fresh_indices || !self.valid),
+            indices: changed_ranges(&self.indices, &input.indices, fresh_indices || !self.valid),
         }
     }
 
     /// Advances the comparison baseline only after both geometry uploads succeed.
     pub(super) fn commit(&mut self, input: &UiRenderInput) {
+        self.patch = None;
+        if !Arc::ptr_eq(&self.indices, &input.indices) {
+            self.touches.clear();
+        }
         self.indices = Arc::clone(&input.indices);
         self.valid = true;
     }
@@ -44,7 +50,37 @@ impl BufferUploads {
     /// Forces both arenas to be restored after a partial replacement or staging failure.
     pub(super) fn invalidate(&mut self) {
         self.valid = false;
+        self.patch = None;
     }
+}
+
+/// Skip equal blocks, coalescing nearby writes without bridging a large unchanged middle.
+fn changed_ranges<T: bytemuck::Pod>(old: &[T], new: &[T], fresh: bool) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    if new.is_empty() || (!fresh && std::ptr::eq(old, new)) {
+        return spans;
+    }
+    if fresh || old.len() != new.len() {
+        spans.push(0..new.len());
+        return spans;
+    }
+    let block = (1024 / size_of::<T>()).max(1);
+    for (i, (a, b)) in old.chunks(block).zip(new.chunks(block)).enumerate() {
+        if bytemuck::cast_slice::<_, u8>(a) == bytemuck::cast_slice::<_, u8>(b) {
+            continue;
+        }
+        let span = changed_range(a, b, false);
+        let lo = i * block + span.start;
+        let hi = i * block + span.end;
+        if let Some(last) = spans.last_mut()
+            && lo - last.end < block
+        {
+            last.end = hi;
+        } else {
+            spans.push(lo..hi);
+        }
+    }
+    spans
 }
 
 /// Return the first through last changed element; every byte outside it is identical.
@@ -88,6 +124,15 @@ pub(super) fn changed_range<T: bytemuck::Pod>(old: &[T], new: &[T], fresh: bool)
 mod tests {
     use super::*;
     use render_model::UiRenderVertex;
+
+    #[test]
+    fn distant_edits_upload_only_their_changed_blocks() {
+        let mut new = [0u32; 8192];
+        new[0] = 7;
+        new[8191] = 9;
+        assert_eq!(changed_ranges(&[0; 8192], &new, false), [0..1, 8191..8192]);
+        assert!(changed_ranges(&new, &new, false).is_empty());
+    }
 
     #[test]
     fn spans_reconstruct_exact_bytes_across_edits_resize_and_buffer_replacement() {

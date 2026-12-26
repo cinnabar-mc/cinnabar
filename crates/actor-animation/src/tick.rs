@@ -455,6 +455,7 @@ pub(super) fn evaluate_state(
         anim_tick,
         anim_time: None,
         swell_amount: None,
+        frame: None,
         presentation_alpha: None,
         query_history: None,
         life_tick,
@@ -573,9 +574,14 @@ pub(super) fn evaluate_state(
     }
     budget.static_draw = static_draw.map(attachable::static_draw::Proof::prepared);
     if state.complete_spear_variables {
-        engine
-            .spear
-            .apply(&mut variables, actor, context, &input, input.attack_time);
+        engine.spear.apply(
+            &mut variables,
+            actor,
+            context,
+            &input,
+            input.attack_time,
+            context.frame_alpha,
+        );
     }
     let scale = scale::evaluate_model(&evaluator, rig, &mut variables, budget)?;
     set_item_rotation_factor(engine, &mut variables);
@@ -585,7 +591,7 @@ pub(super) fn evaluate_state(
     for controller in &mut controllers {
         controller.active = false;
     }
-    let blink_controller = super::skin_layers::blink_controller(assets, state);
+    let blink_controller = super::skin_layers::blink_controller(layout, state);
     if let Some(controller) = blink_controller
         && !controllers
             .iter()

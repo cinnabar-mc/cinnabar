@@ -52,6 +52,19 @@ struct Mailbox {
 }
 
 impl Mailbox {
+    /// Coalesces hits while a body is queued or already committed.
+    fn touch(&mut self, hash: u64) {
+        if !self.keys.contains(&hash) && !self.writes.contains_key(&hash) {
+            return;
+        }
+        self.clock = self.clock.saturating_add(1);
+        if let Some((_, queued_stamp)) = self.writes.get_mut(&hash) {
+            *queued_stamp = self.clock;
+        } else if self.touches.len() < MAX_DISK_ENTRIES || self.touches.contains_key(&hash) {
+            self.touches.insert(hash, self.clock);
+        }
+    }
+
     /// Lets reads run between commits until shutdown, when one commit drains the queue.
     fn take_writes(&mut self) -> HashMap<u64, (Arc<[u8]>, u64)> {
         if self.stopping
@@ -135,6 +148,10 @@ impl BlobCacheStore for DiskCache {
         if mailbox.failed || mailbox.stopping || mailbox.writes.contains_key(&hash) {
             return;
         }
+        if mailbox.keys.contains(&hash) {
+            mailbox.touch(hash);
+            return;
+        }
         let bytes = mailbox.queued_bytes.saturating_add(payload.len());
         if bytes > MAX_QUEUED_BYTES || mailbox.writes.len() >= MAX_QUEUED_ENTRIES {
             return;
@@ -157,19 +174,8 @@ impl BlobCacheStore for DiskCache {
         if mailbox.failed || mailbox.stopping {
             return;
         }
-        for hash in hashes {
-            if !mailbox.keys.contains(hash) && !mailbox.writes.contains_key(hash) {
-                continue;
-            }
-            mailbox.clock = mailbox.clock.saturating_add(1);
-            let stamp = mailbox.clock;
-            if let Some((_, queued_stamp)) = mailbox.writes.get_mut(hash) {
-                *queued_stamp = stamp;
-                continue;
-            }
-            if mailbox.touches.len() < MAX_DISK_ENTRIES || mailbox.touches.contains_key(hash) {
-                mailbox.touches.insert(*hash, stamp);
-            }
+        for &hash in hashes {
+            mailbox.touch(hash);
         }
     }
 

@@ -144,7 +144,7 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) limits: ArenaLimits,
     pub(in crate::chunk) free_quads: FreeRanges,
     pub(in crate::chunk) free_geometry_stream_words: FreeRanges,
-    pub(in crate::chunk) free_origins: Vec<u32>,
+    pub(in crate::chunk) free_origins: FreeOrigins,
     pub(in crate::chunk) free_biomes: FreeRanges,
     pub(in crate::chunk) shared_biome_ranges: SharedBiomeRanges,
     pub(in crate::chunk) allocations: ResidentAllocations,
@@ -777,30 +777,69 @@ pub(in crate::chunk) fn release_quad_range(
     free.trim_tail(len);
 }
 
+/// Free slots in reuse order, with a reverse index for trimming consecutive free tails.
+#[derive(Default)]
+pub(in crate::chunk) struct FreeOrigins {
+    slots: Vec<u32>,
+    positions: Vec<u32>,
+}
+
+impl FreeOrigins {
+    const LIVE: u32 = u32::MAX;
+
+    /// Counts holes below the high-water mark.
+    pub(in crate::chunk) fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Resets both indices when the arena discards its allocations.
+    pub(in crate::chunk) fn clear(&mut self) {
+        self.slots.clear();
+        self.positions.clear();
+    }
+
+    /// Each trimmed slot costs one swap, regardless of the number of holes.
+    fn release(&mut self, index: u32) {
+        let Some(position) = self.positions.get_mut(index as usize) else {
+            return;
+        };
+        debug_assert_eq!(*position, Self::LIVE);
+        *position = self.slots.len() as u32;
+        self.slots.push(index);
+        while let Some(&position) = self.positions.last()
+            && position != Self::LIVE
+        {
+            self.positions.pop();
+            self.slots.swap_remove(position as usize);
+            if let Some(&moved) = self.slots.get(position as usize) {
+                self.positions[moved as usize] = position;
+            }
+        }
+    }
+}
+
+/// Reuses the most recently released hole before extending the origin buffer.
 pub(in crate::chunk) fn allocate_origin(arena: &mut ChunkGpuArena) -> Option<u32> {
-    if let Some(index) = arena.free_origins.pop() {
+    let free = &mut arena.free_origins;
+    if let Some(index) = free.slots.pop() {
+        free.positions[index as usize] = FreeOrigins::LIVE;
         return Some(index);
     }
     if arena.origin_len >= arena.limits.max_origin_items || arena.origin_len > u32::MAX as usize {
         return None;
     }
     let index = arena.origin_len as u32;
+    free.positions.push(FreeOrigins::LIVE);
     arena.origin_len += 1;
     Some(index)
 }
 
+/// Returns a retired slot and makes blocked growth eligible for retry.
 pub(in crate::chunk) fn release_origin(arena: &mut ChunkGpuArena, index: u32) {
     arena.release_revision = arena.release_revision.wrapping_add(1);
     arena.growth_blocked = false;
-    arena.free_origins.push(index);
-    while arena.origin_len > 0 {
-        let tail = (arena.origin_len - 1) as u32;
-        let Some(position) = arena.free_origins.iter().position(|free| *free == tail) else {
-            break;
-        };
-        arena.free_origins.swap_remove(position);
-        arena.origin_len -= 1;
-    }
+    arena.free_origins.release(index);
+    arena.origin_len = arena.free_origins.positions.len();
 }
 
 /// Biome ranges that more than one generation holds, keyed by range start. A generation whose

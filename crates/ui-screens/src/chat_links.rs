@@ -13,13 +13,22 @@ struct Target {
     url: String,
 }
 
+#[cfg(test)]
 fn targets(text: &str) -> Vec<Target> {
+    annotated_targets(text, &[])
+}
+
+/// Explicit links precede extension actions, even when their source ranges overlap.
+fn annotated_targets(text: &str, annotations: &[ui::mod_presentation::ChatAction]) -> Vec<Target> {
     let Ok(spans) = ui::parse_bedrock_text(text, ui::UiLimits::MAX_TEXT_BYTES) else {
         return Vec::new();
     };
     let plain = spans.plain_text();
     let mut found = Vec::new();
-    for (start, _) in plain.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+    for (offset, (start, c)) in plain.char_indices().enumerate() {
+        if c.is_whitespace() {
+            continue;
+        }
         if start > 0
             && plain[..start]
                 .chars()
@@ -33,15 +42,15 @@ fn targets(text: &str) -> Vec<Target> {
             .map_or(plain.len(), |n| start + n);
         let mut candidate = &plain[start..end];
         candidate = candidate.trim_end_matches(['.', ',', ';', ':', '!', '?']);
-        while candidate.ends_with(')')
-            && candidate.matches(')').count() > candidate.matches('(').count()
-        {
-            candidate = &candidate[..candidate.len() - 1];
-        }
-        while candidate.ends_with(']')
-            && candidate.matches(']').count() > candidate.matches('[').count()
-        {
-            candidate = &candidate[..candidate.len() - 1];
+        for (open, close) in [('(', ')'), ('[', ']')] {
+            if candidate.ends_with(close) {
+                let excess = candidate
+                    .matches(close)
+                    .count()
+                    .saturating_sub(candidate.matches(open).count());
+                let trailing = candidate.len() - candidate.trim_end_matches(close).len();
+                candidate = &candidate[..candidate.len() - trailing.min(excess)];
+            }
         }
         let explicit = candidate
             .get(..7)
@@ -85,11 +94,58 @@ fn targets(text: &str) -> Vec<Target> {
             url
         };
         found.push(Target {
-            chars: plain[..start].chars().count()..plain[..start + candidate.len()].chars().count(),
+            chars: offset..offset + candidate.chars().count(),
             url,
         });
     }
+    for annotation in annotations {
+        let (mut byte, mut offset) = (0, 0);
+        let length = annotation.text.chars().count();
+        for (start, _) in plain.match_indices(&annotation.text) {
+            offset += plain[byte..start].chars().count();
+            byte = start;
+            found.push(Target {
+                chars: offset..offset + length,
+                url: format!("extension-action:{}", annotation.action),
+            });
+        }
+    }
     found
+}
+
+/// Index once by source character, retaining the visual order of mixed-direction text.
+fn source_index(sources: &[Option<usize>]) -> Vec<(usize, usize)> {
+    let mut index: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .filter_map(|(glyph, source)| source.map(|source| (source, glyph)))
+        .collect();
+    index.sort_unstable();
+    index
+}
+
+/// The visual indices let generated hyphens and unrelated glyphs break up a hit region.
+fn select_glyphs(index: &[(usize, usize)], chars: Range<usize>, selected: &mut Vec<usize>) {
+    let start = index.partition_point(|&(source, _)| source < chars.start);
+    let end = index.partition_point(|&(source, _)| source < chars.end);
+    selected.clear();
+    selected.extend(index[start..end].iter().map(|&(_, glyph)| glyph));
+    selected.sort_unstable();
+}
+
+/// Only visible history labels affect link geometry when the editor changes.
+pub(crate) fn labels<'a>(
+    nodes: &'a [DrawNode],
+    view: &'a ViewState,
+) -> impl Iterator<Item = &'a DrawNode> + Clone {
+    nodes.iter().filter(move |node| {
+        node.alpha > 0.0
+            && matches!(node.draw, Draw::Text { .. })
+            && node.shown(view)
+            && (node.key.contains("messages_text")
+                || node.key.contains("messages_factory")
+                || node.key.contains("messages_panel"))
+    })
 }
 
 /// The web and extension targets painted in the chat history `nodes`, each with its clipped
@@ -106,15 +162,7 @@ pub fn hits(
     annotations: &[ui::mod_presentation::ChatAction],
 ) -> Vec<(String, UiRect, String)> {
     let mut result = Vec::new();
-    for node in nodes {
-        if node.alpha <= 0.0
-            || !node.shown(view)
-            || !(node.key.contains("messages_text")
-                || node.key.contains("messages_factory")
-                || node.key.contains("messages_panel"))
-        {
-            continue;
-        }
+    for node in labels(nodes, view) {
         let Draw::Text {
             text,
             scale: factor,
@@ -125,19 +173,7 @@ pub fn hits(
         else {
             continue;
         };
-        let mut targets = targets(text);
-        if let Ok(spans) = ui::parse_bedrock_text(text, ui::UiLimits::MAX_TEXT_BYTES) {
-            let plain = spans.plain_text();
-            for annotation in annotations {
-                for (start, found) in plain.match_indices(&annotation.text) {
-                    targets.push(Target {
-                        chars: plain[..start].chars().count()
-                            ..plain[..start + found.len()].chars().count(),
-                        url: format!("extension-action:{}", annotation.action),
-                    });
-                }
-            }
-        }
+        let targets = annotated_targets(text, annotations);
         if targets.is_empty() {
             continue;
         }
@@ -153,15 +189,17 @@ pub fn hits(
         let Ok(layout) = layouts.layout(request) else {
             continue;
         };
+        let index = source_index(layout.glyph_source_indices());
+        let mut selected = Vec::new();
+        let mut runs = Vec::<(u16, [f32; 4])>::new();
         for target in targets {
-            // Glyphs run left to right, so other text inside a mixed-direction target parts it.
-            let mut runs = Vec::<(u16, [f32; 4])>::new();
-            let mut open = false;
-            for (glyph, source) in layout.glyphs().iter().zip(layout.glyph_source_indices()) {
-                if !source.is_some_and(|source| target.chars.contains(&source)) {
-                    open = false;
-                    continue;
-                }
+            select_glyphs(&index, target.chars, &mut selected);
+            runs.clear();
+            let mut next = None;
+            for &at in &selected {
+                let glyph = &layout.glyphs()[at];
+                let open = next == Some(at);
+                next = Some(at + 1);
                 let [x0, y0, x1, y1] = glyph.bounds_64.map(|n| n as f32 / 64.0);
                 let bounds = [
                     paint_origin[0] + x0,
@@ -181,9 +219,8 @@ pub fn hits(
                     }
                     None => runs.push((glyph.line, bounds)),
                 }
-                open = true;
             }
-            for (_, bounds) in runs {
+            for &(_, bounds) in &runs {
                 let clip = [
                     node.clip.x as f32 * scale,
                     node.clip.y as f32 * scale,
@@ -216,6 +253,39 @@ pub fn hits(
 mod tests {
     use super::*;
     use crate::test_support::history_node;
+
+    #[test]
+    fn indexed_targets_visit_only_matching_glyphs_in_visual_order() {
+        let sources: Vec<_> = (0..100)
+            .flat_map(|i| [Some(i * 3 + 1), None, Some(i * 3), Some(i * 3 + 2)])
+            .collect();
+        let index = source_index(&sources);
+        let mut selected = Vec::new();
+        let mut visited = 0;
+        for i in 0..100 {
+            let chars = i * 3..i * 3 + 2;
+            select_glyphs(&index, chars.clone(), &mut selected);
+            visited += selected.len();
+            let fresh: Vec<_> = sources
+                .iter()
+                .enumerate()
+                .filter_map(|(i, source)| source.is_some_and(|s| chars.contains(&s)).then_some(i))
+                .collect();
+            assert_eq!(selected, fresh);
+        }
+        assert_eq!(visited, 200);
+        let annotated = annotated_targets(
+            "é §bgo§r go",
+            &[ui::mod_presentation::ChatAction {
+                text: "go".into(),
+                action: "select".into(),
+            }],
+        );
+        assert_eq!(
+            annotated.into_iter().map(|t| t.chars).collect::<Vec<_>>(),
+            [2..4, 5..7]
+        );
+    }
 
     #[test]
     fn web_targets_keep_punctuation_balanced_and_strip_formatting() {

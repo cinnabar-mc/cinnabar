@@ -106,7 +106,7 @@ impl<'a> ActorAnimationVariables<'a> {
         };
         if state.complete_spear_variables {
             let spear = &layout.engine.spear;
-            spear.apply(output, actor, &at_frame(), input, input.attack_time);
+            spear.apply(output, actor, context, input, input.attack_time, alpha);
             return;
         }
         // Without a use or a moving swing, the pose is the one the owner's tick published.
@@ -167,6 +167,7 @@ impl<'a> ActorAnimationVariables<'a> {
             anim_tick: self.anim_tick,
             anim_time: None,
             swell_amount: None,
+            frame: None,
             presentation_alpha: None,
             query_history: None,
             life_tick: self.life_tick,
@@ -225,16 +226,115 @@ impl<'a> ActorAnimationVariables<'a> {
         let (Some(owner_assets), Some(variables)) = (self.assets, self.variables) else {
             return;
         };
-        let owner_symbols = owner_assets.molang_symbols();
-        let first =
-            owner_symbols.partition_point(|symbol| symbol.kind < MolangSymbolKind::Variable);
-        for (offset, value) in variables.assigned_variables() {
-            let Some(symbol) = owner_symbols.get(first + offset) else {
-                break;
-            };
-            if let Some(slot) = layout.named_slot(assets, &symbol.identifier) {
+        if std::ptr::eq(owner_assets, assets) {
+            for (slot, value) in variables.assigned_variables() {
                 output.assign_variable(slot, value);
             }
+            return;
         }
+        let mapping = self
+            .rig
+            .and_then(|(owner_layout, _)| layout.owner_mapping(assets, owner_assets, owner_layout));
+        if let Some(mapping) = mapping {
+            for (offset, value) in variables.assigned_variables() {
+                if let Some(&Some(slot)) = mapping.get(offset) {
+                    output.assign_variable(slot, value);
+                }
+            }
+        } else {
+            // Detached snapshots have no catalog lifetime to anchor a cached mapping.
+            let symbols = owner_assets.molang_symbols();
+            let first = symbols.partition_point(|symbol| symbol.kind < MolangSymbolKind::Variable);
+            let mut resolve = layout.owner_resolver(assets, &symbols[first..]);
+            for (offset, value) in variables.assigned_variables() {
+                if let Some(slot) = resolve(offset) {
+                    output.assign_variable(slot, value);
+                }
+            }
+        }
+    }
+}
+
+/// One owner catalog per equipment layout. A replaced catalog cannot reuse its slots.
+#[derive(Debug)]
+pub(super) struct OwnerSlots {
+    owner: std::sync::Weak<RuntimeEntityAssets>,
+    slots: Box<[Option<usize>]>,
+}
+
+impl VariableLayout {
+    /// Resolves the two ordered symbol tables once, including names absent from the item.
+    fn owner_mapping(
+        &self,
+        assets: &RuntimeEntityAssets,
+        owner: &RuntimeEntityAssets,
+        layout: &VariableLayout,
+    ) -> Option<&[Option<usize>]> {
+        let map = self.owner_slots.get_or_init(|| {
+            let source = &owner.molang_symbols()[layout.variable_base..][..layout.variable_count];
+            let slots = (0..source.len())
+                .map(self.owner_resolver(assets, source))
+                .collect();
+            OwnerSlots {
+                owner: layout.plans.identity(),
+                slots,
+            }
+        });
+        std::ptr::eq(map.owner.as_ptr(), owner).then_some(map.slots.as_ref())
+    }
+
+    /// Source slots arrive in order, so each destination name is visited at most once.
+    fn owner_resolver<'a>(
+        &self,
+        assets: &'a RuntimeEntityAssets,
+        source: &'a [assets::MolangSymbol],
+    ) -> impl FnMut(usize) -> Option<usize> + 'a {
+        let target = &assets.molang_symbols()[self.variable_base..][..self.variable_count];
+        let mut next = 0;
+        move |offset| {
+            let symbol = source.get(offset)?;
+            while next < target.len() && target[next].identifier < symbol.identifier {
+                next += 1;
+            }
+            (next < target.len() && target[next].identifier == symbol.identifier).then_some(next)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equipment_maps_owner_slots_once_and_rejects_another_catalog() {
+        let owner = crate::test_support::counting_random_assets();
+        let mut store = ActorAnimationStore::with_assets(Arc::clone(&owner));
+        let actor = TestActor::default();
+        store.insert(1, 0, &actor);
+        let mut compiled = crate::test_support::compiled_fixture();
+        compiled.molang_symbols[5].identifier = "context.a_unused".into();
+        let target = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
+        let layout = VariableLayout::new(&target);
+        let mut values = store.layout.fresh(9);
+        values.set_string(Some(0), "absent");
+        values.set(Some(1), -0.0);
+        values.set_actor_reference(Some(2), 42);
+        let rig = store.get(1).unwrap();
+        let inherited = rig.animation_variables.with_variables(&values);
+        let mut output = layout.fresh(1);
+        inherited.copy_to(&target, &layout, &mut output);
+        let ((), allocations) =
+            test_alloc::measure(|| inherited.copy_to(&target, &layout, &mut output));
+        assert_eq!(allocations, test_alloc::Allocations::default());
+        assert_eq!(output.variable(0), None);
+        assert_eq!(output.get(Some(1)).unwrap().to_bits(), (-0.0f32).to_bits());
+        assert_eq!(output.variable(2), Some(MolangValue::ActorReference(42)));
+        let other = crate::test_support::counting_random_assets();
+        let other_layout = VariableLayout::new(&other);
+        assert!(
+            layout
+                .owner_mapping(&target, &other, &other_layout)
+                .is_none()
+        );
     }
 }

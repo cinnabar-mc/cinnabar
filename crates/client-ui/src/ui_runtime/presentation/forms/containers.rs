@@ -278,8 +278,7 @@ pub fn beacon_pyramid_level(
     Some(4)
 }
 
-/// Reads the open station's block for its screen: the beacon's pyramid level,
-/// the crafter's disabled slots and its `triggered_bit`.
+/// Returns whether the open station or mount supplied new screen state.
 pub fn observe_station_block(
     player_runtime: &player_state::PlayerState,
     runtime: &mut UiRuntime,
@@ -287,12 +286,12 @@ pub fn observe_station_block(
     station_triggered: impl FnOnce([i32; 3]) -> Option<bool>,
     beacon_level: impl FnOnce([i32; 3]) -> Option<u8>,
     now_millis: u64,
-) {
+) -> bool {
     let ledger = runtime.inventory_ledger(player_runtime);
     let (Some(kind), Some(position), Some(world)) =
         (ledger.window_kind(), ledger.window_position(), world)
     else {
-        return;
+        return false;
     };
     if kind == WindowKind::Horse {
         let identifier = ledger
@@ -307,27 +306,30 @@ pub fn observe_station_block(
             .map_or(MountEquipment::Unresolved, |unique| {
                 world.actor_mount_equipment(unique)
             });
-        runtime.screen_state_mut().mount_identifier = identifier;
-        runtime.screen_state_mut().mount_equipment = equipment;
-        return;
+        let screen = runtime.screen_state_mut();
+        let changed = screen.mount_identifier != identifier || screen.mount_equipment != equipment;
+        screen.mount_identifier = identifier;
+        screen.mount_equipment = equipment;
+        return changed;
     }
     let nbt = world.block_entity_compound(position.into());
     let integer = |key: &str| nbt.as_ref().and_then(|nbt| nbt.integer(key));
     match kind {
         // The level is not part of the beacon's block data; it comes from the blocks below.
         WindowKind::Beacon => {
-            runtime.screen_state_mut().beacon_level = beacon_level(position)
+            let level = beacon_level(position)
                 .or_else(|| integer("Levels").and_then(|levels| u8::try_from(levels).ok()));
+            std::mem::replace(&mut runtime.screen_state_mut().beacon_level, level) != level
         }
         WindowKind::Crafter => {
             let disabled = integer("disabled_slots").map_or(0, |mask| mask as u16);
             let powered = station_triggered(position);
-            runtime
-                .screen_state_mut()
-                .crafter
-                .observe(disabled, powered, now_millis);
+            let crafter = &mut runtime.screen_state_mut().crafter;
+            let previous = crafter.clone();
+            crafter.observe(disabled, powered, now_millis);
+            *crafter != previous
         }
-        _ => {}
+        _ => false,
     }
 }
 
@@ -463,9 +465,8 @@ impl UiPresentationRuntime {
         });
         let mut source = ContainerAuthority::new(player_runtime, runtime);
         if !prepare {
-            let now = self.time.clock.seconds();
             let blink = &mut self.screens.container_caret;
-            source.show_caret(|revision| blink.shown(revision, now));
+            source.show_caret(|revision| blink.tracked(revision, &self.time.clock));
         }
         let items = container_frame(&self.hud.hud_frame);
         let id_aux = id_aux_icons(&source, &items, |id| self.item_icon(id, 0));
@@ -484,6 +485,7 @@ impl UiPresentationRuntime {
         };
         let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut preview];
         let translate = |key: &str| runtime.translation(key);
+        let time = self.time.clock.engine();
         let mut paint_frame = PaintFrame {
             layouts: &mut self.text.layouts,
             font: &self.text.font,
@@ -493,7 +495,7 @@ impl UiPresentationRuntime {
             content: [width, height],
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.time.clock.seconds(),
+            now: time.seconds(),
             nodes,
             next,
             renderers: &mut renderers,
@@ -533,6 +535,20 @@ impl UiPresentationRuntime {
                 .containers
                 .paint(renderer, &source, &items, input, &mut paint_frame)
         };
+        if prepare {
+            time.holds_until(Some(f64::INFINITY));
+        } else if let (Some(old), Some(new)) = (previous, &drawn)
+            && old.hits == new.hits
+            && old.scale == new.scale
+            && old.origin == new.origin
+        {
+            time.holds_until(
+                self.screens
+                    .containers
+                    .retained_paint()
+                    .and_then(|paint| renderer.retained_holds_until(paint)),
+            );
+        }
         if let Some(view) = preview_view.get() {
             self.preview.player_preview_view = view;
         }

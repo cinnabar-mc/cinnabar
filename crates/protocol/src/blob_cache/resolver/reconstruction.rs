@@ -58,24 +58,19 @@ pub(super) fn reconstruct(
     transaction: &mut PendingTransaction,
     stats: &mut BlobCacheStats,
 ) -> Result<(), BlobCacheError> {
+    let blobs = cache.get_batch(&transaction.hashes)?;
     match &mut transaction.packet {
         PendingPacket::LevelChunk(packet) => {
-            let payload_len = transaction.hashes.iter().try_fold(
-                packet.serialized_chunk_data.len(),
-                |bytes, hash| {
-                    let blob = cache
-                        .get(*hash)
-                        .ok_or(BlobCacheError::MissingResolvedBlob(*hash))?;
-                    bytes
-                        .checked_add(blob.len())
-                        .ok_or(BlobCacheError::ByteCountOverflow)
-                },
-            )?;
+            let payload_len =
+                blobs
+                    .iter()
+                    .try_fold(packet.serialized_chunk_data.len(), |bytes, blob| {
+                        bytes
+                            .checked_add(blob.len())
+                            .ok_or(BlobCacheError::ByteCountOverflow)
+                    })?;
             let mut payload = Vec::with_capacity(payload_len);
-            for &hash in &transaction.hashes {
-                let blob = cache
-                    .get(hash)
-                    .ok_or(BlobCacheError::MissingResolvedBlob(hash))?;
+            for blob in blobs {
                 payload.extend_from_slice(&blob);
             }
             payload.extend_from_slice(&packet.serialized_chunk_data);
@@ -93,14 +88,15 @@ pub(super) fn reconstruct(
             // entry means splicing the blob in front of its inline tail and
             // clearing the ID -- no result-enum translation between two entry
             // shapes is needed any more.
+            let mut blobs = blobs.into_iter();
             for entry in &mut packet.sub_chunk_data {
                 let tail = entry.serialized_sub_chunk.take().unwrap_or_default();
                 let resolved = match entry.blob_id.take().map(|blob_id| blob_id.0) {
                     Some(blob_id)
                         if entry.sub_chunk_request_result == SubChunkRequestResult::Success =>
                     {
-                        let blob = cache
-                            .get(blob_id)
+                        let blob = blobs
+                            .next()
                             .ok_or(BlobCacheError::MissingResolvedBlob(blob_id))?;
                         let payload_len = blob
                             .len()

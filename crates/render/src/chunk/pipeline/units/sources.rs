@@ -5,8 +5,8 @@ use std::sync::OnceLock;
 use bevy::ecs::entity::EntityHashMap;
 use render_model::terrain_units::TerrainUnit;
 
+use super::contacts::{Demotions, ModelContacts};
 use super::{LIQUID, MODEL_CUTOUT, MODEL_SOLID, OPAQUE_ORDER, STREAM_COUNT};
-use crate::chunk::gpu::model_layout::{Bounds, UNBOUNDED, include, overlaps};
 use crate::chunk::pipeline::batches::{DrawableTerrain, TerrainBatchChanges};
 use crate::chunk::*;
 
@@ -15,10 +15,10 @@ use crate::chunk::*;
 pub(super) fn allocation_units(
     allocation: &GpuChunkAllocation,
     stream: usize,
-    split: bool,
+    demoted: &Demotions,
 ) -> Vec<TerrainUnit> {
     if matches!(stream, MODEL_SOLID | MODEL_CUTOUT) {
-        return model_units(allocation, stream, split);
+        return model_units(allocation, stream, demoted);
     }
     let mut ranges: [Option<Range<u32>>; 6] = default();
     if stream == 0 {
@@ -54,8 +54,12 @@ pub(super) fn allocation_units(
         .collect()
 }
 
-/// Keeps unsplit sections together in the original two-sided pass.
-fn model_units(allocation: &GpuChunkAllocation, stream: usize, split: bool) -> Vec<TerrainUnit> {
+/// Keeps tied solids in their original order ahead of the same section's cutouts.
+fn model_units(
+    allocation: &GpuChunkAllocation,
+    stream: usize,
+    demoted: &Demotions,
+) -> Vec<TerrainUnit> {
     let Some(command) = model_direct_draw_command(allocation) else {
         return Vec::new();
     };
@@ -80,86 +84,17 @@ fn model_units(allocation: &GpuChunkAllocation, stream: usize, split: bool) -> V
     let middle = start + layout.solid;
     let mut units = Vec::new();
     for (index, range) in [start..middle, middle..end].into_iter().enumerate() {
-        if (split && index == 0) != (stream == MODEL_SOLID) {
+        if index != 0 && stream == MODEL_SOLID {
             continue;
         }
-        units.extend(build(range).enumerate().map(|(i, mut unit)| {
-            unit.bounds = layout.bounds[index][i];
-            unit
-        }));
+        for (i, mut unit) in build(range).enumerate() {
+            if (index == 0 && !demoted.contains(i)) == (stream == MODEL_SOLID) {
+                unit.bounds = layout.bounds[index][i];
+                units.push(unit);
+            }
+        }
     }
     units
-}
-
-/// Index closed bounds including section edges and model overhangs.
-fn tiles([[x, y, z], [end_x, end_y, end_z]]: Bounds) -> impl Iterator<Item = [i32; 3]> {
-    let tile = |n: i32| n.div_euclid(world::SUB_CHUNK_SIDE as i32);
-    (tile(x)..=tile(end_x)).flat_map(move |x| {
-        (tile(y)..=tile(end_y)).flat_map(move |y| (tile(z)..=tile(end_z)).map(move |z| [x, y, z]))
-    })
-}
-
-/// A solid touching a different section's cutout must keep the view's section order.
-/// Follow newly demoted solids too. Adjacent all-solid sections can stay back-culled.
-fn touching_sections(
-    drawable: &[DrawableTerrain],
-    allocations: &Query<&GpuChunkAllocation>,
-) -> HashSet<Entity> {
-    let mut solids = HashMap::<[i32; 3], Vec<(Entity, Bounds)>>::new();
-    let mut cutouts = Vec::new();
-    for section in drawable.iter().filter(|s| s.model) {
-        let Ok(allocation) = allocations.get(section.entity) else {
-            continue;
-        };
-        let Some(layout) = &allocation.model_layout else {
-            continue;
-        };
-        let origin = chunk_origin(allocation.key);
-        for (index, run) in layout.bounds.iter().enumerate() {
-            let Some(mut extent) = run.iter().copied().reduce(|mut total, next| {
-                include(&mut total, next);
-                total
-            }) else {
-                continue;
-            };
-            if extent == UNBOUNDED {
-                return drawable
-                    .iter()
-                    .filter(|s| s.model)
-                    .map(|s| s.entity)
-                    .collect();
-            }
-            for point in &mut extent {
-                for axis in 0..3 {
-                    point[axis] = point[axis].saturating_add(origin[axis]);
-                }
-            }
-            if index == 0 {
-                for tile in tiles(extent) {
-                    solids
-                        .entry(tile)
-                        .or_default()
-                        .push((section.entity, extent));
-                }
-            } else {
-                cutouts.push((section.entity, extent));
-            }
-        }
-    }
-    let mut touching = HashSet::new();
-    if solids.is_empty() {
-        return touching;
-    }
-    while let Some((source, extent)) = cutouts.pop() {
-        for tile in tiles(extent) {
-            for &(entity, bounds) in solids.get(&tile).into_iter().flatten() {
-                if entity != source && overlaps(extent, bounds) && touching.insert(entity) {
-                    cutouts.push((entity, bounds));
-                }
-            }
-        }
-    }
-    touching
 }
 
 /// A section's immutable descriptors, shared while its allocation is unchanged.
@@ -168,7 +103,7 @@ pub(super) struct SectionUnits {
     pub(super) main: MainEntity,
     pub(super) key: SubChunkKey,
     pub(super) units: Vec<TerrainUnit>,
-    split: bool,
+    demoted: Demotions,
     pub(super) model: bool,
 }
 
@@ -188,6 +123,7 @@ impl UnitSources {
         allocations: &Query<&GpuChunkAllocation>,
         previous: Option<&Self>,
         changes: &TerrainBatchChanges,
+        contacts: &mut ModelContacts,
     ) -> Self {
         #[cfg(feature = "tracy")]
         let _span =
@@ -198,7 +134,7 @@ impl UnitSources {
             streams: retained.map(|sections| Vec::with_capacity(sections.len())),
             ..default()
         };
-        let touching = touching_sections(drawable, allocations);
+        contacts.update(drawable, allocations, changes);
         for terrain in drawable {
             for (stream, enabled) in [
                 terrain.solid,
@@ -214,20 +150,21 @@ impl UnitSources {
                     continue;
                 }
                 let model = matches!(stream, MODEL_SOLID | MODEL_CUTOUT);
-                let split = model && !touching.contains(&terrain.entity);
-                if stream == MODEL_SOLID && !split {
-                    continue;
-                }
+                let demoted = if model {
+                    contacts.demotions(terrain.entity)
+                } else {
+                    Demotions::None
+                };
                 let section = advance(&mut retained[stream], terrain.main, |_| {})
                     .filter(|old| {
                         old.entity == terrain.entity
-                            && old.split == split
+                            && old.demoted == demoted
                             && changes.unchanged(old.entity)
                     })
                     .cloned()
                     .or_else(|| {
                         let allocation = allocations.get(terrain.entity).ok()?;
-                        let units = allocation_units(allocation, stream, split);
+                        let units = allocation_units(allocation, stream, &demoted);
                         if model && units.is_empty() {
                             return None;
                         }
@@ -236,7 +173,7 @@ impl UnitSources {
                             main: terrain.main,
                             key: allocation.key,
                             units,
-                            split,
+                            demoted,
                             model,
                         }))
                     });
@@ -340,7 +277,7 @@ impl SectionUnits {
             main: MainEntity::from(entity),
             key,
             units,
-            split: false,
+            demoted: Demotions::None,
             model: false,
         })
     }

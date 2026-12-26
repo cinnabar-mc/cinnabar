@@ -14,7 +14,7 @@ use actor_animation::{ActorRenderLayers, SharedRenderLayers};
 pub(super) struct LayerPoses<'a> {
     pub local_runtime_id: u64,
     pub local_equipment: &'a ActorEquipmentInput,
-    pub java_posed: &'a java::PosedPlayers,
+    pub java_posed: &'a mut java::PosedPlayers,
     pub combat_visuals: render_api::CombatVisuals,
     pub local_emote_pose: Option<&'a actor_animation::CustomEmotePose>,
     pub remote_emote_poses:
@@ -28,25 +28,30 @@ pub(super) struct LayerPoses<'a> {
 impl<'a> LayerPoses<'a> {
     /// Samples in the first consumer's order. A UI body uses its own layers, and a Java body
     /// must keep its controller-only request ahead of the next native sample.
+    #[allow(clippy::too_many_arguments)]
     fn sample_draws(
-        &self,
+        &mut self,
         frame: &mut actor_animation::ActorRenderFrame<'_>,
-        batch: &ActorPresentationBatch,
-        equipment: Option<&WorldStream>,
+        batch: &mut ActorPresentationBatch,
+        stream: Option<&WorldStream>,
+        has_equipment: bool,
+        java_poses: &mut java::PoseScratch,
+        alpha: f32,
         ids: &mut Vec<u64>,
     ) {
-        if batch.submissions.len() < 2 {
+        if batch.submissions.len() < 2 && self.java_posed.is_empty() {
             return;
         }
         ids.clear();
-        for body in &batch.submissions {
+        for index in 0..batch.submissions.len() {
+            let body = &batch.submissions[index];
             let id = body.input.identity.runtime_id;
             if self.local_coverage && id == self.local_runtime_id {
                 continue;
             }
             let mut java = self.java_posed.contains_key(&id);
-            if let Some(stream) = equipment {
-                let skin = batch.body_render_skin(body);
+            if let Some(stream) = stream.filter(|_| has_equipment) {
+                let skin = batch.body_render_skin(index);
                 java &= skin == Some(true);
                 if !self.reads_equipment_layers(frame, id, skin) {
                     // A body without style can still sample its item scale or visibility here.
@@ -66,7 +71,18 @@ impl<'a> LayerPoses<'a> {
             if java {
                 frame.sample_ordered(ids);
                 ids.clear();
+                let before = frame.animation_work();
                 let _ = frame.java_layers(id);
+                let after = frame.animation_work();
+                if let (Some(stream), Some(posed)) = (stream, self.java_posed.get_mut(&id)) {
+                    posed.finish(
+                        java::hold_biped(before, after),
+                        &mut batch.submissions[index].input,
+                        stream,
+                        alpha,
+                        java_poses,
+                    );
+                }
             } else {
                 ids.push(id);
             }
@@ -97,6 +113,7 @@ impl<'a> LayerPoses<'a> {
 
 /// Retained layer geometry and pose conversions, borrowed only during layer assembly.
 pub(super) struct LayerCaches<'a> {
+    pub java_poses: &'a mut java::PoseScratch,
     pub layer_poses: &'a mut LayerPoseCache,
     pub equipment: Option<&'a mut EquipmentRuntime>,
     pub remote_equipment: &'a mut RemoteEquipment,
@@ -112,7 +129,7 @@ pub(super) fn attach(
     batch: &mut ActorPresentationBatch,
     stream: Option<&WorldStream>,
     mut render_frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
-    poses: LayerPoses<'_>,
+    mut poses: LayerPoses<'_>,
     caches: LayerCaches<'_>,
     artwork: &render_model::ActorArtworkPages,
     entity_assets: Option<&assets::RuntimeEntityAssets>,
@@ -120,19 +137,8 @@ pub(super) fn attach(
     frame: (f32, f32, Option<&render_scene::UiGlintSettings>),
     new_geometries: &mut Vec<render_model::ActorRigGeometry>,
 ) {
-    let LayerPoses {
-        local_runtime_id,
-        local_equipment: _,
-        java_posed,
-        combat_visuals,
-        local_emote_pose: _,
-        remote_emote_poses: _,
-        native_body_sampled,
-        local_coverage,
-        remote_skin_layers,
-        native_pose,
-    } = poses;
     let LayerCaches {
+        java_poses,
         layer_poses,
         mut equipment,
         remote_equipment,
@@ -147,10 +153,26 @@ pub(super) fn attach(
         poses.sample_draws(
             frame,
             batch,
-            equipment.as_ref().and(stream),
+            stream,
+            equipment.is_some(),
+            java_poses,
+            partial_tick,
             &mut layer_poses.sample_ids,
         );
     }
+    let LayerPoses {
+        local_runtime_id,
+        local_equipment: _,
+        java_posed: _,
+        combat_visuals,
+        local_emote_pose: _,
+        remote_emote_poses: _,
+        native_body_sampled,
+        local_coverage,
+        remote_skin_layers,
+        native_pose,
+    } = poses;
+    let java_posed = &*poses.java_posed;
     let equipping = profiler.map(|profiler| profiler.time(RuntimeStage::ActorEquipment));
     let wearing_elytra = if let (Some(equipment), Some(stream)) = (equipment.as_deref_mut(), stream)
     {
@@ -166,7 +188,6 @@ pub(super) fn attach(
                     body,
                     layers,
                     artwork,
-                    layer_poses,
                     runtime_skin,
                 )
             },
@@ -212,14 +233,16 @@ pub(super) fn attach(
             equipment_layers::animate_glint(submission, partial_tick, glint_settings);
         }
     }
-    if let (Some(stream), Some((cape, preparation))) = (stream, cape_state.rig(entity_assets)) {
+    if let (Some(stream), Some((cape, preparation, memo))) =
+        (stream, cape_state.cached_rig(entity_assets))
+    {
         if !scene.contains_geometry(cape.geometry.id) {
             let _ = scene.insert_geometry(cape.geometry.clone());
         }
-        crate::presentation::cape::apply_capes(
+        crate::presentation::cape::apply_capes_cached(
             batch,
             cape,
-            preparation,
+            (preparation, memo),
             |runtime_id| {
                 stream.authority().actor_rig(runtime_id).map(|mut rig| {
                     if local_coverage

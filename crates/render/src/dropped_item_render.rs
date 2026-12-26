@@ -1,4 +1,5 @@
 //! Draws dropped-item and block models plus dynamic line geometry in the opaque 3D phase.
+mod batching;
 mod mesh_storage;
 mod model_upload;
 use bevy::prelude::IntoScheduleConfigs;
@@ -130,7 +131,7 @@ pub(crate) fn item_shader(source: &str, path: impl Into<String>) -> bevy::shader
     crate::shader_safety::from_wesl(crate::material_shader::source(source), path)
 }
 
-/// Per-copy vertex-rate data: three affine rows, then model index, light levels and overlay,
+/// Per-copy vertex-rate data: three affine rows, then texture placement, light levels and overlay,
 /// then the item glint UV scale (zero without glint).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -151,6 +152,8 @@ struct ItemGpu {
     dynamic_buffer: Buffer,
     /// Vertex range of each model's mesh; empty for rejected models.
     ranges: Vec<ItemMeshRange>,
+    models: std::sync::Arc<[render_model::DroppedItemModel]>,
+    order: Vec<batching::CopyOrder>,
     glint_sampler: Sampler,
     /// The uploaded item glint and the pixels it holds (`None` for the transparent fallback).
     glint: Option<glint::UploadedGlint>,
@@ -182,12 +185,24 @@ struct ItemGpu {
 }
 
 /// A model's uploaded vertices and the cull mode its surface supports.
+#[derive(Clone, Default)]
 struct ItemMeshRange {
+    layers: Range<u32>,
+    cost: Option<render_model::dropped_item::ItemModelCost>,
+    extent: glam::Vec3,
     vertices: Range<u32>,
     cull_back: bool,
     bounds: Option<DroppedItemBounds>,
     /// Valid geometry that fits alone but lost admission to other meshes.
     capacity_rejected: bool,
+}
+
+impl ItemMeshRange {
+    /// Low half selects the first layer, high half scales local UVs to the physical array.
+    fn placement(&self, side: u32) -> u32 {
+        let ratio = side / self.cost.expect("only admitted models draw").side;
+        self.layers.start | (ratio << u16::BITS)
+    }
 }
 
 /// One ordered draw, including the cull mode allowed by its model and transform.
@@ -283,6 +298,8 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
             mapped_at_creation: false,
         }),
         ranges: Vec::new(),
+        models: default(),
+        order: Vec::new(),
         glint_sampler: glint::sampler(&device),
         glint: None,
         _atlas: None,
@@ -368,38 +385,7 @@ fn prepare_items(
     instances.clear();
     let mut draws = std::mem::take(&mut gpu.draws);
     draws.clear();
-    for instance in scene
-        .instances
-        .iter()
-        .chain(
-            scene
-                .terrain_instances
-                .iter()
-                .filter(|candidate| terrain.visible(candidate))
-                .map(|candidate| &candidate.instance),
-        )
-        .take(MAX_DROPPED_ITEM_INSTANCES)
-    {
-        let Some(range) = gpu
-            .ranges
-            .get(instance.model as usize)
-            .filter(|range| !range.vertices.is_empty())
-        else {
-            continue;
-        };
-        let rows = instance
-            .world_from_item
-            .map(|row| glam::Vec3::new(row[0], row[1], row[2]));
-        draws.push(ItemDraw {
-            vertices: range.vertices.clone(),
-            instance: instances.len() as u32,
-            cull_back: range.cull_back && rows[0].dot(rows[1].cross(rows[2])) > 0.0,
-            bounds: range
-                .bounds
-                .and_then(|bounds| bounds.transformed(instance.world_from_item)),
-        });
-        instances.push(glint::pack_instance(instance));
-    }
+    batching::collect(&scene, &terrain, &mut gpu, &mut draws, &mut instances);
     dynamic_light_draws(&scene, &mut instances, &mut gpu.dynamic_draws);
     uploads.write(
         &gpu.instance_buffer,

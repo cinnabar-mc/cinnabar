@@ -222,13 +222,17 @@ void main() { gl_FragData[0] = texture2D(gtexture, vec2(0.5)); }",
     let depth = state.targets.geometry_depth.as_ref().unwrap().view.clone();
     let extent = state.targets.screen_size;
     crate::shaderpack::frame_geometry::clear_depth(&mut encoder, &depth);
+    let render_device = bevy::render::renderer::RenderDevice::from(device.clone());
+    let mut passes =
+        crate::shaderpack::frame_geometry::ActiveGeometryPass::new(&mut encoder, &render_device);
     for kind in [
         DrawKind::Entities,
         DrawKind::SpiderEyes,
         DrawKind::EntitiesTranslucent,
     ] {
-        super::record(&mut encoder, &mut state, kind, 0, Some((&depth, extent)));
+        super::record(&mut passes, &mut state, kind, 0, Some((&depth, extent)));
     }
+    drop(passes);
     let output = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: Default::default(),

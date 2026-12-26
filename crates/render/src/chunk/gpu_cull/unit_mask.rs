@@ -7,6 +7,8 @@ use super::model::MASK_WORKGROUP as WORKGROUP;
 
 /// A visibility write never changes addresses, references, counts or primitive order.
 pub struct UnitMasks {
+    #[cfg(test)]
+    pub(super) dispatches: [std::sync::atomic::AtomicUsize; 2],
     pipeline: wgpu::ComputePipeline,
     clear_pipeline: wgpu::ComputePipeline,
     clear: wgpu::Buffer,
@@ -69,6 +71,8 @@ impl UnitMasks {
             usage: wgpu::BufferUsages::STORAGE,
         });
         Self {
+            #[cfg(test)]
+            dispatches: Default::default(),
             pipeline: pipeline("mask_units"),
             clear_pipeline: pipeline("clear_units"),
             clear,
@@ -144,6 +148,8 @@ impl UnitMasks {
         if count == 0 {
             return;
         }
+        #[cfg(test)]
+        self.dispatches[usize::from(visibility)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (pipeline, group) = if visibility {
             (
                 &self.pipeline,

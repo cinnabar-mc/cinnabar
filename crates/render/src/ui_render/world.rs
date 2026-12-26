@@ -57,6 +57,7 @@ pub(crate) fn draw_ui_view(
     ) else {
         return Ok(());
     };
+    let complete_view = std::ptr::eq(batches, gpu.batches.as_ref());
     let Some(batches) = resolved_batches(
         gpu.accepted_revision,
         batches,
@@ -143,7 +144,7 @@ pub(crate) fn draw_ui_view(
                     view: depth.attachment.depth_stencil_views().attachment_view(),
                     depth_ops: write.then_some(Operations {
                         load: LoadOp::Load,
-                        store: if share_depth {
+                        store: if share_depth && complete_view {
                             scene_target.depth_store(crate::scene_target::WorldPass::WorldUi)
                         } else {
                             StoreOp::Store

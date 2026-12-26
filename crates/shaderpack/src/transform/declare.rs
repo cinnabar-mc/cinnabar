@@ -81,7 +81,7 @@ const DRAW_ORIGIN_INPUT: &str = "iris_DrawOrigin";
 /// The expression a position input of type `ty` reads: the float position `stored` plus the
 /// packed position scaled and offset by the draw origin. A vertex stream supplies one of the
 /// two and zero for the other (and for the origin), so either sum is exact.
-fn position_unpack(stored: &str, ty: &str) -> String {
+pub(super) fn position_unpack(stored: &str, ty: &str) -> String {
     let position = format!(
         "({stored} + {DRAW_ORIGIN_INPUT}.xyz + vec3({PACKED_POSITION_INPUT}.xyz) * {DRAW_ORIGIN_INPUT}.w)"
     );

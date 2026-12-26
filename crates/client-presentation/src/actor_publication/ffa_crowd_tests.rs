@@ -290,7 +290,7 @@ impl Arena {
             layers::LayerPoses {
                 local_runtime_id: sampled.local_runtime_id,
                 local_equipment: &Default::default(),
-                java_posed: &sampled.java_posed,
+                java_posed: &mut sampled.java_posed,
                 combat_visuals: Default::default(),
                 local_emote_pose: None,
                 remote_emote_poses: &sampled.remote_emote_poses,
@@ -300,6 +300,7 @@ impl Arena {
                 native_pose: &self.caches.native_pose,
             },
             layers::LayerCaches {
+                java_poses: &mut Default::default(),
                 layer_poses: &mut self.state.layer_poses,
                 equipment: self.caches.equipment.as_mut(),
                 remote_equipment: &mut sampled.remote_equipment,

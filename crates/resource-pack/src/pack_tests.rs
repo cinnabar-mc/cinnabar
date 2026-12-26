@@ -53,12 +53,16 @@ fn stack(packs: Vec<ValidatedPack>, rejections: &[PackRejection]) -> ValidatedPa
 
 /// An archive whose language file is encrypted under [`FILE_KEY`], listed by an encrypted index.
 fn encrypted_archive() -> Vec<u8> {
+    encrypted_language(b"a=secret".to_vec())
+}
+
+/// Encrypts the supplied language file and its key index.
+fn encrypted_language(mut lang: Vec<u8>) -> Vec<u8> {
     let index = format!(r#"{{"content":[{{"path":"texts/en_US.lang","key":"{FILE_KEY}"}}]}}"#);
     let mut contents = vec![0u8; 256];
     let mut body = index.into_bytes();
     crate::crypto::tests::encrypt(PACK_KEY, &mut body);
     contents.extend_from_slice(&body);
-    let mut lang = b"a=secret".to_vec();
     crate::crypto::tests::encrypt(FILE_KEY.as_bytes(), &mut lang);
     zip_files(&[("contents.json", &contents), ("texts/en_US.lang", &lang)])
 }
@@ -136,6 +140,41 @@ fn concurrent_subscribers_share_encrypted_reads_and_fingerprints() {
             .load(std::sync::atomic::Ordering::Relaxed),
         1
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn nested_rayon_readers_share_one_large_encrypted_file() {
+    let plain = vec![b'x'; 128 * 1024 + 1];
+    let pack = admit(
+        encrypted_language(plain.clone()),
+        "",
+        ContentKey::new(PACK_KEY),
+    );
+    let entry = Arc::clone(&pack.entry("texts/en_US.lang").unwrap().cached);
+    // FIFO forces a nested join under the file lock to run its queued sibling read first.
+    #[expect(deprecated, reason = "scope_fifo cannot order rayon::join jobs")]
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .breadth_first()
+        .build()
+        .unwrap();
+    let start = std::sync::Barrier::new(pool.current_num_threads());
+    let (done, results) = std::sync::mpsc::channel();
+    pool.spawn_broadcast(move |_| {
+        start.wait();
+        let read = || pack.read_shared("texts/en_US.lang", MAX_FILE_BYTES);
+        let _ = done.send(rayon::join(read, read));
+    });
+    for _ in 0..pool.current_num_threads() {
+        let (left, right) = results
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("nested encrypted reads must complete");
+        let bytes = left.unwrap().unwrap();
+        assert_eq!(bytes.as_ref(), plain.as_slice());
+        assert!(Arc::ptr_eq(&bytes, &right.unwrap().unwrap()));
+    }
+    assert_eq!(entry.reads.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -546,8 +585,12 @@ fn keyed_jsonc_reads_keep_the_previous_plaintext_selection() {
 fn compile_identity_tracks_admitted_paths_and_is_stable_across_admissions() {
     let bytes = zip_files(&[("a.txt", b"a"), ("b.txt", b"b")]);
     let original = admit(bytes.clone(), "", None);
+    let clone = original.clone();
+    assert!(clone.compile_identity.get().is_none());
+    let identity = original.compile_identity();
+    assert_eq!(clone.compile_identity.get(), Some(&identity));
+    assert_eq!(identity, admit(bytes.clone(), "", None).compile_identity());
     let mut changed = admit(bytes.clone(), "", None);
-    assert_eq!(original.compile_identity(), changed.compile_identity());
     changed.files.remove("a.txt");
     assert_ne!(original.compile_identity(), changed.compile_identity());
     let mut reordered = admit(bytes, "", None);
@@ -690,4 +733,23 @@ fn an_encrypted_offer_keeps_the_servers_copy() {
     let composed = ValidatedPackStack::compose_session(&player, &server).unwrap();
     assert_eq!(composed.packs().len(), 2);
     assert!(!composed.packs()[1].contains("a.txt"));
+}
+
+#[test]
+fn bounded_shared_reads_alias_without_hashing_until_requested() {
+    let pack = admit(zip_files(&[("a.txt", b"shared")]), "", None);
+    let entry = &pack.files["a.txt"].cached;
+    let a = pack.read_shared("a.txt", 6).unwrap().unwrap();
+    let b = pack.clone().read_shared("A.TXT", 6).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&a, &b));
+    assert_eq!(
+        pack.read_shared("a.txt", 5),
+        Err(AdmissionError::FileTooLarge)
+    );
+    assert!(entry.fingerprint.get().is_none());
+    let digest = pack
+        .file_fingerprint_with_limit("a.txt", 6)
+        .unwrap()
+        .unwrap();
+    assert_eq!(entry.fingerprint.get(), Some(&Ok(digest)));
 }

@@ -299,7 +299,7 @@ fn worker_completion_contains_precomputed_voxel_change_summary() {
     assert!(solved.light_levels_changed);
     assert!(solved.direct_sky_changed);
     assert!(solved.direct_sky.get(0, 15, 0));
-    assert!(solved.changed_faces.into_iter().any(|changed| changed));
+    assert!(solved.boundary.changed.into_iter().any(|changed| changed));
 }
 
 #[test]

@@ -1057,3 +1057,24 @@ fn review_wrapped_legacy_manifests_and_subpack_protection() {
         Err(AdmissionError::InvalidSubpack)
     ));
 }
+
+#[cfg(feature = "handoff")]
+#[test]
+fn parallel_indexes_preserve_first_successful_identity_and_rejection_order() {
+    let valid = zip_files(&[("manifest.json", manifest("").as_bytes())]);
+    let offer = |bytes: Vec<u8>| {
+        ResourcePackArchive::unencrypted(PACK_ID, "1.2.3".into(), String::new(), bytes)
+    };
+    for first_valid in [true, false] {
+        let first = if first_valid { valid.clone() } else { vec![] };
+        let stack = validate_stack(
+            vec![offer(first), offer(valid.clone()), offer(vec![])],
+            None,
+        );
+        assert_eq!(stack.packs().len(), 1);
+        assert_eq!(stack.rejections().len(), 2);
+        assert_eq!(stack.rejections()[0].stack_index, usize::from(first_valid));
+        assert_eq!(stack.rejections()[1].stack_index, 2);
+        assert_eq!(stack.rejections()[1].reason, AdmissionError::DuplicatePack);
+    }
+}

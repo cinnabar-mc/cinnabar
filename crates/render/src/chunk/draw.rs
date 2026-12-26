@@ -595,11 +595,7 @@ fn refresh_indirect_batches(
     view: &ExtractedView,
 ) -> bool {
     let requeue = !sets.p0().0.contains_key(&view_entity);
-    let update = lists.indirect_lists(
-        view.world_from_view.to_matrix(),
-        &view.rangefinder3d(),
-        requeue,
-    );
+    let update = lists.indirect_lists(view.world_from_view.translation(), requeue);
     let sorted = update.sorted;
     if let Some(visible) = update.visible {
         sets.p1()

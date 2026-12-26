@@ -164,7 +164,7 @@ fn decode_image_file(
     allow_strip: bool,
 ) -> Option<ResolvedPackTexture> {
     texture_image_paths(path).into_iter().find_map(|path| {
-        let (index, bytes) = view.read_capped_with_layer(&path, MAX_TEXTURE_SOURCE_BYTES as u64)?;
+        let (index, bytes) = view.read_shared_with_layer(&path, MAX_TEXTURE_SOURCE_BYTES as u64)?;
         Some(ResolvedPackTexture {
             texture: decode_image_with_policy(
                 &bytes,

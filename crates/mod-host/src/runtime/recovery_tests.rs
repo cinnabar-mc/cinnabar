@@ -44,10 +44,7 @@ fn fuel_recovery_discards_package_text_queued_for_the_old_guest() {
         ModGrants::default(),
     )
     .unwrap();
-    host.instance
-        .store
-        .data_mut()
-        .declared
+    Arc::make_mut(&mut host.instance.store.data_mut().declared)
         .actions
         .insert("edit".into());
     host.frame(false).unwrap_err();
@@ -127,10 +124,7 @@ fn fuel_recovery_keeps_screen_revision_epochs_and_discards_failed_screen_writes(
             ..Default::default()
         },
     );
-    instance
-        .store
-        .data_mut()
-        .declared
+    Arc::make_mut(&mut instance.store.data_mut().declared)
         .actions
         .insert("edit".into());
     instance

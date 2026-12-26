@@ -161,17 +161,18 @@ impl WorldStream {
                 self.residency
                     .resident
                     .replace_column(key, new_keys.iter().copied());
-                for old in &old_air {
-                    self.residency.known_air.remove(old);
-                }
+                self.residency
+                    .known_air
+                    .replace_column(key, air_keys.iter().copied());
                 for stale in old_keys.difference(&new_keys) {
                     self.set_connectivity(*stale, None);
                 }
                 for no_longer_air in old_air.difference(&air_keys) {
                     self.set_connectivity(*no_longer_air, None);
                 }
-                for air in air_keys {
-                    self.record_known_air(air);
+                for &air in air_keys.difference(&old_air) {
+                    self.mesh.sections.forget_dependencies(air);
+                    self.set_connectivity(air, Some(FaceConnectivity::all()));
                 }
                 let now = Instant::now();
                 let preexpanded_dirty = applied.dirty;

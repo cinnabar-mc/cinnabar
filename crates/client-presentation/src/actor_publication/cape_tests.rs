@@ -178,7 +178,10 @@ fn check_visibility(controlled: bool) {
         .unwrap();
         let original = Arc::clone(&body.submission.input.current_bones);
         let mut frame = authority.actor_render_frame(1.0);
-        let mut previous = None;
+        let mut previous: Option<(
+            render_model::ActorRigRenderInput,
+            render_model::ActorRigRenderInput,
+        )> = None;
         for _ in 0..2 {
             state.layer_poses.begin_frame();
             let mut batch = crate::presentation::actors::select_actor_presentations(
@@ -194,7 +197,7 @@ fn check_visibility(controlled: bool) {
                 layers::LayerPoses {
                     local_runtime_id: 2,
                     local_equipment: &Default::default(),
-                    java_posed: &Default::default(),
+                    java_posed: &mut Default::default(),
                     combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
                     local_emote_pose: None,
                     remote_emote_poses: &Default::default(),
@@ -204,6 +207,7 @@ fn check_visibility(controlled: bool) {
                     native_pose: &state.java_hand.native_pose,
                 },
                 layers::LayerCaches {
+                    java_poses: &mut Default::default(),
                     equipment: None,
                     remote_equipment: &mut Default::default(),
                     layer_poses: &mut state.layer_poses,
@@ -247,6 +251,14 @@ fn check_visibility(controlled: bool) {
             if let Some((last_body, last_cape)) = previous {
                 assert_eq!(body.input, last_body);
                 assert_eq!(cape.input, last_cape);
+                assert!(Arc::ptr_eq(
+                    &cape.input.current_bones,
+                    &last_cape.current_bones
+                ));
+                assert!(Arc::ptr_eq(
+                    &cape.input.previous_bones,
+                    &last_cape.previous_bones
+                ));
             }
             previous = Some((body.input.clone(), cape.input.clone()));
         }

@@ -517,15 +517,20 @@ impl ChunkStore {
         updates: &[BlockUpdate],
         air_runtime_id: u32,
     ) -> Result<Vec<SubChunkKey>, MutationError> {
-        let previous = self.sub_chunk(key);
-        let prepared =
-            Self::prepare_sub_chunk_blocks(key, previous.as_deref(), updates, air_runtime_id)?;
+        let previous = self.sub_chunk_ref(key);
+        if let [update] = updates {
+            update.validate()?;
+            if previous.map_or(update.runtime_id == air_runtime_id, |section| {
+                !section.has_no_storages() && section.matches_updates(updates, air_runtime_id)
+            }) {
+                return Ok(Vec::new());
+            }
+        }
+        let prepared = Self::prepare_sub_chunk_blocks(key, previous, updates, air_runtime_id)?;
         self.commit_prepared_block_updates(vec![prepared])
     }
 
-    /// Builds one packed replacement without mutating a store. Duplicate
-    /// coordinates use their final value. Single-cell edits defer canonical
-    /// repacking; larger batches rebuild each affected layer once.
+    /// Builds a snapshot-safe replacement. Duplicate cells use their last write.
     pub fn prepare_sub_chunk_blocks(
         key: SubChunkKey,
         previous: Option<&SubChunk>,
@@ -743,20 +748,24 @@ impl ChunkStore {
             }
         }
 
-        let has_previous = self.chunks.get(&key.chunk()).is_some_and(|chunk| {
-            chunk
-                .block_entities
-                .keys()
-                .any(|entity| entity.sub_chunk() == key)
-        });
-        if replacement.is_empty() && !has_previous {
+        let removed: Vec<_> = self
+            .chunks
+            .get(&key.chunk())
+            .into_iter()
+            .flat_map(|chunk| chunk.sub_chunk_block_entities(key))
+            .filter(|(entity, _)| !replacement.contains_key(entity))
+            .map(|(entity, _)| entity)
+            .collect();
+        if removed.is_empty() && replacement.is_empty() {
             return;
         }
         let chunk = self
             .chunks
             .column_or_default(&mut self.content, key.chunk());
         let entities = Arc::make_mut(&mut chunk.block_entities);
-        entities.retain(|entity, _| entity.sub_chunk() != key);
+        for entity in removed {
+            entities.remove(&entity);
+        }
         entities.extend(replacement);
         chunk.block_entity_bytes = replacement_bytes;
         self.remove_empty_chunk(key.chunk());
@@ -773,9 +782,7 @@ impl ChunkStore {
         });
         let (removed_count, removed_bytes) = previous.map_or((0, 0), |chunk| {
             chunk
-                .block_entities
-                .iter()
-                .filter(|(entity_key, _)| entity_key.sub_chunk() == key)
+                .sub_chunk_block_entities(key)
                 .fold((0_usize, 0_usize), |(count, bytes), (_, entity)| {
                     (count + 1, bytes + entity.bytes().len())
                 })
@@ -799,17 +806,31 @@ impl ChunkStore {
     }
 
     fn clear_sub_chunk_block_entities(&mut self, key: SubChunkKey) {
-        let Some(chunk) = self.chunks.column_mut(&mut self.content, key.chunk()) else {
+        let removed: Vec<_> = self
+            .chunks
+            .get(&key.chunk())
+            .into_iter()
+            .flat_map(|chunk| chunk.sub_chunk_block_entities(key))
+            .map(|(entity, _)| entity)
+            .collect();
+        if removed.is_empty() {
             return;
-        };
-        let mut removed_bytes = 0_usize;
-        Arc::make_mut(&mut chunk.block_entities).retain(|entity, nbt| {
-            let retain = entity.sub_chunk() != key;
-            if !retain {
-                removed_bytes = removed_bytes.saturating_add(nbt.bytes().len());
-            }
-            retain
-        });
+        }
+        let chunk = self
+            .chunks
+            .column_mut(&mut self.content, key.chunk())
+            .expect("resident entities");
+        let entities = Arc::make_mut(&mut chunk.block_entities);
+        let removed_bytes: usize = removed
+            .into_iter()
+            .map(|key| {
+                entities
+                    .remove(&key)
+                    .expect("resident entity")
+                    .bytes()
+                    .len()
+            })
+            .sum();
         chunk.block_entity_bytes = chunk
             .block_entity_bytes
             .checked_sub(removed_bytes)

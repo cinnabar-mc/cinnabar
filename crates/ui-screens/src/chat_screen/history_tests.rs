@@ -227,6 +227,63 @@ fn paint(
 }
 
 #[test]
+fn partly_scrolled_send_keeps_its_command_and_hover_action() {
+    for hidden in [false, true] {
+        let mut engine = engine();
+        let rows = serde_json::json!({"namespace":"chat", "messages_text@chat.action_row":{},
+            "action_row":{"type":"panel","size":[200,20],"controls":[
+                {"field":{"type":"edit_box","size":[200,20],"text_box_name":"#message_text_box",
+                    "text_control":"command","controls":[
+                        {"wrapper":{"type":"panel","size":[200,20],"visible":!hidden,"controls":[
+                            {"command":{"type":"label","size":[200,4],"text":"#text",
+                                "anchor_from":"top_left","anchor_to":"top_left"}}
+                        ]}}
+                    ]}},
+                {"send":{"type":"button","size":[200,20],"hover_control":"more",
+                    "button_mappings":[{"from_button_id":"button.menu_select",
+                        "to_button_id":"button.send","mapping_type":"pressed"}],
+                    "controls":[{"more":{"type":"button","size":[200,20],"hover_enabled":false,
+                        "button_mappings":[{"from_button_id":"button.menu_select",
+                            "to_button_id":"button.open_chat_settings","mapping_type":"pressed"}]}}]}}
+            ]}
+        });
+        engine.set_server_pack(&[vec![
+            (
+                json_ui::UI_DEFS_PATH.into(),
+                br#"{"ui_defs":["ui/chat_screen.json"]}"#.to_vec(),
+            ),
+            ("ui/chat_screen.json".into(), rows.to_string().into_bytes()),
+        ]]);
+        let mut store = ui::ChatStore::default();
+        for index in 0..6 {
+            append(&mut store, &format!("/view {index}"));
+        }
+        let mut screen = ChatScreen::default();
+        paint(&mut screen, &engine, &store);
+        screen.scroll(20.0 * screen.scale, true);
+        paint(&mut screen, &engine, &store);
+        assert_eq!(screen.scroll.as_ref().unwrap().1.offset, 10.0);
+        let top = screen.history_bounds.unwrap().min();
+        let point = UiPoint::new(top.x() + 5.0, top.y() + 5.0).unwrap();
+        let Some(ChatHit::SubmitCommand(index)) = screen.hit_test(point) else {
+            panic!("the clipped row lost its Send command, hidden={hidden}");
+        };
+        assert_eq!(screen.submission(index), Some("/view 0"));
+        assert_eq!(
+            screen.hit_test(UiPoint::new(point.x(), top.y() - 1.0).unwrap()),
+            None
+        );
+
+        screen.set_pointer(Some(point));
+        paint(&mut screen, &engine, &store);
+        assert_eq!(screen.hit_test(point), Some(ChatHit::SettingsOpen));
+        screen.set_pointer(None);
+        paint(&mut screen, &engine, &store);
+        assert_eq!(screen.hit_test(point), Some(ChatHit::SubmitCommand(index)));
+    }
+}
+
+#[test]
 fn rewritten_labels_wrap_before_layout_and_keep_the_reader_anchored() {
     let engine = engine();
     let mut store = ui::ChatStore::default();

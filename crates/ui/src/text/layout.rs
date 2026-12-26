@@ -48,6 +48,7 @@ pub(super) fn build_layout(
         glyphs: Vec::with_capacity(glyph_count),
         marks: Vec::with_capacity(glyph_count),
         widths: Vec::new(),
+        lines_needed: 0,
         line: 0,
         line_start: 0,
         min_64: 0,
@@ -66,6 +67,7 @@ pub(super) fn build_layout(
         let mut breaks = Vec::new();
         lines.lay_out(&characters, shaped.as_deref(), &sources, &mut breaks)?;
         lines.finish_line()?;
+        lines.lines_needed = lines.lines_needed.max(lines.widths.len());
         if shaped.is_none() || breaks.is_empty() {
             return lines.into_layout(id, key);
         }
@@ -131,6 +133,7 @@ struct Lines<'a> {
     marks: Vec<Mark>,
     /// Finished lines' widths, for alignment.
     widths: Vec<i64>,
+    lines_needed: usize,
     line: usize,
     line_start: usize,
     min_64: i64,
@@ -642,28 +645,11 @@ impl Lines<'_> {
 
     fn into_layout(mut self, id: u64, key: TextLayoutKey) -> Result<TextLayout, TextError> {
         let line_count = self.widths.len();
-        let factor = match self.request.wrap.align {
-            TextLineAlign::Left => 0,
-            TextLineAlign::Center => 1,
-            TextLineAlign::Right => 2,
-        };
         let units = self.metrics.units;
-        let mut maximum_width_64 = 0i64;
-        let offsets = self
-            .widths
-            .iter()
-            .map(|width| {
-                let width = units.to_output(*width)?;
-                let offset = if factor == 0 {
-                    0
-                } else {
-                    let exact = (i64::from(self.request.width_64) - width).max(0) * factor / 2;
-                    snap_to_grid(exact, self.request.wrap.align_grid_65536)
-                };
-                maximum_width_64 = maximum_width_64.max(offset + width);
-                Ok(offset)
-            })
-            .collect::<Result<Vec<i64>, TextError>>()?;
+        for width in &mut self.widths {
+            *width = units.to_output(*width)?;
+        }
+        let (offsets, maximum_width_64) = alignment(&key, &self.widths);
         // Each edge rounds to output pixels on its own, so no error accumulates along a line.
         for glyph in &mut self.glyphs {
             let offset = offsets[usize::from(glyph.line)];
@@ -695,7 +681,9 @@ impl Lines<'_> {
             id,
             key,
             obfuscated: self.glyphs.iter().any(|glyph| glyph.style.obfuscated),
-            glyphs: self.glyphs.into_boxed_slice(),
+            glyphs: self.glyphs.into(),
+            widths_64: self.widths.into_boxed_slice(),
+            lines_needed: self.lines_needed,
             source_indices: self
                 .marks
                 .into_iter()
@@ -709,6 +697,45 @@ impl Lines<'_> {
             rendering: self.request.font.rendering(),
         })
     }
+}
+
+/// The same snapped line offsets apply to fresh and previously measured glyphs.
+fn alignment(key: &TextLayoutKey, widths: &[i64]) -> (Vec<i64>, i64) {
+    let factor = match key.wrap.align {
+        TextLineAlign::Left => 0,
+        TextLineAlign::Center => 1,
+        TextLineAlign::Right => 2,
+    };
+    let mut maximum = 0;
+    let offsets = widths
+        .iter()
+        .map(|&width| {
+            let exact = (i64::from(key.width_64) - width).max(0) * factor / 2;
+            let offset = snap_to_grid(exact, key.wrap.align_grid_65536);
+            maximum = maximum.max(offset + width);
+            offset
+        })
+        .collect();
+    (offsets, maximum)
+}
+
+/// Paint a fitting left-aligned measurement without another shaping or wrapping pass.
+pub(super) fn align_measured(
+    measured: &TextLayout,
+    key: TextLayoutKey,
+    id: u64,
+) -> Result<TextLayout, TextError> {
+    let mut painted = measured.clone();
+    painted.id = id;
+    painted.key = key;
+    if painted.key.wrap.align != TextLineAlign::Left {
+        let (offsets, width) = alignment(&painted.key, &painted.widths_64);
+        for glyph in std::sync::Arc::make_mut(&mut painted.glyphs) {
+            shift_glyph(glyph, offsets[usize::from(glyph.line)])?;
+        }
+        painted.size_64[0] = checked_u32(width)?;
+    }
+    Ok(painted)
 }
 
 /// The resolved BiDi level and index of each glyph on a line. Generated glyphs take the level of

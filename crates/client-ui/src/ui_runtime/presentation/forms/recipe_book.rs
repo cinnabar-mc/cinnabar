@@ -41,6 +41,25 @@ pub fn recipe_book_icons(
     sources: BookIconSources,
     icon: impl Fn(&protocol::NetworkItemStack) -> Option<IconRef>,
 ) -> std::sync::Arc<[Option<IconRef>]> {
+    if player_runtime.facts.player_game_mode() == Some(protocol::PlayerGameMode::Creative)
+        && !ui_screens::furnace_book::active(player_runtime)
+        && let Some(matches) =
+            crate::ui_runtime::inventory_actions::visible_creative_entries(player_runtime, runtime)
+                .identity()
+    {
+        return runtime.recipe_book_icons.lock().unwrap().creative_icons(
+            matches,
+            &runtime.screen_state().creative_expanded,
+            sources,
+            || {
+                recipe_book_entries(player_runtime, runtime)
+                    .iter()
+                    .map(BookEntry::stack)
+                    .collect()
+            },
+            icon,
+        );
+    }
     let stacks = if ui_screens::furnace_book::active(player_runtime) {
         super::furnace_book::entries(player_runtime, runtime)
             .iter()

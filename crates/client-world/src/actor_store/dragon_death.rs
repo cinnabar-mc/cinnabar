@@ -27,10 +27,11 @@ impl ActorStore {
             return Vec::new();
         }
         let partial_tick = partial_tick.clamp(0.0, 1.0);
-        let mut rays = self
-            .actors
-            .values()
-            .filter_map(|actor| {
+        self.effect_members
+            .dragons
+            .iter()
+            .filter_map(|runtime| {
+                let actor = self.actors.get(runtime)?;
                 if !actor.is_dying_dragon() || actor.status.death_ticks() < 2 {
                     return None;
                 }
@@ -58,9 +59,7 @@ impl ActorStore {
                         duration_ticks: f32::from(DRAGON_DEATH_TICKS),
                     })
             })
-            .collect::<Vec<_>>();
-        rays.sort_unstable_by_key(|ray| ray.runtime_id);
-        rays
+            .collect()
     }
 }
 

@@ -66,7 +66,7 @@ pub(super) fn tick_without_travel(
     };
     next.movement = Vec3::ZERO;
     next.requested_movement = Vec3::ZERO;
-    let mut identity = sampled.identity.clone();
+    let mut identity = sampled.take_identity();
     let height = next.hitbox_height(input);
     super::inside::after_move(
         world,
@@ -134,7 +134,7 @@ pub(super) fn tick_mode(
     }
     let mut controls = controls;
     let in_water = sampled.movement.in_water;
-    let mut identity = sampled.identity.clone();
+    let mut identity = sampled.take_identity();
     let flight_ground_friction = if input.travel() == MovementMode::Flying && grounded_at_start {
         sampled.friction
     } else {
@@ -156,7 +156,7 @@ pub(super) fn tick_mode(
             );
             if input.swim_flag && in_water {
                 let rises = super::water::flight_swim_rises(world, &next, &input, &mut sampled)?;
-                identity = identity.merge(&rises.identity)?;
+                identity.merge_in_place(&rises.identity)?;
                 super::water::steer(
                     &mut next.velocity.y,
                     &input,
@@ -187,7 +187,7 @@ pub(super) fn tick_mode(
                     })
                     .transpose()?;
                 if let Some(attach) = &attach {
-                    identity = identity.merge(&attach.identity)?;
+                    identity.merge_in_place(&attach.identity)?;
                     sampled.block_samples += 1;
                 }
                 super::water::steer(
@@ -236,7 +236,7 @@ pub(super) fn tick_mode(
         input.no_clip,
         next.depenetration.player_limit(),
     )?;
-    let mut identity = identity.merge(&motion.identity)?;
+    identity.merge_in_place(&motion.identity)?;
     let pre_collision_velocity = next.velocity;
     next.position = motion.position;
     next.retain_collision_box(motion.aabb, height);
@@ -326,7 +326,7 @@ pub(super) fn tick_mode(
             &mut next.velocity,
             &mut sampled.block_samples,
         )?;
-        identity = identity.merge(&exit.identity)?;
+        identity.merge_in_place(&exit.identity)?;
     }
     super::inside::after_move(
         world,

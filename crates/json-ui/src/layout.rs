@@ -236,7 +236,7 @@ pub(crate) fn layout_reusing(
     );
     cache.leave();
     let mut output = reuse::output(&laid, env, &mut cache.placements, gated);
-    output.place_popups(root, root_size, env, state, cache);
+    output.place_popups(&laid, root_size, env, state, cache);
     (output, report)
 }
 
@@ -568,7 +568,7 @@ fn place_subtree<'a>(
         Vec::new()
     } else {
         let indexed_clip = (ctx.cull
-            && grid::is_grid(control)
+            && (grid::is_grid(control) || stack::main_axis(control) == Some(Axis::Y))
             && (allows || virtual_grid.is_some())
             && (virtual_grid.is_some()
                 || (!style.unclipped_descendant

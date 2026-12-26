@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use bitflags::bitflags;
 use sha2::{Digest, Sha256};
 
@@ -104,8 +102,7 @@ impl BlockPhysicsRecord {
 #[derive(Debug, Clone)]
 pub struct PhysicsRegistry {
     records: Box<[BlockPhysicsRecord]>,
-    sequential: Box<[usize]>,
-    hashes: HashMap<u32, usize>,
+    hashes: crate::NetworkHashIndex,
     sha256: [u8; 32],
     breg_sha256: [u8; 32],
     protocol: u32,
@@ -114,15 +111,17 @@ pub struct PhysicsRegistry {
 impl PhysicsRegistry {
     #[must_use]
     pub fn by_sequential_id(&self, id: u32) -> Option<&BlockPhysicsRecord> {
-        let index = *self.sequential.get(usize::try_from(id).ok()?)?;
-        self.records.get(index)
+        self.records.get(id as usize)
     }
 
     #[must_use]
     pub fn by_network_hash(&self, hash: u32) -> Option<&BlockPhysicsRecord> {
-        self.hashes
-            .get(&hash)
-            .and_then(|index| self.records.get(*index))
+        self.by_sequential_id(self.hashes.get(hash)?)
+    }
+
+    /// Index shared by registries derived from the same verified carrier.
+    pub fn network_hashes(&self) -> &crate::NetworkHashIndex {
+        &self.hashes
     }
 
     #[must_use]
@@ -194,6 +193,32 @@ pub fn read_physics_registry_for_protocol(
 }
 
 impl PhysicsRegistry {
+    /// Shares decoded fields with placement and caller projections before dropping the JSON.
+    /// Discard caller projections when validation fails.
+    pub fn read_with_facts(
+        preg: &[u8],
+        breg: &[u8],
+        expected_protocol: u32,
+        mut visit: impl FnMut(&RegistryRecord, &serde_json::Map<String, serde_json::Value>),
+    ) -> Result<(Box<[RegistryRecord]>, Self, crate::facts::BlockFacts), AssetError> {
+        let mut placements = Vec::new();
+        let records =
+            crate::registry::read_visiting_states(breg, expected_protocol, |record, fields| {
+                placements.push(crate::facts::BlockFacts::placement(record, fields)?);
+                visit(record, fields);
+                Ok(())
+            })?;
+        let physics = decode_physics_registry(
+            preg,
+            breg,
+            &records,
+            expected_protocol,
+            BlockRecords::Decoded,
+        )?;
+        let facts = crate::facts::BlockFacts::from_placements(&records, &placements)?;
+        Ok((records, physics, facts))
+    }
+
     /// Decodes the block registry once and the compiled physics bound to those exact records.
     pub fn read_with_blocks(
         preg: &[u8],
@@ -253,7 +278,10 @@ fn decode_physics_registry(
     let expected_digest: [u8; 32] = preg[body_len..]
         .try_into()
         .expect("trailer length was checked");
-    let actual_digest: [u8; 32] = Sha256::digest(&preg[..body_len]).into();
+    let mut digest = Sha256::new();
+    digest.update(&preg[..body_len]);
+    let actual_digest: [u8; 32] = digest.clone().finalize().into();
+    digest.update(&preg[body_len..]);
     if actual_digest != expected_digest {
         return invalid("carrier SHA-256 mismatch");
     }
@@ -288,7 +316,11 @@ fn decode_physics_registry(
         .read_exact(32, "BREG SHA-256")?
         .try_into()
         .expect("fixed digest length");
-    let actual_breg_sha: [u8; 32] = Sha256::digest(breg).into();
+    let actual_breg_sha = if std::ptr::eq(breg, crate::pinned_block_registry_bytes()) {
+        crate::pinned_world_provenance().block_registry_sha256
+    } else {
+        Sha256::digest(breg).into()
+    };
     if encoded_breg_sha != actual_breg_sha {
         return invalid("exact BREG SHA-256 mismatch");
     }
@@ -299,9 +331,13 @@ fn decode_physics_registry(
     }
 
     let mut decoded = Vec::with_capacity(count);
-    let mut sequential = vec![usize::MAX; count];
-    let mut hashes = HashMap::with_capacity(count);
-    for (index, sequential_slot) in sequential.iter_mut().enumerate() {
+    let hashes = crate::NetworkHashIndex::build(
+        records
+            .iter()
+            .map(|record| (record.network_hash, record.sequential_id)),
+    )
+    .map_err(|hash| physics_error(format!("duplicate network hash {hash:#010x}")))?;
+    for (index, identity) in records.iter().enumerate() {
         let sequential_id = reader.read_u32("sequential ID")?;
         let network_hash = reader.read_u32("network hash")?;
         let box_count = usize::from(reader.read_u8("box count")?);
@@ -327,17 +363,11 @@ fn decode_physics_registry(
         let horizontal_speed_q1e8 = reader.read_u32("horizontal speed")?;
         let vertical_speed_q1e8 = reader.read_u32("vertical speed")?;
         let fluid_height_q1e8 = reader.read_i32("fluid height")?;
-        let identity = records
-            .get(index)
-            .ok_or_else(|| physics_error("BREG identity index missing"))?;
         if sequential_id != u32::try_from(index).expect("bounded count")
             || identity.sequential_id != sequential_id
             || identity.network_hash != network_hash
         {
             return invalid(format!("record {index} identity does not match BREG"));
-        }
-        if hashes.insert(network_hash, index).is_some() {
-            return invalid(format!("duplicate network hash {network_hash:#010x}"));
         }
         let mut boxes = Vec::with_capacity(box_count);
         for box_index in 0..box_count {
@@ -372,7 +402,6 @@ fn decode_physics_registry(
         } else {
             None
         };
-        *sequential_slot = index;
         decoded.push(BlockPhysicsRecord {
             sequential_id,
             network_hash,
@@ -392,9 +421,8 @@ fn decode_physics_registry(
     }
     Ok(PhysicsRegistry {
         records: decoded.into_boxed_slice(),
-        sequential: sequential.into_boxed_slice(),
         hashes,
-        sha256: Sha256::digest(preg).into(),
+        sha256: digest.finalize().into(),
         breg_sha256: actual_breg_sha,
         protocol: expected_protocol,
     })

@@ -139,7 +139,7 @@ fn publish_overlay(
         layers::LayerPoses {
             local_runtime_id: if local { 2 } else { 1 },
             local_equipment: &input,
-            java_posed: &java_posed,
+            java_posed: &mut java_posed,
             combat_visuals: profile,
             local_emote_pose: None,
             remote_emote_poses: &Default::default(),
@@ -149,6 +149,7 @@ fn publish_overlay(
             native_pose: &state.java_hand.native_pose,
         },
         layers::LayerCaches {
+            java_poses: &mut Default::default(),
             equipment: Some(runtime),
             remote_equipment,
             layer_poses: &mut state.layer_poses,

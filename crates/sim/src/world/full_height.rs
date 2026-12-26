@@ -21,6 +21,18 @@ impl FullHeightBlocks {
         (*first..=*last).contains(&runtime_id) && self.0.binary_search(&runtime_id).is_ok()
     }
 
+    /// The same blocks under other runtime IDs, or `None` if `translate` misses one.
+    pub(super) fn translated(&self, translate: impl Fn(u32) -> Option<u32>) -> Option<Self> {
+        let mut ids = self
+            .0
+            .iter()
+            .copied()
+            .map(translate)
+            .collect::<Option<Vec<_>>>()?;
+        ids.sort_unstable();
+        Some(Self(ids.into()))
+    }
+
     pub(super) fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }

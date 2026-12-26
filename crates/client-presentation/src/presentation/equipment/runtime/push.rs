@@ -3,7 +3,7 @@
 use {
     super::{placement_cache::Placed, *},
     render_model::equipment::{
-        BoneChannels, ItemDisplay, SpriteGrip, attach_to_bone, held_block_display_for_hand,
+        BoneChannels, ItemDisplay, SpriteGrip, held_block_display_for_hand,
         held_sprite_display_for_hand,
     },
 };
@@ -133,22 +133,9 @@ impl EquipmentRuntime {
         let display = self.held_sprite_display(item, layer == LAYER_OFF_HAND, scale, |runtime| {
             runtime.held_icon_dimensions(item)
         });
-        let (Some(previous), Some(current)) = (
-            body.input.previous_bones.get(hand),
-            body.input.current_bones.get(hand),
-        ) else {
+        let Some(poses) = self.poses.held_poses(body, layer, hand, display) else {
             return;
         };
-        let (Some(previous), Some(current)) = (
-            attach_to_bone(*previous, display),
-            attach_to_bone(*current, display),
-        ) else {
-            return;
-        };
-        let poses = self
-            .poses
-            .memo
-            .share(body, layer, [&[previous], &[current]]);
         layers.push(held_glint(
             layer_presentation(body, layer, mesh, poses, location, 0),
             item,
@@ -402,22 +389,9 @@ impl EquipmentRuntime {
                 display
             }
         };
-        let (Some(previous), Some(current)) = (
-            body.input.previous_bones.get(hand),
-            body.input.current_bones.get(hand),
-        ) else {
+        let Some(poses) = self.poses.held_poses(body, layer, hand, display) else {
             return;
         };
-        let (Some(previous), Some(current)) = (
-            attach_to_bone(*previous, display),
-            attach_to_bone(*current, display),
-        ) else {
-            return;
-        };
-        let poses = self
-            .poses
-            .memo
-            .share(body, layer, [&[previous], &[current]]);
         layers.push(held_glint(
             layer_presentation(body, layer, mesh, poses, location, 0),
             item,
@@ -585,33 +559,10 @@ impl EquipmentRuntime {
                 .or_insert_with(|| bone_map(&geometry.names, &bones.names).into()),
         );
         let tint = binding.color_mask_rgb(item.dye_rgb).map_or(0, pack_tint);
-        let mut remapped = std::mem::take(&mut self.poses.armor);
-        for (poses, bones) in remapped
-            .iter_mut()
-            .zip([&body.input.previous_bones, &body.input.current_bones])
-        {
-            poses.clear();
-            poses.extend(remap_pose(&map, bones));
-        }
-        if let Some(selected) = selected
+        let posed = selected
             .as_ref()
-            .or_else(|| external.as_ref().and_then(|model| model.render.as_ref()))
-        {
-            for poses in &mut remapped {
-                for (index, pose) in poses.iter_mut().enumerate() {
-                    if selected.layer.hidden_bones.contains(&(index as u32)) {
-                        *pose = hidden_bone();
-                    } else if (map[index].is_none() || selected.off_body.contains(&(index as u32)))
-                        && let Some(authored) = selected.pose.get(index)
-                    {
-                        *pose = *authored;
-                    }
-                }
-            }
-        }
-        let [previous, current] = &remapped;
-        let poses = self.poses.memo.share(body, layer, [previous, current]);
-        self.poses.armor = remapped;
+            .or_else(|| external.as_ref().and_then(|model| model.render.as_ref()));
+        let poses = self.poses.armor_poses(body, layer, map, posed);
         let mut presentation = layer_presentation(body, layer, geometry.rig, poses, location, tint);
         let legacy = profile == render_api::CombatVisuals::Legacy112;
         if legacy {
@@ -699,13 +650,22 @@ impl EquipmentRuntime {
                 f32::from(accepts_trim(item, binding)),
             ),
         ];
-        let input = animation.worn_input(equipment, slot, &variables);
+        let mut input = animation.worn_input(equipment, slot, &variables);
         let (assets, runtime) = if from_pack {
             let pack = self.pack.as_mut().ok_or(())?;
             (Arc::clone(&pack.assets), &mut pack.attachables)
         } else {
             (Arc::clone(&self.assets), &mut self.attachables)
         };
+        if let Some(index) = assets.attachable_rig_binding(binding.attachable_identifier())
+            && let Some(clocks) = *self
+                .worn
+                .clocks
+                .entry((from_pack, index))
+                .or_insert_with(|| placement_cache::WornClocks::inspect(&assets, index))
+        {
+            clocks.apply(&mut input);
+        }
         let evaluated = runtime
             .evaluate(
                 binding.attachable_identifier(),

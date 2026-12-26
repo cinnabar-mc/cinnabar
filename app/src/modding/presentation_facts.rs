@@ -1,5 +1,121 @@
-//! Actual client frame cadence measured against monotonic wall time.
-use std::time::{Duration, Instant};
+//! Grant-scoped UI observations and frame cadence.
+use super::{ModHosts, UiPresentationResource, UiRuntimeResource};
+use bevy::{ecs::change_detection::Tick, prelude::*};
+use std::{
+    sync::{Arc, Weak},
+    time::{Duration, Instant},
+};
+
+/// Only active subscribers justify reading a native owner.
+#[derive(Default)]
+pub(super) struct Readers {
+    pub player: bool,
+    pub actors: bool,
+    pub terrain: bool,
+}
+
+impl Readers {
+    /// Includes recovering instances, which may execute on this frame.
+    pub(super) fn active(hosts: &ModHosts) -> Self {
+        let mut reads = Self::default();
+        for index in 0..hosts.host_count() {
+            let host = hosts.host(index);
+            if host.is_active() {
+                let grants = host.grants();
+                reads.player |= grants.player_state;
+                reads.actors |= grants.players || grants.entities;
+                reads.terrain |= grants.terrain;
+            }
+        }
+        reads
+    }
+}
+
+type Snapshot<K, V> = Option<(K, V)>;
+
+/// One projection per source. A new session cannot inherit the previous session's rows.
+#[derive(Default)]
+pub(super) struct Snapshots {
+    effects: Snapshot<(u64, u64), Vec<i32>>,
+    font: Weak<assets::RuntimeFontCatalog>,
+    icons: Option<Weak<client_ui::ui_runtime::presentation::ServerUiPack>>,
+    chat: Snapshot<(u64, Option<u64>), Vec<mod_host::ObservedChatMessage>>,
+    sidebar: Snapshot<(u64, u64, Tick), Option<mod_host::SidebarSnapshot>>,
+}
+
+/// Remembers empty results as well as successful projections.
+fn cached<K: PartialEq, V>(slot: &mut Snapshot<K, V>, key: K, read: impl FnOnce() -> V) -> &V {
+    if slot.as_ref().is_none_or(|(previous, _)| *previous != key) {
+        *slot = Some((key, read()));
+    }
+    &slot.as_ref().expect("initialized snapshot").1
+}
+
+impl Snapshots {
+    /// Language and icons belong to the UI, installed fonts to presentation.
+    pub(super) fn invisible(
+        &mut self,
+        ui: &UiRuntimeResource,
+        presentation: &UiPresentationResource,
+    ) -> &[i32] {
+        // A pack reload can install a font without advancing the presentation tick.
+        let font = presentation.installed_font();
+        let same_font = self
+            .font
+            .upgrade()
+            .is_some_and(|old| Arc::ptr_eq(&old, font));
+        if !same_font || self.icons.as_ref().map(Weak::as_ptr) != ui.server_ui().map(Arc::as_ptr) {
+            self.icons = ui.server_ui().map(Arc::downgrade);
+            self.font = Arc::downgrade(font);
+            self.effects = None;
+        }
+        let key = (ui.session_id(), ui.item_name_generation());
+        cached(&mut self.effects, key, || {
+            ui.invisible_effects(presentation).collect()
+        })
+    }
+
+    /// The presentation change tick also covers scoreboard owner renames.
+    pub(super) fn hud(
+        &mut self,
+        ui: &UiRuntimeResource,
+        presentation: &mut ResMut<UiPresentationResource>,
+        enabled: bool,
+    ) -> (
+        &[mod_host::ObservedChatMessage],
+        Option<&mod_host::SidebarSnapshot>,
+    ) {
+        if !enabled {
+            self.chat = None;
+            self.sidebar = None;
+            return (&[], None);
+        }
+        let key = (
+            ui.session_id(),
+            ui.scoreboards().revision(),
+            presentation.last_changed(),
+        );
+        // The row sequence includes local messages and becomes absent on clear.
+        let latest = ui.chat().observed_rows().next_back().map(|(id, _)| id);
+        let messages = cached(&mut self.chat, (ui.session_id(), latest), || {
+            chat_snapshot(ui)
+        });
+        let sidebar = cached(&mut self.sidebar, key, || {
+            presentation
+                .bypass_change_detection()
+                .sidebar_snapshot(ui)
+                .map(|(title, rows)| mod_host::SidebarSnapshot {
+                    title,
+                    rows: rows
+                        .into_iter()
+                        .map(|(label, score)| mod_host::SidebarRow { label, score })
+                        .collect(),
+                })
+        });
+        (messages, sidebar.as_ref())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct FrameRate {
     start: Option<Instant>,
@@ -51,6 +167,102 @@ pub(super) fn chat_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_reads_reuse_rows_and_clear_or_disable_drops_them() {
+        let mut world = World::new();
+        world.insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(7)));
+        world.insert_resource(UiPresentationResource(Box::new(
+            client_ui::test_support::mini_hud_presentation(),
+        )));
+        world
+            .run_system_cached(
+                |mut ui: ResMut<UiRuntimeResource>,
+                 mut presentation: ResMut<UiPresentationResource>| {
+                    let mut snapshots = Snapshots::default();
+                    ui.push_local_chat_line("one".into(), 1);
+                    snapshots.invisible(&ui, &presentation);
+                    let (chat, _) = snapshots.hud(&ui, &mut presentation, true);
+                    assert_eq!(chat[0].text, "one");
+                    let (_, allocations) = test_alloc::count(|| {
+                        snapshots.invisible(&ui, &presentation);
+                        let (chat, sidebar) = snapshots.hud(&ui, &mut presentation, true);
+                        assert_eq!(chat.len(), 1);
+                        assert!(sidebar.is_none());
+                    });
+                    assert_eq!(allocations, 0);
+
+                    ui.push_local_chat_line("two".into(), 2);
+                    assert_eq!(snapshots.hud(&ui, &mut presentation, true).0[1].text, "two");
+                    ui.clear_chat_messages();
+                    assert!(snapshots.hud(&ui, &mut presentation, true).0.is_empty());
+                    ui.push_local_chat_line("three".into(), 3);
+                    assert!(snapshots.hud(&ui, &mut presentation, false).0.is_empty());
+                    assert!(snapshots.chat.is_none() && snapshots.sidebar.is_none());
+                    assert_eq!(
+                        snapshots.hud(&ui, &mut presentation, true).0[0].text,
+                        "three"
+                    );
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn invisible_effects_follow_language_icon_and_font_replacements_within_one_tick() {
+        use client_ui::ui_runtime::presentation::{ServerUiPack, SessionGlyphSheets};
+        let mut world = World::new();
+        world.insert_resource(UiPresentationResource(Box::new(
+            client_ui::test_support::mini_hud_presentation(),
+        )));
+        world
+            .run_system_cached(|mut presentation: ResMut<UiPresentationResource>| {
+                let mut ui = UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(7));
+                let mut snapshots = Snapshots::default();
+                ui.set_server_lang(assets::ServerLangOverlay::from_layers([
+                    "potion.nightVision=§r\n",
+                ]));
+                assert!(snapshots.invisible(&ui, &presentation).is_empty());
+                ui.set_server_ui(Some(Arc::new(ServerUiPack {
+                    blank_effect_icons: [16].into(),
+                    ..Default::default()
+                })));
+                assert_eq!(snapshots.invisible(&ui, &presentation), [16]);
+                ui.set_server_lang(assets::ServerLangOverlay::from_layers([
+                    "potion.nightVision=0\n",
+                ]));
+                assert!(snapshots.invisible(&ui, &presentation).is_empty());
+
+                let blank = assets::CellGlyph {
+                    authored: true,
+                    codepoint: '0',
+                    size: [0; 2],
+                    rgba8: Arc::default(),
+                    bearing: [0; 2],
+                    advance_64: 64,
+                    draw_size_64: [0; 2],
+                };
+                ui.set_session_glyphs(Some(Arc::new(SessionGlyphSheets::new(vec![blank]))));
+                assert!(snapshots.invisible(&ui, &presentation).is_empty());
+                presentation
+                    .bypass_change_detection()
+                    .prepare_nametag_layout(&ui);
+                assert_eq!(snapshots.invisible(&ui, &presentation), [16]);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn empty_projections_are_cached_only_within_their_revision_and_session() {
+        let mut cache = None;
+        assert_eq!(cached(&mut cache, (7, 0), || None), &None::<u32>);
+        assert_eq!(
+            cached(&mut cache, (7, 0), || panic!("duplicate read")),
+            &None
+        );
+        assert_eq!(cached(&mut cache, (7, 1), || Some(3)), &Some(3));
+        assert_eq!(cached(&mut cache, (8, 1), || None), &None);
+    }
+
     #[test]
     fn cadence_uses_actual_elapsed_time_including_stalls() {
         let mut rate = FrameRate::default();

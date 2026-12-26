@@ -123,12 +123,12 @@ pub(crate) struct State {
     pub(crate) render: render::RenderState,
     drawing_policy: Option<mod_api::drawing::DrawingSession>,
     presentation_epoch: Option<u64>,
-    pub(crate) asset_files: std::collections::BTreeMap<String, Vec<u8>>,
-    declared: Declared,
+    pub(crate) asset_files: Arc<std::collections::BTreeMap<String, Vec<u8>>>,
+    declared: Arc<Declared>,
     server_policy: Arc<crate::ServerPolicy>,
-    layout: Option<HostLayout>,
+    layout: Option<Arc<HostLayout>>,
     session: Arc<SessionData>,
-    screens: ModScreens,
+    screens: Arc<ModScreens>,
     /// This callback's screen transaction, reused across writes and committed on return.
     pending_screens: Option<player_mod::ScreenTransaction>,
     /// Host calls and screen output bytes of the running callback.
@@ -181,11 +181,11 @@ impl State {
             drawing_policy: None,
             presentation_epoch: None,
             asset_files: Default::default(),
-            declared,
+            declared: Arc::new(declared),
             server_policy: Arc::default(),
             layout: None,
             session: Arc::default(),
-            screens: ModScreens::default(),
+            screens: Arc::default(),
             pending_screens: None,
             calls: 0,
             output: 0,
@@ -640,7 +640,7 @@ impl Instance {
         state.item_use_policy = item_use::ItemUsePolicy::default();
         state.gameplay_facts = Default::default();
         state.pending_screens = None;
-        state.screens = ModScreens::default();
+        state.screens = Arc::default();
         state.inventory.revoke();
         state.touch.revoke();
     }
@@ -809,7 +809,7 @@ impl Instance {
     }
 
     pub(super) fn panel(&self) -> Option<&ui::mod_panel::Panel> {
-        self.store.data().controls.panel.as_ref()
+        self.store.data().controls.panel.as_deref()
     }
     /// Installs a validated local catalog outside guest callbacks.
     pub(super) fn set_panel_bundle(
@@ -822,7 +822,7 @@ impl Instance {
         );
         self.ui_generation = self.ui_generation.wrapping_add(1);
         let controls = &mut self.store.data_mut().controls;
-        controls.panel = Some(bundle.panel.clone());
+        controls.panel = Some(Arc::new(bundle.panel.clone()));
         controls.bundle = Some(bundle);
         Ok(())
     }
@@ -882,26 +882,29 @@ impl Instance {
     /// The open container screen's layout that `screen.layout` returns; none also closes the
     /// view, as closing the container returns from it.
     pub(super) fn set_layout(&mut self, layout: Option<HostLayout>) {
-        if self.store.data().layout != layout {
-            self.ui_generation = self.ui_generation.wrapping_add(1);
-        }
         let state = self.store.data_mut();
         if layout.is_none() && state.screens.view.is_some() {
-            state.screens.view = None;
-            state.screens.data.revision += 1;
+            let screens = Arc::make_mut(&mut state.screens);
+            screens.view = None;
+            screens.data.revision += 1;
         }
-        state.layout = layout;
+        if state.layout.as_deref() != layout.as_ref() {
+            self.ui_generation = self.ui_generation.wrapping_add(1);
+            state.layout = layout.map(Arc::new);
+        }
     }
 
     /// Closes the view without the guest, as Escape does; `true` when one was open.
     pub(super) fn close_view(&mut self) -> bool {
         let screens = &mut self.store.data_mut().screens;
-        let open = screens.view.take().is_some();
-        if open {
-            self.ui_generation = self.ui_generation.wrapping_add(1);
-            screens.data.revision += 1;
+        if screens.view.is_none() {
+            return false;
         }
-        open
+        self.ui_generation = self.ui_generation.wrapping_add(1);
+        let screens = Arc::make_mut(screens);
+        screens.view = None;
+        screens.data.revision += 1;
+        true
     }
 
     pub(super) fn view_open(&self) -> bool {
@@ -948,7 +951,7 @@ impl Instance {
 
     /// Installs the installation's food table that `facts.read-item` and `facts.read-foods`
     /// report.
-    pub(super) fn set_food_catalog(&mut self, food: Option<Arc<assets::RuntimeEquipmentCatalog>>) {
+    pub(super) fn set_food_catalog(&mut self, food: Option<&Arc<assets::RuntimeEquipmentCatalog>>) {
         self.store.data_mut().facts.set_food(food);
     }
 
@@ -959,7 +962,7 @@ impl Instance {
     }
 
     /// The installation's food table, which a replacement instance inherits.
-    pub(super) fn food_catalog(&self) -> Option<Arc<assets::RuntimeEquipmentCatalog>> {
+    pub(super) fn food_catalog(&self) -> Option<&Arc<assets::RuntimeEquipmentCatalog>> {
         self.store.data().facts.food()
     }
 }

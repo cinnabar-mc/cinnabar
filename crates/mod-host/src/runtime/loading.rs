@@ -182,7 +182,7 @@ impl Instance {
             .controls
             .bundle
             .as_ref()
-            .map(|bundle| bundle.panel.clone());
+            .map(|bundle| Arc::new(bundle.panel.clone()));
         state.controls.finish_text_frame(false);
         state.controls.layout = None;
         state.controls.press = None;

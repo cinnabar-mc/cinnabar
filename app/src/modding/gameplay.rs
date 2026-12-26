@@ -357,6 +357,7 @@ impl GameplayContext<'_> {
     pub(super) fn facts(
         &self,
         input_owned: bool,
+        block_pick: Option<BlockPick>,
         camera: Option<&GlobalTransform>,
         damage_shake: Option<client_presentation::camera::actor_effects::DamageShake>,
         perspective: Option<semantic_input::PerspectiveMode>,
@@ -396,7 +397,12 @@ impl GameplayContext<'_> {
                             sprint: input.phase(semantic_input::Action::Sprint).held,
                         })
                 }),
-            block_target: input_owned.then(|| self.block_target()).flatten(),
+            block_target: block_pick
+                .filter(|_| input_owned)
+                .and_then(|pick| match pick {
+                    BlockPick::Fresh => self.block_target(),
+                    BlockPick::Shared(block) => block.map(block_center),
+                }),
             attack_held: input_owned
                 && self
                     .input
@@ -486,11 +492,7 @@ impl GameplayContext<'_> {
         ) {
             return None;
         }
-        Some(GameplayVector3 {
-            x: hit.block_pos[0] as f32 + 0.5,
-            y: hit.block_pos[1] as f32 + 0.5,
-            z: hit.block_pos[2] as f32 + 0.5,
-        })
+        Some(block_center(hit.block_pos))
     }
 
     /// Called only for a successfully committed, once-consumed current-frame delta.
@@ -507,6 +509,129 @@ impl GameplayContext<'_> {
             apply_delta(view, delta);
         }
     }
+}
+
+/// A compatible actor observation resolves both hits and misses for terrain readers.
+pub(super) enum BlockPick {
+    Fresh,
+    Shared(Option<[i32; 3]>),
+}
+
+/// Terrain imports report the cell center, independently of the ray intercept.
+fn block_center([x, y, z]: [i32; 3]) -> GameplayVector3 {
+    GameplayVector3 {
+        x: x as f32 + 0.5,
+        y: y as f32 + 0.5,
+        z: z as f32 + 0.5,
+    }
+}
+
+/// Current native ray target, including admitted range and loaded-world line of sight.
+/// Unknown input/ray/block authority stays unknown instead of becoming a target guess.
+pub(super) fn current_target(
+    context: &GameplayContext<'_>,
+    ui: &client_ui::ui_runtime::UiRuntime,
+    interaction: Option<&super::interaction::ModInteraction>,
+    block_pick: &mut BlockPick,
+) -> Option<Option<u64>> {
+    let origin = context.origin.as_deref()?;
+    let ray = origin.outbound_ray()?;
+    let world = context.world.as_deref()?;
+    let stream = world.stream()?;
+    let movement = context.movement.as_deref()?;
+    let input = context.input.as_deref()?.snapshot()?;
+    let player = context.player.as_deref()?;
+    if !movement.accepts_block_interactions()
+        || !session_world::interaction_authority::ray_is_current(
+            ray,
+            simulation_clock::identity::SessionGeneration::new(ui.session_id()),
+            stream,
+        )
+    {
+        return None;
+    }
+    let mode = gameplay::mining::protocol_input_mode(input.input_mode);
+    let caps = player.facts.game_mode_capabilities();
+    let reach = if caps.is_some_and(|caps| caps.creative_reach) {
+        gameplay::mining::creative_reach(mode)
+    } else {
+        gameplay::mining::survival_reach(mode)
+    };
+    let actor_reach = super::interaction::effective_reach(reach, interaction);
+    let attack_reach = super::interaction::effective_reach(
+        caps.map_or(
+            client_world::game_mode_capabilities::SURVIVAL_ATTACK_REACH,
+            |caps| caps.attack_reach,
+        ),
+        interaction,
+    );
+    let selection = gameplay::mining::hand_interaction_selection(player)?;
+    let observed = session_world::interaction_authority::observe_nearest_block_ray(
+        origin,
+        ui,
+        world,
+        context.collisions.as_ref()?,
+        selection,
+        player.facts.player_game_mode(),
+        (
+            mode,
+            super::interaction::block_pick_reach(reach, actor_reach),
+            (input.authority_generation, input.frame_sequence),
+            movement.position_authority_identity().1,
+        ),
+    )
+    .ok()?
+    .value;
+    let ray_origin = ray.origin().to_array();
+    let block_distance = observed.as_ref().map(|block| block.hit_distance());
+    let aim = context.aim.as_deref()?;
+    let authority = stream.authority();
+    let hit = gameplay::melee::pick_actor_by(
+        authority
+            .pick_candidates()
+            .filter(|actor| match aim.target.map(|target| target.kind) {
+                Some(client_presentation::aim_assist::TargetKind::Actor(lifetime)) => {
+                    actor.runtime_id == lifetime.runtime_id
+                }
+                Some(client_presentation::aim_assist::TargetKind::Block { .. }) => false,
+                None => true,
+            }),
+        |actor| authority.pick_hit_boxes(actor),
+        ray_origin,
+        ray.direction().to_array(),
+        actor_reach,
+    );
+    // This ray is already fenced to the UI session. Gameplay uses the clock and an
+    // unassisted player range, even when a mod has changed its actor targeting range.
+    if aim.target.is_none()
+        && actor_reach == reach
+        && caps.is_some()
+        && context
+            .clock
+            .as_ref()
+            .is_some_and(|clock| clock.session_generation() == ui.session_id())
+    {
+        let ordinary = gameplay::melee::TargetRange::for_player(caps, mode);
+        let block = observed.filter(|_| {
+            gameplay::melee::classify(hit, block_distance, ordinary)
+                == gameplay::melee::Crosshair::Block
+        });
+        *block_pick = BlockPick::Shared(block.map(|block| block.target.position));
+    }
+    Some(
+        match gameplay::melee::classify(
+            hit,
+            block_distance,
+            gameplay::melee::TargetRange::new(
+                actor_reach,
+                attack_reach,
+                caps.is_some_and(|caps| caps.creative_reach),
+            ),
+        ) {
+            gameplay::melee::Crosshair::Actor(hit) => Some(hit.runtime_id),
+            _ => None,
+        },
+    )
 }
 
 /// Selects at most K borrowed actors before constructing any guest-owned payloads.

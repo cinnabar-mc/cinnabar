@@ -308,6 +308,7 @@ fn apply_spear_variables(
             evaluator.context,
             evaluator.input,
             swing.unwrap_or(evaluator.input.attack_time),
+            evaluator.frame_inputs().alpha,
         );
     }
 }

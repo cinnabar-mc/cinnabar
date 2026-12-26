@@ -100,6 +100,7 @@ fn reference_frame(
             revision: scene.frame.revision.wrapping_add(1),
             atlas: scene.image.clone(),
             dynamic_revision: text.revision(),
+            animated: None,
             canvases: text.canvases(),
             solid: builder.solid.into(),
             overlay: builder.overlay.into(),

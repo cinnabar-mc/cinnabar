@@ -562,6 +562,12 @@ pub(crate) fn record(
         let count = scratch.capacity.min(input.count / 3 - first);
         let program = &pack.programs[pack.draws[index].program];
         let alt = super::targets::draw_reads(&pack, &pack.draws[index]).alt;
+        if state
+            .clears
+            .inputs(&pack, &state.targets, program, alt, &[])
+        {
+            state.clears.flush(encoder);
+        }
         state.targets.take_snapshots(encoder, program, alt);
         let (output, indices) = scratch.expand(
             &device,

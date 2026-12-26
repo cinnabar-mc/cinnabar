@@ -85,7 +85,14 @@ fn spear_slots_sample_the_use_fraction_and_clear_when_unequipped() {
         item_use_ticks: 1,
         ..Default::default()
     };
-    slots.apply(&mut variables, &actor, &context, &input, 0.0);
+    slots.apply(
+        &mut variables,
+        &actor,
+        &context,
+        &input,
+        0.0,
+        context.frame_alpha,
+    );
     let read = |variables: &MolangVariables, name: &str| {
         variables
             .number_at(
@@ -107,6 +114,7 @@ fn spear_slots_sample_the_use_fraction_and_clear_when_unequipped() {
         &actor,
         &ActorTickContext::default(),
         &input,
+        0.0,
         0.0,
     );
     assert!(

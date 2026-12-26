@@ -190,7 +190,7 @@ pub(super) fn climb_out(
     let (liquid, mut identity) = super::environment::contains_liquid(world, probe, samples)?;
     if !liquid {
         let occupied = super::collision::has_collision(world, probe)?;
-        identity = identity.merge(&occupied.identity)?;
+        identity.merge_in_place(&occupied.identity)?;
         if !occupied.value {
             velocity.y = f64::from(LIQUID_EXIT_VELOCITY);
         }

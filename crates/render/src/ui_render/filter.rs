@@ -31,7 +31,7 @@ pub(crate) fn is_filter_composite(batch: &UiRenderBatch) -> bool {
 }
 
 /// Whether a batch belongs to a filter group or composites one.
-fn filtered(batch: &UiRenderBatch) -> bool {
+pub(super) fn filtered(batch: &UiRenderBatch) -> bool {
     batch.filter_group.is_some() || is_filter_composite(batch)
 }
 

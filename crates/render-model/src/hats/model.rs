@@ -260,6 +260,7 @@ pub(super) fn build(
     rest_rotations.resize(parents.len(), Quat::IDENTITY);
     original.revalidate().ok()?;
     let mut rig = HatRig {
+        slot_layer: super::ACTOR_LAYER_HAT + cosmetics::slot_index(&item.slot)? as u8,
         playback,
         companion,
         geometry: original,

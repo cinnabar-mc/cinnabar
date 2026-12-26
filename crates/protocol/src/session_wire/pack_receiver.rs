@@ -74,27 +74,48 @@ impl HandoffPackReceiver {
                 return Err(invalid("handoff archive size cannot be represented"));
             }
         }
-        let archives = handoff
-            .packs
-            .iter()
-            .map(|pack| {
-                let bytes = match &pack.cache {
-                    Some(reference) => reference.read(cache_root, pack.size)?,
-                    None => Vec::new(),
-                };
-                let digest = pack.sha256.map(|expected| {
-                    let mut hash = Sha256::new();
-                    hash.update(&bytes);
-                    (hash, expected)
-                });
-                Ok(Archive {
-                    size: pack.size,
-                    bytes,
-                    digest,
-                    verified_sha256: pack.cache.as_ref().map(|reference| reference.sha256),
-                })
+        let mut archives = Vec::with_capacity(handoff.packs.len());
+        let load = |pack: &super::HandoffPack| -> Result<Archive, BridgeError> {
+            let bytes = match &pack.cache {
+                Some(reference) => reference.read(cache_root, pack.size)?,
+                None => Vec::new(),
+            };
+            let verified_sha256 = pack.cache.as_ref().map(|reference| reference.sha256);
+            // A cached body has already passed the reference digest. Keep the second
+            // declaration for the same ordered completion check as a streamed body.
+            let digest = pack.sha256.map(|expected| (Sha256::new(), expected));
+            Ok(Archive {
+                size: pack.size,
+                bytes,
+                digest,
+                verified_sha256,
             })
-            .collect::<Result<Vec<_>, BridgeError>>()?;
+        };
+        for batch in handoff.packs.chunks(2) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let [a, b] = batch
+                && a.cache.is_some()
+                && b.cache.is_some()
+            {
+                let (first, second) = std::thread::scope(|scope| {
+                    let other = std::thread::Builder::new().spawn_scoped(scope, || load(b));
+                    let first = load(a);
+                    let second = match other {
+                        Ok(worker) => worker
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                        Err(_) => load(b),
+                    };
+                    (first, second)
+                });
+                archives.push(first?);
+                archives.push(second?);
+                continue;
+            }
+            for pack in batch {
+                archives.push(load(pack)?);
+            }
+        }
         let mut receiver = Self { archives, next: 0 };
         receiver.skip_complete()?;
         Ok(receiver)
@@ -199,7 +220,9 @@ impl HandoffPackReceiver {
             // Chunks grew the buffer as they arrived; the session keeps only the archive.
             archive.bytes.shrink_to_fit();
             if let Some((hash, expected)) = &mut archive.digest {
-                let actual: [u8; 32] = std::mem::take(hash).finalize().into();
+                let actual = archive
+                    .verified_sha256
+                    .unwrap_or_else(|| std::mem::take(hash).finalize().into());
                 if actual != *expected {
                     return Err(invalid("streamed archive hash mismatch"));
                 }

@@ -1,5 +1,4 @@
 //! Fixed-tick particle trail left by a dragon fireball.
-use assets::facts::entity::NativeEntityClass;
 
 use protocol::SpawnParticleEffectEvent;
 
@@ -13,10 +12,10 @@ impl ActorStore {
         let Ok(dimension) = u8::try_from(self.dimension) else {
             return;
         };
-        for actor in self.actors.values() {
-            if actor.entity_fact.native_class != NativeEntityClass::DragonFireball {
+        for runtime in &self.effect_members.dragon_fireballs {
+            let Some(actor) = self.actors.get(runtime) else {
                 continue;
-            }
+            };
             let mut position = actor.position;
             position[1] += TRAIL_HEIGHT;
             if !position.iter().all(|component| component.is_finite()) {

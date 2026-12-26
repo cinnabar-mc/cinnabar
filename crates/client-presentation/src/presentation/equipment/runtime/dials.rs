@@ -6,7 +6,6 @@ impl EquipmentRuntime {
     /// Sets the strip frames held dials show from now on.
     pub fn set_dial_frames(&mut self, frames: inventory::DialFrames) {
         self.dial_frames = frames;
-        self.worn.frame_reaches.clear();
     }
 
     /// The session icon identity a held `item` draws: the current frame of a pack's own complete

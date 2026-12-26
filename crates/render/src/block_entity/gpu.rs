@@ -162,6 +162,7 @@ use canvases::UploadedCanvases;
 /// The vertex lists last passed to each [`VertexList::upload`], shared rather than copied.
 #[derive(Default)]
 struct UploadedLists {
+    animated: Option<Arc<render_model::block_entity::AnimatedRanges>>,
     solid: Arc<[BlockEntityVertex]>,
     overlay: Arc<[BlockEntityVertex]>,
     portal: Arc<[BlockEntityVertex]>,
@@ -286,9 +287,14 @@ pub(crate) fn prepare_resources(
         || gpu.texture_raw_views != raw_views;
     let failed = gpu.atlas_upload.failed();
     if replaced || (failed && gpu.atlas_upload.take_ready()) || (!failed && gpu.texture.is_none()) {
-        // Released first: a resized or replaced atlas never draws through the old texture.
+        // Keep the old image only for append-only growth. Shader packs still see one atlas.
+        let growing = gpu.atlas_identity == atlas.identity
+            && gpu.atlas_size[0] == atlas.size[0]
+            && gpu.atlas_size[1] < atlas.size[1]
+            && gpu.texture_raw_views == raw_views;
         shared_atlases.release(gpu.texture.as_ref());
-        let released = gpu.texture.take().is_some();
+        let released = gpu.texture.is_some();
+        let previous = gpu.texture.take().filter(|_| growing);
         gpu.view = None;
         gpu.solid.bind_group = None;
         gpu.overlay.bind_group = None;
@@ -299,9 +305,17 @@ pub(crate) fn prepare_resources(
         gpu.atlas_identity = atlas.identity;
         gpu.atlas_size = atlas.size;
         gpu.texture_raw_views = raw_views;
-        gpu.dynamic_revision = u64::MAX;
-        gpu.canvases = UploadedCanvases::default();
-        let uploaded = upload_atlas(&uploads.device, &uploads.queue, atlas, raw_views);
+        gpu.dynamic_revision = frame.dynamic_revision.wrapping_sub(1);
+        if previous.is_none() {
+            gpu.canvases = UploadedCanvases::default();
+        }
+        let uploaded = upload_atlas(
+            &uploads.device,
+            &uploads.queue,
+            atlas,
+            raw_views,
+            previous.as_ref(),
+        );
         gpu.atlas_upload
             .record(uploaded.is_some(), released.then_some(&*uploads.queue));
         if let Some((texture, view)) = uploaded {
@@ -339,33 +353,46 @@ pub(crate) fn prepare_resources(
     // retries against what the GPU still holds.
     let mut frame_published = true;
     if *frame_revision != frame.revision {
-        for (list, previous, vertices, label) in [
+        let same_layout = frame.animated.as_ref().filter(|layout| {
+            uploaded
+                .animated
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(old, layout))
+        });
+        for (list, previous, vertices, spans, label) in [
             (
                 &mut *solid,
                 &mut uploaded.solid,
                 &frame.solid,
+                same_layout.map(|layout| layout.solid.as_slice()),
                 "block-entity solid vertices",
             ),
             (
                 &mut *portal,
                 &mut uploaded.portal,
                 &frame.portal,
+                same_layout.map(|layout| layout.portal.as_slice()),
                 "portal encoded plane vertices",
             ),
             (
                 &mut *additive,
                 &mut uploaded.additive,
                 &frame.additive,
+                same_layout.map(|layout| layout.additive.as_slice()),
                 "dragon death additive vertices",
             ),
             (
                 &mut *overlay,
                 &mut uploaded.overlay,
                 &frame.overlay,
+                same_layout.map(|layout| layout.overlay.as_slice()),
                 "block-entity overlay vertices",
             ),
         ] {
-            if list.upload(previous, vertices, &uploads, label) {
+            if Arc::ptr_eq(previous, vertices) {
+                continue;
+            }
+            if list.upload_spans(previous, vertices, spans, &uploads, label) {
                 *previous = Arc::clone(vertices);
             } else {
                 frame_published = false;
@@ -385,6 +412,7 @@ pub(crate) fn prepare_resources(
         }
     }
     if *frame_revision != frame.revision || *selection_revision != selection.revision {
+        uploaded.animated = None;
         crack_scratch.clear();
         crack_scratch.extend_from_slice(&frame.crack);
         crack_scratch.extend_from_slice(&selection.highlight);
@@ -397,6 +425,7 @@ pub(crate) fn prepare_resources(
             *frame_crack_count = frame.crack.len() as u32;
             std::mem::swap(crack_scratch, &mut uploaded.crack);
             if frame_published {
+                uploaded.animated.clone_from(&frame.animated);
                 *frame_revision = frame.revision;
             }
             if selection_published {
@@ -406,12 +435,13 @@ pub(crate) fn prepare_resources(
     }
 }
 
-/// Creates the atlas, then writes its static rows only once creation succeeded.
+/// Grows the shader-visible image by device copy or installs new static artwork.
 fn upload_atlas(
     device: &RenderDevice,
     queue: &RenderQueue,
     atlas: &render_model::block_entity::BlockEntityAtlasImage,
     raw_views: crate::actor::gpu::ArtworkRawViews,
+    previous: Option<&Texture>,
 ) -> Option<(Texture, TextureView)> {
     let [width, height] = atlas.size;
     let texture = crate::gpu_allocation::texture(
@@ -427,21 +457,27 @@ fn upload_atlas(
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8UnormSrgb,
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            usage: TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC,
             texture_binding_view_dimension: None,
             view_formats: raw_views.view_formats(),
         },
     )?;
-    let bytes = atlas.static_rgba8.len() as u64;
-    crate::gpu_allocation::checked(device, "block-entity atlas upload", bytes, || {
-        write_pixels(
-            queue,
-            &texture,
-            [0, 0],
-            [width, atlas.static_height],
-            &atlas.static_rgba8,
-        );
-    })?;
+    if let Some(previous) = previous {
+        canvases::copy_pages(device, queue, previous, &texture)?;
+    } else {
+        let bytes = atlas.static_rgba8.len() as u64;
+        crate::gpu_allocation::checked(device, "block-entity atlas upload", bytes, || {
+            write_pixels(
+                queue,
+                &texture,
+                [0, 0],
+                [width, atlas.static_height],
+                &atlas.static_rgba8,
+            );
+        })?;
+    }
     let view = crate::gpu_allocation::checked(device, "block-entity atlas view", 0, || {
         texture.create_view(&TextureViewDescriptor::default())
     })?;

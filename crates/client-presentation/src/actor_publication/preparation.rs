@@ -165,6 +165,7 @@ pub fn advance_actor_frame(
         layer_poses,
         java_hand,
         java_poses,
+        body_scratch,
         hand_source,
         hand_key,
         ready_keyed,
@@ -208,6 +209,8 @@ pub fn advance_actor_frame(
             actor_clock.reset();
         }
         *skin_layers = Default::default();
+        *java_poses = Default::default();
+        *body_scratch = Default::default();
         *cape_state = Default::default();
         *hat_state = Default::default();
         *published_session = session_id;

@@ -39,28 +39,74 @@ impl ChunkStore {
         let biomes = match biomes {
             Some(mut replacement) => {
                 reuse_equal_biome_arcs(&mut replacement, old_biomes.map(Arc::as_ref));
-                Some(Arc::new(replacement))
+                match old_biomes {
+                    Some(previous) if previous.as_ref() == &replacement => {
+                        Some(Arc::clone(previous))
+                    }
+                    _ => Some(Arc::new(replacement)),
+                }
             }
             None => old_biomes.cloned(),
         };
-        let mut block_entities = match block_entities {
-            Some(replacement) => replacement.into_entities(),
-            None => old
-                .map(|chunk| std::collections::BTreeMap::clone(&chunk.block_entities))
-                .unwrap_or_default(),
-        };
-        let moving = super::pistons::report(old, self.simulation_tick, &mut block_entities);
-        if let Some(previous) = old {
-            for (&entity_key, replacement) in &mut block_entities {
-                if let Some(previous) = previous
+        let same_entities = block_entities.as_ref().is_none_or(|incoming| {
+            old.map_or(incoming.is_empty(), |chunk| {
+                incoming.entities().eq(chunk
                     .block_entities
-                    .get(&entity_key)
-                    .filter(|previous| previous.as_ref() == replacement.as_ref())
-                {
-                    *replacement = Arc::clone(previous);
+                    .iter()
+                    .map(|(&key, nbt)| (key, nbt.as_ref())))
+            })
+        });
+        if !newly_loaded
+            && same_entities
+            && match (biomes.as_ref(), old_biomes) {
+                (Some(current), Some(previous)) => Arc::ptr_eq(current, previous),
+                (None, None) => true,
+                _ => false,
+            }
+            && old.map_or(sub_chunks.is_empty(), |chunk| {
+                sub_chunks.len() == chunk.sub_chunks.len()
+                    && sub_chunks.iter().all(|(y, section)| {
+                        chunk
+                            .sub_chunks
+                            .get(y)
+                            .is_some_and(|previous| Arc::ptr_eq(previous, section))
+                    })
+            })
+        {
+            return Ok(ApplyLevelChunk {
+                block_changed: Vec::new(),
+                changed: Vec::new(),
+                dirty: Vec::new(),
+                bytes_consumed,
+                block_bytes_consumed,
+            });
+        }
+        let (block_entities, block_entity_bytes, moving) = if same_entities {
+            let entities = old
+                .map(|chunk| Arc::clone(&chunk.block_entities))
+                .unwrap_or_default();
+            (
+                entities,
+                old.map_or(0, |chunk| chunk.block_entity_bytes),
+                Vec::new(),
+            )
+        } else {
+            let mut entities = block_entities.expect("replacement differs").into_entities();
+            let moving = super::pistons::report(old, self.simulation_tick, &mut entities);
+            if let Some(previous) = old {
+                for (&entity_key, replacement) in &mut entities {
+                    if let Some(previous) = previous
+                        .block_entities
+                        .get(&entity_key)
+                        .filter(|previous| previous.as_ref() == replacement.as_ref())
+                    {
+                        *replacement = Arc::clone(previous);
+                    }
                 }
             }
-        }
+            let bytes = entities.values().map(|entity| entity.bytes().len()).sum();
+            (Arc::new(entities), bytes, moving)
+        };
 
         let ys = old
             .into_iter()
@@ -83,6 +129,8 @@ impl ChunkStore {
         let collision_changed = !block_changed.is_empty();
         let revision = if newly_loaded || collision_changed {
             Some(self.collision_revision_allocator.allocate()?)
+        } else if same_entities {
+            None
         } else {
             self.reserve_actor_replacement(
                 key,
@@ -109,11 +157,8 @@ impl ChunkStore {
                     )
                 },
                 biomes,
-                block_entity_bytes: block_entities
-                    .values()
-                    .map(|entity| entity.bytes().len())
-                    .sum(),
-                block_entities: Arc::new(block_entities),
+                block_entity_bytes,
+                block_entities,
             });
         match column {
             Some(column) => self.chunks.insert_column(&mut self.content, key, column),

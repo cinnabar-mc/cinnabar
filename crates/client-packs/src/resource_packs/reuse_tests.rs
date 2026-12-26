@@ -629,7 +629,7 @@ fn composing_globals_preserves_unchanged_compiled_payloads() {
         Some(&joined),
     );
     let fresh = super::super::prepare_validated_application(composed, joined.inputs.clone());
-    assert_eq!(recompiled(&joined, &reused), ["language", "sounds"]);
+    assert_eq!(recompiled(&joined, &reused), ["language"]);
     assert!(same(&joined.item_icons, &reused.item_icons));
     assert_eq!(payload_fingerprint(&reused), payload_fingerprint(&fresh));
     for application in [&reused, &fresh] {
@@ -647,6 +647,15 @@ fn composing_globals_preserves_unchanged_compiled_payloads() {
                 .unwrap()
         );
     }
+
+    let audio = files_pack(&[("sounds/beep.OgG", b"waveform")]).shared_stack();
+    let with_audio = super::super::prepare_changed_application(
+        &CompiledStacks::new(),
+        Arc::new(ValidatedPackStack::compose(&audio, stack(&joined)).unwrap()),
+        joined.inputs.clone(),
+        Some(&joined),
+    );
+    assert_eq!(recompiled(&joined, &with_audio), ["sounds"]);
 }
 
 // A join compiles on as many threads as the world workers, which idle until its world exists,

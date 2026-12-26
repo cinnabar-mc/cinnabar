@@ -21,6 +21,55 @@ mod scrollbar;
 mod sign_over;
 
 #[test]
+fn idle_container_and_chat_leave_frame_inputs_unchanged_until_the_pointer_moves() {
+    use crate::ui_runtime::{drive_chat_keyboard_input, drive_chat_ui_actions};
+    use client_state::PlayerRuntime;
+
+    let (mut app, window) = ordered::personal_app(2);
+    app.init_resource::<bevy::input::touch::Touches>()
+        .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
+        .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
+        .init_resource::<client_state::SemanticInputSnapshot>()
+        .init_resource::<session_world::ClientWorld>()
+        .add_systems(
+            Update,
+            drive_chat_ui_actions.before(drive_chat_keyboard_input),
+        );
+    let ticks = |app: &App| {
+        let world = app.world();
+        [
+            world.resource_ref::<UiRuntimeResource>().last_changed(),
+            world
+                .resource_ref::<UiPresentationResource>()
+                .last_changed(),
+            world.resource_ref::<PlayerRuntime>().last_changed(),
+        ]
+    };
+    for chat in [false, true] {
+        if chat {
+            app.world_mut()
+                .resource_scope(|world, mut player: Mut<PlayerRuntime>| {
+                    world
+                        .resource_mut::<UiRuntimeResource>()
+                        .open_chat(&mut player);
+                });
+        }
+        app.update();
+        let resting = ticks(&app);
+        app.update();
+        assert_eq!(ticks(&app), resting);
+        ordered::point_at(&mut app, window, if chat { 0 } else { 1 });
+        app.update();
+        let moved = ticks(&app);
+        assert_eq!(moved[0] != resting[0], !chat);
+        assert_eq!(moved[1] != resting[1], chat);
+        assert_eq!(moved[2], resting[2]);
+        app.update();
+        assert_eq!(ticks(&app), moved);
+    }
+}
+
+#[test]
 fn mouse_back_preserves_an_earlier_inventory_click_in_the_same_frame() {
     use bevy::input::mouse::MouseButtonInput;
     let (mut app, window) = ordered::personal_app(2);

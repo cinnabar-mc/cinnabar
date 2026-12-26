@@ -219,7 +219,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     super::super::layers::LayerPoses {
                         local_runtime_id: 1,
                         local_equipment: &local_equipment,
-                        java_posed: &bodies.java_posed,
+                        java_posed: &mut bodies.java_posed,
                         combat_visuals: Default::default(),
                         local_emote_pose: None,
                         remote_emote_poses: &bodies.remote_emote_poses,
@@ -229,6 +229,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                         remote_skin_layers: &bodies.remote_skin_layers,
                     },
                     super::super::layers::LayerCaches {
+                        java_poses: &mut java_poses,
                         layer_poses: &mut layer_poses,
                         equipment: None,
                         remote_equipment: &mut bodies.remote_equipment,

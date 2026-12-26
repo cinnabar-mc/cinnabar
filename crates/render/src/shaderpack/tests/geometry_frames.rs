@@ -8,7 +8,7 @@ fn native_depth_does_not_replace_pack_depth_before_translucent() {
         eprintln!("missing fixture: native GPU adapter for the shader pack frame");
         return;
     };
-    let (_, bytes) = render_frame_options(
+    let (pack, bytes) = render_frame_options(
         &gpu,
         &[
             ("gbuffers_basic.vsh", PASS_VERTEX),
@@ -26,6 +26,7 @@ fn native_depth_does_not_replace_pack_depth_before_translucent() {
         false,
         true,
     );
+    assert!(pack.float_depths[1]);
     assert_pixels(&bytes, |_| [255; 3]);
 }
 
@@ -91,6 +92,7 @@ fn geometry_pack_fallback_samples_the_copied_depth_with_compatible_bindings() {
         false,
     );
     assert!(!pack.draws.is_empty(), "fixture must load geometry draws");
+    assert_eq!(pack.float_depths, [false; 3]);
     assert_pixels(&bytes, |_| [255; 3]);
 }
 
@@ -123,7 +125,7 @@ fn custom_uniform_alias_receives_the_smoothed_scene_depth() {
 
 #[test]
 fn geometry_draws_refresh_custom_image_feedback_before_opening_the_pass() {
-    use crate::shaderpack::frame_geometry::open_kind;
+    use crate::shaderpack::frame_geometry::ActiveGeometryPass;
     let Some(gpu) = gpu() else {
         eprintln!("missing fixture: native GPU adapter for the shader pack frame");
         return;
@@ -169,16 +171,21 @@ fn geometry_draws_refresh_custom_image_feedback_before_opening_the_pass() {
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     let depth = state.targets.geometry_depth.as_ref().unwrap().view.clone();
     let extent = state.targets.screen_size;
-    drop(
-        open_kind(
-            &mut encoder,
-            &mut state,
-            crate::shaderpack::draws::DrawKind::TerrainSolid,
-            0,
-            Some((&depth, extent)),
-        )
-        .unwrap(),
-    );
+    let device = bevy::render::renderer::RenderDevice::from(gpu.device.clone());
+    {
+        let mut passes = ActiveGeometryPass::new(&mut encoder, &device);
+        for _ in 0..2 {
+            passes
+                .open(
+                    &mut state,
+                    crate::shaderpack::draws::DrawKind::TerrainSolid,
+                    0,
+                    Some((&depth, extent)),
+                )
+                .unwrap();
+        }
+        assert_eq!(passes.opened, 2, "each feedback snapshot closes the pass");
+    }
     let source = &state.targets.image_snapshots[0].as_ref().unwrap().view;
     let pipeline = &pack
         .host
@@ -300,4 +307,34 @@ fn pack_final_replaces_only_its_camera_viewport() {
             assert_eq!(&pixel[..3], &expected, "pixel {x},{y}");
         }
     }
+}
+
+#[test]
+fn first_read_and_partial_write_both_see_their_clear_colour() {
+    let Some(gpu) = gpu() else {
+        eprintln!("missing fixture: native GPU adapter for the shader pack frame");
+        return;
+    };
+    let partial = "#version 120
+        /* DRAWBUFFERS:5 */
+        const vec4 colortex5ClearColor = vec4(1.0, 0.0, 0.0, 1.0);
+        uniform sampler2D colortex5;
+        void main() {
+            if (gl_FragCoord.y < 2.0) discard;
+            gl_FragData[0] = vec4(0.0, texture2D(colortex5, vec2(0.5)).r, 0.0, 1.0);
+        }";
+    let (_, bytes) = render_frames(
+        &gpu,
+        &[
+            ("composite.vsh", PASS_VERTEX),
+            ("composite.fsh", partial),
+            ("final.vsh", PASS_VERTEX),
+            ("final.fsh", SHOW_5),
+        ],
+        2,
+    );
+    assert_pixels(
+        &bytes,
+        |row| if row < 2 { [0, 255, 0] } else { [255, 0, 0] },
+    );
 }

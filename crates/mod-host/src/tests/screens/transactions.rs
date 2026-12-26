@@ -165,8 +165,7 @@ fn rejected_writes_preserve_earlier_successes_and_allow_later_writes() {
 fn aggregate_value_failure_rolls_back_only_the_rejected_entry() {
     let mut state = state();
     for index in 0..MAX_UI_VALUES - 1 {
-        state
-            .screens
+        Arc::make_mut(&mut state.screens)
             .data
             .set_value(format!("#v{index}"), host_screen::Value::Integer(0));
     }
@@ -194,8 +193,7 @@ fn aggregate_value_failure_rolls_back_only_the_rejected_entry() {
 fn collection_replacement_at_the_aggregate_limit_survives_a_rejected_addition() {
     let mut state = state();
     for index in 0..MAX_COLLECTIONS - 1 {
-        state
-            .screens
+        Arc::make_mut(&mut state.screens)
             .data
             .set_collection(format!("items{index}"), rows(0));
     }
@@ -249,8 +247,7 @@ fn invalid_collection_replacements_preserve_the_accepted_rows() {
 fn aggregate_text_failure_preserves_edit_revisions_and_focus_order() {
     let mut state = state();
     for index in 0..MAX_UI_VALUES - 1 {
-        state
-            .screens
+        Arc::make_mut(&mut state.screens)
             .data
             .set_text(format!("edit{index}"), "old".into());
     }
@@ -286,8 +283,7 @@ fn denied_only_callbacks_reuse_scratch_without_publishing_output() {
         state.set_overlay(Some("ui/unknown.json".into()))
     });
     for index in 0..MAX_UI_VALUES {
-        state
-            .screens
+        Arc::make_mut(&mut state.screens)
             .data
             .set_value(format!("#v{index}"), host_screen::Value::Integer(0));
     }
@@ -403,7 +399,7 @@ fn retained_screens() -> ModScreens {
 #[test]
 fn repeated_scalar_writes_reuse_untouched_map_entries() {
     let mut state = state();
-    state.screens = retained_screens();
+    state.screens = Arc::new(retained_screens());
     state
         .set_value("#counter".into(), ui::Value::Integer(0))
         .unwrap()
@@ -463,8 +459,8 @@ fn equivalent(
 #[test]
 fn staged_output_matches_clone_per_write_with_a_large_retained_collection() {
     let mut state = state();
-    state.screens = retained_screens();
-    state.layout = Some(host_screen::ScreenLayout {
+    state.screens = Arc::new(retained_screens());
+    state.layout = Some(Arc::new(host_screen::ScreenLayout {
         screen: "inventory".into(),
         size: host_screen::GuiSize {
             width: 480.0,
@@ -474,9 +470,16 @@ fn staged_output_matches_clone_per_write_with_a_large_retained_collection() {
         gui: Rect::default(),
         exclusions: vec![],
         view: None,
-    });
+    }));
+    let frozen = state.frame_transaction();
+    assert!(Arc::ptr_eq(
+        state.layout.as_ref().unwrap(),
+        frozen.layout.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(&state.screens, &frozen.screens));
+    drop(frozen);
     let committed = state.screens.clone();
-    let mut expected = committed.clone();
+    let mut expected = (*committed).clone();
     equivalent(
         &mut state,
         &mut expected,
@@ -545,7 +548,7 @@ fn callbacks_commit_once_reset_budgets_and_discard_trapped_screens() {
             (func (export "frame") (canon lift (core func $i "frame"))))"#,
         initial.grants,
         String::new(),
-        initial.declared,
+        Arc::unwrap_or_clone(initial.declared),
         None,
     )
     .unwrap();

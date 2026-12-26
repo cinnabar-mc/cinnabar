@@ -6,8 +6,8 @@ use std::sync::{Arc, OnceLock};
 
 use assets::RuntimeFontCatalog;
 use json_ui::{
-    BindState, DataSource, EmptyLibrary, FormRender, LayoutEnv, MeasureCache, ResolvedControl,
-    Scalar, ViewState,
+    BindState, CollectionItem, DataSource, EmptyLibrary, FormRender, LayoutEnv, MeasureCache,
+    ResolvedControl, Scalar, ViewState,
 };
 use serde_json::{Value, json};
 pub(super) mod paint;
@@ -25,7 +25,8 @@ const STRIP_COLOR: [u8; 4] = [80, 80, 80, 144];
 const INSET: f64 = 2.0;
 const STRIP_PADDING: f64 = 1.0;
 const COLUMN_GAP: f64 = 8.0;
-const MAX_LINES_PER_COLUMN: usize = 40;
+pub(super) const MAX_LINES_PER_COLUMN: usize = 40;
+const ROWS: &str = "debug_lines";
 /// Protect the position column when an unusually long GPU or driver name needs
 /// truncation. Short right columns still give unused space back to the left.
 const LEFT_COLUMN_SHARE: f64 = 0.6;
@@ -45,6 +46,9 @@ pub(super) struct OverlayCache {
     laid: Option<LaidOverlay>,
     font: Option<Arc<RuntimeFontCatalog>>, // the font `measures` were taken with
     widths: [Vec<f64>; 2],
+    rows: Vec<Arc<CollectionItem>>,
+    #[cfg(test)]
+    pub(super) rebuilt_rows: usize,
     pub(super) painted: PaintedOverlay,
     /// Bind+layout passes run, for cache tests.
     #[cfg(test)]
@@ -138,9 +142,23 @@ pub(super) fn render<'a>(
         .as_ref()
         .filter(|_| same_frame)
         .map(|laid| &laid.lines);
-    let data = Arc::new(data_source(lines, root, env, previous, &mut cache.widths));
+    let (data, _rebuilt) = data_source(
+        lines,
+        root,
+        env,
+        previous,
+        &mut cache.widths,
+        &mut cache.rows,
+    );
+    #[cfg(test)]
+    {
+        cache.rebuilt_rows = _rebuilt;
+    }
+    let data = Arc::new(data);
+    let mut displayed = DebugLines::default();
     let bound = match cache.laid.take() {
         Some(laid) => {
+            displayed = laid.lines;
             let mut bound = laid.render.bound;
             if !same_frame {
                 cache.measures = MeasureCache::default();
@@ -169,10 +187,24 @@ pub(super) fn render<'a>(
         let _span = tracing::info_span!("ui.f3.layout").entered();
         json_ui::render_bound_cached(bound, root, env, &ViewState::default(), &mut cache.measures)
     };
+    let limit = visible::row_limit(root);
+    for (saved, column) in [
+        (&mut displayed.left, &lines.left),
+        (&mut displayed.right, &lines.right),
+    ] {
+        saved.resize_with(column.len().min(limit), String::new);
+        for (old, new) in saved.iter_mut().zip(column) {
+            let text = bounded_visible_text(new);
+            if old.as_str() != text {
+                old.clear();
+                old.push_str(text);
+            }
+        }
+    }
     &cache
         .laid
         .insert(LaidOverlay {
-            lines: lines.clone(),
+            lines: displayed,
             layout,
             render,
         })
@@ -186,7 +218,8 @@ fn data_source(
     env: &LayoutEnv,
     previous: Option<&DebugLines>,
     widths: &mut [Vec<f64>; 2],
-) -> DataSource {
+    rows: &mut Vec<Arc<CollectionItem>>,
+) -> (DataSource, usize) {
     #[cfg(feature = "tracy")]
     let _span = tracing::info_span!("ui.f3.bindings_measure").entered();
     let row_limit = visible::row_limit(root);
@@ -221,19 +254,44 @@ fn data_source(
     let mut limits = [natural[0].min(available * LEFT_COLUMN_SHARE), 0.0];
     limits[1] = natural[1].min(available - limits[0]);
     limits[0] = natural[0].min(available - limits[1]);
-    let mut data = DataSource::new();
-    data.set_strict(true);
+    let mut rebuilt = 0;
+    if rows.is_empty() {
+        rows.resize(
+            columns.len() * MAX_LINES_PER_COLUMN,
+            Arc::new(CollectionItem::default()),
+        );
+    }
     for (column_index, column) in columns.into_iter().enumerate() {
-        for (index, line) in column.iter().take(row_limit).enumerate() {
-            let width = widths[column_index][index].min(limits[column_index]);
-            let name = format!("#debug_{column_index}_{index}");
-            let visible = !line.is_empty() && width > 2.0 * STRIP_PADDING;
-            data.set_global(format!("{name}_visible"), Scalar::Bool(visible));
-            data.set_global(format!("{name}_width"), Scalar::Num(width));
-            data.set_global(name, Scalar::Text(bounded_visible_text(line).to_owned()));
+        for index in 0..MAX_LINES_PER_COLUMN {
+            let row = &mut rows[column_index * MAX_LINES_PER_COLUMN + index];
+            let width = widths[column_index]
+                .get(index)
+                .copied()
+                .unwrap_or_default()
+                .min(limits[column_index]);
+            let text = column
+                .get(index)
+                .filter(|_| index < row_limit)
+                .map_or("", |line| bounded_visible_text(line));
+            if row.values.get("#width") == Some(&Scalar::Num(width))
+                && matches!(row.values.get("#line"), Some(Scalar::Text(old)) if old == text)
+            {
+                continue;
+            }
+            let visible = !text.is_empty() && width > 2.0 * STRIP_PADDING;
+            *row = Arc::new(
+                CollectionItem::default()
+                    .with("#shown", Scalar::Bool(visible))
+                    .with("#width", Scalar::Num(width))
+                    .with("#line", Scalar::Text(text.to_owned())),
+            );
+            rebuilt += 1;
         }
     }
-    data
+    let mut data = DataSource::new();
+    data.set_strict(true);
+    data.set_shared_rows(ROWS, Arc::from(rows.as_slice()));
+    (data, rebuilt)
 }
 
 /// Resolve once; changing diagnostics flow through bindings, with no direct
@@ -249,7 +307,7 @@ fn template() -> &'static Arc<ResolvedControl> {
             "overlay": {
                 "type": "panel", "size": ["100%", "100%"],
                 "anchor_from": "top_left", "anchor_to": "top_left",
-                "clips_children": true, "controls": controls
+                "clips_children": true, "collection_name": ROWS, "controls": controls
             }
         });
         let mut catalog = json_ui::Catalog::default();
@@ -268,17 +326,23 @@ fn template() -> &'static Arc<ResolvedControl> {
 
 fn row(column: usize, index: usize) -> Value {
     let name = format!("debug_{column}_{index}");
-    let binding = format!("#{name}");
+    let binding = |source: &str, target: &str| {
+        json!({
+            "binding_type":"collection", "binding_collection_name":ROWS,
+            "binding_name":source, "binding_name_override":target
+        })
+    };
     let right = column == 1;
     let anchor = if right { "top_right" } else { "top_left" };
     json!({
         (name): {
             "type": "panel", "size": [0, LINE_HEIGHT], "visible": false,
+            "collection_index": column * MAX_LINES_PER_COLUMN + index,
             "anchor_from": anchor, "anchor_to": anchor,
             "offset": [if right { -INSET } else { INSET }, INSET + index as f64 * LINE_HEIGHT],
             "bindings": [
-                {"binding_name": format!("{binding}_visible"), "binding_name_override": "#visible"},
-                {"binding_name": format!("{binding}_width"), "binding_name_override": "#size_binding_x_absolute"}
+                binding("#shown", "#visible"),
+                binding("#width", "#size_binding_x_absolute")
             ],
             "controls": [
                 {"strip": {"type": "image", "size": ["100%", "100%"],
@@ -288,10 +352,10 @@ fn row(column: usize, index: usize) -> Value {
                 // clip per row, lets all strips share one draw and all text another.
                 {"line": {"type": "label", "layer": 1, "size": [format!("100% - {}px", 2.0 * STRIP_PADDING), "100%"],
                     "anchor_from": "top_left", "anchor_to": "top_left", "offset": [STRIP_PADDING, 0],
-                    "text": binding, "color": [1, 1, 1], "shadow": false,
+                    "text": "#text", "color": [1, 1, 1], "shadow": false,
                     "localize": false, "hide_hyphen": true,
                     "text_alignment": if right { "right" } else { "left" },
-                    "bindings": [{"binding_name": binding}]}}
+                    "bindings": [binding("#line", "#text")]}}
             ]
         }
     })

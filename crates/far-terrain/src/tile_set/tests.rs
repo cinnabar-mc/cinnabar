@@ -1,5 +1,5 @@
 use super::*;
-use crate::{MaterialId, Versioned};
+use crate::{MaterialId, SurfaceColumn, Versioned};
 
 /// Tiles built as they are dispatched, for the next update to collect.
 fn inline_tiles() -> FarTiles {
@@ -140,12 +140,11 @@ fn resumed_gathers_preserve_the_mesh() {
     let mut resolver = SurfaceResolver::new(&palette);
     let mut surface =
         |encoded: &EncodedSummary| resolver.column(&ColumnSummary::decode(&encoded.bytes).unwrap());
-    let decoded: Vec<_> = gather
+    let decoded = gather
         .columns
         .into_iter()
-        .map(|(pos, encoded)| (pos, surface(&encoded)))
-        .collect();
-    let resumed = mesh_tile(&TileGrid::build(key, &decoded));
+        .map(|(pos, encoded)| (pos, surface(&encoded)));
+    let resumed = mesh_tile(&TileGrid::reduce(key, decoded));
     let [x, z] = key.origin().map(|block| block / COLUMN_SIDE as i32);
     let side = key.width_blocks() / COLUMN_SIDE as i32;
     let expected: Vec<_> = (z - 1..=z + side)
@@ -782,4 +781,72 @@ fn empty_tiles_still_stop_at_the_gather_column_budget() {
         "expected budget-capped progress across empty tiles, settled {settled}/40"
     );
     assert!(tiles.gathering.is_some(), "paused mid-tile at the budget");
+}
+
+/// The tile decoder accepts the encoder's planes and rejects a stale content hash.
+#[test]
+fn tile_decode_checks_original_planes() {
+    let summary = flat();
+    let mut encoded = summary.encode();
+    assert_eq!(ColumnSummary::decode_verified(&encoded), Some(summary));
+    encoded.hash ^= 1;
+    assert_eq!(ColumnSummary::decode_verified(&encoded), None);
+}
+
+/// A new view with identical coverage preserves the published tile revision.
+#[test]
+fn unchanged_selection_keeps_revision() {
+    let mut tiles = inline_tiles();
+    let view = TileView {
+        centre: [8.0, 8.0],
+        near_blocks: 64.0,
+        settled_blocks: 64.0,
+        skip_blocks: 0.0,
+        far_blocks: 448.0,
+    };
+    tiles.set_view(view);
+    assert!(!tiles.selected.is_empty());
+    let before = tiles.revision();
+    tiles.set_view(TileView {
+        skip_blocks: 1.0,
+        ..view
+    });
+    assert_eq!(tiles.revision(), before);
+    tiles.set_view(TileView {
+        centre: [2048.0, 0.0],
+        ..view
+    });
+    assert!(tiles.revision() > before);
+}
+
+#[test]
+fn corner_changes_skip_the_diagonal_and_near_work_paces_builds() {
+    let (tx, rx) = unbounded();
+    let mut tiles =
+        FarTiles::new(MAX_TILE_BUILDS, move |job| tx.send(job).unwrap()).with_near_work(|| true);
+    let mut store = SummaryStore::new(usize::MAX);
+    for x in -1..=0 {
+        for z in -1..=0 {
+            let key = TileKey { level: 0, x, z };
+            tiles.selected.insert(key, Tile::default());
+            store.admit(key.columns().next().unwrap(), &flat());
+        }
+    }
+    tiles.mark_changed(&[ColumnPos::new(0, 0)]);
+    assert_eq!(tiles.selected.values().filter(|tile| tile.dirty).count(), 3);
+    assert!(
+        !tiles.selected[&TileKey {
+            level: 0,
+            x: -1,
+            z: -1
+        }]
+            .dirty
+    );
+    let now = Instant::now();
+    tiles.update(&mut store, now);
+    tiles.update(&mut store, now);
+    assert_eq!(rx.len(), 1);
+    tiles.near_work = || false;
+    tiles.update(&mut store, now);
+    assert_eq!(rx.len(), tiles.selected.len().min(MAX_TILE_BUILDS));
 }

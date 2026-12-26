@@ -161,6 +161,7 @@ pub struct ContainerScreen {
     resolves: usize,
     bindings: bindings::Projection,
     paint: bindings::Paint,
+    pending_feedback: bool,
     /// Immutable creative rows reused across hover and scroll frames.
     book: Option<recipe_book::BookCache>,
     furnace: Option<furnace_book::FurnaceBookCache>,
@@ -189,6 +190,11 @@ pub struct ContainerInput<'a> {
 }
 
 impl ContainerScreen {
+    /// Animation state of the last visible paint.
+    pub fn retained_paint(&self) -> Option<&ui_engine::engine::RetainedPaint> {
+        (!self.pending_feedback).then_some(&self.paint.retained)
+    }
+
     /// Shares container data and layout preparation between prewarming and visible painting. A
     /// failed paint leaves `frame` as it was.
     fn render(
@@ -328,7 +334,7 @@ impl ContainerScreen {
             cache.as_ref().map(|cached| Arc::as_ptr(&cached.resolved))
         };
         let before = resolved(cache);
-        let retain = tooltip.is_none() && overlay.is_empty() && edit.is_none();
+
         let paints = self.paint.retained.paints;
         let baseline = engine.base_catalog();
         let drawn = {
@@ -343,19 +349,16 @@ impl ContainerScreen {
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
                 )
             };
-            if retain {
-                let reusable = self.paint.matches(icons, id_aux, dynamic_renderer);
-                engine.draw_retained(
-                    &mut self.paint.retained,
-                    reusable,
-                    art,
-                    &mut paint_frame,
-                    draw,
-                )
-            } else {
-                self.paint.retained.forget();
-                engine.draw(art, &mut paint_frame, draw)
-            }
+            let reusable = self
+                .paint
+                .matches(&icons[..base_icons], id_aux, dynamic_renderer);
+            engine.draw_retained(
+                &mut self.paint.retained,
+                reusable,
+                art,
+                &mut paint_frame,
+                draw,
+            )
         };
         frame.renderers = caller;
         icons.truncate(base_icons);
@@ -370,6 +373,8 @@ impl ContainerScreen {
             frame.nodes.truncate(rollback.0);
             *frame.next = rollback.1;
         } else if let Some(cached) = cache {
+            self.pending_feedback =
+                cached.data.is_none() || cached.binding.has_pending_visibility();
             cached.live = true;
         }
         drawn

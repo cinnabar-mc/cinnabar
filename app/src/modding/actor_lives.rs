@@ -5,22 +5,24 @@ use std::sync::Arc;
 
 const _: () = assert!(MAX_ACTOR_LIVES == client_world::MAX_ACTOR_LIVES);
 
-/// Refills `published` with every admitted actor's life in `authority`, sorted by runtime ID,
-/// and shares it with this frame's mods. Hosts release it after their callbacks, so the next
-/// frame reuses its allocation.
-pub(super) fn publish(
-    published: &mut Arc<Vec<ActorLifeObservation>>,
-    authority: Option<&client_world::WorldAuthority>,
-) -> Arc<Vec<ActorLifeObservation>> {
-    if Arc::get_mut(published).is_none() {
-        *published = Arc::default();
-    }
-    let lives = Arc::get_mut(published).expect("a fresh publication is unshared");
-    lives.clear();
-    if let Some(authority) = authority {
-        lives.extend(
+/// Life revisions in store order let ordinary movement skip the sort. A revival can change
+/// the dead flag without changing its revision.
+#[derive(Default)]
+pub(super) struct Lives {
+    input: Vec<ActorLifeObservation>,
+    published: Arc<Vec<ActorLifeObservation>>,
+}
+
+impl Lives {
+    /// Rebuilds the sorted publication only when the admitted rows differ.
+    pub(super) fn publish(
+        &mut self,
+        authority: Option<&client_world::WorldAuthority>,
+    ) -> Arc<Vec<ActorLifeObservation>> {
+        let rows = || {
             authority
-                .actor_lives()
+                .into_iter()
+                .flat_map(|authority| authority.actor_lives())
                 .take(MAX_ACTOR_LIVES)
                 .map(|(actor, life)| ActorLifeObservation {
                     runtime_id: actor.runtime_id,
@@ -29,11 +31,20 @@ pub(super) fn publish(
                         life: life.life,
                         dead: life.dead,
                     },
-                }),
-        );
-        lives.sort_unstable_by_key(|observed| observed.runtime_id);
+                })
+        };
+        if !rows().eq(self.input.iter().copied()) {
+            self.input.clear();
+            self.input.extend(rows());
+            if Arc::get_mut(&mut self.published).is_none() {
+                self.published = Arc::default();
+            }
+            let lives = Arc::get_mut(&mut self.published).expect("unshared publication");
+            lives.clone_from(&self.input);
+            lives.sort_unstable_by_key(|observed| observed.runtime_id);
+        }
+        Arc::clone(&self.published)
     }
-    Arc::clone(published)
 }
 
 #[cfg(test)]
@@ -108,8 +119,8 @@ mod tests {
                 [1_000. * runtime_id as f32, 64., 0.],
             );
         }
-        let mut published = Arc::default();
-        let lives = publish(&mut published, Some(stream.authority()));
+        let mut published = Lives::default();
+        let lives = published.publish(Some(stream.authority()));
         assert_eq!(
             lives
                 .iter()
@@ -121,10 +132,18 @@ mod tests {
             == (observed.runtime_id.is_multiple_of(2))
             && !observed.life.dead));
         let first = lives[0].life;
+        assert!(Arc::ptr_eq(
+            &lives,
+            &published.publish(Some(stream.authority()))
+        ));
         drop(lives);
-        let reused = Arc::as_ptr(&published);
-        publish(&mut published, Some(stream.authority()));
-        assert_eq!(Arc::as_ptr(&published), reused, "released lives are reused");
+        let reused = Arc::as_ptr(&published.published);
+        published.publish(Some(stream.authority()));
+        assert_eq!(
+            Arc::as_ptr(&published.published),
+            reused,
+            "released lives are reused"
+        );
 
         stream
             .submit(
@@ -138,11 +157,14 @@ mod tests {
                 )),
             )
             .unwrap();
-        let lives = publish(&mut published, Some(stream.authority()));
+        let old = Arc::clone(&published.published);
+        let lives = published.publish(Some(stream.authority()));
+        assert!(!Arc::ptr_eq(&old, &lives));
+        assert_eq!(old[0].life, first);
         assert_eq!(lives[0].runtime_id, 2);
         assert!(lives[0].life.dead);
         assert_ne!(lives[0].life.life, first.life, "a death starts a new life");
         drop(lives);
-        assert!(publish(&mut published, None).is_empty());
+        assert!(published.publish(None).is_empty());
     }
 }

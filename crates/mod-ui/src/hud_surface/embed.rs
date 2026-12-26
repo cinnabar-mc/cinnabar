@@ -82,6 +82,10 @@ fn selected(data: &BTreeMap<String, Value>) -> Option<&str> {
 }
 
 impl Embeds {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
     /// Prepares the controls of shown embedding nodes after the panel's layout.
     #[expect(
         clippy::too_many_arguments,

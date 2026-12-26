@@ -50,6 +50,9 @@ pub(super) struct ModPanel {
     open: bool,
     catalog: Option<Arc<Catalog>>,
     screen: CachedScreen,
+    paint: ui_engine::engine::RetainedPaint,
+    settled: bool,
+    painted_world: ui_engine::engine::glass::Backdrop,
     frame: Option<EngineFrame>,
     /// Unresolved regions whose item actions are captured in the last frame.
     collection_hits: Option<Weak<[json_ui::HitRegion]>>,
@@ -224,6 +227,9 @@ impl ModUi {
                 open: false,
                 catalog: prepared.as_ref().map(|route| Arc::clone(&route.catalog)),
                 screen: CachedScreen::default(),
+                paint: Default::default(),
+                settled: false,
+                painted_world: Default::default(),
                 frame: None,
                 collection_hits: None,
                 viewport: [0.0; 2],
@@ -269,7 +275,6 @@ impl ModUi {
     /// Closing releases input at once; a painted surface whose transitions declare exit values
     /// keeps drawing until they settle, including authored panel chrome.
     /// Reopening during that exit eases back from the displayed values.
-    /// Whether the visibility changed; a panel that stays shown is built every frame anyway.
     pub fn set_mod_panel_open(&mut self, open: bool) -> bool {
         let exit = !self.reduced_motion;
         let Some(panel) = self.mod_panel.as_mut() else {
@@ -335,6 +340,22 @@ impl ModUi {
         self.mod_panel.as_ref().is_some_and(ModPanel::painting)
     }
 
+    /// Embedded surfaces and live input must paint again.
+    pub fn retained_panel(&self) -> Option<&ui_engine::engine::RetainedPaint> {
+        let panel = self.mod_panel.as_ref()?;
+        (panel.open && panel.settled && !self.mod_panel_motion_active()).then_some(&panel.paint)
+    }
+
+    /// Keep the next wheel tween anchored at the last displayed frame.
+    pub fn repeat_panel(&mut self, now: f64) {
+        if let Some(panel) = &mut self.mod_panel
+            && panel.open
+            && panel.panel.motion
+        {
+            panel.motion.now = panel.motion.now.max(now);
+        }
+    }
+
     /// Native feedback, surface transitions, scrollbar fades and exits need frames only while
     /// they are moving.
     pub fn mod_panel_motion_active(&self) -> bool {
@@ -371,10 +392,8 @@ impl ModUi {
         pressed: bool,
         held: bool,
     ) -> Vec<Event> {
-        let exit = !self.reduced_motion;
-        self.mod_panel.as_mut().map_or_else(Vec::new, |panel| {
-            panel.pointer_events(position, pressed, held, exit)
-        })
+        self.update_mod_panel_pointer(position, pressed, held)
+            .unwrap_or_default()
     }
 
     /// Draws the open or exiting panel, fitted to its authored reference size.
@@ -487,6 +506,8 @@ impl ModUi {
             return;
         }
         let caller = std::mem::take(&mut paint_frame.renderers);
+        let previous_settled = std::mem::take(&mut panel.settled);
+        let custom = !caller.is_empty();
         let result = {
             let mut glass = GlassRenderer::new(world);
             let editing = panel.edit.is_some();
@@ -527,33 +548,26 @@ impl ModUi {
                     ui::mod_panel::SurfaceCollection::INITIAL_WINDOW,
                 );
             }
-            let laid = {
-                let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut base];
-                renderer
-                    .prepare(
-                        ScreenArt::default(),
-                        &mut paint_frame.with_renderers(&mut renderers),
-                        |env, root| {
-                            panel.collection_reveals.apply(
-                                &panel.panel,
-                                catalog,
-                                &mut panel.view,
-                                &mut panel.motion,
-                                env,
-                            );
-                            screen.render_shared_with(
-                                SCREEN,
-                                catalog,
-                                crate::personal_context(),
-                                Arc::clone(&data),
-                                (root, px, language),
-                                env,
-                                &panel.view,
-                            )
-                        },
+            let laid = renderer
+                .layout_only(paint_frame, |env, root| {
+                    panel.collection_reveals.apply(
+                        &panel.panel,
+                        catalog,
+                        &mut panel.view,
+                        &mut panel.motion,
+                        env,
+                    );
+                    screen.render_shared_with(
+                        SCREEN,
+                        catalog,
+                        crate::personal_context(),
+                        Arc::clone(&data),
+                        (root, px, language),
+                        env,
+                        &panel.view,
                     )
-                    .map(|render| Arc::clone(&render.nodes))
-            };
+                })
+                .map(|render| Arc::clone(&render.nodes));
             if let Some(laid) = laid {
                 let panel_metrics = paint_frame.metrics;
                 paint_frame.metrics = hud_metrics;
@@ -570,6 +584,12 @@ impl ModUi {
                 paint_frame.metrics = panel_metrics;
             }
             let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut base];
+            let reusable = !custom
+                && !editing
+                && panel.embeds.is_empty()
+                && panel.icons.is_empty()
+                && !changed
+                && !panel.motion.active();
             let mut previews = panel.embeds.renderer(panel.owner, &mut self.hud_surfaces);
             let mut combined = RendererChain {
                 first: &mut previews,
@@ -580,7 +600,9 @@ impl ModUi {
                 view: Some(&panel.view),
                 ..Default::default()
             };
-            renderer.draw(
+            let result = renderer.draw_retained(
+                &mut panel.paint,
+                previous_settled && reusable && panel.painted_world == world,
                 art,
                 &mut paint_frame.with_renderers(&mut preview_renderers),
                 |env, root| {
@@ -594,7 +616,10 @@ impl ModUi {
                         &panel.view,
                     )
                 },
-            )
+            );
+            panel.painted_world = world;
+            panel.settled = reusable && !screen.needs_feedback();
+            result
         };
         paint_frame.renderers = caller;
         match result {
@@ -602,11 +627,17 @@ impl ModUi {
                 if !panel.panel.surface.collections.is_empty() {
                     panel.resolve_hits(&mut frame.hits);
                 }
+                let scroll = panel.view.scroll.clone();
                 scrolling::reconcile_scroll(
                     &mut panel.view,
                     &frame.report,
                     std::mem::take(&mut panel.carried_scroll),
                 );
+                panel.settled &= scroll == panel.view.scroll
+                    && panel
+                        .frame
+                        .as_ref()
+                        .is_some_and(|old| old.hits == frame.hits);
                 if !panel.held
                     && panel
                         .frame
@@ -773,6 +804,8 @@ impl ModPanel {
             }
         }
         self.frame = None;
+        self.settled = false;
+        self.paint.forget();
         self.view = ViewState::default();
         self.carried_scroll = false;
         self.motion = motion::PanelMotion::default();

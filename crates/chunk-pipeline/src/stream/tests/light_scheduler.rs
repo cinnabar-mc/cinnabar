@@ -252,8 +252,12 @@ fn synthetic_light_completion(
             used_uniform_fast_path: false,
             light_levels_changed,
             direct_sky_changed,
-            changed_faces,
-            equal_prior: None,
+            boundary: lighting::LightBoundary {
+                changed: changed_faces,
+                meshes: dirty::synthetic_face_mask(changed_faces),
+                ..lighting::LightBoundary::UNCHANGED
+            },
+            boundary_prior: None,
         }),
         queue_wait: Duration::ZERO,
         duration: Duration::from_millis(3),

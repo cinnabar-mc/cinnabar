@@ -99,10 +99,14 @@ struct Placements {
 }
 
 impl Placements {
-    /// Index grids whose rows advance monotonically; arbitrary placement stays unindexed.
-    fn new(children: Vec<(usize, Rect)>, grid: bool, bounds: impl Fn(usize, Rect) -> Rect) -> Self {
+    /// Index monotone grid and stack rows. Arbitrary placement stays unindexed.
+    fn new(
+        children: Vec<(usize, Rect)>,
+        index_rows: bool,
+        bounds: impl Fn(usize, Rect) -> Rect,
+    ) -> Self {
         let mut rows: Vec<Row> = Vec::new();
-        if grid {
+        if index_rows {
             let mut bottom = f64::NEG_INFINITY;
             for (index, (child, rect)) in children.iter().enumerate() {
                 let rect = bounds(*child, *rect);
@@ -827,7 +831,9 @@ pub(super) fn placed_children<'a>(
             .into_iter()
             .map(|(child, at)| (child_index(parent, child), at))
             .collect();
-    let relative = Placements::new(relative, grid::is_grid(parent), |index, rect| {
+    let index_rows =
+        grid::is_grid(parent) || (clip.is_some() && stack::main_axis(parent) == Some(Axis::Y));
+    let relative = Placements::new(relative, index_rows, |index, rect| {
         super::bounds::subtree(&parent.children[index], rect, env, parent_transform)
     });
     let placed = relative.visible(clip, rect).iter().map(shift).collect();

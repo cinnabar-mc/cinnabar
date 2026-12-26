@@ -138,6 +138,7 @@ pub(crate) struct ViewActors {
     pub(super) draws: Vec<ActorDraw>,
     /// Each draw's slot within its kind, parallel to `draws`.
     pub(super) slot_of: Vec<u32>,
+    pub(super) slot_scratch: super::frame::SlotScratch,
     pub(super) jobs: Vec<SkinJob>,
     pub(super) dispatches: Vec<Dispatch>,
     pub(super) slots: HashMap<DrawKind, Vec<Slot>>,

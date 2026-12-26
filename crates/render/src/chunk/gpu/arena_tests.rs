@@ -124,3 +124,36 @@ fn arena_planning_cost_with_4096_holes() {
         new.as_secs_f64() * 1e3
     );
 }
+
+#[test]
+fn origin_reuse_and_tail_trimming_match_the_scanning_allocator() {
+    let mut arena = fragmented_arena(0);
+    let mut holes = Vec::new();
+    let mut len = 0u32;
+    for round in 0..4 {
+        for _ in 0..512 {
+            let expected = holes.pop().unwrap_or_else(|| {
+                len += 1;
+                len - 1
+            });
+            assert_eq!(allocate_origin(&mut arena), Some(expected));
+        }
+        // Interleave holes with a long tail, then refill through the swapped indices.
+        let high = len;
+        for index in (0..high).map(|i| (i * 173 + round) % high) {
+            if round < 3 && index < 256 && index.is_multiple_of(2) {
+                continue;
+            }
+            holes.push(index);
+            while let Some(position) = holes.iter().position(|&free| free == len - 1) {
+                holes.swap_remove(position);
+                len -= 1;
+            }
+            release_origin(&mut arena, index);
+            assert_eq!(arena.origin_len, len as usize);
+            assert_eq!(arena.free_origins.len(), holes.len());
+        }
+    }
+    assert_eq!(arena.origin_len, 0);
+    assert_eq!(allocate_origin(&mut arena), Some(0));
+}

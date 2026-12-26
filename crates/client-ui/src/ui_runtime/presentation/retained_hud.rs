@@ -58,6 +58,7 @@ pub(super) enum PresentedScoreValue {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PresentedScoreboardRow {
     pub(super) label: Arc<str>,
+    score: i32,
     pub(super) value: PresentedScoreValue,
 }
 
@@ -72,6 +73,7 @@ pub(super) struct PresentedScoreboard {
 pub(super) struct PresentedScoreboardCache {
     revision: Option<u64>,
     owner_names_revision: u64,
+    raw: Option<ui::ScoreboardProjection>,
     projection: Option<PresentedScoreboard>,
 }
 
@@ -87,11 +89,6 @@ impl UiPresentationRuntime {
         &mut self,
         runtime: &crate::ui_runtime::UiRuntime,
     ) -> Option<(String, Vec<(String, i32)>)> {
-        let projection = runtime.scoreboards().projection_bounded(
-            DisplaySlot::Sidebar,
-            MAX_PRESENTED_SCOREBOARD_ROWS,
-            |owner| !matches!(owner, ScoreOwner::None),
-        )?;
         let presented = self
             .hud
             .scoreboard
@@ -99,8 +96,7 @@ impl UiPresentationRuntime {
         let rows = presented
             .rows
             .iter()
-            .zip(projection.rows.iter())
-            .map(|(row, raw)| (bounded_observed_text(&row.label), raw.score))
+            .map(|row| (bounded_observed_text(&row.label), row.score))
             .collect();
         Some((bounded_observed_text(&presented.title), rows))
     }
@@ -118,30 +114,47 @@ impl UiPresentationRuntime {
         store: &ScoreboardStore,
         names: Option<client_world::ui_read::NametagUi<'_>>,
     ) -> bool {
-        self.set_scoreboard_owner_names(required_sidebar_owner_ids(store).into_iter().filter_map(
-            |unique_id| {
-                names?
-                    .actor_display_name(unique_id)
-                    .map(|name| (unique_id, name))
-            },
-        ))
+        self.hud.scoreboard.read(store);
+        let ids = self
+            .hud
+            .scoreboard
+            .raw
+            .iter()
+            .flat_map(|projection| &projection.rows)
+            .filter_map(|row| match row.owner {
+                ScoreOwner::Player(id) | ScoreOwner::Entity(id) => Some(id),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        self.set_scoreboard_owner_names(ids.into_iter().filter_map(|unique_id| {
+            names?
+                .actor_display_name(unique_id)
+                .map(|name| (unique_id, name))
+        }))
     }
 }
 
 impl PresentedScoreboardCache {
+    fn read(&mut self, store: &ScoreboardStore) {
+        if self.revision != Some(store.revision()) {
+            self.raw = projection(store, ScoreboardPresentationScope::HudSidebar);
+            self.revision = Some(store.revision());
+            self.projection = None;
+        }
+    }
+
     pub(super) fn refresh(
         &mut self,
         store: &ScoreboardStore,
         owner_names: &ScoreboardOwnerNameAuthority,
     ) -> Option<&PresentedScoreboard> {
-        let revision = store.revision();
-        if self.revision != Some(revision) || self.owner_names_revision != owner_names.revision {
-            self.projection = project_scoreboard_for_scope(
-                store,
+        self.read(store);
+        if self.projection.is_none() || self.owner_names_revision != owner_names.revision {
+            self.projection = Some(present(
+                self.raw.as_ref()?,
                 ScoreboardPresentationScope::HudSidebar,
                 |owner| owner_names.resolve(owner),
-            );
-            self.revision = Some(revision);
+            ));
             self.owner_names_revision = owner_names.revision;
         }
         self.projection.as_ref()
@@ -209,17 +222,36 @@ fn fallback_owner_label(owner: &ScoreOwner) -> Arc<str> {
     }
 }
 
+fn projection(
+    store: &ScoreboardStore,
+    scope: ScoreboardPresentationScope,
+) -> Option<ui::ScoreboardProjection> {
+    store.projection_bounded(scope.slot(), scope.maximum_rows(), |owner| {
+        !matches!(owner, ScoreOwner::None)
+    })
+}
+
+#[cfg(test)]
 pub(super) fn project_scoreboard_for_scope(
     store: &ScoreboardStore,
     scope: ScoreboardPresentationScope,
-    mut resolve_protocol_owner: impl FnMut(&ScoreOwner) -> Option<Arc<str>>,
+    resolve_protocol_owner: impl FnMut(&ScoreOwner) -> Option<Arc<str>>,
 ) -> Option<PresentedScoreboard> {
-    let projection = store.projection_bounded(scope.slot(), scope.maximum_rows(), |owner| {
-        !matches!(owner, ScoreOwner::None)
-    })?;
+    Some(present(
+        &projection(store, scope)?,
+        scope,
+        resolve_protocol_owner,
+    ))
+}
+
+fn present(
+    projection: &ui::ScoreboardProjection,
+    scope: ScoreboardPresentationScope,
+    mut resolve_protocol_owner: impl FnMut(&ScoreOwner) -> Option<Arc<str>>,
+) -> PresentedScoreboard {
     let rows = projection
         .rows
-        .into_iter()
+        .iter()
         .filter_map(|row| {
             let label = match &row.owner {
                 ScoreOwner::FakePlayer(label) => Arc::clone(label),
@@ -228,38 +260,15 @@ pub(super) fn project_scoreboard_for_scope(
                 ScoreOwner::None => return None,
             };
             Some(PresentedScoreboardRow {
+                score: row.score,
                 label,
                 value: presented_score_value(projection.render_type, row.score),
             })
         })
         .collect();
-    Some(PresentedScoreboard {
+    PresentedScoreboard {
         scope,
-        title: projection.display_name,
+        title: Arc::clone(&projection.display_name),
         rows,
-    })
-}
-
-pub(super) fn required_sidebar_owner_ids(store: &ScoreboardStore) -> Vec<i64> {
-    store
-        .projection_bounded(
-            DisplaySlot::Sidebar,
-            MAX_PRESENTED_SCOREBOARD_ROWS,
-            |owner| matches!(owner, ScoreOwner::Player(_) | ScoreOwner::Entity(_)),
-        )
-        .map(|projection| {
-            projection
-                .rows
-                .into_iter()
-                .filter_map(|row| match row.owner {
-                    ScoreOwner::Player(unique_id) | ScoreOwner::Entity(unique_id) => {
-                        Some(unique_id)
-                    }
-                    ScoreOwner::FakePlayer(_) | ScoreOwner::None => None,
-                })
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect()
-        })
-        .unwrap_or_default()
+    }
 }

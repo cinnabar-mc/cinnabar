@@ -2,7 +2,7 @@
 //! it changes something.
 
 use super::super::{
-    ModRuntime, begin_mod_frame, configure_registration_systems,
+    ModHosts, ModRuntime, begin_mod_frame, configure_registration_systems,
     gameplay::GameplayContext,
     input::{focus_tests, prepare_mod_input},
     interaction, packet_render, pointer,
@@ -410,6 +410,30 @@ fn hud() -> ModGrants {
     }
 }
 
+#[test]
+fn observations_require_an_active_reader_for_each_grant() {
+    use super::presentation_facts::Readers;
+
+    let guest = label_guest("");
+    for (connection, enabled) in [(0, true), (1, false), (1, true)] {
+        let grants = ModGrants {
+            player_state: enabled,
+            entities: enabled,
+            terrain: enabled,
+            ..hud()
+        };
+        let mut hosts = ModHosts::new(load(&guest, grants, connection), Vec::new());
+        let readers = Readers::active(&hosts);
+        assert_eq!(readers.player, enabled);
+        assert_eq!(readers.actors, enabled && connection != 0);
+        assert_eq!(readers.terrain, enabled && connection != 0);
+
+        hosts.host_mut(0).revoke();
+        let readers = Readers::active(&hosts);
+        assert!(!readers.player && !readers.actors && !readers.terrain);
+    }
+}
+
 /// A mod whose label stays the same lets the UI repeat while it keeps running.
 #[test]
 fn an_idle_mod_leaves_the_presentation_unchanged() {
@@ -456,10 +480,9 @@ fn a_changed_mod_label_marks_the_presentation_that_frame() {
     assert_eq!(label(&mut app).as_deref(), Some("ello"));
 }
 
-/// A mod with a panel lets the UI repeat while the panel is closed; opening, showing and closing
-/// it each mark the presentation.
+/// Pointer movement and visibility changes invalidate a settled panel.
 #[test]
-fn a_mod_panel_marks_the_presentation_only_while_it_shows() {
+fn a_mod_panel_repeats_until_input_or_visibility_changes() {
     let controls = ModGrants {
         controls: true,
         ..Default::default()
@@ -477,8 +500,17 @@ fn a_mod_panel_marks_the_presentation_only_while_it_shows() {
     set_open(&mut app, true);
     // Input routing would close a panel the driver has not presented yet.
     app.world_mut().run_system_cached(drive_mod).unwrap();
-    for _ in 0..2 {
-        assert_eq!(frame(&mut app), (true, true), "a shown panel");
+    assert!(frame(&mut app).1, "opening the panel builds");
+    assert_idles(&mut app, "a shown panel");
+    for point in [Some(Vec2::new(40.0, 40.0)), None] {
+        let world = app.world_mut();
+        world
+            .query::<&mut Window>()
+            .single_mut(world)
+            .unwrap()
+            .set_cursor_position(point);
+        assert_eq!(frame(&mut app), (true, true), "pointer at {point:?}");
+        assert_idles(&mut app, "a stationary pointer");
         assert!(shown(&app));
     }
     set_open(&mut app, false);

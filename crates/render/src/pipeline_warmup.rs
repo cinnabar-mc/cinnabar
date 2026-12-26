@@ -64,6 +64,18 @@ pub(crate) trait PendingPipelines: Resource {
     fn pending(&self) -> bool;
 }
 
+/// Keeps transient shader and pipeline objects inside the worker's autorelease pool on Metal.
+pub(crate) fn compile_on_worker<T: Send + 'static>(
+    build: impl FnOnce() -> T + Send + 'static,
+) -> bevy::tasks::Task<T> {
+    bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
+        #[cfg(target_os = "macos")]
+        return objc2::rc::autoreleasepool(|_| build());
+        #[cfg(not(target_os = "macos"))]
+        build()
+    })
+}
+
 #[derive(Resource, Default)]
 struct WarmupRegistry {
     views: Vec<WarmView>,
@@ -124,6 +136,10 @@ enum WarmupSet {
 #[derive(Resource)]
 struct WarmupOwner<T>(std::marker::PhantomData<T>);
 
+/// An owner can both warm cached variants and compile its own pipelines.
+#[derive(Resource)]
+struct PendingOwner<T>(std::marker::PhantomData<T>);
+
 /// Idempotent, so plugins that install from both `build` and `finish` may call it twice.
 pub(crate) fn register<T: PrewarmPipelines>(app: &mut App) {
     let Some(render_app) = install(app) else {
@@ -152,9 +168,9 @@ pub(crate) fn register_pending<T: PendingPipelines>(app: &mut App) {
     let Some(render_app) = install(app) else {
         return;
     };
-    if !render_app.world().contains_resource::<WarmupOwner<T>>() {
+    if !render_app.world().contains_resource::<PendingOwner<T>>() {
         render_app
-            .insert_resource(WarmupOwner::<T>(std::marker::PhantomData))
+            .insert_resource(PendingOwner::<T>(std::marker::PhantomData))
             .add_systems(
                 Render,
                 owner_pending::<T>
@@ -351,6 +367,11 @@ fn prewarm_owner<T: PrewarmPipelines>(
 
 fn owner_pending<T: PendingPipelines>(owner: Option<Res<T>>, mut registry: ResMut<WarmupRegistry>) {
     registry.pending |= owner.is_some_and(|owner| owner.pending());
+}
+
+/// A cached dependency holds readiness until it compiles or fails permanently.
+pub(crate) fn cache_pending(cache: &PipelineCache, id: CachedRenderPipelineId) -> bool {
+    !progress::settled(cache.get_render_pipeline_state(id))
 }
 
 fn publish_readiness(

@@ -23,7 +23,7 @@ pub(super) fn check(
         let (water, _) = crate::fluid::sample_liquid_contacts(body, |block| {
             let (liquids, fresh) = sampled.liquids(world, block)?;
             if let Some(fresh) = fresh {
-                *identity = identity.merge(&fresh)?;
+                identity.merge_in_place(&fresh)?;
             }
             Ok(liquids)
         })?;

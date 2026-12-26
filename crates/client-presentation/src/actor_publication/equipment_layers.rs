@@ -34,6 +34,9 @@ pub(super) fn attach(
             } else {
                 remote_equipment.resolve(stream, runtime_id)
             };
+            if input.is_empty() {
+                return &mut [];
+            }
             let owner = stream.authority().actor(runtime_id);
             // Occlusion may have measured this actor in a grip its pose did not take.
             input.java = poses.java_posed.get(&runtime_id).map(|_| JavaGrip {

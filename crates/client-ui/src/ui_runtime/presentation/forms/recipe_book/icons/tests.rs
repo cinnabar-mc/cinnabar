@@ -55,3 +55,40 @@ fn unchanged_entries_reuse_icons_until_a_stack_or_source_changes() {
     cache.icons(fewer, replaced, icon);
     assert_eq!(cache.resolutions, 4);
 }
+
+#[test]
+fn creative_projection_is_lazy_even_when_dial_frames_change() {
+    let mut cache = BookIconCache::default();
+    let matches: Arc<[usize]> = (0..2048).collect();
+    let expanded = Default::default();
+    let first = cache.creative_icons(
+        matches.clone(),
+        &expanded,
+        Default::default(),
+        || (1..=2048).map(stack).collect(),
+        |_| None,
+    );
+    let same = cache.creative_icons(
+        matches.clone(),
+        &expanded,
+        Default::default(),
+        || panic!("cloned creative stacks"),
+        |_| panic!("resolved again"),
+    );
+    assert!(Arc::ptr_eq(&first, &same));
+    let sources = BookIconSources {
+        dials: inventory::DialFrames {
+            clock: Some(3),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let updated = cache.creative_icons(
+        matches,
+        &expanded,
+        sources,
+        || panic!("rebuilt projection"),
+        |_| None,
+    );
+    assert!(!Arc::ptr_eq(&first, &updated));
+}

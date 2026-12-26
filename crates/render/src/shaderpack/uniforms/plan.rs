@@ -65,6 +65,7 @@ struct Write {
 pub(in crate::shaderpack) struct BlockPlan {
     size: usize,
     writes: Vec<Write>,
+    patches: Vec<(usize, usize, ValueType)>,
 }
 
 impl BlockPlan {
@@ -101,9 +102,30 @@ impl BlockPlan {
                 });
             }
         }
+        let patches = if lightmap.is_some() {
+            crate::shaderpack::actors::DrawValues::NONE
+                .uniforms()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (name, _))| {
+                    let (offset, ty) = super::patch_slot(block, name)?;
+                    Some((index, offset, ty))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         Self {
             size: block.size as usize,
             writes,
+            patches,
+        }
+    }
+
+    /// Applies actor overrides in the same order used to resolve their destinations.
+    pub(in crate::shaderpack) fn patch(&self, values: &[(&str, HostValue)], out: &mut [u8]) {
+        for &(index, offset, ty) in &self.patches {
+            write_value(out, offset, ty, &values[index].1);
         }
     }
 

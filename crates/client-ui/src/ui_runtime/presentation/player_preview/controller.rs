@@ -194,6 +194,12 @@ impl UiPresentationRuntime {
         self.preview.player_preview_view.angles()
     }
 
+    /// The pointer and body rotation the next menu frame will draw.
+    pub fn menu_player_preview_input(&self) -> (Option<UiPoint>, f32) {
+        let preview = &self.preview.menu_preview;
+        (preview.pointer, preview.rotation())
+    }
+
     /// Captures a press on the character until release, retaining its final body rotation.
     pub fn menu_player_preview_pointer(
         &mut self,
@@ -202,17 +208,9 @@ impl UiPresentationRuntime {
         held: bool,
         press: bool,
     ) -> bool {
-        let previous = (
-            self.preview.menu_preview.pointer,
-            self.preview.menu_preview.rotation(),
-        );
+        let previous = self.menu_player_preview_input();
         let owns = self.preview.menu_preview.update(screen, point, held, press);
-        if previous
-            != (
-                self.preview.menu_preview.pointer,
-                self.preview.menu_preview.rotation(),
-            )
-        {
+        if previous != self.menu_player_preview_input() {
             self.publication.last_frame = None;
         }
         owns
@@ -290,7 +288,7 @@ impl UiPresentationRuntime {
             .view(offset)
             .with_menu_rotation(self.preview.menu_preview.rotation());
         if config.idle_animation {
-            self.preview.player_preview_bob = super::bob_degrees(self.time.clock.seconds());
+            self.preview.player_preview_bob = super::bob_degrees(self.time.clock.menu_seconds());
         }
         if config.gesture_rotation {
             self.preview.menu_preview.control = Some(PreviewControl {

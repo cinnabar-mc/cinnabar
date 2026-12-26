@@ -83,7 +83,7 @@ pub struct ScreenState {
 }
 
 /// What the open crafter's screen shows of its block.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CrafterView {
     /// Disabled slots as the block entity reports them, one bit per slot.
     pub disabled: u16,

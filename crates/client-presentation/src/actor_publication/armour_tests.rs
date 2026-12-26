@@ -153,7 +153,7 @@ fn hiding_a_player_torso_keeps_its_chestplate_visible() {
         layers::LayerPoses {
             local_runtime_id: 2,
             local_equipment: &input,
-            java_posed: &Default::default(),
+            java_posed: &mut Default::default(),
             combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             local_emote_pose: None,
             remote_emote_poses: &Default::default(),
@@ -163,6 +163,7 @@ fn hiding_a_player_torso_keeps_its_chestplate_visible() {
             native_pose: &state.java_hand.native_pose,
         },
         layers::LayerCaches {
+            java_poses: &mut Default::default(),
             equipment: Some(&mut equipment),
             remote_equipment: &mut Default::default(),
             layer_poses: &mut state.layer_poses,

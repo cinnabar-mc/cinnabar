@@ -137,6 +137,7 @@ impl WorldStream {
         self.full_detail.demotion_cursor = None;
         self.full_detail.scan_residents |= radius.is_none() || self.full_detail.radius.is_none();
         self.full_detail.radius = radius;
+        self.reserve_connectivity_for_view();
         self.full_detail.centre = None;
         self.full_detail.scan = None;
         if !self.budget.between_frames_service {

@@ -39,77 +39,100 @@ pub fn mask_targets(frame: &crate::ActorRenderFrame) -> Vec<(mod_api::drawing::M
 #[derive(Resource, Clone, Debug, Default)]
 pub struct ModRenderScene {
     generation: u64,
-    personal_generation: u64,
-    server_generation: u64,
-    personal: RenderOutput,
-    server: RenderOutput,
-    merge: mod_render::RenderMerge,
-    pub passes: Vec<mod_render::Pass>,
+    layers: Option<Box<Layers>>,
+    pub passes: Arc<[mod_render::Pass]>,
     pub retained: Vec<Arc<mod_render::retained::Resources>>,
     pub gpu_reservations: Vec<mod_render::GpuReservation>,
     pub masks: Arc<[mod_render::masks::Mask]>,
     pub vertices: Arc<[ModVertex]>,
     pub bundle_vertices: Vec<(mod_render::GpuLedger, Arc<[ModVertex]>)>,
-    primitives: Arc<mod_render::Primitives>,
     pub debug_vertices: Arc<[ModVertex]>,
     pub block_vertices: Arc<[ModVertex]>,
-    drawn_blocks: Arc<[mod_api::native_render::BlockHighlight]>,
+    drawn_blocks: Option<Arc<[mod_api::native_render::BlockHighlight]>>,
+}
+
+/// Only the main world merges contributors and rebuilds geometry.
+#[derive(Clone, Debug, Default)]
+struct Layers {
+    personal_generation: u64,
+    server_generation: u64,
+    personal: RenderOutput,
+    server: RenderOutput,
+    merge: mod_render::RenderMerge,
+    primitives: Arc<mod_render::Primitives>,
 }
 
 impl ExtractResource<bevy::render::RenderApp> for ModRenderScene {
     type Source = Self;
 
     fn extract_resource(source: &Self) -> Self {
-        source.clone()
+        Self {
+            generation: source.generation,
+            passes: Arc::clone(&source.passes),
+            retained: source.retained.clone(),
+            gpu_reservations: source.gpu_reservations.clone(),
+            masks: Arc::clone(&source.masks),
+            vertices: Arc::clone(&source.vertices),
+            bundle_vertices: source.bundle_vertices.clone(),
+            debug_vertices: Arc::clone(&source.debug_vertices),
+            block_vertices: Arc::clone(&source.block_vertices),
+            layers: None,
+            drawn_blocks: None,
+        }
     }
 }
 
 impl ModRenderScene {
     /// Identifies a current server contributor so frame publication preserves its anchor policy.
     pub fn is_server_contributor(&self, resources: &Arc<mod_render::retained::Resources>) -> bool {
-        self.server
-            .retained
+        self.layers
             .iter()
+            .flat_map(|layers| &layers.server.retained)
             .any(|server| Arc::ptr_eq(server, resources))
     }
 
     /// Adopts `output` unless `generation` is already applied.
     pub fn apply(&mut self, output: &RenderOutput, generation: u64) {
-        if generation == self.personal_generation {
+        let layers = self.layers.get_or_insert_default();
+        if generation == layers.personal_generation {
             return;
         }
-        self.personal_generation = generation;
-        self.personal = output.clone();
+        layers.personal_generation = generation;
+        layers.personal = output.clone();
         self.publish_layers();
     }
 
     /// Publishes changed personal content without comparing it to the merged server layer.
     pub fn apply_if_changed(&mut self, output: &RenderOutput) -> bool {
-        let changed = self.personal != *output;
+        let layers = self.layers.get_or_insert_default();
+        let changed = layers.personal != *output;
         if changed {
-            self.apply(output, self.personal_generation.wrapping_add(1));
+            let generation = layers.personal_generation.wrapping_add(1);
+            self.apply(output, generation);
         }
         changed
     }
 
     /// Publishes session-owned client-part drawing beside personal mod output.
     pub fn apply_server(&mut self, output: &RenderOutput, generation: u64) -> bool {
-        if generation == self.server_generation {
+        let layers = self.layers.get_or_insert_default();
+        if generation == layers.server_generation {
             return false;
         }
-        self.server_generation = generation;
-        self.server = output.clone();
+        layers.server_generation = generation;
+        layers.server = output.clone();
         self.publish_layers();
         true
     }
 
     /// Combines both owners through the same renderer budgets and publication path.
     fn publish_layers(&mut self) {
-        let output = self.merge.merge([&self.personal, &self.server]);
+        let layers = self.layers.as_mut().expect("publishing initialized layers");
+        let output = layers.merge.merge([&layers.personal, &layers.server]);
         self.generation = self.generation.wrapping_add(1);
-        self.passes.clone_from(&output.passes);
-        self.retained.clone_from(&output.retained);
-        if !Arc::ptr_eq(&self.primitives, &output.primitives)
+        self.passes = output.passes.into();
+        self.retained = output.retained;
+        if !Arc::ptr_eq(&layers.primitives, &output.primitives)
             || self
                 .gpu_reservations
                 .iter()
@@ -119,7 +142,7 @@ impl ModRenderScene {
                     .iter()
                     .map(|r| (&r.ledger, &r.primitives)))
         {
-            self.primitives = Arc::clone(&output.primitives);
+            layers.primitives = Arc::clone(&output.primitives);
             self.vertices = mod_render::geometry::build_partition(
                 &output.primitives,
                 &output.gpu_reservations,
@@ -143,8 +166,8 @@ impl ModRenderScene {
                 })
                 .collect();
         }
-        self.gpu_reservations.clone_from(&output.gpu_reservations);
-        self.masks = Arc::clone(&output.masks);
+        self.gpu_reservations = output.gpu_reservations;
+        self.masks = output.masks;
     }
 
     /// Publishes Java F3 debug line vertices (hitboxes, chunk borders).
@@ -161,12 +184,12 @@ impl ModRenderScene {
         blocks: &[mod_api::native_render::BlockHighlight],
     ) {
         let blocks = &blocks[..blocks.len().min(MAX_BLOCK_HIGHLIGHTS)];
-        if self.drawn_blocks.as_ref() == blocks {
+        if self.drawn_blocks.as_deref().unwrap_or_default() == blocks {
             return;
         }
-        self.drawn_blocks = Arc::from(blocks);
+        self.drawn_blocks = Some(Arc::from(blocks));
         self.block_vertices = block_highlights::build_styled(
-            self.drawn_blocks
+            blocks
                 .iter()
                 .map(|block| (block.position, block.colour, block.outline.as_ref())),
         )

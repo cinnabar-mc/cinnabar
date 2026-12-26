@@ -635,12 +635,12 @@ fn glinting_copies_carry_the_item_glint_scale_across_their_sprite() {
         glint,
     };
     assert_eq!(
-        glint::pack_instance(&instance(true)).glint,
+        glint::pack_instance(&instance(true), 0).glint,
         [1.0, 0.001, 0.002, -0.003],
         "the exact position travels beside the glint flag"
     );
     assert_eq!(
-        glint::pack_instance(&instance(false)).glint,
+        glint::pack_instance(&instance(false), 0).glint,
         [0.0, 0.001, 0.002, -0.003]
     );
 }

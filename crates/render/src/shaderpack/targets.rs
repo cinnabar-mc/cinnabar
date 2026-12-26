@@ -20,12 +20,17 @@ mod image_clears;
 use std::sync::Arc;
 use wgpu::{Device, TextureFormat, TextureUsages, TextureView};
 
-/// Which float `depthtexN` copies a pack allocates, only where something reads them:
-/// `depthtex0` when there is no geometry depth (`no_draws`) to read instead, `depthtex1`
-/// always (it stands in for `depthtex0` in draws into the geometry depth and the Vanilla
-/// overlay tests against it), `depthtex2` when some program samples it.
-pub(crate) fn float_depths(no_draws: bool, sampled: [bool; 3]) -> [bool; 3] {
-    [no_draws && sampled[0], true, sampled[2]]
+/// Geometry sampling its attached depth reads the opaque float copy instead.
+pub(super) fn float_depths(
+    no_draws: bool,
+    sampled: [bool; 3],
+    attached_reads_depth: bool,
+) -> [bool; 3] {
+    [
+        no_draws && sampled[0],
+        sampled[1] || attached_reads_depth,
+        sampled[2],
+    ]
 }
 
 /// A texture with its default view.
@@ -164,9 +169,8 @@ impl ViewTargets {
             ));
         }
         let sampled = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
-        let allocated = float_depths(pack.draws.is_empty(), pack.depth_sampled);
         let depth = std::array::from_fn(|i| {
-            allocated[i].then(|| {
+            pack.float_depths[i].then(|| {
                 target(
                     device,
                     &format!("shader pack depthtex{i}"),
@@ -955,5 +959,29 @@ mod atlas_tests {
             128
         );
         assert!(!binding.update_atlas_size(&block, [256, 128]));
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::float_depths;
+
+    #[test]
+    fn float_copies_follow_explicit_and_attached_depth_reads() {
+        for no_draws in [true, false] {
+            assert_eq!(float_depths(no_draws, [false; 3], false), [false; 3]);
+            assert_eq!(
+                float_depths(no_draws, [false, true, false], false),
+                [false, true, false]
+            );
+            assert_eq!(
+                float_depths(no_draws, [true, false, true], false),
+                [no_draws, false, true]
+            );
+        }
+        assert_eq!(
+            float_depths(false, [true, false, false], true),
+            [false, true, false]
+        );
     }
 }

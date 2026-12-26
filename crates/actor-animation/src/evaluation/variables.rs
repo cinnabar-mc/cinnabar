@@ -175,19 +175,12 @@ impl MolangVariables {
     /// string slot. Returns whether the slot was unassigned before; `None` when out of range.
     fn put(&mut self, place: Place, value: Option<MolangValue>) -> Option<bool> {
         let old = self.slot(place)?;
-        if self
-            .frame
-            .as_ref()
-            .is_some_and(|frame| frame.undo.is_some())
+        if let Place::Variable(slot) = place
+            && let Some(frame) = self.frame.as_mut()
+            && frame.first_write(slot)
         {
             let value = self.load(old);
-            self.frame
-                .as_mut()
-                .unwrap()
-                .undo
-                .as_mut()
-                .unwrap()
-                .push((place, value));
+            self.frame.as_mut().unwrap().undo.push((place, value));
         }
         #[cfg(test)]
         super::selection_work::record(|work| work.assigned += 1);
@@ -274,9 +267,15 @@ impl MolangVariables {
 
     /// Nested recording preserves the enclosing authored-write bitmap.
     pub(crate) fn begin_effects(&mut self) -> EffectsCapture {
+        self.begin_effects_in(Vec::new())
+    }
+
+    /// Swaps in a recycled bitmap while the enclosing capture is suspended.
+    pub(super) fn begin_effects_in(&mut self, mut spare: Vec<u64>) -> EffectsCapture {
+        spare.clear();
         let capture = EffectsCapture {
             enabled: self.capture_writes,
-            writes: std::mem::take(&mut self.buffers.writes),
+            writes: std::mem::replace(&mut self.buffers.writes, spare),
             random_draws: self.random_draws,
             random: self.random,
         };
@@ -286,12 +285,21 @@ impl MolangVariables {
 
     /// Completed events restore their enclosing capture after retaining their effects.
     pub(crate) fn finish_effects(&mut self, capture: EffectsCapture) -> MolangEffects {
-        let mut effects = MolangEffects {
-            random_draws: self.random_draws.wrapping_sub(capture.random_draws),
-            random_start: capture.random,
-            random_end: self.random,
-            ..Default::default()
-        };
+        let mut effects = MolangEffects::default();
+        self.finish_effects_in(capture, &mut effects);
+        effects
+    }
+
+    /// Replaces the previous effects and returns the inner capture's bitmap for reuse.
+    pub(super) fn finish_effects_in(
+        &mut self,
+        capture: EffectsCapture,
+        effects: &mut MolangEffects,
+    ) -> Vec<u64> {
+        effects.random_draws = self.random_draws.wrapping_sub(capture.random_draws);
+        effects.random_start = capture.random;
+        effects.random_end = self.random;
+        effects.writes.clear();
         for (word, &bits) in self.buffers.writes.iter().enumerate() {
             let mut bits = bits;
             while bits != 0 {
@@ -313,9 +321,8 @@ impl MolangVariables {
                 *target |= bits;
             }
         }
-        self.buffers.writes = writes;
         self.capture_writes = capture.enabled;
-        effects
+        std::mem::replace(&mut self.buffers.writes, writes)
     }
 
     /// Records authored assignments after endpoint pre-animation without copying frozen inputs.

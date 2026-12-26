@@ -55,8 +55,14 @@ fn compiled_headings_match_canonical_states_in_both_identity_spaces() {
                     == Some(90.0)
         })
         .unwrap();
-    let south_fact = registries.hashed_interaction_blocks[&south.network_hash].clone();
-    Arc::make_mut(&mut registries.hashed_interaction_blocks).insert(east.sequential_id, south_fact);
+    let south_fact = registries
+        .hashed_interaction_blocks
+        .get(&south.network_hash)
+        .unwrap()
+        .clone();
+    Arc::make_mut(&mut registries.hashed_interaction_blocks)
+        .custom
+        .insert(east.sequential_id, south_fact);
     assert_eq!(
         registries.bed_rotation_degrees(NetworkIdMode::Sequential, east.sequential_id),
         Some(180.0)

@@ -281,7 +281,7 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
             b"global=value",
         )]));
         let composed =
-            ValidatedPackStack::compose(&reload.globals, &reload.scope.server()).unwrap();
+            ValidatedPackStack::compose(&reload.globals.stack, &reload.scope.server()).unwrap();
         let changes = Changes::between(
             &composed,
             Some((
@@ -534,7 +534,7 @@ fn run_join(
         session_generation: Default::default(),
         actor_artwork: None,
         ui_catalog: None,
-        globals,
+        globals: globals.map(JoinLayers::new),
         entity_context: CompileContext::default(),
         physical_memory_bytes: u64::MAX,
     }

@@ -29,7 +29,7 @@ impl BlobCacheResolver {
         let retained_bytes = size_of::<(u64, ImmediateReady)>()
             .checked_mul(count)
             .and_then(|bytes| bytes.checked_add(accounted_bytes))
-            .and_then(|bytes| bytes.checked_add(self.retained_ordinary_bytes().ok()?))
+            .and_then(|bytes| bytes.checked_add(self.stats.ordinary_ready_bytes))
             .ok_or(BlobCacheError::ByteCountOverflow)?;
         Ok(self.immediate_ready.len().saturating_add(count)
             <= MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS

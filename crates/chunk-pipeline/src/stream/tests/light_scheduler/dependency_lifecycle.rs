@@ -364,11 +364,11 @@ fn assert_adjacent_light_completion_wakes_target(source_block: u32, second_block
         .position(|&offset| offset_sub_chunk_key(source, offset) == Some(target))
         .unwrap();
     let solved = source_completion.result.as_ref().unwrap();
-    assert_eq!(solved.changed_faces[target_face], source_block == 1);
+    assert_eq!(solved.boundary.changed[target_face], source_block == 1);
     if source_block == 2 {
         assert!(!solved.light_levels_changed);
         assert!(!solved.direct_sky_changed);
-        assert_eq!(solved.changed_faces, [false; 6]);
+        assert_eq!(solved.boundary.changed, [false; 6]);
     }
     stream.accept_light_completion(source_completion);
     if second_blocker {

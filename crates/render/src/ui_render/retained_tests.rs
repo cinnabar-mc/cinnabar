@@ -337,3 +337,47 @@ fn retained_glint_coverage_lives_with_the_accepted_publication() {
     world.run_system_once(prepare_ui_resources).unwrap();
     assert!(world.resource::<UiGpu>().animation_damage.is_empty());
 }
+
+#[test]
+fn checked_patch_updates_only_the_merged_ranges_on_its_exact_base() {
+    let mut world = retained_world();
+    let stats = world.resource::<UiRenderStatsResource>().clone();
+    let old = world
+        .resource::<UiRenderSceneResource>()
+        .input
+        .clone()
+        .unwrap();
+    let mut buffers = render_model::UiVertexBuffers::default();
+    let vertices = buffers
+        .patch(&old.vertices, &[59_999..60_000, 2..3, 3..4], |i| {
+            let mut vertex = old.vertices[i];
+            vertex.color[0] = 13;
+            Ok::<_, ()>(vertex)
+        })
+        .unwrap();
+    let next = UiRenderInput {
+        revision: 2,
+        vertices,
+        ..(*old).clone()
+    };
+    world
+        .resource_mut::<UiRenderSceneResource>()
+        .publish_with(next, &stats, Some(&buffers))
+        .unwrap();
+    let scene = world.resource::<UiRenderSceneResource>();
+    assert_eq!(scene.dirty_vertices(&old).unwrap(), &[2..4, 59_999..60_000]);
+    assert!(scene.dirty_vertices(&Arc::new((*old).clone())).is_none());
+    let next = scene.input.clone().unwrap();
+    world.run_system_once(prepare_ui_resources).unwrap();
+    let gpu = world.resource::<UiGpu>();
+    assert_eq!(gpu.geometry_writes, [3, 1]);
+    assert_eq!(
+        gpu.textures.fonts.previous_vertices[2].source,
+        next.vertices[2]
+    );
+    assert_eq!(stats.snapshot().uploaded_vertices, 3);
+    assert_eq!(stats.snapshot().uploaded_indices, 0);
+    let mut scene = world.resource_mut::<UiRenderSceneResource>();
+    scene.input = Some(Arc::new((*next).clone()));
+    assert!(scene.dirty_vertices(&old).is_none());
+}

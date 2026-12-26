@@ -28,7 +28,11 @@ const MAX_PAYLOAD_BYTES: u64 = (assets::MAX_ACTOR_PIXEL_BYTES
 
 /// Selects the persistent cache directory once for the current process.
 pub fn set_compile_cache_dir(dir: std::path::PathBuf) {
-    let _ = COMPILE_CACHE.set(CompileCache::new(dir, COMPILE_CACHE_BYTES));
+    let _ = COMPILE_CACHE.set(CompileCache {
+        dir,
+        max_bytes: COMPILE_CACHE_BYTES,
+        schedule: crate::entity_pack::store_in_background,
+    });
 }
 
 /// Returns the configured cache, or None when persistent caching is disabled.
@@ -54,6 +58,7 @@ const STALE_TEMPORARY: Duration = Duration::from_secs(3600);
 pub struct CompileCache {
     dir: PathBuf,
     max_bytes: u64,
+    schedule: fn(Box<dyn FnOnce() + Send>),
 }
 
 /// Starts a cache key that also names the build, so a new client never reads an older layout.
@@ -90,9 +95,14 @@ fn build_identity() -> [u8; 16] {
 }
 
 impl CompileCache {
+    /// Creates a standalone cache whose writes complete before the caller returns.
     #[must_use]
     pub fn new(dir: PathBuf, max_bytes: u64) -> Self {
-        Self { dir, max_bytes }
+        Self {
+            dir,
+            max_bytes,
+            schedule: |write| write(),
+        }
     }
 
     /// Reuses a subscriber output and its reads, compiling on a miss or invalid entry.
@@ -114,12 +124,15 @@ impl CompileCache {
         }
         let output = compile();
         if let Ok(payload) = postcard::to_allocvec(&output) {
-            let mut reads = Vec::new();
-            resource_pack::PackDependency::encode_set(&files.snapshot(), &mut reads);
-            self.store_with(key, (reads.len() + payload.len()) as u64, |entry| {
-                entry.write_all(&reads)?;
-                entry.write_all(&payload)
-            });
+            let (cache, key, files) = (self.clone(), *key, files.snapshot());
+            (self.schedule)(Box::new(move || {
+                let mut reads = Vec::new();
+                resource_pack::PackDependency::encode_set(&files, &mut reads);
+                cache.store_with(&key, (reads.len() + payload.len()) as u64, |entry| {
+                    entry.write_all(&reads)?;
+                    entry.write_all(&payload)
+                });
+            }));
         }
         output
     }

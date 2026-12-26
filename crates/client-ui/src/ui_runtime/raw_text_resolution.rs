@@ -7,27 +7,110 @@ use std::sync::Arc;
 
 use super::UiRuntime;
 
+/// Local pose feeds can add or replace a profile without a server player-list marker.
+#[derive(Clone, Debug)]
+pub(super) struct RosterMarker {
+    stream: u64,
+    sequence: Option<u64>,
+    local: Option<([u8; 16], protocol::PlayerSkin)>,
+}
+
 impl UiRuntime {
-    /// Refreshes the authoritative identities rawtext resolution reads: the
-    /// display names of real score owners and the player-list usernames.
-    /// Bounded by the retained score and player-list caps.
+    /// Replaces the identities used by rawtext resolution outside the world stream.
     pub fn refresh_raw_text_identities(
         &mut self,
-        mut resolve_owner_name: impl FnMut(i64) -> Option<Arc<str>>,
+        resolve_owner_name: impl FnMut(i64) -> Option<Arc<str>>,
         known_player_names: Vec<Arc<str>>,
     ) -> bool {
-        let score_owner_names = self
-            .session
-            .scoreboards
-            .score_owner_ids()
-            .into_iter()
-            .filter_map(|unique_id| resolve_owner_name(unique_id).map(|name| (unique_id, name)))
-            .collect();
-        let changed = self.session.score_owner_names != score_owner_names
+        let changed = self.refresh_score_owner_names(resolve_owner_name)
             || self.session.known_player_names != known_player_names;
-        self.session.score_owner_names = score_owner_names;
+        self.session.roster_marker = None;
         self.session.known_player_names = known_player_names;
         changed
+    }
+
+    /// Score membership follows the scoreboard revision, but an actor can appear or rename independently.
+    fn refresh_score_owner_names(
+        &mut self,
+        mut resolve: impl FnMut(i64) -> Option<Arc<str>>,
+    ) -> bool {
+        let session = &mut self.session;
+        let (revision, ids) = &mut session.score_owner_ids;
+        let names = &mut session.score_owner_names;
+        let mut changed = false;
+        if *revision != session.scoreboards.revision() {
+            *revision = session.scoreboards.revision();
+            *ids = session.scoreboards.score_owner_ids();
+            let before = names.len();
+            names.retain(|id, _| ids.contains(id));
+            changed = names.len() != before;
+        }
+        for &id in ids.iter() {
+            let name = resolve(id);
+            if names.get(&id) != name.as_ref() {
+                changed = true;
+                if let Some(name) = name {
+                    names.insert(id, name);
+                } else {
+                    names.remove(&id);
+                }
+            }
+        }
+        changed
+    }
+
+    /// Refreshes rawtext and Tab from the latest committed roster, including retried controls.
+    pub fn refresh_committed_identities(
+        &mut self,
+        stream: u64,
+        sequence: Option<u64>,
+        authority: &client_world::WorldAuthority,
+    ) -> bool {
+        let scores = self.refresh_score_owner_names(|id| authority.actor_display_name(id));
+        let session = &mut self.session;
+        let previous = session
+            .roster_marker
+            .as_ref()
+            .filter(|marker| marker.stream == stream);
+        let local = authority
+            .actor_player_roster_identity(authority.local_player_runtime_id())
+            .and_then(|(_, uuid)| authority.player_list_skin(uuid).map(|skin| (*uuid, skin)));
+        let sequence = sequence.max(previous.and_then(|marker| marker.sequence));
+        if previous.is_some_and(|marker| {
+            marker.sequence == sequence
+                && marker.local.as_ref().map(|(uuid, skin)| (*uuid, skin)) == local
+        }) {
+            return scores;
+        }
+        session.roster_marker = Some(RosterMarker {
+            stream,
+            sequence,
+            local: local.map(|(uuid, skin)| (uuid, skin.clone())),
+        });
+        let entries = authority.player_list_roster();
+        let names_changed = !session
+            .known_player_names
+            .iter()
+            .eq(entries.iter().map(|entry| &entry.0));
+        let changed = session.player_roster.set_entries(entries);
+        if names_changed {
+            session.known_player_names.clear();
+            session.known_player_names.extend(
+                session
+                    .player_roster
+                    .rows()
+                    .iter()
+                    .map(|row| Arc::clone(&row.name)),
+            );
+        }
+        let skins =
+            session
+                .player_roster
+                .set_skins(|uuid| match authority.player_list_skin(uuid) {
+                    Some(protocol::PlayerSkin::Standard(skin)) => Some(skin.clone()),
+                    _ => None,
+                });
+        scores || names_changed || changed || skins
     }
 
     /// The known player-list usernames.
@@ -112,5 +195,64 @@ impl UiRuntime {
             score: &score,
             selector: &selector,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ui::{ScoreAction, ScoreEntry, ScoreOwner, ScoreboardEvent};
+
+    #[test]
+    fn retained_scores_follow_actor_names_without_rebuilding_owner_ids() {
+        let mut runtime = UiRuntime::new(1);
+        let scores = &mut runtime.session.scoreboards;
+        scores
+            .apply(
+                1,
+                ScoreboardEvent::DisplayObjective {
+                    display_slot: "sidebar".into(),
+                    objective_name: "coins".into(),
+                    display_name: "Coins".into(),
+                    criteria_name: "dummy".into(),
+                    sort_order: 0,
+                },
+            )
+            .unwrap();
+        scores
+            .apply(
+                2,
+                ScoreboardEvent::Scores {
+                    entries: Arc::from([ScoreEntry {
+                        action: ScoreAction::Change,
+                        scoreboard_id: 1,
+                        objective_name: "coins".into(),
+                        score: 4,
+                        owner: ScoreOwner::Entity(7),
+                    }]),
+                },
+            )
+            .unwrap();
+        assert!(!runtime.refresh_score_owner_names(|_| None));
+        let name: Arc<str> = "Pig".into();
+        assert!(runtime.refresh_score_owner_names(|_| Some(name.clone())));
+        let (changed, allocations) =
+            test_alloc::count(|| runtime.refresh_score_owner_names(|_| Some(name.clone())));
+        assert!(!changed);
+        assert_eq!(allocations, 0);
+        assert!(runtime.refresh_score_owner_names(|_| Some("Dinnerbone".into())));
+        assert_eq!(&*runtime.session.score_owner_names[&7], "Dinnerbone");
+        runtime
+            .session
+            .scoreboards
+            .apply(
+                3,
+                ScoreboardEvent::RemoveObjective {
+                    objective_name: "coins".into(),
+                },
+            )
+            .unwrap();
+        assert!(runtime.refresh_score_owner_names(|_| panic!("removed owner")));
+        assert!(runtime.session.score_owner_names.is_empty());
     }
 }

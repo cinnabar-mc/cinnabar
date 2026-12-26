@@ -1,5 +1,5 @@
 use super::super::*;
-use super::equality::EqualLightPrior;
+use super::equality::LightPriorIdentity;
 use world::LightCellChange;
 
 impl DirectSkyMask {
@@ -66,10 +66,23 @@ impl PreparedLightJob {
         direct: &StoredDirectSky,
         changes: &[LightCellChange],
     ) -> SolvedLightJob {
-        let direct_sky_changed = changes.iter().any(|change| {
-            let [x, y, z] = section_cell(change);
-            direct.mask.get(x, y, z) != change.direct_sky
-        });
+        let mut boundary = super::LightBoundary::UNCHANGED;
+        let mut direct_sky_changed = false;
+        for change in changes {
+            let cell @ [x, y, z] = section_cell(change);
+            let block = light.get(LightChannel::Block, x, y, z).unwrap_or(0);
+            let sky = light.get(LightChannel::Sky, x, y, z).unwrap_or(0);
+            let old_direct = direct.mask.get(x, y, z);
+            direct_sky_changed |= old_direct != change.direct_sky;
+            let levels = (block, sky) != (change.block, change.sky);
+            if levels || old_direct != change.direct_sky {
+                boundary.record(
+                    cell,
+                    levels,
+                    block > change.block || sky > change.sky || (old_direct && !change.direct_sky),
+                );
+            }
+        }
         SolvedLightJob {
             replacement: light.with_changes(changes, self.identity.revision),
             direct_sky: if direct_sky_changed {
@@ -78,22 +91,10 @@ impl PreparedLightJob {
                 Arc::clone(&direct.mask)
             },
             used_uniform_fast_path: false,
-            light_levels_changed: !changes.is_empty(),
+            light_levels_changed: boundary.meshes != 0,
             direct_sky_changed,
-            changed_faces: LIGHT_NEIGHBOUR_OFFSETS.map(|offset| {
-                changes.iter().any(|change| {
-                    section_cell(change)
-                        .into_iter()
-                        .zip(offset)
-                        .all(|(cell, step)| match step {
-                            0 => true,
-                            step => i32::from(cell) == (step + 1) / 2 * 15,
-                        })
-                })
-            }),
-            equal_prior: changes
-                .is_empty()
-                .then(|| EqualLightPrior::new(light, direct)),
+            boundary,
+            boundary_prior: Some(LightPriorIdentity::new(light, direct)),
         }
     }
 }

@@ -67,3 +67,30 @@ fn a_following_placement_recomposes_without_copying_the_owners_skeleton() {
         "{allocations} allocations for one placed bone"
     );
 }
+
+/// Held body endpoints skip both the grip transform and armor remap until a dependency changes.
+#[test]
+fn held_body_reuses_equipment_and_rebinds_changed_inputs() {
+    let (mut runtime, mut body, _) = block_fixture();
+    let map: ArmorBoneMap = Arc::from([Some(0)]);
+    let mut display = render_model::equipment::held_block_display_for_hand(false);
+    let mut sample = |body: &ActorRigSubmission, display| {
+        runtime.begin_frame();
+        let held = runtime
+            .poses
+            .held_poses(body, LAYER_MAIN_HAND, 0, display)
+            .unwrap();
+        let armor = runtime
+            .poses
+            .armor_poses(body, LAYER_HELMET, Arc::clone(&map), None);
+        (held, armor)
+    };
+    let (held, armor) = sample(&body, display);
+    let (same_held, same_armor) = sample(&body, display);
+    assert!(Arc::ptr_eq(&held[1], &same_held[1]));
+    assert!(Arc::ptr_eq(&armor[1], &same_armor[1]));
+    display.translation.x += 1.0;
+    assert_ne!(sample(&body, display).0[1], held[1]);
+    Arc::make_mut(&mut body.input.current_bones)[0].translation_scale[0] += 1.0;
+    assert_ne!(sample(&body, display).1[1], armor[1]);
+}

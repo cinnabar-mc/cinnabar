@@ -1032,3 +1032,27 @@ fn review_corrupt_nested_archive_keeps_valid_siblings() {
     assert_eq!(report.imported.len(), 1);
     assert_eq!(report.rejected.len(), 1);
 }
+
+#[test]
+fn preview_admits_each_selection_in_low_to_high_order() {
+    let fixture = Fixture::new();
+    let mut library = fixture.library();
+    for id in 1..=8 {
+        install_active(&mut library, &fixture, id);
+    }
+    library.move_pack(Uuid::from_u128(2), 0).unwrap();
+    let stack = library.preview().unwrap();
+    let ids: Vec<_> = stack
+        .packs()
+        .iter()
+        .map(|pack| pack.pack_id().as_u128())
+        .collect();
+    assert_eq!(ids, [1, 3, 4, 5, 6, 7, 8, 2]);
+    assert_eq!(
+        LayeredPackView::new(stack)
+            .read("marker.txt")
+            .unwrap()
+            .as_ref(),
+        b"2"
+    );
+}

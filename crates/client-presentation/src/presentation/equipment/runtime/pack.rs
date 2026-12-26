@@ -11,24 +11,27 @@ pub(super) struct BindingSource {
     pub startup: Option<usize>,
 }
 
-/// How players select one item's definition.
+/// Whether a definition depends on more than its owner's type.
 #[derive(Clone)]
-enum PlayerSelection {
-    /// Every player selects this, whatever its state.
+enum OwnerSelection {
+    /// Every owner of this type selects this.
     Shared(Option<BindingSource>),
-    /// An owner condition reads the player's own state.
+    /// An owner condition reads individual state.
     PerOwner,
 }
 
-/// Definitions players selected from the installed catalogs, by item, held then worn.
+/// Player UUIDs and names are not part of the owner-identifier query.
+type SelectionKey = (Option<Arc<str>>, Arc<str>);
+
+/// Owner type and item, with separate held and worn results.
 #[derive(Default)]
-pub(super) struct PlayerSelections {
-    items: bevy::platform::collections::HashMap<Arc<str>, [Option<PlayerSelection>; 2]>,
+pub(super) struct OwnerSelections {
+    items: bevy::platform::collections::HashMap<SelectionKey, [Option<OwnerSelection>; 2]>,
     #[cfg(test)]
     searches: usize,
 }
 
-impl PlayerSelections {
+impl OwnerSelections {
     /// Forgets every selection, as the catalogs it was made from are replaced.
     fn clear(&mut self) {
         self.items.clear();
@@ -164,7 +167,7 @@ impl EquipmentRuntime {
     }
 
     /// Admits one drawable definition using the caller's complete inputs and a shared budget.
-    /// Players whose definitions do not depend on their own state share one search.
+    /// Owner-type-only definitions share one search per kind.
     pub(super) fn selected_binding_source(
         &mut self,
         item: &WornItem,
@@ -172,17 +175,19 @@ impl EquipmentRuntime {
         input: actor_animation::AttachableAnimationInput<'_>,
     ) -> Option<BindingSource> {
         let mut operations_left = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK;
-        if !matches!(animation.owner.kind, protocol::ActorKind::Player { .. }) {
-            return self.search_binding_source(item, animation, input, &mut operations_left);
-        }
+        let owner = match &animation.owner.kind {
+            protocol::ActorKind::Player { .. } => None,
+            protocol::ActorKind::Entity { identifier } => Some(Arc::clone(identifier)),
+        };
+        let key = (owner, Arc::clone(&item.identifier));
         let slot = usize::from(input.worn);
         let known = self
             .rigs
             .selections
             .items
-            .get(&item.identifier)
+            .get(&key)
             .and_then(|known| known[slot].clone());
-        if let Some(PlayerSelection::Shared(source)) = known {
+        if let Some(OwnerSelection::Shared(source)) = known {
             #[cfg(any(test, debug_assertions))]
             {
                 let fresh =
@@ -191,7 +196,7 @@ impl EquipmentRuntime {
                 assert_eq!(
                     source.as_ref().map(key),
                     fresh.as_ref().map(key),
-                    "a shared selection must match the player's own"
+                    "a shared selection must match the owner's own"
                 );
             }
             return source;
@@ -204,23 +209,19 @@ impl EquipmentRuntime {
         if known.is_none() {
             // An exhausted search may have rejected a definition a later one can afford.
             let shared =
-                operations_left > 0 && self.players_select_alike(&item.identifier, input.worn);
+                operations_left > 0 && self.owners_select_alike(&item.identifier, input.worn);
             let selection = if shared {
-                PlayerSelection::Shared(source.clone())
+                OwnerSelection::Shared(source.clone())
             } else {
-                PlayerSelection::PerOwner
+                OwnerSelection::PerOwner
             };
-            self.rigs
-                .selections
-                .items
-                .entry(Arc::clone(&item.identifier))
-                .or_default()[slot] = Some(selection);
+            self.rigs.selections.items.entry(key).or_default()[slot] = Some(selection);
         }
         source
     }
 
-    /// Whether no definition a search for `identifier` may test depends on the player's state.
-    fn players_select_alike(&self, identifier: &str, worn: bool) -> bool {
+    /// The animation predicate accepts only constants and owner-identifier reads.
+    fn owners_select_alike(&self, identifier: &str, worn: bool) -> bool {
         let alike = |attachables: &actor_animation::AttachablesRuntime,
                      bindings: &[assets::EquipmentBinding]| {
             bindings
@@ -249,9 +250,9 @@ impl EquipmentRuntime {
             })
     }
 
-    /// Player selections searched rather than shared since the runtime was built.
+    /// Unshared selections since the runtime was built.
     #[cfg(test)]
-    pub(in crate::presentation::equipment) fn player_selection_searches(&self) -> usize {
+    pub(in crate::presentation::equipment) fn selection_searches(&self) -> usize {
         self.rigs.selections.searches
     }
 
@@ -439,6 +440,7 @@ impl EquipmentRuntime {
         self.trims.clear();
         self.rigs.selections.clear();
         self.worn.reaches.clear();
+        self.worn.clocks.clear();
         self.worn.frame_reaches.clear();
         // Startup texture meshes also depend on the replaced artwork layer.
         self.rigs.java_rasters.clear();

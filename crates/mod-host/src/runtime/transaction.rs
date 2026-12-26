@@ -43,12 +43,12 @@ impl State {
             render: self.render.transaction(),
             drawing_policy: self.drawing_policy,
             presentation_epoch: self.presentation_epoch,
-            asset_files: self.asset_files.clone(),
-            declared: self.declared.clone(),
+            asset_files: Arc::clone(&self.asset_files),
+            declared: Arc::clone(&self.declared),
             server_policy: Arc::clone(&self.server_policy),
             layout: self.layout.clone(),
             session: Arc::clone(&self.session),
-            screens: self.screens.clone(),
+            screens: Arc::clone(&self.screens),
             pending_screens: None,
             calls: 0,
             output: 0,
@@ -252,6 +252,6 @@ fn commit_event_outputs(state: &mut State, drawing_committed: bool) {
         .take()
         .and_then(player_mod::ScreenTransaction::commit)
     {
-        state.screens = screens;
+        state.screens = Arc::new(screens);
     }
 }

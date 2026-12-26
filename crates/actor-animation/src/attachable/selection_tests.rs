@@ -289,9 +289,8 @@ fn cached_owner_predicates_do_not_treat_scratch_writes_as_inherited_inputs() {
     assert!(budget < remaining, "cache reuse charges its observed reads");
 }
 
-/// Stock player armour is selected by the owner's type alone, so one player answers for a crowd.
 #[test]
-fn an_owner_type_condition_prepares_its_owner_once_for_every_player() {
+fn an_owner_type_condition_prepares_only_the_first_player_and_first_mob() {
     use crate::evaluation::selection_work;
     let mut compiled = owner_reference_tests::compiled_fixture(true);
     compiled.rig_bindings[0].item_condition = Some(0);
@@ -349,7 +348,13 @@ fn an_owner_type_condition_prepares_its_owner_once_for_every_player() {
         Some(false),
         "other owners answer for themselves"
     );
-    assert_eq!(select(51, true).0, Some(true));
+    for runtime_id in 51..100 {
+        assert_eq!(
+            select(runtime_id, false),
+            (Some(false), selection_work::Work::default())
+        );
+    }
+    assert_eq!(select(100, true).0, Some(true));
 }
 
 #[path = "selection_budget_tests.rs"]

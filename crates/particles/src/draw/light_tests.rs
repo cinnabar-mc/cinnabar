@@ -70,20 +70,15 @@ fn one_cell_queries_light_once_and_matches_uncached_instances_bit_for_bit() {
                 emitter,
                 &view,
                 (view.half_diagonal + 0.15).min(3.0).cos(),
-                &mut expected,
+                &mut |_, instance, _| expected.push(instance),
                 &mut |_, _| false,
                 &mut hidden,
             );
         }
-        for (_, instance, _) in &mut expected {
+        for instance in &mut expected {
             let [x, y, z, _] = instance.center_light;
             instance.set_light(light_sample(&world, [x, y, z].map(|c| c.floor() as i32)));
         }
-        expected.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        let expected: Vec<_> = expected
-            .into_iter()
-            .map(|(_, instance, _)| instance)
-            .collect();
         assert_eq!(world.cells.borrow().len(), 256);
         world.cells.borrow_mut().clear();
         let lists = system(true).build_draw(&view, &world);

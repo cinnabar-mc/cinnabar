@@ -82,8 +82,8 @@ pub use form::{
     ActionElement, ActionForm, BoundedCatalogLibrary, ButtonImage, CachedLibrary, CatalogLibrary,
     CustomElement, CustomForm, FormButton, FormModel, FormRender, FormTemplates, ModalForm,
     ResolveCache, bind_form, bind_form_over, form_context, form_data_source, form_factory_id,
-    form_template, render_bound, render_bound_cached, render_bound_gated, render_form,
-    render_form_with,
+    form_template, render_bound, render_bound_cached, render_bound_gated, render_bound_interactive,
+    render_form, render_form_with,
 };
 pub use hud::{
     BossBar, ChatText, HudBindings, HudChanges, HudModel, HudSlot, HudTitle, Sidebar, Timed,

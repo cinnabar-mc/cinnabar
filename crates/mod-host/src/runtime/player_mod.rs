@@ -146,7 +146,7 @@ impl State {
 impl screen::Host for State {
     fn layout(&mut self) -> Result<Option<Layout>> {
         self.charge()?;
-        Ok(self.layout.as_ref().map(layout))
+        Ok(self.layout.as_deref().map(layout))
     }
 
     fn set_overlay(&mut self, template: Option<String>) -> Result<Result<(), String>> {

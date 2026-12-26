@@ -6,7 +6,7 @@ use super::{
 use crate::{Aabb, BlockPhysicsFlags, PaletteWorld, Vec3, WorldQueryError};
 use world::SubChunkKey;
 
-impl PaletteWorld<'_> {
+impl<'world> PaletteWorld<'world> {
     /// Aim sampling clips cell cubes; visibility clips outlines. Both retain the actual outline.
     pub fn camera_aim_ray(
         &self,
@@ -140,17 +140,17 @@ impl PaletteWorld<'_> {
     }
 
     /// Cube sampling and liquid probes read only the current cell, with strict availability.
-    fn camera_aim_layers<'a>(
+    fn camera_aim_layers(
         &self,
         block: [i32; 3],
-        section: &'a mut SectionCache,
-    ) -> Result<BlockLayers<'a>, WorldQueryError> {
+        section: &mut SectionCache<'world>,
+    ) -> Result<BlockLayers<'world>, WorldQueryError> {
         let key = SubChunkKey::new(self.dimension, block[0] >> 4, block[1] >> 4, block[2] >> 4);
         let loaded = section
             .get(self, key)
             .ok_or(WorldQueryError::UnloadedChunk(key.chunk()))?;
         Ok(BlockLayers::new(
-            loaded.as_deref(),
+            loaded,
             block,
             self.registry.air_runtime_id,
         ))

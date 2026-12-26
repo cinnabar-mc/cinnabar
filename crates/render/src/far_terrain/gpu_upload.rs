@@ -37,6 +37,7 @@ impl TileUpload<'_> {
                 visible: false,
                 presentation,
                 ranked: false,
+                settled: true,
             },
         );
         Ok(())

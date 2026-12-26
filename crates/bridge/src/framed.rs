@@ -61,6 +61,11 @@ impl Decoder for BridgeCodec {
 
         let length = self.expected_payload.expect("validated header");
         if source.len() < length {
+            // A header alone cannot force a large allocation. Grow larger frames with progress.
+            if !source.is_empty() && source.capacity() < length {
+                let target = length.min(source.len().saturating_mul(4).max(256 * 1024));
+                source.reserve(target - source.len());
+            }
             return Ok(None);
         }
         self.expected_payload = None;

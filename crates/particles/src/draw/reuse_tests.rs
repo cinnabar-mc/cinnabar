@@ -87,3 +87,18 @@ fn retained_particle_output_trims_only_after_sustained_lower_counts() {
         );
     }
 }
+
+#[test]
+fn only_translucent_instances_enter_the_depth_sort() {
+    let mut system = system(16);
+    let lists = system.build_draw(&tests::view(), &EmptyWorld);
+    assert_eq!(
+        [lists.opaque.len(), lists.blend.len(), lists.add.len()],
+        [16; 3]
+    );
+    assert_eq!(
+        system.draw_scratch.order.len(),
+        lists.blend.len() + lists.add.len()
+    );
+    assert_eq!(std::mem::size_of_val(&system.draw_scratch.order[0]), 8);
+}

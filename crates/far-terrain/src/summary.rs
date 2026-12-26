@@ -262,6 +262,16 @@ impl ColumnSummary {
 
     /// Decodes bytes from [`ColumnSummary::encode`], rejecting anything it cannot produce.
     pub fn decode(bytes: &[u8]) -> Result<Self, SummaryDecodeError> {
+        Self::decode_planes(bytes, None)
+    }
+
+    /// Checks the original planes while they are still available from inflation.
+    pub(crate) fn decode_verified(encoded: &EncodedSummary) -> Option<Self> {
+        Self::decode_planes(&encoded.bytes, Some(encoded.hash)).ok()
+    }
+
+    /// Decodes once, optionally checking the light-independent content hash.
+    fn decode_planes(bytes: &[u8], expected: Option<u64>) -> Result<Self, SummaryDecodeError> {
         let &version = bytes.first().ok_or(SummaryDecodeError::Length)?;
         if version != FORMAT_VERSION {
             return Err(SummaryDecodeError::UnknownFormat(version));
@@ -272,7 +282,11 @@ impl ColumnSummary {
             .take(MAX_RAW_BYTES as u64 + 1)
             .read_to_end(&mut raw)
             .map_err(|_| SummaryDecodeError::Length)?;
-        Self::from_planes(surfaces, &raw)
+        let summary = Self::from_planes(surfaces, &raw)?;
+        if expected.is_some_and(|hash| hash != plane_hash(surfaces, &raw, summary.spans.len())) {
+            return Err(SummaryDecodeError::Spans);
+        }
+        Ok(summary)
     }
 
     /// Keeps at most `limit` spans per cell: the highest ones, and the deepest if two fit.
@@ -430,13 +444,17 @@ struct Planes {
     spans: usize,
 }
 
+/// Light occupies the last plane and does not participate in terrain identity.
+fn plane_hash(surfaces: &[[u8; SURFACE_BYTES]], raw: &[u8], spans: usize) -> u64 {
+    let mut hasher = xxhash_rust::xxh64::Xxh64::new(u64::from(FORMAT_VERSION));
+    hasher.update(surfaces.as_flattened());
+    hasher.update(&raw[..raw.len() - spans]);
+    hasher.digest()
+}
+
 impl Planes {
     fn hash(&self) -> u64 {
-        let mut hasher = xxhash_rust::xxh64::Xxh64::new(u64::from(FORMAT_VERSION));
-        hasher.update(self.surfaces.as_flattened());
-        // Light is the last plane.
-        hasher.update(&self.raw[..self.raw.len() - self.spans]);
-        hasher.digest()
+        plane_hash(&self.surfaces, &self.raw, self.spans)
     }
 
     /// The encoding, stored uncompressed if that is smaller, or `None` past the size limit.

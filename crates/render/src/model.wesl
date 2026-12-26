@@ -489,6 +489,16 @@ fn model_blend(quad: ModelQuad, flags: u32) -> vec3<f32> {
         quad.block_position, vec3<f32>(quad.chunk_origin.xyz)).rgb;
 }
 
+fn model_tint_gamma(draw: u32, quad: ModelQuad, flags: u32) -> vec3<f32> {
+    @if(TERRAIN_TINT_CACHE) {
+        if (draw < arrayLength(&model_tints)) {
+            let entry = model_tints[draw];
+            if (entry.w == 1u) { return bitcast<vec3<f32>>(entry.xyz); }
+        }
+    }
+    return model_blend(quad, flags);
+}
+
 fn model_tint_entry(draw: u32, origin: u32) -> vec4<u32> {
     let quad = model_quad(draw, origin);
     if (quad.valid == 0u) { return vec4(0u); }
@@ -567,10 +577,7 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     let tint_kind = material.flags & 0x30u;
     @if(!OPAQUE_OVERDRAW)
     if (tint_kind != 0u) {
-        @if(TERRAIN_TINT_CACHE)
-        out.tint_gamma = bitcast<vec3<f32>>(model_tints[instance_index].xyz);
-        @if(!TERRAIN_TINT_CACHE)
-        out.tint_gamma = model_blend(quad, material.flags);
+        out.tint_gamma = model_tint_gamma(instance_index, quad, material.flags);
     }
     return out;
 }

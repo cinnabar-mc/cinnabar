@@ -7,8 +7,8 @@
 use serde_json::Value;
 
 use crate::emit::RectOut;
-use crate::layout::{LaidOut, Rect};
-use crate::widgets;
+use crate::layout::{LaidOut, Rect, SiblingKeys, child_key};
+use crate::{FormRender, ResolvedControl, ViewState, widgets};
 
 mod cache;
 mod focus;
@@ -305,8 +305,7 @@ pub(crate) fn region(
     order: &mut usize,
 ) -> Option<HitRegion> {
     let control = node.control;
-    let modal = widgets::bound_bool(control, "modal").unwrap_or(false);
-    let kind = kind_of(node, modal)?;
+    let kind = kind_of(control)?;
     let input = InputComponent::read(control);
     let text = |key: &str| {
         control
@@ -416,8 +415,7 @@ pub(crate) fn region(
     Some(region)
 }
 
-fn kind_of(node: &LaidOut, modal: bool) -> Option<HitKind> {
-    let control = node.control;
+fn kind_of(control: &ResolvedControl) -> Option<HitKind> {
     if control.control_type.as_deref() != Some("scrollbar_box")
         && crate::layout::draggable_axes(control) != [false; 2]
     {
@@ -433,11 +431,52 @@ fn kind_of(node: &LaidOut, modal: bool) -> Option<HitKind> {
         "scroll_view" => HitKind::ScrollView,
         "scrollbar_box" => HitKind::ScrollBox,
         "scroll_track" => HitKind::ScrollTrack,
-        "input_panel" if modal => HitKind::Modal,
+        "input_panel" if widgets::bound_bool(control, "modal") == Some(true) => HitKind::Modal,
         "input_panel" | "image_cycler" | "label_cycler" | "tooltip_trigger" => HitKind::Panel,
         "custom" if control.properties.contains_key("collection_index") => HitKind::Custom,
         _ => return None,
     })
+}
+
+impl FormRender {
+    /// Whether switching visual states leaves all interactive descendants in place.
+    pub fn same_hit_state(&self, last: &ViewState, next: &ViewState) -> bool {
+        self.hits.iter().all(|hit| {
+            let before = widgets::state_index(last, &hit.key);
+            let after = widgets::state_index(next, &hit.key);
+            if before == after {
+                return true;
+            }
+            let Some(control) = hit_control(&self.bound, &hit.key) else {
+                return false;
+            };
+            let interactive = |child: &ResolvedControl| kind_of(child).is_some();
+            widgets::state_targets(control, !hit.enabled)
+                .iter()
+                .all(|target| {
+                    (target.mask >> before) & 1 == (target.mask >> after) & 1
+                        || target.control.find(&interactive).is_none()
+                })
+        })
+    }
+}
+
+/// Follow the changed hit's path without searching sibling subtrees.
+fn hit_control<'a>(mut node: &'a ResolvedControl, key: &str) -> Option<&'a ResolvedControl> {
+    let mut path = child_key("", node, 0);
+    while path != key {
+        let rest = key.strip_prefix(&path)?.strip_prefix('/')?;
+        let mut siblings = SiblingKeys::default();
+        (node, path) = node.children.iter().find_map(|child| {
+            if !rest.starts_with(&child.name) {
+                return None;
+            }
+            let next = child_key(&path, child, siblings.of(child));
+            let tail = key.strip_prefix(&next)?;
+            (tail.is_empty() || tail.starts_with('/')).then_some((child, next))
+        })?;
+    }
+    Some(node)
 }
 
 /// The topmost region under `point` that takes a press, enabled or not: any

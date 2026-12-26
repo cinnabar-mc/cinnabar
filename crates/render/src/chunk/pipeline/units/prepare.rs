@@ -5,6 +5,11 @@ use crate::chunk::gpu_cull::direct::DirectOcclusion;
 use crate::chunk::*;
 use crate::upload_staging::TerrainUploadStaging;
 
+/// Only front-to-back sorting uses this grid. Face and octant selection use the exact eye.
+pub(super) fn near_cell(eye: [f64; 3]) -> [i64; 3] {
+    eye.map(|axis| (axis.floor() as i64).div_euclid(4))
+}
+
 /// Updates geometry slots separately from the current pass's ordered visibility references.
 pub(in crate::chunk) fn prepare_units(
     mut batches: ResMut<TerrainUnitBatches>,
@@ -36,11 +41,11 @@ pub(in crate::chunk) fn prepare_units(
     for (&entity, view) in &mut batches.views {
         let octant_cell = super::descriptors::octant_cell(view.camera);
         let facing = view.camera.and_then(meshing::facing_cell);
-        let eye_block = view.camera.map(|eye| eye.map(|value| value.floor() as i64));
+        let near_cell = view.camera.map(near_cell);
         for (stream, batch) in view.streams.iter_mut().enumerate() {
             batch.scratch.clear();
             let sections = &view.sources.streams[stream];
-            if view.stale {
+            if view.stale[stream] {
                 #[cfg(feature = "tracy")]
                 let _span =
                     bevy::log::info_span!("terrain.unit_descriptor_deltas", stream).entered();
@@ -69,10 +74,9 @@ pub(in crate::chunk) fn prepare_units(
                     && let Some(eye) = view.camera
                 {
                     // Nearer depth first lets early depth testing reject hidden fragments.
-                    // Section order changes only as the eye crosses block boundaries.
-                    if view.stale || batch.near_eye != eye_block {
+                    if batch.near_eye != near_cell {
                         batch.near = super::sources::near_first(sections, eye);
-                        batch.near_eye = eye_block;
+                        batch.near_eye = near_cell;
                     }
                     batch.scratch.extend(
                         batch
@@ -91,7 +95,7 @@ pub(in crate::chunk) fn prepare_units(
                     );
                 }
             }
-            if view.stale
+            if view.stale[stream]
                 || batch.selected != batch.scratch
                 || (stream == 0 && view.facing != facing)
                 || (matches!(stream, super::MODEL_SOLID | super::MODEL_CUTOUT)
@@ -178,7 +182,7 @@ pub(in crate::chunk) fn prepare_units(
             stats.draws += view.occluders.pages.len() as u64;
             stats.occluder_units += view.occluders.fallback.len() as u64;
         }
-        view.stale = false;
+        view.stale.fill(false);
         view.facing = facing;
         view.octant_cell = octant_cell;
     }

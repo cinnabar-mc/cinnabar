@@ -85,6 +85,18 @@ pub fn read_registry_for_protocol(
     bytes: &[u8],
     expected_protocol: u32,
 ) -> Result<Box<[RegistryRecord]>, AssetError> {
+    read_visiting_states(bytes, expected_protocol, |_, _| Ok(()))
+}
+
+/// Projects transient JSON fields while the decoder still owns them.
+pub(crate) fn read_visiting_states(
+    bytes: &[u8],
+    expected_protocol: u32,
+    mut visit: impl FnMut(
+        &RegistryRecord,
+        &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), AssetError>,
+) -> Result<Box<[RegistryRecord]>, AssetError> {
     if expected_protocol != LEGACY_REGISTRY_PROTOCOL
         && expected_protocol != crate::active_content_registry_protocol()
     {
@@ -220,16 +232,17 @@ pub fn read_registry_for_protocol(
             }
             boxes.push(collision_box);
         }
-        let name: Box<str> = str::from_utf8(reader.read_exact(name_len, "record name")?)
-            .map_err(|source| AssetError::InvalidRegistryUtf8 {
-                field: "name",
-                source,
-            })?
-            .into();
+        let name =
+            str::from_utf8(reader.read_exact(name_len, "record name")?).map_err(|source| {
+                AssetError::InvalidRegistryUtf8 {
+                    field: "name",
+                    source,
+                }
+            })?;
         if provenance.contains(RegistryProvenance::VALENTINE) {
-            valentine_name_set.insert(name.clone());
+            valentine_name_set.insert(name);
         }
-        names.insert(name.clone());
+        names.insert(name);
         let canonical_state: Box<str> =
             str::from_utf8(reader.read_exact(state_len, "record state")?)
                 .map_err(|source| AssetError::InvalidRegistryUtf8 {
@@ -237,16 +250,18 @@ pub fn read_registry_for_protocol(
                     source,
                 })?
                 .into();
-        let properties = facts::decode(&canonical_state)?;
+        let fields = serde_json::from_str(&canonical_state)
+            .map_err(|_| AssetError::InvalidRegistryFlags(0xff))?;
+        let properties = facts::decode_fields(&fields)?;
         let model_family = family_routing::resolve(
             metadata.protocol == LEGACY_REGISTRY_PROTOCOL,
-            &name,
+            name,
             model_family,
         )?;
         let mut record = RegistryRecord {
             sequential_id,
             network_hash,
-            name,
+            name: name.into(),
             canonical_state,
             flags,
             model_family,
@@ -268,12 +283,13 @@ pub fn read_registry_for_protocol(
             properties,
         };
         if previous {
-            facts::rules::restore_historical(&mut record).map_err(|error| {
+            facts::rules::restore_historical(&mut record, &fields).map_err(|error| {
                 AssetError::InvalidCompiledAssets {
                     detail: format!("invalid historical block facts: {error}").into(),
                 }
             })?;
         }
+        visit(&record, &fields)?;
         records.push(record);
     }
     if names.len() != name_count

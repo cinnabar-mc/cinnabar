@@ -122,3 +122,24 @@ fn reused_mesh_scratch_resolves_hashed_palettes_and_overlay_options_again() {
         }
     }
 }
+
+#[test]
+fn hidden_cube_planes_never_request_biome_tints() {
+    let solid = uniform(OPAQUE_A);
+    let mut neighbourhood = MeshNeighbourhood::new(&solid);
+    for offset in MeshNeighbourhood::adjacent_offsets() {
+        assert!(neighbourhood.insert(offset, &solid));
+    }
+    let mesh = meshing::mesh_with_lazy_tint(
+        &classifier(),
+        runtime_assets(),
+        NetworkIdMode::Sequential,
+        &neighbourhood,
+        &meshing::FullBrightLightSampler,
+        (Default::default(), || {
+            panic!("occluded section built a biome record")
+        }),
+        &mut meshing::MeshScratch::default(),
+    );
+    assert!(mesh.is_empty());
+}

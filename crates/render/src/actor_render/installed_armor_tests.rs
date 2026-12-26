@@ -106,7 +106,7 @@ fn check_batch(
         if let Some(range) = &draw.0 {
             let ((_, indices), _) = prepared
                 .faces
-                .equipment
+                .shared
                 .iter()
                 .find(|(_, start)| **start == range.start)
                 .unwrap();

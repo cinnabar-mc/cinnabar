@@ -98,12 +98,13 @@ pub struct SessionUi {
     pub(super) server_ui: Option<Arc<presentation::ServerUiPack>>,
     pub(super) session_glyphs: Option<Arc<presentation::SessionGlyphSheets>>,
     pub(super) entry_awaits_glyphs: bool, // `session_glyphs` came from the join
-    /// Authoritative display names of real player/entity score owners,
-    /// refreshed from the world stream before committed events apply.
+    /// The scoreboard revision and real owners, including actors not yet present.
+    pub(super) score_owner_ids: (u64, std::collections::BTreeSet<i64>),
     pub(super) score_owner_names: std::collections::BTreeMap<i64, Arc<str>>,
     /// Sorted usernames on the authoritative player list, the retained
     /// answer for the `@a` selector.
     pub(super) known_player_names: Vec<Arc<str>>,
+    pub(super) roster_marker: Option<super::raw_text_resolution::RosterMarker>,
     pub(super) player_list_held: bool,
     pub(super) touch_player_list: bool,
     pub(super) hurt_pending: bool, // a health drop the scene stack has not yet answered
@@ -125,6 +126,8 @@ impl SessionUi {
             presentation_tick_anchor: None,
             chat_focused: false,
             inventory_open: false,
+            roster_marker: None,
+            score_owner_ids: Default::default(),
             score_owner_names: std::collections::BTreeMap::new(),
             known_player_names: Vec::new(),
             player_list_held: false,

@@ -322,7 +322,24 @@ fn double_chest_retains_rows_and_replays_only_static_paint() {
         tooltip: Some("Item"),
         ..input
     };
-    paint(&mut screen, &source, &items, hover);
+    let hovered = paint(&mut screen, &source, &items, hover);
+    assert_eq!(screen.paint.retained.rebuilt_controls(), 0);
+    let paints = screen.paint.retained.paints;
+    let changed_tooltip = ContainerInput {
+        tooltip: Some("Replacement"),
+        ..hover
+    };
+    paint(&mut screen, &source, &items, changed_tooltip);
+    assert_eq!(screen.paint.retained.paints, paints);
+    assert_eq!(
+        output(hovered),
+        output(paint(
+            &mut ContainerScreen::default(),
+            &source,
+            &items,
+            hover
+        ))
+    );
     assert_eq!(work(&screen), before);
     let mut correction = stack(3);
     correction.nbt_digest = [9; 32];

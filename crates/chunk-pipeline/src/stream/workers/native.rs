@@ -4,12 +4,7 @@ use super::*;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// Windows lowers background workers only while they run light or summary jobs. Its thread
-/// priorities are strict, so a lowered worker waits behind every ready normal-priority thread:
-/// decode or mesh on a lowered worker would stall for seconds on a busy machine, and a lowered
-/// queue-lock holder would stall the frame. Linux niceness cannot be raised back without
-/// privilege, so other targets lower background workers for life; their weighting is
-/// proportional, so lowered workers still progress.
+/// Only Windows provides a reversible hint here. Shared workers also run urgent jobs.
 const LOWER_PER_JOB: bool = cfg!(windows);
 
 /// Samples elapsed native time from one fixed process-local origin.
@@ -33,20 +28,14 @@ pub(super) fn start(shared: &Arc<Shared>, size: PoolSize) {
             let shared = Arc::clone(shared);
             std::thread::Builder::new()
                 .name(format!("{name}-{index}"))
-                .spawn(move || work(&shared, name, worker))
+                .spawn(move || work(&shared, worker))
                 .expect("world worker could not start");
         }
     }
 }
 
 /// Drains finite jobs on a native worker, retaining its scratch and priority policy.
-fn work(shared: &Shared, name: &str, worker: Worker) {
-    if worker != Worker::Foreground
-        && !LOWER_PER_JOB
-        && let Err(error) = priority::lower()
-    {
-        tracing::warn!("{name}: could not lower worker priority: {error}");
-    }
+fn work(shared: &Shared, worker: Worker) {
     let mut scratch = WorkerScratch::default();
     let mut queues = shared.lock();
     loop {

@@ -202,7 +202,7 @@ fn publish(
         layers::LayerPoses {
             local_runtime_id: if local { 2 } else { 1 },
             local_equipment: input,
-            java_posed: &Default::default(),
+            java_posed: &mut Default::default(),
             combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             local_emote_pose: None,
             remote_emote_poses: &Default::default(),
@@ -212,6 +212,7 @@ fn publish(
             native_pose: &state.java_hand.native_pose,
         },
         layers::LayerCaches {
+            java_poses: &mut Default::default(),
             equipment: Some(runtime),
             remote_equipment: &mut Default::default(),
             layer_poses: &mut state.layer_poses,

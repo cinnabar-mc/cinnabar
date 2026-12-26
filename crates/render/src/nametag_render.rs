@@ -11,7 +11,7 @@ use bevy::render::render_resource::ShaderType;
 #[cfg(test)]
 use bevy::render::renderer::RenderQueue;
 use render_scene::NametagSceneResource;
-use std::{ops::Range, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
@@ -37,13 +37,13 @@ use bevy::{
         render_resource::{
             AddressMode, BindGroup, BindGroupEntry, BindGroupLayoutDescriptor,
             BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
-            BufferId, BufferInitDescriptor, BufferSize, BufferUsages, Canonical, ColorTargetState,
-            ColorWrites, CompareFunction, DepthStencilState, Extent3d, FilterMode, FragmentState,
-            PipelineCache, RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerBindingType,
-            SamplerDescriptor, ShaderStages, Specializer, SpecializerKey, TexelCopyBufferLayout,
-            TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType,
-            TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension, Variants,
-            VertexState,
+            BufferId, BufferInitDescriptor, BufferSize, BufferUsages, CachedRenderPipelineId,
+            Canonical, ColorTargetState, ColorWrites, CompareFunction, DepthStencilState, Extent3d,
+            FilterMode, FragmentState, PipelineCache, RenderPipeline, RenderPipelineDescriptor,
+            Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, Specializer,
+            SpecializerKey, TexelCopyBufferLayout, TextureAspect, TextureDescriptor,
+            TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
+            TextureViewDescriptor, TextureViewDimension, Variants, VertexState,
         },
         renderer::RenderDevice,
         sync_world::MainEntity,
@@ -297,6 +297,7 @@ struct NametagPipelineSpecializer;
 #[derive(Resource)]
 struct NametagPipeline {
     variants: Variants<RenderPipeline, NametagPipelineSpecializer>,
+    composites: HashMap<(TextureFormat, bool), CachedRenderPipelineId>,
     bind_group_layout: BindGroupLayoutDescriptor,
 }
 
@@ -373,6 +374,7 @@ impl FromWorld for NametagPipeline {
         };
         Self {
             variants: Variants::new(NametagPipelineSpecializer, descriptor),
+            composites: default(),
             bind_group_layout,
         }
     }
@@ -607,6 +609,9 @@ impl crate::pipeline_warmup::PrewarmPipelines for NametagPipeline {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), BevyError> {
+        if view.shader_pack {
+            ids.push(self.composite(cache, view.format, view.msaa));
+        }
         let ordinary = (
             view.msaa,
             view.format,

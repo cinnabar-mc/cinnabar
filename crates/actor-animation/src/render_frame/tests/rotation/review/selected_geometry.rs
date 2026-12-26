@@ -107,6 +107,7 @@ fn selected_geometry_camera_inputs_follow_the_frame_during_swelling() {
         let current = rig.current[0].rotation;
         assert_ne!(previous, current);
         let committed = authored_state(&store);
+        let mut clip_buffer = None;
         for alpha in [0.25, 0.75] {
             let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
             let sampled = store
@@ -117,7 +118,13 @@ fn selected_geometry_camera_inputs_follow_the_frame_during_swelling() {
             assert!(
                 (layer.pose[0].translation_scale[1] - if active { 35.0 } else { 0.0 }).abs() < 1e-4
             );
-            if !active {
+            if active {
+                let state = store.rigs.values().next().unwrap();
+                let scratch = state.render_frame.as_ref().unwrap().cache.lock().unwrap();
+                assert!(!scratch.mapped.is_empty());
+                let buffer = scratch.mapped.as_ptr();
+                assert_eq!(*clip_buffer.get_or_insert(buffer), buffer);
+            } else {
                 assert_eq!(layer.previous_pose[0].rotation, previous);
                 assert_eq!(layer.pose[0].rotation, current);
             }

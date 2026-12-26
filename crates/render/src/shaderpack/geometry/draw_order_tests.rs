@@ -363,3 +363,35 @@ fn replaced_and_removed_sections_leave_no_stale_orders() {
     advance(&mut draws, &listed(&residency), &gpu);
     assert!(draws.orders.is_empty() && draws.translucent_indices.is_empty());
 }
+
+#[test]
+fn sub_block_motion_only_uploads_each_reordered_section() {
+    let mut sections = [
+        near_pair([8.0, 9.0]),
+        near_pair([6.0, 7.0]),
+        near_pair([8.0, 9.0]),
+    ];
+    for (index, section) in sections.iter_mut().enumerate() {
+        section.stamp = index as u64;
+        section.page = index;
+    }
+    let (device, queue) = noop_gpu();
+    let start = inputs(&sections, DVec3::new(8.499, 8.0, 8.0));
+    let mut draws = ViewDraws::default();
+    draws.replace(
+        ViewDraws::build(&start),
+        start.key(),
+        &device,
+        &queue,
+        false,
+    );
+    let eye = DVec3::new(8.501, 8.0, 8.0);
+    let metric = TransparentFaceMetric::new(eye.as_vec3());
+    let changed: Vec<_> = sections
+        .iter()
+        .filter_map(|section| draws.refresh_section(section, eye.as_vec3(), metric, &queue))
+        .collect();
+    let count = 2 * FACE_INDICES.len();
+    assert_eq!(changed, [0..count, 2 * count..3 * count]);
+    assert_full_sort(&draws, &inputs(&sections, eye));
+}

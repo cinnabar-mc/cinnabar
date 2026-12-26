@@ -136,6 +136,7 @@ impl Slots {
         context: &ActorTickContext,
         input: &ActorTickInput,
         attack_time: f32,
+        frame_alpha: f32,
     ) {
         let base_arm_x = Posture::of(actor).arm_rotation(input.pitch);
         let mut pose = SpearPose {
@@ -145,7 +146,7 @@ impl Slots {
         if context.main_hand_is_spear {
             pose.equipped = 1.0;
             let elapsed = if input.item_use_ticks > 0 {
-                input.item_use_ticks.saturating_sub(1) as f32 + context.frame_alpha
+                input.item_use_ticks.saturating_sub(1) as f32 + frame_alpha
             } else {
                 0.0
             };

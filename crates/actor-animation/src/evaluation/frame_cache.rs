@@ -45,6 +45,7 @@ impl Expression {
 pub(crate) struct Expressions {
     entries: Vec<Occurrences>,
     positions: BTreeMap<usize, usize>,
+    capture: Vec<u64>,
     last: Option<usize>,
     sample: u64,
 }
@@ -338,9 +339,9 @@ impl Expressions {
             #[cfg(test)]
             RECORDED.with(|recorded| recorded.set(recorded.get() + 1));
             let mut inputs = ObservedInputs::new(variables);
-            let capture = variables.begin_effects();
+            let capture = variables.begin_effects_in(std::mem::take(&mut self.capture));
             let result = tracked.run_observed(index, variables, this, budget, Some(&mut inputs));
-            cached.effects = variables.finish_effects(capture);
+            self.capture = variables.finish_effects_in(capture, &mut cached.effects);
             cached.observed = Some(inputs);
             result
         };
