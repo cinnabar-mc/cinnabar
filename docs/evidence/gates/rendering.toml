@@ -110,6 +110,14 @@ built = "Adapters rank by power preference, device type, backend order and block
 
 # Lighting, sky, fog and weather
 [[gap]]
+id = "rendering-resource-pack-fog"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/client-packs/src/reload_environment/fog.rs"]
+summary = "Resource pack fog overrides and startup defaults for omitted media lack live comparisons, including the vanilla biome table used for base game versions before 1.21.40."
+closes_when = "Paired captures match for partial fog overrides with and without the legacy vanilla table."
+
+[[gap]]
 id = "rendering-encoded-fog"
 kind = "unmeasured"
 gate = "P2.7-ATMOSPHERE"
