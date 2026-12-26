@@ -1,6 +1,6 @@
+use super::tests::remove_fixture;
 use launcher::menu::auth::AuthState;
 use launcher_host::auth::test_support::{cancellation_requested, event_child_holding, supervisor};
-use std::fs;
 
 #[test]
 fn retry_waits_for_helper_cleanup_with_a_preparing_prompt() {
@@ -16,7 +16,7 @@ fn retry_waits_for_helper_cleanup_with_a_preparing_prompt() {
     assert_eq!(menu.view().auth_state, AuthState::Checking);
     assert_eq!(menu.view().focused_action, Some(MenuAction::CancelSignIn));
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 /// A recheck drops the helper a queued restart waits on, so the restart must go with it.
@@ -37,7 +37,7 @@ fn a_recheck_drops_a_queued_restart_and_starts_nothing_behind_a_hidden_menu() {
     assert!(menu.account.auth_process.is_none());
     assert_eq!(menu.current_auth().as_ref(), &AuthState::SignedOut);
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn a_failed_prompt_survives_stale_core_status_until_explicit_cancel() {
     menu.activate(MenuAction::CancelSignIn);
     assert_eq!(menu.view().auth_state, AuthState::SignedOut);
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn cancelled_completed_add_account_does_not_validate_a_missing_main_cache() {
     assert!(menu.launcher_auth_cache().is_none());
     assert_eq!(menu.current_auth().as_ref(), &AuthState::SignedOut);
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn cancelled_cache_validation_cannot_offer_another_device_code() {
     assert_eq!(supervisor.state(), &AuthState::SignedOut);
     assert!(!menu.view().popup_open());
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn profile_sign_in_focus_outranks_stale_control_auth() {
             assert_eq!(supervisor.state(), &AuthState::SignedOut);
             assert!(!menu.account.auth_restart_requested);
             drop(menu);
-            fs::remove_dir_all(directory).unwrap();
+            remove_fixture(&directory);
         }
     }
 }
@@ -172,7 +172,7 @@ fn profile_sign_in_focus_outranks_stale_control_auth_and_resets_transition() {
         menu.account.auth_process.as_ref().unwrap()
     ));
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 #[test]

@@ -1,10 +1,10 @@
 use std::{
     ffi::OsString,
     fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use launcher::install_layout::{InstallEnvironment, Platform};
@@ -87,7 +87,7 @@ fn completed_add_account_helper_preserves_cancel_focus() {
     assert!(menu.account.accounts.pending_ready);
     drop(input);
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
     assert_eq!(focused, Some(MenuAction::CancelSignIn));
 }
 
@@ -495,7 +495,7 @@ fn authenticated_connect_waits_for_sign_in_reap_and_keeps_validated_cache() {
     let pending = menu.take_join_intent().expect("authenticated connection");
     assert_eq!(pending.address, "authenticated.example:19132");
     assert_eq!(pending.auth_cache, Some(menu.layout.auth_cache()));
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 #[test]
@@ -533,7 +533,7 @@ fn validation_failure_releases_the_queued_connection_offline() {
     let pending = menu.take_join_intent().expect("offline connection");
     assert_eq!(pending.address, "offline-after-failure.example:19132");
     assert_eq!(pending.auth_cache, None);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 /// A join sent during the saved account's check must not cancel it and joins signed in.
@@ -578,7 +578,7 @@ fn connect_during_cached_check_waits_for_it_and_joins_signed_in() {
     assert_eq!(joined.auth_cache, Some(menu.layout.auth_cache()));
     assert_eq!(menu.sign_in_status(), SignInStatus::SignedIn);
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 /// After the bounded wait the join goes ahead signed out, and the check's later result still applies.
@@ -608,7 +608,7 @@ fn expired_sign_in_wait_joins_signed_out_and_the_check_still_applies() {
     });
     assert_eq!(menu.launcher_auth_cache(), Some(menu.layout.auth_cache()));
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 const FALLBACK_CODE: &str = "TEST-CODE";
@@ -666,7 +666,7 @@ fn held_join_cancels_a_fallback_prompt_without_opening_the_browser() {
     );
     assert_eq!(joined.expect("join released signed out").auth_cache, None);
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 /// A check that outlives its join still never opens the browser for a fallback prompt.
@@ -706,7 +706,7 @@ fn check_outliving_its_join_cancels_a_later_fallback_prompt() {
     );
     drop(input);
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
 }
 
 /// A held join that signs in goes through the account core once it serves that account.
@@ -757,7 +757,15 @@ fn signed_in_held_join_waits_for_the_account_core() {
     let joined = menu.take_join_intent().expect("account core ready");
     assert_eq!(joined.auth_cache, Some(menu.layout.auth_cache()));
     drop(menu);
-    fs::remove_dir_all(directory).unwrap();
+    remove_fixture(&directory);
+}
+
+/// Removes a helper's script directory, which Windows refuses until the helper has been reaped.
+pub(super) fn remove_fixture(directory: &Path) {
+    test_time::eventually("the helper to release its script", || {
+        fs::remove_dir_all(directory)
+            .map_or_else(|error| error.kind() == ErrorKind::NotFound, |()| true)
+    });
 }
 
 /// Emits fixed events and keeps the injected helper alive until cleanup.
@@ -767,15 +775,11 @@ fn event_child_holding(lines: &[&str]) -> (std::process::Child, PathBuf) {
 
 /// Releases completion events only after the test acknowledges the initial prompt.
 fn event_child_waiting(lines: &[&str], completion: &[&str]) -> (std::process::Child, PathBuf) {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    let directory = tempfile::Builder::new()
+        .prefix("cinnabar-account-auth-helper-")
+        .tempdir()
         .unwrap()
-        .as_nanos();
-    let directory = std::env::temp_dir().join(format!(
-        "cinnabar-account-auth-helper-{}-{unique}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&directory).unwrap();
+        .keep();
     let mut command = if cfg!(windows) {
         let script = directory.join("events.cmd");
         let body = format!(
