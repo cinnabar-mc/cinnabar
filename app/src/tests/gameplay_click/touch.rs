@@ -245,7 +245,7 @@ fn touch_movement_buttons_toggle_once_per_tap() {
             .unwrap()[1]
     };
 
-    // iOS leaves device selection to the router. Android sets a touch preference.
+    // Exercise both router selection and an explicit touch preference.
     for preference in [None, Some(InputMode::Touch)] {
         let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
         if let Some(mode) = preference {

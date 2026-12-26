@@ -410,6 +410,13 @@ impl SemanticInputRouter {
     }
 
     fn selected_input_mode(&self, frame: &DeviceFrame) -> (InputMode, u64) {
+        // Held controls on another device still participate in release and reconnect tracking.
+        if let Some(mode) = frame.detected_mode {
+            return (
+                mode,
+                self.input_activity_sequence.max(frame_activity_max(frame)),
+            );
+        }
         // Touch has no idle sample. A connected but neutral device must not take over
         // when the last finger lifts, even across a UI focus change.
         if self.input_mode == InputMode::Touch

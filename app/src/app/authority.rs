@@ -23,8 +23,11 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
     app.init_resource::<crate::ui_runtime::touch_pointer::UiPointerSource>();
     app.init_resource::<crate::ui_runtime::touch_pointer::UiTouchStep>();
     app.init_resource::<crate::ui_runtime::touch_pointer::UiTouchStarts>();
-    if cfg!(target_os = "android") {
+    if launcher::TOUCH_PRIMARY {
         crate::platform_devices::configure_hybrid_input(app);
+    }
+    if cfg!(target_os = "android") {
+        crate::platform_devices::configure_android_devices(app);
     }
     app.add_systems(
         bevy::prelude::Startup,
