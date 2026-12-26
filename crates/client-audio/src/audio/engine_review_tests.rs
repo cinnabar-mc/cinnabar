@@ -127,7 +127,7 @@ fn stopped_or_dropped_recordings_release_their_controls() {
 }
 
 #[test]
-fn unpulled_recordings_keep_only_the_newest_detached_voice_controls() {
+fn retained_recordings_keep_unread_audio_and_remain_stoppable() {
     use crate::named_audio::{AudioDevice, CAPTURE_CHANNELS};
 
     let mut engine = engine(&[("loop", "ui"), ("current", "ui")]);
@@ -153,16 +153,14 @@ fn unpulled_recordings_keep_only_the_newest_detached_voice_controls() {
     let sources = engine.pump(None, 0.0, &settings);
     assert_eq!(sources.len(), MAX_VOICES);
     engine.submit_sources(sources, Some(&mut device));
-    assert_eq!(engine.voices.len(), 2 * MAX_VOICES);
-
-    let (oldest, recent) = retained.split_at_mut(MAX_VOICES);
-    assert!(oldest.iter_mut().all(|mixer| mixer.next().is_none()));
-    for mixer in recent.iter_mut() {
+    for mixer in &mut retained {
         for _ in 0..CAPTURE_CHANNELS {
             assert!(mixer.next().is_some_and(|sample| sample > 0.0));
         }
     }
     engine.stop_named("loop");
-    assert!(recent.iter_mut().all(|mixer| mixer.next().is_none()));
+    assert!(retained.iter_mut().all(|mixer| mixer.next().is_none()));
     assert!(current.next().is_some_and(|sample| sample > 0.0));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    assert_eq!(engine.voices.len(), MAX_VOICES);
 }

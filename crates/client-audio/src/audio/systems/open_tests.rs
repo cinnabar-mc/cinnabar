@@ -250,6 +250,99 @@ fn capture_stop_keeps_priority_replacements_out_of_a_full_hardware_queue() {
 }
 
 #[test]
+fn direct_pumps_after_capture_stop_use_the_hardware_budget() {
+    let (device, mut hardware) = AudioDevice::memory_mixer();
+    let mut world = audio_world(device);
+    {
+        let mut engine = world.resource_mut::<AudioEngine>();
+        for _ in 0..MAX_VOICES {
+            engine.enqueue(SoundRequest::new("first"));
+        }
+    }
+    frame(&mut world);
+    world.resource_mut::<AudioEngine>().stop_all();
+    let mut capture = world.non_send_mut::<AudioDevice>().start_capture();
+    world
+        .resource_mut::<AudioEngine>()
+        .enqueue(SoundRequest::new("first"));
+    frame(&mut world);
+    assert!(capture.next().is_some_and(|sample| sample > 0.0));
+    world.non_send_mut::<AudioDevice>().stop_capture();
+
+    let settings = AudioSettings::default();
+    let mut engine = world.resource_mut::<AudioEngine>();
+    engine.enqueue(SoundRequest::new("first"));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    engine.enqueue(SoundRequest::new("first"));
+    assert!(
+        engine
+            .pump_filtered(None, 0.0, &settings, |_| Some(vec![true]))
+            .is_empty()
+    );
+    assert_eq!(engine.stats.voice_limit, 2);
+
+    let mut retained = Vec::new();
+    for _ in 0..2 {
+        let mut capture = world.non_send_mut::<AudioDevice>().start_capture();
+        let mut engine = world.resource_mut::<AudioEngine>();
+        for _ in 0..MAX_VOICES {
+            engine.enqueue(SoundRequest::new("first"));
+        }
+        let sources = engine.pump(None, 0.0, &settings);
+        assert_eq!(sources.len(), MAX_VOICES);
+        let mut device = world.non_send_mut::<AudioDevice>();
+        for source in sources {
+            assert!(device.play_source(source));
+        }
+        assert!(capture.next().is_some_and(|sample| sample > 0.0));
+        device.stop_capture();
+        drop(device);
+        retained.push(capture);
+    }
+    assert!(retained.iter_mut().all(|mixer| mixer.next().is_some()));
+    assert_eq!(hardware.next(), None);
+}
+
+#[test]
+fn direct_playback_after_capture_stop_cannot_overfill_hardware() {
+    let (device, mut hardware) = AudioDevice::memory_mixer();
+    let mut world = audio_world(device);
+    {
+        let mut engine = world.resource_mut::<AudioEngine>();
+        for _ in 0..MAX_VOICES {
+            engine.enqueue(SoundRequest::new("ambience"));
+        }
+    }
+    frame(&mut world);
+    let _capture = world.non_send_mut::<AudioDevice>().start_capture();
+    frame(&mut world);
+    world.non_send_mut::<AudioDevice>().stop_capture();
+
+    let settings = AudioSettings::default();
+    let mut engine = world.resource_mut::<AudioEngine>();
+    engine.enqueue(SoundRequest::new("first"));
+    let source = engine.pump(None, 0.0, &settings).pop().unwrap();
+    assert!(!world.non_send_mut::<AudioDevice>().play_source(source));
+    let raw = rodio::source::Zero::<f32>::new(
+        crate::named_audio::CAPTURE_CHANNELS,
+        super::super::OUTPUT_RATE,
+    );
+    assert!(!world.non_send_mut::<AudioDevice>().play_source(raw));
+    assert!(hardware.next().is_some_and(|sample| sample > 0.0));
+
+    world.resource_mut::<AudioEngine>().stop_all();
+    assert!(hardware.by_ref().take(64).count() < 64);
+    let mut engine = world.resource_mut::<AudioEngine>();
+    engine.enqueue(SoundRequest::new("first"));
+    let source = engine.pump(None, 0.0, &settings).pop().unwrap();
+    assert!(world.non_send_mut::<AudioDevice>().play_source(source));
+    assert!(
+        (0..crate::named_audio::CAPTURE_CHANNELS)
+            .any(|_| hardware.next().is_some_and(|sample| sample > 0.0))
+    );
+}
+
+#[test]
 fn repeated_headless_captures_receive_new_plays_of_the_same_sound() {
     let (device, _idle_mixer) = AudioDevice::memory_mixer();
     let mut world = audio_world(device);

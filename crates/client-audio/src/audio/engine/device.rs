@@ -1,5 +1,10 @@
 //! Admitted sources wait here without advancing until an output transport is ready.
 
+use std::sync::{
+    Weak,
+    atomic::{AtomicBool, Ordering},
+};
+
 use super::{AudioEngine, VoiceSource};
 use crate::named_audio::AudioDevice;
 
@@ -8,13 +13,22 @@ use crate::named_audio::AudioDevice;
 pub(super) struct VoiceOutput {
     pub(super) staged: Vec<VoiceSource>,
     pub(super) hardware_staged: Vec<VoiceSource>,
-    pub(super) capturing: bool,
+    capture_active: Weak<AtomicBool>,
+}
+
+impl VoiceOutput {
+    /// Reads the selected device's current route, including changes between frame pumps.
+    pub(super) fn is_capturing(&self) -> bool {
+        self.capture_active
+            .upgrade()
+            .is_some_and(|active| active.load(Ordering::Relaxed))
+    }
 }
 
 impl AudioEngine {
     /// Selects the voice budget before admitting any requests this frame.
     pub(in crate::audio) fn prepare_output(&mut self, device: Option<&AudioDevice>) {
-        self.output.capturing = device.is_some_and(AudioDevice::is_capturing);
+        self.output.capture_active = device.map(AudioDevice::capture_status).unwrap_or_default();
     }
 
     /// Retains unrouted voices during opening and keeps voices waiting for hardware on that route.

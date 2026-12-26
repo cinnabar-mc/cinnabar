@@ -8,20 +8,24 @@ mod browser;
 pub use browser::BrowserAudio;
 #[cfg(target_arch = "wasm32")]
 use browser::Output;
-use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::TryRecvError;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::sync::mpsc::{self, Sender};
+use std::{
+    any::Any,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod priority;
 
-use crate::audio::{
-    engine::MAX_VOICES,
-    voice::{VoiceShared, VoiceSource},
-};
+use crate::audio::{engine::MAX_VOICES, voice::VoiceSource};
 
 /// Captured audio is interleaved stereo.
 pub const CAPTURE_CHANNELS: u16 = 2;
@@ -35,6 +39,42 @@ struct CaptureOutput {
     owner: Arc<()>,
 }
 
+/// Holds a hardware slot until the mixer drops this source, including after resampler read-ahead.
+struct HardwareVoice<S> {
+    source: S,
+    _slot: Arc<()>,
+}
+
+impl<S: Source<Item = f32>> Iterator for HardwareVoice<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        self.source.next()
+    }
+}
+
+impl<S: Source<Item = f32>> Source for HardwareVoice<S> {
+    fn current_frame_len(&self) -> Option<usize> {
+        self.source.current_frame_len()
+    }
+
+    fn channels(&self) -> u16 {
+        self.source.channels()
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.source.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.source.total_duration()
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
+        self.source.try_seek(pos)
+    }
+}
+
 /// Main-thread access to the default output, capture or an in-memory test mixer.
 pub struct AudioDevice {
     /// The default output while its owner thread is still opening it.
@@ -44,7 +84,8 @@ pub struct AudioDevice {
     sample_rate: u32,
     /// While set, new sources mix into a recording instead of the device.
     capture: Option<CaptureOutput>,
-    hardware_voices: Vec<Arc<VoiceShared>>,
+    capture_active: Arc<AtomicBool>,
+    hardware_slots: Arc<()>,
     #[cfg(any(test, feature = "test-support"))]
     test_output: Option<Arc<rodio::dynamic_mixer::DynamicMixerController<f32>>>,
 }
@@ -56,7 +97,8 @@ impl AudioDevice {
             output: None,
             sample_rate: MIXER_RATE,
             capture: None,
-            hardware_voices: Vec::new(),
+            capture_active: Arc::default(),
+            hardware_slots: Arc::default(),
             #[cfg(any(test, feature = "test-support"))]
             test_output: None,
         }
@@ -203,15 +245,21 @@ impl AudioDevice {
             controller,
             owner: Arc::new(()),
         });
+        self.capture_active.store(true, Ordering::Relaxed);
         mixer
     }
     /// Whether new sounds are routed to a recording.
     pub(crate) fn is_capturing(&self) -> bool {
         self.capture.is_some()
     }
+    /// Lets the engine observe route changes while the selected device exists.
+    pub(crate) fn capture_status(&self) -> Weak<AtomicBool> {
+        Arc::downgrade(&self.capture_active)
+    }
     /// Stops routing new sources to the returned mixer, which the caller can continue to pull.
     pub fn stop_capture(&mut self) {
         self.capture = None;
+        self.capture_active.store(false, Ordering::Relaxed);
     }
     /// Submits unrouted voices to the active recording, if there is one.
     pub(crate) fn submit_capture_voices(&self, staged: &mut Vec<VoiceSource>) -> bool {
@@ -227,26 +275,56 @@ impl AudioDevice {
 
     /// Leaves excess hardware voices staged until the hardware mixer releases submitted sources.
     pub(crate) fn submit_hardware_voices(&mut self, staged: &mut Vec<VoiceSource>) -> bool {
-        self.hardware_voices.retain(|voice| !voice.finished());
-        let count = staged.len().min(MAX_VOICES - self.hardware_voices.len());
+        let count = staged.len().min(self.free_hardware_slots());
         for source in staged.drain(..count) {
-            let voice = Arc::clone(source.shared());
-            voice.submit(None);
-            if !self.play_on_hardware(source) {
+            source.shared().submit(None);
+            if !self.play_hardware_voice(source) {
                 return false;
             }
-            self.hardware_voices.push(voice);
         }
         true
     }
 
-    /// Plays an already-stereo f32 source; false when the device is unavailable or rejects it.
+    /// Plays an already-stereo f32 source. Returns false if hardware is full or cannot play it.
     pub fn play_source(&mut self, source: impl Source<Item = f32> + Send + 'static) -> bool {
+        let voice = (&source as &dyn Any).downcast_ref::<VoiceSource>();
+        if let Some(capture) = &self.capture {
+            if let Some(voice) = voice {
+                voice.shared().submit(Some(&capture.owner));
+            }
+            capture.controller.add(source);
+            return true;
+        }
+        if self.free_hardware_slots() == 0 {
+            return false;
+        }
+        if let Some(voice) = voice {
+            voice.shared().submit(None);
+        }
+        self.play_hardware_voice(source)
+    }
+
+    /// Routes the media stream, which already holds its own single-stream permit.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn play_media_source(&mut self, source: crate::audio::media::MediaSource) -> bool {
         if let Some(capture) = &self.capture {
             capture.controller.add(source);
             return true;
         }
         self.play_on_hardware(source)
+    }
+
+    /// Counts the hardware sources still owned by the mixer.
+    fn free_hardware_slots(&self) -> usize {
+        MAX_VOICES + 1 - Arc::strong_count(&self.hardware_slots)
+    }
+
+    /// Submits a source after the caller reserves space in the hardware budget.
+    fn play_hardware_voice(&mut self, source: impl Source<Item = f32> + Send + 'static) -> bool {
+        self.play_on_hardware(HardwareVoice {
+            source,
+            _slot: Arc::clone(&self.hardware_slots),
+        })
     }
 
     /// Submits to the device mixer regardless of recording state.
