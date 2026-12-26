@@ -22,6 +22,7 @@ pub mod settings_sections;
 pub mod settings_storage;
 pub mod settings_support;
 pub mod settings_transfer;
+pub mod shader_catalog;
 pub mod shader_pack_status;
 pub mod sign_in;
 mod text_fields;
@@ -120,6 +121,7 @@ pub enum MenuField {
     WorldOption(crate::local_worlds::options::WorldOption),
     SkinName,
     RealmCode,
+    TouchLayoutCode,
     /// One command macro slot's command box.
     MacroCommand(usize),
 }
@@ -196,6 +198,7 @@ pub enum MenuAction {
     AddBack,
     /// Opens the native touch-control layout draft.
     EditTouchControls,
+    TouchLayout(settings_options::touch_layout::TouchLayoutAction),
     SettingsScale(i8),
     SettingsFullscreen(bool),
     SettingsStorage(settings_storage::StorageAction),
@@ -266,4 +269,6 @@ pub enum MenuAction {
     JoinRequest(bool),
     /// A press on the Shader Pack Settings screen or its Shaders-tab button.
     ShaderOptions(crate::shader_options::Action),
+    /// A press in the shader catalog or its comparison.
+    ShaderCatalog(shader_catalog::Action),
 }

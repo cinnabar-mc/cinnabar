@@ -4,10 +4,10 @@
 
 `cinnabar:extension/presentation@0.1.0`
 
-Mod-supplied parameters of native world presentation; requires hud authority, and lists that
-name actors by runtime ID also players or entities. Each call replaces this mod's retained
-value once the callback succeeds; a callback may make 8 presentation calls, and one more
-traps it.
+Mod-supplied parameters of native world presentation, and the GUI scale; requires hud
+authority, and lists that name actors by runtime ID also players or entities. Each call but
+`set-gui-scale` replaces this mod's retained value once the callback succeeds, until the world
+changes; a callback may make 8 presentation calls, and one more traps it.
 Limits are the constants in `mod_api::presentation`.
 
 The client merges loaded mods in load order. The earliest mod that sets a nametag style,
@@ -15,7 +15,8 @@ nametag rules or chat actions owns that policy, and for each tint state, the ear
 with a tint rule for that state owns every tint rule for it. For each runtime ID and surface,
 the earliest mod whose grants admit the actor's kind owns the annotation: players need the
 players grant, other actors the entities grant. Rules and annotations a mod's grants do not
-admit never apply. Tooltip lines append in load order.
+admit never apply. Tooltip lines append in load order. Each dropped-item identifier takes the
+scale of the earliest mod naming it, and the GUI scale is the earliest mod's that sets one.
 
 **Grants:** `hud`; actor rows additionally require `players` or `entities` for their kind.
 
@@ -275,6 +276,25 @@ record tooltip-line {
 
 Types: [`rgba`](render.md#type-rgba).
 
+<a id="type-item-scale"></a>
+
+### `item-scale`
+
+Multiplies the drawn size of dropped items with one identifier, by `MIN_ITEM_SCALE` to
+`MAX_ITEM_SCALE`. Pickup and the item's position are unchanged.
+
+```wit
+record item-scale {
+    identifier: string,
+    scale: f32,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `identifier` | `string` |  |
+| `scale` | `f32` |  |
+
 <a id="type-chat-action"></a>
 
 ### `chat-action`
@@ -363,6 +383,33 @@ set-tooltip-lines: func(lines: list<tooltip-line>) -> result<_, string>;
 Retained; replaces every tooltip line from this mod, at most `MAX_TOOLTIP_LINES`.
 
 Types: [`tooltip-line`](presentation.md#type-tooltip-line).
+
+<a id="set-item-scales"></a>
+
+### `set-item-scales`
+
+```wit
+set-item-scales: func(scales: list<item-scale>) -> result<_, string>;
+```
+
+Retained; replaces every item scale from this mod, at most `MAX_ITEM_SCALES` rows with
+distinct identifiers. An empty list restores native sizes.
+
+Types: [`item-scale`](presentation.md#type-item-scale).
+
+<a id="set-gui-scale"></a>
+
+### `set-gui-scale`
+
+```wit
+set-gui-scale: func(scale: option<f32>) -> result<_, string>;
+```
+
+Physical pixels per GUI unit for every HUD and menu, `MIN_GUI_SCALE` to `MAX_GUI_SCALE`,
+whole or fractional. The client lowers a scale above 1 to fit the window, and the player's
+saved setting is unchanged. Holds until the next completed `frame` callback, in or out of a
+world, so renew it in each one. None, omission, unload and quarantine restore the player's
+scale. `init` can set it too; calls from other callbacks are dropped.
 
 <a id="set-chat-actions"></a>
 

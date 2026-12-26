@@ -421,14 +421,7 @@ impl ActorStore {
 
     /// Authoritative body boxes for the caller's native liquid-contact sampling.
     pub(crate) fn fluid_probes(&self) -> impl Iterator<Item = ActorFluidProbe> + '_ {
-        self.actors.values().filter_map(|actor| {
-            let (min, max) = actor.bounding_box()?;
-            Some(ActorFluidProbe {
-                runtime_id: actor.runtime_id,
-                min,
-                max,
-            })
-        })
+        self.actors.values().filter_map(|actor| actor.fluid_probe())
     }
 
     /// The streamed bed block of every sleeping actor; sleepers without a bed position are skipped.
@@ -513,6 +506,19 @@ pub struct ActorFluidProbe {
     pub runtime_id: u64,
     pub min: [f32; 3],
     pub max: [f32; 3],
+}
+
+impl ActorFluidProbe {
+    /// The body-box point tested for submersion: the eye at nine tenths of the height, as vanilla
+    /// places a mob's eyes by default; per-entity breathing offsets are not modelled.
+    #[must_use]
+    pub fn breathing_point(&self) -> [f32; 3] {
+        [
+            (self.min[0] + self.max[0]) * 0.5,
+            self.min[1] + (self.max[1] - self.min[1]) * 0.9,
+            (self.min[2] + self.max[2]) * 0.5,
+        ]
+    }
 }
 
 #[cfg(test)]
@@ -723,6 +729,17 @@ impl ActorStore {
 mod compiled_seat_tests;
 
 impl super::ActorSnapshot {
+    /// Current body bounds for liquid sampling, if its collision size is usable.
+    #[must_use]
+    pub fn fluid_probe(&self) -> Option<ActorFluidProbe> {
+        let (min, max) = self.bounding_box()?;
+        Some(ActorFluidProbe {
+            runtime_id: self.runtime_id,
+            min,
+            max,
+        })
+    }
+
     /// The bed block the server streams for this actor.
     #[must_use]
     pub fn bed_position(&self) -> Option<[i32; 3]> {

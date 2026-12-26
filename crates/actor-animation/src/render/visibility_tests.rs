@@ -406,6 +406,7 @@ fn visibility_ui_budget_fallback_never_inherits_world_policy() {
             store.assets.as_deref().unwrap(),
             &store.layout,
             state,
+            None,
             &actor,
             &ActorTickContext {
                 is_local: true,

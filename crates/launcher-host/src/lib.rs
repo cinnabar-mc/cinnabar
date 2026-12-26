@@ -22,6 +22,7 @@ pub mod servers;
 pub mod session_cleanup;
 pub mod settings_storage;
 pub mod settings_transfer;
+pub mod shader_catalog;
 pub mod sign_in_browser;
 pub mod video_settings;
 

@@ -46,7 +46,9 @@ pub struct FirstPersonHandMotion {
     /// Sampled Java 1.7 or Bedrock 1.12 Hurt × Bob for the hand; Minimal keeps its bob off the
     /// camera.
     pub legacy_effect: Option<Mat4>,
+    /// The view's walk bob, which the camera shares.
     pub bob: ViewEffect,
+    pub bob_scale: f32, // How much of the walk bob the hand shows; the camera keeps all of it.
     pub hurt: Mat4,
     /// Airborne tilt between the bob and the sway; it never turns the world camera.
     pub fall_pitch_radians: f32,
@@ -67,6 +69,7 @@ impl Default for FirstPersonHandMotion {
         Self {
             legacy_effect: None,
             bob: ViewEffect::NONE,
+            bob_scale: 1.0,
             hurt: Mat4::IDENTITY,
             fall_pitch_radians: 0.0,
             sway_pitch_radians: 0.0,
@@ -240,8 +243,10 @@ pub fn advance_presentation_state(
     let alpha = physics.map_or(1.0, |physics| physics.tick_alpha());
     let simulated = physics.and_then(|physics| physics.state()).is_some();
     let hand_bobs = settings.feel().view_bobbing.hand_enabled();
+    let scales = settings.hand_motion();
+    hand.bob_scale = scales.bob;
     hand.fall_pitch_radians = if hand_bobs {
-        java.fall_pitch(alpha)
+        java.fall_pitch(alpha) * scales.bob
     } else {
         0.0
     };
@@ -251,11 +256,12 @@ pub fn advance_presentation_state(
     } else {
         hand.sway_spring = HandSwaySpring::default();
     }
-    (hand.sway_pitch_radians, hand.sway_yaw_radians) = if simulated && java_mode {
+    let (pitch, yaw) = if simulated && java_mode {
         java.sway(alpha, look)
     } else {
         hand.sway_spring.radians()
     };
+    (hand.sway_pitch_radians, hand.sway_yaw_radians) = (pitch * scales.sway, yaw * scales.sway);
     if !modern {
         // The actor damage pass samples the Java 1.7 and Bedrock 1.12 bob and hurt.
         hand.bob = ViewEffect::NONE;

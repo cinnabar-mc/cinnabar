@@ -367,3 +367,41 @@ fn touch_editor_touch_undo_and_redo_restore_completed_gestures() {
         assert_eq!(bounds(&app, "jump"), expected, "{action}");
     }
 }
+
+/// A Discord approval takes the screen from the editor, whose unsaved edits return afterwards.
+#[test]
+fn touch_editor_draft_survives_answering_a_join_request() {
+    let Some((mut app, window)) = fixture() else {
+        return;
+    };
+    let original = bounds(&app, "jump");
+    let at = center(original);
+    let moved = [at[0] - 140., at[1] - 80.];
+    touch(&mut app, window, 1, TouchPhase::Started, at);
+    touch(&mut app, window, 1, TouchPhase::Ended, moved);
+    let edited = bounds(&app, "jump");
+    assert!(edited[0] < original[0] - 100.);
+
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .push_join_request(7, "Alex".into(), std::time::Duration::ZERO);
+    app.update();
+    paint(&mut app);
+    for answer in [true, false] {
+        assert!(
+            app.world()
+                .resource::<UiPresentationResource>()
+                .menu_action_bounds(MenuAction::JoinRequest(answer))
+                .is_some()
+        );
+    }
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .activate(MenuAction::JoinRequest(true));
+    app.update();
+    paint(&mut app);
+    let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+    assert_eq!(menu.take_join_reply(), Some((7, true)));
+    assert!(menu.touch_editor_active());
+    assert_eq!(bounds(&app, "jump"), edited);
+}

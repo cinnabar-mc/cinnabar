@@ -11,6 +11,8 @@ pub const DEFAULT_OUTLINE_SELECTION: bool = true;
 pub const DEFAULT_SHOW_CUSTOM_ITEM_MODELS: bool = true;
 /// Other players' catalog cosmetics are visible until the player opts out.
 pub const DEFAULT_SHOW_OTHER_PLAYER_COSMETICS: bool = true;
+/// Mouse-wheel hotbar cycling is on until the player opts out.
+pub const DEFAULT_MOUSE_WHEEL_HOTBAR_SCROLLING: bool = true;
 /// Default and slider bounds for the field-of-view option, in degrees.
 pub const DEFAULT_FOV_DEGREES: i32 = 60;
 pub const MIN_FOV_DEGREES: i32 = 30;
@@ -345,6 +347,8 @@ pub struct GameplaySettings {
     pub always_sprint: bool,
     /// Sneak key toggles a persistent sneak instead of requiring hold.
     pub toggle_sneak: bool,
+    /// Mouse wheel cycles hotbar slots while gameplay owns input.
+    pub mouse_wheel_hotbar_scrolling: bool,
     /// Tap the on-screen sprint button again to release it.
     pub touch_toggle_sprint: bool,
     /// Tap the on-screen crouch button again to stand up.
@@ -362,6 +366,7 @@ impl Default for GameplaySettings {
             toggle_sprint: false,
             always_sprint: false,
             toggle_sneak: false,
+            mouse_wheel_hotbar_scrolling: DEFAULT_MOUSE_WHEEL_HOTBAR_SCROLLING,
             touch_toggle_sprint: false,
             touch_toggle_sneak: false,
             touch_control_mode: semantic_input::TouchControlMode::default(),

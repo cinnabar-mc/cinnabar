@@ -116,6 +116,7 @@ impl MenuRuntime {
 
     /// The session is live: the menu gives way to the world.
     pub fn show_world(&mut self) {
+        self.clear_shader_preview();
         self.apply_global_resources_on_leave();
         self.reset_death();
         self.nav.visible = false;
@@ -259,8 +260,10 @@ impl MenuRuntime {
 
     /// Shows the history's top screen with fresh focus.
     pub(super) fn show_top(&mut self) {
+        self.preferences.touch_layout.close_preview();
         let screen = self.nav.history.top().unwrap_or(MenuScreen::Home);
         if screen != MenuScreen::Settings {
+            self.clear_shader_preview();
             self.apply_global_resources_on_leave();
         }
         if screen != MenuScreen::Settings || self.scene() != Some(MenuScreen::Settings) {
@@ -362,7 +365,7 @@ impl MenuRuntime {
             }
             return;
         }
-        if self.shader_options_back() {
+        if self.shader_catalog_back() || self.shader_options_back() {
             return;
         }
         match self.nav.screen {

@@ -227,6 +227,7 @@ fn seed_ui(runtime: &mut AttachablesRuntime, owner: &TestActor) {
         &runtime.assets,
         &runtime.layout,
         state,
+        None,
         owner,
         &ActorTickContext::default(),
         tick,

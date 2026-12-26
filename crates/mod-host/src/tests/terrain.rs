@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
-    TerrainCheck, TerrainQuery, TerrainRefresh, TerrainRegion, TerrainScheduler, TerrainSource,
-    TerrainStamp,
+    TerrainCheck, TerrainLightRegion, TerrainRefresh, TerrainRegion, TerrainRequest, TerrainSample,
+    TerrainScheduler, TerrainSource, TerrainStamp,
 };
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 #[path = "terrain_guest.rs"]
 mod terrain_guest;
 use terrain_guest::{CHANGED, PENDING, UNCHANGED, expect_error, expect_reads, terrain_guest};
@@ -16,7 +16,7 @@ const COLLISION: u8 = 1;
 fn load(check: &str, terrain: bool) -> ModHost {
     ModHost::load_snapshot_with_grants(
         Path::new("terrain.wasm"),
-        &terrain_guest(MIN, MAX, COLLISION, true, check),
+        &terrain_guest("read-region", MIN, MAX, COLLISION, true, check),
         ModGrants {
             terrain,
             ..Default::default()
@@ -52,14 +52,15 @@ fn run(host: &mut ModHost) -> anyhow::Result<()> {
     host.observe_presentation(Some(world), None, None, Vec::new())?;
     host.frame_with_gameplay(false, Some(snapshot()))
 }
+const STAMP: TerrainStamp = TerrainStamp {
+    session: 1,
+    dimension: 0,
+    registry: 3,
+    revision: 0,
+};
 fn region() -> TerrainRegion {
     TerrainRegion {
-        stamp: TerrainStamp {
-            session: 1,
-            dimension: 0,
-            registry: 3,
-            revision: 0,
-        },
+        stamp: STAMP,
         chunks: vec![],
         layer_count: 1,
         loaded: vec![0xff],
@@ -73,15 +74,23 @@ fn region() -> TerrainRegion {
 /// A world whose every check reports `check`, recording what it samples.
 struct Script {
     check: TerrainCheck,
-    sampled: Vec<TerrainQuery>,
+    sampled: Vec<TerrainRequest>,
 }
 impl TerrainSource for Script {
-    fn check(&mut self, _: &TerrainQuery, _: Option<&TerrainRegion>) -> TerrainCheck {
+    fn check(&mut self, _: &TerrainRequest, _: Option<&TerrainSample>) -> TerrainCheck {
         self.check
     }
-    fn sample(&mut self, query: &TerrainQuery) -> TerrainRefresh {
+    fn sample(&mut self, query: &TerrainRequest) -> TerrainRefresh {
         self.sampled.push(*query);
-        TerrainRefresh::Replace(Box::new(region()))
+        TerrainRefresh::Replace(Arc::new(match query {
+            TerrainRequest::Blocks(_) => TerrainSample::Blocks(region()),
+            TerrainRequest::Light(_) => TerrainSample::Light(TerrainLightRegion {
+                stamp: STAMP,
+                chunks: vec![],
+                sky_light: vec![15; 8],
+                block_light: vec![],
+            }),
+        }))
     }
 }
 fn script(check: TerrainCheck) -> Script {
@@ -117,6 +126,38 @@ fn polling_crosses_the_component_boundary() {
     }
 }
 
+/// A light subscription consumes the same frame cells as a block subscription.
+#[test]
+fn light_and_block_guests_share_the_scheduler() {
+    let mut blocks = load(&expect_reads(&[PENDING, CHANGED, PENDING]), true);
+    let guest = terrain_guest(
+        "read-region-light",
+        MIN,
+        MAX,
+        1,
+        true,
+        &expect_reads(&[PENDING, PENDING, CHANGED, UNCHANGED]),
+    );
+    let mut light = ModHost::load_snapshot_with_grants(
+        Path::new("light.wasm"),
+        &guest,
+        ModGrants {
+            terrain: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    run(&mut blocks).unwrap();
+    run(&mut light).unwrap();
+    let mut scheduler = TerrainScheduler::default();
+    for _ in 0..2 {
+        scheduler.refresh(&mut [&mut blocks, &mut light], 8, &mut script(STALE));
+        run(&mut blocks).unwrap();
+        run(&mut light).unwrap();
+    }
+    frame(&mut light, TerrainCheck::Current, 0).unwrap();
+}
+
 /// A deferred callback keeps its subscription, so it reads its last sample when it resumes.
 #[test]
 fn deferred_callbacks_keep_their_subscriptions() {
@@ -145,7 +186,7 @@ fn round_robin_sampling_reaches_every_mod() {
                 let max = [min[0] + side, min[1] + side, side];
                 ModHost::load_snapshot_with_grants(
                     Path::new("terrain.wasm"),
-                    &terrain_guest(min, max, COLLISION, true, ""),
+                    &terrain_guest("read-region", min, max, COLLISION, true, ""),
                     ModGrants {
                         terrain: true,
                         ..Default::default()
@@ -177,6 +218,9 @@ fn round_robin_sampling_reaches_every_mod() {
             let mut borrowed: Vec<&mut ModHost> = hosts.iter_mut().collect();
             scheduler.refresh(&mut borrowed, budget, &mut source);
             for query in source.sampled {
+                let TerrainRequest::Blocks(query) = query else {
+                    panic!("expected block query")
+                };
                 last[(query.min.x / side) as usize] = frame;
             }
             if frame >= bound {
@@ -218,4 +262,75 @@ fn unexpected_results_trap() {
     let mut host = load(&expect_reads(&[CHANGED]), true);
     assert!(run(&mut host).is_err());
     assert!(!host.is_active());
+}
+
+/// A one-column world whose contents never change.
+struct OneColumn {
+    sampled: usize,
+}
+
+impl crate::ColumnSource for OneColumn {
+    fn check(
+        &mut self,
+        _: &crate::ColumnRequest,
+        retained: Option<&crate::ColumnAnswer>,
+    ) -> crate::ColumnCheck {
+        if retained.is_some() {
+            crate::ColumnCheck::Current
+        } else {
+            crate::ColumnCheck::Stale
+        }
+    }
+
+    fn sample(
+        &mut self,
+        _: &crate::ColumnRequest,
+    ) -> Result<crate::ColumnAnswer, crate::TerrainReadError> {
+        self.sampled += 1;
+        Ok(crate::ColumnAnswer::List(crate::ListedColumns {
+            content: 1,
+            list: crate::TerrainColumnList {
+                session: 1,
+                dimension: 0,
+                columns: vec![crate::TerrainColumnSummary {
+                    x: 0,
+                    z: 0,
+                    revision: 1,
+                    complete: true,
+                }],
+            },
+        }))
+    }
+}
+
+/// Lists cross the component boundary once sampled, the budget covers every mod, and the mod
+/// it turned away goes first next frame.
+#[test]
+fn column_lists_are_sampled_fairly_within_the_shared_budget() {
+    let guests = [
+        (0, &[false, true, true][..]),
+        (1, &[false, false, true][..]),
+    ];
+    let mut hosts = guests.map(|(x, present)| {
+        ModHost::load_snapshot_with_grants(
+            Path::new("columns.wasm"),
+            &terrain_guest::column_list_guest(x, present),
+            ModGrants {
+                terrain: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    });
+    let mut scheduler = crate::ColumnScheduler::default();
+    let mut world = OneColumn { sampled: 0 };
+    for sampled in [0, 1, 2] {
+        let mut borrowed: Vec<_> = hosts.iter_mut().collect();
+        let budget = crate::ColumnBudget { lists: 1, reads: 0 };
+        scheduler.refresh(&mut borrowed, budget, &mut world);
+        assert_eq!(world.sampled, sampled);
+        for host in &mut hosts {
+            run(host).unwrap();
+        }
+    }
 }

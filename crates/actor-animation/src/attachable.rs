@@ -154,6 +154,7 @@ pub struct AttachableRigSnapshot<'a> {
     pub pose: &'a [BoneTransform],
     pub bone_names: &'a [Box<str>],
     pub render: &'a [RenderTextureLayer],
+    visibility: RenderVisibility,
     pub scale: f32,
     pub axis_scale: [f32; 3],
     bones: &'a [RuntimeBone],
@@ -170,6 +171,23 @@ pub enum AttachableBoneParent<'a> {
 }
 
 impl<'a> AttachableRigSnapshot<'a> {
+    /// Whether the controllers hid the whole model or masked every bone on every layer.
+    /// A missing texture or sampler alone does not establish that intent.
+    pub fn hides_model(&self) -> bool {
+        if self.render.is_empty() {
+            // An active controller can also lose its draw to an incomplete material.
+            return self.visibility.controllers == crate::ControllerActivity::Inactive;
+        }
+        self.render.iter().all(|layer| {
+            let bones = if layer.geometry.is_some() {
+                layer.pose.len()
+            } else {
+                self.bone_names.len()
+            };
+            bones != 0 && layer.hidden_bones.len() == bones
+        })
+    }
+
     /// Resolves the owner frame a bone hangs from, its own or its nearest bound ancestor's,
     /// without allocating or copying its pose.
     pub fn bone_parent(&self, geometry: u32, index: usize) -> Option<AttachableBoneParent<'a>> {

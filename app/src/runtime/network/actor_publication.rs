@@ -124,8 +124,8 @@ pub(crate) fn complete_actor_motion_trace(
     }
 }
 
-/// Completes the swing through the last physics tick and samples it at the physics fraction.
-/// This consumes the tick in `swings`; pass a copy to preview it.
+/// Completes the swing through the last physics tick and samples it at the physics fraction,
+/// drawn at `speed`. This consumes the tick in `swings`; pass a copy to preview it.
 fn local_swing_progress(
     world: &ClientWorld,
     player: Option<&PlayerRuntime>,
@@ -133,6 +133,7 @@ fn local_swing_progress(
     physics: &LocalPhysicsController,
     effects: Option<&client_interaction::movement::LocalMovementEffectTimeline>,
     swings: &mut client_interaction::melee::SwingTracker,
+    speed: f32,
 ) -> Option<actor_animation::LocalSwingProgress> {
     world.stream()?;
     if let Some(effects) = effects {
@@ -145,10 +146,8 @@ fn local_swing_progress(
                 .and_then(|timing| timing.swing_duration_ticks),
         );
     }
-    Some(actor_animation::LocalSwingProgress {
-        frame_alpha: Some(physics.tick_alpha()),
-        ..swings.published_progress(movement.completed_tick())
-    })
+    swings.published_progress(movement.completed_tick());
+    Some(swings.presentation_progress(speed, physics.tick_alpha()))
 }
 
 /// The body motion of the swing's completed ticks, empty unless local physics moves the player.
@@ -322,6 +321,7 @@ pub(crate) fn advance_actor_frame(
                     &physics,
                     effects.as_deref(),
                     &mut swings,
+                    settings.hand_motion().swing_speed,
                 )?,
                 motion: local_swing_motion(movement, &physics, &swings).collect(),
             })
@@ -425,6 +425,7 @@ pub(crate) struct ActorFinalObservations<'w> {
     world: ResMut<'w, ClientWorld>,
     player: Option<Res<'w, client_state::PlayerRuntime>>,
     physics: Res<'w, LocalPhysicsController>,
+    settings: Res<'w, client_presentation::camera::CameraSettingsAuthority>,
     effects: Option<Res<'w, client_interaction::movement::LocalMovementEffectTimeline>>,
     swings: Option<ResMut<'w, client_interaction::melee::SwingTracker>>,
     movement: Option<Res<'w, MovementTicker>>,
@@ -441,6 +442,7 @@ pub(crate) fn prepare_actor_render_frame(
         mut world,
         player,
         physics,
+        settings,
         effects,
         mut swings,
         movement,
@@ -457,6 +459,7 @@ pub(crate) fn prepare_actor_render_frame(
             &physics,
             effects.as_deref(),
             swings,
+            settings.hand_motion().swing_speed,
         )
         && let Some(stream) = world.stream_mut()
     {

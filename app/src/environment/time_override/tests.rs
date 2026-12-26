@@ -206,12 +206,12 @@ fn weather_override_restores_current_server_presentation_without_mutation() {
     let mut app = atmosphere_app(true);
     let mut control = atmosphere_app(true);
     output(&mut control);
-    app.init_resource::<environment::VisualWeatherOverride>();
+    app.init_resource::<environment::ModEnvironment>();
     let server = *app.world().resource::<WeatherState>();
     for levels in [[0., 0.], [1., 0.], [1., 1.]] {
         app.world_mut()
-            .resource_mut::<environment::VisualWeatherOverride>()
-            .0 = Some(levels);
+            .resource_mut::<environment::ModEnvironment>()
+            .weather = Some(levels);
         let (frame, _) = output(&mut app);
         assert_eq!(frame.rain_level(), levels[0]);
         assert_eq!(frame.thunder_level(), levels[1]);
@@ -222,8 +222,8 @@ fn weather_override_restores_current_server_presentation_without_mutation() {
     app.insert_resource(wet);
     control.insert_resource(wet);
     app.world_mut()
-        .resource_mut::<environment::VisualWeatherOverride>()
-        .0 = Some([0., 0.]);
+        .resource_mut::<environment::ModEnvironment>()
+        .weather = Some([0., 0.]);
     for _ in 0..3 {
         for app in [&mut app, &mut control] {
             app.world_mut()
@@ -236,8 +236,8 @@ fn weather_override_restores_current_server_presentation_without_mutation() {
         output(&mut control);
     }
     app.world_mut()
-        .resource_mut::<environment::VisualWeatherOverride>()
-        .0 = None;
+        .resource_mut::<environment::ModEnvironment>()
+        .weather = None;
     let expected = output(&mut control);
     assert!(expected.0.rain_level() > 0. && expected.0.rain_level() < 1.);
     assert!(expected.0.thunder_level() > 0. && expected.0.thunder_level() < 1.);
@@ -285,4 +285,137 @@ fn unchanged_inputs_leave_extracted_outputs_unchanged() {
         vec![[true; 5], [false; 5], [false; 5]],
         "outputs count as changed only when first inserted and written"
     );
+}
+
+/// Publishes one frame with the camera in `medium`.
+fn fogged(app: &mut App, medium: meshing::CameraMedium) -> AtmosphereFrame {
+    app.world_mut()
+        .resource_mut::<environment::CameraMediumState>()
+        .0 = medium;
+    output(app).0
+}
+
+/// Both contributors' requests combine, and server fog still draws in every other medium.
+#[test]
+fn fog_suppression_skips_only_the_chosen_mediums_of_the_active_fog() {
+    use meshing::CameraMedium::{Air, Lava, PowderSnow, Water};
+    use mod_render::FogSuppression;
+    let fog = |identifier: &str, ends: [f32; 4]| assets::FogProfile {
+        identifier: identifier.into(),
+        distances: [
+            assets::FogMedium::Air,
+            assets::FogMedium::Water,
+            assets::FogMedium::Lava,
+            assets::FogMedium::PowderSnow,
+        ]
+        .into_iter()
+        .zip(ends)
+        .map(|(medium, end)| assets::FogDistance {
+            medium,
+            mode: assets::FogDistanceMode::Fixed,
+            start_bits: 1.0_f32.to_bits(),
+            end_bits: end.to_bits(),
+            rgb8: 0x0033_6699,
+            transition: None,
+        })
+        .collect(),
+    };
+    let server_ends = [30.0, 20.0, 4.0, 3.0];
+    let atmosphere = assets::RuntimeAtmosphereAssets::decode(
+        &assets::carriers::startup::test_carriers::synthetic_atmosphere_blob(),
+    )
+    .unwrap()
+    .with_resource_pack_overrides(
+        &[],
+        &[assets::BiomeVisualProfile {
+            biome_identifier: "test:biome".into(),
+            fog_identifier: "test:biome_fog".into(),
+            atmosphere_identifier: "test:atmosphere".into(),
+            lighting_identifier: "test:lighting".into(),
+            sky_rgb8: None,
+        }],
+        &[
+            fog("test:biome_fog", [200.0; 4]),
+            fog("test:server_fog", server_ends),
+        ],
+    )
+    .unwrap();
+    let mut app = atmosphere_app(true);
+    app.insert_resource(render_scene::AtmosphereTextureAssets::new(
+        std::sync::Arc::new(atmosphere),
+        [7; 32],
+    ))
+    .insert_resource(client_presentation::environment::EnvironmentContext {
+        camera_biome_identifier: Some("test:biome".into()),
+        render_distance_blocks: Some(256.0),
+        server_fog: [std::sync::Arc::<str>::from("test:server_fog")].into(),
+        ..Default::default()
+    })
+    .init_resource::<environment::ModEnvironment>()
+    .init_resource::<environment::ClientPartEnvironment>();
+    let none = FogSuppression::default();
+    let air = FogSuppression { air: true, ..none };
+    let lava = FogSuppression { lava: true, ..none };
+    let powder_snow = FogSuppression {
+        powder_snow: true,
+        ..none
+    };
+    let water = FogSuppression {
+        water: true,
+        ..none
+    };
+    for (mods, part, skipped) in [
+        (none, none, [false; 4]),
+        (air, none, [true, false, false, false]),
+        (none, water, [false, true, false, false]),
+        (lava, powder_snow, [false, false, true, true]),
+        (none, none, [false; 4]),
+    ] {
+        app.world_mut()
+            .resource_mut::<environment::ModEnvironment>()
+            .fog = mods;
+        app.world_mut()
+            .resource_mut::<environment::ClientPartEnvironment>()
+            .fog = part;
+        for (index, medium) in [Air, Water, Lava, PowderSnow].into_iter().enumerate() {
+            let frame = fogged(&mut app, medium);
+            assert_eq!(frame.camera_medium(), medium);
+            if skipped[index] {
+                assert!(frame.fog_start() >= 1.0e6, "{medium:?} is still fogged");
+            } else {
+                assert_eq!(frame.fog_end(), server_ends[index], "{medium:?}");
+            }
+        }
+    }
+}
+
+/// Blindness and darkness keep exactly the view distance the native fog gives them, and the view
+/// clears again once both end.
+#[test]
+fn fog_suppression_keeps_vision_effect_restrictions() {
+    use client_presentation::camera::VisionEffects;
+    use meshing::CameraMedium::Water;
+    let mut app = atmosphere_app(true);
+    let mut modded = atmosphere_app(true);
+    modded.insert_resource(environment::ModEnvironment {
+        fog: mod_render::FogSuppression {
+            water: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    for (blindness, darkness) in [(1.0, 0.0), (0.5, 0.0), (0.0, 1.0), (0.25, 0.5)] {
+        for app in [&mut app, &mut modded] {
+            let mut vision = app.world_mut().resource_mut::<VisionEffects>();
+            vision.blindness = blindness;
+            vision.darkness = darkness;
+        }
+        let native = fogged(&mut app, Water);
+        assert!(native.fog_end() < 60.0, "{blindness} {darkness}");
+        assert_eq!(fogged(&mut modded, Water), native, "{blindness} {darkness}");
+    }
+    let mut vision = modded.world_mut().resource_mut::<VisionEffects>();
+    vision.blindness = 0.0;
+    vision.darkness = 0.0;
+    assert!(fogged(&mut modded, Water).fog_start() >= 1.0e6);
 }

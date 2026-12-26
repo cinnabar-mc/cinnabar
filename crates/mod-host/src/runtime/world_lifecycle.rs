@@ -29,6 +29,7 @@ impl State {
             hud,
             presentation,
             facts: _,
+            files: _,
             pending: _,
             writes: _,
             grants: _,
@@ -61,6 +62,7 @@ impl State {
             events: _,
             clock: _,
             touch: _,
+            packet_link: _,
         } = self;
         environment.revoke();
         terrain.local = None;

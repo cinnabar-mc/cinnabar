@@ -1,15 +1,5 @@
-//! Data binding as the vanilla client runs it: each control's
-//! property bag starts from its `property_bag` literals, its bindings write
-//! controller values into it on the schedule their `binding_condition` sets,
-//! `view` bindings observe other controls' bags, and every written target
-//! reaches the component it drives. Factories and grids expand collections
-//! into per-index instances. The result is a [`ResolvedControl`] tree with
-//! bag values under their `#names` and bound component state as literals,
-//! ready for [`crate::layout`]/[`crate::emit`].
-//!
-//! A [`DataSource`] is the screen controller: `global` values, per-index
-//! `collection` items and named-factory feeds. A [`BindState`] is the live
-//! controls between binds; binding without one is a fresh screen.
+//! Bind controller values and view expressions, then expand factories and grids.
+//! A `BindState` keeps controls alive between refreshes of the screen's `DataSource`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -253,6 +243,7 @@ struct Scope {
     parent_collection: Option<(String, bool)>,
     /// A factory item's values, the base every control under it binds on.
     values: Arc<Bag>,
+    display_text: Option<Arc<str>>,
     /// The parent's `property_bag_for_children`.
     for_children: Arc<Bag>,
     /// The parent's layout-key hash.
@@ -278,6 +269,7 @@ impl Default for Scope {
             cursor: Arc::default(),
             parent_collection: None,
             values: Arc::default(),
+            display_text: None,
             for_children: Arc::default(),
             parent_key: state::KEY_ROOT,
             retained_parent: state::KEY_ROOT,
@@ -540,6 +532,9 @@ impl<'a> Binder<'a> {
         let layout_key = scope.layout_key.clone();
         let mut child_scope = scope;
         child_scope.parent_key = key;
+        if control.control_type.as_deref() == Some("edit_box") {
+            child_scope.display_text = None;
+        }
         let visible = native.visible(control);
         let paged = crate::component::page_target(control).is_some();
         self.pages.built |= paged;
@@ -921,6 +916,7 @@ fn bake_output(node: &Node, components: &crate::component::Components) -> crate:
             }
         }
     }
+    feed::display_label(node, &mut properties);
     properties.into()
 }
 

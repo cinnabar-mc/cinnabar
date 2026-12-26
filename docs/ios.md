@@ -89,6 +89,10 @@ return to gameplay and keep the draft for the next time you open chat. The comma
 resumes a command draft or starts a new command with `/`. A Bluetooth keyboard and mouse work
 only as far as winit's UIKit backend delivers their input.
 
+**Settings > Touch** has the same layout slots, editor and Restore action.
+Take a device screenshot from **Share** to include the code. Enter a friend's
+code with the keyboard, then tap **Preview** and **Apply**.
+
 ## Not supported
 
 - Local worlds, mods and anything that needs JIT or a second process.

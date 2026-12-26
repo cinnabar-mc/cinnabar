@@ -553,3 +553,89 @@ fn graphics_view() -> MenuView {
     view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Graphics;
     view
 }
+
+#[test]
+fn discovery_filters_packs_and_offers_actions_for_the_right_release() {
+    use launcher::menu::shader_catalog::{Action, Category, Device, PackId, Page};
+
+    let mut view = settings_view(SettingSection::Shaders.definition().name);
+    view.shader_catalog.page = Page::Discover(Category::Mobile);
+    let (actions, _) = controls(&view);
+    assert!(actions.contains(&MenuAction::ShaderCatalog(Action::Detail(
+        Category::Mobile,
+        PackId::Mobileshader,
+    ))));
+    assert!(!actions.iter().any(|action| matches!(
+        action,
+        MenuAction::ShaderCatalog(Action::Detail(_, PackId::Makeup))
+    )));
+
+    let id = PackId::Makeup;
+    view.shader_catalog.page = Page::Detail(Category::All, id);
+    let install = MenuAction::ShaderCatalog(Action::Install(id));
+    assert!(controls(&view).0.contains(&install));
+    view.shader_catalog.device = Device::Blocked;
+    assert!(controls(&view).0.contains(&install));
+    assert!(
+        controls(&view)
+            .0
+            .contains(&MenuAction::ShaderCatalog(Action::Creator(id, false)))
+    );
+
+    let id = PackId::Unbound;
+    view.shader_catalog.page = Page::Detail(Category::All, id);
+    let (actions, _) = controls(&view);
+    assert!(actions.contains(&MenuAction::ShaderCatalog(Action::Creator(id, false))));
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, MenuAction::ShaderCatalog(Action::Install(_))))
+    );
+}
+
+#[test]
+fn a_local_pack_with_the_published_name_does_not_pass_for_the_pinned_release() {
+    use launcher::menu::shader_catalog::{Action, Category, PackId, Page};
+
+    let id = PackId::B3Pvp;
+    let release = id.pack().release.unwrap();
+    let install = MenuAction::ShaderCatalog(Action::Install(id));
+    let mut view = settings_view(SettingSection::Shaders.definition().name);
+    view.over_world = true;
+    view.shader_catalog.page = Page::Detail(Category::All, id);
+    let compare = MenuAction::ShaderCatalog(Action::Compare(0, view.shader_packs_revision));
+
+    for name in [release.published_filename, release.filename] {
+        view.shader_packs = Arc::from([name.to_owned()]);
+        let (actions, _) = controls(&view);
+        assert!(actions.contains(&install) && !actions.contains(&compare));
+    }
+
+    view.shader_packs = Arc::from(["Renamed.zip".to_owned()]);
+    view.shader_catalog.installed[id as usize] = Some(0);
+    let (actions, _) = controls(&view);
+    assert!(!actions.contains(&install) && actions.contains(&compare));
+}
+
+#[test]
+fn an_imported_pack_can_be_compared_before_activation() {
+    use launcher::menu::shader_catalog::Action;
+    let mut view = settings_view(SettingSection::Shaders.definition().name);
+    view.over_world = true;
+    view.shader_packs = Arc::from(["Imported.zip".to_owned()]);
+    view.renderer = Some(RendererChoice::Vanilla);
+    let revision = view.shader_packs_revision;
+    let select = MenuAction::SelectRenderer(RendererChoice::ShaderPack(0, revision));
+    let compare = MenuAction::ShaderCatalog(Action::Compare(0, revision));
+    for width in [800.0, 1280.0, 1920.0] {
+        let hits = hits_at(&view, width);
+        let (card, button) = (hit(&hits, select), hit(&hits, compare));
+        assert!(card.min().x() < button.min().x() && button.max().x() < card.max().x());
+        assert!(card.min().y() < button.min().y() && button.max().y() < card.max().y());
+        let order = |action| hits.iter().position(|(hit, _)| *hit == action);
+        assert!(
+            order(select) < order(compare),
+            "the button is above its card"
+        );
+    }
+}

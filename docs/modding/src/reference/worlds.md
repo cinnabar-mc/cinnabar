@@ -4,6 +4,63 @@
 
 A world names the host imports and guest exports of a component. Included worlds are expanded below. Each imported interface documents its own grants.
 
+<a id="chat-message-handler"></a>
+
+## chat-message-handler
+
+See `sound-handler` for the shared handler contract.
+
+### Imports
+
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
+
+### Exports
+
+<a id="chat-message-handler-handle-chat-message"></a>
+
+### `handle-chat-message`
+
+```wit
+handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+```
+
+One call per received row, before the HUD and chat history show it. Rows with more than
+`MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+instead of the shared limits.
+
+Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
+
+
+<a id="chat-send-handler"></a>
+
+## chat-send-handler
+
+See `sound-handler` for the shared handler contract.
+
+### Imports
+
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
+
+### Exports
+
+<a id="chat-send-handler-handle-chat-send"></a>
+
+### `handle-chat-send`
+
+```wit
+handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+```
+
+One call per line the client's send limit admits, before it reaches the server. Lines the
+limit refuses are never offered, and a retried send is not offered again. Each line has
+its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+next `frame`, where host imports are available.
+
+Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
+
+
 <a id="extension"></a>
 
 ## extension
@@ -34,6 +91,7 @@ Experimental developer contract; no WASI or ambient operating-system access.
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
@@ -98,6 +156,7 @@ Existing player-mod components remain supported and do not claim filter ownershi
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
@@ -302,12 +361,14 @@ UI callbacks. A component needing fewer composes its own world from `player-mod`
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
 - [cinnabar:extension/action-filter@0.1.0](action-filter.md)
 - [cinnabar:extension/sound-handling@0.1.0](sound-handling.md)
 - [cinnabar:extension/teleport-handling@0.1.0](teleport-handling.md)
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
 <a id="handled-player-mod-type-data-source"></a>
 
 ### `data-source`
@@ -501,6 +562,104 @@ incoming `rotation` is always valid; a replacement must be finite with pitch in 
 
 Types: [`teleport-context`](teleport-handling.md#type-teleport-context).
 
+<a id="handled-player-mod-handle-chat-send"></a>
+
+### `handle-chat-send`
+
+```wit
+handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+```
+
+One call per line the client's send limit admits, before it reaches the server. Lines the
+limit refuses are never offered, and a retried send is not offered again. Each line has
+its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+next `frame`, where host imports are available.
+
+Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
+
+<a id="handled-player-mod-handle-chat-message"></a>
+
+### `handle-chat-message`
+
+```wit
+handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+```
+
+One call per received row, before the HUD and chat history show it. Rows with more than
+`MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+instead of the shared limits.
+
+Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
+
+
+<a id="packet-handler"></a>
+
+## packet-handler
+
+`packet-mod` for a component that also has ordinary callbacks. Export this world beside
+`extension` or `player-mod`; the host then runs the packet callbacks in their own instance
+for each session while the player grants `packets`, and the ordinary callbacks either way.
+Ordinary imports trap in the packet instance; only `packet-link` and `packet-clock` work there.
+
+### Imports
+
+- [cinnabar:extension/packet-link@0.1.0](packet-link.md)
+- [cinnabar:extension/packet-clock@0.1.0](packet-clock.md)
+- [cinnabar:extension/packet-relay@0.1.0](packet-relay.md)
+
+### Exports
+
+<a id="packet-handler-start"></a>
+
+### `start`
+
+```wit
+start: func(identity: session-identity, client-data: string, startup: list<u8>) -> result<list<session-pack>, string>;
+```
+
+Begins a session: the upstream identity, the login client data as the session's Connect sent
+it (JSON), and the server's startup packets through StartGame as one batch body. Returns the
+resource packs the mod adds.
+
+Types: [`session-identity`](packet-relay.md#type-session-identity), [`session-pack`](packet-relay.md#type-session-pack).
+
+<a id="packet-handler-on-batch"></a>
+
+### `on-batch`
+
+```wit
+on-batch: func(direction: direction, batch: list<u8>) -> result<option<list<u8>>, string>;
+```
+
+Handles one relayed batch: none forwards it unchanged; some replaces it, and an empty body
+drops it.
+
+Types: [`direction`](packet-relay.md#type-direction).
+
+<a id="packet-handler-tick"></a>
+
+### `tick`
+
+```wit
+tick: func() -> result<outbound, string>;
+```
+
+Runs timed work about once per client tick (50 ms) and returns packets to send now.
+
+Types: [`outbound`](packet-relay.md#type-outbound).
+
+<a id="packet-handler-stop"></a>
+
+### `stop`
+
+```wit
+stop: func();
+```
+
+Ends the session.
+
 
 <a id="packet-mod"></a>
 
@@ -603,6 +762,7 @@ a built component keeps working. `init` and `frame` stay required.
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
@@ -897,8 +1057,9 @@ The optional event handlers. Each receives a context of the event's facts and ch
 values and returns it; the host applies only the changeable values. Handlers run in load
 order, each receiving the previous handler's changes. They cannot call host imports and
 each call has full callback fuel within a shared per-event allowance; handlers without a
-full allowance are skipped. Denial and absence pass the event through unchanged. Traps and
-invalid values quarantine the component and keep the context it received.
+full allowance are skipped. Denial and absence pass the event through unchanged. Traps,
+invalid values and results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep
+the context it received.
 A component exporting a handler world must implement every handler in it; include only
 the handlers a component uses.
 

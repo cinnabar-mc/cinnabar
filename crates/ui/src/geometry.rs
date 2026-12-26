@@ -259,14 +259,16 @@ fn finite_in_range(value: f32, min: f32, max: f32) -> Result<f32, GeometryError>
 
 /// Vanilla desktop GUI scale values.
 const DESKTOP_GUI_SCALE_VALUES: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+/// The GUI units every scale above 1 leaves room for.
+const MIN_GUI_VIEWPORT: [u16; 2] = [376, 250];
 
 /// Physical pixels per GUI pixel: Bedrock's desktop rule,
 /// `min(width/376, height/250)` in
 /// 1..=8, or a fixed preference no larger than that.
 #[must_use]
 pub fn gui_scale(physical: [u32; 2], preference: Option<u8>) -> u32 {
-    let index = (physical[0] / 376)
-        .min(physical[1] / 250)
+    let index = (physical[0] / u32::from(MIN_GUI_VIEWPORT[0]))
+        .min(physical[1] / u32::from(MIN_GUI_VIEWPORT[1]))
         .saturating_sub(1)
         .min(DESKTOP_GUI_SCALE_VALUES.len() as u32 - 1);
     let auto = u32::from(DESKTOP_GUI_SCALE_VALUES[index as usize]);
@@ -274,6 +276,15 @@ pub fn gui_scale(physical: [u32; 2], preference: Option<u8>) -> u32 {
         None | Some(0) => auto,
         Some(fixed) => u32::from(fixed).clamp(1, auto),
     }
+}
+
+/// A fractional `scale` lowered until the minimum GUI viewport fits the window. As with the native
+/// scale, no window lowers it below 1.
+#[must_use]
+pub fn fit_gui_scale(physical: [u32; 2], scale: f32) -> f32 {
+    let fitting = (physical[0] as f32 / f32::from(MIN_GUI_VIEWPORT[0]))
+        .min(physical[1] as f32 / f32::from(MIN_GUI_VIEWPORT[1]));
+    scale.min(fitting.max(1.0))
 }
 
 /// Desktop settings use a signed modifier relative to the optimal scale,
@@ -318,5 +329,24 @@ impl DesktopGuiScale {
     pub fn scale_for_offset(self, offset: i8) -> u8 {
         let minimum = *self.offsets().start();
         (self.optimal as i8 + offset.clamp(minimum, 0)) as u8
+    }
+}
+
+#[cfg(test)]
+mod fractional_gui_scale_tests {
+    use super::*;
+
+    /// A fractional scale stops where the native one would need a larger window.
+    #[test]
+    fn fractional_scale_stops_where_the_minimum_gui_viewport_fits() {
+        assert_eq!(fit_gui_scale([1920, 1080], 2.5), 2.5);
+        assert_eq!(fit_gui_scale([1920, 1080], 8.0), 1080.0 / 250.0);
+        assert_eq!(fit_gui_scale([376 * 3, 4320], 8.0), 3.0);
+        assert_eq!(fit_gui_scale([300, 200], 4.0), 1.0);
+        assert_eq!(fit_gui_scale([300, 200], 0.5), 0.5);
+        for physical in [[1280, 720], [1920, 1080], [7680, 4320]] {
+            let native = gui_scale(physical, None) as f32;
+            assert_eq!(fit_gui_scale(physical, native), native);
+        }
     }
 }

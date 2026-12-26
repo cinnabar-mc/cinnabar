@@ -111,6 +111,8 @@ impl SettingsOptions {
         settings.gameplay.touch_toggle_sprint = self.value(SettingId::TouchToggleSprint) != 0;
         settings.gameplay.touch_toggle_sneak = self.value(SettingId::TouchToggleSneak) != 0;
         settings.gameplay.always_sprint = self.value(SettingId::AlwaysSprint) != 0;
+        settings.gameplay.mouse_wheel_hotbar_scrolling =
+            self.value(SettingId::MouseWheelHotbarScrolling) != 0;
         settings.gameplay.touch_controls_opacity =
             self.value(SettingId::TouchControlsOpacity) as u8;
         settings.gameplay.touch_control_mode = self.touch_control_mode();
