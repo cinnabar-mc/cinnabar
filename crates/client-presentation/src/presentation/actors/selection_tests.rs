@@ -167,3 +167,35 @@ fn camera_overlap_preserves_the_visible_local_body_reservation() {
     assert_eq!(batch.submissions[0].input.identity.runtime_id, local_id);
     assert_ne!(batch.submissions[0].route, ActorRigRoute::NoDraw);
 }
+
+/// Only unique body skins consume bytes before cosmetic layers are added.
+#[test]
+fn skin_bytes_and_artwork_follow_admission_order() {
+    let body = presentation(1, [0.0; 3]);
+    let mut batch = select_actor_presentations(
+        1,
+        true,
+        Some(body),
+        [pack_actor(2, [0.0; 3]), presentation(3, [0.0; 3])],
+    );
+    assert_eq!(
+        batch
+            .submissions
+            .iter()
+            .enumerate()
+            .map(|(i, draw)| batch.artwork.at(i, draw.input.identity))
+            .collect::<Vec<_>>(),
+        [None, Some(artwork()), None]
+    );
+    assert_eq!(batch.artwork.len(), 1);
+    let before = batch
+        .skin_layers
+        .iter()
+        .map(|skin| skin.len())
+        .sum::<usize>();
+    assert_eq!(batch.artwork.skin_bytes, before);
+    let skin = batch.skin_layers[0].clone();
+    let bytes = skin.len();
+    batch.admit_skin(skin).unwrap();
+    assert_eq!(batch.artwork.skin_bytes, before + bytes);
+}

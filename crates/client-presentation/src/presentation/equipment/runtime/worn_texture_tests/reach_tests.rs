@@ -125,9 +125,9 @@ fn server_pack_armor_is_measured_and_a_replaced_pack_is_measured_again() {
     );
 }
 
-/// A crowd in one kit measures each item once a frame, however its stacks and skeletons differ.
+/// Stack wear and frame changes preserve measurements while skeleton changes rebind them.
 #[test]
-fn wearers_of_one_kit_share_each_items_reach_for_a_frame() {
+fn wearers_share_reaches_across_frames_until_models_change() {
     let (mut runtime, _) = startup_runtime(coat_pack("v.coat=0;"));
     let owner = owner();
     let head = [Box::<str>::from("head")];
@@ -168,6 +168,10 @@ fn wearers_of_one_kit_share_each_items_reach_for_a_frame() {
         "another item or hand is measured on its own"
     );
     runtime.begin_frame();
+    assert_eq!(runtime.reach(&kit, &rig), first);
+    assert_eq!(runtime.measured_reaches(), 4);
+    runtime.set_show_custom_item_models(false);
+    runtime.set_show_custom_item_models(true);
     assert_eq!(runtime.reach(&kit, &rig), first);
     assert_eq!(runtime.measured_reaches(), 6);
 }

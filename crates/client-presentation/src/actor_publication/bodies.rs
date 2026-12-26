@@ -60,15 +60,14 @@ pub(super) struct BodyScratch {
 }
 
 impl BodyScratch {
-    /// Takes back a finished frame's storage, emptied so nothing sampled outlives its frame.
-    /// Remote equipment is kept: it is checked for changes on its next use.
+    /// Keeps only completed remote poses for the next draw.
     pub(super) fn recycle(
         &mut self,
         mut java_posed: java::PosedPlayers,
         mut remote_skin_layers: RemoteSkinLayers,
         remote_equipment: RemoteEquipment,
     ) {
-        java_posed.clear();
+        java_posed.retain(|_, posed| posed.reusable());
         remote_skin_layers.clear();
         self.java_posed = java_posed;
         self.remote_skin_layers = remote_skin_layers;
@@ -132,6 +131,7 @@ pub(super) fn sample<'a>(
         scratch,
         profiler,
     } = caches;
+    std::mem::swap(&mut scratch.java_posed, &mut java_poses.previous);
     let mut java_posed = std::mem::take(&mut scratch.java_posed);
     java_posed.clear();
     let local_emote_pose = (!first_person)
@@ -237,7 +237,14 @@ pub(super) fn sample<'a>(
                     if !batch_body
                         && !pending.is_empty()
                         && (coverage
-                            || matches!(actor.kind, protocol::ActorKind::Player { .. })
+                            || (matches!(actor.kind, protocol::ActorKind::Player { .. })
+                                && (!java_mode
+                                    || !java::eligible(&rig)
+                                    || (cull_view.is_some()
+                                        && crate::presentation::actors::rig_may_replace_geometry(
+                                            &rig,
+                                            render_frame.as_ref(),
+                                        ))))
                             || render_frame.as_ref().is_some_and(|frame| {
                                 frame.samples_during_admission(rig.actor.runtime_id)
                             })
@@ -291,19 +298,26 @@ pub(super) fn sample<'a>(
                         }
                         .reach(stream, &rig, actor)
                     };
+                    let layered_player = matches!(actor.kind, protocol::ActorKind::Player { .. })
+                        && crate::presentation::actors::rig_may_replace_geometry(
+                            &rig,
+                            render_frame.as_ref(),
+                        );
                     let measured = (cull_view.is_some()
-                        && matches!(actor.kind, protocol::ActorKind::Entity { .. })
-                        && occlusion::mob_has_equipment(stream, actor.runtime_id))
+                        && (layered_player
+                            || (matches!(actor.kind, protocol::ActorKind::Entity { .. })
+                                && occlusion::mob_has_equipment(stream, actor.runtime_id))))
                     .then(&mut reach);
                     let equipment_in_view = measured.zip(cull_view).is_some_and(|(reach, view)| {
-                        occlusion::mob_equipment_in_view(
-                            &rig,
-                            actor,
-                            partial_tick,
-                            view,
-                            reach,
-                            envelopes,
-                        )
+                        (layered_player && (!reach.is_finite() || actor.is_on_fire()))
+                            || occlusion::mob_equipment_in_view(
+                                &rig,
+                                actor,
+                                partial_tick,
+                                view,
+                                reach,
+                                envelopes,
+                            )
                     });
                     let visible = rig.actor.runtime_id == local_runtime_id
                         || crate::presentation::actors::rig_with_equipment_may_be_visible(
@@ -394,7 +408,7 @@ pub(super) fn sample<'a>(
                                 &*remote_equipment.resolve(stream, actor.runtime_id)
                             };
                             let main = worn.main.as_ref().map(|item| item.identifier.as_ref());
-                            java::third_person(
+                            java::third_person_at(
                                 stream,
                                 &rig,
                                 actor,
@@ -402,6 +416,7 @@ pub(super) fn sample<'a>(
                                 local,
                                 partial_tick,
                                 java_poses,
+                                animation_lod.map(|lod| lod.frame),
                             )
                         })
                         .flatten();
@@ -563,6 +578,7 @@ pub(super) fn sample<'a>(
                 )
             })
             .unwrap_or((0, 0, 0, Vec::new(), None, 0));
+    java_poses.previous.clear();
     SampledBodies {
         local_runtime_id,
         actor_session_id,

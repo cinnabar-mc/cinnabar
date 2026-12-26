@@ -22,7 +22,8 @@ pub struct AimAssistFrame {
     pub skipped_queries: u64,
     pub visibility_queries: u64,
     pub(super) entities: Vec<AimAssistCandidate>,
-    ranked: Vec<(usize, AimAssistTarget)>,
+    pub(super) ranked: Vec<(usize, AimAssistTarget)>,
+    pub(super) block_priorities: bevy::platform::collections::HashMap<u32, Option<i32>>,
     pub(super) blocks: Vec<sim::CameraBlockHit>,
     pub(super) seen_blocks: HashSet<BlockKey>,
     frustum: Option<AimAssistFrustum>,
@@ -45,6 +46,7 @@ impl Default for AimAssistFrame {
             ranked: Vec::with_capacity(MAX_ENTITY_CANDIDATES),
             blocks: Vec::with_capacity(MAX_BLOCK_SAMPLE_RAYS),
             seen_blocks: HashSet::new(),
+            block_priorities: bevy::platform::collections::HashMap::with_capacity(32),
             frustum: None,
             held_item: None,
             last_tick: None,
@@ -250,6 +252,13 @@ impl AimAssistFrame {
         }
     }
 
+    /// Equal finite scores, including signed zeros, keep admission order.
+    pub(super) fn rank_targets(&mut self) {
+        self.ranked.sort_unstable_by(|(a, left), (b, right)| {
+            left.score.partial_cmp(&right.score).unwrap().then(a.cmp(b))
+        });
+    }
+
     /// Equal finite scores keep admission order. All admitted boxes still occlude the winner.
     fn select_entity(
         &mut self,
@@ -257,9 +266,7 @@ impl AimAssistFrame {
         frustum: AimAssistFrustum,
         mode: CameraAimAssistTargetMode,
     ) {
-        self.ranked.sort_unstable_by(|(a, left), (b, right)| {
-            left.score.partial_cmp(&right.score).unwrap().then(a.cmp(b))
-        });
+        self.rank_targets();
         for index in 0..self.ranked.len() {
             let (_, target) = self.ranked[index];
             let delta = target.point - frustum.origin;

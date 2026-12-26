@@ -77,15 +77,19 @@ impl AimAssistFrame {
         identifier: impl Fn(u32) -> Option<&'a str>,
         tags: impl Fn(u32) -> &'a [Arc<str>],
     ) {
-        for index in 0..self.blocks.len() {
-            let hit = self.blocks[index];
+        self.ranked.clear();
+        self.block_priorities.clear();
+        for hit in &self.blocks {
             if !hit.targetable {
                 continue;
             }
-            let Some(identifier) = identifier(hit.runtime_id) else {
-                continue;
-            };
-            let Some(priority) = rules.block_priority(identifier, tags(hit.runtime_id)) else {
+            let priority = self
+                .block_priorities
+                .entry(hit.runtime_id)
+                .or_insert_with(|| {
+                    rules.block_priority(identifier(hit.runtime_id)?, tags(hit.runtime_id))
+                });
+            let Some(priority) = *priority else {
                 continue;
             };
             let minimum = render_vector(hit.selection_bounds.min);
@@ -111,10 +115,21 @@ impl AimAssistFrame {
                 };
                 if let Some(target) = frustum.select(mode, [candidate])
                     && self.target.is_none_or(|old| target.score < old.score)
-                    && !self.obstructed(blocks, point + normal * 0.01, frustum.origin)
                 {
-                    self.target = Some(target);
+                    self.ranked.push((self.ranked.len(), target));
                 }
+            }
+        }
+        self.rank_targets();
+        for index in 0..self.ranked.len() {
+            let (_, target) = self.ranked[index];
+            let TargetKind::Block { face, .. } = target.kind else {
+                unreachable!()
+            };
+            let start = target.point + face_normal(face) * 0.01;
+            if !self.obstructed(blocks, start, frustum.origin) {
+                self.target = Some(target);
+                break;
             }
         }
     }

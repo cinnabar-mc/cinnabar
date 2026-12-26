@@ -320,17 +320,20 @@ impl HatState {
             if selected.is_empty() {
                 continue;
             }
-            let body = body.clone();
             let hidden = hidden || (local && frame.shadow_only_local);
             let mut sampled = false;
             for &item in selected {
-                if hats::rig(item).is_ground_effect()
-                    || (hidden && hats::rig(item).companion().is_none())
-                {
+                let model = hats::rig(item);
+                if model.is_ground_effect() || (hidden && model.companion().is_none()) {
                     continue;
                 }
                 let Some(rig) = stream.authority().actor_rig(id) else {
                     continue;
+                };
+                let body = if let Some(local) = hidden_local.filter(|_| index == body_count) {
+                    local
+                } else {
+                    &batch.submissions[index]
                 };
                 let rig = frame.rig(rig, local);
                 let attachment = if local {
@@ -357,7 +360,7 @@ impl HatState {
                     attachment.seen = self.frame;
                     attachment
                 };
-                if hats::rig(item).has_cloth() && !sampled {
+                if model.has_cloth() && !sampled {
                     if !indexed {
                         self.contact_index
                             .rebuild(&batch.submissions[..body_count], frame.geometries);
@@ -365,7 +368,7 @@ impl HatState {
                     }
                     self.contact_index.sample(
                         &mut self.contacts,
-                        &body,
+                        body,
                         &rig,
                         &batch.submissions,
                         scene,
@@ -373,7 +376,7 @@ impl HatState {
                     );
                     sampled = true;
                 }
-                let companion = if hats::rig(item).companion().is_some() {
+                let companion = if model.companion().is_some() {
                     let Some(collisions) = frame.collisions else {
                         continue;
                     };
@@ -387,7 +390,7 @@ impl HatState {
                     });
                     let Some(frame) = attachment.companion.advance(
                         item,
-                        &body,
+                        body,
                         actor.head_yaw,
                         self.seconds,
                         world,
@@ -403,7 +406,7 @@ impl HatState {
                 } else {
                     attachment.pose(
                         item,
-                        &body,
+                        body,
                         (rig.bone_names, rig.attachments),
                         (self.seconds, partial_tick),
                         &self.contacts,
@@ -412,7 +415,7 @@ impl HatState {
                 let Some((previous, current)) = poses else {
                     continue;
                 };
-                let model = hats::rig(item);
+                let mut submission = body.clone();
                 let texture_layer = if let Some(layer) = self.textures.get(&item) {
                     *layer
                 } else {
@@ -425,8 +428,6 @@ impl HatState {
                 if !scene.contains_geometry(model.geometry.id) {
                     let _ = scene.insert_geometry(model.geometry.clone());
                 }
-                let mut submission = body.clone();
-                // The catalog slot index keeps layers unique for multiple attachments on one actor.
                 if let Some((placement, _)) = &companion {
                     submission.world_from_actor = *placement;
                     submission.position_remainder = [0.0; 3];
@@ -437,19 +438,19 @@ impl HatState {
                     submission.world_from_actor = attachment
                         .cloth
                         .fitted_placement()
-                        .unwrap_or(body.world_from_actor);
+                        .unwrap_or(submission.world_from_actor);
                 }
-                submission.input.identity.layer = hats::ACTOR_LAYER_HAT
-                    + cosmetics::slot_index(&item.descriptor().slot).unwrap_or(0) as u8;
+                submission.input.identity.layer = model.slot_layer;
                 submission.input.rig = model.geometry.id;
                 submission.input.previous_bones = previous;
                 submission.input.current_bones = current;
                 submission.texture_layer = texture_layer;
                 submission.tint = 0;
                 if model.emissive() {
-                    submission.material = emissive_material(body.material);
+                    submission.material = emissive_material(submission.material);
                 }
                 self.drawn.push((batch.submissions.len(), item));
+                batch.artwork.push(submission.input.identity, None);
                 batch.submissions.push(submission);
             }
         }

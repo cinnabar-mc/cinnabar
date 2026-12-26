@@ -51,10 +51,7 @@ impl Attachments<'_> {
     ) -> f32 {
         let runtime_id = actor.runtime_id;
         let worn = self.worn;
-        let equipped = [&worn.main, &worn.off, &worn.body]
-            .into_iter()
-            .chain(&worn.armor)
-            .any(Option::is_some);
+        let equipped = !worn.is_empty();
         let emoting = self.input.remote_emotes.iter().any(|emote| {
             emote.runtime_id == runtime_id && emote.spawn_revision == actor.spawn_revision
         });
@@ -152,9 +149,6 @@ pub(super) fn body_and_shadow_bounds(
     }) else {
         return ([f32::NAN; 3], [f32::NAN; 3]);
     };
-    if rig.render.len() > 1 && matches!(actor.kind, protocol::ActorKind::Player { .. }) {
-        return ([f32::NAN; 3], [f32::NAN; 3]);
-    }
     // A sphere about the feet contains the authored box under yaw and death tilt.
     let extent: [f32; 3] =
         std::array::from_fn(|a| (low[a] - feet[a]).abs().max((high[a] - feet[a]).abs()));

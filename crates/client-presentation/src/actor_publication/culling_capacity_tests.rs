@@ -976,3 +976,48 @@ fn translated_coverage_prepares_remote_sources_outside_the_live_view_or_behind_t
         assert_eq!(sampled.mask_only_runtime_ids, [1]);
     }
 }
+
+/// The early box includes an inactive wide model and can still reject the whole player.
+#[test]
+fn players_use_the_full_controller_union_before_sampling() {
+    let (assets, _) = catalog(
+        None,
+        true,
+        "query.frame_alpha > 0.75 ? Geometry.wide : Geometry.default",
+    );
+    for custom in [false, true] {
+        let stream = player_world(&assets, 0, |id| skin(id, custom), [8.0, 0.0, -5.0]);
+        let authority = stream.authority();
+        let rig = authority.actor_rig(1).unwrap();
+        let actor = authority.actor(1).unwrap();
+        let mut frame = authority.actor_render_frame(0.5);
+        let mut measured = false;
+        assert!(crate::presentation::actors::rig_may_be_visible(
+            &rig,
+            actor,
+            0.5,
+            Some(view()),
+            Some(&mut frame),
+            |low, high| {
+                measured = true;
+                assert!(low[0] < 0.0 && high[0] > 8.0);
+                false
+            }
+        ));
+        assert!(measured);
+        assert_eq!(frame.body_sample_count(), 0);
+
+        let stream = player_world(&assets, 0, |id| skin(id, custom), OFFSCREEN_FEET);
+        let authority = stream.authority();
+        let mut frame = authority.actor_render_frame(0.5);
+        assert!(!crate::presentation::actors::rig_may_be_visible(
+            &authority.actor_rig(1).unwrap(),
+            authority.actor(1).unwrap(),
+            0.5,
+            Some(view()),
+            Some(&mut frame),
+            |_, _| false
+        ));
+        assert_eq!(frame.body_sample_count(), 0);
+    }
+}

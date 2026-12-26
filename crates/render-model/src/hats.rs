@@ -17,6 +17,7 @@ pub const fn is_cosmetic_layer(layer: u8) -> bool {
 }
 
 pub struct HatRig {
+    pub slot_layer: u8,
     pub geometry: ActorRigGeometry,
     parents: Vec<Option<usize>>,
     flex: Vec<f32>,
@@ -37,16 +38,12 @@ pub struct HatRig {
     reach: f32,
 }
 
-static RIGS: RwLock<Vec<(Item, &'static HatRig)>> = RwLock::new(Vec::new());
+static RIGS: RwLock<Vec<Option<&'static HatRig>>> = RwLock::new(Vec::new());
 
 /// Resolves immutable geometry for a handle admitted with all of its verified assets.
 pub fn rig(item: Item) -> &'static HatRig {
-    RIGS.read()
-        .unwrap_or_else(|error| error.into_inner())
-        .iter()
-        .find(|(key, _)| *key == item)
+    RIGS.read().unwrap_or_else(|error| error.into_inner())[usize::from(item.index())]
         .expect("admitted cosmetic rig")
-        .1
 }
 
 /// Installs verified content once, bounding immutable per-process model allocations.
@@ -83,11 +80,12 @@ pub fn prepare(
     {
         return None;
     }
-    let installed = RIGS
-        .read()
-        .unwrap_or_else(|error| error.into_inner())
-        .iter()
-        .any(|(item, _)| item.descriptor() == &descriptor);
+    let installed = Item::admitted(&descriptor).is_some_and(|item| {
+        RIGS.read()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(usize::from(item.index()))
+            .is_some_and(Option::is_some)
+    });
     let rig = if installed {
         None
     } else {
@@ -105,16 +103,17 @@ pub fn prepare(
 pub fn install(prepared: PreparedHat) -> Option<Item> {
     let PreparedHat { descriptor, rig } = prepared;
     let mut rigs = RIGS.write().unwrap_or_else(|error| error.into_inner());
-    if let Some((item, _)) = rigs
-        .iter()
-        .find(|(item, _)| item.descriptor() == &descriptor)
-    {
-        return Some(*item);
+    let item = Item::admit(descriptor)?;
+    let index = usize::from(item.index());
+    if rigs.get(index).is_some_and(Option::is_some) {
+        return Some(item);
     }
     let mut rig = rig?;
-    let item = Item::admit(descriptor)?;
     rig.geometry.id = crate::actor::cosmetic_rig_id(item.index());
-    rigs.push((item, Box::leak(Box::new(rig))));
+    if rigs.len() <= index {
+        rigs.resize(index + 1, None);
+    }
+    rigs[index] = Some(Box::leak(Box::new(rig)));
     Some(item)
 }
 

@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use assets::{RuntimeAssets, RuntimeEntityAssets};
 use glam::{Quat, Vec3};
@@ -180,7 +180,7 @@ fn presented(stream: &WorldStream, alpha: f32) -> (ActorRigSubmission, [[f32; 4]
     let batch = ActorPresentationBatch {
         submissions: vec![body.clone()],
         skin_layers: Vec::new(),
-        artwork: HashMap::new(),
+        artwork: Default::default(),
     };
     let mut frame = authority.actor_render_frame(alpha);
     let [pumpkin] = carried_blocks_for(&batch, stream, &mut frame, alpha)[..] else {
@@ -239,7 +239,7 @@ fn a_snow_golem_pumpkin_keeps_the_rig_head_when_a_controller_draws_another_skele
     let batch = ActorPresentationBatch {
         submissions: vec![body],
         skin_layers: Vec::new(),
-        artwork: HashMap::new(),
+        artwork: Default::default(),
     };
     let mut frame = stream.authority().actor_render_frame(1.0);
     let [pumpkin] = carried_blocks_for(&batch, &stream, &mut frame, 1.0)[..] else {
@@ -475,7 +475,7 @@ fn a_golem_whose_rig_has_no_head_part_wears_nothing() {
     let batch = ActorPresentationBatch {
         submissions: vec![body],
         skin_layers: Vec::new(),
-        artwork: HashMap::new(),
+        artwork: Default::default(),
     };
     let mut frame = authority.actor_render_frame(1.0);
     assert!(carried_blocks_for(&batch, &stream, &mut frame, 1.0).is_empty());

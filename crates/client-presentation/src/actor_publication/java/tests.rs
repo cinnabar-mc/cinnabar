@@ -1019,3 +1019,81 @@ fn java_frames_between_ticks_allocate_only_published_poses() {
         assert_eq!(allocations, published, "{layers} persona layers");
     }
 }
+
+/// Held remotes retain both published allocations. A due draw refreshes them together.
+#[test]
+fn remote_java_pose_follows_the_controller_hold() {
+    let mut stream = head_stream();
+    stream.sync_local_player_pose(&uploaded_skin_feed(true));
+    stream.prepare_actor_appearance_fixture();
+    stream.advance_actor_interpolation_frame(1);
+    let rig = stream.authority().actor_rig(1).unwrap();
+    let actor = stream.authority().actor(1).unwrap();
+    let mut scratch = PoseScratch::default();
+    let first = third_person_at(
+        &stream,
+        &rig,
+        actor,
+        None,
+        false,
+        0.1,
+        &mut scratch,
+        Some(1),
+    )
+    .unwrap();
+    let old_skin = Arc::clone(&first.posed.skin_layers[0].current);
+    scratch.previous.insert(1, first.posed);
+    let mut body = crate::presentation::actors::actor_rig_presentation(&rig, actor, None, 0.1)
+        .unwrap()
+        .submission
+        .input;
+    for (frame, held) in [(2, true), (3, false)] {
+        let mut next = third_person_at(
+            &stream,
+            &rig,
+            actor,
+            None,
+            false,
+            0.75,
+            &mut scratch,
+            Some(frame),
+        )
+        .unwrap();
+        body.current_bones = next.bones;
+        next.posed
+            .finish(held, &mut body, &stream, 0.75, &mut scratch);
+        assert_eq!(Arc::ptr_eq(&first.bones, &body.current_bones), held);
+        assert_eq!(
+            Arc::ptr_eq(&old_skin, &next.posed.skin_layers[0].current),
+            held
+        );
+        assert!(next.posed.reusable());
+        scratch.previous.insert(1, next.posed);
+    }
+    let local =
+        third_person_at(&stream, &rig, actor, None, true, 0.9, &mut scratch, Some(4)).unwrap();
+    assert!(!local.posed.reusable());
+    assert!(!Arc::ptr_eq(&local.bones, &body.current_bones));
+}
+
+#[test]
+fn high_and_uncounted_java_samples_are_always_fresh() {
+    let before = actor_animation::AnimationWork {
+        high: 2,
+        medium: 4,
+        low_frequency: 3,
+        held: 1,
+    };
+    assert!(!hold_biped(before, before));
+    let mut after = before;
+    after.medium += 1;
+    assert!(!hold_biped(before, after));
+    after.held += 1;
+    assert!(hold_biped(before, after));
+    after.medium -= 1;
+    after.low_frequency += 1;
+    assert!(hold_biped(before, after));
+    after.low_frequency -= 1;
+    after.high += 1;
+    assert!(!hold_biped(before, after));
+}
