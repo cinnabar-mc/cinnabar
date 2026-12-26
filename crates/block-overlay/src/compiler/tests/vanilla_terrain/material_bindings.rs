@@ -157,6 +157,55 @@ fn a_blended_vanilla_cube_draws_a_non_occluding_model() {
 }
 
 #[test]
+fn blended_vanilla_cube_faces_keep_ground_ao_only_for_non_emitters() {
+    let pack = model_binding(json!({"material":{"states":["Blending"]}}));
+    let block = [8, 8, 8];
+    let mut layer = [2; world::BLOCKS_PER_SUB_CHUNK];
+    let index = |[x, y, z]: [usize; 3]| (x * world::SUB_CHUNK_SIDE + z) * world::SUB_CHUNK_SIDE + y;
+    layer[index(block)] = 0;
+    for x in 7..=9 {
+        for z in 7..=9 {
+            layer[index([x, 7, z])] = 1;
+        }
+    }
+    let section = world::SubChunk::from_runtime_layers(&[layer]);
+    let neighbourhood = world::MeshNeighbourhood::new(&section);
+    let classifier = meshing::BlockClassifier::new(2);
+    for emission in [0, 9] {
+        let base = base_with_first_emission(emission);
+        let compiled = compile(&pack, &base, &keys());
+        let runtime = base.with_block_overlay(2, &compiled.overlay).unwrap();
+        let mode = NetworkIdMode::Sequential;
+        let template = runtime.resolve(mode, 0).model_template().unwrap();
+        let east = assets::BlockFace::East as usize;
+        let positions = template_quads(&runtime, template)[east].positions;
+        let expected = positions.map(|[_, y, _]| if y == 0 && emission == 0 { 2 } else { 0 });
+        let mesh =
+            meshing::mesh_sub_chunk_in_neighbourhood(&classifier, &runtime, mode, &neighbourhood);
+        assert!(
+            mesh.transparent_model_draw_refs()
+                .iter()
+                .any(|draw| draw.quad_index() as usize == east)
+        );
+        assert_eq!(
+            mesh.model_lighting()[east].samples().map(|s| (s >> 8) & 7),
+            expected
+        );
+        let direct = meshing::bake_template_lighting(
+            &classifier,
+            &runtime,
+            mode,
+            &neighbourhood,
+            block.map(|axis| axis as i32),
+            template,
+            0,
+        )
+        .unwrap();
+        assert_eq!(direct[east], mesh.model_lighting()[east]);
+    }
+}
+
+#[test]
 fn a_promoted_cube_rejects_a_template_with_changed_geometry() {
     let base = base();
     let mut compiled = compile(

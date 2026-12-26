@@ -7,9 +7,10 @@ use assets::{
     encode_blob,
 };
 use meshing::{
-    BlockClassifier, FULL_BRIGHT_BLOCK_LIGHT, FULL_BRIGHT_SKY_LIGHT, Face, MeshLightSample,
-    PackedQuad, PackedQuadLighting, bake_quad_lighting, bake_quad_lighting_with_sampler,
-    bake_template_lighting, bake_template_lighting_with_sampler, mesh_dependency_mask,
+    BlockClassifier, FULL_BRIGHT_BLOCK_LIGHT, FULL_BRIGHT_SKY_LIGHT, Face, FullBrightLightSampler,
+    MeshLightSample, PackedQuad, PackedQuadLighting, bake_authored_quad_lighting_with_sampler,
+    bake_quad_lighting, bake_quad_lighting_with_sampler, bake_template_lighting,
+    bake_template_lighting_with_sampler, mesh_dependency_mask,
 };
 use world::{MeshNeighbourhood, RawBlockIds, SubChunk};
 
@@ -815,9 +816,28 @@ fn assert_authored_face_keeps_ao_alongside_an_emitting_cube(compound: bool, turn
         face,
         side.positions,
     );
+    assert_eq!(default.samples(), [0x08f0; 4]);
+    assert_eq!(sampled, mesh.cube_lighting()[cube]);
     let shade = [0x0a00, 0x0800, 0x0800, 0x0a00];
-    assert_eq!(default.samples(), shade.map(|sample| sample | 0xf0));
-    assert_eq!(sampled.samples(), shade.map(|sample| sample | 0x49));
+    for (light, expected) in [
+        (
+            &FullBrightLightSampler as &dyn meshing::MeshLightSampler,
+            0xf0,
+        ),
+        (&sampler as &dyn meshing::MeshLightSampler, 0x49),
+    ] {
+        let authored = bake_authored_quad_lighting_with_sampler(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            light,
+            block,
+            face,
+            side.positions,
+        );
+        assert_eq!(authored.samples(), shade.map(|sample| sample | expected));
+    }
 }
 
 #[test]

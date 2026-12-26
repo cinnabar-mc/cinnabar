@@ -342,16 +342,16 @@ impl Builder<'_> {
             flags: 0,
         });
         for (quad, _) in geometry.cubes[0].quads() {
-            self.overlay.model_quads.push(
-                super::quantize(
-                    &quad,
-                    &geometry,
-                    &CustomVisualComponents::default(),
-                    faces[quad.face],
-                    method.two_sided(),
-                )
-                .expect("unit cube fits model coordinates"),
-            );
+            let mut model_quad = super::quantize(
+                &quad,
+                &geometry,
+                &CustomVisualComponents::default(),
+                faces[quad.face],
+                method.two_sided(),
+            )
+            .expect("unit cube fits model coordinates");
+            model_quad.flags |= assets::MODEL_QUAD_FLAG_CUBE_LIGHTING;
+            self.overlay.model_quads.push(model_quad);
         }
         self.overlay.template_overrides.push((visual, template));
     }

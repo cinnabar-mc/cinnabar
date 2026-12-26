@@ -57,8 +57,9 @@ pub use cube_layout::{
 };
 pub use lighting::{
     FULL_BRIGHT_BLOCK_LIGHT, FULL_BRIGHT_SKY_LIGHT, FullBrightLightSampler, MeshLightSample,
-    MeshLightSampler, bake_quad_lighting, bake_quad_lighting_with_sampler, bake_template_lighting,
-    bake_template_lighting_with_sampler, mesh_dependency_mask,
+    MeshLightSampler, bake_authored_quad_lighting_with_sampler, bake_quad_lighting,
+    bake_quad_lighting_with_sampler, bake_template_lighting, bake_template_lighting_with_sampler,
+    mesh_dependency_mask,
 };
 pub use liquid::{CameraMedium, LiquidLevel, sample_camera_medium};
 pub use publication::{CHUNK_PUBLICATION_ORIGIN_BYTES, chunk_publication_byte_len};
