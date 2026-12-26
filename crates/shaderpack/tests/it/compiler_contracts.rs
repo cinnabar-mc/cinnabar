@@ -5,6 +5,7 @@ use shaderpack::{PackSource, PackTranslation, Phase, ShaderPack, StageMask, Tran
 
 mod compatibility;
 mod local_constants;
+mod varyings;
 
 const VERTEX: &str = "#version 330\nvoid main() { gl_Position = vec4(0.0); }";
 const FRAGMENT: &str = "#version 330\nout vec4 color; void main() { color = vec4(1.0); }";
