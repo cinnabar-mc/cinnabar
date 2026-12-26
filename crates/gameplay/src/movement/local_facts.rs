@@ -115,7 +115,6 @@ pub fn read(
     let can_fly = capabilities.is_some_and(|capabilities| capabilities.can_fly);
     let spectator = player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator);
     let no_clip = capabilities.is_some_and(|caps| !caps.has_collision);
-    let hunger_exempt = can_fly || spectator;
     let hunger_below_floor = player.facts.hunger().map(|hunger| {
         u32::from(hunger.current()) <= u32::from(SPRINT_HUNGER_FLOOR) * u32::from(hunger.scale())
     });
@@ -193,8 +192,8 @@ pub fn read(
             i16::from(Enchantment::SwiftSneak.wire_value()),
         )
         .unwrap_or(0),
-        swim_hunger_blocked: !hunger_exempt && hunger_below_floor.unwrap_or(true),
-        sprint_blocked: !hunger_exempt && hunger_below_floor.unwrap_or(true),
+        swim_hunger_blocked: !can_fly && hunger_below_floor.unwrap_or(true),
+        sprint_blocked: !can_fly && hunger_below_floor.unwrap_or(true),
         sprint_start_blocked: item_in_use,
     }
 }

@@ -376,8 +376,11 @@ fn is_slowdown_plant(facts: &crate::BlockPhysicsFacts) -> bool {
 #[serde(deny_unknown_fields)]
 pub(super) struct StuckContact {
     pub cobweb: bool,
-    /// Merged multiplier of every slowing block other than cobwebs.
-    pub other: Option<[f32; 3]>,
+    /// Merged multiplier of powder snow.
+    pub snow: Option<[f32; 3]>,
+    /// Merged multiplier of berry bushes, which replays repeat as the tick first met them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bush: Option<[f32; 3]>,
 }
 
 impl StuckContact {
@@ -386,23 +389,38 @@ impl StuckContact {
         for facts in &sample.layers {
             if facts.flags.contains(BlockPhysicsFlags::COBWEB) {
                 contact.cobweb = true;
-            } else if facts.flags.contains(BlockPhysicsFlags::POWDER_SNOW)
-                || is_slowdown_plant(facts)
-            {
-                let horizontal = facts.horizontal_speed_factor as f32;
-                contact.other = Some(merge_stuck(
-                    contact.other,
-                    [horizontal, facts.vertical_speed_factor as f32, horizontal],
-                ));
+                continue;
             }
+            let slowed = if facts.flags.contains(BlockPhysicsFlags::POWDER_SNOW) {
+                &mut contact.snow
+            } else if is_slowdown_plant(facts) {
+                &mut contact.bush
+            } else {
+                continue;
+            };
+            let horizontal = facts.horizontal_speed_factor as f32;
+            *slowed = Some(merge_stuck(
+                *slowed,
+                [horizontal, facts.vertical_speed_factor as f32, horizontal],
+            ));
         }
         contact
     }
 
+    /// Merged multiplier of every slowing block other than cobwebs.
+    pub fn other(self) -> Option<[f32; 3]> {
+        match (self.snow, self.bush) {
+            (Some(snow), Some(bush)) => Some(merge_stuck(Some(snow), bush)),
+            (snow, bush) => snow.or(bush),
+        }
+    }
+
     pub fn merge(&mut self, next: Self) {
         self.cobweb |= next.cobweb;
-        if let Some(next) = next.other {
-            self.other = Some(merge_stuck(self.other, next));
+        for (slowed, next) in [(&mut self.snow, next.snow), (&mut self.bush, next.bush)] {
+            if let Some(next) = next {
+                *slowed = Some(merge_stuck(*slowed, next));
+            }
         }
     }
 }

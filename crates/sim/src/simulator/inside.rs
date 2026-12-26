@@ -31,14 +31,15 @@ pub(super) fn stuck_multiplier(contact: StuckContact, input: &MovementInput) -> 
     if input.no_clip || (input.travel() == MovementMode::Flying && input.creative_flight) {
         return None;
     }
+    let other = contact.other();
     if !contact.cobweb {
-        return contact.other;
+        return other;
     }
     // Weaving eases a web alone, never one shared with powder snow or a berry bush.
-    if input.effects.weaving && contact.other.is_none() {
+    if input.effects.weaving && other.is_none() {
         return Some(WEAVING_COBWEB);
     }
-    Some(environment::merge_stuck(contact.other, COBWEB))
+    Some(environment::merge_stuck(other, COBWEB))
 }
 
 /// Scales the move request; the caller zeroes velocity once the move resolves.
@@ -154,6 +155,10 @@ pub(super) fn after_move(
             }
         }
     }
+    if let Some(terrain) = next.replayed_terrain {
+        stuck.bush = terrain.bush;
+    }
+    next.terrain.bush = stuck.bush;
     if stuck_multiplier(stuck, input).is_some() {
         next.fall_distance = 0.0;
     }

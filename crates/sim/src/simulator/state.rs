@@ -81,12 +81,15 @@ pub(crate) struct TickTerrain {
     pub stood_on: SurfaceResponse,
     /// Height a replaced raising floor lifted the body by before its move.
     pub lift: f64,
+    /// Move multiplier of the berry bushes the body ended the tick inside.
+    pub bush: Option<[f32; 3]>,
 }
 
 impl TickTerrain {
     pub(super) const NONE: Self = Self {
         stood_on: SurfaceResponse::None,
         lift: 0.0,
+        bush: None,
     };
 
     fn is_default(&self) -> bool {

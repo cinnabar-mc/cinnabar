@@ -722,3 +722,27 @@ fn a_replayed_tick_keeps_the_damping_of_the_block_it_first_stood_on() {
         assert_eq!(state.velocity, live, "{first:?} replaced by {later:?}");
     }
 }
+
+/// A berry bush slows a replayed tick only where the body met one when the tick first ran.
+#[test]
+fn a_replayed_tick_keeps_the_bushes_it_first_met() {
+    let bush = slowing(BlockPhysicsFlags::PASSABLE, 0.8, 0.75);
+    let bushes = Cells::floor(1.0).with([0, 1, 0], bush);
+    let without = Cells::floor(1.0);
+    let simulator = Simulator::default();
+    for (first, later) in [(&without, &bushes), (&bushes, &without)] {
+        let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
+        let mut history = PredictionHistory::new(4).unwrap();
+        for _ in 0..3 {
+            history
+                .predict(&mut state, forward(), &simulator, first)
+                .unwrap();
+        }
+        let live = state.clone();
+        let corrected = history.state_at(1).unwrap().clone();
+        history
+            .rewind_and_replay(&mut state, corrected, &simulator, later)
+            .unwrap();
+        assert_eq!(state.position, live.position);
+    }
+}
