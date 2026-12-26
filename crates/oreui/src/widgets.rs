@@ -691,7 +691,11 @@ fn field(
     };
     let viewport = [left, b[1], left + width - edge, b[3]];
     let mut line = canvas.editable_line(value, placeholder, viewport, BODY)?;
-    let target = line.caret(view.caret.byte);
+    let target = if focused {
+        line.caret(value, view.caret.byte)
+    } else {
+        0.0
+    };
     let (caret, insertion) = if focused
         && let Some(action) = action
         && let Some(transitions) = canvas.transitions.as_deref_mut()
@@ -721,8 +725,9 @@ fn field(
     )?;
     let [top, bottom] = line.vertical;
     if focused && let Some(selection) = view.caret.selection {
-        let edges = selection.map(|byte| line.at[0] + line.caret(byte));
-        canvas.invert([edges[0], top, edges[1], bottom])?;
+        for [left, right] in line.selected(value, selection) {
+            canvas.invert([left, top, right, bottom])?;
+        }
     }
     if focused && view.caret.shown && view.caret.selection.is_none() {
         let caret_x = line.at[0] + caret;

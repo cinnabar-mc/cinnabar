@@ -8,7 +8,7 @@ use ui::UiPoint;
 
 use super::super::UiPresentationRuntime;
 use launcher::menu::{MenuField, MenuView};
-use ui_engine::caret::{TextSpot, nearest_boundary};
+use ui_engine::caret::TextSpot;
 
 /// The caret's blink clock and where the last menu frame drew each box's text.
 #[derive(Default)]
@@ -80,8 +80,6 @@ impl UiPresentationRuntime {
             .iter()
             .find(|spot| spot.field == field && spot.bounds.contains(point))?;
         let (layouts, font) = (&mut self.text.layouts, &self.text.font);
-        Some(nearest_boundary(text, point.x() - spot.left, |prefix| {
-            spot.width(layouts, font, prefix)
-        }))
+        Some(spot.byte_at(layouts, font, text, point.x()))
     }
 }

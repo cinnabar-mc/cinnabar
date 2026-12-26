@@ -238,21 +238,30 @@ impl SignEdit {
     }
 
     pub fn left(&mut self) {
-        if self.column > 0 {
-            self.column -= 1;
-        } else if self.line > 0 {
-            self.line -= 1;
-            self.column = self.line_chars();
-        }
+        self.step(true);
     }
 
     pub fn right(&mut self) {
-        if self.column < self.line_chars() {
-            self.column += 1;
-        } else if self.line + 1 < SIGN_LINES {
-            self.line += 1;
-            self.column = 0;
-        }
+        self.step(false);
+    }
+
+    /// Moves the cursor one place on screen, across the sign's lines.
+    fn step(&mut self, left: bool) {
+        let text = self.lines.join("\n");
+        let target = ui::visual_caret_step(&text, self.caret_byte(), left, None);
+        let before = &text[..target];
+        let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+        self.line = before.matches('\n').count();
+        self.column = before[line_start..].chars().count();
+    }
+
+    /// The cursor's byte within all the sign's lines joined by newlines.
+    pub fn caret_byte(&self) -> usize {
+        let above: usize = self.lines[..self.line]
+            .iter()
+            .map(|line| line.len() + 1)
+            .sum();
+        above + self.byte_index(self.column)
     }
 
     pub fn up(&mut self) {

@@ -148,9 +148,12 @@ pub fn hits(
             continue;
         };
         for target in targets {
-            let mut lines = std::collections::BTreeMap::<u16, [f32; 4]>::new();
+            // Glyphs run left to right, so other text inside a mixed-direction target parts it.
+            let mut runs = Vec::<(u16, [f32; 4])>::new();
+            let mut open = false;
             for (glyph, source) in layout.glyphs().iter().zip(layout.glyph_source_indices()) {
                 if !source.is_some_and(|source| target.chars.contains(&source)) {
+                    open = false;
                     continue;
                 }
                 let [x0, y0, x1, y1] = glyph.bounds_64.map(|n| n as f32 / 64.0);
@@ -160,17 +163,21 @@ pub fn hits(
                     paint_origin[0] + x1,
                     paint_origin[1] + y1,
                 ];
-                lines
-                    .entry(glyph.line)
-                    .and_modify(|rect| {
+                match runs
+                    .last_mut()
+                    .filter(|(line, _)| open && *line == glyph.line)
+                {
+                    Some((_, rect)) => {
                         rect[0] = rect[0].min(bounds[0]);
                         rect[1] = rect[1].min(bounds[1]);
                         rect[2] = rect[2].max(bounds[2]);
                         rect[3] = rect[3].max(bounds[3]);
-                    })
-                    .or_insert(bounds);
+                    }
+                    None => runs.push((glyph.line, bounds)),
+                }
+                open = true;
             }
-            for bounds in lines.into_values() {
+            for (_, bounds) in runs {
                 let clip = [
                     node.clip.x as f32 * scale,
                     node.clip.y as f32 * scale,
@@ -385,5 +392,37 @@ mod tests {
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].0, "extension-action:marker_0");
         assert!(regions[0].1.width() < 500. * scale);
+    }
+
+    /// Reordering can part a target's letters; the text drawn between them is not part of it.
+    #[test]
+    fn a_target_split_by_reordering_leaves_the_text_between_unclickable() {
+        let font = ui_engine::test_support::fixture_font();
+        let metrics =
+            TextMetrics::for_viewport([800, 600], ui::DpiScale::new(1.0).unwrap(), Some(1));
+        let scale = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+        // Drawn as "a", space, beh, alef: the target's alef lies past the beh.
+        let actions = [ui::mod_presentation::ChatAction {
+            text: "a ا".into(),
+            action: "marker_0".into(),
+        }];
+        let regions = hits(
+            &[history_node("a اب", 500.)],
+            &ViewState::default(),
+            metrics,
+            &font,
+            &mut TextLayoutCache::new(32, 1 << 20),
+            scale,
+            [0.; 2],
+            &actions,
+        );
+        let [(first, left, _), (second, right, _)] = &regions[..] else {
+            panic!("one region per run: {regions:?}");
+        };
+        assert_eq!([first, second], ["extension-action:marker_0"; 2]);
+        assert!(
+            (left.max().x() + right.width() - right.min().x()).abs() < 0.5,
+            "the beh between them stays free: {regions:?}"
+        );
     }
 }

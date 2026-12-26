@@ -140,7 +140,7 @@ pub(crate) fn station_controls(
     match kind {
         WindowKind::Enchanting => data.set_collection("#enchant_buttons", enchant_buttons(source)),
         WindowKind::Anvil => {
-            let name = source.screen().shown_anvil_name();
+            let name = source.screen().anvil_name.to_owned();
             data.set_global("#text_box_item_name", Scalar::Text(name));
             anvil_cost(source, data);
         }

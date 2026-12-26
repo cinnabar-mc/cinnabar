@@ -17,7 +17,7 @@ pub(super) struct Field {
     pub ime_position: [f32; 2],
     pub left: f32,
     pub dragging: bool,
-    pub feedback: Option<super::field_paint::Geometry>,
+    pub feedback: Option<Arc<super::field_paint::Geometry>>,
     #[cfg(test)]
     pub feedback_updates: usize,
 }
@@ -158,20 +158,15 @@ impl Field {
             }
             "Home" => Some(0),
             "End" => Some(self.text.len()),
-            "ArrowLeft" => Some(if !selecting && !range.is_empty() {
-                ui::visual_selection_edge(&self.text, self.anchor, self.cursor, true)
-            } else if word {
-                previous_word(&self.text, self.cursor)
-            } else {
-                ui::visual_caret_step(&self.text, self.cursor, true)
-            }),
-            "ArrowRight" => Some(if !selecting && !range.is_empty() {
-                ui::visual_selection_edge(&self.text, self.anchor, self.cursor, false)
-            } else if word {
-                next_word(&self.text, self.cursor)
-            } else {
-                ui::visual_caret_step(&self.text, self.cursor, false)
-            }),
+            "ArrowLeft" | "ArrowRight" => {
+                let left = key == "ArrowLeft";
+                Some(if !selecting && !range.is_empty() {
+                    let ends = [range.start, range.end];
+                    ui::visual_selection_edge(&self.text, ends, left, self.layout.as_deref())
+                } else {
+                    self.step(left, word)
+                })
+            }
             _ => None,
         };
         if let Some(target) = target {
@@ -211,6 +206,18 @@ impl Field {
         true
     }
 
+    /// Where an arrow key takes the caret, by word or one place on screen; the caret itself at the
+    /// text's edge.
+    pub fn step(&self, left: bool, word: bool) -> usize {
+        match (word, left) {
+            (true, true) => previous_word(&self.text, self.cursor),
+            (true, false) => next_word(&self.text, self.cursor),
+            (false, _) => {
+                ui::visual_caret_step(&self.text, self.cursor, left, self.layout.as_deref())
+            }
+        }
+    }
+
     /// Places or extends a mouse selection using the retained glyph boundaries.
     pub fn place_cursor(&mut self, window_x: f32, selecting: bool) {
         if self.composing {
@@ -219,17 +226,8 @@ impl Field {
         let Some(layout) = &self.layout else {
             return;
         };
-        let x = window_x - self.left;
-        self.cursor = self
-            .text
-            .char_indices()
-            .map(|(at, _)| at)
-            .chain([self.text.len()])
-            .min_by(|left, right| {
-                let distance = |at| (layout.first_line_caret_x_64(at) as f32 / 64. - x).abs();
-                distance(*left).total_cmp(&distance(*right))
-            })
-            .unwrap_or(0);
+        let x_64 = ((window_x - self.left) * 64.).round() as i32;
+        self.cursor = layout.carets(&self.text).nearest(x_64);
         if !selecting {
             self.anchor = self.cursor;
         }

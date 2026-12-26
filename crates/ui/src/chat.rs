@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, sync::Arc};
 
-use crate::{visual_caret_step, visual_selection_edge};
+use crate::{TextLayout, visual_caret_step, visual_selection_edge};
 
 mod edit_keys;
 mod send_queue;
@@ -168,43 +168,31 @@ impl ChatEditor {
     }
 
     pub fn move_left(&mut self) {
-        if let Some(anchor) = self
-            .selection_anchor
-            .filter(|&anchor| anchor != self.cursor)
-        {
-            self.cursor = visual_selection_edge(&self.text, anchor, self.cursor, true);
-        } else {
-            self.cursor = visual_caret_step(&self.text, self.cursor, true);
-        }
-        self.selection_anchor = None;
+        self.step(true, false, None);
     }
 
     pub fn move_right(&mut self) {
-        if let Some(anchor) = self
-            .selection_anchor
-            .filter(|&anchor| anchor != self.cursor)
-        {
-            self.cursor = visual_selection_edge(&self.text, anchor, self.cursor, false);
-        } else {
-            self.cursor = visual_caret_step(&self.text, self.cursor, false);
-        }
-        self.selection_anchor = None;
+        self.step(false, false, None);
     }
 
     pub fn select_left(&mut self) {
-        let anchor = self.selection_anchor.get_or_insert(self.cursor);
-        self.cursor = visual_caret_step(&self.text, self.cursor, true);
-        if self.cursor == *anchor {
-            self.selection_anchor = None;
-        }
+        self.step(true, true, None);
     }
 
     pub fn select_right(&mut self) {
-        let anchor = self.selection_anchor.get_or_insert(self.cursor);
-        self.cursor = visual_caret_step(&self.text, self.cursor, false);
-        if self.cursor == *anchor {
-            self.selection_anchor = None;
-        }
+        self.step(false, true, None);
+    }
+
+    /// Moves the caret one place `left` (or right) on screen, along the lines `painted` wrapped
+    /// this text into. Without `selecting`, a selection collapses to its end on that side.
+    fn step(&mut self, left: bool, selecting: bool, painted: Option<&TextLayout>) {
+        let target = match self.selection().filter(|_| !selecting) {
+            Some(range) => {
+                visual_selection_edge(&self.text, [range.start, range.end], left, painted)
+            }
+            None => visual_caret_step(&self.text, self.cursor, left, painted),
+        };
+        self.move_to(target, selecting);
     }
 
     /// Move the caret to the start of the word before it, skipping whitespace first;

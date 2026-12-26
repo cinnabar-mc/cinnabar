@@ -584,6 +584,11 @@ impl UiPresentationRuntime {
         self.projections.container.as_ref().map(|(frame, _)| frame)
     }
 
+    /// The layout the open container's text field last painted with, for stepping its caret.
+    pub fn container_edit_layout(&self) -> Option<&ui::TextLayout> {
+        self.engine_container_frame()?.edit_layout()
+    }
+
     /// The ledger cell under a container-screen point (virtual px equal GUI px).
     pub fn engine_container_hit(&self, gui: [f32; 2]) -> Option<InventoryCellHit> {
         let (frame, layout) = self.projections.container.as_ref()?;

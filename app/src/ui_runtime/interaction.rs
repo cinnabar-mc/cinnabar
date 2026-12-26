@@ -550,6 +550,9 @@ pub(crate) fn drive_chat_keyboard_input(
                             .get_pressed()
                             .map(|key| keyboard_key(*key))
                             .collect::<Vec<_>>(),
+                        presentation
+                            .as_deref()
+                            .and_then(|view| view.container_edit_layout()),
                         clipboard.as_deref_mut(),
                     ) => {}
                     KeyCode::Backspace => runtime.screen_state_mut().backspace_text(),

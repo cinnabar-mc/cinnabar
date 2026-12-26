@@ -85,11 +85,11 @@ impl CustomRenderer for FieldRenderer<'_> {
             state.feedback = None;
             layout
         };
-        let geometry = match state.feedback {
-            Some(geometry) if geometry.dest == dest && geometry.px == px => geometry,
+        let geometry = match &state.feedback {
+            Some(geometry) if geometry.dest == dest && geometry.px == px => Arc::clone(geometry),
             _ => {
-                let geometry = Geometry::new(state, &layout, dest, px);
-                state.feedback = Some(geometry);
+                let geometry = Arc::new(Geometry::new(state, &layout, dest, px));
+                state.feedback = Some(Arc::clone(&geometry));
                 #[cfg(test)]
                 {
                     state.feedback_updates += 1;
@@ -113,7 +113,7 @@ impl CustomRenderer for FieldRenderer<'_> {
             return Ok(true);
         }
         canvas.group(clip)?;
-        if let Some(selection) = geometry.selection {
+        for &selection in &geometry.selection {
             let mut color = color(self.palette.accent);
             color[3] = 90;
             canvas.solid(selection, node.alpha(color))?;
@@ -126,7 +126,7 @@ impl CustomRenderer for FieldRenderer<'_> {
             },
             geometry.text,
         )?;
-        if let Some(composition) = geometry.composition {
+        for &composition in &geometry.composition {
             canvas.solid(composition, node.alpha(color(self.palette.text)))?;
         }
         let start = *state.blink_start.get_or_insert(self.now);
@@ -140,23 +140,24 @@ impl CustomRenderer for FieldRenderer<'_> {
 }
 
 /// Feedback rectangles stay unchanged until editing, font metrics or the field bounds change.
-#[derive(Clone, Copy)]
 pub(super) struct Geometry {
     dest: [f32; 4],
     px: f32,
     text: [f32; 4],
     caret: [f32; 4],
-    selection: Option<[f32; 4]>,
-    composition: Option<[f32; 4]>,
+    /// One box per run of selected characters, which mixed-direction text can part.
+    selection: Vec<[f32; 4]>,
+    /// The preedit's underlines, one per run.
+    composition: Vec<[f32; 4]>,
 }
 
 impl Geometry {
     /// Resolves caret stops once per dirty edit and scrolls to keep the active edge visible.
     fn new(state: &mut Field, layout: &ui::TextLayout, dest: [f32; 4], px: f32) -> Self {
-        let caret = layout.first_line_caret_x_64(state.display_cursor()) as f32 / 64.;
+        let carets = layout.carets(&state.display);
+        let caret = carets.stop(state.display_cursor()).x_64 as f32 / 64.;
         let width = (dest[2] - dest[0] - px).max(1.);
-        let end = layout.first_line_caret_x_64(state.display.len()) as f32 / 64.;
-        let max_scroll = (end.max(layout.size_64()[0] as f32 / 64.) - width).max(0.);
+        let max_scroll = (layout.size_64()[0] as f32 / 64. - width).max(0.);
         state.scroll = state
             .scroll
             .min(caret)
@@ -167,7 +168,24 @@ impl Geometry {
         let height = (layout.size_64()[1] as f32 / 64.).max(px * 8.);
         let top = dest[1] + ((dest[3] - dest[1] - height) * 0.5).max(0.);
         let selection = state.selection();
-        let x = |at| left + layout.first_line_caret_x_64(at) as f32 / 64.;
+        // Each run of `bytes`, standing `tall` on the text's bottom edge.
+        let runs = |bytes: std::ops::Range<usize>, tall: f32| -> Vec<[f32; 4]> {
+            layout
+                .range_boxes_64(&state.display, bytes)
+                .into_iter()
+                .map(|[from, _, to, _]| {
+                    let [from, to] = [from, to].map(|edge| left + edge as f32 / 64.);
+                    let bottom = top + height;
+                    [from, bottom - tall, to.max(from + px * 0.5), bottom]
+                })
+                .collect()
+        };
+        let (selection, composition) = if state.composition.is_empty() {
+            (runs(selection, height), Vec::new())
+        } else {
+            let preedit = selection.start..selection.start + state.composition.len();
+            (Vec::new(), runs(preedit, px * 0.5))
+        };
         Self {
             dest,
             px,
@@ -183,22 +201,8 @@ impl Geometry {
                 left + caret + (px * 0.5).max(0.5),
                 top + height,
             ],
-            selection: (state.composition.is_empty() && !selection.is_empty()).then(|| {
-                // Caret stops follow visual order, so the byte-low end of the
-                // selection can paint right of the byte-high end in RTL text.
-                let start = x(selection.start);
-                let end = x(selection.end);
-                let left = start.min(end);
-                [left, top, end.max(start).max(left + px * 0.5), top + height]
-            }),
-            composition: (!state.composition.is_empty()).then(|| {
-                [
-                    x(selection.start),
-                    top + height - px * 0.5,
-                    x(selection.start + state.composition.len()).max(x(selection.start) + px * 0.5),
-                    top + height,
-                ]
-            }),
+            selection,
+            composition,
         }
     }
 }

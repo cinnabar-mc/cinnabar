@@ -8,18 +8,6 @@ fn font() -> CompiledFontCatalog {
 
 /// Gives otherwise identical metrics a distinct carrier identity.
 fn font_with_identity(identity: [u8; 32]) -> CompiledFontCatalog {
-    catalog(
-        identity,
-        (' '..='~')
-            .chain(['é', '…', '界', '\u{fffd}'])
-            .collect::<Vec<_>>(),
-    )
-}
-
-/// An atlas with the base glyphs plus `extra` codepoints at the same metrics.
-fn catalog(identity: [u8; 32], mut codepoints: Vec<char>) -> CompiledFontCatalog {
-    codepoints.sort_unstable();
-    codepoints.dedup();
     let pixels = vec![255; 4].into_boxed_slice();
     let page = FontTexturePage {
         source_path: "font/cache-test.png".into(),
@@ -30,8 +18,8 @@ fn catalog(identity: [u8; 32], mut codepoints: Vec<char>) -> CompiledFontCatalog
         height: 1,
         pixels: FontPixels::Rgba8(pixels.into()),
     };
-    let glyphs: Vec<_> = codepoints
-        .into_iter()
+    let glyphs: Vec<_> = (' '..='~')
+        .chain(['é', '…', '界', '\u{fffd}'])
         .map(|codepoint| GlyphMetrics {
             codepoint,
             page: 0,
@@ -42,22 +30,6 @@ fn catalog(identity: [u8; 32], mut codepoints: Vec<char>) -> CompiledFontCatalog
         .collect();
     let encoded = encode_font_catalog(identity, &glyphs, &[page]).unwrap();
     CompiledFontCatalog::decode(&encoded, identity).unwrap()
-}
-
-/// Base glyphs plus the Arabic letters and presentation forms shaping emits.
-fn arabic_font() -> CompiledFontCatalog {
-    catalog(
-        [4; 32],
-        (' '..='~')
-            .chain(['é', '…', '界', '\u{fffd}'])
-            .chain(['ا', 'ب', 'ل'])
-            .chain(['\u{064b}', '\u{0301}'])
-            .chain([
-                '\u{fe8d}', '\u{fe8e}', '\u{fe8f}', '\u{fe90}', '\u{fe91}', '\u{fe92}', '\u{fedd}',
-                '\u{fede}', '\u{fedf}', '\u{fee0}', '\u{fefb}', '\u{fefc}',
-            ])
-            .collect(),
-    )
 }
 
 /// Uses fixed metrics so only text and cache state vary in cache regressions.
@@ -324,107 +296,4 @@ fn long_labels_never_retain_more_than_the_byte_cap() {
     let layout = cache.layout(request(&giant, &font)).unwrap();
     assert_eq!(layout.glyphs().len(), giant.len());
     assert_eq!(cache.retained_bytes(), before);
-}
-
-#[test]
-fn arabic_letters_take_contextual_forms() {
-    let plain = font();
-    let font = arabic_font();
-    let mut cache = TextLayoutCache::new(0, 0);
-    let mut resolved = |text: &str| -> Vec<char> {
-        cache
-            .layout(request(text, &font))
-            .unwrap()
-            .glyphs()
-            .iter()
-            .map(|glyph| glyph.resolved_codepoint)
-            .collect()
-    };
-    // beh: isolated alone; in a run the first letter takes its initial form
-    // and the last its final form, with medial forms inside. Glyphs come out
-    // in visual order, so a pure-Arabic run reads final-to-initial.
-    assert_eq!(resolved("ب"), ['\u{fe8f}']);
-    assert_eq!(resolved("بب"), ['\u{fe90}', '\u{fe91}']);
-    assert_eq!(resolved("ببب"), ['\u{fe90}', '\u{fe92}', '\u{fe91}']);
-    // lam-alef is a mandatory ligature that consumes the alef.
-    let layout = cache.layout(request("لا", &font)).unwrap();
-    assert_eq!(layout.glyphs().len(), 1);
-    assert_eq!(layout.glyphs()[0].resolved_codepoint, '\u{fefb}');
-    // A face without the presentation forms keeps the base letters.
-    let layout = TextLayoutCache::new(0, 0)
-        .layout(request("بب", &plain))
-        .unwrap();
-    assert!(
-        layout
-            .glyphs()
-            .iter()
-            .all(|glyph| glyph.resolved_codepoint == '\u{fffd}')
-    );
-}
-
-#[test]
-fn rtl_text_is_drawn_in_visual_order() {
-    let font = font();
-    let layout = TextLayoutCache::new(0, 0)
-        .layout(request("x اب", &font))
-        .unwrap();
-    let codes: Vec<char> = layout
-        .glyphs()
-        .iter()
-        .map(|glyph| glyph.codepoint)
-        .collect();
-    assert_eq!(codes, ['x', ' ', 'ب', 'ا']);
-    assert!(layout.glyphs()[2].pen_64[0] < layout.glyphs()[3].pen_64[0]);
-    // Latin text is untouched.
-    let layout = TextLayoutCache::new(0, 0)
-        .layout(request("abc", &font))
-        .unwrap();
-    let codes: Vec<char> = layout
-        .glyphs()
-        .iter()
-        .map(|glyph| glyph.codepoint)
-        .collect();
-    assert_eq!(codes, ['a', 'b', 'c']);
-}
-
-#[test]
-fn caret_stops_follow_the_visual_edges_of_rtl_text() {
-    let font = font();
-    let layout = TextLayoutCache::new(0, 0)
-        .layout(request("اب", &font))
-        .unwrap();
-    // "اب" is four UTF-8 bytes: the caret before the alef sits at the right
-    // edge and the one after the beh at the left edge.
-    let at_start = layout.first_line_caret_x_64(0);
-    let at_split = layout.first_line_caret_x_64(2);
-    let at_end = layout.first_line_caret_x_64(4);
-    assert!(at_start > at_split && at_split > at_end);
-    assert_eq!(at_end, 0);
-}
-
-#[test]
-fn combining_marks_overlay_their_base_glyph() {
-    let font = arabic_font();
-    let mut cache = TextLayoutCache::new(0, 0);
-    // RTL: "بً" lays out visually as [tanwin, beh]; the mark takes no advance
-    // and its ink centres on the beh's, so the line is one glyph wide.
-    let marked = cache.layout(request("بً", &font)).unwrap();
-    let plain = cache.layout(request("ب", &font)).unwrap();
-    assert_eq!(marked.size_64()[0], plain.size_64()[0]);
-    assert_eq!(marked.glyphs().len(), 2);
-    let (mark, base) = (&marked.glyphs()[0], &marked.glyphs()[1]);
-    assert_eq!(mark.codepoint, '\u{064b}');
-    assert_eq!(mark.pen_64[0], mark.pen_64[1]);
-    assert_eq!(mark.bounds_64, base.bounds_64);
-    // LTR combining marks attach the same way.
-    let marked = cache.layout(request("a\u{301}", &font)).unwrap();
-    let plain = cache.layout(request("a", &font)).unwrap();
-    assert_eq!(marked.size_64()[0], plain.size_64()[0]);
-    let (base, mark) = (&marked.glyphs()[0], &marked.glyphs()[1]);
-    assert_eq!(mark.codepoint, '\u{0301}');
-    assert_eq!(mark.pen_64[0], mark.pen_64[1]);
-    assert_eq!(mark.bounds_64, base.bounds_64);
-    // A mark with no base on its line keeps its own advance.
-    let stray = cache.layout(request("\u{064b}a", &font)).unwrap();
-    assert!(stray.glyphs()[0].pen_64[0] < stray.glyphs()[0].pen_64[1]);
 }

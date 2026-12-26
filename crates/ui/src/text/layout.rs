@@ -11,8 +11,6 @@ use super::{
     parse::parse_bedrock_text_with_sources, shaping, units::Units,
 };
 
-mod marks;
-
 /// Shaping passes allowed while emergency wraps relocate join-run boundaries.
 const MAX_WRAP_SHAPING_PASSES: usize = 4;
 
@@ -55,9 +53,6 @@ pub(super) fn build_layout(
         min_64: 0,
         max_64: 0,
         x_64: 0,
-        first_line_origin_64: 0,
-        first_line_pen_end_64: 0,
-        anchor: None,
         ellipsized: false,
     };
     // Shaping resolves each letter's presentation form before glyph lookup.
@@ -72,13 +67,13 @@ pub(super) fn build_layout(
         lines.lay_out(&characters, shaped.as_deref(), &sources, &mut breaks)?;
         lines.finish_line()?;
         if shaped.is_none() || breaks.is_empty() {
-            return lines.into_layout(id, key, &sources);
+            return lines.into_layout(id, key);
         }
         breaks.sort_unstable();
         breaks.dedup();
         let reshaped = shaping::shape_characters(&plain, &styles, request.font, &breaks);
         if reshaped == shaped || pass + 1 == MAX_WRAP_SHAPING_PASSES {
-            return lines.into_layout(id, key, &sources);
+            return lines.into_layout(id, key);
         }
         shaped = reshaped;
     }
@@ -92,11 +87,13 @@ struct WrapPoint {
 }
 
 /// A glyph's line extent and pen after it, plus the character it came from.
-/// `attach` is the source index of the base glyph a non-spacing mark overlays.
 #[derive(Clone, Copy)]
 struct Mark {
     source: usize,
-    attach: Option<usize>,
+    /// The line's last glyph up to this one that an Arabic mark can sit on.
+    base: Option<usize>,
+    /// Drawn over `base` without an advance of its own.
+    attached: bool,
     min_64: i64,
     max_64: i64,
     pen_64: i64,
@@ -139,11 +136,6 @@ struct Lines<'a> {
     min_64: i64,
     max_64: i64,
     x_64: i64,
-    first_line_origin_64: i64,
-    /// The first line's pen end after normalization, for an RTL caret start.
-    first_line_pen_end_64: i64,
-    /// Index of the last non-mark glyph pushed, which following marks attach to.
-    anchor: Option<usize>,
     ellipsized: bool,
 }
 
@@ -232,13 +224,10 @@ impl Lines<'_> {
             .checked_add(glyph.advance_64)
             .ok_or(TextError::FixedPointOverflow)?;
         let min_64 = self.min_64.min(i64::from(bounds_64[0])).min(pen_end_64);
-        let ink_right_64 = i64::from(bounds_64[2])
-            + if bounds_64[2] > bounds_64[0] && bounds_64[3] > bounds_64[1] {
-                glyph.bold_offset_64
-            } else {
-                0
-            };
-        let max_64 = self.max_64.max(ink_right_64).max(pen_end_64);
+        let max_64 = self
+            .max_64
+            .max(ink_right_64(bounds_64, glyph.bold_offset_64))
+            .max(pen_end_64);
         let width_64 = u64::try_from(max_64 - min_64).map_err(|_| TextError::FixedPointOverflow)?;
         Ok(LineCandidate {
             bounds_64,
@@ -286,7 +275,8 @@ impl Lines<'_> {
         });
         self.marks.push(Mark {
             source,
-            attach: None,
+            base: (source != usize::MAX).then_some(self.glyphs.len() - 1),
+            attached: false,
             min_64: candidate.min_64,
             max_64: candidate.max_64,
             pen_64: candidate.pen_end_64,
@@ -295,6 +285,61 @@ impl Lines<'_> {
         self.min_64 = candidate.min_64;
         self.max_64 = candidate.max_64;
         Ok(())
+    }
+
+    /// The glyph an Arabic mark laid out next attaches to.
+    fn mark_base(&self) -> Option<usize> {
+        self.marks[self.line_start..].last()?.base
+    }
+
+    /// Lays out an Arabic mark centred over the glyph `base`. It takes no advance and only its ink
+    /// widens the line, so wrapping never separates the two.
+    fn push_mark(
+        &mut self,
+        glyph: Glyph,
+        style: TextStyle,
+        base: usize,
+        source: usize,
+    ) -> Result<(), TextError> {
+        let mut bounds_64 = glyph_bounds(
+            glyph.metrics,
+            glyph.draw_size_64,
+            0,
+            self.line,
+            self.metrics.pitch_64,
+            self.metrics.baseline_64,
+            glyph.units,
+        )?;
+        let shift_64 = centring_64(&self.glyphs[base], bounds_64);
+        for edge in [0, 2] {
+            bounds_64[edge] = checked_i32(i64::from(bounds_64[edge]) + shift_64)?;
+        }
+        let min_64 = self.min_64.min(i64::from(bounds_64[0]));
+        let max_64 = self
+            .max_64
+            .max(ink_right_64(bounds_64, glyph.bold_offset_64));
+        let candidate = LineCandidate {
+            bounds_64,
+            pen_start_64: self.x_64,
+            pen_end_64: self.x_64,
+            min_64,
+            max_64,
+            width_64: u64::try_from(max_64 - min_64).map_err(|_| TextError::FixedPointOverflow)?,
+        };
+        self.push(glyph, style, candidate, source)?;
+        if let Some(mark) = self.marks.last_mut() {
+            mark.base = Some(base);
+            mark.attached = true;
+        }
+        Ok(())
+    }
+
+    /// Where the line's last character starts, taking a letter's marks with it.
+    fn last_character(&self) -> Option<usize> {
+        let mark = self.marks[self.line_start..].last()?;
+        mark.base
+            .filter(|_| mark.attached)
+            .or(Some(self.marks.len() - 1))
     }
 
     /// Keep the first `len` glyphs, restoring the line extent after them.
@@ -313,11 +358,6 @@ impl Lines<'_> {
                 self.x_64 = 0;
             }
         }
-        // Refind the base marks attach to among the surviving glyphs.
-        self.anchor = (self.line_start..len).rev().find(|&index| {
-            !marks::is_nonspacing_mark(self.glyphs[index].codepoint)
-                && self.marks[index].source != usize::MAX
-        });
     }
 
     /// Chop the word filling this line so it plus a `-` fits, keeping at least
@@ -332,11 +372,11 @@ impl Lines<'_> {
         };
         let mut hyphen = self.glyph('-', '-', style(self))?;
         let mut resume = current;
-        while self.glyphs.len() - self.line_start >= 2
+        while let Some(last) = self.last_character().filter(|&last| last > self.line_start)
             && self.overflows(&self.candidate(&hyphen)?)?
         {
-            resume = self.marks[self.glyphs.len() - 1].source;
-            self.truncate(self.glyphs.len() - 1);
+            resume = self.marks[last].source;
+            self.truncate(last);
             hyphen = self.glyph('-', '-', style(self))?;
         }
         if self.request.wrap.chop == WordChop::Hyphen {
@@ -365,7 +405,6 @@ impl Lines<'_> {
         self.min_64 = 0;
         self.max_64 = 0;
         self.x_64 = 0;
-        self.anchor = None;
         Ok(true)
     }
 
@@ -378,7 +417,7 @@ impl Lines<'_> {
             .map(|glyph| glyph.style)
             .unwrap_or_default();
         loop {
-            let kept = self.glyphs.len();
+            let last = self.last_character();
             let mut fits = true;
             for _ in 0..3 {
                 let dot = self.glyph('.', '.', style)?;
@@ -386,10 +425,10 @@ impl Lines<'_> {
                 fits &= !self.overflows(&candidate)?;
                 self.push(dot, style, candidate, usize::MAX)?;
             }
-            if fits || kept == self.line_start {
+            let Some(last) = last.filter(|_| !fits) else {
                 return Ok(());
-            }
-            self.truncate(kept - 1);
+            };
+            self.truncate(last);
         }
     }
 
@@ -403,9 +442,6 @@ impl Lines<'_> {
         self.min_64 = 0;
         self.max_64 = 0;
         self.x_64 = 0;
-        self.first_line_origin_64 = 0;
-        self.first_line_pen_end_64 = 0;
-        self.anchor = None;
         self.ellipsized = false;
     }
 
@@ -448,13 +484,17 @@ impl Lines<'_> {
             let Some(lookup) = shaped.map_or(Some(codepoint), |shaped| shaped[source]) else {
                 continue;
             };
-            let glyph = self.glyph(codepoint, lookup, style)?;
-            let mark = marks::is_nonspacing_mark(codepoint);
-            if mark
+            let mirrored = self
+                .levels
+                .filter(|levels| levels[source].is_rtl())
+                .and_then(|_| bidi::mirrored(lookup))
+                .filter(|&mirrored| request.font.glyph_source(mirrored).is_some());
+            let glyph = self.glyph(codepoint, mirrored.unwrap_or(lookup), style)?;
+            if shaping::is_arabic_mark(codepoint)
                 && glyph.resolved != REPLACEMENT_CODEPOINT
-                && let Some(anchor) = self.anchor.filter(|&index| index >= self.line_start)
+                && let Some(base) = self.mark_base()
             {
-                self.push_mark(glyph, style, anchor, source)?;
+                self.push_mark(glyph, style, base, source)?;
                 continue;
             }
             let mut candidate = self.candidate(&glyph)?;
@@ -516,9 +556,6 @@ impl Lines<'_> {
                 });
             }
             self.push(glyph, style, candidate, source)?;
-            if !mark {
-                self.anchor = Some(self.glyphs.len() - 1);
-            }
         }
         Ok(())
     }
@@ -532,109 +569,71 @@ impl Lines<'_> {
             return Ok(());
         };
         let start = self.line_start;
-        let end = self.glyphs.len();
-        let count = end - start;
-        if count < 2 {
-            return Ok(());
-        }
-        // Generated hyphens and ellipses carry no source character; they take
-        // the level of the item before them so a trailing `...` lands at the
-        // visual end of an RTL line.
-        let item_levels = item_levels(levels, &self.marks[start..end]);
-        let Some(order) = bidi::visual_order(&item_levels) else {
+        let Some(order) = bidi::visual_order(&item_levels(levels, &self.marks[start..])) else {
             return Ok(());
         };
-        if order
-            .iter()
-            .enumerate()
-            .all(|(visual, &logical)| visual == logical)
-        {
+        if order.is_sorted() {
             return Ok(());
         }
-        let mut glyphs: Vec<GlyphQuad> = Vec::with_capacity(count);
-        let mut marks: Vec<Mark> = Vec::with_capacity(count);
-        for &logical in &order {
-            glyphs.push(self.glyphs[start + logical]);
-            marks.push(self.marks[start + logical]);
+        let slots = bidi::slots(&order);
+        let glyphs: Vec<GlyphQuad> = order.iter().map(|&at| self.glyphs[start + at]).collect();
+        let marks: Vec<Mark> = order.iter().map(|&at| self.marks[start + at]).collect();
+        self.glyphs.truncate(start);
+        self.glyphs.extend(glyphs);
+        self.marks.truncate(start);
+        self.marks.extend(marks);
+        let mut pen_64 = 0i64;
+        for (glyph, mark) in self.glyphs[start..].iter_mut().zip(&self.marks[start..]) {
+            if !mark.attached {
+                let shift_64 = pen_64 - i64::from(glyph.pen_64[0]);
+                shift_glyph(glyph, shift_64)?;
+                pen_64 = i64::from(glyph.pen_64[1]);
+            }
         }
-        self.glyphs.splice(start..end, glyphs);
-        self.marks.splice(start..end, marks);
-        // Re-place pens in visual order, preserving each glyph's bearing
-        // offset from its pen start and its advance.
+        // Letters are in place, so each mark finds its own by slot, in one pass over the line.
+        for index in start..self.glyphs.len() {
+            let mark = self.marks[index];
+            if let Some(base) = mark.base.filter(|_| mark.attached) {
+                let base = self.glyphs[start + slots[base - start]];
+                let glyph = &mut self.glyphs[index];
+                let shift_64 = centring_64(&base, glyph.bounds_64);
+                shift_glyph(glyph, shift_64)?;
+                glyph.pen_64 = [base.pen_64[1]; 2];
+            }
+        }
         let bold_64 = self.metrics.units.effect_texels(
             i64::from(TEXT_BOLD_OFFSET_64),
             self.request.wrap.effect_scale_1024,
         )?;
-        let mut pen_64 = 0i64;
-        let mut min_64 = i64::MAX;
-        let mut max_64 = i64::MIN;
-        for visual in 0..count {
-            let level = item_levels[order[visual]];
-            let glyph = &mut self.glyphs[start + visual];
-            let old_start = i64::from(glyph.pen_64[0]);
-            let old_end = i64::from(glyph.pen_64[1]);
-            let shift = pen_64 - old_start;
-            glyph.bounds_64[0] = checked_i32(i64::from(glyph.bounds_64[0]) + shift)?;
-            glyph.bounds_64[2] = checked_i32(i64::from(glyph.bounds_64[2]) + shift)?;
-            let new_end = pen_64 + (old_end - old_start);
-            glyph.pen_64 = [checked_i32(pen_64)?, checked_i32(new_end)?];
-            // The caret after an RTL character sits at its visual left edge.
-            let caret = if level.number() % 2 == 1 {
-                pen_64
-            } else {
-                new_end
-            };
-            self.marks[start + visual].pen_64 = caret;
-            let ink_right = i64::from(glyph.bounds_64[2])
-                + if glyph.style.bold
-                    && glyph.bounds_64[2] > glyph.bounds_64[0]
-                    && glyph.bounds_64[3] > glyph.bounds_64[1]
-                {
-                    bold_64
-                } else {
-                    0
-                };
-            min_64 = min_64.min(i64::from(glyph.bounds_64[0])).min(new_end);
-            max_64 = max_64.max(ink_right).max(new_end);
-            pen_64 = new_end;
-        }
         self.x_64 = pen_64;
-        self.min_64 = min_64;
-        self.max_64 = max_64;
+        self.min_64 = 0;
+        self.max_64 = 0;
+        for glyph in &self.glyphs[start..] {
+            let bold_64 = if glyph.style.bold { bold_64 } else { 0 };
+            let pen_end_64 = i64::from(glyph.pen_64[1]);
+            self.min_64 = self
+                .min_64
+                .min(i64::from(glyph.bounds_64[0]))
+                .min(pen_end_64);
+            self.max_64 = self
+                .max_64
+                .max(ink_right_64(glyph.bounds_64, bold_64))
+                .max(pen_end_64);
+        }
         Ok(())
     }
 
     /// Normalise the line's glyphs to start at zero and record its width.
     fn finish_line(&mut self) -> Result<(), TextError> {
         self.reorder_line()?;
-        self.attach_marks()?;
-        let shift_64 = -self.min_64;
-        if self.line == 0 {
-            self.first_line_origin_64 = shift_64;
-        }
         for glyph in &mut self.glyphs[self.line_start..] {
-            glyph.bounds_64[0] = checked_i32(i64::from(glyph.bounds_64[0]) + shift_64)?;
-            glyph.bounds_64[2] = checked_i32(i64::from(glyph.bounds_64[2]) + shift_64)?;
-            for pen in &mut glyph.pen_64 {
-                *pen = checked_i32(i64::from(*pen) + shift_64)?;
-            }
-        }
-        for mark in &mut self.marks[self.line_start..] {
-            mark.pen_64 += shift_64;
-        }
-        if self.line == 0 {
-            self.first_line_pen_end_64 = self.x_64 + shift_64;
+            shift_glyph(glyph, -self.min_64)?;
         }
         self.widths.push(self.max_64 - self.min_64);
         Ok(())
     }
 
-    fn into_layout(
-        mut self,
-        id: u64,
-        key: TextLayoutKey,
-        sources: &[usize],
-    ) -> Result<TextLayout, TextError> {
+    fn into_layout(mut self, id: u64, key: TextLayoutKey) -> Result<TextLayout, TextError> {
         let line_count = self.widths.len();
         let factor = match self.request.wrap.align {
             TextLineAlign::Left => 0,
@@ -685,90 +684,11 @@ impl Lines<'_> {
             height_64: self.metrics.height_64,
             shift_64,
         };
-        let first_line = self
-            .glyphs
-            .iter()
-            .take_while(|glyph| glyph.line == 0)
-            .count();
-        let origin = self.first_line_origin_64;
-        // Caret byte 0 sits at the line's start edge in logical order: the
-        // right edge when the first character is RTL.
-        let rtl_start = self
-            .marks
-            .iter()
-            .take(first_line)
-            .filter(|mark| mark.source != usize::MAX)
-            .map(|mark| mark.source)
-            .min()
-            .and_then(|source| self.levels.and_then(|levels| levels.get(source)))
-            .is_some_and(|level| level.number() % 2 == 1);
-        let start_pen = if rtl_start {
-            units.to_output(self.first_line_pen_end_64)? + offsets[0]
-        } else {
-            units.to_output(origin)? + offsets[0]
-        };
-        let mut caret_stops_64 = vec![(0, checked_i32(start_pen)?)];
-        let marks = &self.marks[..first_line];
-        let mut visual_stops = false;
-        if let Some(levels) = self.levels {
-            let item_levels = item_levels(levels, marks);
-            if item_levels.iter().any(|level| level.number() % 2 == 1)
-                && let Some(order) = bidi::visual_order(&item_levels)
-            {
-                // Each stop's pen is the visual gap of its byte boundary, the
-                // same positions `visual_caret_step` steps through, so the
-                // caret lands on the edge arrow keys expect at direction
-                // changes. `order[visual] = logical`; `slots` inverts it.
-                let count = item_levels.len();
-                let mut slots = vec![0usize; count];
-                for (visual, &logical) in order.iter().enumerate() {
-                    slots[logical] = visual;
-                }
-                let odd = |index: usize| usize::from(item_levels[index].number() % 2 == 1);
-                // The visual gap after logical glyph `index`: the leading edge
-                // of the next glyph, or the trailing edge of the last one.
-                let gap_after = |index: usize| {
-                    if index + 1 < count {
-                        slots[index + 1] + odd(index + 1)
-                    } else {
-                        slots[count - 1] + 1 - odd(count - 1)
-                    }
-                };
-                // Gap `gap` sits at the pen end of the previous visual glyph.
-                let pen_at = |gap: usize| {
-                    if gap == 0 {
-                        self.glyphs[0].pen_64[0]
-                    } else {
-                        self.glyphs[gap - 1].pen_64[1]
-                    }
-                };
-                for (visual, mark) in marks.iter().enumerate() {
-                    if let Some(&byte) = sources.get(mark.source) {
-                        caret_stops_64.push((byte, pen_at(gap_after(order[visual]))));
-                    }
-                }
-                visual_stops = true;
-            }
-        }
-        if !visual_stops {
-            for mark in marks {
-                if let Some(&byte) = sources.get(mark.source) {
-                    caret_stops_64.push((
-                        byte,
-                        checked_i32(units.to_output(mark.pen_64)? + offsets[0])?,
-                    ));
-                }
-            }
-        }
-        // Reordered lines visit their characters in visual order; caret lookup
-        // partitions on source bytes, so restore byte order.
-        caret_stops_64.sort_unstable_by_key(|&(byte, _)| byte);
         Ok(TextLayout {
             id,
             key,
             obfuscated: self.glyphs.iter().any(|glyph| glyph.style.obfuscated),
             glyphs: self.glyphs.into_boxed_slice(),
-            caret_stops_64: caret_stops_64.into_boxed_slice(),
             source_indices: self
                 .marks
                 .into_iter()
@@ -784,24 +704,57 @@ impl Lines<'_> {
     }
 }
 
-/// The resolved BiDi level of each mark on a line; generated marks inherit
-/// the level of the item before them.
+/// The resolved BiDi level of each glyph on a line. Generated glyphs take the level of the one
+/// before them, so a trailing `...` lands at the visual end of an RTL line, and attached marks
+/// take their letter's, so reordering never parts them.
 fn item_levels(levels: &[unicode_bidi::Level], marks: &[Mark]) -> Vec<unicode_bidi::Level> {
-    let mut item_levels = Vec::with_capacity(marks.len());
+    let own = |mark: &Mark| {
+        (!mark.attached)
+            .then(|| levels.get(mark.source).copied())
+            .flatten()
+    };
     let mut carried = marks
         .iter()
-        .find(|mark| mark.source != usize::MAX)
-        .and_then(|mark| levels.get(mark.source).copied())
+        .find_map(own)
         .unwrap_or_else(unicode_bidi::Level::ltr);
-    for mark in marks {
-        let level = match mark.source {
-            usize::MAX => carried,
-            source => levels.get(source).copied().unwrap_or(carried),
-        };
-        carried = level;
-        item_levels.push(level);
+    marks
+        .iter()
+        .map(|mark| {
+            carried = own(mark).unwrap_or(carried);
+            carried
+        })
+        .collect()
+}
+
+/// How far right a mark's ink moves to centre on `base`'s, or on its pen cell when it has none.
+fn centring_64(base: &GlyphQuad, ink_64: [i32; 4]) -> i64 {
+    let [left, _, right, _] = base.bounds_64;
+    let [left, right] = if right > left {
+        [left, right]
+    } else {
+        base.pen_64
+    };
+    (i64::from(left) + i64::from(right) - i64::from(ink_64[0]) - i64::from(ink_64[2])).div_euclid(2)
+}
+
+/// The right edge of a glyph's ink, past its bold duplicate when it has any ink.
+fn ink_right_64(bounds_64: [i32; 4], bold_offset_64: i64) -> i64 {
+    let [left, top, right, bottom] = bounds_64;
+    let bold_offset_64 = if right > left && bottom > top {
+        bold_offset_64
+    } else {
+        0
+    };
+    i64::from(right) + bold_offset_64
+}
+
+/// Moves a placed glyph's ink and pen right by `by_64`.
+fn shift_glyph(glyph: &mut GlyphQuad, by_64: i64) -> Result<(), TextError> {
+    let [left, _, right, _] = &mut glyph.bounds_64;
+    for edge in [left, right].into_iter().chain(&mut glyph.pen_64) {
+        *edge = checked_i32(i64::from(*edge) + by_64)?;
     }
-    item_levels
+    Ok(())
 }
 
 /// Moves glyph ink that rises above the first line box down into the layout; returns the

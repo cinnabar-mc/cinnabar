@@ -87,26 +87,6 @@ pub struct ScreenView<'a> {
     pub book: Option<BookView<'a>>,
 }
 
-impl ScreenView<'_> {
-    /// The search box's text as drawn, with its caret while it takes typing.
-    pub fn shown_search(&self) -> String {
-        shown_field(self.search, self.search_caret.as_ref())
-    }
-
-    /// The anvil name box's text as drawn, with its caret while it takes typing.
-    pub fn shown_anvil_name(&self) -> String {
-        shown_field(self.anvil_name, self.anvil_caret.as_ref())
-    }
-}
-
-/// `text` with `caret`'s glyph, if any.
-fn shown_field(text: &str, caret: Option<&launcher::menu::MenuCaret>) -> String {
-    caret.map_or_else(
-        || text.to_owned(),
-        |caret| crate::menu_caret::insert_caret(caret, text).into_owned(),
-    )
-}
-
 /// What taking the open anvil's predicted result costs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AnvilCost {

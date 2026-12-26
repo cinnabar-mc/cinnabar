@@ -131,7 +131,7 @@ fn selected_chat_text_draws_the_native_inversion_over_only_the_selected_glyphs()
                 .iter()
                 .any(|node| matches!(node.visual(), ui::UiVisual::InvertedSprite { .. }))
         );
-        assert!(texts(presentation.chat_draw_nodes()).contains(&"A世界🦀B|"));
+        assert!(texts(presentation.chat_draw_nodes()).contains(&"A世界🦀B"));
     }
 }
 
@@ -306,8 +306,7 @@ fn open_chat_draws_the_java_line_with_history_and_the_hud() {
     let nodes = presentation.chat_draw_nodes();
     let shown = texts(nodes);
     assert!(shown.contains(&"hello from the server"), "{shown:?}");
-    assert!(shown.contains(&"typed|"), "caret at the end: {shown:?}");
-    let edit = text_node(nodes, "typed|").unwrap();
+    let edit = text_node(nodes, "typed").expect("the draft without a caret of its own");
     let newest = text_node(nodes, "hello from the server").unwrap();
     assert!((newest.dest.x - closed_history.x).abs() < 1.0);
     assert!(
@@ -327,10 +326,68 @@ fn open_chat_draws_the_java_line_with_history_and_the_hud() {
         text_node(presentation.hud_draw_nodes(), "hello from the server")
             .is_none_or(|node| node.alpha <= 0.0)
     );
-    build(&player_runtime, &mut presentation, &runtime, 600);
+    // The frame that first drew the edit box has focused it, so the next one draws its caret.
+    let caret = |nodes: Vec<ui::UiNode>| {
+        super::super::forms::pack_harness::drawn_texts(&nodes).contains(&"|".to_owned())
+    };
+    assert!(caret(chat_visual_nodes(&mut presentation, &runtime, 0)));
     assert!(
-        texts(presentation.chat_draw_nodes()).contains(&"typed"),
+        !caret(chat_visual_nodes(&mut presentation, &runtime, 600)),
         "caret blinks off"
+    );
+    assert!(texts(presentation.chat_draw_nodes()).contains(&"typed"));
+}
+
+/// The caret follows arrow keys across an Arabic run one gap at a time, over letters that never
+/// move, and an empty draft still shows one.
+#[test]
+fn the_chat_caret_crosses_arabic_without_moving_the_draft() {
+    let Some(mut presentation) =
+        engine_presentation_with(super::super::forms::pack_harness::font())
+    else {
+        eprintln!(
+            "skipping the_chat_caret_crosses_arabic_without_moving_the_draft: missing local UI carrier; make assets"
+        );
+        return;
+    };
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = gameplay_runtime(&mut player);
+    runtime.open_chat(&mut player);
+    build(&player, &mut presentation, &runtime, 0);
+    let painted = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime, wanted: &str| {
+        chat_visual_nodes(presentation, runtime, 0)
+            .iter()
+            .find_map(|node| match node.visual() {
+                ui::UiVisual::Text { layout, .. }
+                    if layout
+                        .glyphs()
+                        .iter()
+                        .map(|glyph| glyph.codepoint)
+                        .eq(wanted.chars()) =>
+                {
+                    Some((node.bounds().min().x(), layout.glyphs().to_vec()))
+                }
+                _ => None,
+            })
+    };
+    assert!(painted(&mut presentation, &runtime, "|").is_some());
+    runtime.insert_chat_text("Hi اب").unwrap();
+    runtime.move_chat_cursor_home(false);
+    let (left, letters) = painted(&mut presentation, &runtime, "Hi با").expect("the draft");
+    let mut carets = Vec::new();
+    for _ in 0..="Hi اب".chars().count() {
+        carets.push(
+            painted(&mut presentation, &runtime, "|")
+                .expect("a caret")
+                .0,
+        );
+        let (at, drawn) = painted(&mut presentation, &runtime, "Hi با").expect("the draft");
+        assert_eq!((at, &drawn), (left, &letters));
+        runtime.move_chat_cursor_right();
+    }
+    assert!(
+        carets.is_sorted_by(|left, right| left < right),
+        "{carets:?}"
     );
 }
 
@@ -356,7 +413,7 @@ fn suggestions_and_usage_list_above_the_edit_box_and_hit_by_index() {
         suggestions(&mut player_runtime, &mut runtime, count);
         build(&player_runtime, &mut presentation, &runtime, 0);
         let nodes = presentation.chat_draw_nodes();
-        let edit = text_node(nodes, "/|").expect("edit box text");
+        let edit = text_node(nodes, "/").expect("edit box text");
         assert!(texts(nodes).contains(&"history with suggestions"));
         for index in 0..count {
             let row = text_node(nodes, &suggestion_label(index)).expect("suggestion row");
@@ -441,7 +498,7 @@ fn server_chat_screen_keeps_builtin_content_and_scene_policy() {
     runtime.open_chat(&mut player);
     runtime.insert_chat_text("draft").unwrap();
     build(&player, &mut presentation, &runtime, 0);
-    let baseline = text_node(presentation.chat_draw_nodes(), "draft|")
+    let baseline = text_node(presentation.chat_draw_nodes(), "draft")
         .unwrap()
         .dest;
     presentation.set_server_ui_pack(&super::super::forms::ServerUiPack {
@@ -454,7 +511,7 @@ fn server_chat_screen_keeps_builtin_content_and_scene_policy() {
     });
     build(&player, &mut presentation, &runtime, 0);
     assert_eq!(
-        text_node(presentation.chat_draw_nodes(), "draft|")
+        text_node(presentation.chat_draw_nodes(), "draft")
             .unwrap()
             .dest,
         baseline

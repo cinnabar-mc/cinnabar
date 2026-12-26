@@ -166,7 +166,7 @@ fn chat_position_switch_repositions_retained_hud_and_focused_history() {
             "focused history follows the preference: {:?}",
             history.dest
         );
-        let draft = visible_text(presentation.chat_draw_nodes(), "draft|");
+        let draft = visible_text(presentation.chat_draw_nodes(), "draft");
         assert!(draft.dest.y > history.dest.y + history.dest.h);
         runtime.close_chat();
     }

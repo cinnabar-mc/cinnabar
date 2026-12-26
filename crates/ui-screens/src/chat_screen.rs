@@ -197,6 +197,7 @@ impl ChatScreen {
             view: Some(&view),
             edit: Some(ui_engine::engine::host_edit::Feedback::from_chat(
                 input.editor,
+                (input.now_millis / CARET_BLINK_MILLIS).is_multiple_of(2),
             )),
             ..ScreenArt::default()
         };
@@ -651,13 +652,10 @@ fn chat_data(
         Scalar::Text(translate(key).map_or_else(|| fallback.to_owned(), |text| text.to_string()))
     };
     let editor = input.editor;
-    let mut content = String::with_capacity(editor.as_str().len() + 1);
-    content.push_str(&editor.as_str()[..editor.cursor_byte()]);
-    if editor.selection().is_none() && (input.now_millis / CARET_BLINK_MILLIS).is_multiple_of(2) {
-        content.push('|');
-    }
-    content.push_str(&editor.as_str()[editor.cursor_byte()..]);
-    data.set_global("#message_text_box_content", Scalar::Text(content));
+    data.set_global(
+        "#message_text_box_content",
+        Scalar::Text(editor.as_str().to_owned()),
+    );
     let before = &editor.as_str()[..editor.cursor_byte()];
     let completion_start = protocol::ChatAutocompleteCatalog::replacement_start(before)
         .max(usize::from(before.starts_with('/')));

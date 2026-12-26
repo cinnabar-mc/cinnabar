@@ -183,15 +183,13 @@ impl UiRuntime {
             self.mutate_chat_editor(|editor| editor.place_cursor(start + value.len()));
             return;
         }
-        let tail_chars = tail.chars().count();
+        let caret = next.len() - tail.len();
         self.session.chat_editor.clear();
         self.session
             .chat_editor
             .insert_completion(&next)
             .expect("length was checked against the chat input bound");
-        for _ in 0..tail_chars {
-            self.session.chat_editor.move_left();
-        }
+        self.session.chat_editor.place_cursor(caret);
         self.note_chat_editor_change();
     }
 }

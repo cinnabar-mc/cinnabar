@@ -153,27 +153,28 @@ fn focused_recipe_search_draws_its_caret_at_the_edit_point() {
         presentation
             .build(&player, runtime, now, [1280, 720], dpi)
             .unwrap();
-        drawn_texts(
-            &presentation
-                .publication
-                .last_frame
-                .as_ref()
-                .expect("a frame")
-                .nodes,
-        )
+        let nodes = &presentation
+            .publication
+            .last_frame
+            .as_ref()
+            .expect("a frame")
+            .nodes;
+        (drawn_texts(nodes), super::caret_offset(nodes, "iro"))
     };
     let caret = json_ui::CARET_GLYPH;
-    let texts = drawn(&runtime, 1_000);
-    assert!(texts.contains(&format!("iro{caret}")), "{texts:?}");
+    let (_, at_end) = drawn(&runtime, 1_000);
+    let at_end = at_end.expect("a caret after the search text");
     assert!(
         runtime
             .screen_state_mut()
-            .edit_text_key(KeyboardKey::ArrowLeft, false, false)
+            .edit_text_key(KeyboardKey::ArrowLeft, false, false, None)
     );
-    let texts = drawn(&runtime, 2_000);
-    assert!(texts.contains(&format!("ir{caret}o")), "{texts:?}");
+    let (_, before_last) = drawn(&runtime, 2_000);
+    let before_last = before_last.expect("a caret before the last letter");
+    assert!(0.0 < before_last[0] && before_last[0] < at_end[0]);
+    assert_eq!(before_last[1], at_end[1]);
     assert!(runtime.screen_state_mut().select_all_text());
-    let texts = drawn(&runtime, 3_000);
+    let (texts, _) = drawn(&runtime, 3_000);
     assert!(texts.iter().any(|text| text == "iro"), "{texts:?}");
     assert!(!texts.iter().any(|text| text.contains(caret)), "{texts:?}");
 }

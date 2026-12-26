@@ -372,6 +372,14 @@ summary = "Bold weight, italic shear and obfuscated-text cadence have no native 
 closes_when = "Matched frames confirm each."
 
 [[gap]]
+id = "ui-arabic-text"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/ui/src/text/caret.rs", "crates/ui/src/text/shaping.rs", "crates/ui-engine/src/engine/host_edit.rs"]
+summary = "Shaped right-to-left text and its overlaid carets have no rendered frames from chat, signs, nametags, books and menus; stacked marks share one height, and word-modified arrows move in reading order."
+closes_when = "Offline and live frames of each surface pass, with marks and word movement checked by an Arabic reader."
+
+[[gap]]
 id = "ui-engine-metrics"
 kind = "unverified"
 gate = "P5.1-UI"

@@ -95,3 +95,131 @@ fn a_constrained_edit_box_counts_the_line_its_caret_moves_to() {
         assert!(!edit.fits("0\n", Some(measure)));
     });
 }
+
+/// A label font that also draws both carets and the letters of a mixed-direction draft.
+fn mixed_font() -> RuntimeFontCatalog {
+    let font = fixture_font();
+    let glyphs: Vec<_> = [CARET_GLYPH, '|', 'H', 'i', ' ', 'ا', 'ب']
+        .into_iter()
+        .map(|codepoint| assets::SheetGlyph {
+            metrics: GlyphMetrics {
+                codepoint,
+                ..*font.glyph('0').unwrap()
+            },
+            draw_size_64: [12 * 64, 16 * 64],
+        })
+        .collect();
+    font.with_glyphs(&glyphs, |_| true)
+}
+
+/// Every text node's drawn characters from left to right, with its left edge.
+fn labels(text: &str, edit: Option<Feedback>) -> Vec<(String, f32)> {
+    let json = serde_json::json!({ "namespace": "fixture", "screen": {
+        "type": "edit_box", "size": [200, 100], "text_control": "value", "max_length": 64,
+        "anchor_from": "top_left", "anchor_to": "top_left", "controls": [{ "value": {
+            "type": "label", "text": text, "localize": false, "size": [200, 100],
+            "property_bag": { "#property_field": "#item_name" },
+            "anchor_from": "top_left", "anchor_to": "top_left", "shadow": false } }] } })
+    .to_string();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let (_, nodes) = paint_fixture_edit(&mixed_font(), metrics, &json, edit, None, None);
+    nodes
+        .iter()
+        .filter_map(|node| match node.visual() {
+            UiVisual::Text { layout, .. } => Some((
+                layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .collect(),
+                node.bounds().min().x(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A host's caret sits over the draft: the letters never move or change shape under a blink, and
+/// each Right press carries the caret further right.
+#[test]
+fn a_host_caret_overlays_the_unchanged_text_at_its_visual_place() {
+    let text = "Hi اب";
+    let hidden = labels(text, Some(Feedback::default()));
+    let [(drawn, left)] = &hidden[..] else {
+        panic!("a hidden caret draws only the text");
+    };
+    assert_eq!(drawn, "Hi با");
+    let mut editor = ui::ChatEditor::new(64).unwrap();
+    editor.set_text(text);
+    editor.place_cursor(0);
+    let (mut bars, mut lines) = (Vec::new(), Vec::new());
+    for _ in 0..text.chars().count() {
+        for (feedback, glyph, places) in [
+            (Feedback::from_chat(&editor, true), "|", &mut bars),
+            (Feedback::caret(editor.cursor_byte()), "_", &mut lines),
+        ] {
+            let painted = labels(text, Some(feedback));
+            assert_eq!(painted[0], (drawn.clone(), *left));
+            assert_eq!(painted.len(), 2, "{painted:?}");
+            assert_eq!(painted[1].0, glyph);
+            places.push(painted[1].1);
+        }
+        editor.move_right();
+    }
+    for places in [bars, lines] {
+        assert!(
+            places[1..].is_sorted_by(|left, right| left < right),
+            "{places:?}"
+        );
+    }
+}
+
+/// Selecting text replaces the caret, and an empty box still shows one.
+#[test]
+fn a_host_caret_gives_way_to_a_selection_and_shows_in_an_empty_box() {
+    let mut editor = ui::ChatEditor::new(64).unwrap();
+    let empty = labels("", Some(Feedback::from_chat(&editor, true)));
+    assert!(empty.iter().any(|(drawn, _)| drawn == "|"), "{empty:?}");
+    editor.set_text("Hi");
+    assert_eq!(
+        labels("Hi", Some(Feedback::from_chat(&editor, true))).len(),
+        2
+    );
+    assert_eq!(
+        labels("Hi", Some(Feedback::from_chat(&editor, false))).len(),
+        1
+    );
+    editor.select_all();
+    assert_eq!(
+        labels("Hi", Some(Feedback::from_chat(&editor, true))).len(),
+        1
+    );
+}
+
+/// A form's own caret leaves a right-to-left entry where it was when the blink hid it.
+#[test]
+fn an_appended_caret_does_not_shift_right_to_left_text() {
+    let font = mixed_font();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let painted = |caret: bool| {
+        let json = serde_json::json!({ "namespace": "fixture", "screen": {
+            "type": "edit_box", "size": [200, 100], "text_control": "value",
+            "controls": [{ "value": {
+                "type": "label", "text": "اب", "localize": false, "size": [200, 100],
+                "#text_edit_selected": true, "#text_edit_caret": caret } }] } })
+        .to_string();
+        let (_, nodes) = paint_fixture(&font, metrics, &json);
+        nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                UiVisual::Text { layout, .. } => Some(layout.glyphs().to_vec()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (hidden, shown) = (painted(false), painted(true));
+    assert_eq!(hidden.len(), 1);
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[0], hidden[0]);
+    assert_eq!(shown[1][0].codepoint, CARET_GLYPH);
+}

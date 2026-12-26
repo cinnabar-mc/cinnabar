@@ -285,13 +285,13 @@ impl ContainerScreen {
             &mut icons,
         );
         overlay.extend(pointer.filter(|_| controller).map(controller_cursor));
-        // A selection in the search box, anvil name box or book field draws highlighted.
+        // The search box, anvil name box or book field draws its caret or selection.
         let edit = screen
             .search_caret
             .or(screen.anvil_caret)
             .or(screen.book.as_ref().and_then(|book| book.caret))
-            .and_then(|caret| caret.selection)
-            .map(|selection| ui_engine::engine::host_edit::Feedback::new(Some(selection)));
+            .as_ref()
+            .map(crate::menu_caret::feedback);
         let art = ScreenArt {
             view: Some(&view),
             tooltip,

@@ -36,6 +36,11 @@ pub(super) fn rtl_candidate(codepoint: char) -> bool {
     )
 }
 
+/// Whether `text` holds a character that can reorder it, so its caret needs the visual map.
+pub fn may_be_bidirectional(text: &str) -> bool {
+    text.chars().any(rtl_candidate)
+}
+
 /// Resolved embedding levels parallel to `characters`, or `None` when the text
 /// cannot be bidirectional. Paragraph separators are the `\n` characters the
 /// caller kept in the stream.
@@ -76,6 +81,34 @@ pub(super) fn visual_order(levels: &[Level]) -> Option<Vec<usize>> {
     Some(BidiInfo::reorder_visual(levels))
 }
 
+/// Each logical item's place from the left, inverting `order[visual] = logical`.
+pub(super) fn slots(order: &[usize]) -> Vec<usize> {
+    let mut slots = vec![0; order.len()];
+    for (visual, &logical) in order.iter().enumerate() {
+        slots[logical] = visual;
+    }
+    slots
+}
+
+/// The facing partner a right-to-left run draws for a paired character, so `[` still opens.
+pub(super) fn mirrored(character: char) -> Option<char> {
+    Some(match character {
+        '(' => ')',
+        ')' => '(',
+        '[' => ']',
+        ']' => '[',
+        '{' => '}',
+        '}' => '{',
+        '<' => '>',
+        '>' => '<',
+        '«' => '»',
+        '»' => '«',
+        '‹' => '›',
+        '›' => '‹',
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +142,21 @@ mod tests {
         let characters: Vec<char> = "اب".chars().collect();
         let levels = levels(&characters).unwrap();
         assert_eq!(visual_order(&levels), Some(vec![1, 0]));
+    }
+
+    #[test]
+    fn slots_invert_a_visual_order() {
+        assert_eq!(slots(&[3, 4, 5, 2, 1, 0]), [5, 4, 3, 0, 1, 2]);
+    }
+
+    #[test]
+    fn mirroring_is_its_own_inverse() {
+        for character in "()[]{}<>«»‹›".chars() {
+            let partner = mirrored(character).unwrap();
+            assert_ne!(partner, character);
+            assert_eq!(mirrored(partner), Some(character));
+        }
+        assert_eq!(mirrored('a'), None);
     }
 
     #[test]

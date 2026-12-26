@@ -8,10 +8,10 @@
 //!
 //! A substituted form is used only when the font chain can resolve it, so
 //! faces that map the base letters but not the forms keep their old output.
-//! Marks and digits keep their own glyphs; combining-mark attachment needs
-//! font positioning data the atlas does not carry. The harakat rows
-//! (U+064B..=U+0652) stay out of the letter-forms table so they never take
-//! a presentation form.
+//! Marks and digits keep their own glyphs; layout centres an Arabic mark over
+//! its letter because the atlas carries no font positioning data. The harakat
+//! rows (U+064B..=U+0652) stay out of the letter-forms table so they never
+//! take a presentation form.
 
 use std::cmp::Ordering;
 
@@ -62,6 +62,33 @@ fn joining_type(codepoint: char) -> u8 {
         .and_then(|index| JOINING_RANGES.get(index))
         .filter(|&&(_, hi, _)| cp <= hi)
         .map_or(JOIN_NON, |&(_, _, typ)| typ)
+}
+
+/// Whether `codepoint` is an Arabic-block mark (Unicode 18.0.0 Mn) drawn over the letter before
+/// it. Other scripts' marks keep their own advance.
+pub(super) fn is_arabic_mark(codepoint: char) -> bool {
+    matches!(
+        u32::from(codepoint),
+        0x0610..=0x061A
+            | 0x064B..=0x065F
+            | 0x0670
+            | 0x06D6..=0x06DC
+            | 0x06DF..=0x06E4
+            | 0x06E7..=0x06E8
+            | 0x06EA..=0x06ED
+            | 0x0897..=0x089F
+            | 0x08CA..=0x08E1
+            | 0x08E3..=0x08FF
+            | 0x10ECB..=0x10ECF
+            | 0x10EF0..=0x10EFF
+    )
+}
+
+/// Whether `form` is a lam-alef ligature glyph, which draws two characters.
+pub(super) fn is_lam_alef(form: char) -> bool {
+    LAM_ALEF
+        .iter()
+        .any(|(_, forms)| forms.contains(&u32::from(form)))
 }
 
 /// Whether `typ` joins to the preceding character.
@@ -244,6 +271,19 @@ mod tests {
         let context = context(&chars, &types);
         assert!(context.joins_next(0));
         assert!(context.joins_prev(2));
+    }
+
+    #[test]
+    fn only_arabic_marks_attach() {
+        for mark in ['\u{64b}', '\u{651}', '\u{670}', '\u{8f0}'] {
+            assert!(is_arabic_mark(mark), "{mark:?}");
+        }
+        // Latin, Hebrew, Devanagari and Thai marks, an Arabic letter and a digit.
+        for other in [
+            '\u{301}', '\u{5b8}', '\u{900}', '\u{94d}', '\u{e34}', 'ب', '\u{661}',
+        ] {
+            assert!(!is_arabic_mark(other), "{other:?}");
+        }
     }
 
     #[test]

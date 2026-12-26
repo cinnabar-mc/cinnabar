@@ -7,11 +7,17 @@ use std::{borrow::Cow, cell::RefCell, sync::Arc};
 use assets::{FontLineMetrics, RuntimeFontCatalog};
 use json_ui::{CARET_GLYPH, LabelShape, TextAlign, TextMeasure, TextOptions};
 use ui::{
-    FONT_DESIGN_PIXEL_TEXELS, TextLayoutCache, TextLayoutRequest, TextLineAlign, TextShadow,
-    TextWrap, UiNode, UiScale, UiVisual, WordChop, face_draws_text,
+    FONT_DESIGN_PIXEL_TEXELS, TextLayout, TextLayoutCache, TextLayoutRequest, TextLineAlign,
+    TextShadow, TextWrap, UiNode, UiScale, UiVisual, WordChop, face_draws_text,
 };
 
-use super::{Canvas, rect, screen::PaintError, tooltip::TEXT_PITCH};
+use super::{
+    Canvas,
+    host_edit::{CARET_BAR, Caret},
+    rect,
+    screen::PaintError,
+    tooltip::TEXT_PITCH,
+};
 use crate::text_metrics::TextMetrics;
 
 /// Largest wrap width handed to the text layout (logical px), for "no wrap".
@@ -65,7 +71,7 @@ pub(super) fn drawn_text<'a>(
 }
 
 /// The entered text before a shown caret; `None` without a caret or entered text.
-fn before_caret<'a>(text: &'a str, options: &TextOptions) -> Option<&'a str> {
+pub(super) fn before_caret<'a>(text: &'a str, options: &TextOptions) -> Option<&'a str> {
     text.strip_suffix(CARET_GLYPH)
         .filter(|entered| options.caret && !entered.is_empty())
 }
@@ -472,7 +478,8 @@ impl Canvas<'_> {
         clip: [f32; 4],
         style: TextPaint<'_>,
     ) -> Result<(), PaintError> {
-        if text.is_empty() {
+        let caret = style.edit.and_then(|edit| edit.caret);
+        if text.is_empty() && caret.is_none() {
             return Ok(());
         }
         let metrics = label_metrics(self.metrics, self.font, selected, style.scale);
@@ -511,6 +518,11 @@ impl Canvas<'_> {
             let [start, end] = selection.map(|byte| crate::caret::caret_byte(text, byte));
             layout.range_boxes_64(text, start..end)
         });
+        let caret = caret
+            .and_then(|caret| self.caret_glyph(caret, text, &layout, [left, top, dest[2]], &style));
+        if style.edit.is_some() {
+            self.edit_layout = Some(Arc::clone(&layout));
+        }
         let id = self.id();
         self.nodes.push(
             UiNode::new(
@@ -549,7 +561,53 @@ impl Canvas<'_> {
             }
             self.push(selection, [left + from, line_top, left + to, line_bottom])?;
         }
+        if let Some((visual, bounds)) = caret {
+            self.push(visual, bounds)?;
+        }
         Ok(())
+    }
+
+    /// `caret`'s glyph where `layout`, painted from `text` at `left` and `top`, puts its byte,
+    /// kept left of `right`. It takes the formatting in force there, as text typed there would.
+    fn caret_glyph(
+        &mut self,
+        caret: Caret,
+        text: &str,
+        layout: &TextLayout,
+        [left, top, right]: [f32; 3],
+        style: &TextPaint<'_>,
+    ) -> Option<(UiVisual, [f32; 4])> {
+        let stop = layout.carets(text).stop(caret.byte);
+        let [line_top, _] = layout.line_box_64(stop.line)?;
+        let at = crate::caret::caret_byte(text, caret.byte);
+        let before = &text[..ui::formatting_code_boundary(text, at)];
+        let drawn = format!("{}{}", ui::active_formatting_codes(before), caret.glyph);
+        let face = label_font(self.font, &drawn, style.options);
+        let metrics = label_metrics(self.metrics, self.font, face, style.scale);
+        let unwrapped = [0.0, 0.0, UNWRAPPED_LOGICAL as f32, 0.0];
+        let request =
+            metrics.painted_request(&drawn, unwrapped, style.options, TextAlign::Left, self.px);
+        let painted = self.layouts.layout(request).ok()?;
+        let glyph = painted.glyphs().first()?;
+        let ink_right = glyph.bounds_64[2];
+        let mut x_64 = stop.x_64;
+        if caret.glyph == CARET_BAR && x_64 < layout.size_64()[0] as i32 {
+            // Among letters the bar stands in the gap before the next one, not over its stem.
+            x_64 -= ink_right;
+        }
+        // A caret past the last letter of a full box still shows inside it.
+        let room = ((right - left) * 64.0) as i32 - ink_right;
+        let x = left + x_64.min(room).max(0) as f32 / 64.0;
+        let y = top + line_top as f32 / 64.0;
+        let [width, height] = painted.size_64().map(|size| size as f32 / 64.0);
+        Some((
+            UiVisual::Text {
+                layout: painted,
+                color: style.color,
+                shadow: metrics.shadow(style.shadow),
+            },
+            [x, y, x + width.max(1.0), y + height],
+        ))
     }
 }
 

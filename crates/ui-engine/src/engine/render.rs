@@ -206,6 +206,7 @@ fn paint(
         },
         solid_page: frame.solid_page,
         edit: host_edit::Target::from_frame(render, art),
+        edit_layout: None,
         art,
         now: frame.now,
         screen: [0.0, 0.0, frame.content[0], frame.content[1]],
@@ -236,6 +237,7 @@ fn paint(
     let top = painted?;
     // Presses land where controls are drawn, not where a moving screen will settle.
     let hits = canvas.animator.drawn_hits(&render.hits);
+    let edit_layout = canvas.edit_layout.take();
     drop(canvas);
     let origin = [frame.safe_area.left(), frame.safe_area.top()];
     let painted = EngineFrame {
@@ -254,6 +256,9 @@ fn paint(
             frame.metrics,
             frame.font,
             frame.translate,
+            art.view
+                .and_then(|view| view.focused.as_deref())
+                .zip(edit_layout.as_ref()),
         ),
         top,
     };
@@ -320,7 +325,8 @@ fn paint_nodes(
     Ok(top)
 }
 
-/// Each edit box's text label as painted, including its effective scale and named face.
+/// Each edit box's text label as painted, including its effective scale and named face. `edited`
+/// is the focused box and the layout its text painted with.
 fn edit_texts(
     hits: &[HitRegion],
     nodes: &[DrawNode],
@@ -328,6 +334,7 @@ fn edit_texts(
     metrics: TextMetrics,
     font: &assets::RuntimeFontCatalog,
     translate: &dyn Fn(&str) -> Option<std::sync::Arc<str>>,
+    edited: Option<(&str, &Arc<ui::TextLayout>)>,
 ) -> Vec<EditText> {
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     hits.iter()
@@ -357,6 +364,9 @@ fn edit_texts(
                         scale: label.factor(),
                         effect_scale_1024: label.effect_scale_1024(),
                         font: (!std::ptr::eq(face, font)).then(|| name.to_owned()),
+                        layout: edited
+                            .filter(|(key, _)| *key == region.key)
+                            .map(|(_, layout)| Arc::clone(layout)),
                     })
                 }
                 _ => None,

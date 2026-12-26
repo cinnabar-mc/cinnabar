@@ -36,6 +36,20 @@ fn insertion_respects_the_width_predicate_and_cursor_moves_across_lines() {
     assert!(edit.changed());
 }
 
+/// Arrows move the cursor the way they point in Arabic, and on through the lines below.
+#[test]
+fn arrows_follow_arabic_lines_on_screen() {
+    let mut edit = sign("اب\nت");
+    assert_eq!(edit.caret_byte(), 0);
+    for (cursor, byte) in [((0, 1), 2), ((0, 2), 4), ((1, 0), 5), ((1, 1), 7)] {
+        edit.left();
+        assert_eq!((edit.cursor(), edit.caret_byte()), (cursor, byte));
+    }
+    edit.right();
+    edit.right();
+    assert_eq!(edit.cursor(), (0, 2));
+}
+
 #[test]
 fn the_width_predicate_sees_formatting_inherited_from_lines_above() {
     for persist in [false, true] {

@@ -1,258 +1,384 @@
-//! Visual-order caret stepping for text editors.
+//! The one map between logical caret boundaries and visual positions.
 //!
-//! Editors move their caret by byte boundaries, which reads backwards inside
-//! right-to-left runs. This maps each boundary to its visual gap — the same
-//! positions [`TextLayout::first_line_caret_x_64`](crate::TextLayout)
-//! reports — and steps to the adjacent one, so Left always moves visually
-//! left. The analysis runs on the same formatting-stripped character stream
-//! layout uses, so `§` codes never disturb the gaps; BiDi levels come from
-//! the text alone and only order the gaps, so no font metrics are needed.
+//! A line is a row of cells: a character with the marks drawn over it, or half of a lam-alef
+//! ligature. Its text's embedding levels order the cells, and a boundary between two cells takes
+//! the edge of the one at the higher level, so every visual gap holds exactly one boundary.
+//! Caret painting, stepping, hit-testing and selection boxes all read these rows.
 
-use super::TextStyle;
-use super::{bidi, parse};
+use std::{cmp::Reverse, ops::Range};
 
-/// The layout-visible character stream: `§` codes removed and `\r\n`
-/// normalized, exactly as [`parse_bedrock_text_with_sources`] produces it.
-/// `ends` holds each character's source byte end, which also maps caret
-/// bytes inside formatting codes onto the surrounding visual gap.
-struct Stream {
-    chars: Vec<char>,
-    ends: Vec<usize>,
+use sha2::{Digest, Sha256};
+use unicode_bidi::Level;
+
+use super::{
+    GlyphQuad, TextLayout, TextLineAlign, TextStyle, bidi, invisible, parse, shaping, text_prefix,
+};
+
+/// The smallest part of a line a caret moves over.
+#[derive(Clone, Copy, Debug)]
+struct Cell {
+    /// Source bytes from its first character's start to its last one's end.
+    bytes: [usize; 2],
+    level: Level,
+    /// Left and right edges in output 1/64 pixels; zero before a layout places them.
+    edges_64: [i32; 2],
 }
 
-impl Stream {
-    fn new(text: &str) -> Option<Self> {
-        let (spans, ends) =
-            parse::parse_bedrock_text_with_sources(text, usize::MAX, TextStyle::default()).ok()?;
-        let chars: Vec<char> = spans.0.iter().flat_map(|span| span.text.chars()).collect();
-        (chars.len() == ends.len()).then_some(Self { chars, ends })
-    }
-
-    /// The visible-stream boundary for a source byte: the count of characters
-    /// whose source end is at or before it. Bytes inside a `§` code land on
-    /// the gap between the surrounding visible characters.
-    fn boundary(&self, byte: usize) -> usize {
-        self.ends.partition_point(|&end| end <= byte)
-    }
-
-    /// The source byte a visible-stream boundary maps back to: the previous
-    /// character's end, or the text's edges.
-    fn byte(&self, text: &str, boundary: usize) -> usize {
-        match boundary {
-            0 => 0,
-            boundary if boundary == self.ends.len() => text.len(),
-            boundary => self.ends[boundary - 1],
-        }
-    }
-}
-
-/// One line's character range `[first, last)`, where `last` is the newline's
-/// index or the stream's end; boundaries `first..=last` belong to the line.
-type Lines = Vec<(usize, usize)>;
-
-/// The visual-gap machinery shared by stepping and selection collapse.
-struct Visual {
-    stream: Stream,
-    levels: Vec<unicode_bidi::Level>,
-    lines: Lines,
-}
-
-impl Visual {
-    /// `None` when the text cannot be bidirectional, matching the fast path
-    /// callers take for plain left-to-right text.
-    fn new(text: &str) -> Option<Self> {
-        let stream = Stream::new(text)?;
-        if !stream.chars.iter().any(|&c| bidi::rtl_candidate(c)) {
-            return None;
-        }
-        let levels = bidi::levels(&stream.chars)?;
-        let mut lines = Vec::new();
-        let mut first = 0usize;
-        for index in 0..=stream.chars.len() {
-            if index == stream.chars.len() || stream.chars[index] == '\n' {
-                lines.push((first, index));
-                first = index + 1;
-            }
-        }
-        Some(Self {
-            stream,
-            levels,
-            lines,
-        })
-    }
-
-    /// The `(line, gap)` visual-order key of a source byte, or `None` when it
-    /// does not land on a line boundary.
-    fn key(&self, byte: usize) -> Option<(usize, usize)> {
-        let boundary = self.stream.boundary(byte);
-        let line = self
-            .lines
-            .iter()
-            .position(|&(first, last)| boundary >= first && boundary <= last)?;
-        let (first, last) = self.lines[line];
-        let (_, gaps) = line_boundaries(&self.levels, (first, last));
-        gaps.get(boundary - first).copied().map(|gap| (line, gap))
-    }
-
-    /// The visible-stream boundary one visual step `left` of `boundary`, or
-    /// `None` past the text's visual edge.
-    fn step(&self, boundary: usize, left: bool) -> Option<usize> {
-        let line = self
-            .lines
-            .iter()
-            .position(|&(first, last)| boundary >= first && boundary <= last)?;
-        step_in_line(&self.levels, &self.lines, line, boundary, left)
-            .or_else(|| cross_line(&self.levels, &self.lines, line, left))
-    }
-}
-
-/// The byte boundary one visual step `left` of `byte`, or `byte` itself when
-/// the text cannot be bidirectional or no boundary lies further that way.
-/// Multi-line text crosses at each line's visual edge.
-pub fn visual_caret_step(text: &str, byte: usize, left: bool) -> usize {
-    if byte > text.len() || !text.is_char_boundary(byte) {
-        return byte;
-    }
-    let Some(visual) = Visual::new(text) else {
-        return logical_step(text, byte, left);
-    };
-    let boundary = visual.stream.boundary(byte);
-    visual
-        .step(boundary, left)
-        .map(|next| visual.stream.byte(text, next))
-        .unwrap_or(byte)
-}
-
-/// The endpoint of a caret/anchor pair that sits `left` in visual order:
-/// `first` when it precedes `second` visually (or `left` is false and it
-/// follows), falling back to byte order for text without bidirectional runs.
-pub fn visual_selection_edge(text: &str, first: usize, second: usize, left: bool) -> usize {
-    let fallback = || {
-        if left {
-            first.min(second)
-        } else {
-            first.max(second)
-        }
-    };
-    let Some(visual) = Visual::new(text) else {
-        return fallback();
-    };
-    match (visual.key(first), visual.key(second)) {
-        (Some(first_key), Some(second_key)) if first_key != second_key => {
-            if (first_key < second_key) == left {
-                first
-            } else {
-                second
-            }
-        }
-        _ => fallback(),
-    }
-}
-
-/// The in-line visual neighbour of `boundary`, or `None` at the line's visual edge.
-fn step_in_line(
-    levels: &[unicode_bidi::Level],
-    lines: &Lines,
+/// One line's cells in logical order.
+struct Row {
     line: usize,
-    boundary: usize,
-    left: bool,
-) -> Option<usize> {
-    let (first, last) = lines[line];
-    let (_, gaps) = line_boundaries(levels, (first, last));
-    let current = boundary - first;
-    let gap = *gaps.get(current)?;
-    let mut best_gap = if left { usize::MAX } else { 0 };
-    let mut found = false;
-    for (index, &other) in gaps.iter().enumerate() {
-        if index == current || (left && other >= gap) || (!left && other <= gap) {
+    /// The source byte a caret at the line's logical start edits at.
+    start: usize,
+    /// Where an empty line's caret draws.
+    empty_x_64: i32,
+    cells: Vec<Cell>,
+}
+
+impl Row {
+    /// Cell indices from the line's left edge to its right.
+    fn visual_order(&self) -> Vec<usize> {
+        let levels: Vec<Level> = self.cells.iter().map(|cell| cell.level).collect();
+        bidi::visual_order(&levels).unwrap_or_else(|| (0..levels.len()).collect())
+    }
+
+    /// Divides the last cell, a lam-alef ligature, so its alef keeps a boundary of its own.
+    fn split_ligature(&mut self, alef: [usize; 2]) {
+        let Some(lam) = self.cells.last_mut() else {
+            return;
+        };
+        let level = lam.level;
+        let [left, right] = lam.edges_64;
+        let middle = left + (right - left) / 2;
+        let halves = [[left, middle], [middle, right]];
+        lam.edges_64 = halves[usize::from(level.is_rtl())];
+        self.cells.push(Cell {
+            bytes: alef,
+            level,
+            edges_64: halves[usize::from(!level.is_rtl())],
+        });
+    }
+
+    /// Appends the stop of each boundary between, before and after the line's cells.
+    fn push_stops(&self, stops: &mut Vec<CaretStop>) {
+        let Some(last) = self.cells.len().checked_sub(1) else {
+            stops.push(CaretStop {
+                byte: self.start,
+                line: self.line,
+                x_64: self.empty_x_64,
+                gap: 0,
+            });
+            return;
+        };
+        let slots = bidi::slots(&self.visual_order());
+        for boundary in 0..=self.cells.len() {
+            let before = boundary.checked_sub(1);
+            let (cell, trailing) = match before {
+                None => (0, false),
+                Some(before) if before == last => (last, true),
+                Some(before) if self.cells[boundary].level > self.cells[before].level => {
+                    (boundary, false)
+                }
+                Some(before) => (before, true),
+            };
+            // A right-to-left cell leads with its right edge.
+            let right = usize::from(trailing != self.cells[cell].level.is_rtl());
+            stops.push(CaretStop {
+                byte: before.map_or(self.start, |before| self.cells[before].bytes[1]),
+                line: self.line,
+                x_64: self.cells[cell].edges_64[right],
+                gap: slots[cell] + right,
+            });
+        }
+    }
+}
+
+/// `text`'s rows: as `layout` wrapped and placed them, or broken only at newlines without one.
+fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
+    let (spans, ends) =
+        parse::parse_bedrock_text_with_sources(text, text.len(), TextStyle::default())
+            .unwrap_or_default();
+    let characters: Vec<char> = spans.iter().flat_map(|span| span.text.chars()).collect();
+    let levels = bidi::levels(&characters);
+    let glyphs = layout.map(|layout| layout.glyphs_by_source(characters.len()));
+    let empty_x_64 = layout.map_or(0, TextLayout::empty_line_x_64);
+    let row = |line, start| Row {
+        line,
+        start,
+        empty_x_64,
+        cells: Vec::new(),
+    };
+    let mut rows = Vec::new();
+    let mut current = row(0, 0);
+    // Whether the last cell is a ligature whose alef has not come up yet.
+    let mut ligature = false;
+    for (index, &character) in characters.iter().enumerate() {
+        let end = ends[index];
+        if character == '\n' {
+            // Text a line limit dropped has no lines of its own.
+            if layout.is_some_and(|layout| {
+                layout.ellipsized() && current.line + 1 >= usize::from(layout.line_count())
+            }) {
+                break;
+            }
+            let next = row(current.line + 1, end);
+            rows.push(std::mem::replace(&mut current, next));
+            ligature = false;
             continue;
         }
-        let better = if left {
-            other > best_gap
-        } else {
-            other < best_gap
-        };
-        if !found || better {
-            best_gap = other;
-            found = true;
+        if invisible::is_invisible(character) {
+            continue;
         }
+        let bytes = [end - character.len_utf8(), end];
+        let mut attached = shaping::is_arabic_mark(character);
+        let mut edges_64 = [0; 2];
+        let mut joins_alef = false;
+        if let Some(glyphs) = &glyphs {
+            let Some(glyph) = glyphs[index] else {
+                if std::mem::take(&mut ligature) {
+                    current.split_ligature(bytes);
+                }
+                continue;
+            };
+            let line = usize::from(glyph.line);
+            if line > current.line {
+                let next = row(line, index.checked_sub(1).map_or(0, |before| ends[before]));
+                rows.push(std::mem::replace(&mut current, next));
+            }
+            edges_64 = glyph.pen_64;
+            attached &= edges_64[0] == edges_64[1];
+            joins_alef = glyph.codepoint != glyph.resolved_codepoint
+                && shaping::is_lam_alef(glyph.resolved_codepoint);
+        }
+        if let Some(base) = current.cells.last_mut().filter(|_| attached) {
+            base.bytes[1] = end;
+            continue;
+        }
+        ligature = joins_alef;
+        current.cells.push(Cell {
+            bytes,
+            level: levels
+                .as_ref()
+                .map_or_else(Level::ltr, |levels| levels[index]),
+            edges_64,
+        });
     }
-    if !found {
-        return None;
+    // A break nothing follows starts a line only the layout knows about.
+    if let Some(line) = layout.map(|layout| usize::from(layout.line_count()).saturating_sub(1))
+        && line > current.line
+    {
+        let next = row(line, ends.last().copied().unwrap_or_default());
+        rows.push(std::mem::replace(&mut current, next));
     }
-    // Several boundaries can share one visual gap where a direction change
-    // meets a level change; take the nearest boundary, then the earlier one.
-    (first..=last)
-        .zip(&gaps)
-        .filter(|&(_, &other)| other == best_gap)
-        .map(|(at, _)| at)
-        .min_by_key(|&at| (at.abs_diff(boundary), at))
+    rows.push(current);
+    rows
 }
 
-/// The boundary at the adjacent line's visual edge: its right edge moving
-/// left, its left edge moving right. `None` past the first or last line.
-fn cross_line(
-    levels: &[unicode_bidi::Level],
-    lines: &Lines,
-    line: usize,
-    left: bool,
-) -> Option<usize> {
-    let adjacent = if left {
-        line.checked_sub(1)
-    } else {
-        lines.get(line + 1).map(|_| line + 1)
-    }?;
-    let (first, last) = lines[adjacent];
-    let (_, gaps) = line_boundaries(levels, (first, last));
-    let edge = if left {
-        gaps.iter().copied().max()
-    } else {
-        gaps.iter().copied().min()
-    }?;
-    (first..=last)
-        .zip(&gaps)
-        .filter(|&(_, &gap)| gap == edge)
-        .map(|(at, _)| at)
-        .min()
+/// Where a caret at one source boundary draws.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CaretStop {
+    pub byte: usize,
+    pub line: usize,
+    /// In output 1/64 pixels from the layout's left edge.
+    pub x_64: i32,
+    /// The stop's place among its line's, counted from the left.
+    gap: usize,
 }
 
-/// A line's caret boundaries as stream indices `first..=last` and their visual
-/// gap indices. Boundary `j` precedes character `j`; gap `0` is the line's
-/// visual left edge. Each boundary takes the leading edge of the character
-/// after it — the pen start for right-to-left, the pen end for left-to-right —
-/// so direction changes hand the gap to the correct side and every visual
-/// position stays reachable; the last boundary takes the final character's
-/// trailing edge, matching the layout's caret stops.
-fn line_boundaries(
-    levels: &[unicode_bidi::Level],
-    (first, last): (usize, usize),
-) -> (Vec<usize>, Vec<usize>) {
-    let count = last - first;
-    let boundaries: Vec<usize> = (first..=last).collect();
-    if count == 0 {
-        return (boundaries, vec![0]);
+/// Every caret boundary of a text.
+#[derive(Clone, Debug)]
+pub struct CaretMap {
+    /// In source order, and never empty.
+    stops: Vec<CaretStop>,
+    /// The text opens right to left, so leaving a line on its left leads to the next one.
+    rtl: bool,
+}
+
+impl CaretMap {
+    /// The boundaries of text nothing has laid out: it breaks only at newlines and every `x_64`
+    /// is zero, but the visual order is the painted one.
+    fn unpainted(text: &str) -> Self {
+        Self::new(rows(text, None))
     }
-    let line_levels = &levels[first..last];
-    // `order[visual] = logical`; caret gaps index visual slots, so invert it.
-    let mut slots = vec![0usize; count];
-    match bidi::visual_order(line_levels) {
-        Some(order) => {
-            for (visual, &logical) in order.iter().enumerate() {
-                slots[logical] = visual;
+
+    fn new(rows: Vec<Row>) -> Self {
+        // Only a left-to-right paragraph has characters at level zero.
+        let rtl = rows
+            .iter()
+            .find(|row| !row.cells.is_empty())
+            .is_some_and(|row| row.cells.iter().all(|cell| cell.level.number() > 0));
+        let mut stops: Vec<CaretStop> = Vec::new();
+        for row in rows {
+            // A word chopped across lines shares one boundary: its caret starts the new line.
+            stops.pop_if(|stop| stop.byte == row.start);
+            row.push_stops(&mut stops);
+        }
+        Self { stops, rtl }
+    }
+
+    /// Orders stops as arrow keys visit them: by line, then from the left. Lines count backwards
+    /// in right-to-left text, where moving left reads on.
+    fn place(&self, stop: &CaretStop) -> (usize, usize) {
+        let line = if self.rtl {
+            usize::MAX - stop.line
+        } else {
+            stop.line
+        };
+        (line, stop.gap)
+    }
+
+    /// The caret at `byte`. Bytes inside a formatting code, after an invisible character or
+    /// between a letter and its marks keep the stop before them.
+    pub fn stop(&self, byte: usize) -> CaretStop {
+        let after = self.stops.partition_point(|stop| stop.byte <= byte);
+        self.stops[after.saturating_sub(1)]
+    }
+
+    /// The boundary on the first line nearest `x_64`.
+    pub fn nearest(&self, x_64: i32) -> usize {
+        self.stops
+            .iter()
+            .filter(|stop| stop.line == 0)
+            .min_by_key(|stop| {
+                let distance = (i64::from(stop.x_64) - i64::from(x_64)).abs();
+                (distance, Reverse(stop.x_64), stop.byte)
+            })
+            .map_or(0, |stop| stop.byte)
+    }
+
+    /// The boundary one gap to the `left` (or right) of `byte`, crossing to the adjacent line at
+    /// a line's edge; `byte` itself at the text's.
+    fn step(&self, byte: usize, left: bool) -> usize {
+        let from = self.place(&self.stop(byte));
+        let stops = self.stops.iter();
+        let next = if left {
+            stops
+                .filter(|stop| self.place(stop) < from)
+                .max_by_key(|stop| self.place(stop))
+        } else {
+            stops
+                .filter(|stop| self.place(stop) > from)
+                .min_by_key(|stop| self.place(stop))
+        };
+        next.map_or(byte, |stop| stop.byte)
+    }
+}
+
+impl TextLayout {
+    /// Whether this layout was made from `text`.
+    pub fn lays_out(&self, text: &str) -> bool {
+        let text = text_prefix(text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
+        self.key.content_sha256 == <[u8; 32]>::from(Sha256::digest(text.as_bytes()))
+    }
+
+    /// Every caret boundary of `text`, the unparsed text this layout was made from.
+    pub fn carets(&self, text: &str) -> CaretMap {
+        CaretMap::new(rows(
+            text_prefix(text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES),
+            Some(self),
+        ))
+    }
+
+    /// Boxes covering the advances of the characters in the byte range `bytes` of `text`, the
+    /// unparsed text this layout was made from: one per run of neighbours on a line, as `[left,
+    /// top, right, bottom]` in output 1/64 pixels spanning the line box vertically, in reading
+    /// order from the top left. Formatting codes draw no glyphs, so they add no box.
+    pub fn range_boxes_64(&self, text: &str, bytes: Range<usize>) -> Vec<[i32; 4]> {
+        let mut boxes = Vec::new();
+        if bytes.is_empty() {
+            return boxes;
+        }
+        let text = text_prefix(text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
+        for row in rows(text, Some(self)) {
+            let Some([top, bottom]) = self.line_box_64(row.line) else {
+                continue;
+            };
+            let mut run: Option<[i32; 2]> = None;
+            for cell in row.visual_order() {
+                let Cell {
+                    bytes: [start, end],
+                    edges_64: [left, right],
+                    ..
+                } = row.cells[cell];
+                if start < bytes.end && end > bytes.start {
+                    run = Some(
+                        run.map_or([left, right], |[from, to]| [from.min(left), to.max(right)]),
+                    );
+                } else if let Some([left, right]) = run.take() {
+                    boxes.push([left, top, right, bottom]);
+                }
+            }
+            boxes.extend(run.map(|[left, right]| [left, top, right, bottom]));
+        }
+        boxes
+    }
+
+    /// Line `line`'s top and bottom in output 1/64 pixels, also for the empty line after a last
+    /// break that the layout itself leaves out.
+    pub fn line_box_64(&self, line: usize) -> Option<[i32; 2]> {
+        self.line_rows.row_64(u16::try_from(line).ok()?)
+    }
+
+    /// The glyph drawn for each of `count` formatting-stripped characters.
+    fn glyphs_by_source(&self, count: usize) -> Vec<Option<&GlyphQuad>> {
+        let mut glyphs = vec![None; count];
+        for (glyph, source) in self.glyphs.iter().zip(&self.source_indices) {
+            if let Some(slot) = source.and_then(|source| glyphs.get_mut(source)) {
+                *slot = Some(glyph);
             }
         }
-        None => slots
-            .iter_mut()
-            .enumerate()
-            .for_each(|(at, slot)| *slot = at),
+        glyphs
     }
-    let odd = |index: usize| usize::from(levels[first + index].number() % 2 == 1);
-    let mut gaps = Vec::with_capacity(count + 1);
-    for index in 0..count {
-        gaps.push(slots[index] + odd(index));
+
+    /// Where alignment puts the pen of a line without glyphs.
+    fn empty_line_x_64(&self) -> i32 {
+        let width_64 = i32::try_from(self.key.width_64).unwrap_or(i32::MAX);
+        match self.key.wrap.align {
+            TextLineAlign::Left => 0,
+            TextLineAlign::Center => width_64 / 2,
+            TextLineAlign::Right => width_64,
+        }
     }
-    gaps.push(slots[count - 1] + 1 - odd(count - 1));
-    (boundaries, gaps)
+}
+
+/// `text`'s boundaries as `painted` drew them when it still lays out that text, else by newline.
+fn map(text: &str, painted: Option<&TextLayout>) -> CaretMap {
+    match painted.filter(|layout| layout.lays_out(text)) {
+        Some(layout) => layout.carets(text),
+        None => CaretMap::unpainted(text),
+    }
+}
+
+/// The byte boundary one visual step `left` (or right) of `byte`, or `byte` itself when no
+/// boundary lies further that way. `painted`, the text's last layout, keeps steps on its wrapped
+/// lines; text without right-to-left characters steps by character.
+pub fn visual_caret_step(
+    text: &str,
+    byte: usize,
+    left: bool,
+    painted: Option<&TextLayout>,
+) -> usize {
+    if !text.is_char_boundary(byte) {
+        return byte;
+    }
+    if !bidi::may_be_bidirectional(text) {
+        return logical_step(text, byte, left);
+    }
+    map(text, painted).step(byte, left)
+}
+
+/// Whichever end of a selection sits further `left` (or right) on screen.
+pub fn visual_selection_edge(
+    text: &str,
+    ends: [usize; 2],
+    left: bool,
+    painted: Option<&TextLayout>,
+) -> usize {
+    let [first, second] = [ends[0].min(ends[1]), ends[0].max(ends[1])];
+    let forward = !bidi::may_be_bidirectional(text) || {
+        let map = map(text, painted);
+        map.place(&map.stop(first)) <= map.place(&map.stop(second))
+    };
+    if forward == left { first } else { second }
 }
 
 /// The previous or next character boundary, ignoring visual order.
@@ -271,83 +397,5 @@ fn logical_step(text: &str, byte: usize, left: bool) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ltr_text_steps_by_characters() {
-        assert_eq!(visual_caret_step("abc", 1, true), 0);
-        assert_eq!(visual_caret_step("abc", 1, false), 2);
-        assert_eq!(visual_caret_step("abc", 0, true), 0);
-        assert_eq!(visual_caret_step("abc", 3, false), 3);
-        // Newlines behave like any other character boundary.
-        assert_eq!(visual_caret_step("ab\ncd", 3, true), 2);
-        assert_eq!(visual_caret_step("ab\ncd", 2, false), 3);
-    }
-
-    #[test]
-    fn rtl_run_steps_against_logical_order() {
-        // "اب": bytes 0..2 alef, 2..4 beh; visual order is beh then alef.
-        assert_eq!(visual_caret_step("اب", 4, false), 2);
-        assert_eq!(visual_caret_step("اب", 2, true), 4);
-        assert_eq!(visual_caret_step("اب", 0, true), 2);
-        assert_eq!(visual_caret_step("اب", 4, true), 4);
-        assert_eq!(visual_caret_step("اب", 0, false), 0);
-    }
-
-    #[test]
-    fn mixed_text_steps_through_visual_positions() {
-        // "x اب": bytes 0 'x', 1 ' ', 2..4 alef, 4..6 beh. Visual order is
-        // x, space, beh, alef, so Right visits byte ends 1, 6, 4, 2.
-        assert_eq!(visual_caret_step("x اب", 6, true), 1);
-        assert_eq!(visual_caret_step("x اب", 1, false), 6);
-        assert_eq!(visual_caret_step("x اب", 6, false), 4);
-        assert_eq!(visual_caret_step("x اب", 4, false), 2);
-        assert_eq!(visual_caret_step("x اب", 2, false), 2);
-        assert_eq!(visual_caret_step("x اب", 4, true), 6);
-        assert_eq!(visual_caret_step("x اب", 6, true), 1);
-        assert_eq!(visual_caret_step("x اب", 2, true), 4);
-    }
-
-    #[test]
-    fn line_edges_cross_to_the_adjacent_visual_edge() {
-        // An RTL line above an LTR one: leaving the LTR line's start lands on
-        // the RTL line's right edge, its logical start.
-        assert_eq!(visual_caret_step("اب\ncd", 5, true), 0);
-        // Byte 4 is the RTL line's visual left edge, so Right steps into the
-        // line first: middle, right edge, then across to the LTR line.
-        assert_eq!(visual_caret_step("اب\ncd", 4, false), 2);
-        assert_eq!(visual_caret_step("اب\ncd", 2, false), 0);
-        assert_eq!(visual_caret_step("اب\ncd", 0, false), 5);
-    }
-
-    #[test]
-    fn formatting_codes_do_not_disturb_visual_gaps() {
-        // "§c" is a color code: the visible stream is "x اب" as above, so the
-        // caret steps across it as if the code were not there. Bytes: §(0..2)
-        // c(2..3) x(3..4) ' '(4..5) ا(5..7) ب(7..9).
-        let text = "§cx اب";
-        assert_eq!(visual_caret_step(text, 9, true), 4);
-        assert_eq!(visual_caret_step(text, 4, false), 9);
-        assert_eq!(visual_caret_step(text, 7, false), 5);
-        // Byte 5 is the visual right edge of the RTL run: Right stays put.
-        assert_eq!(visual_caret_step(text, 5, false), 5);
-        // A caret byte inside the code still lands on a real boundary: Right
-        // from the gap before 'x' ends after it, past the invisible code.
-        assert_eq!(visual_caret_step(text, 2, false), 4);
-        assert_eq!(visual_caret_step(text, 2, true), 2);
-    }
-
-    #[test]
-    fn selection_edge_follows_visual_order() {
-        // In "x اب" byte 4 sits visually left of byte 2 even though it is the
-        // higher byte: the RTL run's logical end is its visual start.
-        assert_eq!(visual_selection_edge("x اب", 4, 2, true), 4);
-        assert_eq!(visual_selection_edge("x اب", 4, 2, false), 2);
-        assert_eq!(visual_selection_edge("x اب", 1, 6, true), 1);
-        assert_eq!(visual_selection_edge("x اب", 1, 6, false), 6);
-        // Without bidirectional text the byte order decides.
-        assert_eq!(visual_selection_edge("abc", 1, 2, true), 1);
-        assert_eq!(visual_selection_edge("abc", 2, 1, false), 2);
-    }
-}
+#[path = "caret_tests.rs"]
+mod tests;
