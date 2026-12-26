@@ -20,19 +20,45 @@ pub(super) struct BiomeFogRoutes {
 /// Direct fields are resolved after the stack selects its default fog.
 #[derive(Default)]
 struct BiomeFogRoute {
-    named: Option<FogProfile>,
+    base_identifier: Option<Box<str>>,
+    inherited: Option<FogProfile>,
     air_color: Option<u32>,
     water_color: Option<u32>,
     water_distance: Option<f32>,
 }
 
 impl BiomeFogRoute {
-    /// Direct colors use the active default's range without its transition.
-    fn resolve(self, default: Option<&FogProfile>) -> FogProfile {
+    /// Inheriting identifiers override the biome's direct fields one medium at a time.
+    fn resolve(self, fogs: &Profiles, default: Option<&FogProfile>) -> Option<FogProfile> {
+        let base = self.base_identifier.as_ref().and_then(|id| fogs.get(id));
+        let lower = if self.air_color.is_some()
+            || self.water_color.is_some()
+            || self.water_distance.is_some()
+        {
+            Some(self.direct_profile(base, default))
+        } else {
+            base.cloned()
+        };
+        let Some(mut profile) = self.inherited else {
+            return lower;
+        };
+        if let Some(lower) = lower {
+            inherit_media(&mut profile, &lower.distances);
+        }
+        Some(profile)
+    }
+
+    /// Direct fields rebuild only air and water. A new water color resets the range.
+    fn direct_profile(
+        &self,
+        base: Option<&FogProfile>,
+        default: Option<&FogProfile>,
+    ) -> FogProfile {
         let mut direct = Vec::new();
-        if let Some(rgb8) = self.air_color {
-            let mut air = default
-                .and_then(|fog| fog.distance(FogMedium::Air))
+        let air = base.and_then(|fog| fog.distance(FogMedium::Air));
+        if let Some(rgb8) = self.air_color.or_else(|| air.map(|distance| distance.rgb8)) {
+            let mut air = air
+                .or_else(|| default.and_then(|fog| fog.distance(FogMedium::Air)))
                 .unwrap_or(FogDistance {
                     medium: FogMedium::Air,
                     mode: FogDistanceMode::RenderRelative,
@@ -45,9 +71,12 @@ impl BiomeFogRoute {
             air.transition = None;
             direct.push(air);
         }
-        if self.water_color.is_some() || self.water_distance.is_some() {
-            let mut water = default
-                .and_then(|fog| fog.distance(FogMedium::Water))
+        let water = base
+            .filter(|_| self.water_color.is_none())
+            .and_then(|fog| fog.distance(FogMedium::Water));
+        if water.is_some() || self.water_color.is_some() || self.water_distance.is_some() {
+            let mut water = water
+                .or_else(|| default.and_then(|fog| fog.distance(FogMedium::Water)))
                 .unwrap_or(FogDistance {
                     medium: FogMedium::Water,
                     mode: FogDistanceMode::Fixed,
@@ -64,21 +93,16 @@ impl BiomeFogRoute {
             water.transition = None;
             direct.push(water);
         }
-        if let Some(mut profile) = self.named {
-            inherit_media(&mut profile, &direct);
-            profile
-        } else {
-            // Anonymous profiles receive a collision-free name on registration.
-            FogProfile {
-                identifier: Box::default(),
-                distances: direct.into_boxed_slice(),
-            }
+        // Anonymous profiles receive a collision-free name on registration.
+        FogProfile {
+            identifier: Box::default(),
+            distances: direct.into_boxed_slice(),
         }
     }
 }
 
 impl BiomeFogRoutes {
-    /// Each entry replaces the previous route unless it explicitly inherits missing media.
+    /// A replacement identifier resets both the direct fields and the inherited layers.
     pub(super) fn overlay(&mut self, root: &Value, fogs: &Profiles) {
         let Some(entries) = root["biomes"].as_object() else {
             return;
@@ -104,18 +128,24 @@ impl BiomeFogRoutes {
             }
             if let Some(id) = entry["fog_identifier"].as_str() {
                 // Replacement clears the previous route even when lookup fails.
-                if entry["inherit_from_prior_fog"].as_bool() != Some(true) {
+                let inherit = entry["inherit_from_prior_fog"].as_bool() == Some(true);
+                if !inherit {
                     self.by_biome.remove(&key);
                 }
-                let Some(mut profile) = fogs.get(id).cloned() else {
+                let Some(profile) = fogs.get(id) else {
                     unresolved += 1;
                     continue;
                 };
                 let route = self.by_biome.entry(key).or_default();
-                if let Some(prior) = &route.named {
+                if !inherit {
+                    route.base_identifier = Some(profile.identifier.clone());
+                    continue;
+                }
+                let mut profile = profile.clone();
+                if let Some(prior) = &route.inherited {
                     inherit_media(&mut profile, &prior.distances);
                 }
-                route.named = Some(profile);
+                route.inherited = Some(profile);
                 continue;
             }
             let air = fog_rgb(&entry["fog_color"]);
@@ -126,7 +156,11 @@ impl BiomeFogRoutes {
                 .filter(|value| value.is_finite());
             if air.is_some() || water.is_some() || distance.is_some() {
                 let route = self.by_biome.entry(key).or_default();
-                route.named = None;
+                // A biome retains its base identifier. The table default does not.
+                if name == "default" {
+                    route.base_identifier = None;
+                }
+                route.inherited = None;
                 route.air_color = air.or(route.air_color);
                 route.water_color = water.or(route.water_color);
                 route.water_distance = distance.or(route.water_distance);
@@ -150,7 +184,7 @@ impl BiomeFogRoutes {
         let default = self
             .by_biome
             .remove("default")
-            .map(|route| route.resolve(None));
+            .and_then(|route| route.resolve(fogs, None));
         let fallback = default_overrides(
             default.as_ref(),
             fogs.get(DEFAULT_FOG),
@@ -172,7 +206,7 @@ impl BiomeFogRoutes {
             let routed = self
                 .by_biome
                 .remove(name)
-                .map(|route| route.resolve(default.as_ref().or_else(|| fogs.get(DEFAULT_FOG))));
+                .and_then(|route| route.resolve(fogs, default.as_ref()));
             let Some(mut profile) = routed.or_else(|| fogs.get(&biome.fog_identifier).cloned())
             else {
                 continue;

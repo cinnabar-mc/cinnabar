@@ -114,8 +114,8 @@ id = "rendering-resource-pack-fog"
 kind = "unverified"
 gate = "P2.7-ATMOSPHERE"
 paths = ["crates/client-packs/src/reload_environment/fog.rs"]
-summary = "Live resource pack fog overrides and the fallback to startup defaults for omitted media lack a matched Bedrock capture."
-closes_when = "Paired captures match with a pack that overrides air fog and omits water and weather."
+summary = "Resource pack fog overrides and startup defaults for omitted media lack live comparisons, including the vanilla biome table used for base game versions before 1.21.40."
+closes_when = "Paired captures match for partial fog overrides with and without the legacy vanilla table."
 
 [[gap]]
 id = "rendering-encoded-fog"

@@ -33,6 +33,7 @@ fn base() -> AtmosphereTextureAssets {
         "description":{"identifier":"minecraft:fog_default"},
         "distance":{
             "air":{"fog_start":0.5,"fog_end":1,"fog_color":"#112233","render_distance_type":"render"},
+            "water":{"fog_start":0,"fog_end":60,"fog_color":"#44aff5","render_distance_type":"fixed"},
             "weather":{"fog_start":0.25,"fog_end":0.5,"fog_color":"#778899","render_distance_type":"render"}
         }
     }})).unwrap();
@@ -216,7 +217,7 @@ fn legacy_default_fills_missing_media_without_replacing_named_or_server_fog() {
 }
 
 #[test]
-fn direct_fog_fields_replace_lower_identifiers_and_keep_named_profiles_intact() {
+fn direct_fields_replace_the_table_default_but_keep_the_biome_air_range() {
     let lower = br#"{"biomes":{
         "default":{"fog_identifier":"test:red"},
         "plains":{"fog_identifier":"test:red"}
@@ -232,11 +233,15 @@ fn direct_fog_fields_replace_lower_identifiers_and_keep_named_profiles_intact() 
     let prepared = prepare_atmosphere(&packs, &base());
     let sample =
         |biome, medium, server: &[&str]| frame(&prepared, biome, medium, 160.0, 0.0, server);
-    for biome in ["minecraft:desert", "minecraft:plains"] {
-        let air = sample(biome, CameraMedium::Air, &[]);
-        assert_eq!(air.fog_color(), [0.0, 0.0, 1.0]);
-        assert_eq!((air.fog_start(), air.fog_end()), (0.92 * 160.0, 160.0));
-    }
+    let desert = sample("minecraft:desert", CameraMedium::Air, &[]);
+    assert_eq!(desert.fog_color(), [0.0, 0.0, 1.0]);
+    assert_eq!(
+        (desert.fog_start(), desert.fog_end()),
+        (0.92 * 160.0, 160.0)
+    );
+    let plains = sample("minecraft:plains", CameraMedium::Air, &[]);
+    assert_eq!(plains.fog_color(), [1.0, 0.0, 0.0]);
+    assert_eq!((plains.fog_start(), plains.fog_end()), (-2.0, 24.0));
     let water = sample("minecraft:plains", CameraMedium::Water, &[]);
     assert_eq!(water.fog_color(), [1.0, 0.0, 1.0]);
     assert_eq!((water.fog_start(), water.fog_end()), (0.0, 18.0));
@@ -245,9 +250,82 @@ fn direct_fog_fields_replace_lower_identifiers_and_keep_named_profiles_intact() 
         7.0
     );
     assert_eq!(
-        sample("minecraft:plains", CameraMedium::Air, &["test:red"]).fog_end(),
+        sample("minecraft:desert", CameraMedium::Air, &["test:red"]).fog_end(),
         24.0
     );
+}
+
+#[test]
+fn direct_biome_colors_keep_only_base_air_and_water_before_later_inheritance() {
+    let mixed = br##"{"minecraft:fog_settings":{
+        "description":{"identifier":"test:mixed"},
+        "distance":{
+            "air":{"fog_start":3,"fog_end":32,"fog_color":"#ffffff","render_distance_type":"fixed"},
+            "water":{"fog_start":2,"fog_end":9,"fog_color":"#ffffff","render_distance_type":"fixed"},
+            "weather":{"fog_start":1,"fog_end":12,"fog_color":"#ffffff","render_distance_type":"fixed"}
+        }
+    }}"##;
+    let lower = br#"{"biomes":{
+        "default":{"fog_identifier":"test:water"},
+        "plains":{"fog_identifier":"test:mixed"},
+        "desert":{"fog_identifier":"test:mixed"}
+    }}"#;
+    let inherit = br#"{"biomes":{
+        "plains":{"fog_identifier":"test:water","inherit_from_prior_fog":true},
+        "desert":{"fog_identifier":"test:red","inherit_from_prior_fog":true}
+    }}"#;
+    let colors = br##"{"biomes":{
+        "plains":{"fog_color":"#0000ff"},
+        "desert":{"water_fog_color":"#00ffff"}
+    }}"##;
+    let definitions = [
+        ("biomes_client.json", lower.as_slice()),
+        ("fogs/mixed.json", mixed),
+        ("fogs/red.json", RED),
+    ];
+    let ids = [("biomes_client.json", inherit.as_slice())];
+    let direct = [("biomes_client.json", colors.as_slice())];
+    let base = base();
+    for (layers, inherited) in [
+        ([definitions.as_slice(), &ids, &direct], false),
+        ([definitions.as_slice(), &direct, &ids], true),
+    ] {
+        let prepared = prepare_atmosphere(&stack(&layers), &base);
+        let sample = |biome, medium, rain| frame(&prepared, biome, medium, 160.0, rain, &[]);
+        let air = sample("minecraft:plains", CameraMedium::Air, 0.0);
+        assert_eq!(air.fog_color(), [0.0, 0.0, 1.0]);
+        assert_eq!((air.fog_start(), air.fog_end()), (3.0, 32.0));
+        let rain = sample("minecraft:plains", CameraMedium::Air, 1.0);
+        assert_eq!((rain.fog_start(), rain.fog_end()), (40.0, 80.0));
+        let water = sample("minecraft:desert", CameraMedium::Water, 0.0);
+        assert_eq!(water.fog_color(), [0.0, 1.0, 1.0]);
+        assert_eq!((water.fog_start(), water.fog_end()), (1.0, 7.0));
+        let plains = sample("minecraft:plains", CameraMedium::Water, 0.0);
+        let desert = sample("minecraft:desert", CameraMedium::Air, 0.0);
+        if inherited {
+            assert_eq!((plains.fog_start(), plains.fog_end()), (1.0, 7.0));
+            assert_eq!((desert.fog_start(), desert.fog_end()), (-2.0, 24.0));
+        } else {
+            assert_eq!((plains.fog_start(), plains.fog_end()), (2.0, 9.0));
+            assert_eq!((desert.fog_start(), desert.fog_end()), (3.0, 32.0));
+        }
+    }
+}
+
+#[test]
+fn direct_water_color_without_a_table_default_uses_the_legacy_range() {
+    let colors = br##"{"biomes":{"plains":{"water_fog_color":"#0000ff"}}}"##;
+    let prepared = prepare_atmosphere(&view(&[("biomes_client.json", colors)]), &base());
+    let water = frame(
+        &prepared,
+        "minecraft:plains",
+        CameraMedium::Water,
+        160.0,
+        0.0,
+        &[],
+    );
+    assert_eq!(water.fog_color(), [0.0, 0.0, 1.0]);
+    assert_eq!((water.fog_start(), water.fog_end()), (0.0, 15.0));
 }
 
 #[test]
