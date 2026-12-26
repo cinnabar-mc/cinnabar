@@ -2,28 +2,19 @@
 
 use bevy::{
     app::{App, SubApp},
-    ecs::schedule::{
-        MainThreadExecutor, MultiThreadedExecutor, Schedules, SingleThreadedExecutor,
-        SystemExecutor,
-    },
-    render::{Render, RenderApp, renderer::SerialRenderExecutor},
+    ecs::schedule::{Schedules, SingleThreadedExecutor, SystemExecutor},
+    render::{RenderApp, renderer::SerialRenderExecutor},
 };
 
 /// Minimizes schedule task wake-ups while preserving Apple surface work's UI-thread dispatch.
 /// Call after plugins have added their schedules and before pipelined-rendering cleanup.
 pub(super) fn configure_frame_schedule_executors(app: &mut App) {
-    let needs_ui_dispatch = cfg!(any(target_os = "macos", target_os = "ios"))
-        && app.world().contains_resource::<MainThreadExecutor>();
     run_schedules_on_one_thread(app.main_mut(), SingleThreadedExecutor::new);
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-        // The serial render executor is single-threaded too, and also lets render systems record
-        // into the frame's one command encoder instead of finishing an encoder each.
+        // The serial render executor runs sendable and exclusive render systems inline in one
+        // shared frame command encoder, while dispatching non-send surface systems to
+        // MainThreadExecutor when pipelined rendering runs on another thread.
         run_schedules_on_one_thread(render_app, SerialRenderExecutor::new);
-        // Pipelined rendering moves Render to its own thread. Only the parallel
-        // executor sends NonSend surface systems back through MainThreadExecutor.
-        if needs_ui_dispatch && let Some(schedule) = render_app.get_schedule_mut(Render) {
-            schedule.set_executor(MultiThreadedExecutor::new());
-        }
     }
 }
 
@@ -45,10 +36,11 @@ mod tests {
     use bevy::{
         app::Update,
         ecs::{
-            schedule::{Schedule, ScheduleLabel},
+            schedule::{MainThreadExecutor, Schedule, ScheduleLabel},
             system::NonSendMarker,
         },
         prelude::{IntoScheduleConfigs, ResMut, Resource},
+        render::Render,
     };
     use std::thread::{self, ThreadId};
 
@@ -143,7 +135,6 @@ mod tests {
         assert_eq!(world.resource::<PendingCommandBuffers>().len(), 1);
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     #[test]
     fn pipelined_surface_work_returns_to_the_ui_owner_on_each_frame() {
         let owner = thread::current().id();

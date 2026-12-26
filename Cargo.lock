@@ -741,7 +741,7 @@ dependencies = [
 [[package]]
 name = "bevy"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_internal",
  "tracing",
@@ -750,7 +750,7 @@ dependencies = [
 [[package]]
 name = "bevy_a11y"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "accesskit",
  "bevy_app",
@@ -762,7 +762,7 @@ dependencies = [
 [[package]]
 name = "bevy_android"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "android-activity",
 ]
@@ -770,12 +770,12 @@ dependencies = [
 [[package]]
 name = "bevy_annotations"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 
 [[package]]
 name = "bevy_anti_alias"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -797,7 +797,7 @@ dependencies = [
 [[package]]
 name = "bevy_app"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_derive",
  "bevy_ecs",
@@ -817,7 +817,7 @@ dependencies = [
 [[package]]
 name = "bevy_asset"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "async-broadcast",
  "async-channel",
@@ -857,7 +857,7 @@ dependencies = [
 [[package]]
 name = "bevy_asset_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "proc-macro2",
@@ -868,7 +868,7 @@ dependencies = [
 [[package]]
 name = "bevy_camera"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -893,7 +893,7 @@ dependencies = [
 [[package]]
 name = "bevy_clipboard"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "arboard",
  "bevy_app",
@@ -908,7 +908,7 @@ dependencies = [
 [[package]]
 name = "bevy_color"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_curve",
  "bevy_math",
@@ -924,7 +924,7 @@ dependencies = [
 [[package]]
 name = "bevy_core_pipeline"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -954,7 +954,7 @@ dependencies = [
 [[package]]
 name = "bevy_curve"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "approx",
  "bevy_math",
@@ -968,7 +968,7 @@ dependencies = [
 [[package]]
 name = "bevy_derive"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "quote",
@@ -978,7 +978,7 @@ dependencies = [
 [[package]]
 name = "bevy_diagnostic"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "atomic-waker",
  "bevy_app",
@@ -994,7 +994,7 @@ dependencies = [
 [[package]]
 name = "bevy_ecs"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "arrayvec",
  "bevy_ecs_macros",
@@ -1024,7 +1024,7 @@ dependencies = [
 [[package]]
 name = "bevy_ecs_macro_logic"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "proc-macro2",
@@ -1035,7 +1035,7 @@ dependencies = [
 [[package]]
 name = "bevy_ecs_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_ecs_macro_logic",
  "bevy_macro_utils",
@@ -1047,7 +1047,7 @@ dependencies = [
 [[package]]
 name = "bevy_encase_derive"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "encase_derive_impl",
@@ -1056,7 +1056,7 @@ dependencies = [
 [[package]]
 name = "bevy_extract"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_camera",
@@ -1073,7 +1073,7 @@ dependencies = [
 [[package]]
 name = "bevy_extract_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "proc-macro2",
@@ -1084,12 +1084,12 @@ dependencies = [
 [[package]]
 name = "bevy_fuzzy"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 
 [[package]]
 name = "bevy_gilrs"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1105,7 +1105,7 @@ dependencies = [
 [[package]]
 name = "bevy_gizmos"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1129,7 +1129,7 @@ dependencies = [
 [[package]]
 name = "bevy_gizmos_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "quote",
@@ -1139,7 +1139,7 @@ dependencies = [
 [[package]]
 name = "bevy_image"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1168,7 +1168,7 @@ dependencies = [
 [[package]]
 name = "bevy_input"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1184,7 +1184,7 @@ dependencies = [
 [[package]]
 name = "bevy_input_focus"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_camera",
@@ -1200,7 +1200,7 @@ dependencies = [
 [[package]]
 name = "bevy_internal"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_a11y",
  "bevy_android",
@@ -1246,7 +1246,7 @@ dependencies = [
 [[package]]
 name = "bevy_light"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1272,7 +1272,7 @@ dependencies = [
 [[package]]
 name = "bevy_log"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "android_log-sys",
  "bevy_app",
@@ -1290,7 +1290,7 @@ dependencies = [
 [[package]]
 name = "bevy_macro_utils"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1301,7 +1301,7 @@ dependencies = [
 [[package]]
 name = "bevy_material"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_asset",
  "bevy_derive",
@@ -1323,7 +1323,7 @@ dependencies = [
 [[package]]
 name = "bevy_material_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "quote",
@@ -1333,7 +1333,7 @@ dependencies = [
 [[package]]
 name = "bevy_math"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "approx",
  "bevy_reflect",
@@ -1349,7 +1349,7 @@ dependencies = [
 [[package]]
 name = "bevy_mesh"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1382,7 +1382,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -1425,7 +1425,7 @@ dependencies = [
 [[package]]
 name = "bevy_platform"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bytemuck",
  "critical-section",
@@ -1447,7 +1447,7 @@ dependencies = [
 [[package]]
 name = "bevy_post_process"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1474,12 +1474,12 @@ dependencies = [
 [[package]]
 name = "bevy_ptr"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 
 [[package]]
 name = "bevy_reflect"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "assert_type_match",
  "bevy_annotations",
@@ -1506,7 +1506,7 @@ dependencies = [
 [[package]]
 name = "bevy_reflect_derive"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "indexmap",
@@ -1519,7 +1519,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "async-channel",
  "async-lock",
@@ -1579,7 +1579,7 @@ dependencies = [
 [[package]]
 name = "bevy_render_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "proc-macro2",
@@ -1590,7 +1590,7 @@ dependencies = [
 [[package]]
 name = "bevy_shader"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_asset",
  "bevy_ecs",
@@ -1608,7 +1608,7 @@ dependencies = [
 [[package]]
 name = "bevy_shape"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "arrayvec",
  "bevy_math",
@@ -1623,7 +1623,7 @@ dependencies = [
 [[package]]
 name = "bevy_state"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1638,7 +1638,7 @@ dependencies = [
 [[package]]
 name = "bevy_state_macros"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_macro_utils",
  "quote",
@@ -1648,7 +1648,7 @@ dependencies = [
 [[package]]
 name = "bevy_tasks"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "async-channel",
  "async-executor",
@@ -1666,7 +1666,7 @@ dependencies = [
 [[package]]
 name = "bevy_time"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1680,7 +1680,7 @@ dependencies = [
 [[package]]
 name = "bevy_transform"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -1697,7 +1697,7 @@ dependencies = [
 [[package]]
 name = "bevy_utils"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "async-channel",
  "bevy_platform",
@@ -1709,7 +1709,7 @@ dependencies = [
 [[package]]
 name = "bevy_window"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "bevy_app",
  "bevy_color",
@@ -1726,7 +1726,7 @@ dependencies = [
 [[package]]
 name = "bevy_winit"
 version = "0.20.0-dev"
-source = "git+https://github.com/cinnabar-mc/bevy?rev=1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a#1d5e0a4b6fc8612fb43b8eacfdf6780ba9cd588a"
+source = "git+https://github.com/cinnabar-mc/bevy?rev=9a6949e22f6f488a58794bc155914f469bae2c12#9a6949e22f6f488a58794bc155914f469bae2c12"
 dependencies = [
  "accesskit",
  "accesskit_winit",
