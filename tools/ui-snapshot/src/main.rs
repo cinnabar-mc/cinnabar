@@ -16,17 +16,18 @@ use std::path::PathBuf;
 /// Parses the small CLI and reports missing local fixtures without emitting a fake image.
 fn main() {
     init_logging();
-    if let Err(message) = run() {
+    if let Err(message) = run(std::env::args().skip(1)) {
         eprintln!("{message}");
         std::process::exit(1);
     }
 }
 
 /// Lists fixtures or writes a PNG and its viewport/backend metadata beside it.
-fn run() -> Result<(), String> {
-    let mut args = std::env::args().skip(1);
+fn run(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut name = None;
     let mut out = None;
+    let mut calibration_font = false;
+    let mut dump_rects = None;
     let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.local/assets/compiled");
     let mut list = false;
     let mut panel = None;
@@ -37,6 +38,12 @@ fn run() -> Result<(), String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--list" => list = true,
+            "--calibration-font" => calibration_font = true,
+            "--dump-rects" => {
+                dump_rects = Some(PathBuf::from(
+                    args.next().ok_or("--dump-rects requires a JSON path")?,
+                ));
+            }
             "--resource-pack" => {
                 resource_pack = Some(PathBuf::from(
                     args.next().ok_or("--resource-pack requires a directory")?,
@@ -89,7 +96,8 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "ui-snapshot --list | (--state NAME | --panel JSON) --out PNG [--carriers DIR] [--resource-pack DIR] [--width PX --height PX --gui-scale SCALE --time SECONDS]"
+                    "ui-snapshot --list | (--state NAME | --panel JSON) --out PNG [--carriers DIR] [--resource-pack DIR] [--width PX --height PX --gui-scale SCALE --time SECONDS] [--calibration-font] [--dump-rects PATH.json]\n\
+                     Use --state server_form_parity for an asset-free JSON-UI comparison. Rectangles use virtual GUI pixels in draw order."
                 );
                 return Ok(());
             }
@@ -129,6 +137,20 @@ fn run() -> Result<(), String> {
     if out.extension().is_none_or(|extension| extension != "png") {
         return Err("--out must have a .png extension".into());
     }
+    let sidecar = out.with_extension("json");
+    if let Some(path) = &dump_rects {
+        let absolute =
+            |path: &std::path::Path| std::path::absolute(path).map_err(|error| error.to_string());
+        if path.extension().is_none_or(|extension| extension != "json")
+            || absolute(path)? == absolute(&sidecar)?
+        {
+            return Err("--dump-rects requires a .json path distinct from the PNG metadata".into());
+        }
+    }
+    let mut capture = render::Capture {
+        calibration_font,
+        rects: dump_rects.as_ref().map(|_| Vec::new()),
+    };
     let rendered = if let Some(path) = &panel {
         let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
         if bytes.len() > ui::mod_panel::MAX_PANEL_BUNDLE_BYTES {
@@ -143,6 +165,7 @@ fn run() -> Result<(), String> {
             seconds,
             &dir,
             resource_pack.as_deref(),
+            &mut capture,
         )
     } else {
         render::png_at(
@@ -150,6 +173,7 @@ fn run() -> Result<(), String> {
             &dir,
             seconds,
             resource_pack.as_deref(),
+            &mut capture,
         )
     };
     let (name, size, gui_scale) = state.map_or(("mod-panel", size, gui_scale), |state| {
@@ -163,13 +187,19 @@ fn run() -> Result<(), String> {
         }
         Err(carriers::Error::Invalid(message)) => return Err(message),
     };
-    let metadata = serde_json::json!({
+    let mut metadata = serde_json::json!({
         "state": name, "size": size, "gui_scale": gui_scale,
         "dpi": 1, "backend": "cpu", "time_seconds": seconds,
     });
+    if calibration_font {
+        metadata["calibration_font"] = true.into();
+    }
+    if let (Some(path), Some(rects)) = (dump_rects, capture.rects) {
+        let bytes = serde_json::to_vec_pretty(&rects).map_err(|error| error.to_string())?;
+        std::fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
     std::fs::write(&out, png).map_err(|error| format!("{}: {error}", out.display()))?;
-    std::fs::write(out.with_extension("json"), format!("{metadata}\n"))
-        .map_err(|error| error.to_string())?;
+    std::fs::write(sidecar, format!("{metadata}\n")).map_err(|error| error.to_string())?;
     println!("{metadata}");
     Ok(())
 }

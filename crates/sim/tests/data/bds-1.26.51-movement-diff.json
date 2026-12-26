@@ -1,0 +1,78 @@
+{
+  "implementation": "bds",
+  "source": "BDS 1.26.51, run md-r7-b (prefixes)",
+  "scenarios": {
+    "analog_half_walk": {
+      "ticks": [
+        {"tick":1,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":2,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":3,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":4,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":5,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":6,"position":{"value":[0.5294,101.62001,0.549],"bits":["3f0786c2","42cb3d72","3f0c8b44"]},"velocity":{"value":[0.016052404,-0.0784,0.026754005],"bits":["3c838055","bda0902e","3cdb2b37"]},"on_ground":true},
+        {"tick":7,"position":{"value":[0.5748524,101.62001,0.624754],"bits":["3f132987","42cb3d72","3f1fefe1"]},"on_ground":true},
+        {"tick":8,"position":{"value":[0.62906945,101.62001,0.7151157],"bits":["3f210ab2","42cb3d72","3f3711d3"]},"on_ground":true},
+        {"tick":9,"position":{"value":[0.68807197,101.62001,0.81345326],"bits":["3f30257c","42cb3d72","3f503e79"]},"on_ground":true},
+        {"tick":10,"position":{"value":[0.7496873,101.62001,0.91614556],"bits":["3f3feb82","42cb3d72","3f6a8884"]},"on_ground":true},
+        {"tick":11,"position":{"value":[0.81272936,101.62001,1.0212156],"bits":["3f500f08","42cb3d72","3f82b731"]},"on_ground":true},
+        {"tick":12,"position":{"value":[0.8765503,101.62001,1.1275837],"bits":["3f60659a","42cb3d72","3f9054aa"]},"velocity":{"value":[0.03484624,-0.0784,0.05807706],"bits":["3d0ebaee","bda0902e","3d6de236"]},"on_ground":true}
+      ]
+    },
+    "flat_walk_back": {
+      "ticks": [
+        {"tick":1,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":2,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":3,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":4,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":5,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":6,"position":{"value":[0.5,101.62001,0.402],"bits":["3f000000","42cb3d72","3ecdd2f2"]},"velocity":{"value":[0.0,-0.0784,-0.05350801],"bits":["00000000","bda0902e","bd5b2b37"]},"on_ground":true},
+        {"tick":7,"position":{"value":[0.5,101.62001,0.25049198],"bits":["3f000000","42cb3d72","3e80407c"]},"on_ground":true},
+        {"tick":8,"position":{"value":[0.5,101.62001,0.06976858],"bits":["3f000000","42cb3d72","3d8ee2d4"]},"on_ground":true},
+        {"tick":9,"position":{"value":[0.5,101.62001,-0.12690642],"bits":["3f000000","42cb3d72","be01f3c2"]},"on_ground":true},
+        {"tick":10,"position":{"value":[0.5,101.62001,-0.332291],"bits":["3f000000","42cb3d72","beaa220c"]},"on_ground":true},
+        {"tick":11,"position":{"value":[0.5,101.62001,-0.542431],"bits":["3f000000","42cb3d72","bf0adcc2"]},"on_ground":true},
+        {"tick":12,"position":{"value":[0.5,101.62001,-0.7551674],"bits":["3f000000","42cb3d72","bf4152a7"]},"velocity":{"value":[0.0,-0.0784,-0.11615412],"bits":["00000000","bda0902e","bdede236"]},"on_ground":true}
+      ]
+    },
+    "jump_in_place": {
+      "ticks": [
+        {"tick":1,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":2,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":3,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":4,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":5,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":6,"position":{"value":[0.5,102.04001,0.5],"bits":["3f000000","42cc147c","3f000000"]},"velocity":{"value":[0.0,0.33319998,0.0],"bits":["00000000","3eaa9930","00000000"]},"on_ground":false},
+        {"tick":7,"position":{"value":[0.5,102.37321,0.5],"bits":["3f000000","42ccbf15","3f000000"]},"on_ground":false},
+        {"tick":8,"position":{"value":[0.5,102.621346,0.5],"bits":["3f000000","42cd3e21","3f000000"]},"on_ground":false},
+        {"tick":9,"position":{"value":[0.5,102.78612,0.5],"bits":["3f000000","42cd927e","3f000000"]},"on_ground":false},
+        {"tick":10,"position":{"value":[0.5,102.869194,0.5],"bits":["3f000000","42cdbd07","3f000000"]},"on_ground":false},
+        {"tick":11,"position":{"value":[0.5,102.87221,0.5],"bits":["3f000000","42cdbe92","3f000000"]},"on_ground":false},
+        {"tick":12,"position":{"value":[0.5,102.79676,0.5],"bits":["3f000000","42cd97f1","3f000000"]},"velocity":{"value":[0.0,-0.15233518,0.0],"bits":["00000000","be1bfdc1","00000000"]},"on_ground":false},
+        {"tick":13,"position":{"value":[0.5,102.644424,0.5],"bits":["3f000000","42cd49f2","3f000000"]},"on_ground":false},
+        {"tick":14,"position":{"value":[0.5,102.41673,0.5],"bits":["3f000000","42ccd55e","3f000000"]},"on_ground":false},
+        {"tick":15,"position":{"value":[0.5,102.1152,0.5],"bits":["3f000000","42cc3afb","3f000000"]},"on_ground":false},
+        {"tick":16,"position":{"value":[0.5,101.741295,0.5],"bits":["3f000000","42cb7b8b","3f000000"]},"on_ground":false},
+        {"tick":17,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":18,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"velocity":{"value":[0.0,-0.0784,0.0],"bits":["00000000","bda0902e","00000000"]},"on_ground":true}
+      ]
+    },
+    "fall_short": {
+      "ticks": [
+        {"tick":1,"position":{"value":[0.5,106.62001,0.5],"bits":["3f000000","42d53d72","3f000000"]},"on_ground":true},
+        {"tick":2,"position":{"value":[0.5,106.54161,0.5],"bits":["3f000000","42d5154e","3f000000"]},"on_ground":false},
+        {"tick":3,"position":{"value":[0.5,106.386375,0.5],"bits":["3f000000","42d4c5d3","3f000000"]},"on_ground":false},
+        {"tick":4,"position":{"value":[0.5,106.155846,0.5],"bits":["3f000000","42d44fcb","3f000000"]},"on_ground":false},
+        {"tick":5,"position":{"value":[0.5,105.85153,0.5],"bits":["3f000000","42d3b3fc","3f000000"]},"on_ground":false},
+        {"tick":6,"position":{"value":[0.5,105.4749,0.5],"bits":["3f000000","42d2f326","3f000000"]},"velocity":{"value":[0.0,-0.44749787,0.0],"bits":["00000000","bee51e71","00000000"]},"on_ground":false},
+        {"tick":7,"position":{"value":[0.5,105.027405,0.5],"bits":["3f000000","42d20e08","3f000000"]},"on_ground":false},
+        {"tick":8,"position":{"value":[0.5,104.51046,0.5],"bits":["3f000000","42d1055b","3f000000"]},"on_ground":false},
+        {"tick":9,"position":{"value":[0.5,103.92545,0.5],"bits":["3f000000","42cfd9d5","3f000000"]},"on_ground":false},
+        {"tick":10,"position":{"value":[0.5,103.27374,0.5],"bits":["3f000000","42ce8c28","3f000000"]},"on_ground":false},
+        {"tick":11,"position":{"value":[0.5,102.55667,0.5],"bits":["3f000000","42cd1d04","3f000000"]},"on_ground":false},
+        {"tick":12,"position":{"value":[0.5,101.775536,0.5],"bits":["3f000000","42cb8d13","3f000000"]},"velocity":{"value":[0.0,-0.84391046,0.0],"bits":["00000000","bf580a84","00000000"]},"on_ground":false},
+        {"tick":13,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":14,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true}
+      ]
+    }
+  }
+}

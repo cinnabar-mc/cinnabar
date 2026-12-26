@@ -111,7 +111,11 @@ pub fn load(dir: &Path, menu: bool) -> Result<Carriers, Error> {
     } else {
         Arc::new(font)
     };
-    let font = mod_ui::fonts::install(font)?;
+    load_with_font(dir, mod_ui::fonts::install(font)?)
+}
+
+/// Keeps the installed UI and language checks independent of the selected typeface.
+pub fn load_with_font(dir: &Path, font: Arc<RuntimeFontCatalog>) -> Result<Carriers, Error> {
     let ui = RuntimeUiAssets::decode(&read(
         &dir.join(carriers::UI.output),
         assets::MAX_UI_CARRIER_BYTES,
@@ -136,6 +140,15 @@ pub fn load(dir: &Path, menu: bool) -> Result<Carriers, Error> {
             "language carrier has a different pinned source; make assets".into(),
         ));
     }
+    Ok(assemble(font, ui, lang))
+}
+
+/// Numbers texture pages in the same order for generated and installed assets.
+pub fn assemble(
+    font: Arc<RuntimeFontCatalog>,
+    ui: RuntimeUiAssets,
+    lang: RuntimeLangCatalog,
+) -> Carriers {
     let mut pages: Vec<Page> = font
         .pages()
         .iter()
@@ -157,14 +170,14 @@ pub fn load(dir: &Path, menu: bool) -> Result<Carriers, Error> {
         height: page.height,
         rgba: Arc::clone(&page.rgba8),
     }));
-    Ok(Carriers {
+    Carriers {
         font,
         ui: Arc::new(ui),
         lang,
         pages,
         solid_page,
         ui_page,
-    })
+    }
 }
 
 /// Installs the same runtime Steve fallback used by the client, without embedding game art.

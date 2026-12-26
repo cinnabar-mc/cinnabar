@@ -1,0 +1,52 @@
+{
+  "namespace": "server_form",
+  "long_form": {
+    "type": "panel", "size": [200, 128],
+    "controls": [
+      { "frame": {
+        "type": "image", "size": ["100%", "100%"],
+        "texture": "textures/ui/parity_frame", "nineslice_size": 1, "alpha": 0.875
+      } },
+      { "title": {
+        "type": "label", "text": "#title_text", "localize": false,
+        "bindings": [{ "binding_name": "#title_text" }],
+        "size": ["default", "default"], "offset": [0, -46], "layer": 1,
+        "color": [0.55, 1, 0.85]
+      } },
+      { "rule": {
+        "type": "panel", "size": [168, 2], "offset": [0, -31], "clips_children": true,
+        "controls": [
+          { "stripe": {
+            "type": "image", "size": [200, 6], "color": [1, 0.75, 0.25],
+            "alpha": 0.5, "layer": 1
+          } }
+        ]
+      } },
+      { "body": {
+        "type": "label", "text": "#form_text", "localize": false,
+        "bindings": [{ "binding_name": "#form_text" }],
+        "size": ["default", "default"], "offset": [0, -16], "layer": 1
+      } },
+      { "routes": {
+        "type": "stack_panel", "size": [168, 52], "offset": [0, 27], "layer": 2,
+        "collection_name": "form_buttons",
+        "factory": { "name": "buttons", "control_ids": { "button": "@server_form.route" } },
+        "bindings": [{ "binding_name": "#form_button_contents", "binding_name_override": "#collection_length" }]
+      } }
+    ]
+  },
+  "route": {
+    "type": "button", "size": ["100%", 26],
+    "controls": [
+      { "background": { "type": "image", "size": ["100%", 22], "color": [0.09, 0.44, 0.45] } },
+      { "caption": {
+        "type": "label", "size": ["default", "default"], "layer": 1,
+        "text": "#form_button_text", "localize": false,
+        "bindings": [{
+          "binding_type": "collection", "binding_collection_name": "form_buttons",
+          "binding_name": "#form_button_text"
+        }]
+      } }
+    ]
+  }
+}

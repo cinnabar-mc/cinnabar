@@ -26,6 +26,7 @@ mod liquid_exit_native;
 mod liquid_native;
 mod modes;
 mod move_limits;
+mod movement_diff;
 mod movement_modifiers;
 mod movement_parity;
 mod palette_world;
