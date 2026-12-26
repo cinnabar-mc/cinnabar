@@ -202,3 +202,22 @@ fn both_declared_digests_of_a_cached_archive_are_enforced() {
     handoff.packs[0].cache.as_mut().unwrap().sha256 = [0; 32];
     assert!(HandoffPackReceiver::new(&handoff, Some(&root)).is_err());
 }
+
+#[test]
+fn adjacent_cached_archives_are_verified_and_delivered_in_offer_order() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let mut handoff = cached_handoff(&root, b"first");
+    let other = root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    handoff
+        .packs
+        .extend(cached_handoff(&other, b"second").packs);
+    let receiver = HandoffPackReceiver::new(&handoff, Some(&root)).unwrap();
+    assert_eq!(
+        received_bytes(receiver),
+        [b"first".to_vec(), b"second".to_vec()]
+    );
+    handoff.packs[1].sha256 = Some([0; 32]);
+    assert!(HandoffPackReceiver::new(&handoff, Some(&root)).is_err());
+}

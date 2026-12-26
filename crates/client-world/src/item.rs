@@ -206,6 +206,7 @@ pub(crate) struct ItemStateStore {
     presentation_generation: Arc<()>,
     assets: Option<Arc<RuntimeEntityAssets>>,
     registry: BTreeMap<i32, CanonicalItemRegistryRecord>,
+    retail_only: bool,
     facts: inventory::SessionItemFacts,
     skipped_registries: u64,
     equipment: BTreeMap<EquipmentKey, ActorEquipmentSnapshot>,
@@ -256,6 +257,7 @@ impl ItemStateStore {
         Self {
             presentation_generation: Arc::new(()),
             assets,
+            retail_only: !registry.is_empty(),
             registry,
             facts: inventory::SessionItemFacts::default(),
             skipped_registries: 0,
@@ -334,6 +336,7 @@ impl ItemStateStore {
     pub(crate) fn clear(&mut self) {
         self.presentation_generation = Arc::new(());
         self.registry.clear();
+        self.retail_only = false;
         self.armor.clear();
         self.clear_actor_state();
     }
@@ -528,7 +531,13 @@ impl ItemStateStore {
             }
             return false;
         };
-        let mut next = built_in_registry(self.assets.as_deref());
+        // The first server registry overlays the retail records constructed at startup.
+        let mut next = if self.retail_only {
+            std::mem::take(&mut self.registry)
+        } else {
+            built_in_registry(self.assets.as_deref())
+        };
+        self.retail_only = false;
         for entry in registry.entries.iter() {
             next.insert(
                 entry.network_id,
@@ -829,6 +838,32 @@ mod equip_identity_tests {
             .find(|item| item.identifier.as_ref() == identifier)
             .unwrap()
             .network_id
+    }
+
+    #[test]
+    fn a_second_sparse_registry_restores_overridden_retail_items() {
+        let mut store = ItemStateStore::diagnostic();
+        let id = vanilla_network_id("minecraft:iron_sword");
+        let mut entry = protocol::vanilla_item_registry()
+            .iter()
+            .find(|item| item.network_id == id)
+            .unwrap()
+            .clone();
+        entry.identifier = Arc::from("test:replacement");
+        assert!(store.apply_registry(ItemRegistryEvent {
+            entries: Arc::from([entry])
+        }));
+        assert_eq!(
+            store.identifier_for_network_id(id).as_deref(),
+            Some("test:replacement")
+        );
+        assert!(store.apply_registry(ItemRegistryEvent {
+            entries: Arc::from([])
+        }));
+        assert_eq!(
+            store.identifier_for_network_id(id).as_deref(),
+            Some("minecraft:iron_sword")
+        );
     }
 
     /// Per-frame readers ask only for the identifier, so it must match the full resolve.

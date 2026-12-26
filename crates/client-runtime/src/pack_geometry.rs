@@ -21,6 +21,7 @@ type MeshReceiver = Mutex<mpsc::Receiver<Arc<[ChunkRenderInstance]>>>;
 pub struct GeometryPreparation {
     pending: Option<(GeometrySource, MeshReceiver)>,
     staged: Option<GeometrySource>,
+    blocked: Option<(GeometrySource, Entity)>,
 }
 
 impl GeometryPreparation {
@@ -35,12 +36,24 @@ impl GeometryPreparation {
         chunks: &ResidentChunkInstances,
         gpu: &ChunkTextureReload,
     ) -> Result<bool, String> {
-        self.request_with(candidate, current, stream, gpu, || {
-            chunks
-                .iter()
-                .map(|(_, instance)| instance.clone())
-                .collect()
-        })
+        self.request_with(
+            candidate,
+            current,
+            stream,
+            gpu,
+            |entity| {
+                let (Some(stream), Ok((_, instance))) = (stream, chunks.get(entity)) else {
+                    return true;
+                };
+                stream.resource_mesh_snapshot([instance.key()]).is_some()
+            },
+            || {
+                chunks
+                    .iter()
+                    .map(|(entity, instance)| (entity, instance.clone()))
+                    .collect()
+            },
+        )
     }
 
     /// Capture residents only when the renderer needs a new immutable mesh set.
@@ -50,7 +63,8 @@ impl GeometryPreparation {
         current: &ChunkTextureAssets,
         stream: Option<&chunk_pipeline::WorldStream>,
         gpu: &ChunkTextureReload,
-        capture: impl FnOnce() -> Vec<ChunkRenderInstance>,
+        ready: impl FnOnce(Entity) -> bool,
+        capture: impl FnOnce() -> Vec<(Entity, ChunkRenderInstance)>,
     ) -> Result<bool, String> {
         let epoch = gpu.geometry_epoch();
         let source = (
@@ -79,28 +93,40 @@ impl GeometryPreparation {
             gpu.cancel_except(current.binding_identity());
         }
         if let Some((_, receiver)) = &self.pending {
-            match receiver
+            let result = receiver
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .try_recv()
-            {
-                Ok(geometry) => gpu.request_geometry(epoch, candidate.clone(), geometry),
-                Err(mpsc::TryRecvError::Disconnected)
-                    if gpu.status(candidate.binding_identity()).is_none()
-                        && gpu.geometry().is_none() =>
-                {
+                .try_recv();
+            match result {
+                Ok(geometry) => {
+                    self.pending = None;
+                    gpu.request_geometry(epoch, candidate.clone(), geometry);
+                    self.staged = Some(source);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
                     return Err("Resource pack geometry worker stopped".into());
                 }
-                _ => {}
+                Err(mpsc::TryRecvError::Empty) => {}
             }
             return Ok(true);
         }
+        if let Some((previous, entity)) = self.blocked
+            && previous == source
+            && !ready(entity)
+        {
+            return Ok(false);
+        }
+        self.blocked = None;
         let instances = capture();
         let Some(stream) = stream.filter(|_| {
             !current.assets().has_same_geometry(candidate.assets())
                 || current.assets().biome_assets() != candidate.assets().biome_assets()
         }) else {
-            gpu.request_geometry(epoch, candidate.clone(), instances.into());
+            let residents = instances
+                .into_iter()
+                .map(|(_, instance)| instance)
+                .collect::<Vec<_>>();
+            gpu.request_geometry(epoch, candidate.clone(), residents.into());
             self.staged = Some(source);
             return Ok(true);
         };
@@ -110,12 +136,17 @@ impl GeometryPreparation {
             old_tint.revision()
                 + u64::from(current.assets().biome_assets() != candidate.assets().biome_assets()),
         );
+        let mut last = None;
         let snapshot = {
             let _zone = bevy::log::info_span!("pack_apply.mesh_snapshot", chunks = instances.len())
                 .entered();
-            stream.resource_mesh_snapshot(instances.iter().map(ChunkRenderInstance::key))
+            stream.resource_mesh_snapshot(instances.iter().map(|(entity, instance)| {
+                last = Some(*entity);
+                instance.key()
+            }))
         };
         let Some(snapshot) = snapshot else {
+            self.blocked = last.map(|entity| (source, entity));
             return Ok(false);
         };
         gpu.hold_geometry(epoch);
@@ -133,16 +164,12 @@ impl GeometryPreparation {
             let Some(meshes) = meshes else {
                 return;
             };
-            let mut meshes: std::collections::BTreeMap<_, _> = meshes
-                .into_iter()
-                .map(|(key, mesh, biome)| (key, (mesh, biome)))
-                .collect();
+            // Snapshot results retain capture order.
             let instances = instances
                 .into_iter()
-                .map(|instance| {
-                    let (mesh, biome) = meshes
-                        .remove(&instance.key())
-                        .expect("snapshot covers each resident instance");
+                .zip(meshes)
+                .map(|((_, instance), (key, mesh, biome))| {
+                    debug_assert_eq!(instance.key(), key);
                     instance.with_resource_mesh(mesh, biome, tint)
                 })
                 .collect::<Vec<_>>();
@@ -165,6 +192,7 @@ impl GeometryPreparation {
     ) -> bool {
         self.pending = None;
         self.staged = None;
+        self.blocked = None;
         let Some(geometry) = gpu.geometry() else {
             return false;
         };
@@ -222,6 +250,82 @@ mod tests {
     }
 
     #[test]
+    fn blocked_snapshot_probes_only_the_missing_resident_until_ready() {
+        let current = ChunkTextureAssets::default();
+        let candidate = ChunkTextureAssets::with_revision(Arc::clone(current.assets()), 1);
+        let gpu = ChunkTextureReload::default();
+        let source = (
+            candidate.binding_identity(),
+            gpu.geometry_epoch(),
+            None,
+            None,
+        );
+        let mut preparation = GeometryPreparation {
+            blocked: Some((source, Entity::PLACEHOLDER)),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            assert!(
+                !preparation
+                    .request_with(
+                        &candidate,
+                        &current,
+                        None,
+                        &gpu,
+                        |entity| {
+                            assert_eq!(entity, Entity::PLACEHOLDER);
+                            false
+                        },
+                        || panic!("recaptured blocked residents")
+                    )
+                    .unwrap()
+            );
+        }
+        assert!(
+            preparation
+                .request_with(&candidate, &current, None, &gpu, |_| true, Vec::new)
+                .unwrap()
+        );
+        assert!(gpu.geometry().is_some());
+    }
+
+    #[test]
+    fn completed_worker_is_staged_once_and_reused_until_publication() {
+        let current = ChunkTextureAssets::default();
+        let candidate = ChunkTextureAssets::with_revision(Arc::clone(current.assets()), 1);
+        let gpu = ChunkTextureReload::default();
+        let source = (
+            candidate.binding_identity(),
+            gpu.geometry_epoch(),
+            None,
+            None,
+        );
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let meshes: Arc<[ChunkRenderInstance]> = Arc::from([]);
+        sender.send(Arc::clone(&meshes)).unwrap();
+        drop(sender);
+        let mut preparation = GeometryPreparation {
+            pending: Some((source, Mutex::new(receiver))),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            assert!(
+                preparation
+                    .request_with(
+                        &candidate,
+                        &current,
+                        None,
+                        &gpu,
+                        |_| true,
+                        || panic!("rebuilt prepared meshes")
+                    )
+                    .unwrap()
+            );
+            assert!(Arc::ptr_eq(&meshes, &gpu.geometry().unwrap()));
+        }
+    }
+
+    #[test]
     fn texture_polls_recapture_only_after_source_epoch_or_binding_changes() {
         let (mut stream, _) = changed_biomes();
         let current = ChunkTextureAssets::default();
@@ -233,10 +337,17 @@ mod tests {
                         stream: Option<&chunk_pipeline::WorldStream>| {
             assert!(
                 preparation
-                    .request_with(candidate, &current, stream, &gpu, || {
-                        captures.set(captures.get() + 1);
-                        Vec::new()
-                    })
+                    .request_with(
+                        candidate,
+                        &current,
+                        stream,
+                        &gpu,
+                        |_| true,
+                        || {
+                            captures.set(captures.get() + 1);
+                            Vec::new()
+                        }
+                    )
                     .unwrap()
             );
         };
@@ -278,6 +389,7 @@ mod tests {
             }
             let mut preparation = GeometryPreparation {
                 staged: None,
+                blocked: None,
                 pending: Some((
                     (
                         candidate.binding_identity(),
@@ -315,6 +427,7 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         let mut preparation = GeometryPreparation {
             staged: None,
+            blocked: None,
             pending: Some((
                 (
                     candidate.binding_identity(),
@@ -350,6 +463,7 @@ mod tests {
             drop(sender);
             let mut preparation = GeometryPreparation {
                 staged: None,
+                blocked: None,
                 pending: Some((
                     (
                         candidate.binding_identity(),
@@ -391,6 +505,7 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         let mut preparation = GeometryPreparation {
             staged: None,
+            blocked: None,
             pending: Some((
                 (
                     candidate.binding_identity(),
@@ -428,6 +543,7 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         let mut preparation = GeometryPreparation {
             staged: None,
+            blocked: None,
             pending: Some((
                 (
                     candidate.binding_identity(),
@@ -459,6 +575,7 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         let mut preparation = GeometryPreparation {
             staged: None,
+            blocked: None,
             pending: Some((
                 (current.binding_identity(), 0, None, None),
                 Mutex::new(receiver),

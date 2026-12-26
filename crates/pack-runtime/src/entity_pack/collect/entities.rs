@@ -121,7 +121,7 @@ fn merged_entities(
                     if !path.ends_with(".json") {
                         return None;
                     }
-                    let document = parse_pack_json(&layer.read_file(path).ok()??)?;
+                    let document = parse_pack_json(&layer.read_shared(path).ok()??)?;
                     LayerEntity::new(path.into(), &document)
                 })
                 .collect::<Vec<_>>();

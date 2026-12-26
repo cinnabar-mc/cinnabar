@@ -387,21 +387,27 @@ impl GlobalPackLibrary {
         }
         let mut seen = std::collections::HashSet::new();
         let caches = crate::parser::AdmissionCaches::default();
-        let mut stack = ValidatedPackStack {
-            packs: Box::default(),
-            rejections: Box::default(),
-            fingerprint: Default::default(),
-        };
+        let mut installed = std::collections::HashMap::new();
+        for pack in self.catalog.available.iter().chain(&self.catalog.retained) {
+            installed.entry((pack.id, pack.revision)).or_insert(pack);
+        }
+        let mut previews = std::collections::HashMap::new();
+        for source in imports.iter().flat_map(|import| &import.archives) {
+            previews
+                .entry((source.0.id, source.0.revision))
+                .or_insert(source);
+        }
+        let mut packs = Vec::with_capacity(selection.len());
+        let (mut entries, mut declared) = (0, 0);
         for active in selection.iter().rev() {
             if !seen.insert(active.id) {
                 return Err(AdmissionError::DuplicatePack.into());
             }
-            let prepared = imports
-                .iter()
-                .flat_map(|import| &import.archives)
-                .find(|(pack, _)| pack.id == active.id && pack.revision == active.revision);
-            let metadata = self
-                .metadata(active)
+            let key = (active.id, active.revision);
+            let prepared = previews.get(&key).copied();
+            let metadata = installed
+                .get(&key)
+                .copied()
                 .or_else(|| prepared.map(|(pack, _)| pack))
                 .ok_or(LibraryError::UnknownPack)?;
             if metadata
@@ -430,24 +436,18 @@ impl GlobalPackLibrary {
                 bytes,
                 None,
                 None,
-                caches.after(
-                    stack
-                        .packs
-                        .iter()
-                        .map(crate::ValidatedPack::entry_count)
-                        .sum(),
-                    stack.packs.iter().map(|pack| pack.declared_bytes).sum(),
-                ),
+                caches.after(entries, declared),
                 crate::manifest::IdentityPolicy::Manifest(Version(metadata.version)),
             )?;
-            let next = ValidatedPackStack {
-                packs: vec![pack].into_boxed_slice(),
-                rejections: Box::default(),
-                fingerprint: Default::default(),
-            };
-            stack = ValidatedPackStack::compose(&stack, &next)?;
+            entries += pack.entry_count();
+            declared += pack.declared_bytes;
+            packs.push(pack);
         }
-        Ok(Arc::new(stack))
+        Ok(Arc::new(ValidatedPackStack {
+            packs: packs.into_boxed_slice(),
+            rejections: Box::default(),
+            fingerprint: Default::default(),
+        }))
     }
 
     /// Persists an acknowledged runtime selection without changing newer staged edits.

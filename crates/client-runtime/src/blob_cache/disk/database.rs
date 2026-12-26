@@ -99,10 +99,19 @@ impl Store {
         let Some(entry) = self.index.get(&hash) else {
             return Ok(None);
         };
+        Self::read_indexed(table, hash, entry.bytes)
+    }
+
+    /// Reads from the same immutable transaction on either I/O worker.
+    pub(super) fn read_indexed(
+        table: &ReadBatch,
+        hash: u64,
+        bytes: u64,
+    ) -> Result<Option<Arc<[u8]>>> {
         let Some(value) = table.get(hash)? else {
             return Ok(None);
         };
-        if value.value().len() as u64 != entry.bytes {
+        if value.value().len() as u64 != bytes {
             return Ok(None);
         }
         Ok(Some(Arc::from(value.value())))
@@ -127,8 +136,19 @@ impl Store {
         writes: HashMap<u64, (Arc<[u8]>, u64)>,
         touches: HashMap<u64, u64>,
     ) -> Result<Vec<u64>> {
+        self.commit_batch(writes, touches, redb::Durability::Immediate)
+    }
+
+    /// Burst writes can share a durable checkpoint with the next timed flush or shutdown.
+    pub(super) fn commit_batch(
+        &mut self,
+        writes: HashMap<u64, (Arc<[u8]>, u64)>,
+        touches: HashMap<u64, u64>,
+        durability: redb::Durability,
+    ) -> Result<Vec<u64>> {
         let mut evicted = Vec::new();
-        let write = self.db.begin_write()?;
+        let mut write = self.db.begin_write()?;
+        write.set_durability(durability)?;
         {
             let mut blobs = write.open_table(BLOBS)?;
             let mut access = write.open_table(ACCESS)?;

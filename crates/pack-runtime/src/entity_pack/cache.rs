@@ -55,6 +55,9 @@ impl Default for EntityCache {
     }
 }
 
+/// One cold join can submit blocks, icons and entities before the writer starts.
+const MAX_PENDING_STORES: usize = 3;
+
 /// Background disk-cache writes queued or running.
 static PENDING_STORES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -64,35 +67,40 @@ pub fn stores_idle() -> bool {
     PENDING_STORES.load(std::sync::atomic::Ordering::Acquire) == 0
 }
 
-/// Writes optional disk-cache entries on one worker, with room for one waiting entry.
-/// Overflow or incomplete writes leave a cache miss; joins never wait for disk encoding.
-fn store_in_background(write: Box<dyn FnOnce() + Send>) {
+/// One worker writes optional cache entries while up to two more wait.
+pub(crate) fn store_in_background(write: Box<dyn FnOnce() + Send>) {
     use std::sync::atomic::Ordering;
-    type Writes = std::sync::Mutex<std::sync::mpsc::SyncSender<Box<dyn FnOnce() + Send>>>;
+    type Writes = std::sync::mpsc::SyncSender<Box<dyn FnOnce() + Send>>;
     static WRITER: std::sync::OnceLock<Option<Writes>> = std::sync::OnceLock::new();
     let writer = WRITER.get_or_init(|| {
-        let (writes, pending) = std::sync::mpsc::sync_channel::<Box<dyn FnOnce() + Send>>(1);
+        let (writes, pending) =
+            std::sync::mpsc::sync_channel::<Box<dyn FnOnce() + Send>>(MAX_PENDING_STORES);
         std::thread::Builder::new()
-            .name("entity-pack-store".to_owned())
-            .spawn(move || pending.into_iter().for_each(|write| write()))
-            .map_err(|error| tracing::debug!(%error, "compiled entity packs are not stored"))
+            .name("pack-compile-store".to_owned())
+            .spawn(move || {
+                for write in pending {
+                    write();
+                    PENDING_STORES.fetch_sub(1, Ordering::AcqRel);
+                }
+            })
+            .map_err(|error| tracing::debug!(%error, "compiled packs are not stored"))
             .ok()
-            .map(|_| std::sync::Mutex::new(writes))
+            .map(|_| writes)
     });
     let Some(writer) = writer else {
         return;
     };
-    PENDING_STORES.fetch_add(1, Ordering::AcqRel);
-    let queued = writer
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .try_send(Box::new(move || {
-            write();
-            PENDING_STORES.fetch_sub(1, Ordering::AcqRel);
-        }));
-    if queued.is_err() {
+    if PENDING_STORES
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            (count < MAX_PENDING_STORES).then_some(count + 1)
+        })
+        .is_err()
+    {
+        tracing::debug!("a compiled pack was not stored while others were");
+        return;
+    }
+    if writer.try_send(write).is_err() {
         PENDING_STORES.fetch_sub(1, Ordering::AcqRel);
-        tracing::debug!("a compiled entity pack was not stored while others were");
     }
 }
 

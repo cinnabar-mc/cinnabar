@@ -47,6 +47,7 @@ impl PartialEq for CompileContext {
 }
 
 mod cache;
+pub(crate) use cache::store_in_background;
 #[cfg(any(test, feature = "test-support"))]
 pub use cache::stores_idle;
 use cache::{Compiled, ENTITY_CACHE, EntityInputs};

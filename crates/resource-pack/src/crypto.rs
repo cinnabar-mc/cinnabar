@@ -37,17 +37,17 @@ impl ContentKey {
     /// Decrypts `data` in place.
     pub(crate) fn decrypt(&self, data: &mut [u8]) {
         match self.0.len() {
-            16 => cfb8_decrypt(
+            16 => decrypt_chunk(
                 &aes::Aes128::new_from_slice(&self.0).expect("len"),
                 &self.0,
                 data,
             ),
-            24 => cfb8_decrypt(
+            24 => decrypt_chunk(
                 &aes::Aes192::new_from_slice(&self.0).expect("len"),
                 &self.0,
                 data,
             ),
-            _ => cfb8_decrypt(
+            _ => decrypt_chunk(
                 &aes::Aes256::new_from_slice(&self.0).expect("len"),
                 &self.0,
                 data,
@@ -62,22 +62,26 @@ impl Drop for ContentKey {
     }
 }
 
-/// Decrypts CFB8 using the first 16 bytes of the supplied IV.
-fn cfb8_decrypt<C: BlockCipherEncrypt<BlockSize = aes::cipher::consts::U16>>(
+/// Batches CFB8 feedback blocks locally. Yielding to Rayon under the file lock can reenter a read.
+fn decrypt_chunk<C: BlockCipherEncrypt<BlockSize = aes::cipher::consts::U16>>(
     cipher: &C,
     iv: &[u8],
     data: &mut [u8],
 ) {
-    let mut register = [0u8; 16];
-    register.copy_from_slice(&iv[..16]);
-    let mut block = aes::Block::default();
-    for byte in data {
-        block.copy_from_slice(&register);
-        cipher.encrypt_block(&mut block);
-        let ciphertext = *byte;
-        *byte ^= block[0];
-        register.copy_within(1.., 0);
-        register[15] = ciphertext;
+    let mut window = [0; 32];
+    window[..16].copy_from_slice(&iv[..16]);
+    let mut blocks = [aes::Block::default(); 16];
+    for chunk in data.chunks_mut(16) {
+        window[16..16 + chunk.len()].copy_from_slice(chunk);
+        let batch = &mut blocks[..chunk.len()];
+        for (block, input) in batch.iter_mut().zip(window.windows(16)) {
+            block.copy_from_slice(input);
+        }
+        cipher.encrypt_blocks(batch);
+        for (out, block) in chunk.iter_mut().zip(batch) {
+            *out ^= block[0];
+        }
+        window.copy_within(16.., 0);
     }
 }
 
@@ -169,6 +173,25 @@ pub(crate) mod tests {
     const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
 
     #[test]
+    fn batched_decryption_matches_serial_feedback_across_block_boundaries() {
+        let mut state = 0x5a713951_u32;
+        let plain: Vec<_> = (0..131_105)
+            .map(|_| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                (state >> 24) as u8
+            })
+            .collect();
+        let mut encrypted = plain.clone();
+        encrypt(KEY, &mut encrypted);
+        let key = ContentKey::new(KEY).unwrap();
+        for length in (0..34).chain([65535, 65536, 65537, 65551, 131072, plain.len()]) {
+            let mut actual = encrypted[..length].to_vec();
+            key.decrypt(&mut actual);
+            assert_eq!(actual, &plain[..length]);
+        }
+    }
+
+    #[test]
     fn cfb8_round_trips_with_key_prefix_iv() {
         let plain = b"{\"format_version\": 2}".to_vec();
         let mut data = plain.clone();
@@ -210,17 +233,17 @@ pub(crate) mod tests {
             let key = hex(key);
             let mut actual = hex(encrypted);
             match key.len() {
-                16 => cfb8_decrypt(
+                16 => decrypt_chunk(
                     &aes::Aes128::new_from_slice(&key).unwrap(),
                     &iv,
                     &mut actual,
                 ),
-                24 => cfb8_decrypt(
+                24 => decrypt_chunk(
                     &aes::Aes192::new_from_slice(&key).unwrap(),
                     &iv,
                     &mut actual,
                 ),
-                _ => cfb8_decrypt(
+                _ => decrypt_chunk(
                     &aes::Aes256::new_from_slice(&key).unwrap(),
                     &iv,
                     &mut actual,
