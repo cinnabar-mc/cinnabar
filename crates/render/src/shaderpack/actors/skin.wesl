@@ -212,7 +212,7 @@ fn skin_rig(
     @builtin(global_invocation_id) id: vec3<u32>,
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
-    let linear = id.x + id.y * groups.x * SKIN_WORKGROUP_SIZE;
+    let linear = (id.x + id.y * groups.x * SKIN_WORKGROUP_SIZE) * 3u;
     if (linear >= params.counts.z) {
         return;
     }
@@ -228,18 +228,15 @@ fn skin_rig(
         }
     }
     let job = jobs[lo];
-    let vertex = linear - (job.first_output - base) / 2u;
-    let first = vertex - vertex % 3u;
-    let corner_index = vertex - first;
+    let first = linear - (job.first_output - base) / 2u;
     let corners = array(skin_corner(job, first), skin_corner(job, first + 1u), skin_corner(job, first + 2u));
-    let corner = corners[corner_index];
     let positions = array(corners[0].position, corners[1].position, corners[2].position);
     let uvs = array(corners[0].uv, corners[1].uv, corners[2].uv);
     var midpoints = vec4(
         (uvs[0] + uvs[1] + uvs[2]) / 3.0,
         (corners[0].back_uv + corners[1].back_uv + corners[2].back_uv) / 3.0,
     );
-    let quad = vertex - vertex % 6u;
+    let quad = first - first % 6u;
     if (quad + 6u <= job.vertex_count) {
         midpoints = quad_midpoints(array(
             skin_texture_corner(job, quad), skin_texture_corner(job, quad + 1u), skin_texture_corner(job, quad + 2u),
@@ -247,39 +244,43 @@ fn skin_rig(
         ), midpoints);
     }
     let light = vec2(f32(job.light & 15u), f32((job.light >> 4u) & 15u));
-    write_vertex(
-        job.first_output + vertex,
-        corner.position,
-        job.colour,
-        corner.uv,
-        midpoints.xy,
-        light,
-        corner.normal,
-        triangle_tangent(positions, uvs, corner.normal),
-        job.block_id,
-    );
-    // The back face reverses the winding (corners 0, 2, 1) and samples the back UV map.
-    let back_slot = select(3u - corner_index, 0u, corner_index == 0u);
-    let back_index = job.first_output + job.vertex_count + first + back_slot;
     let two_sided = (job.flags & JOB_ONE_SIDED) == 0u
         && corners[0].back_uv.x >= -1.0e8 && corners[1].back_uv.x >= -1.0e8 && corners[2].back_uv.x >= -1.0e8;
-    if (!two_sided) {
-        write_vertex(back_index, positions[0], 0u, vec2(0.0), vec2(0.0), vec2(0.0), vec3(0.0), vec4(0.0), job.block_id);
-        return;
-    }
     let back_uvs = array(corners[0].back_uv, corners[2].back_uv, corners[1].back_uv);
     let back_positions = array(positions[0], positions[2], positions[1]);
-    write_vertex(
-        back_index,
-        corner.position,
-        job.colour,
-        corner.back_uv,
-        midpoints.zw,
-        light,
-        -corner.normal,
-        triangle_tangent(back_positions, back_uvs, -corner.normal),
-        job.block_id,
-    );
+    for (var corner_index = 0u; corner_index < 3u; corner_index++) {
+        let vertex = first + corner_index;
+        let corner = corners[corner_index];
+        write_vertex(
+            job.first_output + vertex,
+            corner.position,
+            job.colour,
+            corner.uv,
+            midpoints.xy,
+            light,
+            corner.normal,
+            triangle_tangent(positions, uvs, corner.normal),
+            job.block_id,
+        );
+        // The back face reverses the winding (corners 0, 2, 1) and samples the back UV map.
+        let back_slot = select(3u - corner_index, 0u, corner_index == 0u);
+        let back_index = job.first_output + job.vertex_count + first + back_slot;
+        if (!two_sided) {
+            write_vertex(back_index, positions[0], 0u, vec2(0.0), vec2(0.0), vec2(0.0), vec3(0.0), vec4(0.0), job.block_id);
+            continue;
+        }
+        write_vertex(
+            back_index,
+            corner.position,
+            job.colour,
+            corner.back_uv,
+            midpoints.zw,
+            light,
+            -corner.normal,
+            triangle_tangent(back_positions, back_uvs, -corner.normal),
+            job.block_id,
+        );
+    }
 }
 
 fn block_f32(index: u32) -> f32 {
@@ -305,30 +306,22 @@ fn block_midpoint_corner(vertex: u32) -> Corner {
     return Corner(corner.position, vec3(0.0), corner.uv, corner.uv);
 }
 
-// Block-entity vertex x (continuing in y past the dispatch limit): world-space triangles
+// Block-entity triangle x (continuing in y past the dispatch limit): world-space triangles
 // with atlas UVs, a gamma tint and packed actor light.
 @compute @workgroup_size(SKIN_WORKGROUP_SIZE)
 fn convert_block_entities(
     @builtin(global_invocation_id) id: vec3<u32>,
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
-    let vertex = id.x + id.y * groups.x * SKIN_WORKGROUP_SIZE;
-    if (vertex >= params.counts.x) {
+    let first = (id.x + id.y * groups.x * SKIN_WORKGROUP_SIZE) * 3u;
+    if (first >= params.counts.x) {
         return;
     }
-    let first = vertex - vertex % 3u;
     let corners = array(block_corner(first), block_corner(first + 1u), block_corner(first + 2u));
-    let corner = corners[vertex - first];
-    let base = vertex * BLOCK_ENTITY_VERTEX_WORDS;
-    let colour = vec4(block_f32(base + 5u), block_f32(base + 6u), block_f32(base + 7u), block_f32(base + 8u));
-    let actor_light = block_entity_words[base + 12u];
-    // The beacon beam carries its tile in the normal; it is unlit, as Java's is full-bright.
-    let beam = actor_light == 0xffffffffu;
-    var normal = vec3(block_f32(base + 9u), block_f32(base + 10u), block_f32(base + 11u));
     let positions = array(corners[0].position, corners[1].position, corners[2].position);
     let uvs = array(corners[0].uv, corners[1].uv, corners[2].uv);
     var midpoint = (uvs[0] + uvs[1] + uvs[2]) / 3.0;
-    let quad = vertex - vertex % 6u;
+    let quad = first - first % 6u;
     if (quad + 6u <= params.counts.x) {
         midpoint = quad_midpoints(array(
             block_midpoint_corner(quad), block_midpoint_corner(quad + 1u), block_midpoint_corner(quad + 2u),
@@ -336,22 +329,31 @@ fn convert_block_entities(
         ), vec4(midpoint, midpoint)).xy;
     }
     let face = cross(positions[2] - positions[0], positions[1] - positions[0]);
-    if (beam || dot(normal, normal) < 1e-6) {
-        normal = select(vec3(0.0, 1.0, 0.0), normalize(face), dot(face, face) > 1e-12);
+    for (var vertex = first; vertex < first + 3u; vertex++) {
+        let corner = corners[vertex - first];
+        let base = vertex * BLOCK_ENTITY_VERTEX_WORDS;
+        let colour = vec4(block_f32(base + 5u), block_f32(base + 6u), block_f32(base + 7u), block_f32(base + 8u));
+        let actor_light = block_entity_words[base + 12u];
+        // The beacon beam carries its tile in the normal; it is unlit, as Java's is full-bright.
+        let beam = actor_light == 0xffffffffu;
+        var normal = vec3(block_f32(base + 9u), block_f32(base + 10u), block_f32(base + 11u));
+        if (beam || dot(normal, normal) < 1e-6) {
+            normal = select(vec3(0.0, 1.0, 0.0), normalize(face), dot(face, face) > 1e-12);
+        }
+        normal = normalize(normal);
+        // Without the world flag the light is baked into the tint: full lightmap.
+        let lit = !beam && (actor_light & ACTOR_LIGHT_WORLD_FLAG) != 0u;
+        let light = select(vec2(15.0), vec2(f32(actor_light & 15u), f32((actor_light >> 4u) & 15u)), lit);
+        write_vertex(
+            params.counts.y + vertex,
+            corner.position,
+            pack4x8unorm(clamp(colour, vec4(0.0), vec4(1.0))),
+            corner.uv,
+            midpoint,
+            light,
+            normal,
+            triangle_tangent(positions, uvs, normal),
+            bitcast<i32>(params.counts.z),
+        );
     }
-    normal = normalize(normal);
-    // Without the world flag the light is baked into the tint: full lightmap.
-    let lit = !beam && (actor_light & ACTOR_LIGHT_WORLD_FLAG) != 0u;
-    let light = select(vec2(15.0), vec2(f32(actor_light & 15u), f32((actor_light >> 4u) & 15u)), lit);
-    write_vertex(
-        params.counts.y + vertex,
-        corner.position,
-        pack4x8unorm(clamp(colour, vec4(0.0), vec4(1.0))),
-        corner.uv,
-        midpoint,
-        light,
-        normal,
-        triangle_tangent(positions, uvs, normal),
-        bitcast<i32>(params.counts.z),
-    );
 }

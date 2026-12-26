@@ -239,14 +239,15 @@ fn dispatches_cover_every_job_and_vertex() {
         ..Default::default()
     });
     assert_eq!(rig_vertices(&jobs), 138);
-    assert_eq!(linear_workgroups(rig_vertices(&jobs)), [3, 1, 1]);
+    assert_eq!(linear_workgroups(rig_vertices(&jobs)), [1, 1, 1]);
     assert_eq!(
-        linear_workgroups(70_000 * SKIN_WORKGROUP_SIZE),
-        [MAX_WORKGROUPS, 2, 1]
+        linear_workgroups(70_000 * SKIN_WORKGROUP_SIZE * 3),
+        [35_000, 2, 1]
     );
-    assert_eq!(linear_workgroups(1), [1, 1, 1]);
-    let big = linear_workgroups(MAX_WORKGROUPS * SKIN_WORKGROUP_SIZE + 1);
-    assert_eq!(big, [MAX_WORKGROUPS, 2, 1]);
+    assert_eq!(linear_workgroups(3), [1, 1, 1]);
+    let big = linear_workgroups((MAX_WORKGROUPS * SKIN_WORKGROUP_SIZE + 1) * 3);
+    assert_eq!(big, [MAX_WORKGROUPS.div_ceil(2), 2, 1]);
+    assert_eq!(linear_workgroups(3 * SKIN_WORKGROUP_SIZE + 3), [2, 1, 1]);
 }
 
 #[test]
@@ -349,4 +350,42 @@ fn actor_skinning_and_glint_kernel_validate_without_a_gpu() {
         &[],
         Vec::new(),
     );
+}
+
+#[test]
+fn reordered_draws_reserve_matching_slots_before_recycling_misses() {
+    let kind = DrawKind::Entities;
+    let hand = DrawKind::Hand;
+    let texture = bevy::render::render_resource::TextureId::new();
+    let key = |layer| Some(((texture, layer, super::LayerCompose::Plain), 0));
+    let held = [
+        (kind, 0, key(1)),
+        (kind, 1, key(2)),
+        (kind, 2, key(2)),
+        (kind, 3, key(3)),
+        (hand, 0, key(2)),
+    ];
+    let mut slots = vec![];
+    let mut scratch = super::frame::SlotScratch::default();
+    super::frame::assign_slots(
+        [key(4), key(2), key(2), key(1), None]
+            .map(|key| (kind, key))
+            .into_iter(),
+        held.into_iter(),
+        &mut slots,
+        &mut scratch,
+    );
+    assert_eq!(slots[0], 3);
+    assert_eq!(slots[3..], [0, u32::MAX]);
+    slots[1..3].sort_unstable();
+    assert_eq!(slots[1..3], [1, 2]);
+
+    // The formerly free hand slot now matches, and no entity slots remain.
+    super::frame::assign_slots(
+        [(hand, key(2)), (hand, key(3)), (kind, key(1))].into_iter(),
+        [(hand, 0, key(2))].into_iter(),
+        &mut slots,
+        &mut scratch,
+    );
+    assert_eq!(slots, [0, 1, 0]);
 }

@@ -142,6 +142,8 @@ pub(crate) struct PassStep {
     /// Per fragment output location: the destination buffer and whether the alternate
     /// texture is written. `final` writes the screen, so its entries are `None`.
     pub writes: Vec<Option<(u32, bool)>>,
+    /// Bit per destination buffer fully overwritten by this quad, including the final output.
+    pub full_write: u32,
     /// Buffers whose current side gets its mip chain regenerated before the pass.
     pub mipmaps: Vec<u32>,
     /// Bit per buffer: the side read shows its mip levels ([`BufferReads::mipmapped`]).
@@ -281,8 +283,25 @@ pub(crate) fn plan_frame(
                     .map(|b| (b, read_alt & (1 << b) == 0))
             })
             .collect();
+        let full_write = passes[index].writes & !program.partial;
+        let mut full_write = if is_final {
+            program
+                .outputs
+                .first()
+                .copied()
+                .flatten()
+                .map_or(0, |b| (full_write >> b) & 1)
+        } else {
+            full_write
+        };
+        for &buffer in &program.reads {
+            if !is_final && flips[index] & (1 << buffer) == 0 {
+                full_write &= !(1 << buffer);
+            }
+        }
         *flipped ^= flips[index];
         PassStep {
+            full_write,
             program: index,
             read_alt,
             writes,

@@ -3,6 +3,9 @@
 //! [`super::actors`]), the depth copies Iris's `depthtex*`/`shadowtex*` semantics need, and
 //! the Vanilla overlay that stands in for geometry the host does not draw yet.
 
+mod active;
+pub(super) use active::ActiveGeometryPass;
+
 use super::actors::ActorSources;
 use super::draws::DrawKind;
 use super::effects::textures::ShaderpackEffectTextures;
@@ -11,7 +14,7 @@ use super::geometry::{
     CONSTANT_VERTEX_BUFFER, GEOMETRY_VERTEX_BUFFER, GeometryCategory, TerrainLayout,
 };
 use super::loader::PackGpu;
-use super::passes::{ViewState, clear_attachment, load_attachment, pass};
+use super::passes::{ViewState, load_attachment, pass};
 use super::sky::{SkyGeometry, SkyInputs, sky_geometry};
 use super::targets::{AtlasViews, ViewBindings};
 use crate::gpu_timing::{GpuTimestamps, within_stage};
@@ -114,7 +117,7 @@ pub(crate) fn open_kind<'e>(
     let targets = &state.targets;
     let mut size = depth.map(|(_, size)| size);
     let mut consistent = true;
-    let attachments: Vec<_> = draw
+    let mut attachments: Vec<_> = draw
         .outputs
         .iter()
         .map(|output| {
@@ -143,6 +146,7 @@ pub(crate) fn open_kind<'e>(
         }
         return None;
     }
+    state.clears.fold(&mut attachments);
     targets.take_snapshots(
         encoder,
         &pack.programs[draw.program],
@@ -152,7 +156,8 @@ pub(crate) fn open_kind<'e>(
     let pipeline = depth
         .and(draw.behind_terrain.as_ref())
         .unwrap_or(&draw.pipeline);
-    let depth = depth.and_then(|(view, _)| depth_attachment(view, false));
+    let depth =
+        depth.and_then(|(view, _)| depth_attachment(view, std::mem::take(&mut state.clears.depth)));
     let mut render = pass(
         encoder,
         &format!("{} {kind:?}", pack.name),
@@ -164,10 +169,10 @@ pub(crate) fn open_kind<'e>(
 }
 
 /// Records the terrain, sky or effect draw of `kind` with the draw's own bind groups.
-fn record_kind(
-    encoder: &mut CommandEncoder,
+fn record_kind<'w>(
+    passes: &mut ActiveGeometryPass<'_, 'w>,
     state: &mut ViewState,
-    geometry: &FrameGeometry<'_>,
+    geometry: &FrameGeometry<'w>,
     kind: DrawKind,
     write_alt: u32,
     depth: Option<(&TextureView, [u32; 2])>,
@@ -197,6 +202,7 @@ fn record_kind(
         {
             return;
         }
+        let encoder = passes.encoder();
         if let Some(range) = effect {
             let effects = std::mem::take(&mut state.effects);
             if let Some(input) = effects.emulation_input(range) {
@@ -238,10 +244,9 @@ fn record_kind(
         }
         return;
     }
-    let Some((render, index)) = open_kind(encoder, state, kind, write_alt, depth) else {
+    let Some((tracked, index)) = passes.open(state, kind, write_alt, depth) else {
         return;
     };
-    let mut tracked = TrackedRenderPass::new(geometry.device, render);
     let groups = &state.bindings.draws[index].groups[state.targets.parity];
     if pack.draws[index]
         .layout
@@ -273,7 +278,7 @@ fn record_kind(
     match kind.category() {
         Some(category) => {
             geometry.terrain.draw(
-                &mut tracked,
+                tracked,
                 category,
                 kind.shadow(),
                 pack.draws[index].reads_draw_indices,
@@ -333,8 +338,8 @@ fn sky_behind_terrain(pack: &PackGpu, geometry: &FrameGeometry<'_>) -> bool {
 /// Records one terrain category's depth before shading it. Later categories must wait
 /// until earlier draws have written every output, even those the later draw never replaces.
 fn record_depth_prepass(
-    encoder: &mut CommandEncoder,
-    state: &ViewState,
+    passes: &mut ActiveGeometryPass<'_, '_>,
+    state: &mut ViewState,
     geometry: &FrameGeometry<'_>,
     depth: &TextureView,
     kind: DrawKind,
@@ -347,11 +352,20 @@ fn record_depth_prepass(
     let Some(category) = draw.kind.category() else {
         return;
     };
+    let encoder = passes.encoder();
+    let program = &pack.programs[draw.program];
+    let reads = super::targets::draw_reads(pack, draw);
+    if state
+        .clears
+        .inputs(pack, &state.targets, program, reads.alt, &[])
+    {
+        state.clears.flush(encoder);
+    }
     let render = pass(
         encoder,
         "shader pack terrain depth prepass",
         &[],
-        depth_attachment(depth, false),
+        depth_attachment(depth, std::mem::take(&mut state.clears.depth)),
     );
     let mut tracked = TrackedRenderPass::new(geometry.device, render);
     let raw = tracked.wgpu_pass();
@@ -419,7 +433,9 @@ fn copy_view_depth(
     let Some(depth) = targets.geometry_depth.as_ref() else {
         return;
     };
-    let floats = floats.iter().map(|i| targets.depth_view(*i));
+    let floats = floats
+        .iter()
+        .filter_map(|i| targets.depth[*i].as_ref().map(|target| &target.view));
     copy_depth_to_floats(
         device,
         encoder,
@@ -497,10 +513,10 @@ pub(crate) fn bind_geometry(device: &Device, state: &mut ViewState, geometry: &F
 }
 
 /// Records the effects of `effects` that draw in this phase, in order, over `write_alt`.
-fn record_effects(
-    encoder: &mut CommandEncoder,
+fn record_effects<'w>(
+    passes: &mut ActiveGeometryPass<'_, 'w>,
     state: &mut ViewState,
-    geometry: &FrameGeometry<'_>,
+    geometry: &FrameGeometry<'w>,
     effects: impl IntoIterator<Item = Effect>,
     write_alt: u32,
     depth: Option<(&TextureView, [u32; 2])>,
@@ -508,7 +524,7 @@ fn record_effects(
     for effect in effects {
         let depth = depth.filter(|_| !effect.sky());
         record_kind(
-            encoder,
+            passes,
             state,
             geometry,
             DrawKind::Effect(effect),
@@ -532,39 +548,33 @@ pub(crate) fn record_shadow(
     let Some(shadow) = pack.shadow.as_ref() else {
         return;
     };
-    for ((_, slot, _), clear) in shadow.slots.color.iter().zip(&shadow.color_clears) {
-        if let Some(colour) = clear {
-            drop(pass(
-                encoder,
-                "shader pack shadowcolor clear",
-                &[clear_attachment(
-                    &pack.constants.textures[*slot].view,
-                    *colour,
-                )],
-                None,
-            ));
-        }
-    }
-    clear_depth(encoder, &shadow.depth_view);
+    state.clears.depth = true;
+    let mut passes = ActiveGeometryPass::new(encoder, geometry.device);
     let side = shadow.slots.resolution;
     let depth = Some((&shadow.depth_view, [side, side]));
     if pack.shadow_terrain {
         for kind in [DrawKind::ShadowSolid, DrawKind::ShadowCutout] {
-            record_kind(encoder, state, geometry, kind, 0, depth, None);
+            record_kind(&mut passes, state, geometry, kind, 0, depth, None);
         }
     }
     for kind in [DrawKind::ShadowEntities, DrawKind::ShadowBlock] {
-        super::actors::record(encoder, state, kind, 0, depth);
+        super::actors::record(&mut passes, state, kind, 0, depth);
     }
     let translucent = pack.shadow_translucent
         && pack
             .draws
             .iter()
             .any(|d| d.kind == DrawKind::ShadowTranslucent);
+    let opaque_copy = shadow.slots.float[1].is_some() || shadow.slots.depth[1].is_some();
     if translucent {
-        copy_shadow_depth(device, encoder, state, &[1]);
+        if opaque_copy {
+            if std::mem::take(&mut state.clears.depth) {
+                clear_depth(passes.encoder(), &shadow.depth_view);
+            }
+            copy_shadow_depth(device, passes.encoder(), state, &[1]);
+        }
         record_kind(
-            encoder,
+            &mut passes,
             state,
             geometry,
             DrawKind::ShadowTranslucent,
@@ -572,24 +582,21 @@ pub(crate) fn record_shadow(
             depth,
             None,
         );
-        copy_shadow_depth(device, encoder, state, &[0]);
-    } else {
-        copy_shadow_depth(device, encoder, state, &[0, 1]);
     }
+    if std::mem::take(&mut state.clears.depth) {
+        clear_depth(passes.encoder(), &shadow.depth_view);
+    }
+    let indices: &[usize] = if translucent { &[0] } else { &[0, 1] };
+    copy_shadow_depth(device, passes.encoder(), state, indices);
 }
 
-/// The sky (no depth) with the sun, moon and stars, then opaque terrain, actors and block
-/// entities against a cleared depth attachment and the effects Iris draws before the
-/// deferred passes, the `centerDepthSmooth` sample and the copy into `depthtex2` when
-/// sampled, the solid hand, then the copy into `depthtex1`, which also stands in for
-/// `depthtex0` until translucents draw. Solid and cutout terrain are timed as the terrain
-/// stages during aggregate profiling.
-pub(crate) fn record_opaque(
+/// Records the sky and opaque draws, preserving the depth samples before and after the hand.
+pub(crate) fn record_opaque<'w>(
     device: &Device,
     queue: &Queue,
     encoder: &mut CommandEncoder,
     state: &mut ViewState,
-    geometry: &FrameGeometry<'_>,
+    geometry: &FrameGeometry<'w>,
     timestamps: Option<&GpuTimestamps>,
 ) {
     let scene_alt = state.pack.frame.scene_alt;
@@ -606,12 +613,13 @@ pub(crate) fn record_opaque(
         .map(|d| d.view.clone());
     let size = state.targets.screen_size;
     let sky_behind = depth_view.is_some() && sky_behind_terrain(&pack, geometry);
-    let record_sky = |encoder: &mut CommandEncoder, state: &mut ViewState, depth| {
+    let mut passes = ActiveGeometryPass::new(encoder, geometry.device);
+    let record_sky = |passes: &mut ActiveGeometryPass<'_, 'w>, state: &mut ViewState, depth| {
         for kind in [DrawKind::Sky, DrawKind::Sunset] {
-            record_kind(encoder, state, geometry, kind, scene_alt, depth, Some(&sky));
+            record_kind(passes, state, geometry, kind, scene_alt, depth, Some(&sky));
         }
         record_effects(
-            encoder,
+            passes,
             state,
             geometry,
             [Effect::Sun, Effect::Moon, Effect::Stars],
@@ -620,28 +628,28 @@ pub(crate) fn record_opaque(
         );
     };
     if !sky_behind {
-        record_sky(encoder, state, None);
+        record_sky(&mut passes, state, None);
     }
     // The attachment outlives this function's borrows of `state`; take a view handle.
     let Some(view) = depth_view else {
         return;
     };
-    clear_depth(encoder, &view);
-    record_depth_prepass(encoder, state, geometry, &view, DrawKind::TerrainSolid);
+    state.clears.depth = true;
+    record_depth_prepass(&mut passes, state, geometry, &view, DrawKind::TerrainSolid);
     if sky_behind {
         // Colour draw order is unchanged: the prepass writes depth only.
-        record_sky(encoder, state, Some((&view, size)));
+        record_sky(&mut passes, state, Some((&view, size)));
     }
     for (kind, stage) in [
         (DrawKind::TerrainSolid, RuntimeStage::GpuTerrainSolid),
         (DrawKind::TerrainCutout, RuntimeStage::GpuTerrainCutout),
     ] {
-        within_stage(timestamps, stage, encoder, |encoder| {
+        let terrain = |passes: &mut ActiveGeometryPass<'_, 'w>, state: &mut ViewState| {
             if kind == DrawKind::TerrainCutout {
-                record_depth_prepass(encoder, state, geometry, &view, kind);
+                record_depth_prepass(passes, state, geometry, &view, kind);
             }
             record_kind(
-                encoder,
+                passes,
                 state,
                 geometry,
                 kind,
@@ -649,7 +657,17 @@ pub(crate) fn record_opaque(
                 Some((&view, size)),
                 None,
             );
-        });
+        };
+        if timestamps.is_some() && !cfg!(target_os = "macos") {
+            within_stage(timestamps, stage, passes.encoder(), |encoder| {
+                terrain(
+                    &mut ActiveGeometryPass::new(encoder, geometry.device),
+                    state,
+                );
+            });
+        } else {
+            terrain(&mut passes, state);
+        }
     }
     for kind in [
         DrawKind::Entities,
@@ -657,7 +675,7 @@ pub(crate) fn record_opaque(
         DrawKind::ArmorGlint,
         DrawKind::Block,
     ] {
-        super::actors::record(encoder, state, kind, scene_alt, Some((&view, size)));
+        super::actors::record(&mut passes, state, kind, scene_alt, Some((&view, size)));
     }
     let before = [
         Effect::Lightning,
@@ -670,29 +688,36 @@ pub(crate) fn record_opaque(
     .into_iter()
     .filter(|effect| !DrawKind::Effect(*effect).after_deferred(&pack.effects));
     record_effects(
-        encoder,
+        &mut passes,
         state,
         geometry,
         before,
         scene_alt,
         Some((&view, size)),
     );
+    if std::mem::take(&mut state.clears.depth) {
+        clear_depth(passes.encoder(), &view);
+    }
     // Iris samples `centerDepthSmooth` as the hand begins, after everything opaque.
     if let Some(center_depth) = &state.center_depth {
-        center_depth.sample_geometry(encoder, &pack.center_depth.after, &state.bindings.uniforms);
+        center_depth.sample_geometry(
+            passes.encoder(),
+            &pack.center_depth.after,
+            &state.bindings.uniforms,
+        );
     }
     // Iris's `depthtex2` holds the depth before the hand, `depthtex1` before translucents.
-    let before_hand: &[usize] = if pack.depth_sampled[2] { &[2] } else { &[] };
-    copy_view_depth(device, encoder, state, before_hand, &[2]);
+    if state.targets.depth[2].is_some() || state.targets.depth_compare[2].is_some() {
+        copy_view_depth(device, passes.encoder(), state, &[2], &[2]);
+    }
     super::actors::record(
-        encoder,
+        &mut passes,
         state,
         DrawKind::Hand,
         scene_alt,
         Some((&view, size)),
     );
-    // The Vanilla overlay compares against `depthtex1`, so it is always copied.
-    copy_view_depth(device, encoder, state, &[1], &[0, 1]);
+    copy_view_depth(device, passes.encoder(), state, &[1], &[0, 1]);
 }
 
 /// Draws translucent terrain,
@@ -710,11 +735,11 @@ pub(crate) fn record_translucent(
     };
     let view = depth.view.clone();
     let size = state.targets.screen_size;
-    // `record_opaque` ended with the same `depthtex1` and comparison copies, and the deferred
-    // passes in between cannot write the geometry depth.
+    // Deferred passes cannot change the opaque depth copies.
     let translucent_alt = state.pack.frame.translucent_alt;
+    let mut passes = ActiveGeometryPass::new(encoder, geometry.device);
     record_kind(
-        encoder,
+        &mut passes,
         state,
         geometry,
         DrawKind::Translucent,
@@ -728,7 +753,13 @@ pub(crate) fn record_translucent(
         DrawKind::BlockTranslucent,
         DrawKind::BeaconBeam,
     ] {
-        super::actors::record(encoder, state, kind, translucent_alt, Some((&view, size)));
+        super::actors::record(
+            &mut passes,
+            state,
+            kind,
+            translucent_alt,
+            Some((&view, size)),
+        );
     }
     let pack = std::sync::Arc::clone(&state.pack);
     let after = [
@@ -742,7 +773,7 @@ pub(crate) fn record_translucent(
     .into_iter()
     .filter(|effect| DrawKind::Effect(*effect).after_deferred(&pack.effects));
     record_effects(
-        encoder,
+        &mut passes,
         state,
         geometry,
         after,
@@ -750,9 +781,15 @@ pub(crate) fn record_translucent(
         Some((&view, size)),
     );
     for kind in [DrawKind::HandWater, DrawKind::HandGlint] {
-        super::actors::record(encoder, state, kind, translucent_alt, Some((&view, size)));
+        super::actors::record(
+            &mut passes,
+            state,
+            kind,
+            translucent_alt,
+            Some((&view, size)),
+        );
     }
-    copy_view_depth(device, encoder, state, &[], &[0]);
+    copy_view_depth(device, passes.encoder(), state, &[], &[0]);
 }
 
 #[cfg(test)]

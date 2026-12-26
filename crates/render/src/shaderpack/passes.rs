@@ -4,6 +4,8 @@
 //! variants), `final` into the screen, the copy-back (or exchange of textures) of buffers
 //! that end flipped, and the screen's presentation into the view.
 
+mod clears;
+
 use super::center_depth::CenterDepth;
 use super::draws::DrawKind;
 use super::effects::Effect;
@@ -59,6 +61,7 @@ pub(super) type SceneDepthParameters = [f32; 8];
 pub(crate) struct ViewState {
     pub pack: Arc<PackGpu>,
     pub targets: ViewTargets,
+    pub(super) clears: clears::Clears,
     pub bindings: ViewBindings,
     /// View-local scene conversion planes and source rectangle.
     pub(super) depth_parameters: wgpu::Buffer,
@@ -134,6 +137,7 @@ impl ViewState {
             geometry_shader,
             pack,
             scene_bindings: Default::default(),
+            clears: clears::Clears::new(&device.limits()),
             overlay_depth: Default::default(),
             targets,
             bindings,
@@ -444,24 +448,10 @@ pub(crate) fn record_frame(
         center_depth.publish(encoder, &pack.center_depth.before, &state.bindings.uniforms);
     }
     state.targets.clear_images(encoder, &pack.custom_images);
-    for plan in &pack.buffers {
-        let (Some(clear), Some(buffer)) = (
-            plan.clear,
-            state.targets.buffers[plan.index as usize].as_ref(),
-        ) else {
-            continue;
-        };
-        let colour = clear.resolve(io.fog_color);
-        for view in &buffer.attachment {
-            pass(
-                encoder,
-                "shader pack clear",
-                &[clear_attachment(view, colour)],
-                None,
-            );
-        }
-    }
     let geometry = io.geometry.as_ref().filter(|_| !pack.draws.is_empty());
+    state
+        .clears
+        .begin(&pack, &state.targets, io.fog_color, geometry.is_some());
     let timestamps = io.timestamps;
     if let Some(geometry) = geometry {
         bind_geometry(device, state, geometry);
@@ -500,6 +490,7 @@ pub(crate) fn record_frame(
                 None => {
                     copy_scene(
                         encoder,
+                        &mut state.clears,
                         &pack,
                         &state.targets,
                         state.scene_bindings.current(),
@@ -565,6 +556,7 @@ fn record_composite(encoder: &mut CommandEncoder, state: &mut ViewState, io: &Fr
         state.targets.screen_size,
         io.timestamps,
     );
+    state.clears.finish(encoder);
     let targets = &state.targets;
     for &index in &pack.frame.swap_back {
         let Some(buffer) = targets.buffers[index as usize].as_ref() else {
@@ -685,6 +677,7 @@ fn run_steps(
     for (step, groups) in steps.iter().zip(groups) {
         run_step(
             encoder,
+            &mut state.clears,
             &pack,
             &state.targets,
             &state.bindings,
@@ -702,6 +695,7 @@ fn run_steps(
 /// geometry depth, which `depthtex0` reads.
 fn copy_scene(
     encoder: &mut CommandEncoder,
+    clears: &mut clears::Clears,
     pack: &PackGpu,
     targets: &ViewTargets,
     bindings: &super::scene_bindings::SceneBindings,
@@ -710,6 +704,7 @@ fn copy_scene(
     let host = &pack.host;
     if let Some(buffer) = targets.buffers[0].as_ref() {
         let view = &buffer.attachment[buffer.side(pack.frame.scene_alt & 1 != 0)];
+        clears.overwrite(view);
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack scene colour",
@@ -828,6 +823,7 @@ fn generate_mipmaps(
 #[allow(clippy::too_many_arguments, reason = "one pass's frame state")]
 fn run_step(
     encoder: &mut CommandEncoder,
+    clears: &mut clears::Clears,
     pack: &PackGpu,
     targets: &ViewTargets,
     bindings: &ViewBindings,
@@ -838,6 +834,10 @@ fn run_step(
     timestamps: Option<&GpuTimestamps>,
     stage: RuntimeStage,
 ) {
+    let program = &pack.programs[step.program];
+    if clears.inputs(pack, targets, program, step.read_alt, &step.mipmaps) {
+        clears.flush(encoder);
+    }
     for &index in &step.mipmaps {
         generate_mipmaps(
             encoder,
@@ -850,7 +850,6 @@ fn run_step(
             stage,
         );
     }
-    let program = &pack.programs[step.program];
     targets.take_snapshots(encoder, program, step.read_alt);
     match &program.pipeline {
         ProgramPipeline::Geometry | ProgramPipeline::Inert => {}
@@ -878,34 +877,41 @@ fn run_step(
             debug_assert!(!is_compute(pack, step));
             let mut size = None;
             let mut consistent = true;
-            // Pack vertex stages can move the quad and fragment stages can discard.
-            let attachments: Vec<_> = if matches!(program.pipeline, ProgramPipeline::StoreOnly(_)) {
-                size = Some(targets.screen_size);
-                vec![load_attachment(&targets.screen.view)]
-            } else {
-                program
-                    .color_targets
-                    .iter()
-                    .enumerate()
-                    .map(|(location, present)| {
-                        if !present {
-                            return None;
-                        }
-                        let (view, extent) = if program.group == ProgramGroup::Final {
-                            if location != 0 {
+            let mut attachments: Vec<_> =
+                if matches!(program.pipeline, ProgramPipeline::StoreOnly(_)) {
+                    size = Some(targets.screen_size);
+                    vec![load_attachment(&targets.screen.view)]
+                } else {
+                    program
+                        .color_targets
+                        .iter()
+                        .enumerate()
+                        .map(|(location, present)| {
+                            if !present {
                                 return None;
                             }
-                            (&targets.screen.view, targets.screen_size)
-                        } else {
-                            let (index, alt) = step.writes.get(location).copied().flatten()?;
-                            let buffer = targets.buffers[index as usize].as_ref()?;
-                            (&buffer.attachment[buffer.side(alt)], buffer.size)
-                        };
-                        consistent &= *size.get_or_insert(extent) == extent;
-                        load_attachment(view)
-                    })
-                    .collect()
-            };
+                            let (view, extent, buffer_index) = if program.group
+                                == ProgramGroup::Final
+                            {
+                                if location != 0 {
+                                    return None;
+                                }
+                                (&targets.screen.view, targets.screen_size, 0)
+                            } else {
+                                let (index, alt) = step.writes.get(location).copied().flatten()?;
+                                let buffer = targets.buffers[index as usize].as_ref()?;
+                                (&buffer.attachment[buffer.side(alt)], buffer.size, index)
+                            };
+                            consistent &= *size.get_or_insert(extent) == extent;
+                            if step.full_write & (1 << buffer_index) != 0 {
+                                // Pack shaders cannot rely on the unsafe host-blit guarantee.
+                                clear_attachment(view, [0.0; 4])
+                            } else {
+                                load_attachment(view)
+                            }
+                        })
+                        .collect()
+                };
             let Some(extent) = size.filter(|_| consistent) else {
                 if skipped.insert(program.name.clone()) {
                     bevy::log::warn!(
@@ -916,6 +922,7 @@ fn run_step(
                 }
                 return;
             };
+            clears.fold(&mut attachments);
             let mut render = pass_with_timestamps(
                 encoder,
                 &program.name,

@@ -240,6 +240,23 @@ fn compile_stage(file: &str, text: &str, kind: StageKind) -> crate::compile::Com
 }
 
 #[test]
+fn quad_position_requires_an_unconditional_unmodified_write() {
+    for body in [
+        "gl_Position = ftransform() * 0.5;",
+        "gl_Position = ftransform(); gl_Position.xy *= 0.5;",
+        "gl_Position = vec4(gl_Vertex.xy * 1.5 - 1.0, 0, 1);",
+        "if (gl_Vertex.x > 0.0) gl_Position = ftransform();",
+        "if (gl_Vertex.x > 0.0) { gl_Position = ftransform(); }",
+        "if (gl_Vertex.x > 0.0) return; gl_Position = ftransform();",
+        "gl_Vertex.xy *= 0.5; gl_Position = ftransform();",
+    ] {
+        let source = format!("#version 120\nvoid main() {{ {body} }}");
+        let stage = compile_stage("composite.vsh", &source, StageKind::Vertex);
+        assert!(!stage.standard_quad_position(), "{body}");
+    }
+}
+
+#[test]
 fn words_reserved_after_the_source_version_stay_identifiers() {
     // Eclipse's `#version 330 compatibility` composite1 names an SSAO sample vector `sample`.
     for header in [

@@ -616,7 +616,19 @@ fn shaderpack_post(
         destination: post.destination,
         destination_format,
         geometry,
-        timestamps: world.get_resource::<crate::gpu_timing::GpuTimestamps>(),
+        // Whole-frame timing needs no encoder boundaries between terrain draws.
+        timestamps: world
+            .get_resource::<crate::gpu_timing::GpuTimestamps>()
+            .filter(|_| {
+                world
+                    .get_resource::<RuntimeStageProfiler>()
+                    .is_some_and(RuntimeStageProfiler::enabled)
+                    || world
+                        .get_resource::<crate::gpu_timing::DetailedGpuTiming>()
+                        .is_some_and(|detail| detail.0)
+                    || crate::gpu_timing::splits_opaque_pass(world)
+                    || crate::gpu_timing::ui_profiling_requested()
+            }),
     };
     let _timer = world
         .get_resource::<RuntimeStageProfiler>()
