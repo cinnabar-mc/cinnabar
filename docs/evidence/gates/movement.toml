@@ -195,14 +195,6 @@ summary = "In one recording, retail keeps the walking speed after a tick that st
 closes_when = "The native rule is read and a recording in the open matches."
 
 [[gap]]
-id = "movement-border-block-height"
-kind = "defect"
-gate = "P3-MOVEMENT"
-paths = ["crates/asset-compiler/src/block_shapes.rs", "crates/sim/src/world/collision.rs"]
-summary = "Retail's border block also stops and pushes out players far above it, while here it ends 1.5 blocks up."
-closes_when = "Collision queries meet a border block anywhere in its column."
-
-[[gap]]
 id = "movement-hunger-flight"
 kind = "unverified"
 gate = "P3-MOVEMENT"

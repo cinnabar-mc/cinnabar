@@ -27,6 +27,8 @@ pub const POWDER_SNOW_IDENTIFIER: &str = "minecraft:powder_snow";
 pub const BUBBLE_COLUMN_IDENTIFIER: &str = "minecraft:bubble_column";
 /// The block a water bottle leaves on wetted dirt.
 pub const MUD_IDENTIFIER: &str = "minecraft:mud";
+/// The block that collides over the whole height of its column.
+pub const BORDER_IDENTIFIER: &str = "minecraft:border_block";
 /// The piston whose head wears the sticky art when its actor data does not say.
 pub const STICKY_PISTON_IDENTIFIER: &str = "minecraft:sticky_piston";
 

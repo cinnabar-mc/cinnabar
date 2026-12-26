@@ -5,7 +5,7 @@ use super::{section::SectionCache, *};
 // Collision revision allocation starts at one; zero identifies an absent column.
 const UNLOADED_BOUNDARY_REVISION: u64 = 0;
 // Extend beyond valid i32 coordinates so f32-rounded queries overlap at both limits.
-const UNLOADED_BOUNDARY_VERTICAL_LIMIT: f64 = -(i32::MIN as f64) * 2.0;
+pub(super) const COLUMN_VERTICAL_LIMIT: f64 = -(i32::MIN as f64) * 2.0;
 /// Blocks between a dimension's lowest block row and the top of the floor beneath it.
 const DIMENSION_FLOOR_DEPTH: i32 = 40;
 
@@ -65,8 +65,8 @@ impl<'a> PaletteWorld<'a> {
         let x = f64::from(chunk.x) * side;
         let z = f64::from(chunk.z) * side;
         let shape = Aabb::new(
-            Vec3::new(x, -UNLOADED_BOUNDARY_VERTICAL_LIMIT, z),
-            Vec3::new(x + side, UNLOADED_BOUNDARY_VERTICAL_LIMIT, z + side),
+            Vec3::new(x, -COLUMN_VERTICAL_LIMIT, z),
+            Vec3::new(x + side, COLUMN_VERTICAL_LIMIT, z + side),
         );
         shape.intersects(query).then_some(shape)
     }
@@ -81,7 +81,7 @@ impl<'a> PaletteWorld<'a> {
         }
         let top = f64::from(bottom) - f64::from(DIMENSION_FLOOR_DEPTH);
         let shape = Aabb::new(
-            Vec3::new(query.min.x, -UNLOADED_BOUNDARY_VERTICAL_LIMIT, query.min.z),
+            Vec3::new(query.min.x, -COLUMN_VERTICAL_LIMIT, query.min.z),
             Vec3::new(query.max.x, top, query.max.z),
         );
         shape.intersects(query).then_some(shape)
@@ -300,6 +300,13 @@ impl<'a> PaletteWorld<'a> {
                             }
                         }
                     }
+                }
+            }
+        }
+        for chunk in self.columns_in([min, max]) {
+            for instance in self.full_height_instances(query, chunk) {
+                if emit(instance).is_break() {
+                    return Ok(ControlFlow::Break(()));
                 }
             }
         }

@@ -16,6 +16,7 @@ mod contracts;
 mod current;
 mod door;
 mod flow;
+mod full_height;
 mod moving_block;
 mod one_way;
 mod particle_collision;
@@ -184,6 +185,7 @@ pub struct CollisionRegistry {
     collision_halo: [(i32, i32); 3],
     offset_halo: [(i32, i32); 3],
     selection_halo: selection::halo::SelectionHalo,
+    full_height: full_height::FullHeightBlocks,
 }
 
 #[derive(Debug, Clone)]
@@ -264,6 +266,7 @@ impl CollisionRegistry {
             collision_halo: [(0, 0); 3],
             offset_halo: [(0, 0); 3],
             selection_halo: selection::halo::SelectionHalo::default(),
+            full_height: Default::default(),
         }
     }
 

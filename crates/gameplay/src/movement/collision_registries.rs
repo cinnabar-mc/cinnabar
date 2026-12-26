@@ -336,6 +336,9 @@ impl PhysicsCollisionRegistries {
                 {
                     registry.set_raises_occupant(id);
                 }
+                if record.name.as_ref() == assets::facts::block::BORDER_IDENTIFIER {
+                    registry.set_full_height(id);
+                }
                 if let Some(flow) = shapes.flow {
                     registry.set_flow_facts(
                         id,

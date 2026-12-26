@@ -139,6 +139,7 @@ impl CollisionRegistry {
         Arc::ptr_eq(&self.blocks, &other.blocks)
             && Arc::ptr_eq(&self.shape_state_ids, &other.shape_state_ids)
             && self.air_runtime_id == other.air_runtime_id
+            && self.full_height.is_same(&other.full_height)
     }
 }
 
