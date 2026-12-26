@@ -16,7 +16,7 @@ use launcher::local_worlds::world::World;
 use crate::lifecycle::children::{self, Spawned};
 
 use super::{
-    Cancel, lock,
+    Cancel, LocalTerrain, lock,
     world::{WorldError, failed},
 };
 
@@ -38,6 +38,8 @@ pub(crate) struct StartSpec {
     /// [`HostGrant::AtLaunch`] runner gets the host resolved first; a [`HostGrant::WhenReady`] one
     /// gets the host known at launch, `None` while it still loads.
     pub host_xuid: Option<String>,
+    /// The access to its blocks that a native server is readied for.
+    pub local_terrain: LocalTerrain,
 }
 
 /// When a runner's servers apply the host's operator grant.
@@ -111,6 +113,10 @@ pub(crate) enum Ending {
 /// reported, or before the launch returns when it could not be started.
 pub(crate) type ExitHook = Box<dyn FnOnce(Ending) + Send>;
 
+/// Sees each line a child prints first. A line it returns true for is not logged and never
+/// counts as readiness or a command's response.
+pub(crate) type LineTap = Box<dyn FnMut(&str) -> bool + Send>;
+
 /// A child that announces readiness on stdout and reads the `stop` line protocol on stdin.
 pub(crate) struct Launch {
     pub address: String,
@@ -121,6 +127,7 @@ pub(crate) struct Launch {
     pub label: String,
     /// Learns how the child ended. It must not wait for anything that waits for this child's exit.
     pub on_exit: Option<ExitHook>,
+    pub tap: Option<LineTap>,
 }
 
 /// A launched server process.
@@ -175,6 +182,7 @@ pub(crate) fn launch(
         spec.ready,
         spec.label,
         spec.on_exit,
+        spec.tap,
         spec.save_budget,
     )?;
     await_ready(spawned, spec.timeout, cancel)
@@ -194,6 +202,7 @@ fn spawn(
     is_ready: fn(&str) -> bool,
     label: String,
     on_exit: Option<ExitHook>,
+    mut tap: Option<LineTap>,
     save_budget: Duration,
 ) -> Result<Spawn, WorldError> {
     command
@@ -226,6 +235,9 @@ fn spawn(
         let output_ack = Arc::clone(&output_ack);
         readers.push(thread::spawn(move || {
             for_each_line(stdout, |line| {
+                if tap.as_mut().is_some_and(|tap| tap(line)) {
+                    return;
+                }
                 tracing::debug!("{label}: {line}");
                 output_ack.observe(line);
                 timing.observe(&label, line);

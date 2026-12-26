@@ -143,6 +143,15 @@ pub(super) fn render() -> String {
         mod_api::MAX_FOUND_BLOCKS => "Positions returned by one block search.",
         mod_api::MAX_FOUND_BLOCK_IDENTIFIERS => "Identifiers per block search.",
     );
+    section!("Local world terrain",
+        mod_api::local_terrain::MAX_EXTENT => "Region extent per axis in blocks.",
+        mod_api::local_terrain::MAX_CELLS => "Cells per region.",
+        mod_api::local_terrain::MAX_QUERIES => "Distinct queries subscribed at a time across all mods.",
+        mod_api::local_terrain::MAX_COORDINATE => "Distance of a region's lowest corner from the origin per axis, in blocks.",
+        mod_api::local_terrain::MAX_METADATA_BYTES => "Block name and state bytes per region.",
+        mod_api::local_terrain::MAX_NAME_BYTES => "Bytes per block name; a longer one reads as unknown.",
+        mod_api::local_terrain::MAX_STATE_BYTES => "State JSON bytes per block; a longer one reads as unknown.",
+    );
     section!("Requests and camera",
         mod_api::MAX_CAMERA_DELTA_RADIANS => "Accumulated rotation per axis per callback, in radians.",
         mod_api::MAX_ENTITY_REACH_BLOCKS => "Local actor attack reach in blocks.",

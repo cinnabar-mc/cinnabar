@@ -5424,6 +5424,7 @@ dependencies = [
  "libc",
  "memmap2",
  "minidumper",
+ "mod-api",
  "ndk-context",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",

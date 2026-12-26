@@ -153,6 +153,18 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_FOUND_BLOCKS` | 1024 | Positions returned by one block search. |
 | `mod_api::MAX_FOUND_BLOCK_IDENTIFIERS` | 8 | Identifiers per block search. |
 
+## Local world terrain
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::local_terrain::MAX_EXTENT` | 16 | Region extent per axis in blocks. |
+| `mod_api::local_terrain::MAX_CELLS` | 4096 | Cells per region. |
+| `mod_api::local_terrain::MAX_QUERIES` | 4 | Distinct queries subscribed at a time across all mods. |
+| `mod_api::local_terrain::MAX_COORDINATE` | 30000000 | Distance of a region's lowest corner from the origin per axis, in blocks. |
+| `mod_api::local_terrain::MAX_METADATA_BYTES` | 131072 | Block name and state bytes per region. |
+| `mod_api::local_terrain::MAX_NAME_BYTES` | 256 | Bytes per block name; a longer one reads as unknown. |
+| `mod_api::local_terrain::MAX_STATE_BYTES` | 4096 | State JSON bytes per block; a longer one reads as unknown. |
+
 ## Requests and camera
 
 | Constant | Value | Scope |

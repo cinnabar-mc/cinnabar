@@ -29,6 +29,7 @@ pub(super) struct ModObservation<'w, 's> {
     native_camera: Local<'s, native_camera::NativeCamera>,
     bindings: Local<'s, bindings::Bindings>,
     input_settings: Option<Res<'w, client_state::RuntimeSettings>>,
+    local_worlds: Option<Res<'w, client_shell::local_worlds::LocalWorlds>>,
     #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
     pointer_isolation: Option<ResMut<'w, crate::developer_control::cursor_isolation::Isolation>>,
 }
@@ -73,6 +74,7 @@ pub(super) fn drive_mod(
         mut native_camera,
         mut bindings,
         input_settings,
+        local_worlds,
         #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
         mut pointer_isolation,
     } = observation;
@@ -375,6 +377,11 @@ pub(super) fn drive_mod(
             }
         }
     }
+    local_terrain::offer(
+        &mut extension.hosts,
+        local_worlds.as_deref(),
+        gameplay.session.as_deref(),
+    );
     multi::run_frame_callbacks(
         &mut extension.hosts,
         multi::FrameInput {

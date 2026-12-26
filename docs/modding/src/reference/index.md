@@ -18,6 +18,7 @@ The pages below come from the WIT contract. Grants authorize calls; importing an
 - [Input](input.md)
 - [Inventory](inventory.md)
 - [Item use](item-use.md)
+- [Local terrain](local-terrain.md)
 - [Packet clock](packet-clock.md)
 - [Packet link](packet-link.md)
 - [Packet relay](packet-relay.md)

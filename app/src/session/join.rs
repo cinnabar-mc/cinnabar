@@ -1,7 +1,7 @@
 //! Provisions one join: mod consent, a core serving its endpoint, then the network login.
 
 use super::{
-    BlobCache, JoinAttempt, JoinStage, SessionController, SessionResources,
+    BlobCache, JoinAttempt, JoinStage, LOCAL_IDENTITY, SessionController, SessionResources,
     address::login_server_address,
     slot::{Destination, SessionSlot, remote_identity},
 };
@@ -111,7 +111,7 @@ pub(super) fn attempt_connect(
         presence.max_players = menu.destination_max_players(address);
     }
     let identity = if let Some(id) = menu.local_world_identity().filter(|_| local_world) {
-        format!("local:{id}")
+        format!("{LOCAL_IDENTITY}{id}")
     } else {
         remote_identity(address)
     };

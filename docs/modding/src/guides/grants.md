@@ -10,7 +10,7 @@ The flow is the player's, not the mod's:
 2. A component may declare what it wants in a top-level `cinnabar:grants` custom section containing a `ModGrants` JSON object. The declaration requests; it grants nothing by itself. A personal component with no declaration has no declared requests.
 3. The player can revoke individual grants, or all of them, at any time in Settings. Permission changes reload that mod, so it restarts under the new grants.
 
-Some capabilities are marked sensitive in the permission list because they can change combat, movement or gameplay input, read what the player sends, or write files outside the client: `camera`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `chat`, `files`, `keys` and `inventory`. Expect players to read those twice.
+Some capabilities are marked sensitive in the permission list because they can change combat, movement, gameplay input or the world, read what the player sends, or write files outside the client: `camera`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `chat`, `files`, `keys`, `inventory` and `local_terrain_load`. Expect players to read those twice.
 
 Server consent does not control personal-mod grants. A personal mod runs under its player's grants in local and remote worlds alike. A server can stop a mod on its connection through its [policy](how-mods-run.md#server-policy), but it can never add, remove or change a grant. Paired mods are different: the server offers the client part, and its permissions are declared in the project — see [Paired mods](paired-mods.md).
 
@@ -52,6 +52,8 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `render_material` | Drawing materials | Procedural drawing materials |
 | `render_post` | Post effects | Scene post effects over retained drawing and masks |
 | `terrain` | Terrain | All loaded terrain: `terrain.read-region`, `terrain.read-region-light` and `terrain.find-blocks` near the player, `terrain.list-columns` and `terrain.read-column` at any distance with biomes and block entities; `gameplay.read-frame` and `gameplay.read-camera` |
+| `local_terrain` | Local server terrain | `local-terrain.read-region`, whose [script pack](../appendix/local-terrain.md) joins local worlds opened while a mod holds the grant |
+| `local_terrain_load` | Local chunk simulation | Lets those reads load and tick the chunks they cover, in addition to `local_terrain` |
 | `screen` | Screens | A `player-mod` package's overlay and view beside container screens |
 | `items` | Items | Reading the session's items (`player-mod` packages) |
 | `recipes` | Recipes | Reading the session's recipes (`player-mod` packages) |

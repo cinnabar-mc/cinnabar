@@ -131,6 +131,12 @@ grants! {
     /// Allows reading loaded blocks, biomes and block entities at any distance from the player.
     #[permission("Terrain", false)]
     pub terrain: bool,
+    /// Allows bounded block reads anywhere in local worlds, which gain a read-only script pack.
+    #[permission("Local server terrain", false)]
+    pub local_terrain: bool,
+    /// Allows local server terrain reads to load and tick the chunks they cover.
+    #[permission("Local chunk simulation", true)]
+    pub local_terrain_load: bool,
     /// Allows read-only current-session local inventory and status effect snapshots.
     #[permission("Player status", false)]
     pub player_state: bool,
@@ -412,6 +418,7 @@ mod tests {
             "files",
             "keys",
             "inventory",
+            "local_terrain_load",
         ] {
             assert!(
                 ModGrants::CAPABILITIES

@@ -151,6 +151,8 @@ pub(crate) struct TerrainState {
     pub pending_searches: Vec<crate::BlockSearch>,
     pub columns: ColumnSubscriptions,
     pub calls: usize,
+    /// The open local world's blocks, held only while a running guest is granted them.
+    pub local: Option<Arc<dyn mod_api::local_terrain::Source>>,
     revision: u64,
 }
 impl TerrainState {
@@ -163,6 +165,7 @@ impl TerrainState {
             pending_searches: Vec::new(),
             columns: self.columns.transaction(),
             calls: 0,
+            local: self.local.clone(),
             revision: 0,
         }
     }
