@@ -2,7 +2,7 @@
 //! it changes something.
 
 use super::super::{
-    ModRuntime, begin_mod_frame, configure_registration_systems,
+    ModHosts, ModRuntime, begin_mod_frame, configure_registration_systems,
     gameplay::GameplayContext,
     input::{focus_tests, prepare_mod_input},
     interaction, packet_render, pointer,
@@ -412,21 +412,25 @@ fn hud() -> ModGrants {
 
 #[test]
 fn observations_require_an_active_reader_for_each_grant() {
-    for enabled in [false, true] {
-        let app = app(
-            &label_guest(""),
-            ModGrants {
-                player_state: enabled,
-                entities: enabled,
-                terrain: enabled,
-                ..hud()
-            },
-        );
-        let runtime = app.world().resource::<ModRuntime>();
-        let readers = super::presentation_facts::Readers::active(&runtime.hosts);
+    use super::presentation_facts::Readers;
+
+    let guest = label_guest("");
+    for (connection, enabled) in [(0, true), (1, false), (1, true)] {
+        let grants = ModGrants {
+            player_state: enabled,
+            entities: enabled,
+            terrain: enabled,
+            ..hud()
+        };
+        let mut hosts = ModHosts::new(load(&guest, grants, connection), Vec::new());
+        let readers = Readers::active(&hosts);
         assert_eq!(readers.player, enabled);
-        assert_eq!(readers.actors, enabled);
-        assert_eq!(readers.terrain, enabled);
+        assert_eq!(readers.actors, enabled && connection != 0);
+        assert_eq!(readers.terrain, enabled && connection != 0);
+
+        hosts.host_mut(0).revoke();
+        let readers = Readers::active(&hosts);
+        assert!(!readers.player && !readers.actors && !readers.terrain);
     }
 }
 

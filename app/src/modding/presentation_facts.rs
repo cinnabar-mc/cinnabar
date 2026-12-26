@@ -36,7 +36,8 @@ type Snapshot<K, V> = Option<(K, V)>;
 /// One projection per source. A new session cannot inherit the previous session's rows.
 #[derive(Default)]
 pub(super) struct Snapshots {
-    effects: Snapshot<(u64, u64, Tick), Vec<i32>>,
+    effects: Snapshot<(u64, u64), Vec<i32>>,
+    font: Weak<assets::RuntimeFontCatalog>,
     icons: Option<Weak<client_ui::ui_runtime::presentation::ServerUiPack>>,
     chat: Snapshot<(u64, Option<u64>), Vec<mod_host::ObservedChatMessage>>,
     sidebar: Snapshot<(u64, u64, Tick), Option<mod_host::SidebarSnapshot>>,
@@ -55,18 +56,20 @@ impl Snapshots {
     pub(super) fn invisible(
         &mut self,
         ui: &UiRuntimeResource,
-        presentation: &ResMut<UiPresentationResource>,
+        presentation: &UiPresentationResource,
     ) -> &[i32] {
-        // A weak reference keeps the address unique without retaining a departed pack.
-        if self.icons.as_ref().map(Weak::as_ptr) != ui.server_ui().map(Arc::as_ptr) {
+        // A pack reload can install a font without advancing the presentation tick.
+        let font = presentation.installed_font();
+        let same_font = self
+            .font
+            .upgrade()
+            .is_some_and(|old| Arc::ptr_eq(&old, font));
+        if !same_font || self.icons.as_ref().map(Weak::as_ptr) != ui.server_ui().map(Arc::as_ptr) {
             self.icons = ui.server_ui().map(Arc::downgrade);
+            self.font = Arc::downgrade(font);
             self.effects = None;
         }
-        let key = (
-            ui.session_id(),
-            ui.item_name_generation(),
-            presentation.last_changed(),
-        );
+        let key = (ui.session_id(), ui.item_name_generation());
         cached(&mut self.effects, key, || {
             ui.invisible_effects(presentation).collect()
         })
@@ -205,14 +208,14 @@ mod tests {
     }
 
     #[test]
-    fn invisible_effects_follow_language_and_icon_replacements_within_one_tick() {
-        use client_ui::ui_runtime::presentation::ServerUiPack;
+    fn invisible_effects_follow_language_icon_and_font_replacements_within_one_tick() {
+        use client_ui::ui_runtime::presentation::{ServerUiPack, SessionGlyphSheets};
         let mut world = World::new();
         world.insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_hud_presentation(),
         )));
         world
-            .run_system_cached(|presentation: ResMut<UiPresentationResource>| {
+            .run_system_cached(|mut presentation: ResMut<UiPresentationResource>| {
                 let mut ui = UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(7));
                 let mut snapshots = Snapshots::default();
                 ui.set_server_lang(assets::ServerLangOverlay::from_layers([
@@ -225,9 +228,25 @@ mod tests {
                 })));
                 assert_eq!(snapshots.invisible(&ui, &presentation), [16]);
                 ui.set_server_lang(assets::ServerLangOverlay::from_layers([
-                    "potion.nightVision=Sight\n",
+                    "potion.nightVision=0\n",
                 ]));
                 assert!(snapshots.invisible(&ui, &presentation).is_empty());
+
+                let blank = assets::CellGlyph {
+                    authored: true,
+                    codepoint: '0',
+                    size: [0; 2],
+                    rgba8: Arc::default(),
+                    bearing: [0; 2],
+                    advance_64: 64,
+                    draw_size_64: [0; 2],
+                };
+                ui.set_session_glyphs(Some(Arc::new(SessionGlyphSheets::new(vec![blank]))));
+                assert!(snapshots.invisible(&ui, &presentation).is_empty());
+                presentation
+                    .bypass_change_detection()
+                    .prepare_nametag_layout(&ui);
+                assert_eq!(snapshots.invisible(&ui, &presentation), [16]);
             })
             .unwrap();
     }

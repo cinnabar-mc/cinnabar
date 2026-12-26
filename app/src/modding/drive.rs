@@ -233,13 +233,6 @@ pub(super) fn drive_mod(
             host.observe_scroll(mod_host::empty_scroll());
         }
     }
-    // Observe the installed font before any writes in this system share a change tick.
-    let readers = presentation_facts::Readers::active(&extension.hosts);
-    let invisible = if readers.player {
-        Some(snapshots.invisible(&ui, &presentation))
-    } else {
-        None
-    };
     // Taps completed this frame reach their owners before frame callbacks read them.
     let mut taps = Vec::new();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
@@ -272,8 +265,11 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
-    if let Some(invisible) = invisible {
-        extension.hosts.set_invisible_effects(invisible);
+    let readers = presentation_facts::Readers::active(&extension.hosts);
+    if readers.player {
+        extension
+            .hosts
+            .set_invisible_effects(snapshots.invisible(&ui, &presentation));
     }
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
