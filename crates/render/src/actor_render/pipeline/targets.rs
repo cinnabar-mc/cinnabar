@@ -172,7 +172,9 @@ impl ActorPipeline {
 pub(super) fn compile_outcome(cache: &PipelineCache, id: CachedRenderPipelineId) -> Option<bool> {
     match cache.get_render_pipeline_state(id) {
         CachedPipelineState::Ok(_) => Some(false),
-        CachedPipelineState::Err(_) => Some(true),
+        CachedPipelineState::Err(_) if !crate::pipeline_warmup::cache_pending(cache, id) => {
+            Some(true)
+        }
         _ => None,
     }
 }
