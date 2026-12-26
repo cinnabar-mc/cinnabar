@@ -1,5 +1,5 @@
 //! Resolves geometry winners and legacy parent chains before block projection.
-use super::{Geometry, MAX_BONES, MAX_CUBES, number, parse_bones};
+use super::{Geometry, MAX_BONES, cube_budget, number, parse_bones};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -117,7 +117,7 @@ impl BlockGeometryCatalog {
                         base["cubes"].as_array().map_or(&[][..], Vec::as_slice)
                     };
                     let authored = child["cubes"].as_array().map_or(&[][..], Vec::as_slice);
-                    if inherited.len().checked_add(authored.len())? > MAX_CUBES {
+                    if inherited.len().checked_add(authored.len())? > cube_budget(1) {
                         return None;
                     }
                     let cubes = inherited.iter().chain(authored).cloned().collect();
@@ -134,7 +134,7 @@ impl BlockGeometryCatalog {
                     if result.bones.len() >= MAX_BONES
                         || child["cubes"]
                             .as_array()
-                            .is_some_and(|cubes| cubes.len() > MAX_CUBES)
+                            .is_some_and(|cubes| cubes.len() > cube_budget(1))
                     {
                         return None;
                     }
@@ -147,7 +147,7 @@ impl BlockGeometryCatalog {
                 .filter_map(|bone| bone["cubes"].as_array())
                 .map(Vec::len)
                 .sum::<usize>()
-                > MAX_CUBES
+                > cube_budget(result.bones.len())
             {
                 return None;
             }
@@ -213,6 +213,61 @@ mod tests {
     /// Produces a cube with a single top face and an independently observable position.
     fn cube(y: i32) -> Value {
         json!({"origin":[-8,y,-8],"size":[16,1,16],"uv":{"up":{"uv":[0,0],"uv_size":[16,16],"material_instance":"top"}}})
+    }
+
+    /// Builds a named set of bones with all cubes on the first bone.
+    fn panel(bones: usize, cubes: usize) -> Value {
+        let mut parts = (0..bones)
+            .map(|id| json!({"name": format!("part{id}")}))
+            .collect::<Vec<_>>();
+        parts[0]["cubes"] = Value::Array(vec![cube(0); cubes]);
+        json!({"bones": parts})
+    }
+
+    #[test]
+    fn detailed_models_share_the_geometry_budget_across_inheritance() {
+        let mut catalog = BlockGeometryCatalog::default();
+        catalog.insert(&json!({
+            "geometry.panel": panel(1, 392),
+            "geometry.extended:geometry.panel": panel(2, 118),
+            "geometry.too_many:geometry.extended": panel(1, 1),
+            "geometry.too_deep": panel(257, 0),
+            "geometry.balanced": panel(256, 256),
+        }));
+        let wanted = HashSet::from([
+            "geometry.panel",
+            "geometry.extended",
+            "geometry.too_many",
+            "geometry.too_deep",
+            "geometry.balanced",
+        ]);
+        let models = catalog.compile(&wanted);
+        assert_eq!(
+            models.get("geometry.panel").map(|model| model.cubes.len()),
+            Some(392)
+        );
+        assert_eq!(models["geometry.extended"].cubes.len(), 510);
+        assert_eq!(models["geometry.balanced"].cubes.len(), 256);
+        assert!(!models.contains_key("geometry.too_many"));
+        assert!(!models.contains_key("geometry.too_deep"));
+    }
+
+    #[test]
+    fn a_single_bone_can_fill_the_budget_or_reset_its_inherited_cubes() {
+        let mut catalog = BlockGeometryCatalog::default();
+        let mut replacement = panel(1, 1);
+        replacement["bones"][0]["reset"] = json!(true);
+        let limit = cube_budget(1);
+        catalog.insert(&json!({
+            "geometry.full": panel(1, limit),
+            "geometry.over": panel(1, limit + 1),
+            "geometry.reset:geometry.full": replacement,
+        }));
+        let wanted = HashSet::from(["geometry.full", "geometry.over", "geometry.reset"]);
+        let models = catalog.compile(&wanted);
+        assert_eq!(models["geometry.full"].cubes.len(), limit);
+        assert!(!models.contains_key("geometry.over"));
+        assert_eq!(models["geometry.reset"].cubes.len(), 1);
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub mod capture;
 mod component;
 mod core;
 mod limits;
+mod link;
 pub(crate) mod native_capabilities;
 mod native_frame;
 mod native_observation;
@@ -20,9 +21,16 @@ pub use adapt::packet_mod_component;
 pub use component::bindings::cinnabar::extension::packet_relay::{
     Direction, Outbound, SessionIdentity, SessionPack,
 };
+pub(crate) use component::{
+    OrdinaryPart,
+    bindings::cinnabar::extension::{packet_clock, packet_link},
+};
+pub(crate) use link::FrameEnd;
+pub use link::PacketLink;
 
 use crate::{ModGrants, execution, local_files};
 use anyhow::{Context, Result, anyhow, ensure};
+use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc, time::Duration};
 use wasmtime::Engine;
 
@@ -38,6 +46,16 @@ pub const PACKET_MOD_LOAD_DEADLINE: Duration = Duration::from_secs(60);
 pub const PACKET_MOD_START_DEADLINE: Duration = Duration::from_secs(5);
 /// Wall-clock budget for one relayed batch, tick or stop.
 pub const PACKET_MOD_CALL_DEADLINE: Duration = Duration::from_millis(250);
+
+/// Links what both instances of a component with ordinary and packet callbacks may import.
+pub(crate) fn link_imports<T: packet_link::Host + packet_clock::Host + 'static>(
+    linker: &mut wasmtime::component::Linker<T>,
+) -> Result<()> {
+    use wasmtime::component::HasSelf;
+    packet_link::add_to_linker::<_, HasSelf<T>>(linker, |state| state)?;
+    packet_clock::add_to_linker::<_, HasSelf<T>>(linker, |state| state)
+}
+
 /// Characters of a guest error kept in the quarantine log.
 const MAX_ERROR_CHARS: usize = 256;
 
@@ -95,6 +113,8 @@ trait Guest: Send {
     fn panel(&self) -> Option<panel::PanelHandle> {
         None
     }
+    /// Ends the exchange with the component's ordinary instance, if it has one.
+    fn close_link(&mut self) {}
     /// The largest linear memory the guest has requested.
     fn peak_memory(&self) -> usize;
 }
@@ -115,9 +135,29 @@ pub struct CompiledPacketMod {
     program: Program,
     current_frame_wire: bool,
     id: Option<Arc<str>>,
+    source: [u8; 32],
+    link: Arc<PacketLink>,
 }
 
 impl CompiledPacketMod {
+    /// Identifies the compiled source bytes.
+    pub fn source_digest(&self) -> [u8; 32] {
+        self.source
+    }
+
+    /// The exchange this program's session instances share with its ordinary instance.
+    pub fn link(&self) -> &Arc<PacketLink> {
+        &self.link
+    }
+
+    /// Whether the same component may also run as an ordinary mod.
+    pub(crate) fn ordinary_part(&self) -> OrdinaryPart {
+        match &self.program {
+            Program::Component(program) => program.ordinary,
+            Program::Core(_) => OrdinaryPart::Absent,
+        }
+    }
+
     /// The stable identifier servers address this mod by, as [`crate::ModHost::id`] gives for a
     /// frame component.
     pub fn id(&self) -> Option<&str> {
@@ -148,13 +188,13 @@ impl CompiledPacketMod {
             "packet mod exceeds {MAX_PACKET_MOD_BYTES} bytes"
         );
         grants.validate()?;
-        cache::load(bytes, grants, || {
-            let (engine, ticker) = execution::trusted_engine()?;
+        let program = cache::load(bytes, grants, || {
+            let (engine, ticker, workers) = execution::trusted_engine()?;
             let (program, image_bytes) = if wasmparser::Parser::is_component(bytes) {
-                let (program, size) = component::Program::new(&engine, bytes, grants)?;
+                let (program, size) = component::Program::new(&engine, workers, bytes, grants)?;
                 (Program::Component(program), size)
             } else {
-                let (program, size) = core::Program::new(&engine, bytes, grants)?;
+                let (program, size) = core::Program::new(&engine, workers, bytes, grants)?;
                 (Program::Core(program), size)
             };
             Ok((
@@ -166,9 +206,15 @@ impl CompiledPacketMod {
                     id: crate::declarations::bounded_declarations(bytes)
                         .ok()
                         .and_then(|declarations| declarations.id),
+                    source: Sha256::digest(bytes).into(),
+                    link: Arc::default(),
                 },
                 image_bytes,
             ))
+        })?;
+        Ok(Self {
+            link: Arc::default(),
+            ..program
         })
     }
 
@@ -176,7 +222,7 @@ impl CompiledPacketMod {
     /// deadline. Calls must not run on a Tokio runtime thread: WASI blocks on its own runtime.
     pub fn instantiate(&self) -> Result<PacketMod> {
         let guest = match &self.program {
-            Program::Component(program) => program.instantiate(&self.engine),
+            Program::Component(program) => program.instantiate(&self.engine, &self.link),
             Program::Core(program) => program.instantiate(&self.engine),
         }
         .context("initialize packet mod")?;
@@ -261,6 +307,7 @@ impl PacketMod {
         if let Some(panel) = self.guest.panel() {
             panel.deactivate();
         }
+        self.guest.close_link();
         if self.status == Status::Active {
             self.status = Status::Stopped;
         }
@@ -297,6 +344,7 @@ impl PacketMod {
             if let Some(panel) = self.guest.panel() {
                 panel.deactivate();
             }
+            self.guest.close_link();
             self.status = Status::Quarantined;
             tracing::warn!(
                 call = name,

@@ -271,6 +271,24 @@ fn granted_wasi_refuses_sockets() {
     assert!(!guest.is_active());
 }
 
+/// Frame work waits on the global pool, so neither form may compile there.
+#[test]
+fn both_forms_compile_while_the_global_pool_is_busy() {
+    // No other test compiles this module, so the program cache cannot answer for it.
+    let core = core_module(false, "(nop)");
+    let component = packet_mod_component(&core).unwrap();
+    let _busy = execution::tests::BusyGlobalPool::new();
+    for (form, bytes) in [("core", core), ("component", component)] {
+        let compile = std::thread::spawn(move || {
+            CompiledPacketMod::compile(&bytes, &grants(false)).map(drop)
+        });
+        test_time::eventually(&format!("the {form} compile to finish"), || {
+            compile.is_finished()
+        });
+        compile.join().unwrap().unwrap();
+    }
+}
+
 #[test]
 fn untrusted_cache_artifacts_cannot_replace_the_selected_source() {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -285,21 +303,25 @@ fn untrusted_cache_artifacts_cannot_replace_the_selected_source() {
     )
     .unwrap();
     for (form, source) in programs(false) {
-        let (engine, _ticker) = execution::trusted_engine().unwrap();
-        let artifact = match form {
-            "core" => wasmtime::Module::new(&engine, &replacement)
+        let (engine, _ticker, workers) = execution::trusted_engine().unwrap();
+        let artifact = workers.compile(
+            &engine,
+            &replacement,
+            move |engine, replacement| match form {
+                "core" => wasmtime::Module::new(engine, replacement)
+                    .unwrap()
+                    .serialize()
+                    .unwrap(),
+                "component" => wasmtime::component::Component::new(
+                    engine,
+                    packet_mod_component(replacement).unwrap(),
+                )
                 .unwrap()
                 .serialize()
                 .unwrap(),
-            "component" => wasmtime::component::Component::new(
-                &engine,
-                packet_mod_component(&replacement).unwrap(),
-            )
-            .unwrap()
-            .serialize()
-            .unwrap(),
-            _ => unreachable!(),
-        };
+                _ => unreachable!(),
+            },
+        );
         // Seed the legacy source-adjacent filename with different, compatible native code.
         let mut settings = DefaultHasher::new();
         engine.precompile_compatibility_hash().hash(&mut settings);
@@ -353,4 +375,100 @@ fn a_packet_component_larger_than_a_frame_component_keeps_its_declared_id() {
     }
     let compiled = CompiledPacketMod::compile(&bytes, &grants(false)).unwrap();
     assert_eq!(compiled.id(), Some("example.relay"));
+}
+
+/// One component with ordinary and packet callbacks, loaded as the app loads it.
+fn both(grants: ModGrants) -> (tempfile::TempDir, Vec<u8>, crate::ModHost) {
+    let bytes = wat::parse_str(include_str!("tests/both.wat")).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let host = crate::ModHost::load_snapshot_with_grants(
+        &directory.path().join("both.wasm"),
+        &bytes,
+        grants,
+    )
+    .unwrap();
+    (directory, bytes, host)
+}
+
+#[test]
+fn a_component_with_both_kinds_of_callbacks_shares_state_between_its_instances() {
+    let (_directory, bytes, mut host) = both(grants(false));
+    assert!(crate::handles_packets(&bytes));
+    assert!(!crate::is_packet_source(&bytes) && !crate::is_frame_source(&bytes));
+    crate::validate_source(&bytes).unwrap();
+    let program = CompiledPacketMod::compile(&bytes, &grants(false)).unwrap();
+    host.set_packet_link(Some(Arc::clone(program.link())));
+    let mut packets = program.instantiate().unwrap();
+    assert!(packets.start(&identity(), "{}", &[]).unwrap().is_empty());
+    assert_eq!(packets.on_batch(Direction::FromServer, b"a").unwrap(), None);
+    host.frame(false).unwrap();
+    assert_eq!(host.label(), Some("a"));
+    assert_eq!(
+        packets.on_batch(Direction::FromServer, b"b").unwrap(),
+        Some(b"settings".to_vec())
+    );
+    assert_eq!(packets.on_batch(Direction::FromClient, b"c").unwrap(), None);
+    host.frame(false).unwrap();
+    assert_eq!(host.label(), Some("c"));
+    packets.on_batch(Direction::FromServer, b"?").unwrap();
+    assert!(packets.is_active(), "its clock advances");
+    packets.stop();
+    host.frame(false).unwrap();
+    assert_eq!(host.label(), Some("ended"));
+
+    let mut next = program.instantiate().unwrap();
+    assert_eq!(
+        next.on_batch(Direction::FromServer, b"d").unwrap(),
+        Some(b"settings".to_vec()),
+        "the next session reads the ordinary instance's latest state"
+    );
+}
+
+#[test]
+fn ordinary_imports_end_only_the_packet_instance() {
+    let (_directory, bytes, mut host) = both(grants(false));
+    let program = CompiledPacketMod::compile(&bytes, &grants(false)).unwrap();
+    host.set_packet_link(Some(Arc::clone(program.link())));
+    let mut packets = program.instantiate().unwrap();
+    packets.on_batch(Direction::FromServer, b"a").unwrap();
+    host.frame(false).unwrap();
+    assert!(packets.on_batch(Direction::FromServer, b"!").is_err());
+    assert!(!packets.is_active());
+    host.frame(false).unwrap();
+    assert!(host.is_active());
+    assert_eq!(host.label(), Some("ended"));
+}
+
+#[test]
+fn ordinary_callbacks_run_without_the_packets_grant_and_exchange_nothing() {
+    let (_directory, bytes, mut host) = both(ModGrants::default());
+    assert!(CompiledPacketMod::compile(&bytes, &ModGrants::default()).is_err());
+    let program = CompiledPacketMod::compile(&bytes, &grants(false)).unwrap();
+    host.set_packet_link(Some(Arc::clone(program.link())));
+    let mut packets = program.instantiate().unwrap();
+    packets.on_batch(Direction::FromServer, b"a").unwrap();
+    host.frame(false).unwrap();
+    assert!(host.is_active());
+    assert_eq!(host.label(), None);
+    assert_eq!(packets.on_batch(Direction::FromServer, b"b").unwrap(), None);
+}
+
+#[test]
+fn a_replaced_ordinary_guest_rejoins_a_running_packet_instance() {
+    let (directory, bytes, mut host) = both(grants(false));
+    let program = CompiledPacketMod::compile(&bytes, &grants(false)).unwrap();
+    host.set_packet_link(Some(Arc::clone(program.link())));
+    let mut packets = program.instantiate().unwrap();
+    packets.on_batch(Direction::FromServer, b"a").unwrap();
+    host.frame(false).unwrap();
+    let mut replacement = crate::ModHost::load_snapshot_with_grants(
+        &directory.path().join("both.wasm"),
+        &bytes,
+        grants(false),
+    )
+    .unwrap();
+    replacement.set_packet_link(Some(Arc::clone(program.link())));
+    replacement.frame(false).unwrap();
+    assert_eq!(replacement.label(), Some("a"));
+    assert!(packets.is_active());
 }

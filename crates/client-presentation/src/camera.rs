@@ -75,7 +75,7 @@ pub use rig::{
 pub use server_view::{ActorView, ServerCameraSkips, ServerCameraView, ViewContext};
 pub use settings::{
     CameraFeelSettings, CameraRig, CameraSettingsAuthority, CameraSettingsError, FREELOOK_FEATURE,
-    PresentedView, ViewTilt, next_perspective,
+    HandMotion, PresentedView, ViewTilt, next_perspective,
 };
 pub use spectator::{SpectatorCamera, spectated_player_pose, spectated_player_remainder};
 pub use vehicle_look::{VehicleLookFollow, predicted_heading};

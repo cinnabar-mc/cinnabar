@@ -17,6 +17,33 @@ use crate::limits::{
 use crate::manifest::Manifest;
 use crate::protocol::{ItemDef, PlacementState, StateDef, StateValues};
 
+/// Frees the global rayon pool even when the test fails.
+struct Release(std::sync::Arc<std::sync::Barrier>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.wait();
+    }
+}
+
+#[test]
+fn components_compile_without_the_global_pool() {
+    let held = std::sync::Arc::new(std::sync::Barrier::new(rayon::current_num_threads() + 1));
+    let busy = std::sync::Arc::clone(&held);
+    rayon::spawn_broadcast(move |_| {
+        busy.wait();
+        busy.wait();
+    });
+    held.wait();
+    let _release = Release(held);
+    let compile = std::thread::spawn(|| {
+        let (engine, _ticker) = engine().unwrap();
+        Component::new(&engine, "(component (core module (func) (func)))").unwrap();
+    });
+    test_time::eventually("the component to compile", || compile.is_finished());
+    compile.join().unwrap();
+}
+
 #[test]
 fn returned_guest_lists_share_the_protocol_copy_ceiling() {
     let length = 32768;

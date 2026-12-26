@@ -1,4 +1,5 @@
 mod action_filter;
+mod environment_host;
 mod handlers;
 pub(crate) mod input_bindings;
 pub(super) mod input_host;
@@ -55,9 +56,10 @@ mod controls;
 mod drawing;
 #[cfg(test)]
 mod drawing_tests;
-mod exports;
+pub(crate) mod exports;
 #[path = "facts_host.rs"]
 mod facts_host;
+mod files_host;
 #[path = "gameplay.rs"]
 mod gameplay;
 #[path = "hud.rs"]
@@ -69,6 +71,7 @@ mod item_use;
 mod loading;
 #[path = "masks.rs"]
 mod masks;
+mod packet_link;
 mod permissions;
 pub(crate) mod player_mod;
 #[path = "player_state.rs"]
@@ -99,6 +102,7 @@ pub(crate) struct State {
     hud: hud::HudState,
     presentation: presentation_host::PresentationState,
     facts: facts_host::FactsState,
+    files: files_host::FilesState,
     pending: Option<String>,
     writes: u32,
     pub(crate) grants: ModGrants,
@@ -134,6 +138,7 @@ pub(crate) struct State {
     events: player_mod::EventContext,
     touch: touch::TouchState,
     clock: Option<cinnabar::extension::clock::LocalTime>,
+    packet_link: crate::packet_mod::FrameEnd,
 }
 
 impl State {
@@ -154,6 +159,7 @@ impl State {
             hud: hud::HudState::default(),
             presentation: Default::default(),
             facts: Default::default(),
+            files: Default::default(),
             pending: None,
             writes: 0,
             grants,
@@ -186,6 +192,7 @@ impl State {
             events: Default::default(),
             touch: Default::default(),
             clock: None,
+            packet_link: Default::default(),
         }
     }
 }
@@ -243,49 +250,6 @@ impl cinnabar::extension::hud::Host for State {
     }
 }
 
-impl cinnabar::extension::environment::Host for State {
-    /// Stages presentation weather under the same authority and budget as visual time.
-    fn set_weather_override(
-        &mut self,
-        value: Option<cinnabar::extension::environment::Weather>,
-    ) -> Result<Result<(), String>> {
-        self.environment.write()?;
-        if self.exclusive.environment {
-            return Ok(Err(self.exclusive.refuse()));
-        }
-        if !self.grants.environment {
-            return Ok(Err("environment capability denied".into()));
-        }
-        self.environment.pending_weather = Some(value);
-        Ok(Ok(()))
-    }
-
-    fn set_fullbright(&mut self, enabled: bool) -> Result<Result<(), String>> {
-        self.environment.write()?;
-        if !self.grants.fullbright {
-            return Ok(Err("fullbright capability denied".into()));
-        }
-        self.environment.pending_fullbright = Some(enabled);
-        Ok(Ok(()))
-    }
-
-    /// Stages a fixed visual clock only with explicit authority and a valid tick.
-    fn set_time_override(&mut self, ticks: Option<u32>) -> Result<Result<(), String>> {
-        self.environment.write()?;
-        if self.exclusive.environment {
-            return Ok(Err(self.exclusive.refuse()));
-        }
-        if !self.grants.environment {
-            return Ok(Err("environment capability denied".into()));
-        }
-        if ticks.is_some_and(|tick| tick >= mod_api::BEDROCK_DAY_TICKS) {
-            return Ok(Err("time override must be within one Bedrock day".into()));
-        }
-        self.environment.pending_time = Some(ticks);
-        Ok(Ok(()))
-    }
-}
-
 impl cinnabar::extension::clock::Host for State {
     /// Reads the operating system's local clock at the host boundary.
     fn read_local_time(&mut self) -> Result<Result<cinnabar::extension::clock::LocalTime, String>> {
@@ -326,6 +290,8 @@ pub(super) struct Instance {
     frame_owner: crate::FrameOwner,
     filter_identity: u64,
     consecutive_frame_overruns: u32,
+    /// Why an event handler stopped this component, until a frame reports it.
+    handler_error: Option<String>,
     world_entry: world_entry::WorldEntry,
     continuation: Option<suspension::Continuation>,
     ui_generation: u64,
@@ -653,6 +619,7 @@ impl Instance {
         state.label = None;
         state.hud.revoke();
         state.presentation = Default::default();
+        state.files.revoke();
         state.player_state.revoke();
         state.terrain = Default::default();
         state.environment.revoke();
@@ -705,6 +672,11 @@ impl Instance {
             .flatten()
     }
 
+    /// Successful hand fields are merged independently of whole-camera ownership.
+    pub(super) fn camera_hand_motion(&self) -> Option<mod_api::native_camera::HandMotion> {
+        self.store.data().camera_policy.committed_hand_motion
+    }
+
     /// Consumes the committed cancellation once.
     pub(super) fn take_jump_cancel(&mut self) -> bool {
         std::mem::take(&mut self.store.data_mut().motion.jump_cancel)
@@ -722,6 +694,13 @@ impl Instance {
         }
     }
 
+    /// The column subscriptions, for the client to refresh before this frame's callback.
+    pub(super) fn column_subscriptions(
+        &mut self,
+    ) -> &mut [(crate::ColumnRequest, crate::terrain_columns::ColumnSample)] {
+        &mut self.store.data_mut().terrain.columns.committed
+    }
+
     pub(super) fn terrain_subscriptions(&self) -> usize {
         self.store.data().terrain.subscriptions.len()
     }
@@ -729,8 +708,8 @@ impl Instance {
         &mut self,
         index: usize,
         refresh: impl FnOnce(
-            &crate::TerrainQuery,
-            Option<&crate::TerrainRegion>,
+            &crate::TerrainRequest,
+            Option<&crate::TerrainSample>,
         ) -> crate::TerrainRefresh,
     ) {
         self.store.data_mut().terrain.refresh(index, refresh);
@@ -813,6 +792,11 @@ impl Instance {
         self.store.data().presentation.output()
     }
 
+    /// The GUI scale of the last completed frame callback.
+    pub(super) fn gui_scale(&self) -> Option<f32> {
+        self.store.data().presentation.gui_scale()
+    }
+
     /// Consumes committed local-only system feedback once.
     pub(super) fn take_local_messages(&mut self) -> Vec<String> {
         std::mem::take(&mut self.store.data_mut().hud.local_messages)
@@ -824,7 +808,7 @@ impl Instance {
     /// Installs a validated local catalog outside guest callbacks.
     pub(super) fn set_panel_bundle(
         &mut self,
-        bundle: Arc<ui::mod_panel::PanelBundle>,
+        bundle: Arc<ui::mod_panel::ValidPanelBundle>,
     ) -> Result<()> {
         anyhow::ensure!(
             self.is_active() && self.store.data().grants.controls,
@@ -837,7 +821,7 @@ impl Instance {
         Ok(())
     }
     /// Keeps the local catalog available when a component reload creates a fresh instance.
-    pub(super) fn panel_bundle(&self) -> Option<Arc<ui::mod_panel::PanelBundle>> {
+    pub(super) fn panel_bundle(&self) -> Option<Arc<ui::mod_panel::ValidPanelBundle>> {
         self.store.data().controls.bundle.clone()
     }
     pub(super) fn panel_open_order(&self) -> u64 {

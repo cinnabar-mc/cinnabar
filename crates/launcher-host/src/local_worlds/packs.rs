@@ -58,6 +58,11 @@ fn files(kind: PackKind) -> Files {
     }
 }
 
+/// Where a world whose server folder is `level` holds pack `id` of `kind`.
+pub(super) fn held_dir(level: &Path, kind: PackKind, id: &str) -> PathBuf {
+    level.join(files(kind).folder).join(id)
+}
+
 /// Whether `path`, relative to a world folder, lies in one of its pack folders.
 pub(super) fn is_pack_path(path: &Path) -> bool {
     PackKind::ALL
@@ -333,7 +338,7 @@ impl Moves {
             self.rename(old.dir, aside.clone())?;
             self.replaced.push(aside);
         }
-        self.rename(pack.dir.clone(), folder.join(&id))
+        self.rename(pack.dir.clone(), held_dir(level, kind, &id))
     }
 
     /// Makes the change final and deletes the copies it replaced.
@@ -600,6 +605,28 @@ fn remove_with(
         }
     }
     Ok(())
+}
+
+/// Lists pack `id`, already in its [`held_dir`], ahead of the world's others of `kind`. A list
+/// that names this version keeps the player's order.
+pub(super) fn list_held(
+    level: &Path,
+    kind: PackKind,
+    id: &str,
+    version: [u32; 3],
+) -> Result<(), WorldError> {
+    let mut entries = read_entries(level, kind)?;
+    let names = |entry: &Value| identity(entry).filter(|(named, _)| named == id);
+    if entries
+        .iter()
+        .filter_map(names)
+        .any(|(_, listed)| listed == version)
+    {
+        return Ok(());
+    }
+    entries.retain(|entry| names(entry).is_none());
+    entries.insert(0, json!({ "pack_id": id, "version": version }));
+    write_entries(level, kind, &entries)
 }
 
 /// Moves pack `id` to index `to` of the world's list of `kind`.

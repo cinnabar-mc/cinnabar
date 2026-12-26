@@ -67,12 +67,42 @@ screen:"extent.root".into(),
 
 /// A bundle of two routes on one document: `main` with the slider schema of [`panel`] and
 /// `options` with one toggle.
-fn route_bundle() -> PanelBundle {
+fn route_bundle() -> ValidPanelBundle {
     let surface = serde_json::json!({"screen":"local.page","document":
         serde_json::json!({"namespace":"local","page":{"type":"button","button_mappings":[{"from_button_id":"button.menu_select","mapping_type":"pressed","to_button_id":"mod.control:0"}]}}).to_string()});
     let bundle = serde_json::json!({"panel":panel(),"surfaces":{"main":surface,"options":surface},
         "control_schemas":{"options":[{"kind":"toggle","id":"enabled","label":"Enabled","value":false}]}});
     PanelBundle::parse(&bundle.to_string()).unwrap()
+}
+
+/// Of several invalid routes, the first in name order is always the one reported.
+#[test]
+fn bundle_reports_its_first_invalid_route() {
+    let surface = surface("mod.control:0");
+    let mut unknown_action = surface.clone();
+    unknown_action.document = surface.document.replace("mod.control:0", "mod.control:99");
+    let mut malformed = surface.clone();
+    malformed.document.clear();
+    let error = |routes: &[(usize, &Surface)]| {
+        let mut surfaces: BTreeMap<String, Surface> = (0..MAX_PANEL_SURFACES)
+            .map(|route| (format!("route_{route:03}"), surface.clone()))
+            .collect();
+        for (route, invalid) in routes {
+            surfaces.insert(format!("route_{route:03}"), (*invalid).clone());
+        }
+        let bundle = PanelBundle {
+            panel: panel(),
+            surfaces,
+            control_schemas: BTreeMap::new(),
+        };
+        bundle.validated().unwrap_err()
+    };
+    let (unknown, unparsed) = (error(&[(3, &unknown_action)]), error(&[(3, &malformed)]));
+    assert_ne!(unknown, unparsed);
+    for _ in 0..20 {
+        assert_eq!(error(&[(3, &unknown_action), (4, &malformed)]), unknown);
+        assert_eq!(error(&[(3, &malformed), (4, &unknown_action)]), unparsed);
+    }
 }
 
 /// Each route admits its own bounded controls before any sparse changes are applied.
@@ -109,19 +139,19 @@ fn route_schemas_switch_atomically_and_keep_repeated_values() {
         restored.controls[0],
         Control::Slider { value: 4., .. }
     ));
-    let mut invalid = bundle.clone();
+    let mut invalid = PanelBundle::clone(&bundle);
     invalid.control_schemas.insert("missing".into(), vec![]);
-    assert!(invalid.validate().is_err());
-    invalid = bundle.clone();
+    assert!(invalid.validated().is_err());
+    invalid = PanelBundle::clone(&bundle);
     invalid.control_schemas.get_mut("options").unwrap().clear();
-    assert!(invalid.validate().is_err());
-    invalid = bundle;
+    assert!(invalid.validated().is_err());
+    invalid = PanelBundle::clone(&bundle);
     invalid
         .control_schemas
         .get_mut("options")
         .unwrap()
         .resize(super::MAX_PANEL_CONTROLS + 1, changed.controls[0].clone());
-    assert!(invalid.validate().is_err());
+    assert!(invalid.validated().is_err());
 }
 
 /// A patch naming `show_gameplay_hud` changes it; patches without it, route switches
@@ -194,7 +224,7 @@ fn bundled_routes_keep_sparse_capture_updates() {
                 }],
             )]),
         };
-        bundle.validate().unwrap();
+        let bundle = bundle.validated().unwrap();
         let patch = serde_json::json!({"capture_key": !initial_capture}).to_string();
         let mut current = PanelPatch::parse(&patch)
             .unwrap()

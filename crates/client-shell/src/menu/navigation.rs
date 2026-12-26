@@ -260,6 +260,7 @@ impl MenuRuntime {
 
     /// Shows the history's top screen with fresh focus.
     pub(super) fn show_top(&mut self) {
+        self.preferences.touch_layout.close_preview();
         let screen = self.nav.history.top().unwrap_or(MenuScreen::Home);
         if screen != MenuScreen::Settings {
             self.clear_shader_preview();

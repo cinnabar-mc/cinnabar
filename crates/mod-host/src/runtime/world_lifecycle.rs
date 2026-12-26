@@ -22,13 +22,14 @@ impl State {
     pub(super) fn clear_world_output(&mut self) {
         let Self {
             exclusive,
-            terrain: _,
+            terrain,
             limits: _,
             pressed: _,
             label: _,
             hud,
             presentation,
             facts: _,
+            files: _,
             pending: _,
             writes: _,
             grants: _,
@@ -61,8 +62,10 @@ impl State {
             events: _,
             clock: _,
             touch: _,
+            packet_link: _,
         } = self;
         environment.revoke();
+        terrain.local = None;
         motion.revoke();
         *world = Default::default();
         *pending_camera = None;

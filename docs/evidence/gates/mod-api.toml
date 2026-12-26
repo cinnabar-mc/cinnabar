@@ -49,8 +49,50 @@ closes_when = "Overflow matches and devices pass."
 id = "mod-api-interaction-capabilities"
 kind = "unverified"
 paths = ["crates/mod-host/src/gameplay.rs", "crates/mod-host/src/action_filter.rs"]
-summary = "Action filtering, click caps, weather overrides, reach requests, crosshair mining holds, sprint and sneak intents, control modes, use pulses, view tilt, camera positions, block search and panel input lack populated-world acceptance."
+summary = "Action filtering, click caps, weather overrides, fog suppression, reach requests, crosshair mining holds, sprint and sneak intents, control modes, use pulses, view tilt, camera positions, block search and panel input lack populated-world acceptance."
 closes_when = "Each passes in a live world."
+
+[[gap]]
+id = "mod-api-chat-send-handler"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/handlers.rs", "app/src/ui_runtime/outbound.rs"]
+summary = "Chat-send handlers and handler-stop reporting in Settings lack live-client acceptance."
+closes_when = "A live client cancels one line, sends the rest and shows a trapped handler's mod as stopped."
+
+[[gap]]
+id = "mod-api-chat-message-handler"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/handlers.rs", "app/src/modding/chat_handler.rs"]
+summary = "Chat-message handlers lack live-client acceptance."
+closes_when = "A live client shows one row rewritten in the HUD and chat screen, hides another and shows the rest unchanged."
+
+[[gap]]
+id = "mod-api-output-folder-acceptance"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/files_host.rs", "crates/mod-host/src/local_files/output.rs"]
+summary = "Output folders lack live-client acceptance, and their Windows file handling has not run."
+closes_when = "A live client exports files on Windows, macOS and Linux."
+
+[[gap]]
+id = "mod-api-output-folder-supplied-text"
+kind = "provisional"
+paths = ["crates/ui/src/chat.rs", "crates/client-ui/src/ui_runtime/chat_send.rs"]
+summary = "Commands from server UI or a suggestion are remembered by their text, so the same command typed by the player names no output folder until that record expires."
+closes_when = "Sent lines carry their origin instead of matching text."
+
+[[gap]]
+id = "mod-api-output-folder-creation-race"
+kind = "defect"
+paths = ["crates/mod-host/src/local_files/output.rs"]
+summary = "A new output folder is opened by name after it is created, so another program that swaps it in between can receive the marker and later writes."
+closes_when = "The folder is marked under a temporary name and renamed into place."
+
+[[gap]]
+id = "mod-api-output-lane-backlog"
+kind = "defect"
+paths = ["crates/mod-host/src/file_output.rs", "crates/mod-host/src/runtime/files_host.rs"]
+summary = "Waiting output is bounded per mod instance, so reloading a mod repeatedly on a stalled disk grows the shared lane's queue."
+closes_when = "One bound covers every instance's waiting output."
 
 [[gap]]
 id = "mod-api-arrow-presentation-facts"
@@ -80,6 +122,13 @@ paths = ["crates/mod-render/src/retained.rs"]
 summary = "Legacy paths stay until retained presets cover them; TypeScript packaging and renderer acceptance are missing."
 closes_when = "The legacy paths are deleted with coverage kept."
 
+[[gap]]
+id = "mod-api-local-terrain"
+kind = "unverified"
+paths = ["crates/launcher-host/src/local_worlds/local_terrain.rs", "crates/mod-host/src/terrain_host.rs"]
+summary = "Local world terrain reads lack a displayed-client run from the Worlds menu, permission changes in game and frame costs, and container and translated servers cannot answer."
+closes_when = "A displayed run passes within budget and every local server answers."
+
 # Mod presentation
 [[gap]]
 id = "mod-api-sound-playback"
@@ -87,6 +136,13 @@ kind = "unverified"
 paths = ["crates/mod-host/src/gameplay.rs", "app/src/audio/systems.rs"]
 summary = "One-shot mod sounds and their interaction with built-in cues and sound handlers lack live audio acceptance."
 closes_when = "A live client plays granted sounds alongside UI cues and suppresses cancelled requests."
+
+[[gap]]
+id = "mod-api-hand-item-gui-scales"
+kind = "unverified"
+paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs"]
+summary = "Mod hand motion, dropped-item sizes and the GUI scale lack a live client run and rendered captures."
+closes_when = "Captures show each in a populated world, the swing in both perspectives and the scale in the HUD and menus."
 
 [[gap]]
 id = "mod-api-face-coverage-rules"

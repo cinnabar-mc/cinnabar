@@ -4,7 +4,7 @@ use super::{MAX_IMPORT_WRITES, State, cinnabar};
 use crate::{ControlFrame, InteractionOutput, ModHost, empty_controls};
 use anyhow::{Context, Result, bail, ensure};
 use std::sync::Arc;
-use ui::mod_panel::{MAX_PANEL_BYTES, Panel, PanelBundle, PanelPatch};
+use ui::mod_panel::{MAX_PANEL_BYTES, Panel, PanelBundle, PanelPatch, ValidPanelBundle};
 
 impl ModHost {
     /// Queues validated native text edits for this owner's next executed frame callback.
@@ -16,7 +16,7 @@ impl ModHost {
         self.instance.queue_field_events(events)
     }
     /// Shares the validated local UI catalog with presentation preparation workers.
-    pub fn panel_bundle(&self) -> Option<Arc<PanelBundle>> {
+    pub fn panel_bundle(&self) -> Option<Arc<ValidPanelBundle>> {
         self.instance.panel_bundle()
     }
 
@@ -95,7 +95,7 @@ pub(super) struct ControlState {
     pub field_events: Vec<ui::mod_panel::FieldEvent>,
     in_frame_callback: bool,
     pub panel: Option<Panel>,
-    pub bundle: Option<Arc<PanelBundle>>,
+    pub bundle: Option<Arc<ValidPanelBundle>>,
     pub open: bool,
     pub open_requested: bool,
     pub open_order: u64,

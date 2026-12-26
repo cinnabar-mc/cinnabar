@@ -3,6 +3,11 @@ use std::{collections::VecDeque, sync::Arc};
 use crate::{visual_caret_step, visual_selection_edge};
 
 mod edit_keys;
+mod send_queue;
+
+pub use send_queue::{
+    ChatRateLimit, ChatSendError, ChatSendQueue, ChatSendRequest, validate_chat_message,
+};
 
 pub const MAX_CHAT_MESSAGES: usize = 512;
 pub const MAX_CHAT_RETAINED_BYTES: usize = 1_048_576;
@@ -41,6 +46,7 @@ pub struct ChatEditor {
     cursor: usize,
     selection_anchor: Option<usize>,
     maximum_bytes: usize,
+    completed: bool, // the text includes an accepted suggestion
 }
 
 impl ChatEditor {
@@ -54,6 +60,7 @@ impl ChatEditor {
             cursor: 0,
             selection_anchor: None,
             maximum_bytes,
+            completed: false,
         })
     }
 
@@ -79,10 +86,17 @@ impl ChatEditor {
             .map(|anchor| anchor.min(self.cursor)..anchor.max(self.cursor))
     }
 
+    /// Whether an accepted suggestion is part of the text, which stays so until none of the
+    /// text is left.
+    pub const fn has_completion(&self) -> bool {
+        self.completed
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.cursor = 0;
         self.selection_anchor = None;
+        self.completed = false;
     }
 
     /// Replace the whole text with `value`, caret at its end. Text past the
@@ -92,6 +106,7 @@ impl ChatEditor {
         self.text.push_str(value);
         self.cursor = self.text.len();
         self.selection_anchor = None;
+        self.completed = false;
     }
 
     /// Put the caret at `byte`, clamped into the text and back to a character
@@ -107,16 +122,13 @@ impl ChatEditor {
     pub fn insert(&mut self, value: &str) -> Result<(), ChatEditorError> {
         let selection = self.selection();
         let removed = selection.as_ref().map_or(0, core::ops::Range::len);
-        let requested = self
-            .text
-            .len()
-            .saturating_sub(removed)
-            .saturating_add(value.len());
-        if requested > self.maximum_bytes {
+        let kept = self.text.len().saturating_sub(removed);
+        if kept.saturating_add(value.len()) > self.maximum_bytes {
             return Err(ChatEditorError::InputTooLong {
                 maximum: self.maximum_bytes,
             });
         }
+        self.completed &= kept > 0;
         if let Some(range) = selection {
             self.text.replace_range(range.clone(), value);
             self.cursor = range.start + value.len();
@@ -125,6 +137,13 @@ impl ChatEditor {
             self.cursor += value.len();
         }
         self.selection_anchor = None;
+        Ok(())
+    }
+
+    /// [`Self::insert`] for text that includes a suggestion.
+    pub fn insert_completion(&mut self, value: &str) -> Result<(), ChatEditorError> {
+        self.insert(value)?;
+        self.completed = true;
         Ok(())
     }
 
@@ -310,6 +329,9 @@ fn next_word_boundary(value: &str, cursor: usize) -> usize {
 #[derive(Clone, Debug, Default)]
 pub struct ChatHistory {
     entries: VecDeque<Arc<str>>,
+    /// The latest entries server UI supplied, so sending one again is not taken for the
+    /// player's own words.
+    supplied: VecDeque<Arc<str>>,
     cursor: Option<usize>,
 }
 
@@ -331,6 +353,28 @@ impl ChatHistory {
         }
         self.entries.push_back(entry);
         true
+    }
+
+    /// [`Self::push`] for a message server UI supplied. Repeats renew the mark, so it lasts
+    /// at least as long as the entry.
+    pub fn push_supplied(&mut self, entry: Arc<str>) -> bool {
+        let pushed = self.push(Arc::clone(&entry));
+        if pushed {
+            let text = entry.trim();
+            self.supplied.retain(|supplied| supplied.trim() != text);
+            if self.supplied.len() >= MAX_CHAT_HISTORY {
+                self.supplied.pop_front();
+            }
+            self.supplied.push_back(entry);
+        }
+        pushed
+    }
+
+    /// Whether server UI supplied this text, apart from surrounding spaces.
+    #[must_use]
+    pub fn is_supplied(&self, text: &str) -> bool {
+        let text = text.trim();
+        self.supplied.iter().any(|supplied| supplied.trim() == text)
     }
 
     pub fn older(&mut self) -> Option<Arc<str>> {
@@ -356,158 +400,6 @@ impl ChatHistory {
 
     pub fn clear_navigation(&mut self) {
         self.cursor = None;
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ChatRateLimit {
-    maximum_messages: usize,
-    window_millis: u64,
-}
-
-impl ChatRateLimit {
-    pub const fn new(maximum_messages: usize, window_millis: u64) -> Option<Self> {
-        if maximum_messages == 0 || window_millis == 0 {
-            return None;
-        }
-        Some(Self {
-            maximum_messages,
-            window_millis,
-        })
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ChatSendRequest {
-    pub session: u64,
-    pub sequence: u64,
-    pub message: Arc<str>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ChatSendError {
-    InvalidCapacity,
-    EmptyMessage,
-    MessageTooLong,
-    WrongSession { expected: u64, actual: u64 },
-    NonMonotonicClock { previous: u64, actual: u64 },
-    RateLimited,
-    QueueFull,
-}
-
-/// Checks the text constraints shared by chat sends and stored commands.
-pub fn validate_chat_message(message: &str) -> Result<(), ChatSendError> {
-    if message.is_empty() {
-        return Err(ChatSendError::EmptyMessage);
-    }
-    if message.len() > MAX_CHAT_INPUT_BYTES {
-        return Err(ChatSendError::MessageTooLong);
-    }
-    Ok(())
-}
-
-#[derive(Clone, Debug)]
-pub struct ChatSendQueue {
-    capacity: usize,
-    rate: ChatRateLimit,
-    session: Option<u64>,
-    next_sequence: u64,
-    accepted_millis: VecDeque<u64>,
-    pending: VecDeque<ChatSendRequest>,
-    last_millis: Option<u64>,
-}
-
-impl ChatSendQueue {
-    pub fn new(capacity: usize, rate: ChatRateLimit) -> Result<Self, ChatSendError> {
-        if capacity == 0 || capacity > MAX_PENDING_CHAT_SENDS {
-            return Err(ChatSendError::InvalidCapacity);
-        }
-        Ok(Self {
-            capacity,
-            rate,
-            session: None,
-            next_sequence: 0,
-            accepted_millis: VecDeque::with_capacity(rate.maximum_messages),
-            pending: VecDeque::with_capacity(capacity),
-            last_millis: None,
-        })
-    }
-
-    pub fn pending(&self) -> &VecDeque<ChatSendRequest> {
-        &self.pending
-    }
-
-    pub fn begin_session(&mut self, session: u64) -> usize {
-        if self.session == Some(session) {
-            return 0;
-        }
-        let dropped = self.pending.len();
-        self.pending.clear();
-        self.accepted_millis.clear();
-        self.session = Some(session);
-        self.next_sequence = 0;
-        self.last_millis = None;
-        dropped
-    }
-
-    pub fn push(
-        &mut self,
-        session: u64,
-        message: &str,
-        now_millis: u64,
-    ) -> Result<ChatSendRequest, ChatSendError> {
-        validate_chat_message(message)?;
-        match self.session {
-            None => {
-                self.begin_session(session);
-            }
-            Some(expected) if expected != session => {
-                return Err(ChatSendError::WrongSession {
-                    expected,
-                    actual: session,
-                });
-            }
-            Some(_) => {}
-        }
-        if let Some(previous) = self.last_millis
-            && now_millis < previous
-        {
-            return Err(ChatSendError::NonMonotonicClock {
-                previous,
-                actual: now_millis,
-            });
-        }
-        if self.pending.len() >= self.capacity {
-            return Err(ChatSendError::QueueFull);
-        }
-        while self
-            .accepted_millis
-            .front()
-            .is_some_and(|accepted| now_millis.saturating_sub(*accepted) >= self.rate.window_millis)
-        {
-            self.accepted_millis.pop_front();
-        }
-        if self.accepted_millis.len() >= self.rate.maximum_messages {
-            return Err(ChatSendError::RateLimited);
-        }
-        let request = ChatSendRequest {
-            session,
-            sequence: self.next_sequence,
-            message: Arc::from(message),
-        };
-        self.next_sequence = self.next_sequence.saturating_add(1);
-        self.last_millis = Some(now_millis);
-        self.accepted_millis.push_back(now_millis);
-        self.pending.push_back(request.clone());
-        Ok(request)
-    }
-
-    pub fn confirm_front(&mut self, sequence: u64) -> bool {
-        if self.pending.front().map(|request| request.sequence) != Some(sequence) {
-            return false;
-        }
-        self.pending.pop_front();
-        true
     }
 }
 
@@ -795,6 +687,8 @@ pub enum ChatMessageKind {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChatMessage {
+    /// A complete replacement for presentation only. Observers and actions keep the original.
+    pub display_text: Option<Arc<str>>,
     pub fifo_sequence: u64,
     pub received_millis: u64,
     pub kind: ChatMessageKind,
@@ -807,6 +701,7 @@ impl ChatMessage {
     pub fn retained_bytes(&self) -> usize {
         self.source.as_ref().map_or(0, |value| value.len())
             + self.message.len()
+            + self.display_text.as_ref().map_or(0, |text| text.len())
             + self
                 .parameters
                 .iter()

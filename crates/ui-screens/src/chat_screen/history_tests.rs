@@ -71,6 +71,7 @@ fn engine() -> FormEngine {
 /// Append a row whose receive FIFO deliberately matches other local notifications.
 fn append(store: &mut ui::ChatStore, text: &str) {
     store.push_local(ui::ChatMessage {
+        display_text: None,
         fifo_sequence: 0,
         received_millis: 0,
         kind: ui::ChatMessageKind::System,
@@ -140,6 +141,31 @@ fn paint(
                 .then(|| (text.clone(), node.dest.y))
         })
         .collect()
+}
+
+#[test]
+fn rewritten_labels_wrap_before_layout_and_keep_the_reader_anchored() {
+    let engine = engine();
+    let mut store = ui::ChatStore::default();
+    for index in 0..40 {
+        append(&mut store, &format!("Old message {index}"));
+    }
+    let mut screen = ChatScreen::default();
+    paint(&mut screen, &engine, &store);
+    screen.scroll(50.0, true);
+    let before = paint(&mut screen, &engine, &store);
+    let old_height = screen.scroll.as_ref().unwrap().1.content;
+    let replacement = "A long line of text ".repeat(8) + "end";
+    let mut row = store.messages().back().unwrap().clone();
+    row.message = "short".into();
+    row.display_text = Some(replacement.as_str().into());
+    store.push_local(row);
+    assert_eq!(paint(&mut screen, &engine, &store), before);
+    let growth = screen.scroll.as_ref().unwrap().1.content - old_height;
+    assert!(growth > old_height / 40.0);
+    screen.scroll(-10_000.0, true);
+    let visible = paint(&mut screen, &engine, &store);
+    assert!(visible.iter().any(|(text, _)| text == &replacement));
 }
 
 #[test]

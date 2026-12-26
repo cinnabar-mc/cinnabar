@@ -31,6 +31,9 @@ use client_session::MAX_TRANSFER_CHAIN_HOPS;
 use join::{attempt_connect, poll_join};
 use slot::SessionSlot;
 
+/// Starts every local world's destination identity, ahead of the world's id.
+pub(crate) const LOCAL_IDENTITY: &str = "local:";
+
 type BlobCache = client_runtime::blob_cache::ClientBlobCacheOwner;
 type JoinAttempt = client_session::connection::JoinAttempt<SessionDirectoryGuard>;
 pub(crate) type JoinStage = client_session::connection::JoinStage<SessionDirectoryGuard>;
@@ -103,6 +106,13 @@ impl SessionController {
         self.slot
             .destination()
             .is_some_and(|destination| destination.local_world)
+    }
+
+    /// The id of the local world this connection selected.
+    pub(crate) fn local_world_id(&self) -> Option<&str> {
+        self.destination_identity()
+            .filter(|_| self.is_local_world())?
+            .strip_prefix(LOCAL_IDENTITY)
     }
 
     /// Stable selected destination, kept independent from invites and transient session ids.

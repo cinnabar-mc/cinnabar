@@ -262,6 +262,7 @@ impl MenuRuntime {
                 settings_apply: true,
                 session_overrides: Vec::new(),
                 transient_toggles: false,
+                touch_layout: Default::default(),
                 language_choices,
                 language_pending,
                 language_asset_path,

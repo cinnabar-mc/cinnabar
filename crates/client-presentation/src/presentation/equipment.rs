@@ -10,7 +10,7 @@ pub(crate) mod frame_raster;
 mod frames;
 mod input;
 mod runtime;
-pub(crate) use runtime::HeldSelection;
+pub(crate) use runtime::{HeldSelection, Undrawn};
 #[cfg(feature = "test-support")]
 pub mod test_support;
 #[cfg(test)]

@@ -14,6 +14,7 @@ use ui_engine::engine::screen::PaintError;
 
 #[cfg(test)]
 mod tests;
+mod touch_layout;
 
 pub(super) fn draw(
     content: &mut Content<'_, '_>,
@@ -480,13 +481,7 @@ fn touch(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         for option in launcher::menu::settings_options::layout::SettingPanel::Touch.options() {
             content.option(option.id)?;
         }
-        action_row(
-            content,
-            "Control layout",
-            "Move touch controls and align them with guides.",
-            "Edit layout",
-            Some(MenuAction::EditTouchControls),
-        )?;
+        touch_layout::draw(content)?;
     } else {
         content.label("", "hudScreen.controlCustomization.tooltip.notouch")?;
     }

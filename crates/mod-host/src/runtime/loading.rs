@@ -1,5 +1,6 @@
 //! Component admission and replacement under the current drawing session authority.
 use super::*;
+use crate::execution::CompileWorkers;
 use wasmtime::{
     Engine,
     component::{Component, HasSelf, Linker},
@@ -7,6 +8,14 @@ use wasmtime::{
 
 #[cfg(test)]
 mod tests;
+
+/// Links every ordinary import, and those shared with a component's packet instance.
+fn linker(engine: &Engine) -> Result<Linker<State>> {
+    let mut linker = Linker::new(engine);
+    HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
+    crate::packet_mod::link_imports(&mut linker)?;
+    Ok(linker)
+}
 
 impl Instance {
     /// Clears world-scoped observations and output while preserving guest memory and HUD.
@@ -69,10 +78,10 @@ impl Instance {
     }
 
     /// Compiles a component and checks its imports and callbacks without running guest code.
-    pub(crate) fn check(engine: &Engine, bytes: &[u8]) -> Result<()> {
-        let component = Component::new(engine, bytes)?;
-        let mut linker = Linker::new(engine);
-        HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
+    pub(crate) fn check(engine: &Engine, workers: CompileWorkers, bytes: &[u8]) -> Result<()> {
+        let component =
+            workers.compile(engine, bytes, |engine, bytes| Component::new(engine, bytes))?;
+        let mut linker = linker(engine)?;
         super::legacy_input::link(engine, &component, &mut linker)?;
         exports::Exports::check(&linker.instantiate_pre(&component)?)
     }
@@ -87,7 +96,7 @@ impl Instance {
         grants: ModGrants,
         settings: String,
         declared: Declared,
-        panel_bundle: Option<Arc<ui::mod_panel::PanelBundle>>,
+        panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
     ) -> Result<Self> {
         let component = Component::new(engine, bytes)?;
         Self::new_with_drawing_policy(
@@ -108,15 +117,14 @@ impl Instance {
         grants: ModGrants,
         settings: String,
         declared: Declared,
-        panel_bundle: Option<Arc<ui::mod_panel::PanelBundle>>,
+        panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
         policy: Option<mod_api::drawing::DrawingSession>,
     ) -> Result<Self> {
         let grants = policy.map_or_else(
             || grants.clone(),
             |session| grants.for_drawing_session(session),
         );
-        let mut linker = Linker::new(engine);
-        HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
+        let mut linker = linker(engine)?;
         let mut state = State::new(grants, settings, declared);
         state.drawing_policy = policy;
         if let Some(mut session) = policy {
@@ -151,6 +159,7 @@ impl Instance {
             frame_owner: crate::FrameOwner::new(),
             filter_identity: super::action_filter::next_identity(),
             consecutive_frame_overruns: 0,
+            handler_error: None,
             world_entry: Default::default(),
             continuation: None,
             ui_generation: 0,
@@ -174,6 +183,7 @@ impl Instance {
         state.controls.press = None;
         state.touch.restart_guest();
         store.limiter(|state| &mut state.limits);
+        store.data_mut().packet_link.restart_guest();
         store.data_mut().begin_callback();
         let initial = FRAME_FUEL;
         crate::execution::arm(store, initial, true)?;
@@ -188,6 +198,7 @@ impl Instance {
         crate::execution::complete(init.call_async(&mut *store, ()))?;
         crate::execution::complete(init.post_return_async(&mut *store))?;
         store.data_mut().world.prepare_init_commit();
+        store.data_mut().presentation.hold_gui_scale();
         commit(store);
         let last_fuel = armed - store.get_fuel().unwrap_or(0).min(armed)
             + if exports.loads_session() {
@@ -206,7 +217,7 @@ impl Instance {
         grants: ModGrants,
         settings: String,
         declared: Declared,
-        panel_bundle: Option<Arc<ui::mod_panel::PanelBundle>>,
+        panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
     ) -> Result<Self> {
         let budget = self.callback_budget.clone();
         if let Some(budget) = &budget {
@@ -232,6 +243,7 @@ impl Instance {
         candidate.store.data_mut().exclusive = self.store.data().exclusive.clone();
         candidate.set_text_measure(self.store.data().hud.text.clone());
         candidate.set_server_policy(Arc::clone(self.server_policy()));
+        candidate.set_file_lane(self.file_lane().clone());
         Ok(candidate)
     }
 

@@ -100,10 +100,10 @@ interface clock {
     read-local-time: func() -> result<local-time, string>;
 }
 
-/// Mod-supplied parameters of native world presentation; requires hud authority, and lists that
-/// name actors by runtime ID also players or entities. Each call replaces this mod's retained
-/// value once the callback succeeds; a callback may make 8 presentation calls, and one more
-/// traps it.
+/// Mod-supplied parameters of native world presentation, and the GUI scale; requires hud
+/// authority, and lists that name actors by runtime ID also players or entities. Each call but
+/// `set-gui-scale` replaces this mod's retained value once the callback succeeds, until the world
+/// changes; a callback may make 8 presentation calls, and one more traps it.
 /// Limits are the constants in `mod_api::presentation`.
 ///
 /// The client merges loaded mods in load order. The earliest mod that sets a nametag style,
@@ -111,7 +111,8 @@ interface clock {
 /// with a tint rule for that state owns every tint rule for it. For each runtime ID and surface,
 /// the earliest mod whose grants admit the actor's kind owns the annotation: players need the
 /// players grant, other actors the entities grant. Rules and annotations a mod's grants do not
-/// admit never apply. Tooltip lines append in load order.
+/// admit never apply. Tooltip lines append in load order. Each dropped-item identifier takes the
+/// scale of the earliest mod naming it, and the GUI scale is the earliest mod's that sets one.
 /// Grants: `hud`; actor rows additionally require `players` or `entities` for their kind.
 interface presentation {
     use render.{rgba};
@@ -178,6 +179,18 @@ interface presentation {
     record tooltip-line { identifier: string, metadata: option<u32>, text: string, color: rgba }
     /// Retained; replaces every tooltip line from this mod, at most `MAX_TOOLTIP_LINES`.
     set-tooltip-lines: func(lines: list<tooltip-line>) -> result<_, string>;
+    /// Multiplies the drawn size of dropped items with one identifier, by `MIN_ITEM_SCALE` to
+    /// `MAX_ITEM_SCALE`. Pickup and the item's position are unchanged.
+    record item-scale { identifier: string, scale: f32 }
+    /// Retained; replaces every item scale from this mod, at most `MAX_ITEM_SCALES` rows with
+    /// distinct identifiers. An empty list restores native sizes.
+    set-item-scales: func(scales: list<item-scale>) -> result<_, string>;
+    /// Physical pixels per GUI unit for every HUD and menu, `MIN_GUI_SCALE` to `MAX_GUI_SCALE`,
+    /// whole or fractional. The client lowers a scale above 1 to fit the window, and the player's
+    /// saved setting is unchanged. Holds until the next completed `frame` callback, in or out of a
+    /// world, so renew it in each one. None, omission, unload and quarantine restore the player's
+    /// scale. `init` can set it too; calls from other callbacks are dropped.
+    set-gui-scale: func(scale: option<f32>) -> result<_, string>;
     /// A clickable span: a primary click or tap on `text` inside a message of the open chat
     /// history closes the chat and reports `action`, with value 1, among `input.read-controls`
     /// events on the owning mod's next frame; reading it requires controls authority. `text` is
@@ -493,6 +506,43 @@ interface settings {
     save: func(json: string) -> result<_, string>;
 }
 
+/// Output folders in the player's home folder. A mod only writes: it cannot read, list, rename
+/// or delete files. Requests run in order in the background once the callback succeeds, and
+/// queued ones may be lost if the client exits. Limits are the constants in `mod_api::files`.
+/// Paths use `/` and plain names that every desktop system accepts; hidden, parent and
+/// reserved names and names with `~` are refused, and links are never followed. A callback may
+/// make `MAX_FILE_CALLS` calls; one more traps it.
+/// Grants: `files`, which lists the commands that name folders, and `chat` for the chat handler.
+interface files {
+    /// Where an open folder stands. After a failure its writes are dropped until it is opened
+    /// again.
+    variant folder-state { opening, ready, failed(string) }
+    /// Bytes waiting for the disk and bytes written since the folder was first opened, including
+    /// the part of a failed `append` that reached the file.
+    record folder-status { state: folder-state, pending-bytes: u64, written-bytes: u64 }
+    /// `create` keeps a file that already exists, and a new one appears only once it is
+    /// complete. `append` adds to a file's end. Both create a missing file and its folders.
+    /// Append to a file that another name also links to fails.
+    enum write-mode { create, append }
+    /// Opens a folder under the player's home folder, given with or without a leading `~/`.
+    /// The latest chat line this mod's `handle-chat-send` cancelled must be one of the slash
+    /// commands in its `files` grant, written by the player rather than supplied by server UI
+    /// or a suggestion, and the folder must be that command's whole argument.
+    /// The folder is created unless a mod created it before; any other existing folder is
+    /// refused. So are folders that programs start from: `Library`, `AppData` and `bin` in the
+    /// home folder, and PowerShell's anywhere. At most `MAX_OPEN_FOLDERS` folders that opened
+    /// stay open until this instance ends. Poll `read-folder`.
+    open-folder: func(folder: string) -> result<_, string>;
+    /// The live status of an open folder.
+    read-folder: func(folder: string) -> result<folder-status, string>;
+    /// Writes at most `MAX_FILE_WRITE_BYTES` to `file`, a path inside an open folder. Writing
+    /// before the folder is ready queues behind its opening. An error means nothing was queued;
+    /// `MAX_PENDING_FILE_BYTES` and `MAX_PENDING_FILE_REQUESTS` bound what may wait for the disk,
+    /// so try again later. A queued write that would leave less than `MIN_FREE_DISK_BYTES` free
+    /// on the disk fails the folder instead.
+    write: func(folder: string, file: string, mode: write-mode, data: list<u8>) -> result<_, string>;
+}
+
 /// Local control edges, available only with explicit controls authority.
 /// Grants: `controls`, except demo-pressed, which needs no grant.
 interface input {
@@ -680,8 +730,52 @@ interface teleport-handling {
     }
 }
 
+/// Chat messages and slash commands the player submits, before they are sent, for
+/// `handle-chat-send`, and received chat before it is shown, for `handle-chat-message`.
+/// Grants: `chat` to run either handler; this interface only defines handler types.
+interface chat-handling {
+    /// One line the player submitted, such as typed chat, a slash command, a command macro or a
+    /// clicked chat command. Server UI may have supplied its words, which the line does not show.
+    /// Mods' own `gameplay.request-command` requests are not offered. Only `cancelled` is
+    /// changeable.
+    record chat-send-context {
+        /// The whole line, including a command's leading slash.
+        text: string,
+        /// Whether the line is dropped instead of sent; false unless an earlier handler
+        /// cancelled it. It stays in the player's chat history either way.
+        cancelled: bool,
+    }
+
+    /// How the client classifies a received row.
+    enum chat-line-kind {
+        /// A player's message.
+        chat,
+        /// Text the server sent as a plain message.
+        system,
+        /// A private message.
+        whisper,
+        /// A server announcement.
+        announcement,
+        /// A line the client translated, including each line of command output.
+        translation,
+    }
+    /// One received row before the HUD and chat history show it. Only `text` and `cancelled` are
+    /// changeable.
+    record chat-message-context {
+        kind: chat-line-kind,
+        /// The sender name the server supplied, if any.
+        source: option<string>,
+        /// The resolved line, without the client's own `[Unverified]` warning. A replacement may
+        /// use line breaks and style codes, and holds at most `MAX_CHAT_MESSAGE_BYTES`.
+        text: string,
+        /// Whether the row is kept out of the HUD and chat history; false unless an earlier
+        /// handler cancelled it.
+        cancelled: bool,
+    }
+}
+
 /// Local presentation only; no world mutation or outbound packets.
-/// Grants: `environment` for weather and time; `fullbright` for lighting.
+/// Grants: `environment` for weather, time and fog; `fullbright` for lighting.
 interface environment {
     /// Local visual weather target; none restores tracked server weather.
     enum weather { clear, rain, thunder }
@@ -691,6 +785,14 @@ interface environment {
     set-time-override: func(ticks: option<u32>) -> result<_, string>;
     /// Retained local lighting override; requires the separate fullbright grant.
     set-fullbright: func(enabled: bool) -> result<_, string>;
+    /// Camera mediums: `air` is the ordinary view in every dimension and weather; the others are
+    /// the camera inside that liquid or powder snow.
+    flags fog-mediums { air, water, lava, powder-snow }
+    /// Retained local fog suppression: the view skips the distance fog of each listed medium, and
+    /// the empty set restores native fog. Loaded mods' requests combine. Blindness and darkness
+    /// bring the native fog back while active, and server boss fog still applies. Requires the
+    /// environment grant.
+    set-fog-suppression: func(mediums: fog-mediums) -> result<_, string>;
 }
 
 /// Explicit local gameplay capabilities; no raw packet access.
@@ -1006,6 +1108,15 @@ interface camera {
     record damage-shake { roll: f32, pitch: f32 }
     /// Requires the camera grant.
     read-damage-shake: func() -> result<option<damage-shake>, string>;
+    /// Local hand presentation. `sway` scales the first-person hand trailing the look and `bob` its
+    /// walking bob and airborne tilt, each 0..1; `swing-speed` multiplies how fast the player's own
+    /// arm swing plays, in first and third person, `MIN_HAND_SWING_SPEED`..`MAX_HAND_SWING_SPEED`.
+    /// Swing timing sent to the server, attacks, the camera's own view bob and other players' views
+    /// are unchanged. Each field takes the earliest mod's value for it; none keeps native.
+    record hand-motion { sway: option<f32>, bob: option<f32>, swing-speed: option<f32> }
+    /// Requires camera authority. Current frame only, including while a menu owns input; renew
+    /// while needed. None, omission, unload and failed callbacks restore the native hand.
+    set-hand-motion: func(motion: option<hand-motion>) -> result<_, string>;
 }
 
 /// Opt-in item-use policy; requires the explicit item-use grant.
@@ -1019,8 +1130,9 @@ interface item-use {
     pulse-use: func() -> result<_, string>;
 }
 
-/// Bounded local terrain reads. The queries a callback reads become its subscriptions, which the
-/// client samples before later frames, so a new query reads `pending` first. A deferred callback
+/// Bounded reads of the terrain the client has loaded: regions and block searches near the player,
+/// and whole columns at any distance. The queries a callback reads become its subscriptions, which
+/// the client samples before later frames, so a new query reads `pending` first. A deferred callback
 /// keeps its subscriptions. Unknown terrain is never reported as air.
 /// Grants: `terrain`.
 interface terrain {
@@ -1101,6 +1213,25 @@ interface terrain {
     /// `MAX_TERRAIN_DISTANCE` blocks of the player's feet on each axis. Pass the stamp last received
     /// for this query to skip unchanged data. Limits are `mod-api`'s `MAX_TERRAIN_*` constants.
     read-region: func(query: region-query, after: option<stamp>) -> result<read-result, read-error>;
+    /// Select one or both channels. An empty set is an invalid query.
+    flags light-channels { sky, block }
+    /// The same inclusive minimum and exclusive maximum as a block region.
+    record light-query { min: position, max: position, channels: light-channels }
+    /// Loading and light revisions for one column. Light is absent after eviction.
+    record light-column { terrain: chunk-revision, light: option<u64> }
+    /// Each requested channel holds one byte per cell in region order, 0..=15 or 255 for
+    /// unloaded cells and sections awaiting their first solve. Unrequested lists are empty.
+    record light-region {
+        stamp: stamp,
+        chunks: list<light-column>,
+        sky-light: list<u8>,
+        block-light: list<u8>,
+    }
+    /// A deferred sample, an unchanged stamp or the requested light channels.
+    variant light-read-result { pending, unchanged(stamp), changed(light-region) }
+    /// Subscribes to light independently of block data under the same grant and budgets as
+    /// `read-region`. Pass this light query's last stamp to skip unchanged data.
+    read-region-light: func(query: light-query, after: option<stamp>) -> result<light-read-result, read-error>;
     /// Positions of loaded blocks whose identifier matches one of 1 to
     /// `MAX_FOUND_BLOCK_IDENTIFIERS` namespaced names, nearest first, within `range` blocks of
     /// the player's feet (1 to `MAX_TERRAIN_DISTANCE`) and at most `limit` results (1 to
@@ -1109,6 +1240,163 @@ interface terrain {
     /// loaded terrain is scanned. Searches and region queries share `MAX_TERRAIN_QUERIES` and
     /// the callback's terrain call budget. Requires terrain authority and a gameplay frame.
     find-blocks: func(identifiers: list<string>, range: f32, limit: u32) -> result<list<position>, read-error>;
+
+    /// Inclusive minimum and exclusive maximum column coordinates (block coordinates divided by
+    /// 16, rounded down) in the current dimension; each extent is 1 to
+    /// `MAX_TERRAIN_COLUMN_EXTENT` columns.
+    record column-area { min-x: s32, min-z: s32, max-x: s32, max-z: s32 }
+    /// One held column. `revision` is the stamp revision `read-column` reports for the same
+    /// contents and never repeats for others. `complete` is false while sections may still be
+    /// arriving from the server.
+    record column-summary { x: s32, z: s32, revision: u64, complete: bool }
+    /// The columns the client holds in one area, sorted by x then z.
+    record column-list { session: u64, dimension: s32, columns: list<column-summary> }
+    /// Lists held columns at any distance from the player. Like a region query, a list is a
+    /// subscription: it returns none while pending, so repeat the same call in each callback
+    /// until it returns a list, then stop until you need another. Lists, column reads,
+    /// searches and region queries share `MAX_TERRAIN_QUERIES` and the callback's terrain
+    /// call budget. Requires terrain authority and the world `player-state.read-world`
+    /// reports, as every terrain read does, but works while a screen is open.
+    list-columns: func(area: column-area) -> result<option<column-list>, read-error>;
+    /// Selects what a column read copies; an empty set copies only the stamp. `blocks` fills
+    /// the sections and `states` names the runtime IDs in them. Copying names costs guest fuel
+    /// for each one, so cache them per stamp registry and ask only for columns with new IDs.
+    flags column-parts { blocks, states, biomes, block-entities }
+    /// One column in the current dimension, in column coordinates. Sections, their states and
+    /// biomes are those from `min-section` up to but excluding `max-section`, in section
+    /// heights (block heights divided by 16, rounded down); the whole `s32` range selects
+    /// every one. States are one page starting at index `first-state`, and block entities one
+    /// starting at `first-block-entity`. A page ends before it passes `MAX_TERRAIN_STATE_BYTES`
+    /// of state records or `MAX_TERRAIN_BLOCK_ENTITY_BYTES` of NBT, but its first item may be
+    /// larger; it is empty once no item is left. Combine answers only while their stamps are
+    /// equal.
+    record column-query {
+        x: s32,
+        z: s32,
+        parts: column-parts,
+        min-section: s32,
+        max-section: s32,
+        first-state: u32,
+        first-block-entity: u32,
+    }
+    /// A palette index for each cell `((x * 16) + z) * 16 + y` of one 16-block cube. Each word
+    /// holds `32 / bits` indices, rounded down, from its low bits up. With zero `bits` there
+    /// are no words and every cell is the palette's only entry.
+    record packed-storage { bits: u8, words: list<u32>, palette: list<u32> }
+    /// Runtime IDs of one known section, whose lowest block is at `y * 16`; no layers is air.
+    record column-section { y: s32, layers: list<packed-storage> }
+    /// Numeric biome IDs of one section.
+    record column-biomes { y: s32, storage: packed-storage }
+    /// One block entity and how many bytes of the column's `block-entity-nbt` belong to it.
+    record block-entity { position: position, nbt-bytes: u32 }
+    /// The registry's name for a runtime ID; absent when the registry lacks it.
+    record column-state { runtime-id: u32, identifier: option<string>, canonical-state: option<string> }
+    /// The parts of one held column the query selected; the others are empty.
+    record column {
+        stamp: stamp,
+        x: s32,
+        z: s32,
+        /// As in `column-summary`.
+        complete: bool,
+        /// Known sections from the bottom up; an absent section is unknown, never air.
+        sections: list<column-section>,
+        /// How many distinct runtime IDs the selected sections have, including those not in
+        /// this answer.
+        state-count: u32,
+        /// Those runtime IDs in ascending order.
+        states: list<column-state>,
+        /// From the bottom of the dimension up.
+        biomes: list<column-biomes>,
+        /// How many block entities the column has, including those not in this answer.
+        block-entity-count: u32,
+        block-entities: list<block-entity>,
+        /// Each block entity as the client holds it, in order without separators: a named root
+        /// compound in Bedrock's network little-endian NBT. It is the server's data, or only
+        /// an ID and position for one the client placed and the server has not described.
+        block-entity-nbt: list<u8>,
+    }
+    /// A deferred sample, an unchanged stamp or a complete changed column.
+    variant column-result { pending, unchanged(stamp), changed(column) }
+    /// Copies one held column at any distance from the player. It is a subscription under the
+    /// rules of `list-columns`. `unavailable` means the client does not hold the column.
+    /// `limit-exceeded` means that the answer, or the palettes its states are named from, needs
+    /// more than `MAX_TERRAIN_COLUMN_BYTES`, so ask for fewer parts or sections. The changed
+    /// columns one callback receives share those bytes too; past them a read is
+    /// `budget-exhausted`, so repeat it in the next callback. Pass the stamp last received for
+    /// this query to skip unchanged data. All mods' answers share
+    /// `MAX_TERRAIN_RETAINED_COLUMN_BYTES`, so an answer can be `pending` again while others
+    /// take their turn.
+    read-column: func(query: column-query, after: option<stamp>) -> result<column-result, read-error>;
+}
+
+/// Blocks anywhere in the local world the player has open, in any of its dimensions, read from its
+/// server instead of the client's loaded chunks. Only worlds on a native dedicated server answer;
+/// remote servers and other local servers are `unavailable`. Limits are the constants of
+/// `mod-api`'s `local_terrain`.
+/// Grants: `local_terrain`, plus `local_terrain_load` for queries that load chunks.
+interface local-terrain {
+    use terrain.{position};
+    /// The blocks to read. A query stays subscribed for as long as it is read every second or so.
+    record query {
+        /// 0 for the Overworld, 1 for the Nether or 2 for the End.
+        dimension: s32,
+        /// The lowest corner, at most `MAX_COORDINATE` blocks from the origin on each axis.
+        min: position,
+        /// Blocks along x, y and z, each 1 to `MAX_EXTENT`.
+        size: tuple<u8, u8, u8>,
+        /// Loads and ticks the region's chunks while the query stays subscribed, which also runs
+        /// their mobs and redstone. Otherwise only chunks the server already has loaded are known.
+        load: bool,
+    }
+    /// One distinct block in a region.
+    record block-state {
+        /// The namespaced block name.
+        name: string,
+        /// A JSON object of typed states, such as `{"open_bit":{"type":"byte","value":1}}`.
+        states: string,
+    }
+    /// Identifies the contents of one region; an equal stamp means identical contents.
+    record stamp {
+        /// Changes each time a local world opens.
+        session: u64,
+        /// Changes with the region's contents.
+        revision: u64,
+    }
+    /// One complete scan. It can span server ticks, so it is not a snapshot of a single moment.
+    record region {
+        /// Pass it to the next read of the same query to skip unchanged contents.
+        stamp: stamp,
+        /// The distinct blocks that cells refer to.
+        palette: list<block-state>,
+        /// Palette index of cell `((x * size-z) + z) * size-y + y`, relative to the minimum.
+        /// 65535 is a block the server could not read, never air.
+        cells: list<u16>,
+    }
+    /// The state of a subscribed query.
+    variant read-result {
+        /// The first scan has not completed; read again on a later frame.
+        pending,
+        /// The contents still match the stamp passed in.
+        unchanged(stamp),
+        /// The latest contents.
+        changed(region),
+    }
+    /// Why a query cannot be answered now.
+    enum read-error {
+        /// The player has not granted the read, or the loading it asks for.
+        denied,
+        /// No local world that can answer is open, its server stopped answering, or the chunks
+        /// could not be loaded. Later reads can succeed.
+        unavailable,
+        /// The dimension, position or size is outside the limits.
+        invalid-query,
+        /// The callback made too many reads, or mods already read `MAX_QUERIES` other queries.
+        budget-exhausted,
+    }
+    /// Subscribes a query and returns its latest scan without waiting for the server. `after` is
+    /// the stamp last received for this query. Reading requires local-terrain authority; a query
+    /// that loads chunks also requires local-terrain-load.
+    read-region: func(query: query, after: option<stamp>) -> result<read-result, read-error>;
 }
 
 /// Mod-owned on-screen buttons drawn in the built-in touch control style while touch controls
@@ -1148,6 +1436,7 @@ world extension {
     import cinnabar:world-draw/masks@0.2.0;
     import cinnabar:world-draw/assets@0.2.0;
     import terrain;
+    import local-terrain;
     import player-state;
     import inventory;
     import item-use;
@@ -1163,6 +1452,7 @@ world extension {
     import events;
     import panel;
     import settings;
+    import files;
     import render;
     import budget;
     import permissions;
@@ -1333,12 +1623,49 @@ world packet-mod {
     export stop: func();
 }
 
+/// State shared by the two instances of a component that also handles session packets. The
+/// ordinary callbacks and the packet callbacks run in separate instances with separate memory:
+/// globals set by one are never visible to the other, and only bytes published here cross.
+/// Grants: `packets`.
+interface packet-link {
+    /// Replaces the state the other instance reads; unread earlier state is dropped. What an
+    /// ordinary callback publishes appears once it succeeds and stays for later sessions, so
+    /// `start` can read settings. If another mod is selected first, it waits until this one is
+    /// selected again. False when the state exceeds 65536 bytes. Also false in an ordinary
+    /// callback while this copy of the mod is not the one selected to handle packets, and in a
+    /// packet callback whose session ended.
+    publish: func(state: list<u8>) -> bool;
+    /// The other instance's state if it changed since this instance last read it. The ordinary
+    /// instance reads an empty list once the session's packet handling ends.
+    read: func() -> option<list<u8>>;
+}
+
+/// A clock for timed work in packet callbacks, which cannot read the ordinary `clock`.
+/// Grants: None; elapsed time grants no game capability.
+interface packet-clock {
+    /// Whole milliseconds since this instance started, which never go back. The time advances
+    /// during a packet callback. During an ordinary callback it stays frozen, as
+    /// `screen.elapsed-seconds` does.
+    elapsed-ms: func() -> u64;
+}
+
+/// `packet-mod` for a component that also has ordinary callbacks. Export this world beside
+/// `extension` or `player-mod`; the host then runs the packet callbacks in their own instance
+/// for each session while the player grants `packets`, and the ordinary callbacks either way.
+/// Ordinary imports trap in the packet instance; only `packet-link` and `packet-clock` work there.
+world packet-handler {
+    include packet-mod;
+    import packet-link;
+    import packet-clock;
+}
+
 /// The optional event handlers. Each receives a context of the event's facts and changeable
 /// values and returns it; the host applies only the changeable values. Handlers run in load
 /// order, each receiving the previous handler's changes. They cannot call host imports and
 /// each call has full callback fuel within a shared per-event allowance; handlers without a
-/// full allowance are skipped. Denial and absence pass the event through unchanged. Traps and
-/// invalid values quarantine the component and keep the context it received.
+/// full allowance are skipped. Denial and absence pass the event through unchanged. Traps,
+/// invalid values and results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep
+/// the context it received.
 /// A component exporting a handler world must implement every handler in it; include only
 /// the handlers a component uses.
 world sound-handler {
@@ -1359,6 +1686,27 @@ world teleport-handler {
     export handle-teleport: func(ctx: teleport-context) -> teleport-context;
 }
 
+/// See `sound-handler` for the shared handler contract.
+world chat-send-handler {
+    use chat-handling.{chat-send-context};
+    /// One call per line the client's send limit admits, before it reaches the server. Lines the
+    /// limit refuses are never offered, and a retried send is not offered again. Each line has
+    /// its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+    /// next `frame`, where host imports are available.
+    export handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+}
+
+/// See `sound-handler` for the shared handler contract.
+world chat-message-handler {
+    use chat-handling.{chat-message-context};
+    /// One call per received row, before the HUD and chat history show it. Rows with more than
+    /// `MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+    /// unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+    /// frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+    /// instead of the shared limits.
+    export handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+}
+
 /// A personal component with the action filter, every event handler, and ordinary frame and
 /// UI callbacks. A component needing fewer composes its own world from `player-mod` or
 /// `filtered-player-mod` and the handler worlds it implements.
@@ -1366,4 +1714,6 @@ world handled-player-mod {
     include filtered-player-mod;
     include sound-handler;
     include teleport-handler;
+    include chat-send-handler;
+    include chat-message-handler;
 }

@@ -1,5 +1,7 @@
 use super::*;
-use crate::dropped_items::preparation::{DropPreparation, publication_frustum, retain_lifetimes};
+use crate::dropped_items::preparation::{
+    DropPreparation, apply_item_scales, publication_frustum, retain_lifetimes,
+};
 use client_world::{CanonicalItemStack, DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use glam::{Mat4, Vec3};
 use render_model::{
@@ -841,4 +843,33 @@ fn a_turning_stack_far_from_the_origin_keeps_its_shape() {
         }
     }
     assert!(rounded_error > 0.005, "{rounded_error}");
+}
+
+/// A mod's factor multiplies the native size of matching drops only, including one shrinking into
+/// its collector.
+#[test]
+fn mod_scales_resize_only_the_items_they_name() {
+    let mods = |scales: &[(&str, f32)]| ui::mod_presentation::Presentation {
+        item_scales: scales
+            .iter()
+            .map(|&(identifier, scale)| (identifier.into(), scale))
+            .collect(),
+        ..Default::default()
+    };
+    let mut collected = item([0.0; 3]);
+    collected.render_scale = 0.5;
+    let mut other = item([0.0; 3]);
+    other.item.identifier = Some("test:other".into());
+    let mut unknown = item([0.0; 3]);
+    unknown.item.identifier = None;
+    let native = [item([0.0; 3]), collected, other, unknown];
+    let mut drops = native.clone();
+    apply_item_scales(&mut drops, &mods(&[]));
+    assert_eq!(drops, native);
+    apply_item_scales(&mut drops, &mods(&[("test:item", 3.0)]));
+    let sizes: Vec<_> = drops.iter().map(|view| view.render_scale).collect();
+    assert_eq!(sizes, [3.0, 1.5, 1.0, 1.0]);
+    let positions =
+        |views: &[DroppedItemView]| views.iter().map(|v| v.position).collect::<Vec<_>>();
+    assert_eq!(positions(&drops), positions(&native));
 }

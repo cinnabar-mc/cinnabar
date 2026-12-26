@@ -728,5 +728,26 @@ fn screen_text_edits_fence_stale_publication_even_behind_a_lifecycle_event() {
     ));
 }
 
+/// Changing the whole interface's scale back and forth while a callback is suspended would flash.
+#[test]
+fn a_suspended_frame_holds_the_gui_scale_until_it_completes() {
+    use cinnabar::extension::presentation::Host as _;
+    let (mut instance, _ticker, budget) = scheduled(&resumable_source(), 2_000_000);
+    let state = instance.store.data_mut();
+    state.pressed = true;
+    state.grants.hud = true;
+    state.set_gui_scale(Some(2.5)).unwrap().unwrap();
+    state.presentation.commit_frame();
+    assert_eq!(
+        instance.run_frame_slice().unwrap(),
+        CallbackOutcome::Suspended
+    );
+    assert_eq!(instance.gui_scale(), Some(2.5));
+    next_frame(&mut instance, &budget);
+    assert_eq!(instance.gui_scale(), Some(2.5));
+    finish(&mut instance, &budget).unwrap();
+    assert_eq!(instance.gui_scale(), None, "the completed frame set none");
+}
+
 #[path = "suspension_tests/drawing.rs"]
 mod drawing;

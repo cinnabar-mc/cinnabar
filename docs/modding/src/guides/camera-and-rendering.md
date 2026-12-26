@@ -20,6 +20,7 @@ The `camera` interface is opt-in policy that expires unless renewed. All of it n
 | `read_perspective` | The player's own perspective, the one their perspective control cycles, before any mod's `set_perspective`, freelook, rig, scripted or death view. None without a streaming world or during a dimension transfer; readable while a menu owns input. A mod that overrides the perspective can watch it to notice the player cycling underneath |
 | `read_damage_shake` | The native damage shake of the last presented view at full strength, in the same degrees, before the player's damage-shake setting or any mod tilt — so a suppressing tilt can redraw it at another intensity |
 | `set_view_scale` | Current-frame FOV and look multipliers, bounded to 0.1..1 and 0.05..1 (`MIN_VIEW_FOV_SCALE`, `MIN_VIEW_LOOK_SCALE`). Renew only during focused, input-owned gameplay; omission restores both without touching saved settings |
+| `set_hand_motion` | Scales the first-person hand's look sway and its walking bob with the airborne tilt, each 0..1, and multiplies the player's own arm swing speed, in first and third person, by `MIN_HAND_SWING_SPEED` (0.25) to `MAX_HAND_SWING_SPEED` (4). Unset fields stay native or take a later mod's value. Drawing only: attacks, swings sent to the server and the camera's own bob are unchanged. Current frame only, including while a menu owns input |
 
 To keep or replace the view's rotation when the server moves the player, implement `handle-teleport`; see [event handlers](presentation.md#teleports).
 
@@ -73,20 +74,24 @@ The `masks` interface builds retained union silhouettes of actors under `entity_
 
 ## Terrain
 
-The `terrain` interface reads bounded local terrain under the `terrain` grant. Unknown terrain is never reported as air.
+The `terrain` interface reads loaded terrain under the `terrain` grant: regions and block searches near the player, and whole columns at any distance. Unknown terrain is never reported as air.
 
 `read_region` takes a `region_query` — inclusive minimum, exclusive maximum, and requested `collision`/`selection` geometry flags — and returns `pending`, `unchanged(stamp)` or `changed(region)`. A query your callback makes becomes a subscription the client samples before later frames, so a new query reads `pending` first; pass the stamp you last received to skip unchanged data. Stamps compare only within the same query, session, dimension and registry generation.
 
 The region's cells are indexed `((x * size-z) + z) * size-y + y` relative to the minimum; the `loaded` bitfield marks known cells, `states` holds a palette index per layer slot (65535 means no layer, never air), and the palette carries each block's runtime id, identifier, canonical state, tags, physics and shape bindings. Shape 0 is known-empty; a shape binding may be `not-requested`, `fixed` or `per-cell`, and a resolved shape may be `unavailable` when the facts a geometry would need are missing.
 
-`find_blocks` returns positions of loaded blocks matching 1 to `MAX_FOUND_BLOCK_IDENTIFIERS` (8) namespaced identifiers, nearest first. A search is a subscription too: a new search returns nothing, and results fill in as loaded terrain is scanned between frames. Searches and region queries share the query budget and the callback's terrain call budget.
+`read_region_light` takes the same bounds and a choice of sky light, block light or both. Keep a separate stamp for this [light subscription](../appendix/terrain.md#light-reads) so relighting can update the map without copying block data. Each requested channel uses the region's cell order and reports 0–15 or 255 for unknown light.
+
+`find_blocks` returns positions of loaded blocks matching 1 to `MAX_FOUND_BLOCK_IDENTIFIERS` (8) namespaced identifiers, nearest first. A new search returns nothing, and results fill in as loaded terrain is scanned between frames. Searches, block regions and light regions share the query budget and the callback's terrain call budget.
+
+`list_columns` and `read_column` suit mods that map or export the world. They copy a column's packed blocks, state names, biomes and block entities, work at any distance and keep working while a screen is open. They share the same query and call budgets; [Terrain reads](../appendix/terrain.md#whole-columns) covers their paging and limits.
 
 | Limit | Value | Constant |
 | --- | --- | --- |
 | Extent per axis | 16 blocks | `MAX_TERRAIN_EXTENT` |
 | Cells per query | 4096 | `MAX_TERRAIN_CELLS` |
 | Queries per mod per frame | 4 | `MAX_TERRAIN_QUERIES` |
-| Distance from the player's feet, per axis | 128 blocks | `MAX_TERRAIN_DISTANCE` |
+| Region and search distance from the player's feet, per axis | 128 blocks | `MAX_TERRAIN_DISTANCE` |
 | Results per search | 1024 | `MAX_FOUND_BLOCKS` |
 
 Errors are typed: `denied`, `unavailable`, `invalid-query`, `out-of-range`, `budget-exhausted` or `limit-exceeded`. On `limit-exceeded`, shrink the query. Sampling is host work, but your own pathfinding and caching over the result still spend frame fuel, so work through a large region incrementally with `budget::remaining-fuel`, as [How mods run](how-mods-run.md) describes.

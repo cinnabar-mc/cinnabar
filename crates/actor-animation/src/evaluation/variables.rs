@@ -486,6 +486,15 @@ impl MolangVariables {
         }
     }
 
+    /// Takes every variable `world`'s scripts wrote, changed or not, leaving temporaries, other
+    /// values and the random stream alone.
+    pub(crate) fn import_script_writes(&mut self, world: &Self) {
+        let variables = world.buffers.values.len();
+        for slot in storage::indices(&world.buffers.writes).take_while(|&slot| slot < variables) {
+            self.put(Place::Variable(slot), world.variable(slot));
+        }
+    }
+
     /// Unassigns every temporary; only slots assigned since the last clear are visited.
     pub(crate) fn clear_temporaries(&mut self) {
         #[cfg(test)]

@@ -26,7 +26,6 @@ mod windows;
 pub use pinned::{BOSS_TINTS, effect_icon_role};
 use pinned::{BOTTOM_STACK_HEIGHT, HOTBAR_WIDTH};
 pub use sleep::SleepTimeline;
-use ui::gui_scale;
 use ui_screens::inventory_capture::{CraftingFrame, Durability, InventoryIcons, StorageIcons};
 pub(super) use windows::{TooltipLine, WindowIcons, WindowText};
 
@@ -130,7 +129,7 @@ impl HudFrame {
     }
 }
 
-/// Per-frame layout geometry derived from the Java GUI-scale rule. All
+/// Per-frame layout geometry derived from the effective GUI scale. All
 /// emitted coordinates are relative to the safe content rect: the retained
 /// tree translates root nodes by the safe-area origin during layout.
 #[derive(Clone, Copy)]
@@ -143,17 +142,17 @@ pub(super) struct HudGeometry {
 }
 
 impl HudGeometry {
+    /// Geometry for a positive, possibly fractional, physical GUI scale.
     pub(super) fn new(
         physical_size: [u32; 2],
         dpi_scale: f32,
         safe_area: SafeArea,
-        preference: Option<u8>,
+        gui_scale: f32,
     ) -> Option<Self> {
         if physical_size.contains(&0) || !dpi_scale.is_finite() || dpi_scale <= 0.0 {
             return None;
         }
-        let k = gui_scale(physical_size, preference) as f32;
-        let scale = k / dpi_scale;
+        let scale = gui_scale / dpi_scale;
         let logical_width = physical_size[0] as f32 / dpi_scale;
         let logical_height = physical_size[1] as f32 / dpi_scale;
         let inner_width = logical_width - safe_area.left() - safe_area.right();
