@@ -24,23 +24,19 @@ pub(super) fn follow_hover(
     follow_pointer: bool,
     action_menu: bool,
 ) -> bool {
-    let hovered = view
+    let hovered_control = view
         .hovered
         .as_deref()
-        .and_then(|key| hits.iter().find(|region| region.key == key));
-    let use_focus = view.hovered.is_none()
-        || (action_menu
-            && hovered
-                .is_some_and(|region| matches!(region.kind, HitKind::Panel | HitKind::Modal)));
-    let target = hovered
-        .filter(|region| follow_pointer && region.takes_focus())
-        .or_else(|| {
-            if action_menu && view.focused.is_none() {
-                json_ui::default_focus(hits, screen(hits).w)
-            } else {
-                None
-            }
-        });
+        .and_then(|key| hits.iter().find(|region| region.key == key))
+        .filter(|region| region.takes_focus());
+    let use_focus = view.hovered.is_none() || (action_menu && hovered_control.is_none());
+    let target = hovered_control.filter(|_| follow_pointer).or_else(|| {
+        if action_menu && view.focused.is_none() {
+            json_ui::default_focus(hits, screen(hits).w)
+        } else {
+            None
+        }
+    });
     let changed = target.is_some_and(|region| view.focused.as_deref() != Some(region.key.as_str()));
     if changed {
         json_ui::set_focus(view, hits, target.map(|region| region.key.clone()));

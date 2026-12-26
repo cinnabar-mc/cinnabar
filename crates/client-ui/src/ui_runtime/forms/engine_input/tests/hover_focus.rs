@@ -110,6 +110,74 @@ fn action_menu_highlight_survives_hovering_the_input_backdrop() {
 }
 
 #[test]
+fn action_menu_highlight_survives_a_non_focusable_dismiss_button() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let mut presentation = restyled_highlight_presentation(|pack| {
+        let menu = pack["main_screen_content"].take();
+        pack["main_screen_content"] = json!({
+            "type": "panel", "size": ["100%", "100%"],
+            "controls": [
+                {"dismiss": {
+                    "type": "button", "size": ["100%", "100%"], "focus_enabled": false,
+                    "button_mappings": [{
+                        "from_button_id": "button.menu_select",
+                        "to_button_id": "button.menu_exit",
+                        "mapping_type": "pressed"
+                    }]
+                }},
+                {"menu": menu}
+            ]
+        });
+    });
+    let cursor = UiPoint::new(1.0, 1.0).unwrap();
+    presentation.set_form_pointer(Some(cursor));
+    let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
+        pack_harness::drawn_texts(&pack_harness::render(
+            presentation,
+            runtime,
+            [1280, 720],
+            1.0,
+        ))
+    };
+    let first_paint = draw(&mut presentation, &runtime);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let frame = presentation.form_engine_frame(identity).unwrap().clone();
+    let backdrop = hit_test(&frame.hits, frame.to_virtual(cursor)).unwrap();
+    assert_eq!(backdrop.kind, HitKind::Button);
+    assert!(!backdrop.takes_focus());
+    assert_eq!(backdrop.pressed.as_deref(), Some("button.menu_exit"));
+    assert_eq!(first_paint, ["First highlighted", "Rest"]);
+
+    for (now, edges) in [(0.0, vec![]), (0.1, vec![true, false])] {
+        drive(
+            &mut runtime,
+            &frame,
+            EngineInput {
+                cursor: Some(cursor),
+                keys: &[],
+                pointer: PointerButtons::default(),
+                touch: false,
+                pointer_edges: edges,
+                wheel: Vec::new(),
+                typed: Vec::new(),
+                press_shortcuts: Vec::new(),
+                menu_cancel: None,
+                now,
+                animator: None,
+            },
+        );
+        if now == 0.0 {
+            assert_eq!(
+                draw(&mut presentation, &runtime),
+                ["First highlighted", "Rest"]
+            );
+        }
+    }
+    assert!(runtime.server_forms().active().is_none());
+}
+
+#[test]
 fn action_menu_highlight_uses_animated_hit_positions_on_first_paint() {
     let mut player = player_state::PlayerState::new(1);
     let runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);

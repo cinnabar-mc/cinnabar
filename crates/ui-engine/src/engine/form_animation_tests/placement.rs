@@ -1,5 +1,82 @@
 use super::*;
 
+#[test]
+fn initial_view_uses_hit_positions_after_inline_artwork_loads() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(40, 40, image::Rgba([255; 4]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let ready = RemoteImage::Ready(bytes.into_inner().into());
+    let remote = Arc::new(Download(std::sync::Mutex::new(ready.clone())));
+    let mut engine = engine_with(
+        catalog(
+            json!({
+                "type":"image","size":[40,40],"texture":"https://example.invalid/art.png",
+                "anchor_from":"top_left","anchor_to":"top_left","use_anchored_offset":true,
+                "property_bag":{"#anchored_offset_value_x":0.1},
+                "offset":"@fixture.move",
+                "controls":[
+                    {"first":{"type":"button","size":[40,20],"anchor_from":"top_left",
+                        "anchor_to":"top_left","hover_control":"highlight","controls":[
+                            {"highlight":{"type":"image","color":[0,1,0]}}
+                        ]}},
+                    {"second":{"type":"button","size":[40,20],"anchor_from":"top_left",
+                        "anchor_to":"top_left","offset":[0,20],"hover_control":"highlight",
+                        "controls":[{"highlight":{"type":"image","color":[1,0,0]}}]}}
+                ]
+            }),
+            json!({"move":{"anim_type":"offset","from":[80,0],"to":[100,0],"duration":1,
+                "wait_until_rendered_to_play":true}}),
+        ),
+        remote.clone(),
+    );
+    engine.set_server_atlas(crate::atlas::ServerAtlas::new(&[], None, 1), 7);
+    let pointer = [25.0, 25.0];
+    let initial_paint = |engine: &mut FormEngine| {
+        paint(engine, 0.0, |engine, frame| {
+            engine.render_retained_with_initial_view(
+                true,
+                &model(),
+                &ViewState::default(),
+                frame,
+                Some(&|hits, view| {
+                    view.hovered = json_ui::hit_test(hits, pointer)
+                        .or_else(|| hits.iter().find(|hit| hit.name == "first"))
+                        .map(|hit| hit.key.clone());
+                    *remote.0.lock().unwrap() = ready.clone();
+                }),
+            )
+        })
+    };
+    let highlights = |nodes: &[UiNode]| {
+        nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                UiVisual::Solid { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let second_at = |frame: &EngineFrame, point| {
+        json_ui::hit_test(&frame.hits, point).is_some_and(|hit| hit.name == "second")
+    };
+    let (frame, nodes) = initial_paint(&mut engine);
+    assert!(json_ui::hit_test(&frame.hits, pointer).is_none());
+    assert!(second_at(&frame, [85.0, 25.0]));
+    assert_eq!(highlights(&nodes), [[0, 255, 0, 255]]);
+
+    *remote.0.lock().unwrap() = RemoteImage::Loading;
+    let mut late = engine_with(engine.catalog().as_ref().clone(), remote.clone());
+    late.set_server_atlas(crate::atlas::ServerAtlas::new(&[], None, 1), 7);
+    let (frame, nodes) = initial_paint(&mut late);
+    assert!(second_at(&frame, pointer));
+    assert_eq!(highlights(&nodes), [[255, 0, 0, 255]]);
+    let (frame, _) = paint(&mut late, 0.1, |engine, frame| {
+        engine.render(&model(), &ViewState::default(), frame)
+    });
+    assert!(second_at(&frame, [85.0, 25.0]));
+}
+
 /// Compares public form paint and input with the ordinary cached-screen path at three times.
 fn legacy_positions(root: Value, animations: Value, view: ViewState) -> Vec<[f32; 2]> {
     let catalog = catalog(root, animations);

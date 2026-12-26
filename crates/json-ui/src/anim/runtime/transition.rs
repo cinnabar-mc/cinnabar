@@ -164,7 +164,8 @@ impl Animator {
         self.without_destroyed_hits(drawn)
     }
 
-    /// Samples input-region motion at `now` for focus or hit-testing before paint.
+    /// Samples motion for initial hit-testing. Paint uses the same readiness for these movers
+    /// until `finish_hit_sample`, even if later texture requests complete in this paint.
     pub fn sample_hits(
         &mut self,
         hits: &Arc<[HitRegion]>,
@@ -172,13 +173,25 @@ impl Animator {
         textures: &dyn TextureSource,
     ) -> Arc<[HitRegion]> {
         let drawn = place_hits(hits, |mover| {
-            if mover.moves_at_paint() {
-                self.sample_loaded(mover, now, None, Some(textures))
-            } else {
-                Written::default()
+            if !mover.moves_at_paint() {
+                return Written::default();
             }
+            let mut waiting = self.hit_render_waits.contains(&mover.key);
+            let written = self.sample_when(mover, now, None, || {
+                waiting |= !artwork_loaded(mover, Some(textures));
+                !waiting
+            });
+            if waiting {
+                self.hit_render_waits.insert(mover.key.clone());
+            }
+            written
         });
         self.without_destroyed_hits(drawn)
+    }
+
+    /// Releases artwork waits preserved through the paint following `sample_hits`.
+    pub fn finish_hit_sample(&mut self) {
+        self.hit_render_waits.clear();
     }
 
     /// Drops controls removed by an animation, keeping the original allocation when possible.
@@ -189,6 +202,15 @@ impl Animator {
         }
         drawn.iter().filter(|hit| !removed(hit)).cloned().collect()
     }
+}
+
+/// Whether an animation can start without waiting for its artwork.
+pub(super) fn artwork_loaded(anims: &ControlAnims, textures: Option<&dyn TextureSource>) -> bool {
+    anims
+        .render_texture
+        .as_deref()
+        .zip(textures)
+        .is_none_or(|(path, source)| !source.loading(path))
 }
 
 /// Applies paint motion to both the hit rectangles and their clips.

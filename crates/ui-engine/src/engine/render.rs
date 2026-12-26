@@ -169,7 +169,7 @@ pub(super) fn layout_with<R>(
 
 /// Measures a screen and requests all textures its laid-out nodes and renderers use. A retained
 /// screen passes the keys it `required` last, reused while still current.
-fn prepare_with<R: Borrow<FormRender>>(
+pub(super) fn prepare_with<R: Borrow<FormRender>>(
     textures: Art<'_>,
     frame: &mut PaintFrame<'_>,
     art: ScreenArt<'_>,
