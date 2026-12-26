@@ -24,9 +24,7 @@ pub const DATA_LIMIT_BYTES: u64 = 1 << 30;
 /// memory of [`DATA_LIMIT_BYTES`] and room for the shared memory files of linear memory
 /// images, its executable's page cache and kernel memory. Swap is closed.
 pub const MEMORY_LIMIT_BYTES: u64 = DATA_LIMIT_BYTES + (1 << 29);
-/// The tasks the helper may run at once, its cgroup's `pids.max`. The helper runs its main
-/// thread and one epoch ticker per engine, a second ticker briefly while a failed instance's
-/// engine is replaced; the rest is headroom, and still far below a user's task budget.
+/// The helper's cgroup allows its main thread and shared epoch timer with headroom.
 pub const TASK_LIMIT: u64 = 8;
 /// Descriptors the helper may hold (`RLIMIT_NOFILE`): stdio and the runtime's own.
 pub const DESCRIPTOR_LIMIT: u64 = 64;

@@ -18,10 +18,27 @@ pub(crate) struct CompiledComponent {
     policy: execution::EnginePolicy,
 }
 
-/// Holds no code alive: the last host's unload releases its component, engine and ticker.
-fn entries() -> &'static Mutex<BTreeMap<Source, Weak<CompiledComponent>>> {
-    static ENTRIES: OnceLock<Mutex<BTreeMap<Source, Weak<CompiledComponent>>>> = OnceLock::new();
+#[derive(Default)]
+struct Registry {
+    components: BTreeMap<Source, Weak<CompiledComponent>>,
+    timer: Weak<execution::EpochTimer>,
+}
+
+/// The last host's unload releases its code and timer registration.
+fn entries() -> &'static Mutex<Registry> {
+    static ENTRIES: OnceLock<Mutex<Registry>> = OnceLock::new();
     ENTRIES.get_or_init(Mutex::default)
+}
+
+/// Starts the process's timer once, before optional compiler threads claim any slots.
+pub(crate) fn epoch_timer() -> Result<Arc<execution::EpochTimer>> {
+    let mut registry = entries().lock().expect("compiled mod cache");
+    if let Some(timer) = registry.timer.upgrade() {
+        return Ok(timer);
+    }
+    let timer = Arc::new(execution::EpochTimer::start()?);
+    registry.timer = Arc::downgrade(&timer);
+    Ok(timer)
 }
 
 impl CompiledComponent {
@@ -46,6 +63,7 @@ impl CompiledComponent {
         let previous = entries()
             .lock()
             .expect("compiled mod cache")
+            .components
             .get(source)
             .cloned();
         if let Some(previous) = previous.and_then(|entry| entry.upgrade())
@@ -69,6 +87,7 @@ impl CompiledComponent {
         entries()
             .lock()
             .expect("compiled mod cache")
+            .components
             .insert(source.clone(), Arc::downgrade(&compiled));
         Ok(compiled)
     }
@@ -76,7 +95,8 @@ impl CompiledComponent {
 
 impl Drop for CompiledComponent {
     fn drop(&mut self) {
-        let mut entries = entries().lock().expect("compiled mod cache");
+        let mut registry = entries().lock().expect("compiled mod cache");
+        let entries = &mut registry.components;
         if entries
             .get(&self.source)
             .is_some_and(|entry| std::ptr::eq(entry.as_ptr(), self))
@@ -109,10 +129,10 @@ mod tests {
         drop(first);
         drop(next);
         drop(changed);
-        assert!(entries().lock().unwrap().contains_key(&source));
+        assert!(entries().lock().unwrap().components.contains_key(&source));
         let weak = Arc::downgrade(&configured);
         drop(configured);
         assert!(weak.upgrade().is_none());
-        assert!(!entries().lock().unwrap().contains_key(&source));
+        assert!(!entries().lock().unwrap().components.contains_key(&source));
     }
 }
