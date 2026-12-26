@@ -10,10 +10,14 @@ use parity::witness::ParityWitness;
 
 use super::Ledger;
 use crate::{
-    ArchitectureError, paths::relative_slash, policy::Policy, read, versioned_data::read_target,
+    ArchitectureError,
+    paths::relative_slash,
+    policy::Policy,
+    read,
+    versioned_data::{Target, read_target},
 };
 
-/// The witness directory holds metadata only, including for offline examples.
+/// Only visible TOML files are witnesses. The repository artifact check covers other files.
 pub(super) fn check_directory(
     root: &Path,
     directory: &Path,
@@ -35,14 +39,21 @@ pub(super) fn check_directory(
     if !directory.try_exists().map_err(failed)? {
         return Ok(());
     }
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(directory).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        if !entry.file_name().as_encoded_bytes().starts_with(b".")
+            && entry.path().extension().is_some_and(|ext| ext == "toml")
+        {
+            paths.push(entry.path());
+        }
+    }
+    if paths.is_empty() {
+        return Ok(());
+    }
     let Some(mut checks) = Checks::new(root, policy, ledger, diagnostics)? else {
         return Ok(());
     };
-    let mut paths = fs::read_dir(directory)
-        .map_err(failed)?
-        .map(|entry| entry.map(|e| e.path()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(failed)?;
     paths.sort();
     for path in paths {
         checks.check_file(&path, None, diagnostics)?;
@@ -52,7 +63,7 @@ pub(super) fn check_directory(
 
 pub(super) struct Checks<'a> {
     root: &'a Path,
-    protocol: u32,
+    target: Target,
     known: BTreeSet<&'a str>,
     ids: BTreeSet<String>,
 }
@@ -80,7 +91,7 @@ impl<'a> Checks<'a> {
             .collect();
         Ok(Some(Self {
             root,
-            protocol: target.wire_protocol,
+            target,
             known,
             ids: BTreeSet::new(),
         }))
@@ -108,7 +119,7 @@ impl<'a> Checks<'a> {
                 return Ok(());
             }
         };
-        if let Err(error) = witness.validate(self.protocol) {
+        if let Err(error) = witness.validate(self.target.wire_protocol, &self.target.game_version) {
             diagnostics.push(format!("{file}: {error}"));
         }
         if path.file_stem().and_then(|v| v.to_str()) != Some(witness.id.as_str()) {

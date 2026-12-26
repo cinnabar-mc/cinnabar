@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use json_ui::{Draw, DrawNode, RectOut};
 use protocol::{
-    PROTOCOL_VERSION,
+    GAME_VERSION, PROTOCOL_VERSION,
     capture::{CaptureHeader, CaptureRecord, CaptureWriter, PickState},
     packet_tap::PacketDirection,
 };
@@ -100,7 +100,7 @@ fn one_float_bit_fails_at_its_original_body_offset() {
     let mutant = encode(&records(3, 1, 0));
     assert_eq!(diff_packets(&scenario(), a, b, mutant), Report {
         verdict: Verdict::Different,
-        detail: "packet 1 id 42 tick +1 Serverbound: byte 1: expected [01, 00, 00, 80, 3f], observed [03, 01, 00, 80, 3f] (from 0)".into(),
+        detail: "packet 1 id 42 tick +1 Serverbound (retail A +50000 us, observed +50000 us): byte 1: expected [01, 00, 00, 80, 3f], observed [03, 01, 00, 80, 3f] (from 0)".into(),
     });
 }
 
@@ -112,7 +112,7 @@ fn unstable_retail_blocks_client_comparison() {
     assert_eq!(result.verdict, Verdict::Inconclusive);
     assert_eq!(
         result.detail,
-        "unstable retail: packet 1 id 42 tick +1 Serverbound: byte 1: expected [01, 00, 00, 80, 3f], observed [02, 01, 00, 80, 3f] (from 0)"
+        "unstable retail: packet 1 id 42 tick +1 Serverbound (retail A +50000 us, observed +50000 us): byte 1: expected [01, 00, 00, 80, 3f], observed [02, 01, 00, 80, 3f] (from 0)"
     );
     assert_eq!(diff_packets(&scenario(), a.clone(), b, a), result);
 }
@@ -121,8 +121,7 @@ fn unstable_retail_blocks_client_comparison() {
 fn unmapped_and_unproven_session_ids_both_fail() {
     let (a, b) = runs();
     let mut manifest = scenario();
-    let expected =
-        "packet 0 id 11 tick +0 Clientbound: byte 1: expected [aa, 01], observed [aa, 02] (from 0)";
+    let expected = "packet 0 id 11 tick +0 Clientbound (retail A +0 us, observed +0 us): byte 1: expected [aa, 01], observed [aa, 02] (from 0)";
     for rule in &mut manifest.packets {
         rule.map.clear();
     }
@@ -142,8 +141,38 @@ fn a_mapped_value_must_repeat_consistently() {
     assert_eq!(result.verdict, Verdict::Different);
     assert_eq!(
         result.detail,
-        "packet 1 id 42 tick +1 Serverbound: inconsistent mapping session (previously [01]->[03]): byte 0: expected [01, 00, 00, 80, 3f], observed [04, 00, 00, 80, 3f] (from 0)"
+        "packet 1 id 42 tick +1 Serverbound (retail A +50000 us, observed +50000 us): inconsistent mapping session (previously [01]->[03]): byte 0: expected [01, 00, 00, 80, 3f], observed [04, 00, 00, 80, 3f] (from 0)"
     );
+}
+
+#[test]
+fn nearest_tick_tolerates_boundary_jitter_and_rounds_half_ticks_up() {
+    let tick = TICK_DURATION.as_micros() as u64;
+    let capture = |offset| {
+        let mut run = records(1, 0, 0);
+        if let CaptureRecord::Packet { elapsed_us, .. } = &mut run[1] {
+            *elapsed_us = offset;
+        }
+        encode(&run)
+    };
+    let s = scenario();
+    let a = capture(tick - 1);
+    let b = capture(tick + 1);
+    assert_eq!(
+        check_retail_stability(&s, a.clone(), b.clone()).verdict,
+        Verdict::Exact
+    );
+    let compare = |offset| diff_packets(&s, a.clone(), b.clone(), capture(offset));
+    for offset in [tick / 2, tick + tick / 2 - 1] {
+        assert_eq!(compare(offset).verdict, Verdict::Exact);
+    }
+    let late = compare(tick + tick / 2);
+    assert_eq!(late.verdict, Verdict::Different);
+    assert_eq!(
+        late.detail,
+        "packet 1 id 42 tick +1 Serverbound (retail A +49999 us, observed +75000 us): observed id 42 tick +2 Serverbound"
+    );
+    assert_eq!(compare(u64::MAX).verdict, Verdict::Different);
 }
 
 #[test]
@@ -157,34 +186,34 @@ fn order_direction_ticks_and_count_are_strict() {
     let mut client = records(1, 0, 0);
     assert_eq!(
         compare(&client[..1]),
-        "packet 1 id 42 tick +1 Serverbound: missing in observed"
+        "packet 1 id 42 tick +1 Serverbound: missing in observed (retail A +50000 us)"
     );
     client.push(client[1].clone());
     assert_eq!(
         compare(&client),
-        "extra packet 2 id 42 tick +1 Serverbound in observed"
+        "extra packet 2 id 42 tick +1 Serverbound in observed (+50000 us)"
     );
     client.pop();
     if let CaptureRecord::Packet { elapsed_us, .. } = &mut client[1] {
-        *elapsed_us -= 1;
+        *elapsed_us -= TICK_DURATION.as_micros() as u64 / 2 + 1;
     }
     assert_eq!(
         compare(&client),
-        "packet 1 id 42 tick +1 Serverbound: observed id 42 tick +0 Serverbound"
+        "packet 1 id 42 tick +1 Serverbound (retail A +50000 us, observed +24999 us): observed id 42 tick +0 Serverbound"
     );
     if let CaptureRecord::Packet { direction, .. } = &mut client[0] {
         *direction = PacketDirection::Serverbound;
     }
     assert_eq!(
         compare(&client),
-        "packet 0 id 11 tick +0 Clientbound: observed id 11 tick +0 Serverbound"
+        "packet 0 id 11 tick +0 Clientbound (retail A +0 us, observed +0 us): observed id 11 tick +0 Serverbound"
     );
     if let CaptureRecord::Packet { packet_id, .. } = &mut client[0] {
         *packet_id = 42;
     }
     assert_eq!(
         compare(&client),
-        "packet 0 id 11 tick +0 Clientbound: observed id 42 tick +0 Serverbound"
+        "packet 0 id 11 tick +0 Clientbound (retail A +0 us, observed +0 us): observed id 42 tick +0 Serverbound"
     );
 }
 
@@ -197,7 +226,7 @@ fn missing_body_tail_reports_the_first_absent_byte() {
     }
     assert_eq!(
         diff_packets(&scenario(), a, b, encode(&client)).detail,
-        "packet 1 id 42 tick +1 Serverbound: byte 4: expected [01, 00, 00, 80, 3f], observed [01, 00, 00, 80] (from 0)"
+        "packet 1 id 42 tick +1 Serverbound (retail A +50000 us, observed +50000 us): byte 4: expected [01, 00, 00, 80, 3f], observed [01, 00, 00, 80] (from 0)"
     );
 }
 
@@ -397,7 +426,9 @@ fn fog_reset_offline_detects_wrong_color() {
         "../../../docs/evidence/witnesses/example_fog_reset_offline.toml"
     ))
     .unwrap();
-    witness.validate(PROTOCOL_VERSION as u32).unwrap();
+    witness
+        .validate(PROTOCOL_VERSION as u32, GAME_VERSION)
+        .unwrap();
     assert_eq!(witness.status, Status::Offline);
     assert_eq!(witness.mutant, "wrong_fog_color");
     let mut pixels = [32, 64, 96, 255, 32, 64, 96, 255];
@@ -449,6 +480,6 @@ fn overlapping_or_out_of_range_mappings_cannot_certify_a_capture() {
     assert_eq!(report.verdict, Verdict::Inconclusive);
     assert_eq!(
         report.detail,
-        "unstable retail: packet 0 id 11 tick +0 Clientbound: mapping session exceeds retail body at byte 2"
+        "unstable retail: packet 0 id 11 tick +0 Clientbound (retail A +0 us, observed +0 us): mapping session exceeds retail body at byte 2"
     );
 }

@@ -29,8 +29,16 @@ pub struct Report {
 struct Packet {
     direction: Direction,
     id: u32,
-    tick: u64,
+    offset_us: u64,
     body: Bytes,
+}
+
+impl Packet {
+    /// Round from the shared event, with half-tick ties going to the later tick.
+    fn tick(&self) -> u64 {
+        let tick_us = TICK_DURATION.as_micros();
+        ((u128::from(self.offset_us) + tick_us / 2) / tick_us) as u64
+    }
 }
 
 // Each name binds one value on each side, including unchanged observations.
@@ -136,14 +144,13 @@ fn canonicalize(data: Bytes, protocol: u32) -> Result<Vec<Packet>> {
                     packets.len()
                 );
                 previous = elapsed_us;
-                let elapsed = elapsed_us - *anchor.get_or_insert(elapsed_us);
                 packets.push(Packet {
                     direction: match direction {
                         PacketDirection::Clientbound => Direction::Clientbound,
                         PacketDirection::Serverbound => Direction::Serverbound,
                     },
                     id: packet_id,
-                    tick: elapsed / TICK_DURATION.as_micros() as u64,
+                    offset_us: elapsed_us - *anchor.get_or_insert(elapsed_us),
                     body,
                 });
             }
@@ -167,33 +174,47 @@ fn compare(
                 rule.packet_id, rule.relative_tick, rule.direction
             )
         };
-        for (side, stream) in [("retail A", reference), ("observed", observed)] {
-            let Some(packet) = stream.get(index) else {
-                bail!("{}: missing in {side}", description());
-            };
+        let a = reference
+            .get(index)
+            .with_context(|| format!("{}: missing in retail A", description()))?;
+        let b = observed.get(index).with_context(|| {
+            format!(
+                "{}: missing in observed (retail A +{} us)",
+                description(),
+                a.offset_us
+            )
+        })?;
+        let detail = || {
+            format!(
+                "{} (retail A +{} us, observed +{} us)",
+                description(),
+                a.offset_us,
+                b.offset_us
+            )
+        };
+        for (side, packet) in [("retail A", a), ("observed", b)] {
             ensure!(
                 packet.direction == rule.direction
                     && packet.id == rule.packet_id
-                    && packet.tick == rule.relative_tick,
+                    && packet.tick() == rule.relative_tick,
                 "{}: {side} id {} tick +{} {:?}",
-                description(),
+                detail(),
                 packet.id,
-                packet.tick,
+                packet.tick(),
                 packet.direction
             );
         }
-        let a = &reference[index].body;
-        let b = &observed[index].body;
-        compare_body(rule, a, b, baseline, &mut bindings).with_context(description)?;
+        compare_body(rule, &a.body, &b.body, baseline, &mut bindings).with_context(detail)?;
     }
     for (side, stream) in [("retail A", reference), ("observed", observed)] {
         if let Some(packet) = stream.get(rules.len()) {
             bail!(
-                "extra packet {} id {} tick +{} {:?} in {side}",
+                "extra packet {} id {} tick +{} {:?} in {side} (+{} us)",
                 rules.len(),
                 packet.id,
-                packet.tick,
-                packet.direction
+                packet.tick(),
+                packet.direction,
+                packet.offset_us
             );
         }
     }

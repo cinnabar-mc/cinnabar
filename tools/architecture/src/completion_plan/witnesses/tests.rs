@@ -74,13 +74,52 @@ fn a_witness_may_reference_a_gap_and_a_gate() {
 }
 
 #[test]
-fn rejects_duplicates_and_non_metadata_files() {
-    for (file, problem) in [
-        ("other.toml", "duplicate witness id"),
-        ("pack.mcpack", "no assets"),
-    ] {
-        let found = diagnostics(WITNESS, Some(file));
-        assert!(found.iter().any(|d| d.contains(problem)), "{found:?}");
+fn only_visible_toml_files_participate_in_duplicate_checks() {
+    for file in [".DS_Store", ".backup.toml", "notes.txt"] {
+        assert!(diagnostics(WITNESS, Some(file)).is_empty(), "{file}");
+    }
+    let found = diagnostics(WITNESS, Some("other.toml"));
+    assert!(
+        found.iter().any(|d| d.contains("duplicate witness id")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn the_repository_artifact_gate_rejects_packs_beside_witnesses() {
+    let policy: Policy = toml::from_str(include_str!("../../../policy.toml")).unwrap();
+    let root = Path::new(".");
+    let mut found = Vec::new();
+    crate::sources::check_artifacts(
+        root,
+        &policy,
+        &[root.join("docs/evidence/witnesses/pack.mcpack")],
+        &mut found,
+    );
+    assert!(
+        found
+            .iter()
+            .any(|d| d.contains("forbidden artifact pattern"))
+    );
+}
+
+#[test]
+fn retail_verification_requires_the_target_release_with_an_optional_build_number() {
+    let retail = WITNESS.replace("status = \"offline\"", "status = \"retail_verified\"");
+    for build in ["1.2", "1.2.7"] {
+        assert!(
+            diagnostics(&retail.replace("offline", build), None).is_empty(),
+            "{build}"
+        );
+    }
+    for build in ["0.0", "1.20", "1.2.7.1"] {
+        let found = diagnostics(&retail.replace("offline", build), None);
+        assert!(
+            found
+                .iter()
+                .any(|d| d.contains("stale_version: retail build")),
+            "{build}: {found:?}"
+        );
     }
 }
 

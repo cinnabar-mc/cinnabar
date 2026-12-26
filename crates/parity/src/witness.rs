@@ -46,7 +46,7 @@ pub struct ParityWitness {
 
 impl ParityWitness {
     /// Checks the evidence contract. Repository references are resolved by the architecture gate.
-    pub fn validate(&self, protocol: u32) -> Result<()> {
+    pub fn validate(&self, protocol: u32, game_version: &str) -> Result<()> {
         ensure!(
             self.schema == SCHEMA,
             "unsupported witness schema {}",
@@ -71,11 +71,21 @@ impl ParityWitness {
         );
         let offline = self.retail_build == "offline" && self.status != Status::RetailVerified;
         let numbered = self.retail_build.contains('.')
-            && self
-                .retail_build
-                .split('.')
-                .all(|part| part.parse::<u32>().is_ok());
+            && self.retail_build.split('.').all(|part| {
+                part.bytes().all(|b| b.is_ascii_digit()) && part.parse::<u32>().is_ok()
+            });
         ensure!(offline || numbered, "invalid retail_build");
+        if self.status == Status::RetailVerified {
+            ensure!(
+                self.retail_build == game_version
+                    || self
+                        .retail_build
+                        .rsplit_once('.')
+                        .is_some_and(|(version, _)| version == game_version),
+                "stale_version: retail build {}, target {game_version}",
+                self.retail_build
+            );
+        }
         ensure!(is_digest(&self.fixture_sha256), "invalid fixture_sha256");
         ensure!(
             !self.expected_packets.is_empty()

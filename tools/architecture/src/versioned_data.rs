@@ -13,7 +13,7 @@ use crate::{
 #[derive(Deserialize)]
 pub(super) struct Target {
     pub(super) wire_protocol: u32,
-    game_version: String,
+    pub(super) game_version: String,
 }
 
 /// Reads the version pin shared by data files and parity evidence.
