@@ -195,6 +195,31 @@ fn menu_art_resizes_without_spending_the_reserved_budget() {
     }
 }
 
+/// Switching menu formats cannot free fixed capacity needed to restore the old art.
+#[test]
+fn cleared_menu_art_cannot_fund_local_font_growth() {
+    let full = rgba([UI_ART_PAGE_SIDE; 2]).with_terrain_mips().unwrap();
+    let base = near_fixed_limit_with_art(full, 0);
+    let mut dynamic = base.pages()[base.dynamic_start()..].to_vec();
+    dynamic[UI_ART_SLOTS].fill(UiTexturePage::coverage([1; 2], Arc::from([0])).unwrap());
+    let cleared = base.replace_dynamic(dynamic.clone()).unwrap();
+
+    let font = &mut dynamic[UI_LOCAL_FONT_PAGE_OFFSET];
+    *font = font.clone().with_terrain_mips().unwrap();
+    assert!(matches!(
+        cleared.replace_dynamic(dynamic),
+        Err(UiRenderRejectReason::TextureByteLimitExceeded {
+            limit: MAX_UI_FIXED_TEXTURE_BYTES,
+            ..
+        })
+    ));
+    assert_eq!(cleared.fixed_budget_bytes(), base.fixed_budget_bytes());
+    let restored = cleared
+        .replace_dynamic(base.pages()[base.dynamic_start()..].to_vec())
+        .unwrap();
+    assert_eq!(restored, base);
+}
+
 /// Full native and server texture usage leaves capacity for both mipmapped menu pages.
 #[test]
 fn mipmapped_menu_art_regrows_at_the_fixed_limit() {
@@ -240,7 +265,7 @@ fn mipmapped_menu_art_regrows_at_the_fixed_limit() {
     // Extra shield and trim mips would spend the space needed to restore the menu pages.
     let mut over = dynamic.clone();
     let model = over[UI_MODEL_ATLAS_PAGE_OFFSET].clone();
-    over[UI_SHIELD_PAGE_OFFSET..UI_PACK_EQUIPMENT_PAGE_OFFSET].fill(model);
+    over[UI_SHIELD_PAGE_OFFSET..UI_PACK_EQUIPMENT_PAGE_OFFSET].fill(model.clone());
     assert!(matches!(
         compact.replace_dynamic(over),
         Err(UiRenderRejectReason::TextureByteLimitExceeded {
@@ -267,6 +292,22 @@ fn mipmapped_menu_art_regrows_at_the_fixed_limit() {
         grown.pages()[dynamic_start..][UI_SERVER_IMAGE_SLOTS],
         compact.pages()[dynamic_start..][UI_SERVER_IMAGE_SLOTS],
     );
+
+    let full_pages = grown.pages()[dynamic_start..].to_vec();
+    let mut cleared_pages = full_pages.clone();
+    cleared_pages[UI_ART_SLOTS].fill(UiTexturePage::empty_server_image());
+    let cleared = grown.replace_dynamic(cleared_pages.clone()).unwrap();
+    cleared_pages[UI_SHIELD_PAGE_OFFSET] = model;
+    assert!(matches!(
+        cleared.replace_dynamic(cleared_pages),
+        Err(UiRenderRejectReason::TextureByteLimitExceeded {
+            limit: MAX_UI_TEXTURE_BYTES,
+            ..
+        })
+    ));
+    assert_eq!(cleared.fixed_budget_bytes(), grown.fixed_budget_bytes());
+    assert_eq!(cleared.static_identity(), grown.static_identity());
+    assert_eq!(cleared.replace_dynamic(full_pages).unwrap(), grown);
 }
 
 /// Full server slots, full original sheets and full selected player art are all admitted

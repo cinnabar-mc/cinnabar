@@ -547,6 +547,7 @@ pub struct UiTextureCatalog {
     plan: UiTexturePlan,
     /// `plan` with blank trailing pages sharing a layer: what the GPU allocates.
     resident: UiTexturePlan,
+    menu_art_reservation: usize, // Largest full-size allowance admitted for these slots.
     dynamic_start: usize,
     identity: [u8; 32],
     static_identity: [u8; 32],
@@ -558,6 +559,7 @@ impl PartialEq for UiTextureCatalog {
         self.identity == other.identity
             && self.static_identity == other.static_identity
             && self.plan == other.plan
+            && self.menu_art_reservation == other.menu_art_reservation
             && self.dynamic_start == other.dynamic_start
     }
 }
@@ -577,6 +579,16 @@ impl UiTextureCatalog {
         pages: Vec<UiTexturePage>,
         dynamic_start: usize,
         source_identity: [u8; 32],
+    ) -> Result<Self, UiRenderRejectReason> {
+        Self::with_menu_art_reservation(pages, dynamic_start, source_identity, 0)
+    }
+
+    /// Admits a catalog while preserving capacity for previously admitted menu art.
+    fn with_menu_art_reservation(
+        pages: Vec<UiTexturePage>,
+        dynamic_start: usize,
+        source_identity: [u8; 32],
+        previous_reservation: usize,
     ) -> Result<Self, UiRenderRejectReason> {
         if dynamic_start > pages.len()
             || pages.is_empty()
@@ -629,19 +641,23 @@ impl UiTextureCatalog {
             })
             .collect::<Vec<_>>();
         let plan = UiTexturePlan::with_levels(&planned)?;
-        // Other pages cannot spend the space a compact menu page needs to regrow.
-        let reserved = dynamic
-            .iter()
-            .skip(UI_ART_SLOTS.start)
-            .take(UI_ART_SLOTS.len())
-            .map(|page| menu_art_budget(page) - page.byte_len())
-            .sum::<usize>();
+        let mut menu_art_bytes = 0;
+        let mut full_menu_art_bytes = 0;
+        let through_menu = dynamic.iter().take(UI_ART_SLOTS.end);
+        for page in through_menu.skip(UI_ART_SLOTS.start) {
+            menu_art_bytes += page.byte_len();
+            full_menu_art_bytes += menu_art_budget(page);
+        }
+        let menu_art_reservation = full_menu_art_bytes.max(previous_reservation);
         for (actual, limit) in [
             (
-                fixed_budget_bytes(&pages, dynamic_start),
+                fixed_budget_bytes(&pages, dynamic_start, menu_art_reservation),
                 MAX_UI_FIXED_TEXTURE_BYTES,
             ),
-            (plan.bytes() + reserved, MAX_UI_TEXTURE_BYTES),
+            (
+                plan.bytes() - menu_art_bytes + menu_art_reservation,
+                MAX_UI_TEXTURE_BYTES,
+            ),
         ] {
             if actual > limit {
                 return Err(UiRenderRejectReason::TextureByteLimitExceeded { actual, limit });
@@ -678,6 +694,7 @@ impl UiTextureCatalog {
             pages: pages.into(),
             plan,
             resident,
+            menu_art_reservation,
             dynamic_start,
             identity: all.finalize().into(),
             static_identity: static_pages.finalize().into(),
@@ -702,7 +719,12 @@ impl UiTextureCatalog {
         }
         let mut pages = self.pages[..self.dynamic_start].to_vec();
         pages.extend(replacement);
-        Self::with_source_identity(pages, self.dynamic_start, self.source_identity)
+        Self::with_menu_art_reservation(
+            pages,
+            self.dynamic_start,
+            self.source_identity,
+            self.menu_art_reservation,
+        )
     }
     pub fn pages(&self) -> &[UiTexturePage] {
         &self.pages
@@ -715,9 +737,9 @@ impl UiTextureCatalog {
     pub fn resident_plan(&self) -> &UiTexturePlan {
         &self.resident
     }
-    /// Menu art reserves full pages including mips, native slots their blanks and server images no space.
+    /// Fixed storage includes the largest full-size menu allowance admitted for these slots.
     pub fn fixed_budget_bytes(&self) -> usize {
-        fixed_budget_bytes(&self.pages, self.dynamic_start)
+        fixed_budget_bytes(&self.pages, self.dynamic_start, self.menu_art_reservation)
     }
     pub const fn identity(&self) -> [u8; 32] {
         self.identity
@@ -736,7 +758,12 @@ fn menu_art_budget(page: &UiTexturePage) -> usize {
         .expect("validated artwork fits a full page")
 }
 
-fn fixed_budget_bytes(pages: &[UiTexturePage], dynamic_start: usize) -> usize {
+/// Charges the retained menu reservation and the fixed portion of all other pages.
+fn fixed_budget_bytes(
+    pages: &[UiTexturePage],
+    dynamic_start: usize,
+    menu_art_reservation: usize,
+) -> usize {
     let blank = UI_DYNAMIC_PAGE_SIDE as usize
         * UI_DYNAMIC_PAGE_SIDE as usize
         * UiTextureFormat::Rgba8.bytes_per_texel();
@@ -745,13 +772,14 @@ fn fixed_budget_bytes(pages: &[UiTexturePage], dynamic_start: usize) -> usize {
         .enumerate()
         .map(|(index, page)| match index.checked_sub(dynamic_start) {
             Some(offset) if UI_SERVER_IMAGE_SLOTS.contains(&offset) => 0,
-            Some(offset) if UI_ART_SLOTS.contains(&offset) => menu_art_budget(page),
+            Some(offset) if UI_ART_SLOTS.contains(&offset) => 0,
             Some(offset) if offset != UI_LOCAL_FONT_PAGE_OFFSET && is_resizable_slot(offset) => {
                 blank
             }
             _ => page.byte_len(),
         })
-        .sum()
+        .sum::<usize>()
+        + menu_art_reservation
 }
 
 /// Original sources can resize within reserved capacity without changing logical slots.
