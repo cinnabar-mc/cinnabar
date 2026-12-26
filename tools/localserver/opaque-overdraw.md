@@ -48,6 +48,35 @@ Use matching saved render settings for both builds; a five-chunk distance appear
 as 80 blocks in the recorded chunk state. `--size` is physical pixels at scale 1;
 pass the target Retina dimensions explicitly.
 
+## Hardware comparison
+
+Build both clients with the same release profile, default features and
+`developer-control`. Build the controller, core and fixture server as above.
+On the target GPU, with stable power and thermals, run
+
+```sh
+python3 tools/localserver/opaque-overdraw-capture.py --compare \
+  --base-binary /path/to/base --head-binary /path/to/head --size 1920x1080
+```
+
+Each round runs base/head then head/base across all five views. Each launch
+uses a fresh user root and world. The script stages the clients beside one
+core under `target/debug` to share this checkout's carriers. It requires the
+same GPU, backend, build profile, video settings and five-chunk radius, with
+uncapped native resolution. The join must finish, the surrounding columns must
+load and the camera and terrain counts must stay stable through measurement.
+
+The Markdown table reports median headless FPS per view, measured from
+`state.frame_count` and elapsed wall time without screenshots or stage profiling.
+The JSON report retains frame counts, conditions, hashes and paired FPS.
+One round is diagnostic. For paired statistics, run with `--pairs 3` or more
+and replay the six or more pairs with
+`python3 scripts/perf_paired.py --from-json REPORT.json --higher-is-better '*'`.
+Keep all views for terrain and shader comparisons. Use the
+[FFA scene](../../docs/benchmarks.md#ffa-crowd-scene) for actor changes.
+
+## Profile captures
+
 Run `--categories` and `--overdraw` separately from ordinary timing captures.
 Layer runs omit stage counters and performance summaries, and fail if no layer
 samples arrive. `headless_fps` reports main-world updates per wall second in a
@@ -56,7 +85,7 @@ measures headless throughput, not displayed presentation FPS. These short debug
 captures establish relative workload changes, not the release hardware acceptance
 gate.
 
-`--query-health` can accompany any capture mode. It enables bounded timestamp
+`--query-health` can accompany any single-build capture. It enables bounded timestamp
 validity counters and saves only the explicit numeric diagnostics in each scene's
 `query_health` array, including the first invalid query pair per GPU stage.
 `ring_skips` counts frames without an available query slot; per-stage `attempts`

@@ -2,33 +2,44 @@
 """Capture fixed local foliage scenes through the headless developer MCP only."""
 
 import argparse
+from contextlib import contextmanager
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
+import shutil
+from statistics import median
 import subprocess
 import sys
 import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+SUFFIX = ".exe" if sys.platform == "win32" else ""
+DISTANCE = 5
 SCENES = {
     "grass-down": ([-15.5, 65.62, 0.5], 0, 90),
     "horizon": ([-15.5, 65.62, 0.5], 0, 0),
     "canopy": ([33.5, 75.62, 0.5], 0, 65),
     "cave": ([-15.5, 46.62, 0.5], 90, 0),
+    "uniform-grass": ([8.5, 65.62, 0.5], 0, 90),
 }
 
 
 class Control:
     """Own the MCP subprocess without reading its private control endpoint."""
 
-    def __init__(self, repo):
+    def __init__(self, repo, clean=False):
         """Start the checkout's stdio controller; it owns the client and local server."""
-        suffix = ".exe" if sys.platform == "win32" else ""
+        env = None
+        if clean:
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith("CINNABAR_") and k not in {"TRACE_CHROME", "WGPU_TRACE"}}
         self.process = subprocess.Popen(
-            [str(repo / f"target/debug/cinnabar-mcp{suffix}"), "--repo", str(repo)],
-            cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            [str(repo / f"target/debug/cinnabar-mcp{SUFFIX}"), "--repo", str(repo)],
+            cwd=repo, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
         self.counter = 0
 
@@ -70,10 +81,14 @@ def dimensions(value):
 def parse_args(argv=None):
     """Keep argument validation usable without launching a client."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--label", required=True, help="Build label for artifact names")
+    parser.add_argument("--label", help="Build label for artifact names (default in comparison mode: foliage)")
     parser.add_argument("--repo", type=Path, default=ROOT, help="Checkout containing built tools")
     parser.add_argument("--out", type=Path, help="Output directory; default: a fresh temporary directory")
     parser.add_argument("--binary", type=Path, help="Client executable override")
+    parser.add_argument("--compare", action="store_true", help="Compare uninstrumented headless throughput")
+    parser.add_argument("--base-binary", type=Path)
+    parser.add_argument("--head-binary", type=Path)
+    parser.add_argument("--pairs", type=int, help="Number of AB then BA rounds (default: 1)")
     parser.add_argument("--assets", type=Path, help="World carrier override; default: client asset discovery")
     parser.add_argument("--size", type=dimensions, default="1920x1080", help="Physical pixels, WIDTHxHEIGHT")
     diagnostics = parser.add_mutually_exclusive_group()
@@ -84,6 +99,19 @@ def parse_args(argv=None):
     parser.add_argument("--warmup", type=int, default=15, help="Warmup after each camera change")
     parser.add_argument("--scene", choices=SCENES, help="Capture only this scene")
     args = parser.parse_args(argv)
+    if args.compare:
+        if not args.base_binary or not args.head_binary:
+            parser.error("--compare requires --base-binary and --head-binary")
+        if args.binary or args.categories or args.overdraw or args.query_health:
+            parser.error("--compare excludes --binary and profiling options")
+        if args.warmup < 2 or (args.pairs is not None and args.pairs < 1):
+            parser.error("--compare requires at least two warmup seconds and one ABBA round")
+        args.pairs = args.pairs or 1
+        args.label = args.label or "foliage"
+    elif args.base_binary or args.head_binary or args.pairs is not None:
+        parser.error("--base-binary, --head-binary and --pairs require --compare")
+    elif not args.label:
+        parser.error("--label is required for a single capture")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.label):
         parser.error("label must contain only letters, digits, underscores, dots and hyphens")
     if args.seconds <= 0 or args.warmup < 0:
@@ -166,51 +194,214 @@ def performance_summary(intervals):
     }
 
 
-def main(argv=None):
-    """Capture warm intervals separately from startup and camera changes."""
-    args = parse_args(argv)
-    repo = args.repo.resolve()
-    out = args.out.resolve() if args.out else Path(tempfile.mkdtemp(prefix="cinnabar-opaque-overdraw-"))
-    out.mkdir(parents=True, exist_ok=True)
-    size = "x".join(map(str, args.size))
-    key = f"{args.label}-{size}" + ("-categories" if args.categories else "") + ("-layers" if args.overdraw else "")
-    control = Control(repo)
-    results = {}
+@contextmanager
+def session(args, root, binary, env):
+    """Run one client and a fresh copy of the deterministic local world."""
+    repo = args.repo
+    control = Control(repo, clean=args.compare)
     try:
-        settings = {"CINNABAR_STAGE_PROFILE": "1"}
-        if args.categories:
-            settings["CINNABAR_GPU_CATEGORIES"] = "1"
-        if args.overdraw:
-            settings["CINNABAR_OPAQUE_LAYERS"] = "1"
-        if args.query_health:
-            settings["CINNABAR_GPU_QUERY_HEALTH"] = "1"
         client_args = ["--no-vsync", "--render-mode", "vanilla"]
         if args.assets:
             client_args.extend(["--assets", str(args.assets.resolve())])
         options = {
             "headless": True, "size": args.size, "args": client_args,
-            "env": settings, "timeout_ms": 120000,
+            "env": env, "timeout_ms": 120000,
         }
-        if args.binary:
-            options["binary"] = str(args.binary.resolve())
+        if binary:
+            options["binary"] = str(binary.resolve())
         launch = control.call("launch_client", options)
-        log = Path(launch["log"])
-        print(json.dumps({"capture": key, "out": str(out), "headless": True}), flush=True)
-        suffix = ".exe" if sys.platform == "win32" else ""
         control.call("connect", {"local_server": {
-            "binary": str(repo / f"target/opaque-overdraw-localserver{suffix}"),
-            "world_dir": str(out / "world"),
+            "binary": str(repo / f"target/opaque-overdraw-localserver{SUFFIX}"),
+            "world_dir": str(root / "world"),
             "args": ["-opaque-overdraw", "-game-mode", "creative", "-difficulty", "peaceful"],
         }})
-        control.call("wait_for", {"condition": "in_world", "timeout_ms": 120000})
+        if control.call("wait_for", {"condition": "in_world", "timeout_ms": 120000})["met"] is not True:
+            raise ValueError("local world did not load")
+        if args.compare:
+            deadline = time.monotonic() + 120
+            while control.call("benchmark_state", {})["world_ms"] is None:
+                if time.monotonic() >= deadline:
+                    raise ValueError("first loading-free frame did not complete")
+                time.sleep(0.25)
         control.call("input", {"press": ["F1"]})
-        for name, (position, yaw, pitch) in SCENES.items():
-            if args.scene and name != args.scene:
-                continue
-            control.call("chat", {"text": f"/tp {position[0]} {position[1] - 1.62} {position[2]}"})
-            control.call("camera_path", {"keyframes": [{
-                "t": 0, "position": position, "yaw": yaw, "pitch": pitch, "fov": 70,
-            }]})
+        yield control, Path(launch["log"])
+    finally:
+        control.close()
+
+
+def views(args, control):
+    """Move the player and the fixed camera together for every requested scene."""
+    for name, (position, yaw, pitch) in SCENES.items():
+        if args.scene and name != args.scene:
+            continue
+        control.call("chat", {"text": f"/tp {position[0]} {position[1] - 1.62} {position[2]}"})
+        control.call("camera_path", {"keyframes": [{
+            "t": 0, "position": position, "yaw": yaw, "pitch": pitch, "fov": 70,
+        }]})
+        yield name
+
+
+def effective(state, size):
+    """Keep comparable settings only after the first loading-free frame has completed."""
+    window, video, gpu = state["window"], state["video"], state["gpu"]
+    if (window["physical"] != size or window["scale"] != 1 or window["hidden"] is not True
+            or state["camera"]["viewport"] != size or not state["camera"]["projection"]
+            or video["render_scale_percent"] != 100 or not video["native_video_options"]
+            or state["pacing"]["uncapped"] is not True or state["pacing"]["display_sync"] is not False
+            or video["render_distance"] != DISTANCE or video["render_distance_blocks"] <= 0
+            or video["render_distance_blocks"] != state["render_distance_blocks"]
+            or not gpu["name"] or not gpu["backend"] or not state["build_profile"]
+            or state["world_ms"] is None or state["join_outcome"] != "first_world_frame_completed"):
+        raise ValueError("expected a completed join, uncapped native resolution, matching radius and GPU")
+    return {key: state[key] for key in (
+        "window", "camera", "video", "pacing", "gpu", "build_profile", "game_version", "protocol_version",
+    )}
+
+
+def workload(state, name, video):
+    """Require the requested pose, the player at its streaming origin and published terrain."""
+    position, yaw, pitch = SCENES[name]
+    camera = state["actor_draw"]["camera"]
+    yaw, pitch = math.radians(yaw), math.radians(pitch)
+    # Column two is the camera's backward axis. Grass-down and horizon share an eye position.
+    backward = [math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)]
+    chunks = state["chunks"]
+    sections = state["terrain_culling"]["sections"]
+    if (state["in_world"] is not True or state["camera"]["finished"] is not True
+            or not math.dist(camera["position"], position) <= 0.01
+            or not math.dist(camera["world_from_view"][2][:3], backward) <= 0.001
+            or not math.dist(state["feet"], [position[0], position[1] - 1.62, position[2]]) <= 0.1
+            or chunks["render_distance_blocks"] != video["render_distance_blocks"]
+            or chunks["loaded_columns"] <= 0 or sections["resident"] <= 0
+            or type(state["frame_count"]) is not int or state["frame_count"] < 0):
+        raise ValueError(f"{name}: scene did not settle")
+    return {"position": camera["position"], "rotation": camera["rotation_xyzw"],
+            "chunks": chunks, "sections": sections}
+
+
+def measure(control, args, name):
+    """Bracket the unprofiled frame counter with stable camera, residency and settings checks."""
+    time.sleep(args.warmup - 1)
+    wait = control.call("wait_for", {
+        "condition": {"chunks_loaded": {"radius": math.floor(DISTANCE / math.sqrt(2))}},
+        "timeout_ms": 120000,
+    })
+    if wait["met"] is not True:
+        raise ValueError(f"{name}: terrain did not load")
+    settings = effective(control.call("benchmark_state", {}), args.size)
+    warm = control.call("state", {})
+    scene = workload(warm, name, settings["video"])
+    time.sleep(1)
+    start = control.call("state", {})
+    began = time.monotonic()
+    time.sleep(args.seconds)
+    end = control.call("state", {})
+    elapsed = time.monotonic() - began
+    if effective(control.call("benchmark_state", {}), args.size) != settings:
+        raise ValueError(f"{name}: effective settings changed during the sample")
+    if (any(workload(state, name, settings["video"]) != scene for state in (start, end))
+            or not warm["frame_count"] < start["frame_count"] < end["frame_count"]
+            or not math.isfinite(elapsed) or elapsed < args.seconds):
+        raise ValueError(f"{name}: unstable scene or incomplete frame interval")
+    return settings, scene, {"frames": end["frame_count"] - start["frame_count"], "seconds": elapsed}
+
+
+def digest(path):
+    """Identify the actual executables and carrier without retaining local paths."""
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+
+def compare(args, directory):
+    """Stage both clients beside one core so even executable-relative carriers stay the same."""
+    debug = args.repo / "target/debug"
+    if not args.assets:
+        target = json.loads((args.repo / "assets/bedrock-target.json").read_text())
+        args.assets = args.repo / target["artifacts"]["world_assets"]
+    binaries = {}
+    for side, source in (("base", args.base_binary), ("head", args.head_binary)):
+        binaries[side] = directory / f"{side}{SUFFIX}"
+        shutil.copy2(source, binaries[side])
+    core = Path(shutil.copy2(debug / f"bedrock-core{SUFFIX}", directory))
+    server = args.repo / f"target/opaque-overdraw-localserver{SUFFIX}"
+    shared = {"server": server, "world": args.assets}
+    inputs = {**binaries, "core": core, **shared}
+    hashes = {name: digest(path) for name, path in inputs.items()}
+    settings = {"values": {"render_resolution": 100, "dynamic_resolution": 0,
+                           "render_distance": DISTANCE, "vsync": 0}}
+    report = {"sha256": hashes, "settings": settings, "warmup_s": args.warmup,
+              "seconds": args.seconds, "conditions": {}, "runs": [], "pairs": []}
+    names = [args.scene] if args.scene else list(SCENES)
+    for order in ["AB", "BA"] * args.pairs:
+        pair = {"order": order}
+        for letter in order:
+            side = "base" if letter == "A" else "head"
+            print(f"Run {len(report['runs']) + 1}/{4 * args.pairs} {side}", file=sys.stderr, flush=True)
+            with tempfile.TemporaryDirectory() as scratch:
+                root = Path(scratch).resolve()
+                config = root / "config"
+                config.mkdir()
+                (config / "settings.json").write_text(json.dumps(settings))
+                env = {"CINNABAR_USER_ROOT": str(root), "CINNABAR_WINDOW_SCALE_FACTOR": "1"}
+                samples = {}
+                with session(args, root, binaries[side], env) as (control, _):
+                    for name in views(args, control):
+                        effective_settings, scene, samples[name] = measure(control, args, name)
+                        if report.setdefault("effective", effective_settings) != effective_settings:
+                            raise ValueError(f"{name}: incompatible settings, build profile or GPU")
+                        if report["conditions"].setdefault(name, scene) != scene:
+                            raise ValueError(f"{name}: camera or terrain differs across runs")
+                if list(samples) != names:
+                    raise ValueError(f"{side}: incomplete scene set")
+                report["runs"].append({"side": side, "samples": samples})
+                pair[side] = {name: sample["frames"] / sample["seconds"] for name, sample in samples.items()}
+        report["pairs"].append(pair)
+    for name, path in shared.items():
+        if digest(path) != hashes[name]:
+            raise ValueError(f"{name} changed during comparison")
+    return report
+
+
+def comparison_table(report):
+    """Summarize each scene independently and leave paired inference to perf_paired.py."""
+    lines = ["| Scene | Base FPS | Head FPS | Delta |", "| --- | ---: | ---: | ---: |"]
+    for name in report["conditions"]:
+        base, head = (median(pair[side][name] for pair in report["pairs"]) for side in ("base", "head"))
+        lines.append(f"| {name} | {base:.2f} | {head:.2f} | {(head / base - 1) * 100:+.2f}% |")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    """Capture warm intervals separately from startup and camera changes."""
+    args = parse_args(argv)
+    args.repo = args.repo.resolve()
+    out = args.out.resolve() if args.out else Path(tempfile.mkdtemp(prefix="cinnabar-opaque-overdraw-"))
+    out.mkdir(parents=True, exist_ok=True)
+    size = "x".join(map(str, args.size))
+    key = f"{args.label}-{size}" + ("-categories" if args.categories else "") + ("-layers" if args.overdraw else "")
+    if args.compare:
+        path = out / f"{key}-compare.json"
+        with tempfile.TemporaryDirectory(dir=args.repo / "target/debug") as staging:
+            report = compare(args, Path(staging))
+        path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        print(comparison_table(report))
+        print(f"JSON report: {path}", file=sys.stderr)
+        return
+
+    results = {}
+    settings = {"CINNABAR_STAGE_PROFILE": "1"}
+    if args.categories:
+        settings["CINNABAR_GPU_CATEGORIES"] = "1"
+    if args.overdraw:
+        settings["CINNABAR_OPAQUE_LAYERS"] = "1"
+    if args.query_health:
+        settings["CINNABAR_GPU_QUERY_HEALTH"] = "1"
+    with session(args, out, args.binary, settings) as (control, log):
+        print(json.dumps({"capture": key, "out": str(out), "headless": True}), flush=True)
+        for name in views(args, control):
             time.sleep(args.warmup)
             state = control.call("state", {})
             control.call("screenshot", {"path": str(out / f"{key}-{name}.png"), "inline": False})
@@ -240,9 +431,10 @@ def main(argv=None):
             if args.query_health:
                 report["query_health_intervals"] = len(health)
             print(json.dumps(report), flush=True)
-    finally:
-        control.close()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError) as error:
+        sys.exit(f"Capture failed: {error}")

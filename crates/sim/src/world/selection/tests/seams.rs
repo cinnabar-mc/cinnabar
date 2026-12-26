@@ -1,4 +1,5 @@
 use super::*;
+use crate::world::compiled_fixture;
 use std::collections::BTreeSet;
 
 #[test]
@@ -219,21 +220,6 @@ fn multibox_outer_faces_and_edge_seams_are_pickable() {
             );
         }
     }
-}
-
-/// Loads the shipped geometry bound to the active block registry.
-fn compiled_fixture() -> (Box<[assets::RegistryRecord]>, assets::PhysicsRegistry) {
-    let breg = assets::pinned_block_registry_bytes();
-    let protocol = assets::active_content_registry_protocol();
-    let records = assets::read_registry_for_protocol(breg, protocol).unwrap();
-    let registry = assets::read_physics_registry_for_protocol(
-        include_bytes!("../../../../../assets/data/block-physics-v2259.bin"),
-        breg,
-        &records,
-        protocol,
-    )
-    .unwrap();
-    (records, registry)
 }
 
 /// Checks axis rays on every box plane and plane intersection, including exposed edges.

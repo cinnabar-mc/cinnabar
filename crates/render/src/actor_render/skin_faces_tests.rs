@@ -11,6 +11,9 @@ use render_api::{SkinRgba8, render_state::RenderState};
 use render_model::{ActorMaterial, ActorRigGeometrySpan, ActorRigVertexSegments, ResidentSkin};
 use std::mem::size_of_val;
 
+#[path = "installed_armor_tests.rs"]
+mod installed_armor_tests;
+
 const SIDE: usize = 64;
 const CHART: usize = 8;
 /// Opaque, cutout and empty charts.
