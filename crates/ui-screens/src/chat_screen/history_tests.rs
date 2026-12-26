@@ -1,4 +1,4 @@
-//! Incoming history must preserve the reader's position through the full paint path.
+//! Chat history and link confirmations through the full paint path.
 
 use super::*;
 use assets::{RuntimeUiAssets, UiAtlasPage, encode_ui_catalog};
@@ -58,6 +58,7 @@ fn engine() -> FormEngine {
     }"##);
     let mut registry = ScreenRegistry::new(Context::desktop());
     registry.screen(CHAT_SCREEN);
+    registry.screen(json_ui::vanilla::Reference::PopupDialogModalDialogPopup.as_str());
     FormEngine::new(
         Arc::new(RuntimeUiAssets::decode(&bytes).unwrap()),
         catalog,
@@ -66,6 +67,88 @@ fn engine() -> FormEngine {
         Arc::new(Offline),
         ImageWork::inline(),
     )
+}
+
+/// Only the address bypasses the pack's translations, even when it is a whole key.
+#[test]
+fn the_link_dialog_paints_the_exact_address_open_will_launch() {
+    let mut engine = engine();
+    let mut screen = ChatScreen::default();
+    let plain = "https://example.com/plain";
+    let translations = BTreeMap::from([
+        (plain, "other address"),
+        ("20", "space"),
+        ("D8", "first byte"),
+        ("A7", "second byte"),
+        ("Open", "Translated"),
+    ]);
+    let mut frame = PaintFrame {
+        layouts: &mut TextLayoutCache::new(32, 1024 * 1024),
+        font: &fixture_font(),
+        metrics: TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2)),
+        solid_page: 0,
+        safe_area: SafeArea::ZERO,
+        content: [1280.0, 720.0],
+        translate: &|key| translations.get(key).copied().map(Arc::from),
+        language: [0; 3],
+        now: 0.0,
+        nodes: &mut Vec::new(),
+        next: &mut 1,
+        renderers: &mut [],
+    };
+    for localize in [true, false] {
+        let popup = serde_json::json!({"namespace":"popup_dialog",
+            "modal_dialog_popup":{"type":"panel","controls":[
+                {"modal_bg_buttons":{"type":"panel"}},
+                {"body":{"type":"label","size":[500,24],"text":"#text","localize":localize,
+                    "bindings":[{"binding_type":"view","source_control_name":"modal_bg_buttons",
+                        "source_property_name":"#modal_label_text","target_property_name":"#text"}]}},
+                {"open":{"type":"label","size":[200,24],"offset":[0,30],"text":"#modal_left_button_text",
+                    "bindings":[{"binding_name":"#modal_left_button_text"}]}}
+            ]}
+        });
+        engine.set_server_pack(&[vec![
+            (
+                json_ui::UI_DEFS_PATH.into(),
+                br#"{"ui_defs":["ui/popup.json"]}"#.to_vec(),
+            ),
+            ("ui/popup.json".into(), popup.to_string().into_bytes()),
+        ]]);
+        for url in [
+            plain,
+            "https://example.com/a%20b",
+            "https://example.com/%E2%80%AEgpj",
+            "https://example.com/%20/%D8%A7",
+            "https://example.com/%",
+        ] {
+            screen.links.push(url.into());
+            screen.request_link(0);
+            screen.links.clear();
+            frame.nodes.clear();
+            screen.paint_link_dialog(&engine, &mut frame).unwrap();
+            let retained = screen.take_confirmed_link().unwrap();
+            let labels: Vec<String> = frame
+                .nodes
+                .iter()
+                .filter_map(|node| match node.visual() {
+                    ui::UiVisual::Text { layout, .. } => Some(
+                        layout
+                            .glyphs()
+                            .iter()
+                            .map(|glyph| glyph.codepoint)
+                            .collect(),
+                    ),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(retained, url);
+            assert_eq!(
+                labels,
+                [retained.as_str(), "Translated"],
+                "localize={localize}"
+            );
+        }
+    }
 }
 
 /// Append a row whose receive FIFO deliberately matches other local notifications.

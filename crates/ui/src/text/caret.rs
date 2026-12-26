@@ -171,8 +171,8 @@ fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
                 && shaping::is_lam_alef(glyph.resolved_codepoint);
         }
         if let Some(base) = current.cells.last_mut().filter(|_| attached) {
-            base.bytes[1] = end;
-            unseen = None;
+            // Extending the letter across a separator would make the separator select it.
+            unseen.as_mut().unwrap_or(base).bytes[1] = end;
             continue;
         }
         // Below both neighbours, invisible characters keep two runs from reordering as one.

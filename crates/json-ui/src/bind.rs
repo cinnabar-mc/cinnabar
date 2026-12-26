@@ -946,10 +946,9 @@ const GRID_BOUNDS: [&str; 2] = ["grid_dimensions", "maximum_grid_items"];
 /// Control names vanilla authors as `#name` identifiers.
 const IDENTITY_NAMES: [&str; 3] = ["text_box_name", "dropdown_name", "slider_name"];
 
-/// Replace `#`-referencing property values with their bag values and carry the
-/// bag's `#names`. An unbound `text` becomes empty rather than the literal
-/// `#name`; a `##` text is literal. Binding declarations stay on the immutable source.
+/// Resolve bag references, leaving `##` text literal and unbound text empty.
 fn bake_properties(properties: &BTreeMap<String, Value>, own: &Bag) -> BTreeMap<String, Value> {
+    let mut literal = false;
     let mut out: BTreeMap<String, Value> = properties
         .iter()
         .filter_map(|(key, value)| {
@@ -963,7 +962,10 @@ fn bake_properties(properties: &BTreeMap<String, Value>, own: &Bag) -> BTreeMap<
                         && !(key == "text" && reference.starts_with("##")) =>
                 {
                     match own.get(reference) {
-                        Some(scalar) => scalar.to_json(),
+                        Some(scalar) => {
+                            literal |= matches!(scalar, Scalar::LiteralText(_)) && key == "text";
+                            scalar.to_json()
+                        }
                         None if key == "text" => Value::String(String::new()),
                         // An unbound control name is the control's identity, not a data read.
                         None if IDENTITY_NAMES.contains(&key.as_str()) => value.clone(),
@@ -975,6 +977,9 @@ fn bake_properties(properties: &BTreeMap<String, Value>, own: &Bag) -> BTreeMap<
             Some((key.clone(), value))
         })
         .collect();
+    if literal {
+        out.insert("localize".into(), Value::Bool(false));
+    }
     for (name, value) in own {
         if name.starts_with('#') {
             out.insert(name.clone(), value.to_json());

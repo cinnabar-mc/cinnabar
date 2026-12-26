@@ -731,12 +731,18 @@ fn line_items(
     let mut items = Vec::with_capacity(marks.len());
     // The character after the last glyph's; none is skipped before the line's first.
     let mut next = usize::MAX;
+    let mut skipped = None;
     for (index, mark) in marks.iter().enumerate() {
-        let skipped = levels.get(next..mark.source).filter(|_| !mark.attached);
-        if let Some(&lowest) = skipped.and_then(|skipped| skipped.iter().min()) {
-            items.push((lowest, None));
+        if let Some(gap) = levels.get(next..mark.source) {
+            skipped = gap.iter().copied().chain(skipped).min();
         }
-        carried = own(mark).unwrap_or(carried);
+        // Keep the separator pending until the whole base and its marks are together.
+        if let Some(level) = own(mark) {
+            if let Some(lowest) = skipped.take() {
+                items.push((lowest, None));
+            }
+            carried = level;
+        }
         items.push((carried, Some(index)));
         next = mark.source.saturating_add(1);
     }

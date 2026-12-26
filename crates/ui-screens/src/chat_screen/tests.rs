@@ -333,17 +333,6 @@ fn chat_link_confirmation_owns_wheel_input() {
     assert!(chat.from_bottom > 0.0);
 }
 
-/// The popup localizes its body, which must still read as the address Open launches.
-#[test]
-fn the_link_dialog_keeps_every_percent_sign() {
-    for url in [
-        "https://example.com/a%20b",
-        "https://example.com/%E2%80%AEgpj",
-    ] {
-        assert_eq!(json_ui::localize_text(&literal_label(url), &|_| None), url);
-    }
-}
-
 #[test]
 fn pending_target_survives_frame_replacement_and_cancel_blocks_background_scroll() {
     let mut chat = ChatScreen::default();

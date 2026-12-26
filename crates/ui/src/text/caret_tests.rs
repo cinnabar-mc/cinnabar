@@ -431,6 +431,21 @@ fn an_invisible_mark_still_parts_the_runs_around_it() {
     assert!(spans(&layout, text, 6..9).is_empty());
 }
 
+/// A fatha drawn over beh must not swallow the intervening direction mark.
+#[test]
+fn an_attached_mark_keeps_the_invisible_run_separator() {
+    let text = "x اب\u{200e}\u{64e}تم";
+    let layout = letters(text);
+    assert_eq!(resolved(&layout), ['x', ' ', '\u{64e}', 'ب', 'ا', 'م', 'ت']);
+    assert_eq!(layout.glyphs()[2].bounds_64, layout.glyphs()[3].bounds_64);
+    let visited = walk(text, 0, false, Some(&layout));
+    assert_eq!(visited, [0, 1, 6, 4, 2, 15, 13, 11]);
+    assert_eq!(visited, walk(text, 0, false, None));
+    assert_eq!(columns(&layout, text, &visited), [0, 1, 2, 3, 4, 4, 5, 6]);
+    assert!(spans(&layout, text, 6..9).is_empty());
+    assert_eq!(spans(&layout, text, 4..6), [[2, 3]]);
+}
+
 /// Brackets around Arabic open on the right and close on the left.
 #[test]
 fn right_to_left_runs_mirror_their_brackets() {
