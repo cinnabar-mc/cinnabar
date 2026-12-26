@@ -424,7 +424,7 @@ impl RuntimeAssets {
         }
         let mut model_quads = self.model_quads.to_vec();
         for quad in &overlay.model_quads {
-            if !model_quad_flags_are_valid(quad.flags) {
+            if !model_quad_flags_are_valid(quad.flags & !crate::MODEL_QUAD_FLAG_CUBE_LIGHTING) {
                 return Err(invalid("overlay model quad flags are invalid"));
             }
             model_quads.push(ModelQuad {
@@ -511,7 +511,7 @@ impl RuntimeAssets {
                         !crate::model::unit_cube_quad_geometry_is_valid(
                             face,
                             quad.positions,
-                            quad.flags,
+                            quad.flags & !crate::MODEL_QUAD_FLAG_CUBE_LIGHTING,
                         )
                     })
             {

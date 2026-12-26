@@ -209,6 +209,7 @@ pub use lang::{
     is_language_code,
 };
 pub use light_registry::{LightProperties, read_light_registry_for_protocol};
+pub use model::MODEL_QUAD_FLAG_CUBE_LIGHTING;
 pub use model::{
     ANIMATION_FLAG_BLEND, Animation, BLOCK_VISUAL_VARIANT_COVERED_GRASS,
     BLOCK_VISUAL_VARIANT_MATERIAL_MASK, BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF,

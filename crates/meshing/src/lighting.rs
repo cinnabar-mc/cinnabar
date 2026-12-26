@@ -1,6 +1,8 @@
 use std::cell::Cell;
 
-use assets::{MODEL_QUAD_FLAG_FACE_MASK, ModelQuad, NetworkIdMode, RuntimeAssets, VisualKind};
+use assets::{
+    MODEL_QUAD_FLAG_FACE_MASK, ModelQuad, ModelTemplate, NetworkIdMode, RuntimeAssets, VisualKind,
+};
 use world::{MeshDependencyMask, MeshNeighbourhood, SubChunk};
 
 use crate::{BlockClassifier, ContributorResolver, Face, PackedQuadLighting};
@@ -67,7 +69,9 @@ impl MeshLightSampler for FullBrightLightSampler {
     }
 }
 
-/// Bakes one face-specific four-vertex lighting sidecar.
+/// Bakes a face as in [`bake_quad_lighting_with_sampler`], with full-bright light.
+/// Plain positions keep authored shading. Use [`QuadGeometry::Stored`] for a stored face
+/// or [`bake_template_lighting_for_contributor`] for a [`crate::CellOverlay`].
 #[must_use]
 pub fn bake_quad_lighting(
     classifier: &BlockClassifier,
@@ -76,7 +80,7 @@ pub fn bake_quad_lighting(
     neighbourhood: &MeshNeighbourhood<'_>,
     block: [i32; 3],
     face: Face,
-    positions: [[i16; 3]; 4],
+    geometry: impl Into<QuadGeometry>,
 ) -> PackedQuadLighting {
     bake_quad_lighting_with_sampler(
         classifier,
@@ -86,11 +90,16 @@ pub fn bake_quad_lighting(
         &FullBrightLightSampler,
         block,
         face,
-        positions,
+        geometry,
     )
 }
 
 /// Bakes one face sidecar from solved block/sky light and geometric AO.
+/// Plain positions keep authored corner AO even when a stored cube has identical corners.
+/// Pass [`QuadGeometry::Stored`] to skip AO on an emitting cube face with no coincident
+/// stored model face. Both paths use the primary surface's emission coefficient.
+/// Use [`bake_template_lighting_for_contributor`] for a specific model or overlay and
+/// [`bake_cube_face_lighting_with_sampler`] for a cube sharing a face with a model.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -104,20 +113,64 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     light_sampler: &S,
     block: [i32; 3],
     face: Face,
-    positions: [[i16; 3]; 4],
+    geometry: impl Into<QuadGeometry>,
 ) -> PackedQuadLighting {
-    bake_quad(
-        &DirectInputs {
-            classifier,
+    let inputs = DirectInputs {
+        classifier,
+        assets,
+        network_id_mode,
+        neighbourhood,
+        sampler: light_sampler,
+    };
+    let cell = inputs.contributors(block);
+    let emits = cell
+        .primary_network_value()
+        .is_some_and(|id| inputs.emits(id));
+    let geometry = geometry.into();
+    let positions = match geometry {
+        QuadGeometry::Stored(points) | QuadGeometry::Authored(points) => points,
+    };
+    let origin = neighbourhood.block_origin();
+    let path = if emits
+        && matches!(geometry, QuadGeometry::Stored(_))
+        && cell.unique_cube_face(
             assets,
-            network_id_mode,
-            neighbourhood,
-            sampler: light_sampler,
-        },
+            std::array::from_fn(|axis| origin[axis].wrapping_add(block[axis])),
+            face,
+            positions,
+        ) {
+        QuadLightingPath::Cube
+    } else {
+        QuadLightingPath::Direct
+    };
+    bake_quad_with(&inputs, block, face, positions, path, emits)
+}
+
+/// Bakes a face of the cell's primary terrain cube in the mesher's vertex order.
+/// Emitting cubes suppress corner AO while retaining solved light samples.
+#[must_use]
+pub fn bake_cube_face_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
+    classifier: &BlockClassifier,
+    assets: &RuntimeAssets,
+    network_id_mode: NetworkIdMode,
+    neighbourhood: &MeshNeighbourhood<'_>,
+    light_sampler: &S,
+    block: [i32; 3],
+    face: Face,
+) -> PackedQuadLighting {
+    let inputs = DirectInputs {
+        classifier,
+        assets,
+        network_id_mode,
+        neighbourhood,
+        sampler: light_sampler,
+    };
+    bake_quad(
+        &inputs,
         block,
         face,
-        positions,
-        surface_emits(classifier, assets, network_id_mode, neighbourhood, block),
+        cube_face_positions(face),
+        inputs.surface_emits(block),
     )
 }
 
@@ -155,27 +208,6 @@ pub(crate) trait LightingInputs {
     }
 }
 
-fn surface_emits(
-    classifier: &BlockClassifier,
-    assets: &RuntimeAssets,
-    network_id_mode: NetworkIdMode,
-    neighbourhood: &MeshNeighbourhood<'_>,
-    coordinate: [i32; 3],
-) -> bool {
-    let Some((chunk, local)) = neighbourhood.block_source(coordinate) else {
-        return false;
-    };
-    ContributorResolver::resolve_direct(*classifier, assets, network_id_mode, chunk, local)
-        .primary_network_value()
-        .is_some_and(|id| {
-            assets
-                .resolve(network_id_mode, id)
-                .light_properties()
-                .emission()
-                > 0
-        })
-}
-
 struct DirectInputs<'a, 'n, S: MeshLightSampler + ?Sized> {
     classifier: &'a BlockClassifier,
     assets: &'a RuntimeAssets,
@@ -205,6 +237,36 @@ impl<S: MeshLightSampler + ?Sized> LightingInputs for DirectInputs<'_, '_, S> {
 }
 
 impl<S: MeshLightSampler + ?Sized> DirectInputs<'_, '_, S> {
+    /// Resolves the same cell contributors as the terrain mesher.
+    fn contributors(&self, block: [i32; 3]) -> crate::ResolvedContributors {
+        let Some((chunk, local)) = self.neighbourhood.block_source(block) else {
+            return crate::ResolvedContributors::default();
+        };
+        ContributorResolver::resolve_direct(
+            *self.classifier,
+            self.assets,
+            self.network_id_mode,
+            chunk,
+            local,
+        )
+    }
+
+    /// Reads the emission of one contributor in the caller's network ID mode.
+    fn emits(&self, network_value: u32) -> bool {
+        self.assets
+            .resolve(self.network_id_mode, network_value)
+            .light_properties()
+            .emission()
+            > 0
+    }
+
+    /// Reads emission for a standalone bake from the cell's primary surface.
+    fn surface_emits(&self, block: [i32; 3]) -> bool {
+        self.contributors(block)
+            .primary_network_value()
+            .is_some_and(|id| self.emits(id))
+    }
+
     /// Whether the storage-zero block is a leaf, which darkens shade whatever its solidity.
     fn leaf_shaded(&self, coordinate: [i32; 3]) -> bool {
         let Some((chunk, local)) = self.neighbourhood.block_source(coordinate) else {
@@ -357,7 +419,14 @@ pub(crate) fn bake_quad<I: LightingInputs + ?Sized>(
     positions: [[i16; 3]; 4],
     emitting_block: bool,
 ) -> PackedQuadLighting {
-    bake_quad_with(inputs, block, face, positions, false, emitting_block)
+    bake_quad_with(
+        inputs,
+        block,
+        face,
+        positions,
+        QuadLightingPath::Cube,
+        emitting_block,
+    )
 }
 
 /// Current liquid tessellation never applies terrain AO;
@@ -376,31 +445,37 @@ pub(crate) fn bake_liquid_quad<I: LightingInputs + ?Sized>(
     // which is not carried by LightingInputs and is not the solid-render bit
     // (ordinary ice is non-solid but retains 0.0 here). Preserve the existing
     // top light/admission until that independent native property is available.
-    let top = bake_quad_in_plane(inputs, block, face, positions, false, true, false);
+    let top = bake_quad_in_plane(
+        inputs,
+        block,
+        face,
+        positions,
+        QuadLightingPath::LiquidTop,
+        false,
+    );
     PackedQuadLighting::new(top.samples().map(|sample| sample & 0x00ff))
 }
 
-/// Templates check their bounds; cube faces are known to lie on a block boundary.
-pub(crate) fn bake_quad_with<I: LightingInputs + ?Sized>(
+enum QuadLightingPath {
+    Cube,
+    Direct,
+    Template,
+    LiquidTop,
+}
+
+/// Bakes lighting for the selected face path in either smooth or flat mode.
+fn bake_quad_with<I: LightingInputs + ?Sized>(
     inputs: &I,
     block: [i32; 3],
     face: Face,
     positions: [[i16; 3]; 4],
-    check_bounds: bool,
+    path: QuadLightingPath,
     emitting_block: bool,
 ) -> PackedQuadLighting {
     if !inputs.smooth_lighting() {
         return bake_flat_quad(inputs, block, face, positions, emitting_block);
     }
-    bake_quad_in_plane(
-        inputs,
-        block,
-        face,
-        positions,
-        check_bounds,
-        false,
-        emitting_block,
-    )
+    bake_quad_in_plane(inputs, block, face, positions, path, emitting_block)
 }
 
 /// Repeats one face light sample without corner interpolation or ambient occlusion.
@@ -437,14 +512,13 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
     block: [i32; 3],
     face: Face,
     positions: [[i16; 3]; 4],
-    check_bounds: bool,
-    liquid_outward_center: bool,
+    path: QuadLightingPath,
     emitting_block: bool,
 ) -> PackedQuadLighting {
     let (normal, tangent_a, tangent_b) = face_basis(face);
     let outward = add_normal(block, normal);
     let axis = normal.iter().position(|&n| n != 0).expect("face axis");
-    let boundary = !check_bounds
+    let boundary = !matches!(path, QuadLightingPath::Template)
         || positions.iter().all(|p| {
             let position = f32::from(p[axis]) / 256.0;
             if normal[axis] < 0 {
@@ -455,17 +529,19 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
         });
     // Vanilla moves only the center light sample when the OWN block's
     // cached solid bit is set. Tangential AO/light samples follow boundary alone.
-    let light_origin = if boundary && (liquid_outward_center || inputs.occludes(block)) {
-        outward
-    } else {
-        block
-    };
+    let light_origin =
+        if boundary && (matches!(path, QuadLightingPath::LiquidTop) || inputs.occludes(block)) {
+            outward
+        } else {
+            block
+        };
     let plane_normal = if boundary { normal } else { [0; 3] };
     // Native AO/flat tessellation reads the rendered block’s emission
     // from the rendered contributor, not the union of colocated storage layers.
     // Solved light samples still include every contributor's physical emission.
     let emitter = u16::from(emitting_block) << 11;
     let shade_face = u8::from(inputs.shade_darkened(outward));
+    let suppress_shade = emitting_block && matches!(path, QuadLightingPath::Cube);
     let origin_light = inputs.sample(light_origin);
     // Two corners share each side cell.
     let (mut sides_a, mut sides_b) = ([None; 2], [None; 2]);
@@ -497,13 +573,15 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
             + u8::from(b.shade_darkened)
             + u8::from(diagonal.shade_darkened);
         let light = maximum_light([origin_light, a.light, b.light, diagonal.light]);
-        pack_sample(light.block(), light.sky(), ao + shade_face) | emitter
+        let shade = if suppress_shade { 0 } else { ao + shade_face };
+        pack_sample(light.block(), light.sky(), shade) | emitter
     });
     PackedQuadLighting::new(samples)
 }
 
 /// Bakes exactly one sidecar for every quad in a template's immutable order; `rotation` is the
-/// model turn the shader applies (see [`crate::MODEL_TURN_X_SHIFT`]).
+/// model turn the shader applies (see [`crate::MODEL_TURN_X_SHIFT`]). As with
+/// [`bake_template_lighting_with_sampler`], ambiguous cube emission returns `None`.
 #[must_use]
 pub fn bake_template_lighting(
     classifier: &BlockClassifier,
@@ -527,6 +605,10 @@ pub fn bake_template_lighting(
 }
 
 /// Bakes one sampler-driven sidecar for every immutable template quad.
+/// Generated cubes without a matching stored contributor keep AO and use the primary
+/// surface's emission, as other templates do. If matching cube contributors disagree on
+/// emission, returns `None`. Use [`bake_template_lighting_for_contributor`] for a specific
+/// contributor or an overlay supplied separately from storage.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -542,24 +624,54 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     template_id: u32,
     rotation: u32,
 ) -> Option<Vec<PackedQuadLighting>> {
-    let mut lighting = Vec::new();
-    bake_template(
-        &DirectInputs {
-            classifier,
-            assets,
-            network_id_mode,
-            neighbourhood,
-            sampler: light_sampler,
-        },
+    let inputs = DirectInputs {
+        classifier,
         assets,
-        block,
-        template_id,
-        rotation,
-        u32::MAX,
-        surface_emits(classifier, assets, network_id_mode, neighbourhood, block),
-        &mut lighting,
-    )
-    .then_some(lighting)
+        network_id_mode,
+        neighbourhood,
+        sampler: light_sampler,
+    };
+    let (_, quads) = template_geometry(assets, template_id)?;
+    let source = if quads
+        .iter()
+        .any(|quad| quad.flags & assets::MODEL_QUAD_FLAG_CUBE_LIGHTING != 0)
+    {
+        let mut emissions = inputs
+            .template_contributors(block, template_id)
+            .map(|id| inputs.emits(id));
+        match emissions.next() {
+            Some(emitting) => {
+                if emissions.any(|other| other != emitting) {
+                    return None;
+                }
+                TemplateLighting::Stored(emitting)
+            }
+            None => TemplateLighting::Authored(inputs.surface_emits(block)),
+        }
+    } else {
+        TemplateLighting::Authored(inputs.surface_emits(block))
+    };
+    inputs.bake_part(block, template_id, rotation, u32::MAX, source)
+}
+
+mod contributor;
+pub use contributor::{QuadGeometry, TemplateContributor, bake_template_lighting_for_contributor};
+
+/// Resolves a template and its complete quad span.
+fn template_geometry(
+    assets: &RuntimeAssets,
+    template_id: u32,
+) -> Option<(&ModelTemplate, &[ModelQuad])> {
+    let template = assets.model_templates().get(template_id as usize)?;
+    let start = template.quad_start as usize;
+    let end = start.checked_add(template.quad_count as usize)?;
+    Some((template, assets.model_quads().get(start..end)?))
+}
+
+/// Model lighting provenance and the contributor's emission flag.
+pub(crate) enum TemplateLighting {
+    Stored(bool),
+    Authored(bool),
 }
 
 /// Appends one record per template quad. A quad outside `visible` is never drawn, so its record
@@ -575,17 +687,10 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     template_id: u32,
     rotation: u32,
     visible: u32,
-    emitting_block: bool,
+    source: TemplateLighting,
     output: &mut Vec<PackedQuadLighting>,
 ) -> bool {
-    let Some(template) = assets.model_templates().get(template_id as usize) else {
-        return false;
-    };
-    let start = template.quad_start as usize;
-    let Some(end) = start.checked_add(template.quad_count as usize) else {
-        return false;
-    };
-    let Some(quads) = assets.model_quads().get(start..end) else {
+    let Some((template, quads)) = template_geometry(assets, template_id) else {
         return false;
     };
     // Lily pads, bubble columns and torches read light at their own cell.
@@ -604,6 +709,10 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     }
     let base = output.len();
     output.reserve(quads.len());
+    let emitting_block = match source {
+        TemplateLighting::Stored(emitting) | TemplateLighting::Authored(emitting) => emitting,
+    };
+    let emitting_stored = matches!(source, TemplateLighting::Stored(true));
     let mut surroundings = None;
     for (index, quad) in quads.iter().enumerate() {
         if !detail::quad_is_drawn(visible, index) {
@@ -614,12 +723,25 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
         let positions = quad.positions.map(turn);
         let flags = assets.material(quad.material).flags;
         let component = flags & assets::MATERIAL_FLAG_NORMAL_DIMMING != 0;
+        let emitting_cube =
+            emitting_stored && quad.flags & assets::MODEL_QUAD_FLAG_CUBE_LIGHTING != 0;
         output.push(if component && inputs.smooth_lighting() {
-            component::bake_quad(inputs, block, positions, flags, &mut surroundings)
+            let lighting = component::bake_quad(inputs, block, positions, flags, &mut surroundings);
+            if emitting_cube {
+                let light_mask = (1 << crate::LIGHT_SAMPLE_DARKNESS_SHIFT) - 1;
+                PackedQuadLighting::new(lighting.samples().map(|sample| sample & light_mask))
+            } else {
+                lighting
+            }
         } else if let Some(face) = model_quad_face(*quad, rotation) {
             // A component sample holds darkness where others flag an emitter.
             let emitting = emitting_block && !component;
-            bake_quad_with(inputs, block, face, positions, true, emitting)
+            let path = if emitting_cube {
+                QuadLightingPath::Cube
+            } else {
+                QuadLightingPath::Template
+            };
+            bake_quad_with(inputs, block, face, positions, path, emitting)
         } else {
             lighting_at(inputs.sample(block))
         });
@@ -872,118 +994,4 @@ mod native_planes;
 mod native_liquid;
 
 #[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-
-    use super::{
-        CellInputs, HALO_VOLUME, LightingInputs, MeshLightSample, bake_quad, bake_quad_with,
-        halo_index,
-    };
-    use crate::Face;
-
-    /// Cells read whole; per-input reads count separately, so a bake's reads are visible.
-    struct CountedReads {
-        solid: fn([i32; 3]) -> bool,
-        cells: Cell<usize>,
-        single: Cell<usize>,
-    }
-
-    impl LightingInputs for CountedReads {
-        fn occludes(&self, coordinate: [i32; 3]) -> bool {
-            self.single.set(self.single.get() + 1);
-            (self.solid)(coordinate)
-        }
-
-        fn sample(&self, _coordinate: [i32; 3]) -> MeshLightSample {
-            self.single.set(self.single.get() + 1);
-            MeshLightSample::try_new(4, 9).unwrap()
-        }
-
-        fn cell(&self, coordinate: [i32; 3]) -> CellInputs {
-            self.cells.set(self.cells.get() + 1);
-            let solid = (self.solid)(coordinate);
-            CellInputs {
-                occludes: solid,
-                shade_darkened: solid,
-                light: MeshLightSample::try_new(4, 9).unwrap(),
-            }
-        }
-    }
-
-    /// A face reads each of its four side cells once, shared by the two corners beside it, and
-    /// each corner's diagonal unless both sides block it; the face reads its own block, light
-    /// origin and outward shade once rather than per corner.
-    #[test]
-    fn bake_reads_each_corner_cell_once() {
-        let positions = [[0, 256, 0], [256, 256, 0], [256, 256, 256], [0, 256, 256]];
-        let open = CountedReads {
-            solid: |_| false,
-            cells: Cell::new(0),
-            single: Cell::new(0),
-        };
-        bake_quad(&open, [0, 0, 0], Face::PositiveY, positions, false);
-        assert_eq!(open.cells.get(), 4 + 4);
-        assert_eq!(open.single.get(), 3);
-
-        // Solid on both sides of every corner: the diagonal reuses a side.
-        let walled = CountedReads {
-            solid: |[x, y, z]| y == 1 && (x != 0 || z != 0),
-            cells: Cell::new(0),
-            single: Cell::new(0),
-        };
-        bake_quad(&walled, [0, 0, 0], Face::PositiveY, positions, false);
-        assert_eq!(walled.cells.get(), 4);
-    }
-
-    /// A log to the west (opaque, unlit) beside an open cell lit at block 9, sky 12.
-    struct VineOnLog {
-        own_solid: bool,
-    }
-
-    impl LightingInputs for VineOnLog {
-        fn occludes(&self, coordinate: [i32; 3]) -> bool {
-            coordinate[0] < 0 || (coordinate == [0, 0, 0] && self.own_solid)
-        }
-
-        fn sample(&self, coordinate: [i32; 3]) -> MeshLightSample {
-            if coordinate[0] < 0 {
-                MeshLightSample::try_new(0, 0).unwrap()
-            } else {
-                MeshLightSample::try_new(9, 12).unwrap()
-            }
-        }
-    }
-
-    // A model face against an opaque neighbour reads its own cell instead of the dark neighbour.
-    #[test]
-    fn attached_model_face_samples_its_own_cell() {
-        let positions = [[0, 0, 0], [0, 0, 256], [0, 256, 256], [0, 256, 0]];
-        let attached = bake_quad_with(
-            &VineOnLog { own_solid: false },
-            [0, 0, 0],
-            Face::NegativeX,
-            positions,
-            true,
-            false,
-        );
-        let plain = bake_quad(
-            &VineOnLog { own_solid: true },
-            [0, 0, 0],
-            Face::NegativeX,
-            positions,
-            false,
-        );
-        assert_eq!(attached.samples()[0] & 0xff, 9 | (12 << 4));
-        assert_eq!(plain.samples()[0] & 0xff, 0);
-    }
-
-    /// The memo covers exactly the one-block halo; anything else takes the direct path.
-    #[test]
-    fn halo_index_covers_only_the_one_block_halo() {
-        assert_eq!(halo_index([-1, -1, -1]), Some(0));
-        assert_eq!(halo_index([16, 16, 16]), Some(HALO_VOLUME - 1));
-        for outside in [[-2, 0, 0], [0, 17, 0], [0, 0, i32::MAX], [i32::MIN, 0, 0]] {
-            assert_eq!(halo_index(outside), None, "{outside:?}");
-        }
-    }
-}
+mod tests;

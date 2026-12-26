@@ -95,6 +95,58 @@ impl ResolvedContributors {
         self.primary
     }
 
+    /// Gives the two surface contributors that can supply model geometry.
+    pub(crate) const fn model_entries(self) -> [Option<ResolvedPaletteEntry>; 2] {
+        [self.primary, self.extra_model]
+    }
+
+    /// A standalone quad has no contributor ID. A coincident model face keeps its authored AO.
+    pub(crate) fn unique_cube_face(
+        self,
+        assets: &RuntimeAssets,
+        world_block: [i32; 3],
+        face: Face,
+        positions: [[i16; 3]; 4],
+    ) -> bool {
+        let corners = crate::lighting::cube_face_positions(face);
+        let full_face =
+            |points: [[i16; 3]; 4]| corners.iter().all(|corner| points.contains(corner));
+        if self.geometry_entry().kind != VisualKind::Cube || !full_face(positions) {
+            return false;
+        }
+        let Some(entry) = self.extra_model else {
+            return true;
+        };
+        let Some(parts) =
+            assets::model_template_parts(assets.model_templates(), entry.model_template)
+        else {
+            return false;
+        };
+        let placed_corners = corners.map(|corner| corner.map(f32::from));
+        let rotation = if entry.kind == VisualKind::Cross {
+            0
+        } else {
+            entry.variant & 3
+        };
+        parts.iter().enumerate().all(|(part, template)| {
+            let displacement = assets
+                .model_random_offset(entry.model_template + part as u32)
+                .map_or([0.0; 3], |component| component.offset(world_block))
+                .map(|axis| axis * f32::from(assets::MODEL_POSITION_SCALE));
+            let start = template.quad_start as usize;
+            let end = start.saturating_add(template.quad_count as usize);
+            assets.model_quads().get(start..end).is_some_and(|quads| {
+                !quads.iter().any(|quad| {
+                    let points = quad.positions.map(|point| {
+                        let point = crate::overlays::turn_model_position(point, rotation);
+                        std::array::from_fn(|axis| f32::from(point[axis]) + displacement[axis])
+                    });
+                    placed_corners.iter().all(|corner| points.contains(corner))
+                })
+            })
+        })
+    }
+
     pub(crate) const fn liquid_entry(self) -> Option<ResolvedPaletteEntry> {
         self.liquid
     }
@@ -509,8 +561,7 @@ impl<'a> PaletteFacts<'a> {
         if let Some((decoded, slot)) = self.decoded_slot(x, y, z) {
             return decoded.model_entries[slot];
         }
-        let contributors = self.contributors_at(x, y, z);
-        [contributors.primary, contributors.extra_model]
+        self.contributors_at(x, y, z).model_entries()
     }
 
     /// Visits every voxel with `classify` applied to its [`Self::at`] answer. A decoded section

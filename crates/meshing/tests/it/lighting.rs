@@ -7,9 +7,10 @@ use assets::{
     encode_blob,
 };
 use meshing::{
-    BlockClassifier, FULL_BRIGHT_BLOCK_LIGHT, FULL_BRIGHT_SKY_LIGHT, Face, MeshLightSample,
-    PackedQuad, PackedQuadLighting, bake_quad_lighting, bake_quad_lighting_with_sampler,
-    bake_template_lighting, bake_template_lighting_with_sampler, mesh_dependency_mask,
+    BlockClassifier, FULL_BRIGHT_BLOCK_LIGHT, FULL_BRIGHT_SKY_LIGHT, Face, FullBrightLightSampler,
+    MeshLightSample, PackedQuad, PackedQuadLighting, bake_cube_face_lighting_with_sampler,
+    bake_quad_lighting, bake_quad_lighting_with_sampler, bake_template_lighting,
+    bake_template_lighting_with_sampler, mesh_dependency_mask,
 };
 use world::{MeshNeighbourhood, RawBlockIds, SubChunk};
 
@@ -20,6 +21,7 @@ const LIQUID: u32 = 3;
 const LEAF: u32 = 4;
 const EMITTING: u32 = 5;
 const FULL_HEIGHT_SNOW: u32 = 6;
+const EMITTING_MODEL: u32 = 7;
 const TEST_HASH_BASE: u32 = 0x10000;
 
 fn zig_zag_i32(value: i32) -> Vec<u8> {
@@ -359,6 +361,14 @@ fn runtime_assets_with_model_geometry(
     model_templates: Vec<ModelTemplate>,
     model_quads: Vec<ModelQuad>,
 ) -> RuntimeAssets {
+    assets_with_model_turn(model_templates, model_quads, 0)
+}
+
+fn assets_with_model_turn(
+    model_templates: Vec<ModelTemplate>,
+    model_quads: Vec<ModelQuad>,
+    turn: u32,
+) -> RuntimeAssets {
     let textures = TextureArray {
         layers: 1,
         mips: [16_u32, 8, 4, 2, 1]
@@ -404,7 +414,7 @@ fn runtime_assets_with_model_geometry(
             contributor_role: ContributorRole::Primary,
             model_template: 0,
             animation: NO_ANIMATION,
-            variant: 0,
+            variant: turn,
             destroy: assets::compiled::block_destroy::BlockDestroyFacts::Unresolved,
         },
         BlockVisual {
@@ -429,8 +439,10 @@ fn runtime_assets_with_model_geometry(
     let mut full_height_snow = visuals[SOLID as usize];
     full_height_snow.variant = assets::BLOCK_VISUAL_VARIANT_TOP_SNOW;
     visuals.push(full_height_snow);
+    visuals.push(visuals[MODEL as usize]);
     let mut light_properties = vec![assets::LightProperties::default(); visuals.len()];
     light_properties[EMITTING as usize] = assets::LightProperties::new(9, 0).unwrap();
+    light_properties[EMITTING_MODEL as usize] = assets::LightProperties::new(7, 0).unwrap();
     let hashed = (0..visuals.len() as u32)
         .map(|id| (TEST_HASH_BASE + id, id))
         .collect();
@@ -636,6 +648,8 @@ fn template_quad_lighting_order() {
     expected[2] = PackedQuadLighting::new([0x01f0; 4]);
     assert_eq!(actual, expected);
 }
+
+include!("lighting/emitting_models.rs");
 
 fn rotate_test_position([x, y, z]: [i16; 3], rotation: u32) -> [i16; 3] {
     match rotation & 3 {

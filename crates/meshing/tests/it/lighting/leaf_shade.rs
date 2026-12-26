@@ -32,7 +32,27 @@ fn shade_test_chunk(mode: NetworkIdMode, placements: &[([u8; 3], u32)]) -> SubCh
     )
 }
 
-const SHADE_TEST_FACE: [[i16; 3]; 4] = [[0, 256, 0], [0, 256, 256], [256, 256, 256], [256, 256, 0]];
+const SHADE_TEST_FACE: meshing::QuadGeometry =
+    meshing::QuadGeometry::Stored([[0, 256, 0], [0, 256, 256], [256, 256, 256], [256, 256, 0]]);
+
+#[test]
+fn emitting_cube_uses_its_own_light_when_the_outward_cell_is_dimmer() {
+    let assets = runtime_assets();
+    let mode = NetworkIdMode::Sequential;
+    let center = shade_test_chunk(mode, &[([8, 8, 8], EMITTING)]);
+    let sample = |cell| MeshLightSample::try_new(if cell == [8, 8, 8] { 9 } else { 8 }, 0).unwrap();
+    let lit = bake_quad_lighting_with_sampler(
+        &BlockClassifier::new(AIR),
+        &assets,
+        mode,
+        &MeshNeighbourhood::new(&center),
+        &sample,
+        [8, 8, 8],
+        Face::PositiveY,
+        SHADE_TEST_FACE,
+    );
+    assert_eq!(lit.samples(), [9 | (1 << 11); 4]);
+}
 
 #[test]
 fn emitting_surface_keeps_its_directional_shading_in_direct_and_cached_bakes() {
@@ -157,4 +177,83 @@ fn leaf_in_additional_storage_does_not_change_primary_block_shade() {
             .into_iter()
             .all(|sample| (sample >> 8) & 7 == 0)
     );
+}
+
+#[test]
+fn standalone_grounded_cube_shading_matches_the_public_bakers() {
+    let assets = runtime_assets();
+    let mode = NetworkIdMode::Sequential;
+    let classifier = BlockClassifier::new(AIR);
+    let block = [8, 8, 8];
+    let face = Face::PositiveX;
+    let sampler = |_| MeshLightSample::try_new(9, 4).unwrap();
+    for (id, expected) in [(SOLID, [2, 0, 0, 2]), (EMITTING, [0; 4])] {
+        let center = shade_test_chunk(
+            mode,
+            &[
+                ([8, 8, 8], id),
+                ([8, 7, 8], SOLID),
+                ([9, 7, 7], SOLID),
+                ([9, 7, 8], SOLID),
+                ([9, 7, 9], SOLID),
+            ],
+        );
+        let neighbourhood = MeshNeighbourhood::new(&center);
+        let direct = bake_cube_face_lighting_with_sampler(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &FullBrightLightSampler,
+            block,
+            face,
+        );
+        let sampled = bake_cube_face_lighting_with_sampler(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &sampler,
+            block,
+            face,
+        );
+        let positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
+        let geometry = meshing::QuadGeometry::Stored(positions);
+        let quad = bake_quad_lighting(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            block,
+            face,
+            geometry,
+        );
+        let quad_sampled = bake_quad_lighting_with_sampler(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &sampler,
+            block,
+            face,
+            geometry,
+        );
+        assert_eq!(quad, direct);
+        assert_eq!(quad_sampled, sampled);
+        let mesh = meshing::mesh_sub_chunk_in_neighbourhood_with_lighting(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &sampler,
+        );
+        let index = mesh
+            .cube_quads()
+            .iter()
+            .position(|q| q.origin() == [8, 8, 8] && q.face() == face)
+            .unwrap();
+        for lighting in [mesh.cube_lighting()[index], direct, sampled] {
+            assert_eq!(lighting.samples().map(|s| (s >> 8) & 7), expected);
+        }
+    }
 }

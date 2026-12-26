@@ -565,6 +565,13 @@ summary = "Barriers, light blocks and structure voids are unverified: the main-h
 closes_when = "A native frame comparison passes and each gate is identified."
 
 [[gap]]
+id = "world-emitting-cube-ground-shade"
+kind = "unverified"
+paths = ["crates/meshing/src/lighting.rs", "crates/block-overlay/src/compiler.rs", "crates/block-overlay/src/compiler/bindings.rs"]
+summary = "Grounded emitting cubes lack rendered-frame checks with blended bindings, custom blended full blocks under uneven lighting, zero-offset full blocks, and coincident authored faces."
+closes_when = "Matched grounded-cube frames cover both blended cube paths, uneven light on a custom blended full block, a zero-offset full block and a coincident authored face."
+
+[[gap]]
 id = "world-detail-quad-shading"
 kind = "defect"
 paths = ["crates/meshing/src/lighting.rs", "crates/meshing/src/chunk/models.rs"]

@@ -541,6 +541,8 @@ pub const MODEL_QUAD_FLAG_INHERITED_SHADE: u32 = 1 << 7;
 /// Down or up quad whose UVs stay aligned to the world axes when its template is turned about
 /// y: renderers undo the model's quarter turns on the UVs with [`world_aligned_uv`].
 pub const MODEL_QUAD_FLAG_WORLD_ALIGNED_UV: u32 = 1 << 8;
+/// Overlay quad generated to draw a terrain cube through the model stream.
+pub const MODEL_QUAD_FLAG_CUBE_LIGHTING: u32 = 1 << 9;
 pub(crate) const MODEL_QUAD_FLAGS_MASK: u32 = MODEL_QUAD_FLAG_FACE_MASK
     | MODEL_QUAD_FLAG_TWO_SIDED
     | MODEL_QUAD_FLAG_CULL_FACE_MASK
