@@ -78,7 +78,7 @@ fn check_input_backdrop_highlight(focus_enabled: bool) {
         });
     });
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
         pack_harness::drawn_texts(&pack_harness::render(
             presentation,
@@ -174,7 +174,7 @@ fn check_dismiss_backdrop_highlight(focus_enabled: bool, confirm: bool) {
         }
     });
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
         pack_harness::drawn_texts(&pack_harness::render(
             presentation,
@@ -269,7 +269,7 @@ fn action_menu_highlight_survives_a_focusable_button_backdrop() {
         });
     });
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
     let identity = runtime.server_forms().active().unwrap().identity;
     let frame = presentation.form_engine_frame(identity).unwrap();
@@ -415,7 +415,7 @@ fn action_menu_mouse_only_button_keeps_hover_and_click() {
             },
         );
     };
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     assert_eq!(
         draw(&mut presentation, &runtime),
         ["Rest", "Second highlighted"]
@@ -533,7 +533,7 @@ fn action_menu_clipped_default_cannot_submit_until_visible() {
         }]);
     });
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     let identity = runtime.server_forms().active().unwrap().identity;
     for (now, visible) in [(0.0, false), (1.1, true)] {
         presentation.set_menu_seconds(now);
@@ -622,7 +622,7 @@ fn action_menu_clears_mouse_highlight_when_touch_taps_blank_space() {
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
     let mut presentation = highlight_presentation();
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
         pack_harness::drawn_texts(&pack_harness::render(
             presentation,
@@ -716,7 +716,7 @@ fn action_menu_highlight_uses_animated_hit_positions_on_first_paint() {
         (painted_cursor, ["Rest", "Second highlighted"]),
     ] {
         let mut presentation = presentation(true);
-        presentation.set_form_pointer(Some(cursor));
+        presentation.set_form_pointer(Some(cursor), false);
         assert_eq!(
             pack_harness::drawn_texts(&paint(&mut presentation)),
             expected
@@ -743,7 +743,7 @@ fn action_menu_recovers_focus_after_the_default_button_is_destroyed() {
             }]);
         });
         let cursor = UiPoint::new(1.0, 1.0).unwrap();
-        presentation.set_form_pointer(Some(cursor));
+        presentation.set_form_pointer(Some(cursor), false);
         let identity = runtime.server_forms().active().unwrap().identity;
         let paint = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime, now| {
             presentation.set_menu_seconds(now);
@@ -837,7 +837,7 @@ fn action_menu_highlight_is_drawn_on_the_first_paint() {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
     let mut presentation = highlight_presentation();
-    presentation.set_form_pointer(Some(UiPoint::new(1.0, 1.0).unwrap()));
+    presentation.set_form_pointer(Some(UiPoint::new(1.0, 1.0).unwrap()), false);
     let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
         pack_harness::drawn_texts(&pack_harness::render(
             presentation,
@@ -874,7 +874,7 @@ fn action_menu_highlight_does_not_hold_default_when_opened_under_pointer() {
     )
     .unwrap();
     let mut presentation = highlight_presentation();
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
     assert_eq!(
         pack_harness::drawn_texts(&nodes),

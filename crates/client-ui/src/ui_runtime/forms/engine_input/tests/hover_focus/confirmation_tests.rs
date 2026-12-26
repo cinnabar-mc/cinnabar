@@ -97,7 +97,7 @@ fn confirm_cancel_at(confirm_cursor: UiPoint) {
     let identity = runtime.server_forms().active().unwrap().identity;
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
     let mut presentation = backdrop_presentation(["90%", "90%"], "button.menu_exit");
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
     assert_eq!(
         pack_harness::drawn_texts(&nodes),
@@ -189,7 +189,7 @@ fn action_menu_replaces_backdrop_focus_when_sliding_choices_arrive() {
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
     let mut presentation =
         restyled_backdrop_presentation(["90%", "90%"], "button.menu_exit", slide_menu);
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     for now in [0.0, 1.1] {
         presentation.set_menu_seconds(now);
         pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
@@ -217,6 +217,80 @@ fn action_menu_replaces_backdrop_focus_when_sliding_choices_arrive() {
 }
 
 #[test]
+fn action_menu_first_gamepad_frame_agrees_with_confirm_over_a_stale_touch() {
+    for touch in [true, false] {
+        let mut player = player_state::PlayerState::new(1);
+        let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+        runtime.set_input_mode(semantic_input::InputMode::GamePad);
+        let identity = runtime.server_forms().active().unwrap().identity;
+        let menu = || {
+            restyled_highlight_presentation(|pack| {
+                pack["focus_button"]["button_mappings"] = json!([confirm_mapping()]);
+            })
+        };
+        let mut layout = menu();
+        pack_harness::render(&mut layout, &runtime, [1280, 720], 1.0);
+        let frame = layout.form_engine_frame(identity).unwrap();
+        let second = frame.hits.iter().find(|hit| hit.name == "second").unwrap();
+        let cursor = UiPoint::new(
+            frame.origin[0] + (second.rect.x + second.rect.w / 2.0) as f32 * frame.scale,
+            frame.origin[1] + (second.rect.y + second.rect.h / 2.0) as f32 * frame.scale,
+        )
+        .unwrap();
+        let mut presentation = menu();
+        presentation.set_form_pointer(Some(cursor), touch);
+        let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+        let frame = presentation.form_engine_frame(identity).unwrap();
+        assert_eq!(
+            hit_test(&frame.hits, frame.to_virtual(cursor))
+                .unwrap()
+                .name,
+            "second"
+        );
+        let expected = if touch {
+            ["First highlighted", "Rest"]
+        } else {
+            ["Rest", "Second highlighted"]
+        };
+        assert_eq!(pack_harness::drawn_texts(&nodes), expected);
+        drive(
+            &mut runtime,
+            frame,
+            EngineInput {
+                cursor: Some(cursor),
+                touch,
+                keys: &[],
+                pointer: PointerButtons::default(),
+                pointer_edges: vec![],
+                wheel: vec![],
+                typed: vec![(KeyboardKey::Enter, None, false)],
+                press_shortcuts: vec![],
+                menu_cancel: None,
+                now: 0.0,
+                animator: None,
+            },
+        );
+        let mut sent = Vec::new();
+        crate::ui_runtime::flush_form_response(
+            &mut runtime,
+            |_| false,
+            |packet| {
+                sent.push(packet);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            sent,
+            [protocol::modal_form_submit_response(
+                identity.form_id,
+                protocol::ModalFormResponseSelection::ButtonIndex(if touch { 0 } else { 1 }),
+            )]
+        );
+    }
+}
+
+#[test]
 fn action_menu_gamepad_can_confirm_after_a_touch_leaves_its_cursor_behind() {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
@@ -226,7 +300,7 @@ fn action_menu_gamepad_can_confirm_after_a_touch_leaves_its_cursor_behind() {
         pack["focus_button"]["button_mappings"] = json!([confirm_mapping()]);
         pack["focus_button"]["focus_wrap_enabled"] = json!(false);
     });
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
     let frame = presentation.form_engine_frame(identity).unwrap();
     assert!(hit_test(&frame.hits, frame.to_virtual(cursor)).is_none());
@@ -301,7 +375,7 @@ fn check_inset_backdrop(size: [&str; 2], cursor_x: f32, dismiss: &str) {
     let identity = runtime.server_forms().active().unwrap().identity;
     let cursor = UiPoint::new(cursor_x, 72.0).unwrap();
     let mut presentation = backdrop_presentation(size, dismiss);
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
     let frame = presentation.form_engine_frame(identity).unwrap();
     let backdrop = hit_test(&frame.hits, frame.to_virtual(cursor)).unwrap();
@@ -336,7 +410,7 @@ fn action_menu_confirmation_does_not_reach_the_hovered_dismiss_backdrop() {
     let identity = runtime.server_forms().active().unwrap().identity;
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
     let mut presentation = backdrop_presentation(["100%", "100%"], "button.menu_exit");
-    presentation.set_form_pointer(Some(cursor));
+    presentation.set_form_pointer(Some(cursor), false);
     let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
     let frame = presentation.form_engine_frame(identity).unwrap();
     assert_eq!(
@@ -376,7 +450,7 @@ fn action_menu_focused_select_requires_both_edges_over_the_button() {
         mapping["from_button_id"] = json!("button.menu_select");
         pack["focus_button"]["button_mappings"] = json!([mapping]);
     });
-    presentation.set_form_pointer(Some(outside));
+    presentation.set_form_pointer(Some(outside), false);
     let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
     let frame = presentation.form_engine_frame(identity).unwrap();
     assert!(hit_test(&frame.hits, frame.to_virtual(outside)).is_none());
@@ -422,7 +496,7 @@ fn action_menu_animated_clip_outside_the_viewport_cannot_confirm() {
     });
     for (now, visible) in [(0.0, false), (1.1, true)] {
         presentation.set_menu_seconds(now);
-        presentation.set_form_pointer(Some(cursor));
+        presentation.set_form_pointer(Some(cursor), false);
         let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
         let frame = presentation.form_engine_frame(identity).unwrap();
         let first = frame.hits.iter().find(|hit| hit.name == "first").unwrap();

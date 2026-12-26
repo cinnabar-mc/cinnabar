@@ -133,7 +133,7 @@ pub(super) struct ScreenStates {
     /// Whether the last form paint drew an item icon, which may since resolve differently.
     form_drew_item: bool,
     form_model: model::ModelCache,
-    form_pointer: Option<UiPoint>,
+    form_pointer: Option<(UiPoint, bool)>,
     /// The engine HUD's cached screens.
     hud: ui_screens::hud::HudScreens,
     /// Whether the HUD of this catalog can show a player model of its own.
@@ -711,8 +711,8 @@ impl UiPresentationRuntime {
     }
 
     /// Samples the window pointer for the first paint of a server action menu.
-    pub fn set_form_pointer(&mut self, point: Option<UiPoint>) {
-        self.screens.form_pointer = point;
+    pub fn set_form_pointer(&mut self, point: Option<UiPoint>, touch: bool) {
+        self.screens.form_pointer = point.map(|point| (point, touch));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -790,12 +790,18 @@ impl UiPresentationRuntime {
                         let catalog = renderer.catalog_label();
                         let reuse = !self.screens.form_drew_item;
                         let scale = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
-                        let point = self.screens.form_pointer.map(|point| {
-                            [
-                                f64::from((point.x() - self.safe_area.left()) / scale),
-                                f64::from((point.y() - self.safe_area.top()) / scale),
-                            ]
-                        });
+                        let point = self
+                            .screens
+                            .form_pointer
+                            .and_then(|(point, touch)| {
+                                engine_input::menu_pointer(Some(point), touch, Some(mode))
+                            })
+                            .map(|point| {
+                                [
+                                    f64::from((point.x() - self.safe_area.left()) / scale),
+                                    f64::from((point.y() - self.safe_area.top()) / scale),
+                                ]
+                            });
                         let initialize = |hits: &[json_ui::HitRegion],
                                           view: &mut json_ui::ViewState,
                                           viewport| {

@@ -46,6 +46,15 @@ pub(crate) const fn engine_mode(mode: semantic_input::InputMode) -> InputMode {
     }
 }
 
+/// A touch-emulated window cursor can remain after the player switches to their gamepad.
+pub(crate) fn menu_pointer(
+    cursor: Option<UiPoint>,
+    touch: bool,
+    mode: Option<InputMode>,
+) -> Option<UiPoint> {
+    cursor.filter(|_| !(touch && mode == Some(InputMode::Gamepad)))
+}
+
 /// The primary pointer button's edges this frame and whether it is down.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PointerButtons {
@@ -209,9 +218,7 @@ fn dispatch_frame(
         }
     });
     let action_focus = menu_mode.is_some_and(|mode| mode != InputMode::Touch);
-    let point = input
-        .cursor
-        .filter(|_| !(input.touch && menu_mode == Some(InputMode::Gamepad)))
+    let point = menu_pointer(input.cursor, input.touch, menu_mode)
         .map(|cursor| frame.to_virtual(cursor))
         .filter(|&point| !action_focus || point_in_viewport(point, frame.report.viewport));
     let control = is_chat_edit_shortcut(input.keys);
