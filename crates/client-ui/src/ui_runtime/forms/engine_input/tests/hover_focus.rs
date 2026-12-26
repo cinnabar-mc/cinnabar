@@ -65,7 +65,12 @@ fn keyboard_focus_keeps_hover_until_the_pointer_moves() {
     };
     let (first_key, second_key) = (Some(first.key.clone()), Some(second.key.clone()));
     assert_eq!(
-        step(cursor_at(2.0), Vec::new(), 0.0),
+        step(UiPoint::new(1.0, 1.0).unwrap(), Vec::new(), 0.0),
+        (first_key.clone(), first_key.clone()),
+        "the default button is highlighted when the pointer starts outside the menu"
+    );
+    assert_eq!(
+        step(cursor_at(2.0), Vec::new(), 0.01),
         (first_key.clone(), first_key.clone()),
         "the pointer hovers and focuses the button under it"
     );

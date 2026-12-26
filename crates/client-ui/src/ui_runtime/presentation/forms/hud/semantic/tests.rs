@@ -496,6 +496,29 @@ fn actionbar_requests_reset_stateful_server_labels_after_default_expiry() {
 }
 
 #[test]
+fn a_server_menu_hides_the_centered_controls_and_hotbar() {
+    let mut fixture = Fixture::default();
+    let mut cache = SemanticHud::default();
+    fixture.check(&mut cache);
+    assert!(cache.model.hotbar_visible && !cache.model.hide_centered);
+    crate::ui_runtime::presentation::forms::pack_harness::admit_action_form(
+        &mut fixture.runtime,
+        &mut fixture.player,
+        "Shop",
+        &["Buy"],
+    );
+    let changes = fixture.check(&mut cache);
+    assert!(changes.status && changes.hotbar);
+    assert!(!cache.model.hotbar_visible && cache.model.hide_centered);
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
+    fixture.runtime.server_forms_mut().clear();
+    let changes = fixture.check(&mut cache);
+    assert!(changes.status && changes.hotbar);
+    assert!(cache.model.hotbar_visible && !cache.model.hide_centered);
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
+}
+
+#[test]
 fn creative_hides_hud_durability_bars_until_the_mode_changes_back() {
     let mut fixture = Fixture::default();
     fixture.frame.hotbar_stacks[0] = Some(stack(1));

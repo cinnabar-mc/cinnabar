@@ -110,9 +110,10 @@ pub fn activates(button: &ButtonEvent, pressed: Option<&str>) -> bool {
 /// Dispatches one captured frame through the retained form controller. Whether it may have
 /// changed the form, as [`DispatchedInput::changed`] reports.
 pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_>) -> bool {
-    let Some(identity) = runtime.server_forms().active().map(|entry| entry.identity) else {
+    let Some(entry) = runtime.server_forms().active() else {
         return false;
     };
+    let identity = entry.identity;
     let now = input.now;
     // Controls `destroy_at_end` removed take no input.
     let survivors = input.animator.as_ref().and_then(|animator| {
@@ -131,7 +132,21 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
             })
     });
     let frame = survivors.as_ref().unwrap_or(frame);
-    let dispatched = dispatch(runtime.server_forms_mut().engine_mut(), frame, input);
+    let action_menu = matches!(
+        entry.model,
+        ServerFormModel::TextMenu(_) | ServerFormModel::ElementMenu(_)
+    );
+    let engine = runtime.server_forms_mut().engine_mut();
+    if action_menu
+        && !input.touch
+        && engine.view.focused.is_none()
+        && engine.view.hovered.is_none()
+        && let Some(button) =
+            json_ui::default_focus(&frame.hits, engine_focus::screen(&frame.hits).w)
+    {
+        json_ui::set_focus(&mut engine.view, &frame.hits, Some(button.key.clone()));
+    }
+    let dispatched = dispatch(engine, frame, input);
     let Some(entry) = runtime
         .server_forms()
         .active()
