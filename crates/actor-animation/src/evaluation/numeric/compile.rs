@@ -20,15 +20,34 @@ pub(in crate::evaluation) fn compile(
         .collect()
 }
 
+/// Compacts the expression's temporaries independently of the catalog's slot count.
+fn slot(layout: &VariableLayout, symbol: u32, temps: &mut Vec<usize>) -> Option<Source> {
+    match layout.place(symbol)? {
+        Place::Variable(slot) => Some(Source::Variable(slot)),
+        Place::Temporary(slot) => {
+            let index = temps
+                .iter()
+                .position(|&known| known == slot)
+                .unwrap_or_else(|| {
+                    temps.push(slot);
+                    temps.len() - 1
+                });
+            (index < TEMP_COUNT).then_some(Source::LoadTemp(index as u8))
+        }
+    }
+}
+
 /// Maps a safe load to a numeric source, retaining the query identity and variable slot.
-fn load(op: MolangOp, assets: &RuntimeEntityAssets, layout: &VariableLayout) -> Option<Source> {
+fn load(
+    op: MolangOp,
+    assets: &RuntimeEntityAssets,
+    layout: &VariableLayout,
+    temps: &mut Vec<usize>,
+) -> Option<Source> {
     match op {
         MolangOp::Push(value) => Some(Source::Constant(value.get())),
         MolangOp::LoadThis => Some(Source::This),
-        MolangOp::LoadVariable(symbol) => match layout.place(symbol)? {
-            Place::Variable(slot) => Some(Source::Variable(slot)),
-            Place::Temporary(_) => None,
-        },
+        MolangOp::LoadVariable(symbol) => slot(layout, symbol, temps),
         MolangOp::LoadQuery(symbol)
         | MolangOp::CallQuery(assets::MolangCall {
             symbol,
@@ -78,14 +97,31 @@ fn compile_expression(
     assets: &RuntimeEntityAssets,
     layout: &VariableLayout,
 ) -> Option<Program> {
+    let mut temps = Vec::new();
     let mut targets = vec![false; ops.len() + 1];
     let mut heights = vec![None; ops.len() + 1];
     heights[0] = Some(0u8);
-    // Inspect even unreachable instructions: an effect or mixed-type boundary rejects the plan.
+    // Inspect even unreachable instructions: an unsupported or mixed-type boundary rejects the plan.
     for (pc, &op) in ops.iter().enumerate() {
-        let supported = load(op, assets, layout).is_some()
+        let is_load = load(op, assets, layout, &mut temps).is_some();
+        let supported = is_load
             || unary(op).is_some()
             || binary(op)
+            || match op {
+                MolangOp::StoreVariable(symbol)
+                | MolangOp::Coalesce(assets::MolangBranch { symbol, .. }) => {
+                    slot(layout, symbol, &mut temps).is_some()
+                }
+                MolangOp::CallQuery(call) => {
+                    usize::from(call.arguments) <= QUERY_ARGUMENTS
+                        && assets
+                            .molang_query_binding(call.symbol)?
+                            .descriptor()
+                            .output
+                            == MolangQueryOutput::Number
+                }
+                _ => false,
+            }
             || matches!(op, MolangOp::Call(function) if !function.is_random())
             || matches!(
                 op,
@@ -99,7 +135,8 @@ fn compile_expression(
             return None;
         }
         let branch = match op {
-            MolangOp::Jump(target)
+            MolangOp::Coalesce(assets::MolangBranch { target, .. })
+            | MolangOp::Jump(target)
             | MolangOp::JumpIfFalse(target)
             | MolangOp::JumpIfTrue(target) => Some(usize::from(target)),
             _ => None,
@@ -113,7 +150,7 @@ fn compile_expression(
         let Some(height) = heights[pc] else {
             continue;
         };
-        let (pops, pushes) = if load(op, assets, layout).is_some() {
+        let (pops, pushes) = if is_load {
             (0, 1)
         } else if unary(op).is_some() {
             (1, 1)
@@ -122,7 +159,8 @@ fn compile_expression(
         } else {
             match op {
                 MolangOp::Call(function) => (function.arity() as u8, 1),
-                MolangOp::Jump(_) => (0, 0),
+                MolangOp::CallQuery(call) => (call.arguments, 1),
+                MolangOp::Jump(_) | MolangOp::Coalesce(_) => (0, 0),
                 _ => (1, 0),
             }
         };
@@ -131,7 +169,11 @@ fn compile_expression(
             return None;
         }
         if let Some(target) = branch {
-            set_height(&mut heights[target], next)?;
+            let taken = next + u8::from(matches!(op, MolangOp::Coalesce(_)));
+            if taken > MAX_STACK_DEPTH {
+                return None;
+            }
+            set_height(&mut heights[target], taken)?;
         }
         if !matches!(op, MolangOp::Jump(_) | MolangOp::Return) {
             set_height(&mut heights[pc + 1], next)?;
@@ -152,7 +194,7 @@ fn compile_expression(
             continue;
         };
         let mut cost = 1;
-        let (lane, operation) = if let Some(source) = load(op, assets, layout) {
+        let (lane, operation) = if let Some(source) = load(op, assets, layout, &mut temps) {
             match source {
                 Source::Variable(slot) => variables.push(slot),
                 Source::Query(symbol, _) => queries.push(symbol),
@@ -181,6 +223,35 @@ fn compile_expression(
                     height.checked_sub(function.arity() as u8)?,
                     Op::Call(function),
                 ),
+                MolangOp::StoreVariable(symbol) => {
+                    let store = match slot(layout, symbol, &mut temps)? {
+                        Source::Variable(slot) => Op::StoreVariable(slot),
+                        Source::LoadTemp(slot) => Op::StoreTemp(slot),
+                        _ => return None,
+                    };
+                    (height.checked_sub(1)?, store)
+                }
+                MolangOp::Coalesce(branch) => {
+                    let source = slot(layout, branch.symbol, &mut temps)?;
+                    if let Source::Variable(slot) = source {
+                        variables.push(slot);
+                    }
+                    (
+                        height,
+                        Op::Coalesce {
+                            source,
+                            target: usize::from(branch.target),
+                        },
+                    )
+                }
+                MolangOp::CallQuery(call) => (
+                    height.checked_sub(call.arguments)?,
+                    Op::CallQuery(
+                        call.symbol,
+                        assets.molang_query_binding(call.symbol)?,
+                        call.arguments,
+                    ),
+                ),
                 MolangOp::Jump(target) => (0, Op::Jump(usize::from(target))),
                 MolangOp::JumpIfFalse(target) | MolangOp::JumpIfTrue(target) => (
                     height.checked_sub(1)?,
@@ -206,7 +277,9 @@ fn compile_expression(
     offsets[ops.len()] = instructions.len();
     for instruction in &mut instructions {
         match &mut instruction.op {
-            Op::Jump(target) | Op::Branch { target, .. } => *target = offsets[*target],
+            Op::Jump(target) | Op::Branch { target, .. } | Op::Coalesce { target, .. } => {
+                *target = offsets[*target]
+            }
             _ => {}
         }
     }
@@ -217,6 +290,7 @@ fn compile_expression(
     Some(Program {
         instructions: instructions.into(),
         variables: variables.into(),
+        temps: temps.into(),
         queries: queries.into(),
         final_height: heights[ops.len()].unwrap_or(0),
     })

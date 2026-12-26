@@ -269,3 +269,32 @@ fn camera_controller_weights_resample_with_the_live_camera() {
 fn camera_distance_queries_resample_with_the_live_camera() {
     assert_live_camera(camera_rig(false), "camera distance");
 }
+
+#[test]
+fn camera_poses_distinguish_the_tick_fraction_from_intermediate_samples() {
+    let actor = TestActor::default();
+    let actors = HashMap::from([(1, actor.clone())]);
+    let mut store = ActorAnimationStore::with_assets(camera_rig(false));
+    store.insert(1, 0, &actor);
+    let camera = [0.0, 0.0, 5.0];
+    for _ in 0..3 {
+        store.advance_tick(&actors, None, None, true, true, |_| ActorTickContext {
+            frame_alpha: 0.5,
+            camera_position: camera,
+            ..Default::default()
+        });
+    }
+    let draw = |alpha| {
+        ActorRenderFrame::new(&store, &actors, [0.0; 2], camera, alpha)
+            .layers_with_skin(1)
+            .unwrap()
+    };
+    let tick = draw(0.5);
+    let after = draw(0.6);
+    assert!(!std::ptr::eq(&*tick, &*after));
+    assert_eq!(after.render, cache::uncached(|| draw(0.6)).render);
+    let first = draw(0.7);
+    let repeat = draw(0.9);
+    assert!(std::ptr::eq(&*first, &*repeat));
+    assert_eq!(repeat.render, cache::uncached(|| draw(0.9)).render);
+}

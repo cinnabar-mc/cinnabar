@@ -31,8 +31,10 @@ pub(crate) struct MotionSampling {
 }
 
 /// Resamples every channel of `bones` from both endpoints.
-pub(super) fn full_mask(bones: usize) -> Vec<[u8; 3]> {
-    vec![[TRANSLATION | ROTATION | SCALE | ROTATION_FRAME; 3]; bones]
+pub(super) fn full_mask(bones: usize, mask: &mut Vec<[u8; 3]>) -> &[[u8; 3]] {
+    mask.clear();
+    mask.resize(bones, [TRANSLATION | ROTATION | SCALE | ROTATION_FRAME; 3]);
+    mask
 }
 
 impl MotionSampling {
@@ -385,25 +387,28 @@ impl MotionSampling {
         clips: impl IntoIterator<Item = tick::WeightedClip>,
         geometry: Option<u32>,
     ) -> Vec<[u8; 3]> {
-        self.mask_with(
+        let mut mask = vec![[0; 3]; names.len()];
+        self.add_channels(
             assets,
-            names.len(),
             pose::ChannelBones::new(names),
             clips,
             geometry,
-        )
+            0,
+            &mut mask,
+        );
+        mask
     }
 
-    /// Builds an uncached union over `bones` slots, resolving channels through `channel_bones`.
-    fn mask_with<'a>(
+    /// Adds unbound channels, skipping any prefix already resolved by a prepared mask.
+    fn add_channels<'a>(
         &self,
         assets: &'a RuntimeEntityAssets,
-        bones: usize,
         mut channel_bones: pose::ChannelBones<'a>,
         clips: impl IntoIterator<Item = tick::WeightedClip>,
         geometry: Option<u32>,
-    ) -> Vec<[u8; 3]> {
-        let mut mask = vec![[0; 3]; bones];
+        first_bone: usize,
+        mask: &mut [[u8; 3]],
+    ) {
         for weighted in clips {
             let weighted = match geometry {
                 Some(geometry) => match render::clip_for_layer(assets, weighted, geometry) {
@@ -420,7 +425,9 @@ impl MotionSampling {
             let first = clip.first_channel as usize;
             for channel in &assets.animation_channels()[first..first + clip.channel_count as usize]
             {
-                let index = channel_bones.resolve(channel);
+                let index = channel_bones
+                    .resolve(channel)
+                    .filter(|&index| index >= first_bone);
                 let Some(bone) = index.and_then(|index| mask.get_mut(index)) else {
                     continue;
                 };
@@ -458,7 +465,6 @@ impl MotionSampling {
                 }
             }
         }
-        mask
     }
 }
 

@@ -86,6 +86,12 @@ impl Read {
     }
 }
 
+enum Scope {
+    Expression,
+    Controller,
+    Frame,
+}
+
 /// Expressions with writes, randomness or dynamic query arguments keep the ordinary path.
 #[derive(Debug)]
 pub(crate) struct Inputs {
@@ -120,7 +126,15 @@ impl Inputs {
         assets: &RuntimeEntityAssets,
         expressions: impl IntoIterator<Item = u32>,
     ) -> Self {
-        Self::build(assets, expressions, false)
+        Self::build(assets, expressions, Scope::Expression)
+    }
+
+    /// Controllers may also validate literal calls whose operands cannot be branched into.
+    pub(crate) fn controller(
+        assets: &RuntimeEntityAssets,
+        expressions: impl IntoIterator<Item = u32>,
+    ) -> Self {
+        Self::build(assets, expressions, Scope::Controller)
     }
 
     /// Whole-frame inputs retain tick-owned variables and validate every external query.
@@ -128,15 +142,16 @@ impl Inputs {
         assets: &RuntimeEntityAssets,
         expressions: impl IntoIterator<Item = u32>,
     ) -> Self {
-        Self::build(assets, expressions, true)
+        Self::build(assets, expressions, Scope::Frame)
     }
 
     /// Frame keys already own variable, clock, controller and random-stream identities.
     fn build(
         assets: &RuntimeEntityAssets,
         expressions: impl IntoIterator<Item = u32>,
-        frame: bool,
+        scope: Scope,
     ) -> Self {
+        let frame = matches!(scope, Scope::Frame);
         let mut symbols = std::collections::BTreeSet::new();
         let mut pure = true;
         for index in expressions {
@@ -161,17 +176,19 @@ impl Inputs {
                     MolangOp::CallQuery(call) if call.arguments == 0 => {
                         symbols.insert(Read::bare(call.symbol));
                     }
-                    MolangOp::CallQuery(call) if frame => {
+                    MolangOp::CallQuery(call) if !matches!(scope, Scope::Expression) => {
                         // These predicates depend only on their operands, already visited above.
-                        if matches!(
-                            assets.molang_query_binding(call.symbol),
-                            Some(
-                                assets::MolangQuery::All
-                                    | assets::MolangQuery::Any
-                                    | assets::MolangQuery::InRange
-                                    | assets::MolangQuery::ApproxEq
+                        if frame
+                            && matches!(
+                                assets.molang_query_binding(call.symbol),
+                                Some(
+                                    assets::MolangQuery::All
+                                        | assets::MolangQuery::Any
+                                        | assets::MolangQuery::InRange
+                                        | assets::MolangQuery::ApproxEq
+                                )
                             )
-                        ) {
+                        {
                             continue;
                         }
                         if let Some(read) =
@@ -224,6 +241,15 @@ impl Inputs {
             Value::String(value) => evaluation::MolangValue::String(Arc::clone(value)),
             Value::Actor(value) => evaluation::MolangValue::ActorReference(*value),
         })
+    }
+
+    /// A snapshot stamp covers tick inputs but cannot freeze a frame clock.
+    pub(super) fn reads_clock(&self, layout: &VariableLayout) -> bool {
+        !self.pure
+            || self
+                .symbols
+                .iter()
+                .any(|read| layout.symbol_inputs(read.symbol).time)
     }
 
     /// Shares immutable query identities across actors and completed ticks.

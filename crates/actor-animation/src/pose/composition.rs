@@ -65,6 +65,17 @@ impl Composition {
         std::mem::size_of_val(self.steps.as_ref())
     }
 
+    /// Composes an owned endpoint directly from the destination's driver map.
+    pub(crate) fn compose(
+        &self,
+        bones: &[RuntimeBone],
+        local: impl Fn(usize) -> LocalDelta + Copy,
+    ) -> Option<Vec<BoneTransform>> {
+        let mut output = vec![BoneTransform::default(); bones.len()];
+        self.compose_into(bones, local, &mut output)?;
+        Some(output)
+    }
+
     /// Writes one skeleton without allocation, including mapped skin drivers and legacy attacks.
     /// `bones` must be the admitted skeleton; only its attachable root modes may change.
     /// A failure leaves partially written output that the caller must discard.

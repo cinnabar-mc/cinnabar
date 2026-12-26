@@ -57,12 +57,40 @@ pub(super) struct QueryInputs<'a> {
     pub(super) bone_names: &'a [Box<str>],
 }
 
+/// The part of a tick context replaced by a presentation sample.
+#[derive(Clone, Copy)]
+pub(super) struct FrameInputs {
+    pub(super) alpha: f32,
+    pub(super) camera_rotation: [f32; 2],
+    pub(super) camera_position: [f32; 3],
+}
+
+impl From<&ActorTickContext> for FrameInputs {
+    fn from(context: &ActorTickContext) -> Self {
+        Self {
+            alpha: context.frame_alpha,
+            camera_rotation: context.camera_rotation,
+            camera_position: context.camera_position,
+        }
+    }
+}
+
 /// Reads one query from retained actor state; a listed query the client has no data for
 /// reads its idle value (0.0, or `''` for names).
 pub(super) fn query(
     evaluator: &QueryInputs<'_>,
     name: Q,
     arguments: &[MolangValue],
+) -> MolangValue {
+    query_at(evaluator, name, arguments, evaluator.context.into())
+}
+
+/// Evaluates against a borrowed tick and the camera and time of this sample.
+pub(super) fn query_at(
+    evaluator: &QueryInputs<'_>,
+    name: Q,
+    arguments: &[MolangValue],
+    frame: FrameInputs,
 ) -> MolangValue {
     let text = |value: Option<&str>| {
         MolangValue::String(match value.filter(|value| !value.is_empty()) {
@@ -84,12 +112,10 @@ pub(super) fn query(
             text(hand_item(evaluator.context, arguments.first()).map(item_name))
         }
         Q::GetName => text(Some(display_name(evaluator.actor))),
-        Q::OwnerIdentifier => text(
-            evaluator
-                .context
-                .attachable
-                .map(|_| actor_identifier(evaluator.actor)),
-        ),
+        Q::OwnerIdentifier => MolangValue::String(match evaluator.context.attachable {
+            Some(_) => Arc::clone(owner_identifier(evaluator.actor)),
+            None => empty_text(),
+        }),
         // Native query requires a string argument; unknown names pass through.
         Q::ItemSlotToBoneName => text(evaluator.context.attachable.and_then(|_| {
             let Some(MolangValue::String(slot)) = arguments.first() else {
@@ -113,7 +139,7 @@ pub(super) fn query(
             _ => false,
         })),
         Q::GetDefaultBonePivot => MolangValue::Number(default_bone_pivot(evaluator, arguments)),
-        _ => MolangValue::Number(number(evaluator, name, arguments)),
+        _ => MolangValue::Number(number(evaluator, name, arguments, frame)),
     }
 }
 
@@ -125,10 +151,13 @@ fn display_name(actor: &dyn AnimatedActor) -> &str {
     }
 }
 
-fn actor_identifier(actor: &dyn AnimatedActor) -> &str {
+/// Shares the exact identifier used by attachable conditions and their cache.
+pub(super) fn owner_identifier(actor: &dyn AnimatedActor) -> &Arc<str> {
+    static PLAYER: std::sync::LazyLock<Arc<str>> =
+        std::sync::LazyLock::new(|| Arc::from(assets::facts::VanillaEntity::Player.identifier()));
     match actor.kind() {
-        ActorKind::Player { .. } => assets::facts::VanillaEntity::Player.identifier(),
-        ActorKind::Entity { identifier } => identifier.as_ref(),
+        ActorKind::Player { .. } => &PLAYER,
+        ActorKind::Entity { identifier } => identifier,
     }
 }
 
@@ -217,7 +246,12 @@ fn default_bone_pivot(evaluator: &QueryInputs<'_>, arguments: &[MolangValue]) ->
     }
 }
 
-fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f32 {
+fn number(
+    evaluator: &QueryInputs<'_>,
+    name: Q,
+    arguments: &[MolangValue],
+    frame: FrameInputs,
+) -> f32 {
     let (actor, input, context) = (evaluator.actor, evaluator.input, evaluator.context);
     if name == Q::AnimTime
         && let Some(time) = evaluator.anim_time
@@ -287,10 +321,10 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         Q::IsLocalPlayer => truth(context.is_local_player),
         Q::IsOnFire => truth(actor.is_on_fire()),
         Q::OnFireTime => actor.on_fire_time().unwrap_or(0) as f32,
-        Q::FrameAlpha => context.frame_alpha,
+        Q::FrameAlpha => frame.alpha,
         Q::AnimTime => evaluator.anim_tick as f32 * ACTOR_TICK_DURATION.as_secs_f32(),
         Q::LifeTime => {
-            (evaluator.life_tick as f32 + context.frame_alpha) * ACTOR_TICK_DURATION.as_secs_f32()
+            (evaluator.life_tick as f32 + frame.alpha) * ACTOR_TICK_DURATION.as_secs_f32()
         }
         Q::DeltaTime => delta_time(context),
         Q::ModifiedDistanceMoved => input.distance_moved,
@@ -316,8 +350,8 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         }
         // Degrees; billboards turn to face the view, sampled at the last camera feed.
         Q::CameraRotation => argument(0).map_or(0.0, |axis| match axis as i32 {
-            0 => context.camera_rotation[0],
-            1 => context.camera_rotation[1],
+            0 => frame.camera_rotation[0],
+            1 => frame.camera_rotation[1],
             _ => 0.0,
         }),
         Q::Position if arguments.len() == 1 => {
@@ -333,12 +367,14 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         }
         Q::Position => 0.0,
         Q::RotationToCamera => argument(0).map_or(0.0, |axis| {
-            rotation_to_camera(native_position(actor, input), context.camera_position, axis)
+            rotation_to_camera(native_position(actor, input), frame.camera_position, axis)
         }),
-        Q::DistanceFromCamera => distance_from_camera(native_position(actor, input), context),
+        Q::DistanceFromCamera => {
+            distance_from_camera(native_position(actor, input), frame.camera_position)
+        }
         Q::CameraDistanceRangeLerp => match arguments {
             [start, end] => camera_distance_range_lerp(
-                distance_from_camera(native_position(actor, input), context),
+                distance_from_camera(native_position(actor, input), frame.camera_position),
                 start.number(),
                 end.number(),
             ),
@@ -384,7 +420,7 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         Q::HasTarget => truth(has_target(actor)),
         Q::SwellAmount if actor.is_creeper() => evaluator
             .swell_amount
-            .unwrap_or_else(|| actor.creeper_swell_amount(context.frame_alpha)),
+            .unwrap_or_else(|| actor.creeper_swell_amount(frame.alpha)),
         Q::SwellAmount => metadata_number(actor, ActorDataKey::Swell.wire_value())
             .map_or(0.0, |swell| (swell / actor.swell_full_ticks()).max(0.0)),
         // Wither armor shows below half health.
@@ -473,7 +509,7 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         Q::ItemMaxUseDuration => item_use::max_duration(evaluator),
         Q::ItemInUseDuration => item_use::elapsed_duration(evaluator),
         Q::IsNameAny => truth(level::is_any_name(display_name(actor), arguments)),
-        Q::IsOwnerIdentifierAny => truth(level::is_any_name(actor_identifier(actor), arguments)),
+        Q::IsOwnerIdentifierAny => truth(level::is_any_name(owner_identifier(actor), arguments)),
         Q::HasRider => truth(context.has_rider),
         Q::HasPlayerRider => truth(context.has_player_rider),
         Q::GetAnimationFrame | Q::BaseSwingDuration => 0.0,
@@ -490,9 +526,9 @@ fn native_position(actor: &dyn AnimatedActor, input: &ActorTickInput) -> [f32; 3
     [x, y + actor.network_position_offset(), z]
 }
 
-fn distance_from_camera(position: [f32; 3], context: &ActorTickContext) -> f32 {
+fn distance_from_camera(position: [f32; 3], camera: [f32; 3]) -> f32 {
     (0..3)
-        .map(|axis| (context.camera_position[axis] - position[axis]).powi(2))
+        .map(|axis| (camera[axis] - position[axis]).powi(2))
         .sum::<f32>()
         .sqrt()
 }

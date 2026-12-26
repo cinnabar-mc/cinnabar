@@ -61,3 +61,27 @@ fn dynamic_unbound_clip_unions_keep_the_reference_path() {
         sampling.mask_unbound(&assets, &names, [weighted(0)], None)
     );
 }
+
+#[test]
+fn warm_frame_masks_overwrite_camera_and_clip_bits_without_allocations() {
+    let assets = catalog(true, false, EntityAnimationProperty::Translation);
+    let layout = VariableLayout::new(&assets);
+    let sampling = MotionSampling::new(&assets, &layout, 0, 0, &[], &[]);
+    let (_, names) = resolve_bones(&assets, 0).unwrap();
+    let expected = sampling.mask_unbound(&assets, &names, [weighted(0)], None);
+    let mut scratch = Vec::with_capacity(names.len() + 3);
+    let ((), allocated) = test_alloc::measure(|| {
+        for _ in 0..3 {
+            full_mask(names.len() + 3, &mut scratch);
+            assert_eq!(
+                sampling.mask_into(&assets, &names, None, [], None, &mut scratch),
+                &[[0; 3]]
+            );
+            assert_eq!(
+                sampling.mask_into(&assets, &names, None, [weighted(0)], None, &mut scratch),
+                expected
+            );
+        }
+    });
+    assert_eq!(allocated, test_alloc::Allocations::default());
+}

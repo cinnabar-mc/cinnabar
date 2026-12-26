@@ -1,11 +1,20 @@
 //! Complete samples retained before scratch replay and motion-history copying.
 use super::*;
 
+/// A due sample can reuse an exact snapshot, but cannot defer a changing clock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Revision {
+    pub stamp: u64,
+    pub presentation: PresentationRevision,
+    pub due: bool,
+}
+
 /// Tick and controller identities are implicit in the owning completed frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Key {
-    revision: Option<(u64, PresentationRevision)>,
+    revision: Option<Revision>,
     alpha: Option<u32>,
+    at_camera_tick: bool,
     camera: [u32; 5],
     swing: Option<u32>,
     swell: u32,
@@ -27,6 +36,9 @@ impl Key {
         if self == previous {
             return true;
         }
+        if self.revision.is_some_and(|revision| revision.due) {
+            return false;
+        }
         let (Some(alpha), Some(last)) = (self.alpha, previous.alpha) else {
             return false;
         };
@@ -35,7 +47,7 @@ impl Key {
             return false;
         }
         let position = evaluator.actor.position();
-        let camera = evaluator.context.camera_position;
+        let camera = evaluator.frame_inputs().camera_position;
         let distance_squared = (0..3)
             .map(|axis| (position[axis] - camera[axis]).powi(2))
             .sum::<f32>();
@@ -73,32 +85,38 @@ impl Key {
         swing: Option<f32>,
         skin: bool,
         java: bool,
-        revision: Option<(u64, PresentationRevision)>,
+        revision: Option<Revision>,
     ) -> Self {
         let context = evaluator.context;
+        let frame = evaluator.frame_inputs();
         let spear = state.complete_spear_variables && !evaluator.layout.engine.spear.is_empty();
         Self {
             spear: spear.then(|| crate::spear::Posture::of(evaluator.actor)),
             revision,
-            alpha: (state.samples_render_frames || motion || (spear && context.main_hand_is_spear))
-                .then_some(context.frame_alpha.to_bits()),
+            alpha: (motion
+                || (spear && context.main_hand_is_spear)
+                || revision.is_some_and(|revision| !revision.due && state.samples_render_frames))
+            .then_some(frame.alpha.to_bits()),
+            at_camera_tick: frame.alpha == context.frame_alpha
+                && (state
+                    .render_frame
+                    .as_ref()
+                    .is_some_and(FrameState::samples_camera_poses)
+                    || (state.may_sample_camera && !state.layer_models.skeletons.is_empty())),
             camera: if revision.is_some() || state.may_sample_camera {
                 [
-                    context.camera_rotation[0],
-                    context.camera_rotation[1],
-                    context.camera_position[0],
-                    context.camera_position[1],
-                    context.camera_position[2],
+                    frame.camera_rotation[0],
+                    frame.camera_rotation[1],
+                    frame.camera_position[0],
+                    frame.camera_position[1],
+                    frame.camera_position[2],
                 ]
                 .map(f32::to_bits)
             } else {
                 [0; 5]
             },
             swing: swing.map(f32::to_bits),
-            swell: evaluator
-                .actor
-                .creeper_swell_amount(context.frame_alpha)
-                .to_bits(),
+            swell: evaluator.actor.creeper_swell_amount(frame.alpha).to_bits(),
             legacy: crate::legacy_swing::ordinary(
                 evaluator.actor,
                 context,
@@ -127,6 +145,7 @@ struct Output {
 #[derive(Debug)]
 pub(crate) struct Sample {
     inputs: cache::Inputs,
+    reads_clock: Option<bool>,
     key: Option<Key>,
     output: Option<Output>,
     valid: bool,
@@ -163,6 +182,7 @@ impl Sample {
         };
         Self {
             inputs,
+            reads_clock: None,
             key: None,
             output: None,
             valid: false,
@@ -173,6 +193,7 @@ impl Sample {
     /// A new tick keeps storage but must produce its own controller, variable and pose results.
     pub(super) fn rebase(&mut self, queries: Option<Arc<[cache::Read]>>) {
         self.inputs.reset_query_plan(queries);
+        self.reads_clock = None;
         self.key = None;
         self.valid = false;
     }
@@ -180,11 +201,19 @@ impl Sample {
     /// A failed or changed sample invalidates its previous output before replay begins.
     pub(super) fn get(
         &mut self,
-        key: Key,
+        mut key: Key,
         evaluator: &Evaluator<'_>,
         variables: &MolangVariables,
         budget: &mut EvalBudget<'_>,
     ) -> Option<Arc<ActorRenderLayers<'static>>> {
+        if key.revision.is_some_and(|revision| revision.due)
+            && key.alpha.is_none()
+            && *self
+                .reads_clock
+                .get_or_insert_with(|| self.inputs.reads_clock(evaluator.layout))
+        {
+            key.alpha = Some(evaluator.frame_inputs().alpha.to_bits());
+        }
         let unchanged = if key.revision.is_some() {
             self.key
                 .as_ref()
