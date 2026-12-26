@@ -26,7 +26,7 @@ const BLOCKS_PER_FONT_PIXEL: f32 = NAMETAG_SCALE_VALUE;
 const ALPHA_CUTOFF: f32 = NAMETAG_ALPHA_CUTOFF_VALUE;
 
 struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
+    @builtin(position) @invariant position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
     @location(2) @interpolate(flat) textured: u32,

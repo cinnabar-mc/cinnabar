@@ -239,6 +239,54 @@ fn dragon_dissolve_passes_preserve_identical_vertex_depths() {
 }
 
 #[test]
+fn exact_position_world_shaders_preserve_invariant_clip_positions() {
+    let nametag = nametag_shader::from_wesl(include_str!("../../src/nametag.wesl"), "nametag.wesl");
+    let bevy::shader::Source::Wesl(nametag_source) = nametag.source else {
+        panic!("nametag shader constructor must produce WESL");
+    };
+    let shaders = [
+        (
+            "actor.wesl",
+            standalone(include_str!("../../src/actor.wesl")),
+        ),
+        (
+            "dropped_item.wesl",
+            standalone(include_str!("../../src/dropped_item.wesl")),
+        ),
+        (
+            "nametag.wesl",
+            shader_source::standalone(&nametag_source, &["NAMETAG_ALPHA_TEST"]),
+        ),
+        (
+            "particles.wesl",
+            standalone(include_str!("../../src/particles.wesl")),
+        ),
+    ];
+    for (name, source) in shaders {
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|error| panic!("{name} parses: {error}"));
+        let vertex = module
+            .entry_points
+            .iter()
+            .find(|entry| entry.stage == naga::ShaderStage::Vertex)
+            .unwrap_or_else(|| panic!("{name} has a vertex entry point"));
+        let result = vertex.function.result.as_ref().expect("vertex output");
+        let naga::TypeInner::Struct { members, .. } = &module.types[result.ty].inner else {
+            panic!("{name} vertex output is a struct");
+        };
+        let invariant = members.iter().find_map(|member| match member.binding {
+            Some(naga::Binding::BuiltIn(naga::BuiltIn::Position { invariant })) => Some(invariant),
+            _ => None,
+        });
+        assert_eq!(
+            invariant,
+            Some(true),
+            "{name} must mark @builtin(position) @invariant so Metal fast-math cannot reassociate camera-relative remainders"
+        );
+    }
+}
+
+#[test]
 fn every_shader_parses_and_validates() {
     let mut failures = Vec::new();
     let mut validated = 0;
