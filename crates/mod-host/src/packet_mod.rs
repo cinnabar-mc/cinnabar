@@ -189,12 +189,12 @@ impl CompiledPacketMod {
         );
         grants.validate()?;
         let program = cache::load(bytes, grants, || {
-            let (engine, ticker) = execution::trusted_engine()?;
+            let (engine, ticker, workers) = execution::trusted_engine()?;
             let (program, image_bytes) = if wasmparser::Parser::is_component(bytes) {
-                let (program, size) = component::Program::new(&engine, bytes, grants)?;
+                let (program, size) = component::Program::new(&engine, workers, bytes, grants)?;
                 (Program::Component(program), size)
             } else {
-                let (program, size) = core::Program::new(&engine, bytes, grants)?;
+                let (program, size) = core::Program::new(&engine, workers, bytes, grants)?;
                 (Program::Core(program), size)
             };
             Ok((

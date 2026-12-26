@@ -45,6 +45,22 @@ pub(super) fn retain_lifetimes(cache: &mut ModelCache, dropped: &[DroppedItemVie
         .retain(|lifetime, _| live.contains(lifetime));
 }
 
+/// Resizes the drops whose identifier a mod scales, one lookup each.
+pub(super) fn apply_item_scales(
+    dropped: &mut [DroppedItemView],
+    mods: &ui::mod_presentation::Presentation,
+) {
+    if mods.item_scales.is_empty() {
+        return;
+    }
+    for view in dropped {
+        let identifier = view.item.identifier.as_deref();
+        if let Some(scale) = identifier.and_then(|identifier| mods.item_scale(identifier)) {
+            view.render_scale *= scale;
+        }
+    }
+}
+
 /// Drops items past the Entity Distance setting from this frame. Run after
 /// [`retain_lifetimes`], so a hidden item keeps its captured spawn pose.
 pub(super) fn retain_near(

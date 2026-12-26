@@ -67,6 +67,28 @@ fn bag_native_and_instance_changes_invalidate_outputs() {
 }
 
 #[test]
+fn cached_labels_distinguish_direct_text_from_computed_captions() {
+    let mut node = node();
+    node.own
+        .insert("#text".into(), Scalar::Text("caption".into()));
+    node.scope.values = Arc::new(node.own.clone());
+    node.scope.display_text = Some("renamed".into());
+    let components = crate::Components::default();
+    let properties = crate::bind::bake_output(&node, &components);
+    assert_eq!(properties["text"], json!("renamed"));
+    assert_eq!(properties["#text"], json!("caption"));
+    put(&node, properties);
+    assert!(get(&node).is_some());
+    node.scope.display_text = Some("new".into());
+    assert!(get(&node).is_none());
+    node.scope.display_text = Some("renamed".into());
+    Arc::make_mut(&mut node.scope.values).insert("#text".into(), Scalar::Text("encoded".into()));
+    assert!(get(&node).is_none());
+    let properties = crate::bind::bake_output(&node, &components);
+    assert_eq!(properties["text"], json!("caption"));
+}
+
+#[test]
 fn changing_dependencies_and_component_writes_match_cold_baking() {
     let mut root = label();
     root.children.push(label());

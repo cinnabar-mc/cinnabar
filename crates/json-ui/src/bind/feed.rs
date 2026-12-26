@@ -24,6 +24,8 @@ pub struct FactoryItem {
     pub name: Option<String>,
     pub vars: BTreeMap<String, Value>,
     pub values: BTreeMap<String, Scalar>,
+    /// Literal text for labels bound to `#text`. Expressions and edit boxes keep the bag value.
+    pub display_text: Option<Arc<str>>,
     pub born: f64,
     /// The collection cursor the created control's bindings read (a chat line
     /// reads its text from `chat_text_grid` at its own index).
@@ -73,10 +75,36 @@ impl FactoryItem {
         self
     }
 
+    /// Overrides a label's text before measurement without writing to bindings.
+    pub fn display_text(mut self, text: Option<Arc<str>>) -> Self {
+        self.display_text = text;
+        self
+    }
+
     /// Set a `#` property-bag value (keyed with the `#`).
     pub fn value(mut self, name: impl Into<String>, value: Scalar) -> Self {
         self.values.insert(name.into(), value);
         self
+    }
+}
+
+/// Only direct labels presenting the factory value qualify. Packs can compute their own captions.
+pub(super) fn label_text(node: &Node) -> Option<&Arc<str>> {
+    let text = node.scope.display_text.as_ref()?;
+    let original = node.scope.values.get("#text")?;
+    (node.src.get().control_type.as_deref() == Some("label")
+        && node.src.prop("text").and_then(Value::as_str) == Some("#text")
+        && node.own.get("#text") == Some(original))
+    .then_some(text)
+}
+
+/// Apply the literal after binding without overwriting a component's own text.
+pub(super) fn display_label(node: &Node, properties: &mut BTreeMap<String, Value>) {
+    if let Some(text) = label_text(node)
+        && properties.get("text") == properties.get("#text")
+    {
+        properties.insert("text".into(), Value::from(text.as_ref()));
+        properties.insert("localize".into(), Value::Bool(false));
     }
 }
 
@@ -175,6 +203,7 @@ impl<'a> Binder<'a> {
         });
         // The item's property bag is readable throughout the created subtree.
         let mut item_scope = inner;
+        item_scope.display_text.clone_from(&item.display_text);
         item_scope.incarnation = Some(super::state::key_hash(
             item_scope.incarnation.unwrap_or(super::state::KEY_ROOT),
             &item

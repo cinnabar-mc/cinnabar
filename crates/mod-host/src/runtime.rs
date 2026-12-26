@@ -59,6 +59,7 @@ mod drawing_tests;
 pub(crate) mod exports;
 #[path = "facts_host.rs"]
 mod facts_host;
+mod files_host;
 #[path = "gameplay.rs"]
 mod gameplay;
 #[path = "hud.rs"]
@@ -101,6 +102,7 @@ pub(crate) struct State {
     hud: hud::HudState,
     presentation: presentation_host::PresentationState,
     facts: facts_host::FactsState,
+    files: files_host::FilesState,
     pending: Option<String>,
     writes: u32,
     pub(crate) grants: ModGrants,
@@ -157,6 +159,7 @@ impl State {
             hud: hud::HudState::default(),
             presentation: Default::default(),
             facts: Default::default(),
+            files: Default::default(),
             pending: None,
             writes: 0,
             grants,
@@ -616,6 +619,7 @@ impl Instance {
         state.label = None;
         state.hud.revoke();
         state.presentation = Default::default();
+        state.files.revoke();
         state.player_state.revoke();
         state.terrain = Default::default();
         state.environment.revoke();
@@ -668,6 +672,11 @@ impl Instance {
             .flatten()
     }
 
+    /// Successful hand fields are merged independently of whole-camera ownership.
+    pub(super) fn camera_hand_motion(&self) -> Option<mod_api::native_camera::HandMotion> {
+        self.store.data().camera_policy.committed_hand_motion
+    }
+
     /// Consumes the committed cancellation once.
     pub(super) fn take_jump_cancel(&mut self) -> bool {
         std::mem::take(&mut self.store.data_mut().motion.jump_cancel)
@@ -699,8 +708,8 @@ impl Instance {
         &mut self,
         index: usize,
         refresh: impl FnOnce(
-            &crate::TerrainQuery,
-            Option<&crate::TerrainRegion>,
+            &crate::TerrainRequest,
+            Option<&crate::TerrainSample>,
         ) -> crate::TerrainRefresh,
     ) {
         self.store.data_mut().terrain.refresh(index, refresh);
@@ -781,6 +790,11 @@ impl Instance {
     /// The committed presentation parameters and their process-unique revision.
     pub(super) fn presentation(&self) -> (&ui::mod_presentation::ModPresentation, u64) {
         self.store.data().presentation.output()
+    }
+
+    /// The GUI scale of the last completed frame callback.
+    pub(super) fn gui_scale(&self) -> Option<f32> {
+        self.store.data().presentation.gui_scale()
     }
 
     /// Consumes committed local-only system feedback once.

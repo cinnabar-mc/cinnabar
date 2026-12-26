@@ -15,12 +15,13 @@ pub const PENDING: u8 = 0;
 pub const UNCHANGED: u8 = 1;
 pub const CHANGED: u8 = 2;
 
-/// Returns a component whose frame reads `[min, max)` with `geometry` flag bits, runs `check`,
+/// Returns a component whose frame polls `read` for `[min, max)` with `flags`, runs `check`,
 /// then, when `remember`, passes the last delivered stamp as `after` on later frames.
 pub fn terrain_guest(
+    read: &str,
     min: [i32; 3],
     max: [i32; 3],
-    geometry: u8,
+    flags: u8,
     remember: bool,
     check: &str,
 ) -> Vec<u8> {
@@ -56,7 +57,7 @@ pub fn terrain_guest(
     };
     let module = format!(
         r#"(module
-  (import "{name}/terrain@{version}" "read-region"
+  (import "{name}/terrain@{version}" "{read}"
     (func $read (param i32 i32 i32 i32 i32 i32 i32 i32 i64 i32 i64 i64 i32)))
   (memory (export "memory") 64)
   (global $next (mut i32) (i32.const {HEAP}))
@@ -69,7 +70,7 @@ pub fn terrain_guest(
   (func (export "init"))
   (func (export "frame")
     i32.const {HEAP} global.set $next
-    {bounds} i32.const {geometry}
+    {bounds} i32.const {flags}
     i32.const {HAVE_STAMP} i32.load8_u
     i32.const {STAMP} i64.load i32.const {} i32.load
     i32.const {} i64.load i32.const {} i64.load

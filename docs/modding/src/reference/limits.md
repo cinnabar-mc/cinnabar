@@ -16,6 +16,10 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in a sound definition name for playback or filtering. |
 | `mod_api::TOTAL_TELEPORT_HANDLER_FUEL` | 400000 | Guest fuel shared by all teleport handlers per frame. |
 | `mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL` | 400000 | Guest fuel shared by all chat-send handlers per submitted line. |
+| `mod_api::MAX_CHAT_MESSAGE_BYTES` | 8192 | UTF-8 bytes in each of a received chat row's sender and text, and in replacement text; larger rows pass through unhandled. |
+| `mod_api::CHAT_MESSAGE_HANDLER_CALL_FUEL` | 200000 | Fuel for one chat-message handler call, instead of `HANDLER_CALL_FUEL`. |
+| `mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES` | 32768 | Bytes copied from one chat-message handler's returned context, instead of `MAX_HANDLER_RESULT_BYTES`. |
+| `mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL` | 800000 | Guest fuel shared by all chat-message handlers per frame. |
 
 ## Execution and packages
 
@@ -35,6 +39,13 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_api::MAX_MOD_ID_BYTES` | 128 | Declared stable mod ID bytes. |
 | `mod_api::MAX_SETTINGS_BYTES` | 16384 | Settings JSON bytes. |
 | `mod_api::MAX_PACKET_LINK_BYTES` | 65536 | Bytes of one `packet-link` publication. |
+| `mod_api::files::MAX_PATH_BYTES` | 128 | Bytes per output folder or file path. |
+| `mod_api::files::MAX_OPEN_FOLDERS` | 4 | Output folders open in one instance. |
+| `mod_api::files::MAX_FILE_CALLS` | 16 | Output folder calls per callback; one more traps it. |
+| `mod_api::files::MAX_FILE_WRITE_BYTES` | 1044480 | Bytes per output file write. |
+| `mod_api::files::MAX_PENDING_FILE_REQUESTS` | 256 | Output folder requests waiting for the disk. |
+| `mod_api::files::MAX_PENDING_FILE_BYTES` | 8388608 | Output bytes waiting for the disk. |
+| `mod_api::files::MIN_FREE_DISK_BYTES` | 536870912 | Free disk bytes each new output folder and write leaves. |
 
 After the host observes a new world session, each personal mod may run one frame callback with `WORLD_ENTRY_FRAME_FUEL`. Across all local mods, only one such callback is admitted per game update. It needs a full `FRAME_FUEL` reservation for admission and receives the full world-entry allowance. Its actual fuel use is charged to the shared frame pool; unused reservation fuel is refunded, and use beyond the pool reduces later frames' capacity. If the extra slot is busy, ordinary callbacks can continue and the mod keeps its pending allowance. A temporary missing world, dimension change, guest recovery or hot replacement does not renew a used allowance.
 
@@ -66,6 +77,11 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::presentation::MAX_TOOLTIP_LINES` | 256 | Retained tooltip lines. |
 | `mod_api::presentation::MAX_ITEM_TOOLTIP_LINES` | 8 | Extra tooltip lines shown for one item. |
 | `mod_api::presentation::MAX_TOOLTIP_LINE_BYTES` | 96 | Bytes per tooltip line. |
+| `mod_api::presentation::MAX_ITEM_SCALES` | 64 | Scaled dropped-item identifiers. |
+| `mod_api::presentation::MIN_ITEM_SCALE` | 0.1 | Minimum dropped-item size factor. |
+| `mod_api::presentation::MAX_ITEM_SCALE` | 8 | Maximum dropped-item size factor. |
+| `mod_api::presentation::MIN_GUI_SCALE` | 0.5 | Minimum GUI scale, in physical pixels per GUI unit. |
+| `mod_api::presentation::MAX_GUI_SCALE` | 8 | Maximum GUI scale before the window lowers it. |
 | `mod_api::presentation::MAX_CHAT_ACTIONS` | 32 | Retained chat actions. |
 | `mod_api::presentation::MAX_CHAT_ACTION_TEXT_BYTES` | 96 | Bytes per chat span. |
 | `mod_api::presentation::MAX_CHAT_ACTION_ID_BYTES` | 48 | Bytes per chat action ID. |
@@ -137,6 +153,18 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_FOUND_BLOCKS` | 1024 | Positions returned by one block search. |
 | `mod_api::MAX_FOUND_BLOCK_IDENTIFIERS` | 8 | Identifiers per block search. |
 
+## Local world terrain
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::local_terrain::MAX_EXTENT` | 16 | Region extent per axis in blocks. |
+| `mod_api::local_terrain::MAX_CELLS` | 4096 | Cells per region. |
+| `mod_api::local_terrain::MAX_QUERIES` | 4 | Distinct queries subscribed at a time across all mods. |
+| `mod_api::local_terrain::MAX_COORDINATE` | 30000000 | Distance of a region's lowest corner from the origin per axis, in blocks. |
+| `mod_api::local_terrain::MAX_METADATA_BYTES` | 131072 | Block name and state bytes per region. |
+| `mod_api::local_terrain::MAX_NAME_BYTES` | 256 | Bytes per block name; a longer one reads as unknown. |
+| `mod_api::local_terrain::MAX_STATE_BYTES` | 4096 | State JSON bytes per block; a longer one reads as unknown. |
+
 ## Requests and camera
 
 | Constant | Value | Scope |
@@ -150,6 +178,8 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_RIG_ROLL_RADIANS` | 0.6 | Absolute rig roll in radians. |
 | `mod_api::MAX_RIG_FOV_DELTA_DEGREES` | 30 | Absolute rig FOV delta in degrees. |
 | `mod_api::MAX_VIEW_TILT_DEGREES` | 90 | Absolute view tilt per axis in degrees. |
+| `mod_api::MIN_HAND_SWING_SPEED` | 0.25 | Minimum local arm swing speed multiplier. |
+| `mod_api::MAX_HAND_SWING_SPEED` | 4 | Maximum local arm swing speed multiplier. |
 | `mod_api::MIN_VIEW_FOV_SCALE` | 0.1 | Minimum current-frame FOV multiplier. |
 | `mod_api::MIN_VIEW_LOOK_SCALE` | 0.05 | Minimum routed look multiplier. |
 | `mod_api::MAX_COMMAND_GRANTS` | 8 | Granted command names. |

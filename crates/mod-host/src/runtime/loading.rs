@@ -1,5 +1,6 @@
 //! Component admission and replacement under the current drawing session authority.
 use super::*;
+use crate::execution::CompileWorkers;
 use wasmtime::{
     Engine,
     component::{Component, HasSelf, Linker},
@@ -77,8 +78,9 @@ impl Instance {
     }
 
     /// Compiles a component and checks its imports and callbacks without running guest code.
-    pub(crate) fn check(engine: &Engine, bytes: &[u8]) -> Result<()> {
-        let component = Component::new(engine, bytes)?;
+    pub(crate) fn check(engine: &Engine, workers: CompileWorkers, bytes: &[u8]) -> Result<()> {
+        let component =
+            workers.compile(engine, bytes, |engine, bytes| Component::new(engine, bytes))?;
         let mut linker = linker(engine)?;
         super::legacy_input::link(engine, &component, &mut linker)?;
         exports::Exports::check(&linker.instantiate_pre(&component)?)
@@ -196,6 +198,7 @@ impl Instance {
         crate::execution::complete(init.call_async(&mut *store, ()))?;
         crate::execution::complete(init.post_return_async(&mut *store))?;
         store.data_mut().world.prepare_init_commit();
+        store.data_mut().presentation.hold_gui_scale();
         commit(store);
         let last_fuel = armed - store.get_fuel().unwrap_or(0).min(armed)
             + if exports.loads_session() {
@@ -240,6 +243,7 @@ impl Instance {
         candidate.store.data_mut().exclusive = self.store.data().exclusive.clone();
         candidate.set_text_measure(self.store.data().hud.text.clone());
         candidate.set_server_policy(Arc::clone(self.server_policy()));
+        candidate.set_file_lane(self.file_lane().clone());
         Ok(candidate)
     }
 

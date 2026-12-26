@@ -23,7 +23,7 @@ use ui_engine::engine::{
 use crate::chat_coordinates::ChatCoordinates;
 use crate::regions::{segments, window_rect};
 use crate::settings_chat::ChatSettings;
-use crate::text::{bounded_visible_text, resolve_chat_line};
+use crate::text::{bounded_visible_text, original_chat_line};
 
 pub const CHAT_SCREEN: &str = "chat.chat_screen";
 
@@ -685,13 +685,14 @@ fn chat_data(
         .skip(messages.len().saturating_sub(MAX_MESSAGES))
         .filter(|_| settings.value(SettingId::HideChat) == 0)
         .map(|(index, line)| {
-            let text = resolve_chat_line(line, translate);
+            let text = original_chat_line(line, translate);
             FactoryItem::new("chat_screen_messages", 0.0)
                 .named(format!(
                     "{MESSAGE_ROW_PREFIX}{}",
                     input.first_message_id + index as u64
                 ))
                 .value("#text", Scalar::Text(text.into_owned()))
+                .display_text(line.display_text.clone())
                 .var("chat_font_type", Value::from("default"))
                 .var("chat_font_scale_factor", Value::from(chat_text.font_scale))
                 .var("chat_line_spacing", Value::from(chat_text.line_spacing))

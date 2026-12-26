@@ -2,9 +2,12 @@
 
 use anyhow::{Context, Result};
 use std::{
+    io,
+    panic::{self, AssertUnwindSafe},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -38,23 +41,115 @@ impl EnginePolicy {
     }
 }
 
-/// Builds a fuel-metered asynchronous personal-mod engine with epoch checks and a bounded guest stack.
+/// Threads that compile one mod, so that Wasmtime never hands its functions to the global rayon
+/// pool, whose few threads frame work waits on. Dropping them stops and joins them.
+pub(crate) struct CompileWorkers {
+    pool: Option<rayon::ThreadPool>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl CompileWorkers {
+    /// Starts `count` threads with `spawn`. The caller compiles alone when one is enough or when
+    /// they cannot all start.
+    fn start(
+        count: usize,
+        mut spawn: impl FnMut(rayon::ThreadBuilder) -> io::Result<JoinHandle<()>>,
+    ) -> Self {
+        let mut threads = Vec::new();
+        let pool = (count > 1)
+            .then(|| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(count)
+                    .spawn_handler(|worker| {
+                        threads.push(spawn(worker)?);
+                        Ok(())
+                    })
+                    .build()
+                    .ok()
+            })
+            .flatten();
+        Self { pool, threads }
+    }
+
+    /// Runs one compile of `binary`. The workers have ended when this returns. The caller blocks,
+    /// where `install` would make a rayon worker run its own pool's queued jobs meanwhile: one
+    /// could need a lock that the caller holds.
+    pub(crate) fn compile<T: Send + 'static>(
+        self,
+        engine: &Engine,
+        binary: &[u8],
+        program: impl FnOnce(&Engine, &[u8]) -> T + Send + 'static,
+    ) -> T {
+        let Some(pool) = &self.pool else {
+            return program(engine, binary);
+        };
+        let (engine, binary) = (engine.clone(), binary.to_vec());
+        let (done, compiled) = mpsc::channel();
+        pool.spawn(move || {
+            let compile = AssertUnwindSafe(move || program(&engine, &binary));
+            let _ = done.send(panic::catch_unwind(compile));
+        });
+        compiled
+            .recv()
+            .expect("a compile worker reports its result")
+            .unwrap_or_else(|panic| panic::resume_unwind(panic))
+    }
+}
+
+impl Drop for CompileWorkers {
+    fn drop(&mut self) {
+        drop(self.pool.take());
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn spawn_compile_worker(worker: rayon::ThreadBuilder) -> io::Result<JoinHandle<()>> {
+    thread::Builder::new()
+        .name(format!("mod-compile-{}", worker.index()))
+        .spawn(|| worker.run())
+}
+
+/// Threads that compile one mod on this machine, or on the smaller one a diagnostic run asks for.
+fn available_compile_threads() -> usize {
+    compile_threads(cpu_cores::available())
+}
+
+/// A quarter of the logical processors, leaving the rest to the running game.
+const fn compile_threads(cores: usize) -> usize {
+    if cores < 8 { 1 } else { cores / 4 }
+}
+
+/// Builds the personal-mod engine for tests, compiling on the calling thread.
+#[cfg(test)]
 pub(crate) fn engine() -> Result<(Engine, EpochTicker)> {
-    engine_with_policy(EnginePolicy::current())
+    let (engine, ticker, _) = metered_engine(EnginePolicy::current(), true, 1)?;
+    Ok((engine, ticker))
 }
 
-/// Builds exactly the configuration captured in a personal component cache key.
-pub(crate) fn engine_with_policy(policy: EnginePolicy) -> Result<(Engine, EpochTicker)> {
-    metered_engine(policy, true)
+/// Builds a fuel-metered asynchronous personal-mod engine with epoch checks and a bounded guest
+/// stack, in exactly the configuration captured in a personal component cache key. Its one
+/// compile runs on the returned workers.
+pub(crate) fn engine_with_policy(
+    policy: EnginePolicy,
+) -> Result<(Engine, EpochTicker, CompileWorkers)> {
+    metered_engine(policy, true, available_compile_threads())
 }
 
-/// Keeps server bundles on their synchronous callback contract.
+/// Keeps server bundles on their synchronous callback contract. They compile inside the
+/// contained helper, which has one core and few threads, so they compile serially.
 pub(crate) fn synchronous_engine() -> Result<(Engine, EpochTicker)> {
-    metered_engine(EnginePolicy::current(), false)
+    let (engine, ticker, _) = metered_engine(EnginePolicy::current(), false, 1)?;
+    Ok((engine, ticker))
 }
 
 /// Shares fixed sandbox limits while selecting the execution interface.
-fn metered_engine(policy: EnginePolicy, asynchronous: bool) -> Result<(Engine, EpochTicker)> {
+fn metered_engine(
+    policy: EnginePolicy,
+    asynchronous: bool,
+    compile_threads: usize,
+) -> Result<(Engine, EpochTicker, CompileWorkers)> {
     let mut config = Config::new();
     config
         .wasm_component_model(true)
@@ -66,12 +161,12 @@ fn metered_engine(policy: EnginePolicy, asynchronous: bool) -> Result<(Engine, E
         .wasm_multi_memory(false)
         .wasm_relaxed_simd(false)
         .max_wasm_stack(256 * 1024);
-    ticking_engine(&config)
+    ticking_engine(config, compile_threads)
 }
 
 /// Builds the trusted packet-mod engine: wall-clock deadlines instead of fuel, and the deeper
-/// stack a language runtime's guest needs.
-pub(crate) fn trusted_engine() -> Result<(Engine, EpochTicker)> {
+/// stack a language runtime's guest needs. Its one compile runs on the returned workers.
+pub(crate) fn trusted_engine() -> Result<(Engine, EpochTicker, CompileWorkers)> {
     let mut config = Config::new();
     config
         .wasm_component_model(true)
@@ -81,18 +176,25 @@ pub(crate) fn trusted_engine() -> Result<(Engine, EpochTicker)> {
         .wasm_memory64(false)
         .wasm_relaxed_simd(false)
         .max_wasm_stack(1024 * 1024);
-    ticking_engine(&config)
+    ticking_engine(config, available_compile_threads())
 }
 
-/// Creates an engine and the ticker thread that advances its epoch for deadline checks.
-fn ticking_engine(config: &Config) -> Result<(Engine, EpochTicker)> {
-    let engine = Engine::new(config)?;
-    let ticking = engine.clone();
+/// Creates an engine, the ticker thread that advances its epoch for deadline checks, and the
+/// workers for its compile. The ticker starts first, so the optional workers never take its
+/// place at a thread limit.
+fn ticking_engine(
+    mut config: Config,
+    compile_threads: usize,
+) -> Result<(Engine, EpochTicker, CompileWorkers)> {
+    let (built, engine) = mpsc::channel::<Engine>();
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = Arc::clone(&stop);
     let worker = thread::Builder::new()
         .name("mod-epoch-ticker".into())
         .spawn(move || {
+            let Ok(ticking) = engine.recv() else {
+                return;
+            };
             let start = Instant::now();
             let mut ticks = 0;
             while !stopped.load(Ordering::Acquire) {
@@ -105,12 +207,19 @@ fn ticking_engine(config: &Config) -> Result<(Engine, EpochTicker)> {
             }
         })
         .context("start mod epoch ticker")?;
+    let workers = CompileWorkers::start(compile_threads, spawn_compile_worker);
+    config.parallel_compilation(workers.pool.is_some());
+    let engine = Engine::new(&config)?;
+    built
+        .send(engine.clone())
+        .context("start mod epoch ticker")?;
     Ok((
         engine,
         EpochTicker {
             stop,
             worker: Some(worker),
         },
+        workers,
     ))
 }
 
@@ -208,7 +317,7 @@ impl Drop for EpochTicker {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::AtomicU64;
     use wasmtime::{Instance, Module, Trap};
@@ -218,6 +327,154 @@ mod tests {
         let ticks = epoch_ticks(LOAD_DEADLINE);
         for _ in 0..=ticks {
             engine.increment_epoch();
+        }
+    }
+
+    /// Holds every thread of the global rayon pool until dropped.
+    pub(crate) struct BusyGlobalPool(Arc<std::sync::Barrier>);
+
+    impl BusyGlobalPool {
+        pub(crate) fn new() -> Self {
+            let barrier = Arc::new(std::sync::Barrier::new(rayon::current_num_threads() + 1));
+            let held = Arc::clone(&barrier);
+            rayon::spawn_broadcast(move |_| {
+                held.wait();
+                held.wait();
+            });
+            barrier.wait();
+            Self(barrier)
+        }
+    }
+
+    impl Drop for BusyGlobalPool {
+        fn drop(&mut self) {
+            self.0.wait();
+        }
+    }
+
+    /// Frame work waits on the global pool, so no compile may queue there.
+    #[test]
+    fn compiles_finish_while_the_global_pool_is_busy() {
+        const COMPONENT: &[u8] = b"(component (core module (func) (func)))";
+        const MODULE: &str = "(module (func) (func))";
+        type Compile = fn() -> Result<()>;
+        let compiles: [(&str, Compile); 2] = [
+            ("personal", || {
+                let source = crate::Source::Component("busy-global-pool.wat".into());
+                crate::compiled::CompiledComponent::get(&source, COMPONENT, COMPONENT).map(drop)
+            }),
+            ("server", || {
+                let (engine, _ticker) = synchronous_engine()?;
+                Module::new(&engine, MODULE).map(drop)
+            }),
+        ];
+        let _busy = BusyGlobalPool::new();
+        for (name, run) in compiles {
+            let compiled = thread::spawn(run);
+            test_time::eventually(&format!("the {name} compile to finish"), || {
+                compiled.is_finished()
+            });
+            compiled.join().unwrap().unwrap();
+        }
+    }
+
+    /// The next compile must find the threads of the previous one gone.
+    #[test]
+    fn workers_have_ended_when_a_compile_returns() {
+        thread_local! {
+            static HELD: std::cell::RefCell<Option<Arc<()>>> = const { std::cell::RefCell::new(None) };
+        }
+        let engine = Engine::default();
+        for _ in 0..100 {
+            let live = Arc::new(());
+            let held = Arc::downgrade(&live);
+            let workers = CompileWorkers::start(4, spawn_compile_worker);
+            workers.compile(&engine, &[], move |_, _| {
+                rayon::broadcast(|_| HELD.set(held.upgrade()));
+                assert_eq!(held.strong_count(), 5);
+            });
+            assert_eq!(Arc::strong_count(&live), 1);
+        }
+    }
+
+    /// At a thread limit a mod compiles on its caller, as it does on a small machine.
+    #[test]
+    fn a_compile_survives_workers_that_cannot_start() {
+        let engine = Engine::default();
+        for allowed in 0..4 {
+            let mut started = 0;
+            let workers = CompileWorkers::start(4, |worker| {
+                if started == allowed {
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                started += 1;
+                spawn_compile_worker(worker)
+            });
+            assert!(workers.pool.is_none());
+            let compiled_on = workers.compile(&engine, &[], |_, _| thread::current().id());
+            assert_eq!(compiled_on, thread::current().id());
+        }
+    }
+
+    /// A rayon worker that compiles a mod may hold a lock that its pool's next job takes.
+    #[test]
+    fn a_compile_never_runs_its_callers_queued_jobs() {
+        let engine = Engine::default();
+        let callers = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        for _ in 0..100 {
+            let workers = CompileWorkers::start(2, spawn_compile_worker);
+            let ran = Arc::new(AtomicBool::new(false));
+            let queued = Arc::clone(&ran);
+            let ran_during_compile = callers.install(|| {
+                rayon::spawn(move || queued.store(true, Ordering::Release));
+                workers.compile(&engine, &[], |_, _| ());
+                ran.load(Ordering::Acquire)
+            });
+            assert!(!ran_during_compile);
+        }
+    }
+
+    /// A panic in a compile reaches the caller instead of ending the process.
+    #[test]
+    fn a_compile_panic_reaches_its_caller() {
+        let workers = CompileWorkers::start(2, spawn_compile_worker);
+        let panicked = panic::catch_unwind(AssertUnwindSafe(|| {
+            workers.compile(&Engine::default(), &[], |_, _| panic!("compile"));
+        }));
+        assert_eq!(panicked.unwrap_err().downcast_ref(), Some(&"compile"));
+    }
+
+    /// A run capped to four cores compiles as a machine with four cores does.
+    #[test]
+    fn a_core_cap_makes_mods_compile_serially() {
+        const CAP: &str = "4";
+        if std::env::var(cpu_cores::CORES_ENV).as_deref() == Ok(CAP) {
+            let (_, _ticker, personal) = engine_with_policy(EnginePolicy::current()).unwrap();
+            let (_, _ticker, packet) = trusted_engine().unwrap();
+            assert!(personal.pool.is_none() && packet.pool.is_none());
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "execution::tests::a_core_cap_makes_mods_compile_serially",
+            ])
+            .env(cpu_cores::CORES_ENV, CAP)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{report}");
+        assert!(report.contains("1 passed"), "{report}");
+    }
+
+    /// A compile never takes more than a quarter of the machine.
+    #[test]
+    fn compile_threads_leave_most_cores_to_the_game() {
+        for (cores, threads) in [(1, 1), (4, 1), (8, 2), (16, 4), (32, 8)] {
+            assert_eq!(compile_threads(cores), threads, "{cores}");
         }
     }
 

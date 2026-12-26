@@ -19,6 +19,7 @@ pub use terrain_limits::{
 
 mod guest;
 mod input;
+pub mod local_terrain;
 pub use input::{
     MAX_CONTROL_KEY_BYTES, MAX_CONTROL_KEYS, MAX_INPUT_ACTION_BYTES, MAX_INPUT_BINDING_WRITES,
     MAX_INPUT_BINDINGS, MAX_INPUT_BINDINGS_PER_READ, control_key_valid,
@@ -43,8 +44,9 @@ pub use audio_limits::{
 
 mod handler_limits;
 pub use handler_limits::{
-    HANDLER_CALL_FUEL, MAX_HANDLER_RESULT_BYTES, TOTAL_CHAT_SEND_HANDLER_FUEL,
-    TOTAL_TELEPORT_HANDLER_FUEL,
+    CHAT_MESSAGE_HANDLER_CALL_FUEL, HANDLER_CALL_FUEL, MAX_CHAT_MESSAGE_BYTES,
+    MAX_CHAT_MESSAGE_RESULT_BYTES, MAX_HANDLER_RESULT_BYTES, TOTAL_CHAT_MESSAGE_HANDLER_FUEL,
+    TOTAL_CHAT_SEND_HANDLER_FUEL, TOTAL_TELEPORT_HANDLER_FUEL,
 };
 
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
@@ -65,8 +67,6 @@ pub const PLAYER_STATE_ARMOR_SLOTS: usize = 4;
 /// Bounds for read-only local player-state payloads.
 pub const MAX_PLAYER_STATE_EFFECTS: usize = 32;
 pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;
-/// Maximum accumulated camera change per axis in one callback, in radians.
-pub const MAX_CAMERA_DELTA_RADIANS: f32 = 0.25;
 /// Personal attack overrides never extend actor selection beyond this local bound.
 pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
 /// Bounded serialized personal settings.
@@ -143,17 +143,13 @@ pub const COMPONENT_ASSET_SECTIONS: [&str; 7] = [
     ICON_SECTION,
 ];
 
-/// Camera rig bounds: |right| and up/down offset, boom length, |roll| and |FOV change|.
-pub const MAX_RIG_SIDE_BLOCKS: f32 = 2.0;
-pub const MAX_RIG_VERTICAL_BLOCKS: f32 = 2.0;
-pub const MAX_RIG_BACK_BLOCKS: f32 = 8.0;
-pub const MAX_RIG_ROLL_RADIANS: f32 = 0.6;
-pub const MAX_RIG_FOV_DELTA_DEGREES: f32 = 30.0;
-/// Largest absolute roll or pitch a current-frame view tilt adds, in degrees.
-pub const MAX_VIEW_TILT_DEGREES: f32 = 90.0;
-/// Lower bounds for current-frame FOV and routed look multipliers; their upper bound is 1.
-pub const MIN_VIEW_FOV_SCALE: f32 = 0.1;
-pub const MIN_VIEW_LOOK_SCALE: f32 = 0.05;
+mod camera_limits;
+pub use camera_limits::{
+    MAX_CAMERA_DELTA_RADIANS, MAX_HAND_SWING_SPEED, MAX_RIG_BACK_BLOCKS, MAX_RIG_FOV_DELTA_DEGREES,
+    MAX_RIG_ROLL_RADIANS, MAX_RIG_SIDE_BLOCKS, MAX_RIG_VERTICAL_BLOCKS, MAX_VIEW_TILT_DEGREES,
+    MIN_HAND_SWING_SPEED, MIN_VIEW_FOV_SCALE, MIN_VIEW_LOOK_SCALE,
+};
+
 /// Granted command names, their byte bound, and per-frame command requests.
 pub const MAX_COMMAND_GRANTS: usize = 8;
 pub const MAX_COMMAND_BYTES: usize = 128;
@@ -236,6 +232,8 @@ pub use observations::{
 
 /// Limits of the `presentation` interface.
 pub mod presentation;
+
+pub mod files;
 
 /// Most `facts` reads one callback may make, separate from player-state reads. Enough to resolve
 /// every inventory, armour and offhand item and every status effect in one callback; one more

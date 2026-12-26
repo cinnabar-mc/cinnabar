@@ -32,6 +32,7 @@ pub(in crate::modding) fn refresh_presentation(world: &mut World) {
             let mod_ui = presentation.mod_ui_mut();
             changed |= mod_ui.set_hud_surfaces(runtime.hud_surfaces());
             changed |= mod_ui.set_hidden_hud_elements(hidden);
+            changed |= mod_ui.set_gui_scale(runtime.hosts.gui_scale());
             changed |= presentation.set_mod_presentation(runtime.hosts.merged_presentation());
             changed |= presentation
                 .mod_ui_mut()
@@ -72,6 +73,7 @@ pub(super) fn clear_presentation(world: &mut World) {
         camera.set_view_yaw_offset(None);
         camera.set_view_scale(1.0, 1.0);
         camera.set_view_tilt(None);
+        camera.set_hand_motion(None);
     }
     if let Some(mut presentation) = world.get_resource_mut::<UiPresentationResource>() {
         presentation.set_mod_menu_branding(None);
@@ -82,6 +84,7 @@ pub(super) fn clear_presentation(world: &mut World) {
         presentation
             .mod_ui_mut()
             .set_hidden_hud_elements(Default::default());
+        presentation.mod_ui_mut().set_gui_scale(None);
         let _ = presentation.mod_ui_mut().set_mod_label(None);
         presentation.set_mod_presentation(Default::default());
         if let Err(error) = presentation.set_mod_panel_font(None) {

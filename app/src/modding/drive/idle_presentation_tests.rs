@@ -92,8 +92,9 @@ fn label_guest(frame: &str) -> String {
 }
 
 /// A guest whose `init` and `frame` bodies can call `$hello` and `$relabel` to show the labels
-/// "Hello" and "ello", `$surface` to show a HUD surface, `$hide` to hide the crosshair and
-/// `$pressed` to read the demo key. Memory at 32 is theirs.
+/// "Hello" and "ello", `$surface` to show a HUD surface, `$hide` to hide the crosshair,
+/// `$rescale` to set a GUI scale of 1.5 and `$pressed` to read the demo key. Memory at 32 is
+/// theirs.
 fn hud_guest(init: &str, frame: &str) -> String {
     let (name, version) = package();
     let document = serde_json::json!({"namespace": "hud", "root": {
@@ -118,10 +119,14 @@ fn hud_guest(init: &str, frame: &str) -> String {
       (func (param "elements" (list $element)) (result (result (error string)))))))
   (import "{name}/input@{version}" (instance $input
     (export "demo-pressed" (func (result bool)))))
+  (import "{name}/presentation@{version}" (instance $presentation
+    (export "set-gui-scale"
+      (func (param "scale" (option f32)) (result (result (error string)))))))
   (alias export $hud "set-label" (func $set-label))
   (alias export $hud "set-surface" (func $set-surface))
   (alias export $hud "set-hidden-elements" (func $set-hidden))
   (alias export $input "demo-pressed" (func $demo-pressed))
+  (alias export $presentation "set-gui-scale" (func $set-scale))
   (core module $memory-module
     (memory (export "memory") 1)
     (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 4096))
@@ -132,11 +137,13 @@ fn hud_guest(init: &str, frame: &str) -> String {
   (core func $lower-surface
     (canon lower (func $set-surface) (memory $memory) (realloc $realloc)))
   (core func $lower-hidden (canon lower (func $set-hidden) (memory $memory) (realloc $realloc)))
+  (core func $lower-scale (canon lower (func $set-scale) (memory $memory) (realloc $realloc)))
   (core func $lower-pressed (canon lower (func $demo-pressed)))
   (core module $code
     (import "host" "label" (func $set-label (param i32 i32 i32)))
     (import "host" "surface" (func $set-surface (param i32 i32 i32)))
     (import "host" "hidden" (func $set-hidden (param i32 i32 i32)))
+    (import "host" "scale" (func $set-scale (param i32 f32 i32)))
     (import "host" "pressed" (func $pressed (result i32)))
     (import "host" "memory" (memory 1))
     (data (i32.const 0) "Hello")
@@ -145,12 +152,14 @@ fn hud_guest(init: &str, frame: &str) -> String {
     (func $relabel i32.const 1 i32.const 4 i32.const 512 call $set-label)
     (func $surface i32.const 1024 i32.const {length} i32.const 512 call $set-surface)
     (func $hide i32.const 16 i32.const 1 i32.const 512 call $set-hidden)
+    (func $rescale i32.const 1 f32.const 1.5 i32.const 512 call $set-scale)
     (func (export "init") {init})
     (func (export "frame") {frame}))
   (core instance $host
     (export "label" (func $lower-label))
     (export "surface" (func $lower-surface))
     (export "hidden" (func $lower-hidden))
+    (export "scale" (func $lower-scale))
     (export "pressed" (func $lower-pressed))
     (export "memory" (memory $memory)))
   (core instance $run (instantiate $code (with "host" (instance $host))))
@@ -538,6 +547,32 @@ fn a_watched_mods_changed_output_marks_the_presentation_once() {
     assert!(retained(app).has_hud_surfaces());
     let hidden = retained(app).hidden_hud_elements();
     assert!(hidden.contains(ui::mod_hud::VanillaElement::Crosshair));
+}
+
+/// A watched mod's GUI scale draws while the mod renews it, and disabling the mod ends it.
+#[test]
+fn a_watched_mods_gui_scale_lasts_while_renewed() {
+    let toggled = "call $pressed if i32.const 32 i32.const 32 i32.load i32.eqz i32.store end \
+                   i32.const 32 i32.load if call $rescale end";
+    let mut watched = watch(&hud_guest("call $hello", toggled), hud());
+    let (app, root, component) = (&mut watched.app, &watched.root, &watched.component);
+    let scale = |app: &App| {
+        let presentation = app.world().resource::<UiPresentationResource>();
+        presentation.effective_gui_scale([1280, 720])
+    };
+    assert_idles(app, "the untouched guest");
+    let native = scale(app);
+    for expected in [1.5, native, 1.5] {
+        press(app);
+        assert_eq!(frame(app), (true, true), "scale {expected}");
+        assert_eq!(scale(app), expected);
+        assert_idles(app, "a renewed scale");
+    }
+    selection::disable(root.path(), component, "disable".into()).unwrap();
+    let cleared = until(app, "the disabled mod's scale ends", |app| {
+        scale(app) == native
+    });
+    assert_eq!(cleared, (true, true));
 }
 
 /// Opening and closing a watched mod's panel each mark the presentation.

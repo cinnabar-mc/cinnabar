@@ -52,6 +52,7 @@ done
             |line| line.trim() == "ready",
             "console fixture".into(),
             None,
+            None,
             SAVE_BUDGET,
         )
         .expect("spawn");
@@ -119,6 +120,7 @@ fn launch_recorded(
             ready: |line| line.trim() == "ready",
             label: "hook fixture".into(),
             on_exit: Some(Box::new(move |ending| lock(&recorded).push(ending))),
+            tap: None,
         },
         cancel,
     );

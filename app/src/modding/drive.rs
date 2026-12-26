@@ -29,6 +29,7 @@ pub(super) struct ModObservation<'w, 's> {
     native_camera: Local<'s, native_camera::NativeCamera>,
     bindings: Local<'s, bindings::Bindings>,
     input_settings: Option<Res<'w, client_state::RuntimeSettings>>,
+    local_worlds: Option<Res<'w, client_shell::local_worlds::LocalWorlds>>,
     #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
     pointer_isolation: Option<ResMut<'w, crate::developer_control::cursor_isolation::Isolation>>,
 }
@@ -73,6 +74,7 @@ pub(super) fn drive_mod(
         mut native_camera,
         mut bindings,
         input_settings,
+        local_worlds,
         #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
         mut pointer_isolation,
     } = observation;
@@ -159,6 +161,7 @@ pub(super) fn drive_mod(
                     .and_then(|effects| effects.view_tilt)
                     .map(native_camera::view_tilt),
             );
+            camera.set_hand_motion(None);
             native_camera.apply(
                 camera,
                 gameplay.view.as_deref_mut(),
@@ -209,6 +212,7 @@ pub(super) fn drive_mod(
             camera.set_mod_perspective(None);
             camera.set_view_yaw_offset(None);
             camera.set_view_tilt(None);
+            camera.set_hand_motion(None);
             native_camera.apply(
                 camera,
                 gameplay.view.as_deref_mut(),
@@ -373,6 +377,11 @@ pub(super) fn drive_mod(
             }
         }
     }
+    local_terrain::offer(
+        &mut extension.hosts,
+        local_worlds.as_deref(),
+        gameplay.session.as_deref(),
+    );
     multi::run_frame_callbacks(
         &mut extension.hosts,
         multi::FrameInput {
@@ -646,6 +655,7 @@ pub(super) fn drive_mod(
                 .or_else(|| native_effects.and_then(|effects| effects.view_tilt))
                 .map(native_camera::view_tilt),
         );
+        camera.set_hand_motion(merged.hand_motion.map(native_camera::hand_motion));
         native_camera.apply(
             &mut camera,
             gameplay.view.as_deref_mut(),
@@ -676,6 +686,7 @@ pub(super) fn drive_mod(
         label_changed
             | mod_ui.set_hud_surfaces(extension.hud_surfaces())
             | mod_ui.set_hidden_hud_elements(extension.hosts.hidden_hud_elements())
+            | mod_ui.set_gui_scale(extension.hosts.gui_scale())
     });
     let mod_presentation = extension.hosts.merged_presentation();
     if let Some(style) = actor_style.as_mut()

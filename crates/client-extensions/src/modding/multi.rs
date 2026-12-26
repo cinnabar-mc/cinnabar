@@ -34,6 +34,8 @@ pub struct ModHosts {
     label_metrics: Option<std::sync::Arc<LabelWidths>>,
     /// Teleport-handler fuel left in this frame.
     teleport_fuel: u64,
+    /// Chat-message-handler fuel left in this frame.
+    chat_message_fuel: u64,
 }
 
 /// Measures `measure-text` widths with the presenter's label metrics.
@@ -190,6 +192,7 @@ impl ModHosts {
             presentation: Default::default(),
             label_metrics: None,
             teleport_fuel: mod_api::TOTAL_TELEPORT_HANDLER_FUEL,
+            chat_message_fuel: mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL,
         }
     }
 
@@ -212,6 +215,7 @@ impl ModHosts {
             .collect();
         self.budget.schedule_frames(&runnable);
         self.teleport_fuel = mod_api::TOTAL_TELEPORT_HANDLER_FUEL;
+        self.chat_message_fuel = mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL;
         for index in 0..self.host_count() {
             self.host_mut(index).begin_frame();
         }
@@ -304,6 +308,11 @@ impl ModHosts {
         self.hosts.iter().fold(Default::default(), |hidden, host| {
             hidden.union(host.hidden_hud_elements())
         })
+    }
+
+    /// The GUI scale of the earliest active mod setting one; none keeps the player's.
+    pub fn gui_scale(&self) -> Option<f32> {
+        self.hosts.iter().find_map(ModHost::gui_scale)
     }
 
     /// Consumes a collection containing exactly one host when its runtime is removed.
@@ -807,6 +816,7 @@ pub struct Merged {
     pub perspective: Option<mod_api::native_camera::Perspective>,
     pub view_scale: Option<[f32; 2]>,
     pub view_tilt: Option<mod_api::native_camera::ViewTilt>,
+    pub hand_motion: Option<mod_api::native_camera::HandMotion>,
     pub delta: Option<CameraDelta>,
     pub time_override: Option<u32>,
     pub weather_override: Option<[f32; 2]>,
@@ -872,6 +882,10 @@ impl Merged {
         self.perspective = self.perspective.or(host.camera_perspective());
         self.view_scale = self.view_scale.or(host.camera_view_scale());
         self.view_tilt = self.view_tilt.or(host.camera_view_tilt());
+        self.hand_motion = match (self.hand_motion, host.camera_hand_motion()) {
+            (Some(earlier), Some(later)) => Some(earlier.or(later)),
+            (earlier, later) => earlier.or(later),
+        };
         self.time_override = self.time_override.or(host.time_override());
         self.weather_override = self.weather_override.or(host.weather_override());
         self.fog_suppression = self.fog_suppression.union(host.fog_suppression());

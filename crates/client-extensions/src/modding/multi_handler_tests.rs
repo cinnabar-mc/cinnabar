@@ -235,9 +235,9 @@ fn chat_send_handlers(bodies: &[(&str, &str)]) -> ModHosts {
 fn chat_cancellation_is_sticky_across_components() {
     let mut hosts = chat_send_handlers(&[("", "i32.const 1"), ("", "i32.const 0")]);
     assert!(hosts.has_chat_send_handlers());
-    assert!(!hosts.handle_chat_send("/fixture"));
+    assert!(!hosts.handle_chat_send("/fixture", true));
     let mut hosts = chat_send_handlers(&[("unreachable", "i32.const 1"), ("", "local.get 2")]);
-    assert!(hosts.handle_chat_send("/fixture"));
+    assert!(hosts.handle_chat_send("/fixture", true));
     assert!(!hosts.host(0).is_active());
 }
 
@@ -249,10 +249,10 @@ fn chat_send_handler_budget_is_renewed_for_each_line() {
     let mut bodies = vec![("(loop $forever br $forever)", "i32.const 1"); runaway_count];
     bodies.push(("", "i32.const 1"));
     let mut hosts = chat_send_handlers(&bodies);
-    assert!(hosts.handle_chat_send("first"));
+    assert!(hosts.handle_chat_send("first", true));
     assert!((0..runaway_count).all(|index| !hosts.host(index).is_active()));
     assert!(hosts.host(runaway_count).has_chat_send_handler());
-    assert!(!hosts.handle_chat_send("second"));
+    assert!(!hosts.handle_chat_send("second", true));
 }
 
 /// Runs one frame without observations and returns the mods it reports as failed.
@@ -285,11 +285,77 @@ fn frame_failures(hosts: &mut ModHosts) -> Vec<usize> {
 #[test]
 fn the_next_frame_reports_a_mod_its_handler_stopped_once() {
     let mut hosts = chat_send_handlers(&[("", "local.get 2"), ("unreachable", "i32.const 1")]);
-    assert!(hosts.handle_chat_send("/fixture"));
+    assert!(hosts.handle_chat_send("/fixture", true));
     assert_eq!(frame_failures(&mut hosts), [1]);
     assert!(frame_failures(&mut hosts).is_empty());
 
     let mut hosts = teleport_handlers(&[["f32.const nan", "f32.const 0"]]);
     hosts.handle_teleport(teleport());
     assert_eq!(frame_failures(&mut hosts), [0]);
+}
+
+/// Chat-message handlers whose bodies may edit the text bytes and the cancellation flag.
+fn chat_message_handlers(bodies: &[&str]) -> ModHosts {
+    handlers(
+        bodies
+            .iter()
+            .map(|&body| {
+                (
+                    include_str!("../../../mod-host/src/tests/chat_message.wat"),
+                    vec![("$BODY", body)],
+                    ModGrants {
+                        chat: true,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
+/// One received row before any handler runs.
+fn incoming_chat() -> mod_host::ChatMessageContext {
+    mod_host::ChatMessageContext {
+        kind: mod_host::ChatLineKind::Whisper,
+        source: Some("Alex".into()),
+        text: "a\nb".into(),
+        cancelled: false,
+    }
+}
+
+#[test]
+fn chat_message_handlers_chain_rewrites_and_cannot_undo_cancellation() {
+    let mut hosts = chat_message_handlers(&[
+        "local.get $text i32.const 65 i32.store8 i32.const 1 local.set $cancelled",
+        "unreachable",
+        "local.get $cancelled i32.eqz if unreachable end
+         local.get $text local.get $text i32.load8_u i32.const 1 i32.add i32.store8
+         i32.const 0 local.set $cancelled",
+    ]);
+    let handled = hosts.handle_chat_message(incoming_chat());
+    assert_eq!(handled.text, "B\nb");
+    assert!(handled.cancelled);
+    assert_eq!(handled.kind, incoming_chat().kind);
+    assert_eq!(handled.source, incoming_chat().source);
+    assert!(hosts.host(2).has_chat_message_handler());
+    assert_eq!(frame_failures(&mut hosts), [1]);
+}
+
+#[test]
+fn exhausted_chat_message_budget_keeps_prior_rewrites_and_skips_until_next_frame() {
+    let calls = (mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL / mod_api::CHAT_MESSAGE_HANDLER_CALL_FUEL)
+        as usize;
+    let mut bodies = vec!["(loop $forever br $forever)"; calls];
+    bodies[0] = "local.get $text i32.const 65 i32.store8";
+    bodies.push("i32.const 1 local.set $cancelled");
+    let mut hosts = chat_message_handlers(&bodies);
+    let handled = hosts.handle_chat_message(incoming_chat());
+    assert_eq!(handled.text, "A\nb");
+    assert!(!handled.cancelled);
+    assert!((1..calls).all(|i| !hosts.host(i).is_active()));
+    assert!(hosts.host(calls).has_chat_message_handler());
+    assert!(!hosts.has_chat_message_handlers());
+    assert_eq!(hosts.handle_chat_message(incoming_chat()), incoming_chat());
+    hosts.begin_frame();
+    assert!(hosts.handle_chat_message(incoming_chat()).cancelled);
 }

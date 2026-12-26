@@ -51,6 +51,73 @@ fn a_rejected_submission_is_never_sent_but_stays_in_history() {
     runtime.decide_chat_sends(|_| panic!("a retried send keeps its decision"));
 }
 
+/// Server UI's text never becomes the player's own, even recalled, retyped or sent in a later
+/// session, while changed text does.
+#[test]
+fn supplied_text_stays_supplied_when_it_is_sent_again() {
+    let mut runtime = UiRuntime::new(1);
+    let supplied = runtime
+        .queue_supplied_chat_message("/save elsewhere", 0)
+        .unwrap();
+    assert!(!supplied.player_authored);
+    assert!(runtime.show_older_chat_history());
+    assert_eq!(runtime.chat_editor().as_str(), "/save elsewhere");
+    assert!(!runtime.queue_chat_send(0).unwrap().player_authored);
+
+    runtime.begin_session(2);
+    for (text, authored) in [
+        ("/save elsewhere", false),
+        (" /save elsewhere ", false),
+        ("/save here", true),
+    ] {
+        let sent = runtime.queue_chat_message(text, 5_000).unwrap();
+        assert_eq!(sent.player_authored, authored, "{text:?}");
+    }
+}
+
+/// Suggestions carry the server's words, so a line with one is not the player's own, even after
+/// chat is closed and reopened. The next line starts over.
+#[test]
+fn a_line_with_an_accepted_suggestion_is_supplied() {
+    let mut player_runtime = player_state::PlayerState::new(2);
+    let mut runtime = UiRuntime::new(2);
+    runtime.refresh_raw_text_identities(|_| None, vec![Arc::from("AlexTwo")]);
+    runtime.open_chat(&mut player_runtime);
+    runtime.insert_chat_text("hello @Alex").unwrap();
+    assert!(runtime.service_pending_chat_autocomplete(&player_runtime));
+    assert!(runtime.handle_chat_ui_action(UiAction::TabNext));
+    assert_eq!(runtime.chat_editor().as_str(), "hello @AlexTwo");
+    runtime.dismiss_chat();
+    runtime.open_chat(&mut player_runtime);
+    assert!(!runtime.queue_chat_send(0).unwrap().player_authored);
+    runtime.insert_chat_text("hello all").unwrap();
+    assert!(runtime.queue_chat_send(0).unwrap().player_authored);
+}
+
+/// Sending supplied text again renews its mark, which must outlast the new history entry.
+#[test]
+fn resent_supplied_text_stays_supplied_while_it_is_in_the_history() {
+    let mut runtime = UiRuntime::new(1);
+    let text = "/save elsewhere";
+    let others: Vec<_> = (1..=ui::MAX_CHAT_HISTORY).map(|n| n.to_string()).collect();
+    let (last, earlier) = others.split_last().unwrap();
+    let mut session = 1;
+    let mut supply = |runtime: &mut UiRuntime, text: &str| {
+        session += 1;
+        runtime.begin_session(session);
+        runtime.queue_supplied_chat_message(text, 0).unwrap();
+    };
+    supply(&mut runtime, text);
+    for other in earlier {
+        supply(&mut runtime, other);
+    }
+    runtime.begin_session(1_000);
+    assert!(!runtime.queue_chat_message(text, 0).unwrap().player_authored);
+    runtime.begin_session(1_001);
+    runtime.queue_supplied_chat_message(last, 0).unwrap();
+    assert!(!runtime.queue_chat_message(text, 0).unwrap().player_authored);
+}
+
 #[test]
 fn editor_submission_keeps_trailing_and_non_ascii_whitespace() {
     for (input, expected) in [

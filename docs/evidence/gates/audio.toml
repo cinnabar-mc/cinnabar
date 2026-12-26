@@ -113,6 +113,20 @@ summary = "Cave mood and Nether addition intervals and baby pitch are unmeasured
 closes_when = "Native values replace them."
 
 [[gap]]
+id = "audio-actor-ambient-rules"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/systems/actor_ambience.rs"]
+summary = "Actor ambient calls ignore species rules, such as a tamed cat's purr or an angry wolf's growl, and the pack's sound variants, play from the feet instead of the head, count any water in the head's cell as covering it, look up event names native does not know, and restart their timer only when a synced value changes."
+closes_when = "Each species, variant, position, water level, unknown name and repeated update matches native."
+
+[[gap]]
+id = "audio-actor-ambient-comparison"
+kind = "unverified"
+paths = ["crates/client-audio/src/audio/systems/actor_ambience.rs", "crates/client-audio/src/audio/engine/tests/actor_ambience.rs"]
+summary = "Actor ambient timing, pausing, and water, air and baby calls have no side-by-side retail comparison, including a baby whose pack has no ambient.baby."
+closes_when = "The same scenarios match on retail and Cinnabar."
+
+[[gap]]
 id = "audio-underwater-detection"
 kind = "defect"
 paths = ["crates/client-audio/src/audio/systems/ambience.rs"]

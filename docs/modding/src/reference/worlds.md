@@ -4,6 +4,35 @@
 
 A world names the host imports and guest exports of a component. Included worlds are expanded below. Each imported interface documents its own grants.
 
+<a id="chat-message-handler"></a>
+
+## chat-message-handler
+
+See `sound-handler` for the shared handler contract.
+
+### Imports
+
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
+
+### Exports
+
+<a id="chat-message-handler-handle-chat-message"></a>
+
+### `handle-chat-message`
+
+```wit
+handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+```
+
+One call per received row, before the HUD and chat history show it. Rows with more than
+`MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+instead of the shared limits.
+
+Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
+
+
 <a id="chat-send-handler"></a>
 
 ## chat-send-handler
@@ -44,6 +73,7 @@ Experimental developer contract; no WASI or ambient operating-system access.
 - [cinnabar:world-draw/masks@0.2.0](world-draw-masks.md)
 - [cinnabar:world-draw/assets@0.2.0](world-draw-assets.md)
 - [cinnabar:extension/terrain@0.1.0](terrain.md)
+- [cinnabar:extension/local-terrain@0.1.0](local-terrain.md)
 - [cinnabar:extension/player-state@0.1.0](player-state.md)
 - [cinnabar:session/items@0.1.0](session-items.md)
 - [cinnabar:extension/inventory@0.1.0](inventory.md)
@@ -61,6 +91,7 @@ Experimental developer contract; no WASI or ambient operating-system access.
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
@@ -108,6 +139,7 @@ Existing player-mod components remain supported and do not claim filter ownershi
 - [cinnabar:world-draw/masks@0.2.0](world-draw-masks.md)
 - [cinnabar:world-draw/assets@0.2.0](world-draw-assets.md)
 - [cinnabar:extension/terrain@0.1.0](terrain.md)
+- [cinnabar:extension/local-terrain@0.1.0](local-terrain.md)
 - [cinnabar:extension/player-state@0.1.0](player-state.md)
 - [cinnabar:extension/inventory@0.1.0](inventory.md)
 - [cinnabar:extension/item-use@0.1.0](item-use.md)
@@ -124,6 +156,7 @@ Existing player-mod components remain supported and do not claim filter ownershi
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
@@ -311,6 +344,7 @@ UI callbacks. A component needing fewer composes its own world from `player-mod`
 - [cinnabar:world-draw/masks@0.2.0](world-draw-masks.md)
 - [cinnabar:world-draw/assets@0.2.0](world-draw-assets.md)
 - [cinnabar:extension/terrain@0.1.0](terrain.md)
+- [cinnabar:extension/local-terrain@0.1.0](local-terrain.md)
 - [cinnabar:extension/player-state@0.1.0](player-state.md)
 - [cinnabar:extension/inventory@0.1.0](inventory.md)
 - [cinnabar:extension/item-use@0.1.0](item-use.md)
@@ -327,6 +361,7 @@ UI callbacks. A component needing fewer composes its own world from `player-mod`
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
@@ -542,6 +577,22 @@ next `frame`, where host imports are available.
 
 Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
 
+<a id="handled-player-mod-handle-chat-message"></a>
+
+### `handle-chat-message`
+
+```wit
+handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+```
+
+One call per received row, before the HUD and chat history show it. Rows with more than
+`MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+instead of the shared limits.
+
+Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
+
 
 <a id="packet-handler"></a>
 
@@ -694,6 +745,7 @@ a built component keeps working. `init` and `frame` stay required.
 - [cinnabar:world-draw/masks@0.2.0](world-draw-masks.md)
 - [cinnabar:world-draw/assets@0.2.0](world-draw-assets.md)
 - [cinnabar:extension/terrain@0.1.0](terrain.md)
+- [cinnabar:extension/local-terrain@0.1.0](local-terrain.md)
 - [cinnabar:extension/player-state@0.1.0](player-state.md)
 - [cinnabar:extension/inventory@0.1.0](inventory.md)
 - [cinnabar:extension/item-use@0.1.0](item-use.md)
@@ -710,6 +762,7 @@ a built component keeps working. `init` and `frame` stay required.
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)

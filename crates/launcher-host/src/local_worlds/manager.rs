@@ -16,7 +16,7 @@ use launcher::local_worlds::{
 use crate::lifecycle::children::{self, ExitHookGuard};
 
 use super::{
-    Cancel, CancelHandle, cancel_pair, lock,
+    Cancel, CancelHandle, LocalTerrain, cancel_pair, lock,
     process::{HostGrant, Instance, Runner, SAVE_BUDGET, StartSpec},
     provision::Provisioner,
     store::Store,
@@ -85,6 +85,7 @@ struct Inner {
     /// Read by each start; see [`Manager::set_host`].
     host: Mutex<Host>,
     host_changed: Condvar,
+    local_terrain: LocalTerrain,
     player_name: Mutex<String>,
     /// Starts that have waited on a loading host, so tests can publish it mid-wait.
     #[cfg(test)]
@@ -152,6 +153,7 @@ impl Manager {
                 host_wait: parts.host_wait,
                 host: Mutex::default(),
                 host_changed: Condvar::new(),
+                local_terrain: LocalTerrain::default(),
                 player_name: Mutex::default(),
                 #[cfg(test)]
                 host_waits: Default::default(),
@@ -541,6 +543,7 @@ impl Manager {
             view_distance,
             options_unapplied: false,
             host_xuid: None,
+            local_terrain: self.inner.local_terrain.clone(),
         };
         let started = self.background(move |manager| {
             manager.start(&spec, &cancel, generation, after);
@@ -590,6 +593,7 @@ impl Manager {
                         view_distance: spec.view_distance,
                         options_unapplied,
                         host_xuid: host_xuid.clone(),
+                        local_terrain: spec.local_terrain.clone(),
                     };
                     let started = self
                         .inner
@@ -826,6 +830,11 @@ impl Manager {
         let (sender, receiver) = crossbeam_channel::bounded(1);
         lock(&self.inner.subscribers).push(sender);
         receiver
+    }
+
+    /// Access to the open world's blocks, which never waits on the lifecycle.
+    pub fn local_terrain(&self) -> &LocalTerrain {
+        &self.inner.local_terrain
     }
 
     fn set_state(&self, life: &mut Life, state: WorldState) {

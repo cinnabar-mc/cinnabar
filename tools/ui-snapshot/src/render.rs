@@ -674,6 +674,7 @@ fn png_fixture(
                         screen.scroll(120.0, true);
                     } else if step == 1 {
                         messages.push_back(ui::ChatMessage {
+                            display_text: None,
                             fifo_sequence: messages.back().map_or(1, |row| row.fifo_sequence + 1),
                             received_millis: 0,
                             kind: ui::ChatMessageKind::System,

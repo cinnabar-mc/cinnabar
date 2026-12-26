@@ -30,7 +30,7 @@ use render_scene::{
     shaderpack::{ShaderPackFarTerrain, ShaderPackStatus},
 };
 
-use crate::session::SessionController;
+use crate::session::{LOCAL_IDENTITY, SessionController};
 use session_world::ClientWorld;
 
 #[cfg(test)]
@@ -473,7 +473,7 @@ pub(crate) fn feed_far_terrain(
             Some((destination, level, dimension, _)) => {
                 if let Some(level) = level {
                     far.cache.begin_visit(destination, level, dimension);
-                } else if destination.starts_with("local:") {
+                } else if destination.starts_with(LOCAL_IDENTITY) {
                     // The launcher supplies a stable local-world ID independently of StartGame.
                     far.cache.begin_visit(destination, 0, dimension);
                 } else {

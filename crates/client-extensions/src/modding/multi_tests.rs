@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "gui_scale_tests.rs"]
+mod gui_scale;
 #[path = "scroll_tests.rs"]
 mod scroll;
 

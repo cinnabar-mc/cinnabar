@@ -36,6 +36,7 @@ const APPENDICES: &[(&str, &str)] = &[
     ("Build a paired mod", "paired-mods"),
     ("Paired project reference", "paired-projects"),
     ("Terrain reads", "terrain"),
+    ("Local world terrain", "local-terrain"),
     ("World drawing helpers", "drawing-helpers"),
     ("Block geometry and mesh clipping", "block-geometry"),
     ("Drawing materials", "drawing-materials"),

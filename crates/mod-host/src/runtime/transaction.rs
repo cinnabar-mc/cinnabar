@@ -20,6 +20,7 @@ impl State {
             hud: self.hud.transaction(),
             presentation: self.presentation.transaction(),
             facts: self.facts.transaction(),
+            files: self.files.transaction(),
             pending: None,
             writes: 0,
             grants: self.grants.clone(),
@@ -82,6 +83,7 @@ impl State {
         state.touch.begin_callback();
         state.presentation.begin();
         state.facts.begin();
+        state.files.begin();
         let now = chrono::Local::now();
         state.clock = Some(cinnabar::extension::clock::LocalTime {
             unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0),
@@ -108,6 +110,7 @@ impl State {
             hud,
             presentation,
             facts,
+            files,
             pending,
             writes: _,
             grants: _,
@@ -160,6 +163,7 @@ impl State {
             .accept(environment, self.exclusive.environment);
         self.player_state.accept_reads(player_state);
         self.facts.accept_reads(facts);
+        self.files.accept(files);
         // Drawing owns both tokens and staging, and must reconcile current actor lifetimes.
         self.render.accept(render);
         if !current_frame && let Some(screens) = &mut pending_screens {
@@ -169,6 +173,7 @@ impl State {
         if current_frame {
             self.motion.pending_jump = motion.pending_jump;
             self.motion.pending_jump_cancel = motion.pending_jump_cancel;
+            self.camera_policy.pending_hand_motion = camera_policy.pending_hand_motion;
             if !self.exclusive.camera {
                 self.pending_camera = pending_camera;
                 self.camera_policy = camera_policy;
@@ -209,6 +214,8 @@ pub(super) fn commit_frame_outputs(store: &mut Store<State>, drawing_committed: 
         .then_some(state.camera_policy.pending_perspective)
         .flatten();
     state.camera_policy.committed_view_tilt = state.camera_policy.pending_view_tilt;
+    state.camera_policy.committed_hand_motion = state.camera_policy.pending_hand_motion;
+    state.presentation.commit_frame();
     state.item_use_policy.commit(state.snapshot.is_some());
     state.camera_delta = state.pending_camera.take();
     state.exclusive.camera_claimed = state.camera_output();
@@ -234,6 +241,7 @@ fn commit_event_outputs(state: &mut State, drawing_committed: bool) {
     state.presentation.commit();
     state.controls.commit();
     state.touch.commit();
+    state.files.commit();
     state.packet_link.commit();
     state.inventory.commit();
     state.environment.commit();

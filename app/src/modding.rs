@@ -37,12 +37,14 @@ pub(crate) mod anchors;
 pub(crate) mod bindings;
 pub(crate) mod block_geometry;
 mod block_search;
+mod chat_handler;
 pub(crate) mod drawing_policy;
 mod drive;
 
 use drive::drive_mod;
 mod environment_loader;
 mod library;
+mod local_terrain;
 mod marketplace;
 mod native_camera;
 mod native_input;
@@ -498,6 +500,7 @@ fn configure_systems(app: &mut App, watching: bool) {
             .before(ClientFrameSet::UiPublication),
     );
     fullbright::configure(app);
+    local_terrain::configure(app);
     terrain_surfaces::configure(app);
     app.init_resource::<crate::item_use::ModItemUsePolicy>()
         .init_resource::<ModCueFeed>()
@@ -546,6 +549,8 @@ fn begin_mod_frame(
     gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
+    // Kept here because removing the last mod also removes `ModRuntime`.
+    file_lane: Local<mod_host::FileLane>,
 ) {
     if drawing.needs_targets() {
         drawing.targets(
@@ -576,11 +581,9 @@ fn begin_mod_frame(
             .filter(|_| needs_targets)
             .map(render_scene::mod_scene::mask_targets)
             .unwrap_or_default();
-        for index in 0..extension.hosts.host_count() {
-            extension
-                .hosts
-                .host_mut(index)
-                .publish_mask_targets(&targets);
+        for host in extension.hosts.iter_mut() {
+            host.publish_mask_targets(&targets);
+            host.set_file_lane(&file_lane);
         }
         extension.hosts.begin_frame();
     }

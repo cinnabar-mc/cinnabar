@@ -84,6 +84,7 @@ pub(super) struct Exports {
     sound_handler: Option<Handler<crate::SoundContext>>,
     teleport_handler: Option<Handler<crate::TeleportContext>>,
     chat_send_handler: Option<Handler<crate::ChatSendContext>>,
+    chat_message_handler: Option<Handler<crate::ChatMessageContext>>,
 }
 
 impl Exports {
@@ -101,6 +102,11 @@ impl Exports {
         check_result::<(crate::ChatSendContext,), (crate::ChatSendContext,)>(
             pre,
             "handle-chat-send",
+            false,
+        )?;
+        check_result::<(crate::ChatMessageContext,), (crate::ChatMessageContext,)>(
+            pre,
+            "handle-chat-message",
             false,
         )?;
         check_result::<(super::ActionFrame,), (super::ActionVerdict,)>(pre, "filter-actions", false)
@@ -127,6 +133,7 @@ impl Exports {
                 sound_handler: typed(store, instance, "handle-sound")?,
                 teleport_handler: typed(store, instance, "handle-teleport")?,
                 chat_send_handler: typed(store, instance, "handle-chat-send")?,
+                chat_message_handler: typed(store, instance, "handle-chat-message")?,
             },
         ))
     }
@@ -144,6 +151,11 @@ impl Exports {
     /// Whether this component explicitly exports `handle-chat-send`.
     pub(super) fn has_chat_send_handler(&self) -> bool {
         self.chat_send_handler.is_some()
+    }
+
+    /// Whether this component explicitly exports `handle-chat-message`.
+    pub(super) fn has_chat_message_handler(&self) -> bool {
+        self.chat_message_handler.is_some()
     }
 
     /// Calls `handle-sound` without publishing ordinary frame output.
@@ -180,6 +192,20 @@ impl Exports {
             store,
             ctx,
             "handle-chat-send",
+        )
+    }
+
+    /// Calls `handle-chat-message` without publishing ordinary frame output.
+    pub(super) fn handle_chat_message(
+        &self,
+        store: &mut Store<State>,
+        ctx: crate::ChatMessageContext,
+    ) -> Result<crate::ChatMessageContext> {
+        call_handler(
+            self.chat_message_handler.as_ref(),
+            store,
+            ctx,
+            "handle-chat-message",
         )
     }
 
@@ -236,6 +262,7 @@ impl Exports {
             || self.has_sound_handler()
             || self.has_teleport_handler()
             || self.has_chat_send_handler()
+            || self.has_chat_message_handler()
     }
 
     pub(super) fn event(&self, store: &mut Store<State>, event: &ModEvent) -> Result<()> {

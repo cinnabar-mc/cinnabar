@@ -1,11 +1,30 @@
 //! Import-free event handlers: each call receives a context and returns it changed.
 use super::*;
-use crate::{ChatSendContext, SoundContext, TeleportContext, TeleportRotation};
+use crate::{ChatMessageContext, ChatSendContext, SoundContext, TeleportContext, TeleportRotation};
+
+/// What one handler call may spend.
+struct CallLimits {
+    fuel: u64,
+    /// Bytes the host copies from the returned context, which costs the guest no fuel.
+    result_bytes: usize,
+}
+
+/// Limits of events whose contexts are small.
+const EVENT_LIMITS: CallLimits = CallLimits {
+    fuel: mod_api::HANDLER_CALL_FUEL,
+    result_bytes: mod_api::MAX_HANDLER_RESULT_BYTES,
+};
+/// The server chooses how long a received row is, so a mod must afford the largest one offered.
+const CHAT_MESSAGE_LIMITS: CallLimits = CallLimits {
+    fuel: mod_api::CHAT_MESSAGE_HANDLER_CALL_FUEL,
+    result_bytes: mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES,
+};
 
 // A context returned unchanged always fits, even re-encoded as UTF-16.
 const _: () = assert!(
     mod_api::MAX_HANDLER_RESULT_BYTES >= 2 * ui::MAX_CHAT_INPUT_BYTES
         && mod_api::MAX_HANDLER_RESULT_BYTES >= 2 * mod_api::MAX_SOUND_NAME_BYTES
+        && mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES >= 2 * 2 * mod_api::MAX_CHAT_MESSAGE_BYTES
 );
 
 impl Instance {
@@ -30,9 +49,17 @@ impl Instance {
             && self.exports.has_chat_send_handler()
     }
 
+    /// Only running, chat-authorized components exporting `handle-chat-message` receive rows.
+    pub(crate) fn has_chat_message_handler(&self) -> bool {
+        self.status == InstanceStatus::Running
+            && self.store.data().grants.chat
+            && self.exports.has_chat_message_handler()
+    }
+
     /// Returns the incoming sound with only `cancelled` taken from the handler; once
     /// cancelled, a sound stays cancelled.
     pub(crate) fn handle_sound(&mut self, ctx: SoundContext) -> Result<SoundContext> {
+        self.last_fuel = 0;
         anyhow::ensure!(self.has_sound_handler(), "sound handler authority denied");
         anyhow::ensure!(
             ctx.name.len() <= mod_api::MAX_SOUND_NAME_BYTES
@@ -42,8 +69,9 @@ impl Instance {
                     .is_none_or(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite()),
             "invalid sound context"
         );
-        let returned =
-            self.run_handler(|exports, store| exports.handle_sound(store, ctx.clone()))?;
+        let returned = self.run_handler(EVENT_LIMITS, |exports, store| {
+            exports.handle_sound(store, ctx.clone())
+        })?;
         Ok(SoundContext {
             cancelled: ctx.cancelled || returned.cancelled,
             ..ctx
@@ -53,11 +81,14 @@ impl Instance {
     /// Returns the incoming move with only `rotation` taken from the handler; a replacement
     /// must be finite with pitch within 90 degrees, while the incoming rotation always passes.
     pub(crate) fn handle_teleport(&mut self, ctx: TeleportContext) -> Result<TeleportContext> {
+        self.last_fuel = 0;
         anyhow::ensure!(
             self.has_teleport_handler(),
             "teleport handler authority denied"
         );
-        let returned = self.run_handler(|exports, store| exports.handle_teleport(store, ctx))?;
+        let returned = self.run_handler(EVENT_LIMITS, |exports, store| {
+            exports.handle_teleport(store, ctx)
+        })?;
         // The server's rotation may lie outside the replacement bounds; passing it through
         // unchanged is never the component's fault.
         if returned.rotation != ctx.rotation && !valid_rotation(&returned.rotation) {
@@ -72,15 +103,62 @@ impl Instance {
     }
 
     /// Returns the incoming line with only `cancelled` taken from the handler; once
-    /// cancelled, a line stays cancelled.
-    pub(crate) fn handle_chat_send(&mut self, ctx: ChatSendContext) -> Result<ChatSendContext> {
+    /// cancelled, a line stays cancelled. The component that cancels a line the player wrote
+    /// may open the folder it names.
+    pub(crate) fn handle_chat_send(
+        &mut self,
+        ctx: ChatSendContext,
+        player_authored: bool,
+    ) -> Result<ChatSendContext> {
+        self.last_fuel = 0;
         anyhow::ensure!(
             self.has_chat_send_handler(),
             "chat-send handler authority denied"
         );
-        let returned =
-            self.run_handler(|exports, store| exports.handle_chat_send(store, ctx.clone()))?;
+        let returned = self.run_handler(EVENT_LIMITS, |exports, store| {
+            exports.handle_chat_send(store, ctx.clone())
+        })?;
+        if returned.cancelled && !ctx.cancelled {
+            let state = self.store.data_mut();
+            let commands = if player_authored {
+                &state.grants.files[..]
+            } else {
+                &[]
+            };
+            state.files.name_folder(&ctx.text, commands);
+        }
         Ok(ChatSendContext {
+            cancelled: ctx.cancelled || returned.cancelled,
+            ..ctx
+        })
+    }
+
+    /// Returns the incoming row with only `text` and `cancelled` taken from the handler; once
+    /// cancelled, a row stays cancelled.
+    pub(crate) fn handle_chat_message(
+        &mut self,
+        ctx: ChatMessageContext,
+    ) -> Result<ChatMessageContext> {
+        self.last_fuel = 0;
+        anyhow::ensure!(
+            self.has_chat_message_handler(),
+            "chat-message handler authority denied"
+        );
+        anyhow::ensure!(
+            ChatMessageContext::accepts(ctx.source.as_deref(), &ctx.text),
+            "oversized chat message context"
+        );
+        let returned = self.run_handler(CHAT_MESSAGE_LIMITS, |exports, store| {
+            exports.handle_chat_message(store, ctx.clone())
+        })?;
+        if returned.text.len() > mod_api::MAX_CHAT_MESSAGE_BYTES {
+            return Err(self.stop_handler(anyhow::anyhow!(
+                "replacement chat text exceeds {} bytes",
+                mod_api::MAX_CHAT_MESSAGE_BYTES
+            )));
+        }
+        Ok(ChatMessageContext {
+            text: returned.text,
             cancelled: ctx.cancelled || returned.cancelled,
             ..ctx
         })
@@ -99,17 +177,15 @@ impl Instance {
         error
     }
 
-    /// Runs one handler call within `HANDLER_CALL_FUEL` and `MAX_HANDLER_RESULT_BYTES`, refusing
-    /// host imports; a trap quarantines the component.
+    /// Runs one handler call within its limits, refusing host imports; a trap or an oversized
+    /// result quarantines the component.
     fn run_handler<R>(
         &mut self,
+        CallLimits { fuel, result_bytes }: CallLimits,
         call: impl FnOnce(&exports::Exports, &mut Store<State>) -> Result<R>,
     ) -> Result<R> {
-        self.last_fuel = 0;
-        let fuel = mod_api::HANDLER_CALL_FUEL;
         crate::execution::arm(&mut self.store, fuel, false)?;
-        self.store
-            .set_hostcall_fuel(mod_api::MAX_HANDLER_RESULT_BYTES);
+        self.store.set_hostcall_fuel(result_bytes);
         self.store.call_hook(|_, hook| {
             anyhow::ensure!(
                 !matches!(hook, wasmtime::CallHook::CallingHost),

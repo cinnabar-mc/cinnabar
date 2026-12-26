@@ -67,7 +67,7 @@ impl Lighting {
         *failed_section = None;
         let retired = (
             std::mem::take(&mut revisions.entries),
-            std::mem::take(store),
+            store.take_resident(),
             std::mem::take(sections),
             std::mem::take(jobs),
             std::mem::take(in_flight_batches),

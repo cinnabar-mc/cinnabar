@@ -1,8 +1,8 @@
 # Terrain reads
 
 [Personal mods](personal-mods.md) with the default-denied `terrain` grant can call
-`terrain.read-region`, `terrain.find-blocks`, `terrain.list-columns` and
-`terrain.read-column`, and read local pose from
+`terrain.read-region`, `terrain.read-region-light`, `terrain.find-blocks`,
+`terrain.list-columns` and `terrain.read-column`, and read local pose from
 `gameplay.read-frame` and `gameplay.read-camera`. Actor reads
 need their own grants. Screens suspend region reads and block searches, not column
 reads. Limits are `MAX_TERRAIN_*` in
@@ -10,8 +10,8 @@ reads. Limits are `MAX_TERRAIN_*` in
 
 ## Query lifecycle
 
-A query has inclusive minimum, exclusive maximum and requested collision/selection
-geometry (either, both or neither). Extents and distance from the player's feet
+A region has an inclusive minimum and exclusive maximum. Block queries can request
+collision geometry, selection geometry, both or neither. Extents and distance from the player's feet
 must fit the SDK limits. Errors are `denied`, `unavailable`, `invalid-query`,
 `out-of-range`, `budget-exhausted` or `limit-exceeded`.
 
@@ -27,6 +27,20 @@ change. A shared round-robin frame-cell budget defers remaining refreshes as
 `pending`. Oversized geometry/metadata/responses return `limit-exceeded`; shrink
 the query. Sampling is host work; guest pathfinding and caches still consume the
 ordinary frame fuel and should be incremental.
+
+## Light reads
+
+`terrain.read-region-light(query, after)` accepts a `light-query` with `min`, `max`
+and at least one of the `sky` and `block` channels. It uses the same limits and
+cell order as `read-region`. The two reads count as separate subscriptions.
+Keep a stamp for each so a light change alone leaves the block sample unchanged.
+
+In `changed(light-region)`, each requested list (`sky-light` or `block-light`)
+holds one byte per cell. Values 0–15 are the last solved levels, including zero
+for darkness. Unloaded cells and sections awaiting their first solve read 255.
+Unrequested lists are empty. Each entry in `chunks` records the terrain and
+light revisions for one column. A new solve can change the light revision
+even when no blocks changed.
 
 ## Block search
 

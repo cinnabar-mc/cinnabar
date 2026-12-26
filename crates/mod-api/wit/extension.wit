@@ -100,10 +100,10 @@ interface clock {
     read-local-time: func() -> result<local-time, string>;
 }
 
-/// Mod-supplied parameters of native world presentation; requires hud authority, and lists that
-/// name actors by runtime ID also players or entities. Each call replaces this mod's retained
-/// value once the callback succeeds; a callback may make 8 presentation calls, and one more
-/// traps it.
+/// Mod-supplied parameters of native world presentation, and the GUI scale; requires hud
+/// authority, and lists that name actors by runtime ID also players or entities. Each call but
+/// `set-gui-scale` replaces this mod's retained value once the callback succeeds, until the world
+/// changes; a callback may make 8 presentation calls, and one more traps it.
 /// Limits are the constants in `mod_api::presentation`.
 ///
 /// The client merges loaded mods in load order. The earliest mod that sets a nametag style,
@@ -111,7 +111,8 @@ interface clock {
 /// with a tint rule for that state owns every tint rule for it. For each runtime ID and surface,
 /// the earliest mod whose grants admit the actor's kind owns the annotation: players need the
 /// players grant, other actors the entities grant. Rules and annotations a mod's grants do not
-/// admit never apply. Tooltip lines append in load order.
+/// admit never apply. Tooltip lines append in load order. Each dropped-item identifier takes the
+/// scale of the earliest mod naming it, and the GUI scale is the earliest mod's that sets one.
 /// Grants: `hud`; actor rows additionally require `players` or `entities` for their kind.
 interface presentation {
     use render.{rgba};
@@ -178,6 +179,18 @@ interface presentation {
     record tooltip-line { identifier: string, metadata: option<u32>, text: string, color: rgba }
     /// Retained; replaces every tooltip line from this mod, at most `MAX_TOOLTIP_LINES`.
     set-tooltip-lines: func(lines: list<tooltip-line>) -> result<_, string>;
+    /// Multiplies the drawn size of dropped items with one identifier, by `MIN_ITEM_SCALE` to
+    /// `MAX_ITEM_SCALE`. Pickup and the item's position are unchanged.
+    record item-scale { identifier: string, scale: f32 }
+    /// Retained; replaces every item scale from this mod, at most `MAX_ITEM_SCALES` rows with
+    /// distinct identifiers. An empty list restores native sizes.
+    set-item-scales: func(scales: list<item-scale>) -> result<_, string>;
+    /// Physical pixels per GUI unit for every HUD and menu, `MIN_GUI_SCALE` to `MAX_GUI_SCALE`,
+    /// whole or fractional. The client lowers a scale above 1 to fit the window, and the player's
+    /// saved setting is unchanged. Holds until the next completed `frame` callback, in or out of a
+    /// world, so renew it in each one. None, omission, unload and quarantine restore the player's
+    /// scale. `init` can set it too; calls from other callbacks are dropped.
+    set-gui-scale: func(scale: option<f32>) -> result<_, string>;
     /// A clickable span: a primary click or tap on `text` inside a message of the open chat
     /// history closes the chat and reports `action`, with value 1, among `input.read-controls`
     /// events on the owning mod's next frame; reading it requires controls authority. `text` is
@@ -493,6 +506,43 @@ interface settings {
     save: func(json: string) -> result<_, string>;
 }
 
+/// Output folders in the player's home folder. A mod only writes: it cannot read, list, rename
+/// or delete files. Requests run in order in the background once the callback succeeds, and
+/// queued ones may be lost if the client exits. Limits are the constants in `mod_api::files`.
+/// Paths use `/` and plain names that every desktop system accepts; hidden, parent and
+/// reserved names and names with `~` are refused, and links are never followed. A callback may
+/// make `MAX_FILE_CALLS` calls; one more traps it.
+/// Grants: `files`, which lists the commands that name folders, and `chat` for the chat handler.
+interface files {
+    /// Where an open folder stands. After a failure its writes are dropped until it is opened
+    /// again.
+    variant folder-state { opening, ready, failed(string) }
+    /// Bytes waiting for the disk and bytes written since the folder was first opened, including
+    /// the part of a failed `append` that reached the file.
+    record folder-status { state: folder-state, pending-bytes: u64, written-bytes: u64 }
+    /// `create` keeps a file that already exists, and a new one appears only once it is
+    /// complete. `append` adds to a file's end. Both create a missing file and its folders.
+    /// Append to a file that another name also links to fails.
+    enum write-mode { create, append }
+    /// Opens a folder under the player's home folder, given with or without a leading `~/`.
+    /// The latest chat line this mod's `handle-chat-send` cancelled must be one of the slash
+    /// commands in its `files` grant, written by the player rather than supplied by server UI
+    /// or a suggestion, and the folder must be that command's whole argument.
+    /// The folder is created unless a mod created it before; any other existing folder is
+    /// refused. So are folders that programs start from: `Library`, `AppData` and `bin` in the
+    /// home folder, and PowerShell's anywhere. At most `MAX_OPEN_FOLDERS` folders that opened
+    /// stay open until this instance ends. Poll `read-folder`.
+    open-folder: func(folder: string) -> result<_, string>;
+    /// The live status of an open folder.
+    read-folder: func(folder: string) -> result<folder-status, string>;
+    /// Writes at most `MAX_FILE_WRITE_BYTES` to `file`, a path inside an open folder. Writing
+    /// before the folder is ready queues behind its opening. An error means nothing was queued;
+    /// `MAX_PENDING_FILE_BYTES` and `MAX_PENDING_FILE_REQUESTS` bound what may wait for the disk,
+    /// so try again later. A queued write that would leave less than `MIN_FREE_DISK_BYTES` free
+    /// on the disk fails the folder instead.
+    write: func(folder: string, file: string, mode: write-mode, data: list<u8>) -> result<_, string>;
+}
+
 /// Local control edges, available only with explicit controls authority.
 /// Grants: `controls`, except demo-pressed, which needs no grant.
 interface input {
@@ -680,18 +730,46 @@ interface teleport-handling {
     }
 }
 
-/// The player's own chat messages and slash commands before they are sent, for
-/// `handle-chat-send`.
-/// Grants: `chat` to run handle-chat-send; this interface only defines handler types.
+/// Chat messages and slash commands the player submits, before they are sent, for
+/// `handle-chat-send`, and received chat before it is shown, for `handle-chat-message`.
+/// Grants: `chat` to run either handler; this interface only defines handler types.
 interface chat-handling {
     /// One line the player submitted, such as typed chat, a slash command, a command macro or a
-    /// clicked chat command. Mods' own `gameplay.request-command` requests are not offered. Only
-    /// `cancelled` is changeable.
+    /// clicked chat command. Server UI may have supplied its words, which the line does not show.
+    /// Mods' own `gameplay.request-command` requests are not offered. Only `cancelled` is
+    /// changeable.
     record chat-send-context {
         /// The whole line, including a command's leading slash.
         text: string,
         /// Whether the line is dropped instead of sent; false unless an earlier handler
         /// cancelled it. It stays in the player's chat history either way.
+        cancelled: bool,
+    }
+
+    /// How the client classifies a received row.
+    enum chat-line-kind {
+        /// A player's message.
+        chat,
+        /// Text the server sent as a plain message.
+        system,
+        /// A private message.
+        whisper,
+        /// A server announcement.
+        announcement,
+        /// A line the client translated, including each line of command output.
+        translation,
+    }
+    /// One received row before the HUD and chat history show it. Only `text` and `cancelled` are
+    /// changeable.
+    record chat-message-context {
+        kind: chat-line-kind,
+        /// The sender name the server supplied, if any.
+        source: option<string>,
+        /// The resolved line, without the client's own `[Unverified]` warning. A replacement may
+        /// use line breaks and style codes, and holds at most `MAX_CHAT_MESSAGE_BYTES`.
+        text: string,
+        /// Whether the row is kept out of the HUD and chat history; false unless an earlier
+        /// handler cancelled it.
         cancelled: bool,
     }
 }
@@ -1030,6 +1108,15 @@ interface camera {
     record damage-shake { roll: f32, pitch: f32 }
     /// Requires the camera grant.
     read-damage-shake: func() -> result<option<damage-shake>, string>;
+    /// Local hand presentation. `sway` scales the first-person hand trailing the look and `bob` its
+    /// walking bob and airborne tilt, each 0..1; `swing-speed` multiplies how fast the player's own
+    /// arm swing plays, in first and third person, `MIN_HAND_SWING_SPEED`..`MAX_HAND_SWING_SPEED`.
+    /// Swing timing sent to the server, attacks, the camera's own view bob and other players' views
+    /// are unchanged. Each field takes the earliest mod's value for it; none keeps native.
+    record hand-motion { sway: option<f32>, bob: option<f32>, swing-speed: option<f32> }
+    /// Requires camera authority. Current frame only, including while a menu owns input; renew
+    /// while needed. None, omission, unload and failed callbacks restore the native hand.
+    set-hand-motion: func(motion: option<hand-motion>) -> result<_, string>;
 }
 
 /// Opt-in item-use policy; requires the explicit item-use grant.
@@ -1126,6 +1213,25 @@ interface terrain {
     /// `MAX_TERRAIN_DISTANCE` blocks of the player's feet on each axis. Pass the stamp last received
     /// for this query to skip unchanged data. Limits are `mod-api`'s `MAX_TERRAIN_*` constants.
     read-region: func(query: region-query, after: option<stamp>) -> result<read-result, read-error>;
+    /// Select one or both channels. An empty set is an invalid query.
+    flags light-channels { sky, block }
+    /// The same inclusive minimum and exclusive maximum as a block region.
+    record light-query { min: position, max: position, channels: light-channels }
+    /// Loading and light revisions for one column. Light is absent after eviction.
+    record light-column { terrain: chunk-revision, light: option<u64> }
+    /// Each requested channel holds one byte per cell in region order, 0..=15 or 255 for
+    /// unloaded cells and sections awaiting their first solve. Unrequested lists are empty.
+    record light-region {
+        stamp: stamp,
+        chunks: list<light-column>,
+        sky-light: list<u8>,
+        block-light: list<u8>,
+    }
+    /// A deferred sample, an unchanged stamp or the requested light channels.
+    variant light-read-result { pending, unchanged(stamp), changed(light-region) }
+    /// Subscribes to light independently of block data under the same grant and budgets as
+    /// `read-region`. Pass this light query's last stamp to skip unchanged data.
+    read-region-light: func(query: light-query, after: option<stamp>) -> result<light-read-result, read-error>;
     /// Positions of loaded blocks whose identifier matches one of 1 to
     /// `MAX_FOUND_BLOCK_IDENTIFIERS` namespaced names, nearest first, within `range` blocks of
     /// the player's feet (1 to `MAX_TERRAIN_DISTANCE`) and at most `limit` results (1 to
@@ -1223,6 +1329,76 @@ interface terrain {
     read-column: func(query: column-query, after: option<stamp>) -> result<column-result, read-error>;
 }
 
+/// Blocks anywhere in the local world the player has open, in any of its dimensions, read from its
+/// server instead of the client's loaded chunks. Only worlds on a native dedicated server answer;
+/// remote servers and other local servers are `unavailable`. Limits are the constants of
+/// `mod-api`'s `local_terrain`.
+/// Grants: `local_terrain`, plus `local_terrain_load` for queries that load chunks.
+interface local-terrain {
+    use terrain.{position};
+    /// The blocks to read. A query stays subscribed for as long as it is read every second or so.
+    record query {
+        /// 0 for the Overworld, 1 for the Nether or 2 for the End.
+        dimension: s32,
+        /// The lowest corner, at most `MAX_COORDINATE` blocks from the origin on each axis.
+        min: position,
+        /// Blocks along x, y and z, each 1 to `MAX_EXTENT`.
+        size: tuple<u8, u8, u8>,
+        /// Loads and ticks the region's chunks while the query stays subscribed, which also runs
+        /// their mobs and redstone. Otherwise only chunks the server already has loaded are known.
+        load: bool,
+    }
+    /// One distinct block in a region.
+    record block-state {
+        /// The namespaced block name.
+        name: string,
+        /// A JSON object of typed states, such as `{"open_bit":{"type":"byte","value":1}}`.
+        states: string,
+    }
+    /// Identifies the contents of one region; an equal stamp means identical contents.
+    record stamp {
+        /// Changes each time a local world opens.
+        session: u64,
+        /// Changes with the region's contents.
+        revision: u64,
+    }
+    /// One complete scan. It can span server ticks, so it is not a snapshot of a single moment.
+    record region {
+        /// Pass it to the next read of the same query to skip unchanged contents.
+        stamp: stamp,
+        /// The distinct blocks that cells refer to.
+        palette: list<block-state>,
+        /// Palette index of cell `((x * size-z) + z) * size-y + y`, relative to the minimum.
+        /// 65535 is a block the server could not read, never air.
+        cells: list<u16>,
+    }
+    /// The state of a subscribed query.
+    variant read-result {
+        /// The first scan has not completed; read again on a later frame.
+        pending,
+        /// The contents still match the stamp passed in.
+        unchanged(stamp),
+        /// The latest contents.
+        changed(region),
+    }
+    /// Why a query cannot be answered now.
+    enum read-error {
+        /// The player has not granted the read, or the loading it asks for.
+        denied,
+        /// No local world that can answer is open, its server stopped answering, or the chunks
+        /// could not be loaded. Later reads can succeed.
+        unavailable,
+        /// The dimension, position or size is outside the limits.
+        invalid-query,
+        /// The callback made too many reads, or mods already read `MAX_QUERIES` other queries.
+        budget-exhausted,
+    }
+    /// Subscribes a query and returns its latest scan without waiting for the server. `after` is
+    /// the stamp last received for this query. Reading requires local-terrain authority; a query
+    /// that loads chunks also requires local-terrain-load.
+    read-region: func(query: query, after: option<stamp>) -> result<read-result, read-error>;
+}
+
 /// Mod-owned on-screen buttons drawn in the built-in touch control style while touch controls
 /// are shown. Players move and resize them in the touch layout editor. Requires controls authority.
 /// Grants: `controls`.
@@ -1260,6 +1436,7 @@ world extension {
     import cinnabar:world-draw/masks@0.2.0;
     import cinnabar:world-draw/assets@0.2.0;
     import terrain;
+    import local-terrain;
     import player-state;
     import inventory;
     import item-use;
@@ -1275,6 +1452,7 @@ world extension {
     import events;
     import panel;
     import settings;
+    import files;
     import render;
     import budget;
     import permissions;
@@ -1518,6 +1696,17 @@ world chat-send-handler {
     export handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
 }
 
+/// See `sound-handler` for the shared handler contract.
+world chat-message-handler {
+    use chat-handling.{chat-message-context};
+    /// One call per received row, before the HUD and chat history show it. Rows with more than
+    /// `MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+    /// unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+    /// frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+    /// instead of the shared limits.
+    export handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+}
+
 /// A personal component with the action filter, every event handler, and ordinary frame and
 /// UI callbacks. A component needing fewer composes its own world from `player-mod` or
 /// `filtered-player-mod` and the handler worlds it implements.
@@ -1526,4 +1715,5 @@ world handled-player-mod {
     include sound-handler;
     include teleport-handler;
     include chat-send-handler;
+    include chat-message-handler;
 }

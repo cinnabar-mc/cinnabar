@@ -5,6 +5,7 @@ members = [
     "packaging/ios/client",
     "crates/acceptance",
     "crates/actor-animation",
+    "crates/cpu-cores",
     "crates/crash-monitor",
     "crates/crash-report",
     "crates/diagnostics",

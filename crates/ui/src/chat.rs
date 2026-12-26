@@ -44,6 +44,7 @@ pub struct ChatEditor {
     cursor: usize,
     selection_anchor: Option<usize>,
     maximum_bytes: usize,
+    completed: bool, // the text includes an accepted suggestion
 }
 
 impl ChatEditor {
@@ -57,6 +58,7 @@ impl ChatEditor {
             cursor: 0,
             selection_anchor: None,
             maximum_bytes,
+            completed: false,
         })
     }
 
@@ -82,10 +84,17 @@ impl ChatEditor {
             .map(|anchor| anchor.min(self.cursor)..anchor.max(self.cursor))
     }
 
+    /// Whether an accepted suggestion is part of the text, which stays so until none of the
+    /// text is left.
+    pub const fn has_completion(&self) -> bool {
+        self.completed
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.cursor = 0;
         self.selection_anchor = None;
+        self.completed = false;
     }
 
     /// Replace the whole text with `value`, caret at its end. Text past the
@@ -95,6 +104,7 @@ impl ChatEditor {
         self.text.push_str(value);
         self.cursor = self.text.len();
         self.selection_anchor = None;
+        self.completed = false;
     }
 
     /// Put the caret at `byte`, clamped into the text and back to a character
@@ -110,16 +120,13 @@ impl ChatEditor {
     pub fn insert(&mut self, value: &str) -> Result<(), ChatEditorError> {
         let selection = self.selection();
         let removed = selection.as_ref().map_or(0, core::ops::Range::len);
-        let requested = self
-            .text
-            .len()
-            .saturating_sub(removed)
-            .saturating_add(value.len());
-        if requested > self.maximum_bytes {
+        let kept = self.text.len().saturating_sub(removed);
+        if kept.saturating_add(value.len()) > self.maximum_bytes {
             return Err(ChatEditorError::InputTooLong {
                 maximum: self.maximum_bytes,
             });
         }
+        self.completed &= kept > 0;
         if let Some(range) = selection {
             self.text.replace_range(range.clone(), value);
             self.cursor = range.start + value.len();
@@ -128,6 +135,13 @@ impl ChatEditor {
             self.cursor += value.len();
         }
         self.selection_anchor = None;
+        Ok(())
+    }
+
+    /// [`Self::insert`] for text that includes a suggestion.
+    pub fn insert_completion(&mut self, value: &str) -> Result<(), ChatEditorError> {
+        self.insert(value)?;
+        self.completed = true;
         Ok(())
     }
 
@@ -307,6 +321,9 @@ fn next_word_boundary(value: &str, cursor: usize) -> usize {
 #[derive(Clone, Debug, Default)]
 pub struct ChatHistory {
     entries: VecDeque<Arc<str>>,
+    /// The latest entries server UI supplied, so sending one again is not taken for the
+    /// player's own words.
+    supplied: VecDeque<Arc<str>>,
     cursor: Option<usize>,
 }
 
@@ -328,6 +345,28 @@ impl ChatHistory {
         }
         self.entries.push_back(entry);
         true
+    }
+
+    /// [`Self::push`] for a message server UI supplied. Repeats renew the mark, so it lasts
+    /// at least as long as the entry.
+    pub fn push_supplied(&mut self, entry: Arc<str>) -> bool {
+        let pushed = self.push(Arc::clone(&entry));
+        if pushed {
+            let text = entry.trim();
+            self.supplied.retain(|supplied| supplied.trim() != text);
+            if self.supplied.len() >= MAX_CHAT_HISTORY {
+                self.supplied.pop_front();
+            }
+            self.supplied.push_back(entry);
+        }
+        pushed
+    }
+
+    /// Whether server UI supplied this text, apart from surrounding spaces.
+    #[must_use]
+    pub fn is_supplied(&self, text: &str) -> bool {
+        let text = text.trim();
+        self.supplied.iter().any(|supplied| supplied.trim() == text)
     }
 
     pub fn older(&mut self) -> Option<Arc<str>> {
@@ -640,6 +679,8 @@ pub enum ChatMessageKind {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChatMessage {
+    /// A complete replacement for presentation only. Observers and actions keep the original.
+    pub display_text: Option<Arc<str>>,
     pub fifo_sequence: u64,
     pub received_millis: u64,
     pub kind: ChatMessageKind,
@@ -652,6 +693,7 @@ impl ChatMessage {
     pub fn retained_bytes(&self) -> usize {
         self.source.as_ref().map_or(0, |value| value.len())
             + self.message.len()
+            + self.display_text.as_ref().map_or(0, |text| text.len())
             + self
                 .parameters
                 .iter()
