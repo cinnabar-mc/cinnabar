@@ -61,6 +61,13 @@ summary = "iOS lacks first-run preparation, crash capture, clipboard, local worl
 closes_when = "Each works on a device."
 
 [[gap]]
+id = "platform-ios-world-startup"
+kind = "unverified"
+paths = ["app/src/app/startup/world.rs", "app/src/runtime/shutdown.rs", "app/src/session.rs"]
+summary = "iOS menu recovery after deferred world startup fails lacks device verification."
+closes_when = "An iPhone keeps the menu open, reports the failure and rejects joins with invalid world data, then joins with matching data."
+
+[[gap]]
 id = "platform-mobile-safe-area"
 kind = "unverified"
 paths = ["crates/client-shell/src/ios_scene.rs", "packaging/android/WindowGeometry.java", "crates/client-ui/src/ui_runtime/presentation/frame.rs"]
