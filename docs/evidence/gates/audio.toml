@@ -53,7 +53,7 @@ closes_when = "A matched recording passes."
 id = "audio-server-pack-prewarming"
 kind = "defect"
 paths = ["crates/client-audio/src/audio/bank.rs"]
-summary = "Server-pack sounds are not prewarmed."
+summary = "Common vanilla paths prewarm their server overrides, but server-only sound paths still decode on first play."
 closes_when = "The first play has no added delay."
 
 [[gap]]

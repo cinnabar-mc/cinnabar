@@ -4,11 +4,7 @@ use anyhow::{Context, Result};
 use std::{
     io,
     panic::{self, AssertUnwindSafe},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Weak, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -20,10 +16,66 @@ const LOAD_DEADLINE: Duration = Duration::from_secs(2);
 /// Bytes one canonical guest-to-host call may copy, before host import validation.
 pub(crate) const HOSTCALL_BYTES: usize = 1024 * 1024;
 
-/// Stops and joins only the ticker owned by this engine.
+/// The timer sees only a weak reference to each registration.
 pub(crate) struct EpochTicker {
-    stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
+    _engine: Arc<Engine>,
+    _timer: Arc<EpochTimer>,
+}
+
+pub(crate) struct EpochTimer {
+    register: mpsc::Sender<Weak<Engine>>,
+}
+
+impl EpochTimer {
+    /// Dropping the last timer handle closes the channel, even if engine creation fails.
+    pub(crate) fn start() -> Result<Self> {
+        let (register, engines) = mpsc::channel();
+        thread::Builder::new()
+            .name("mod-epoch-ticker".into())
+            .spawn(move || Self::run(engines))
+            .context("start mod epoch ticker")?;
+        Ok(Self { register })
+    }
+
+    /// Parks until the first registration and catches up missed ticks after a late wake.
+    fn run(engines: mpsc::Receiver<Weak<Engine>>) {
+        let mut active = Vec::new();
+        while let Ok(first) = engines.recv() {
+            active.push(first);
+            let mut next = Instant::now() + EPOCH_PERIOD;
+            while !active.is_empty() {
+                let now = Instant::now();
+                if now < next {
+                    match engines.recv_timeout(next - now) {
+                        Ok(engine) => active.push(engine),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                    continue;
+                }
+                active.retain(|weak| {
+                    let Some(engine) = weak.upgrade() else {
+                        return false;
+                    };
+                    engine.increment_epoch();
+                    true
+                });
+                next += EPOCH_PERIOD;
+            }
+        }
+    }
+
+    /// Unloading this registration leaves the other engines ticking.
+    fn register(self: Arc<Self>, engine: &Engine) -> Result<EpochTicker> {
+        let engine = Arc::new(engine.clone());
+        self.register
+            .send(Arc::downgrade(&engine))
+            .context("register mod epoch ticker")?;
+        Ok(EpochTicker {
+            _engine: engine,
+            _timer: self,
+        })
+    }
 }
 
 /// Runtime-varying configuration of the personal-mod engine. Fixed options are owned below.
@@ -179,48 +231,17 @@ pub(crate) fn trusted_engine() -> Result<(Engine, EpochTicker, CompileWorkers)> 
     ticking_engine(config, available_compile_threads())
 }
 
-/// Creates an engine, the ticker thread that advances its epoch for deadline checks, and the
-/// workers for its compile. The ticker starts first, so the optional workers never take its
-/// place at a thread limit.
+/// Reserves the epoch timer before starting any optional compiler threads.
 fn ticking_engine(
     mut config: Config,
     compile_threads: usize,
 ) -> Result<(Engine, EpochTicker, CompileWorkers)> {
-    let (built, engine) = mpsc::channel::<Engine>();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stopped = Arc::clone(&stop);
-    let worker = thread::Builder::new()
-        .name("mod-epoch-ticker".into())
-        .spawn(move || {
-            let Ok(ticking) = engine.recv() else {
-                return;
-            };
-            let start = Instant::now();
-            let mut ticks = 0;
-            while !stopped.load(Ordering::Acquire) {
-                thread::park_timeout(EPOCH_PERIOD);
-                let due = start.elapsed().as_nanos() / EPOCH_PERIOD.as_nanos();
-                for _ in ticks..due {
-                    ticking.increment_epoch();
-                }
-                ticks = due;
-            }
-        })
-        .context("start mod epoch ticker")?;
+    let timer = crate::compiled::epoch_timer()?;
     let workers = CompileWorkers::start(compile_threads, spawn_compile_worker);
     config.parallel_compilation(workers.pool.is_some());
     let engine = Engine::new(&config)?;
-    built
-        .send(engine.clone())
-        .context("start mod epoch ticker")?;
-    Ok((
-        engine,
-        EpochTicker {
-            stop,
-            worker: Some(worker),
-        },
-        workers,
-    ))
+    let ticker = timer.register(&engine)?;
+    Ok((engine, ticker, workers))
 }
 
 /// Restores fuel and a fresh epoch deadline before guest execution, including post-return.
@@ -306,20 +327,10 @@ fn epoch_ticks(duration: Duration) -> u64 {
     duration.as_nanos().div_ceil(EPOCH_PERIOD.as_nanos()) as u64
 }
 
-impl Drop for EpochTicker {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(worker) = self.worker.take() {
-            worker.thread().unpark();
-            let _ = worker.join();
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use wasmtime::{Instance, Module, Trap};
 
     /// Simulates a delayed ticker catching up past either deadline without advancing time.
@@ -328,6 +339,44 @@ pub(crate) mod tests {
         for _ in 0..=ticks {
             engine.increment_epoch();
         }
+    }
+
+    /// Observes a real epoch through a guest deadline without measuring time.
+    fn expect_epoch_tick(engine: &Engine) {
+        let module = Module::new(engine, r#"(module (func (export "idle")))"#).unwrap();
+        let mut store = Store::new(engine, ());
+        arm(&mut store, u64::MAX, true).unwrap();
+        let instance = Instance::new(&mut store, &module, &[]).unwrap();
+        let idle = instance
+            .get_typed_func::<(), ()>(&mut store, "idle")
+            .unwrap();
+        store.epoch_deadline_trap();
+        store.set_epoch_deadline(1);
+        test_time::eventually("the shared timer to interrupt the guest", || {
+            match idle.call(&mut store, ()) {
+                Ok(()) => false,
+                Err(error) => {
+                    assert_eq!(error.downcast_ref::<Trap>(), Some(&Trap::Interrupt));
+                    true
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn distinct_engines_share_one_timer_until_unload() {
+        let (first, first_ticket) = synchronous_engine().unwrap();
+        let (second, second_ticket) = synchronous_engine().unwrap();
+        assert!(!Engine::same(&first, &second));
+        assert!(Arc::ptr_eq(&first_ticket._timer, &second_ticket._timer));
+        expect_epoch_tick(&first);
+        expect_epoch_tick(&second);
+        let unloaded = first.weak();
+        drop((first, first_ticket));
+        test_time::eventually("the timer to release an unloaded engine", || {
+            unloaded.upgrade().is_none()
+        });
+        expect_epoch_tick(&second);
     }
 
     /// Holds every thread of the global rayon pool until dropped.
