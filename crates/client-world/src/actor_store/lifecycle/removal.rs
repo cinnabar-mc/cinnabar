@@ -14,7 +14,9 @@ impl ActorStore {
             self.replace_local_actor_lifetime(sequence);
         }
         if let ActorKind::Player { uuid, .. } = &actor.kind {
-            if self.roster.players.contains_key(uuid) {
+            if self.roster.players.contains_key(uuid)
+                || self.roster.unlisted_players.contains_key(uuid)
+            {
                 self.roster.ready_appearances.changed(*uuid);
             } else {
                 self.roster.ready_appearances.retired(*uuid);

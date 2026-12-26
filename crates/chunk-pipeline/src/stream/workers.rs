@@ -352,10 +352,13 @@ impl WorldPool {
         self.size
     }
 
-    /// True while urgent work or a near-terrain lane is waiting for a worker.
+    /// Queued urgent, mesh, decode and light jobs limit new far-tile builds.
     pub(super) fn near_work_pending(&self) -> bool {
         let queues = self.shared.lock();
-        !queues.urgent.is_empty() || !queues.mesh.is_empty() || !queues.light.is_empty()
+        !queues.urgent.is_empty()
+            || !queues.mesh.is_empty()
+            || !queues.decode.is_empty()
+            || !queues.light.is_empty()
     }
 
     /// Accepts a finite job without running it on the submitting thread.
