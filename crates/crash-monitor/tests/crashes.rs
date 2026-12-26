@@ -35,6 +35,8 @@ const MONITOR_DONE: &str = "monitor-done";
 const SETTLED: &str = "CRASH_FIXTURE_SETTLED";
 /// How long the fixture client may stall before its monitor reports a hang.
 const STALL_AFTER: std::time::Duration = std::time::Duration::from_millis(1_000);
+/// How long a live hang dump may take to write on a busy CI runner after [`STALL_AFTER`].
+const HANG_REPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Monitor samples that span two stall windows.
 const TWO_WINDOWS_OF_CHECKS: u64 = 2 * crash_monitor::HANG_SAMPLES_PER_WINDOW + 5;
 
@@ -176,7 +178,7 @@ fn client_fixture() {
             "hang_recover_hang" => {
                 let crashes = root.join("crashes");
                 heartbeat::tick();
-                test_time::eventually("the first hang report", || {
+                test_time::eventually_within(HANG_REPORT_TIMEOUT, "the first hang report", || {
                     folder::list(&crashes).len() == 1
                 });
                 let checks = heartbeat::monitor_checks();
@@ -184,7 +186,7 @@ fn client_fixture() {
                     heartbeat::tick();
                     heartbeat::monitor_checks() >= checks + 2
                 });
-                test_time::eventually("the second hang report", || {
+                test_time::eventually_within(HANG_REPORT_TIMEOUT, "the second hang report", || {
                     folder::list(&crashes).len() == 2
                 });
                 crash::announce_exit(0);
@@ -370,6 +372,52 @@ impl Drop for Run {
     }
 }
 
+/// Kills and reaps the fixture child if the test panics before waiting on it, so no live client
+/// or monitor process leaks across test cleanup.
+struct FixtureChild {
+    child: Option<Child>,
+    draining: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FixtureChild {
+    fn new(child: Child) -> Self {
+        Self {
+            child: Some(child),
+            draining: None,
+        }
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        self.child
+            .as_mut()
+            .expect("fixture child still active")
+            .kill()
+    }
+
+    fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        let mut child = self.child.take().expect("fixture child still active");
+        drop(child.stdin.take());
+        let status = child.wait()?;
+        if let Some(draining) = self.draining.take() {
+            let _ = draining.join();
+        }
+        Ok(status)
+    }
+}
+
+impl Drop for FixtureChild {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            drop(child.stdin.take());
+            let _ = child.wait();
+        }
+        if let Some(draining) = self.draining.take() {
+            let _ = draining.join();
+        }
+    }
+}
+
 /// Runs the client fixture for `kind` until its monitor finishes; `kill` kills the client once
 /// it is connected.
 fn crash(kind: &str) -> Run {
@@ -403,24 +451,33 @@ fn crash(kind: &str) -> Run {
     if kind == "early_panic" {
         client.env(GO_ENV, root.join("go"));
     }
-    let mut client: Child = client.spawn().unwrap();
-    let mut lines = BufReader::new(client.stdout.take().unwrap()).lines();
+    let mut client = FixtureChild::new(client.spawn().unwrap());
+    let mut lines = BufReader::new(
+        client
+            .child
+            .as_mut()
+            .expect("fixture child still active")
+            .stdout
+            .take()
+            .unwrap(),
+    )
+    .lines();
     let settled = lines
         .by_ref()
         .any(|line| line.is_ok_and(|line| line.contains(SETTLED)));
     assert!(settled, "{kind}: the client fixture never settled");
     // The harness keeps printing; a closed pipe would fail it after the fixture returns.
-    let draining = std::thread::spawn(move || lines.for_each(drop));
+    client.draining = Some(std::thread::spawn(move || lines.for_each(drop)));
     if kind == "hang_then_kill" {
         let crashes = root.join("crashes");
-        test_time::eventually("the hang report", || !folder::list(&crashes).is_empty());
+        test_time::eventually_within(HANG_REPORT_TIMEOUT, "the hang report", || {
+            !folder::list(&crashes).is_empty()
+        });
     }
     if kind == "kill" || kind == "hang_then_kill" {
         client.kill().unwrap();
     }
-    drop(client.stdin.take());
     run.status = Some(client.wait().unwrap());
-    let _ = draining.join();
     let done = root.join(MONITOR_DONE);
     let mut shown = None;
     test_time::eventually(&format!("{kind}: the monitor's complete result"), || {

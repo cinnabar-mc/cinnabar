@@ -248,7 +248,23 @@ fn open_connection() -> Result<minidumper::Client, minidumper::Error> {
 fn say_hello(client: &minidumper::Client) -> bool {
     SESSION
         .get()
-        .is_some_and(|session| send_on(client, protocol::HELLO, &session.hello))
+        .is_some_and(|session| deliver_hello(client, &session.token, &session.hello))
+}
+
+/// Sends `hello` under `token` on `client`, then confirms the monitor processed it outside macOS
+/// so an immediate termination cannot drop `HELLO` while it sits unread in the socket buffer.
+fn deliver_hello(client: &minidumper::Client, token: &Token, hello: &[u8]) -> bool {
+    if !send_signed(client, token, protocol::HELLO, hello) {
+        return false;
+    }
+    // Windows resets AF_UNIX sockets without draining unread data on TerminateProcess, and Linux
+    // sockets can queue HELLO before the monitor's poll loop accepts it; macOS already completes
+    // a round-trip in `Client::with_name` and tests a monitor that stalls inside `HELLO`.
+    #[cfg(not(target_os = "macos"))]
+    if client.ping().is_err() {
+        return false;
+    }
+    true
 }
 
 fn settle(progress: Progress) {
@@ -375,18 +391,21 @@ pub(super) fn send(kind: u32, payload: &[u8]) -> bool {
 /// Sends `payload` behind the launch token on `client`. Payloads of at most
 /// [`STACK_MESSAGE_BYTES`] allocate nothing, so signal handlers may send them.
 pub(super) fn send_on(client: &minidumper::Client, kind: u32, payload: &[u8]) -> bool {
-    let Some(session) = SESSION.get() else {
-        return false;
-    };
+    SESSION
+        .get()
+        .is_some_and(|session| send_signed(client, &session.token, kind, payload))
+}
+
+fn send_signed(client: &minidumper::Client, token: &Token, kind: u32, payload: &[u8]) -> bool {
     let length = TOKEN_BYTES + payload.len();
     if payload.len() <= STACK_MESSAGE_BYTES {
         let mut message = [0_u8; TOKEN_BYTES + STACK_MESSAGE_BYTES];
-        message[..TOKEN_BYTES].copy_from_slice(&session.token);
+        message[..TOKEN_BYTES].copy_from_slice(token);
         message[TOKEN_BYTES..length].copy_from_slice(payload);
         client.send_message(kind, &message[..length]).is_ok()
     } else {
         let mut message = Vec::with_capacity(length);
-        message.extend_from_slice(&session.token);
+        message.extend_from_slice(token);
         message.extend_from_slice(payload);
         client.send_message(kind, message).is_ok()
     }
@@ -602,5 +621,102 @@ mod tests {
     fn socket_paths_fit_in_sun_path() {
         let path = socket_path(u32::MAX, u64::MAX).unwrap();
         assert!(path.as_os_str().len() < unix::sun_path_capacity());
+    }
+
+    /// `deliver_hello` waits for the monitor to process `HELLO` before returning, so an immediate
+    /// termination cannot drop the introduction while it sits unread in the socket buffer.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn deliver_hello_waits_for_the_monitor_to_process_hello() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+
+        struct GatedMonitor {
+            entered: mpsc::SyncSender<()>,
+            release: Mutex<Option<mpsc::Receiver<()>>>,
+            processed: Arc<AtomicBool>,
+        }
+
+        impl minidumper::ServerHandler for GatedMonitor {
+            fn create_minidump_file(&self) -> io::Result<(std::fs::File, PathBuf)> {
+                Err(io::Error::other("unused"))
+            }
+
+            fn on_minidump_created(
+                &self,
+                _: Result<minidumper::MinidumpBinary, minidumper::Error>,
+            ) -> minidumper::LoopAction {
+                minidumper::LoopAction::Continue
+            }
+
+            fn on_message(&self, kind: u32, _: Vec<u8>) {
+                if kind == protocol::HELLO {
+                    let _ = self.entered.send(());
+                    if let Some(release) = self.release.lock().unwrap().take() {
+                        let _ = release.recv();
+                    }
+                    self.processed.store(true, Ordering::Release);
+                }
+            }
+
+            fn on_client_disconnected(&self, open: usize) -> minidumper::LoopAction {
+                if open == 0 {
+                    minidumper::LoopAction::Exit
+                } else {
+                    minidumper::LoopAction::Continue
+                }
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("crash.sock");
+        let mut server = minidumper::Server::with_name(protocol::socket_name(&socket)).unwrap();
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::channel();
+        let processed = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let handler = GatedMonitor {
+            entered: entered_tx,
+            release: Mutex::new(Some(release_rx)),
+            processed: Arc::clone(&processed),
+        };
+        let serving = {
+            let shutdown = Arc::clone(&shutdown);
+            std::thread::spawn(move || {
+                server.run(Box::new(handler), &shutdown, None).unwrap();
+            })
+        };
+
+        let token: Token = [7; TOKEN_BYTES];
+        let client_processed = Arc::clone(&processed);
+        let (done_tx, done_rx) = mpsc::sync_channel(1);
+        let socket_for_client = socket.clone();
+        let connecting = std::thread::spawn(move || {
+            let client =
+                minidumper::Client::with_name(protocol::socket_name(&socket_for_client)).unwrap();
+            let delivered = deliver_hello(&client, &token, b"{}");
+            let processed_at_return = client_processed.load(Ordering::Acquire);
+            let _ = done_tx.send((delivered, processed_at_return));
+            drop(client);
+        });
+
+        assert_eq!(entered_rx.recv_timeout(test_time::DEFAULT_TIMEOUT), Ok(()));
+        let _ = release_tx.send(());
+
+        let (delivered, processed_at_return) = done_rx
+            .recv_timeout(test_time::DEFAULT_TIMEOUT)
+            .expect("deliver_hello finished");
+        connecting.join().unwrap();
+        shutdown.store(true, Ordering::Relaxed);
+        serving.join().unwrap();
+
+        assert!(delivered);
+        assert!(
+            processed_at_return,
+            "deliver_hello returned before the monitor finished processing HELLO"
+        );
     }
 }
