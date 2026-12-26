@@ -2221,6 +2221,7 @@ dependencies = [
  "assets",
  "bytes",
  "client-world",
+ "cpu-cores",
  "criterion",
  "crossbeam-channel",
  "far-terrain",
@@ -3201,6 +3202,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpu-cores"
+version = "0.4.1"
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4074,6 +4079,7 @@ dependencies = [
  "anyhow",
  "block-transform",
  "experience-sdk",
+ "rayon",
  "serde",
  "serde_json",
  "sha2",
@@ -6093,12 +6099,14 @@ dependencies = [
  "brotli-decompressor",
  "bytes",
  "chrono",
+ "cpu-cores",
  "criterion",
  "experience-sdk",
  "libc",
  "mod-api",
  "mod-render",
  "png",
+ "rayon",
  "rustix 1.1.4",
  "serde",
  "serde_json",
@@ -10024,6 +10032,7 @@ dependencies = [
  "once_cell",
  "postcard",
  "pulley-interpreter",
+ "rayon",
  "rustix 1.1.4",
  "semver",
  "serde",

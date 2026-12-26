@@ -37,8 +37,9 @@ impl ModHost {
     /// guest code.
     pub fn validate_component(bytes: &[u8]) -> Result<()> {
         let assets = ComponentAssets::read(bytes)?;
-        let (engine, _ticker) = execution::engine()?;
-        Instance::check(&engine, &assets.executable)
+        let (engine, _ticker, workers) =
+            execution::engine_with_policy(execution::EnginePolicy::current())?;
+        Instance::check(&engine, workers, &assets.executable)
     }
 
     /// Loads the package at `dir` with what its manifest asks for granted, plus `extra`: the

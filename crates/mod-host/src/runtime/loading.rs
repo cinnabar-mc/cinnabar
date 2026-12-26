@@ -1,5 +1,6 @@
 //! Component admission and replacement under the current drawing session authority.
 use super::*;
+use crate::execution::CompileWorkers;
 use wasmtime::{
     Engine,
     component::{Component, HasSelf, Linker},
@@ -77,8 +78,9 @@ impl Instance {
     }
 
     /// Compiles a component and checks its imports and callbacks without running guest code.
-    pub(crate) fn check(engine: &Engine, bytes: &[u8]) -> Result<()> {
-        let component = Component::new(engine, bytes)?;
+    pub(crate) fn check(engine: &Engine, workers: CompileWorkers, bytes: &[u8]) -> Result<()> {
+        let component =
+            workers.compile(engine, bytes, |engine, bytes| Component::new(engine, bytes))?;
         let mut linker = linker(engine)?;
         super::legacy_input::link(engine, &component, &mut linker)?;
         exports::Exports::check(&linker.instantiate_pre(&component)?)

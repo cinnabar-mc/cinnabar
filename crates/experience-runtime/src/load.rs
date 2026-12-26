@@ -128,11 +128,13 @@ impl Drop for EpochTicker {
 /// The engine every Experience runs on: component model, fuel, epoch interruption and the wasm
 /// stack limit, plus the ticker that drives its epoch. Traps carry no wasm backtrace: no answer
 /// shows one, and its size grows with the guest's stack and its names, so an error is just its
-/// context chain down to the root cause.
+/// context chain down to the root cause. Components compile on the calling thread, since parallel
+/// compilation would keep a global pool alive in every helper.
 pub fn engine() -> Result<(Engine, EpochTicker)> {
     let mut config = Config::new();
     config
         .wasm_component_model(true)
+        .parallel_compilation(false)
         .wasm_backtrace(false)
         .consume_fuel(true)
         .epoch_interruption(true)
