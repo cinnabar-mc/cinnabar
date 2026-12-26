@@ -214,7 +214,16 @@ fn smoke_varies_between_ticks_and_skips_invalid_poses() {
     let mut store = wither(1, 0);
     let first = tick(&mut store);
     assert_ne!(first, tick(&mut store));
-    store.actors.get_mut(&7).unwrap().yaw = f32::NAN;
+
+    let actor = store.actors.get_mut(&7).unwrap();
+    let body_yaw = actor.body_yaw;
+    actor.body_yaw = f32::NAN;
+    store.advance_wither_particles();
+    assert!(store.take_particle_effects().is_empty());
+
+    let actor = store.actors.get_mut(&7).unwrap();
+    actor.body_yaw = body_yaw;
+    actor.yaw = f32::NAN;
     store.advance_wither_particles();
     assert!(store.take_particle_effects().is_empty());
 }

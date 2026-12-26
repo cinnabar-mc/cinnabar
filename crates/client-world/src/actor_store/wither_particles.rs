@@ -17,7 +17,10 @@ impl ActorStore {
                 continue;
             };
             let yaw = self.animation.tick_body_yaw(*runtime).unwrap_or(actor.yaw);
-            if !yaw.is_finite() || !actor.position.iter().all(|v| v.is_finite()) {
+            if !actor.body_yaw.is_finite()
+                || !yaw.is_finite()
+                || !actor.position.iter().all(|v| v.is_finite())
+            {
                 continue;
             }
             let shield = actor_animation::wither_shield_powered(actor);
