@@ -208,6 +208,9 @@ fn distant_players_reuse_animation_layers_between_frames() {
             ActorTickContext::default()
         });
     }
+    for state in store.rigs.values() {
+        assert!(!state.render_frame.as_ref().unwrap().samples_camera_poses());
+    }
     let actors = Snapshots(&actors, 1);
     let sample = |alpha, yaw, reuse| {
         let mut frame = ActorRenderFrame::new(&store, &actors, [0.0, yaw], [0.0; 3], alpha);
@@ -237,5 +240,15 @@ fn distant_players_reuse_animation_layers_between_frames() {
     assert_eq!(held[5..8], [0; 3]);
     assert_eq!(sample(0.95, 5.0, true), 0);
     assert!(sample(0.95, 5.0, false) > 0);
+    for index in 0..2 {
+        let mut frame = ActorRenderFrame::new(&store, &actors, [0.0, 10.0], [0.0; 3], 0.95);
+        frame.set_animation_lod(AnimationLod {
+            frame: index,
+            crowd: ids.len(),
+        });
+        frame.sample_remote_players(&ids);
+        assert_eq!(frame.animation_work().low_frequency, ids.len());
+        assert_eq!(frame.animation_work().held > 0, index > 0);
+    }
     assert_eq!(store.frame_fallbacks(), 0);
 }

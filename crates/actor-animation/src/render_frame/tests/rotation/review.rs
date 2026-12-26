@@ -186,6 +186,32 @@ fn persona_source() -> Arc<render_api::SkinGeometrySource> {
 }
 
 #[test]
+fn retained_remote_persona_shares_the_original_sample() {
+    let context = ActorTickContext {
+        skin_geometry: Some(persona_source()),
+        ..Default::default()
+    };
+    let (mut store, mut actors) = fixture_with(compiled_fixture(180.0), 0.0, context.clone());
+    actors.get_mut(&1).unwrap().head_yaw = 90.0;
+    store.advance_tick(&actors, None, None, true, true, |_| context.clone());
+    let snapshots = Snapshots(&actors, 1);
+    let sample = || {
+        let mut frame = ActorRenderFrame::new(&store, &snapshots, [0.0; 2], [0.0; 3], 0.5);
+        frame.sample_remote_players(&[1]);
+        frame
+            .layers_with_skin(1)
+            .unwrap()
+            .owned_skin_sample()
+            .unwrap()
+    };
+    let first = sample();
+    assert_eq!(first.skin.len(), 1);
+    let again = sample();
+    assert!(std::ptr::eq(&*first, &*again));
+    assert_eq!(first.skin.as_ptr(), again.skin.as_ptr());
+}
+
+#[test]
 fn persona_layers_keep_both_walk_endpoints_while_the_player_turns() {
     let context = ActorTickContext {
         is_local: true,

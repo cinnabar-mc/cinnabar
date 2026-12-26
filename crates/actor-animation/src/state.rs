@@ -110,7 +110,7 @@ pub(super) struct ActorRigState {
     pub(super) replay: Option<replay::Replay>,
     pub(super) complete_spear_variables: bool,
     pub(super) samples_render_frames: bool,
-    pub(super) samples_camera_poses: bool,
+    pub(super) may_sample_camera: bool,
     pub(super) presentation_expressions: evaluation::PresentationReads,
     pub(super) samples_swing_poses: bool,
     /// Cached dependencies of render-time head/body rotations and swelling.

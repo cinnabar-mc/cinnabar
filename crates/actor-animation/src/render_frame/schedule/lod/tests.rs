@@ -318,17 +318,14 @@ fn a_hundred_actor_lobby_samples_under_half_its_poses_every_frame() {
 #[test]
 fn held_frames_reuse_the_ticks_sample_then_the_next_ticks_completed_pose() {
     let mut lobby = Lobby::new(1, |_| 60.0);
-    let sampled = lobby
-        .paced(3, 0.1)
-        .layers_with_skin(1)
-        .unwrap()
-        .render
-        .to_vec();
+    let sampled = lobby.paced(3, 0.1).layers_with_skin(1).unwrap();
+    let pose = Arc::clone(&sampled.render[0].pose);
     let mut frame = lobby.paced(4, 0.6);
     assert_eq!((frame.animation_work().held, spent(&frame)), (1, 0));
     let held = frame.layers_with_skin(1).unwrap();
-    assert_eq!(&*held.render, &*sampled);
-    assert!(Arc::ptr_eq(&held.render[0].pose, &sampled[0].pose));
+    assert!(std::ptr::eq(&*held, &*sampled));
+    assert!(Arc::ptr_eq(&held.render[0].pose, &pose));
+    drop(sampled);
     drop(held);
     drop(frame);
     let last_tick = lobby.store.get(1).unwrap().current.to_vec();
@@ -339,7 +336,7 @@ fn held_frames_reuse_the_ticks_sample_then_the_next_ticks_completed_pose() {
     assert_eq!(&*held.render, lobby.store.get(1).unwrap().render);
     let [previous, current] = lobby.drawn(1, &held.render[0]);
     assert_eq!(previous, last_tick, "blends on from the last tick's pose");
-    assert_ne!(current, &*sampled[0].pose);
+    assert_ne!(current, &*pose);
 }
 
 /// A crowd around the camera outnumbers the high budget, yet none of it may step.
@@ -389,7 +386,7 @@ fn idle_mobs_hold_only_layers_that_match_their_completed_pose() {
         let (mut paced, mut exact) = (lobby(), lobby());
         let body = paced.store.rigs.values().next().unwrap();
         assert!(
-            !body.render_frame.as_ref().unwrap().samples_camera_poses,
+            !body.render_frame.as_ref().unwrap().samples_camera_poses(),
             "{name}: only the layer's own clip may read the camera"
         );
         let (mut holds, mut offsets) = (0, Vec::new());
@@ -481,6 +478,17 @@ fn a_held_actor_samples_at_once_when_its_state_changes_or_it_comes_near() {
     lobby.paced(3, 0.1);
     let returning = lobby.paced(5, 0.3).animation_work();
     assert_eq!(returning.held, 0, "an actor back in view samples at once");
+}
+
+#[test]
+fn an_equipped_player_stays_at_full_rate_after_the_equip_tick() {
+    let mut lobby = Lobby::new(1, |_| 60.0);
+    lobby.main_hand = Some("minecraft:diamond_sword".into());
+    lobby.tick();
+    for index in 3..=6 {
+        let work = lobby.paced(index, index as f32 / 10.0).animation_work();
+        assert_eq!((work.high, work.held), (1, 0));
+    }
 }
 
 #[test]

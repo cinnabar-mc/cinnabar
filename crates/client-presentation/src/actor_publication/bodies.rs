@@ -45,7 +45,7 @@ pub(super) struct BodyCaches<'a> {
 
 /// Remote persona layers sampled this frame, by runtime id.
 pub(super) type RemoteSkinLayers =
-    bevy::platform::collections::HashMap<u64, Arc<[actor_animation::SkinRenderLayer]>>;
+    bevy::platform::collections::HashMap<u64, actor_animation::SharedRenderLayers<'static>>;
 
 /// Storage of the per-frame Java poses and remote persona layers, kept between frames so a steady
 /// frame does not reallocate it, and what stays valid until an actor's own state changes.

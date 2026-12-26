@@ -76,7 +76,7 @@ impl Key {
         Self {
             revision,
             alpha: (state.samples_render_frames || motion).then_some(context.frame_alpha.to_bits()),
-            camera: if revision.is_some() || state.samples_camera_poses {
+            camera: if revision.is_some() || state.may_sample_camera {
                 [
                     context.camera_rotation[0],
                     context.camera_rotation[1],
@@ -113,34 +113,8 @@ impl Key {
 
 #[derive(Debug)]
 struct Output {
-    render: Vec<RenderTextureLayer>,
-    visibility: RenderVisibility,
-    skin: Option<Vec<SkinRenderLayer>>,
-    scale: Option<f32>,
-    head_rotation: Option<HeadRotation>,
+    layers: Arc<ActorRenderLayers<'static>>,
     camera_read: bool,
-}
-
-impl Output {
-    /// Pairs `render`, this output's texture layers, with its other retained results.
-    fn layers<'s>(
-        &self,
-        render: Vec<RenderTextureLayer>,
-        state: &'s ActorRigState,
-    ) -> ActorRenderLayers<'s> {
-        ActorRenderLayers {
-            render: Cow::Owned(render),
-            visibility: self.visibility,
-            skin: self
-                .skin
-                .as_ref()
-                .map_or(Cow::Borrowed(state.skin.layers.as_slice()), |skin| {
-                    Cow::Owned(skin.clone())
-                }),
-            held_item_scale: self.scale,
-            head_rotation: self.head_rotation,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -195,16 +169,13 @@ impl Sample {
     }
 
     /// A failed or changed sample invalidates its previous output before replay begins.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn get<'s>(
+    pub(super) fn get(
         &mut self,
         key: Key,
         evaluator: &Evaluator<'_>,
         variables: &MolangVariables,
-        state: &'s ActorRigState,
         budget: &EvalBudget<'_>,
-        render: &mut Vec<RenderTextureLayer>,
-    ) -> Option<ActorRenderLayers<'s>> {
+    ) -> Option<Arc<ActorRenderLayers<'static>>> {
         let unchanged = if key.revision.is_some() {
             self.key
                 .as_ref()
@@ -219,8 +190,7 @@ impl Sample {
             && self.valid
             && let Some(output) = &self.output
         {
-            render.clone_from(&output.render);
-            return Some(output.layers(std::mem::take(render), state));
+            return Some(Arc::clone(&output.layers));
         }
         self.begin(key);
         None
@@ -233,50 +203,48 @@ impl Sample {
     }
 
     /// This tick's last full sample, whatever its inputs read since.
-    pub(super) fn held<'s>(&self, state: &'s ActorRigState) -> Option<ActorRenderLayers<'s>> {
+    pub(super) fn held(&self) -> Option<Arc<ActorRenderLayers<'static>>> {
         let output = self.output.as_ref()?;
-        (self.valid && self.key.is_some_and(|key| key.skin))
-            .then(|| output.layers(output.render.clone(), state))
+        (self.valid && self.key.is_some_and(|key| key.skin)).then(|| Arc::clone(&output.layers))
     }
 
-    /// Stores only completed samples; borrowed persona layers remain tick-owned.
+    /// Only a superseded sample with no readers can lend its allocation to the next evaluation.
+    pub(super) fn take_render(&mut self) -> Vec<RenderTextureLayer> {
+        if let Some(output) = &mut self.output
+            && let Some(layers) = Arc::get_mut(&mut output.layers)
+            && let Cow::Owned(render) = &mut layers.render
+        {
+            return std::mem::take(render);
+        }
+        Vec::new()
+    }
+
+    /// A held frame can reuse an impure sample even when its queries cannot be validated.
+    pub(super) fn cacheable(&self) -> bool {
+        self.keep || self.inputs.pure() || self.key.is_some_and(|key| key.revision.is_some())
+    }
+
+    /// Shares a complete sample with the drawing frame until replacement or tick invalidation.
     pub(super) fn store(
         &mut self,
-        render: &[RenderTextureLayer],
-        visibility: RenderVisibility,
-        sampled_skin: Option<&[SkinRenderLayer]>,
-        scale: Option<f32>,
-        head_rotation: Option<HeadRotation>,
+        layers: ActorRenderLayers<'static>,
         camera_read: bool,
-    ) {
-        if !self.keep
-            && !self.inputs.pure()
-            && self.key.as_ref().is_none_or(|key| key.revision.is_none())
+    ) -> Arc<ActorRenderLayers<'static>> {
+        let shared = if let Some(output) = &mut self.output
+            && let Some(previous) = Arc::get_mut(&mut output.layers)
         {
-            return;
-        }
-        let output = self.output.get_or_insert_with(|| Output {
-            render: Vec::new(),
-            visibility,
-            skin: None,
-            scale,
-            head_rotation,
-            camera_read,
-        });
-        output.render.clear();
-        output.render.extend_from_slice(render);
-        match sampled_skin {
-            Some(skin) => {
-                let output = output.skin.get_or_insert_with(Vec::new);
-                output.clear();
-                output.extend_from_slice(skin);
-            }
-            None => output.skin = None,
-        }
-        output.visibility = visibility;
-        output.scale = scale;
-        output.head_rotation = head_rotation;
-        output.camera_read = camera_read;
+            *previous = layers;
+            output.camera_read = camera_read;
+            Arc::clone(&output.layers)
+        } else {
+            let layers = Arc::new(layers);
+            self.output = Some(Output {
+                layers: Arc::clone(&layers),
+                camera_read,
+            });
+            layers
+        };
         self.valid = true;
+        shared
     }
 }

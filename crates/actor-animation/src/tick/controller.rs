@@ -13,6 +13,7 @@ pub(super) use scratch::Controllers;
 pub(crate) struct ControllerJournal {
     events: Arc<Vec<ControllerEvent>>,
     retain_states: bool,
+    pub(crate) weights: evaluation::PresentationReads,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +35,7 @@ impl Default for ControllerJournal {
         Self {
             events: Arc::clone(&EMPTY),
             retain_states: false,
+            weights: Default::default(),
         }
     }
 }
@@ -165,6 +167,12 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
         started_tick: u64,
         blend: Option<ControllerBlend>,
     ) -> Result<(), EvalError> {
+        // A shared controller can visit several states, including both sides of a blend.
+        if self.record {
+            let reads = self.evaluator.layout.state_inputs(state);
+            self.journal.weights.camera |= reads.camera;
+            self.journal.weights.swing |= reads.swing;
+        }
         let evaluator = self.evaluator.for_controller_state(started_tick);
         let first = self.evaluator.assets.controller_states()[state].first_animation as usize;
         for (index, animation) in state_animations(self.evaluator.assets, state)?

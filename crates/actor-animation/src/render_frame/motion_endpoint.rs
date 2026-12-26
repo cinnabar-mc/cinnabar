@@ -3,6 +3,7 @@ use super::*;
 /// Ordinary inputs stay at their tick endpoints while selected motion queries sample the frame.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MotionEndpointState {
+    pub samples_camera_poses: bool,
     pub variables: MolangVariables,
     pub sampling: Option<Arc<super::motion_sampling::MotionSampling>>,
     pub queries: Vec<(u32, MolangValue)>,

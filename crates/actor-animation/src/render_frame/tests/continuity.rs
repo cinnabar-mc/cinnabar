@@ -21,6 +21,37 @@ fn player(runtime_id: u64) -> TestActor {
     }
 }
 
+/// Dormant spear clips must not invalidate a stationary player's sample on a camera turn.
+#[test]
+fn an_empty_handed_remote_player_reuses_the_tick_camera_sample() {
+    let Some(assets) = crate::test_support::installed_entity_assets("remote camera reuse") else {
+        return;
+    };
+    let mut store = ActorAnimationStore::with_assets(assets);
+    let mut remote = player(2);
+    remote.position = [40.0, 0.0, 0.0];
+    remote.previous_position = remote.position;
+    store.insert(1, 0, &remote);
+    let actors = HashMap::from([(2, remote)]);
+    for _ in 0..4 {
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+    }
+    let snapshots = Snapshots(&actors, 1);
+    let sample = |yaw, alpha| {
+        let mut frame = ActorRenderFrame::new(&store, &snapshots, [0.0, yaw], [0.0; 3], alpha);
+        frame.sample_remote_players(&[2]);
+        (frame.layers_with_skin(2).unwrap(), frame.remaining_ops())
+    };
+    let (first, remaining) = sample(0.0, 0.0);
+    assert!(remaining < MAX_MOLANG_OPS_PER_RENDER_FRAME);
+    let (turned, remaining) = sample(15.0, 0.1);
+    assert_eq!(remaining, MAX_MOLANG_OPS_PER_RENDER_FRAME);
+    assert!(std::ptr::eq(&*first, &*turned));
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
 /// Body bones as `[rotation, translation]` after the shader's endpoint mix at `alpha`.
 fn drawn_pose(previous: &[BoneTransform], current: &[BoneTransform], alpha: f32) -> Vec<[f32; 7]> {
     previous

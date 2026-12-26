@@ -70,6 +70,11 @@ fn every_consumer_of_a_frame_shares_one_sample() {
         assert!(std::ptr::eq(&*body, &*first.layers_with_skin(1).unwrap()));
     }
     assert_eq!(first.remaining_ops(), remaining);
+    let mut replay = frame(0.25);
+    replay.reserve_layers(1);
+    let (again, allocations) = test_alloc::measure(|| replay.layers_with_skin(1).unwrap());
+    assert_eq!(allocations, test_alloc::Allocations::default());
+    assert!(std::ptr::eq(&*body, &*again));
     let mut later = frame(0.75);
     let later = later.layers_with_skin(1).unwrap();
     assert!(!std::ptr::eq(&*body, &*later));
@@ -559,11 +564,12 @@ fn a_turn_after_a_reused_camera_pose_resamples_remote_bones() {
 }
 
 #[test]
-fn remote_batch_keeps_local_riding_and_swinging_players_at_frame_rate() {
-    for (local, riding, swinging) in [
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
+fn remote_batch_keeps_local_riding_swinging_and_equipped_players_at_frame_rate() {
+    for (local, riding, swinging, equipped) in [
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, false, true, false),
+        (false, false, false, true),
     ] {
         let (mut store, actors) = moving_fixture();
         for tick in 0..3 {
@@ -575,6 +581,7 @@ fn remote_batch_keeps_local_riding_and_swinging_players_at_frame_rate() {
                     is_local: local,
                     is_local_player: local,
                     is_riding: riding,
+                    main_hand: equipped.then(|| "minecraft:diamond_sword".into()),
                     ..Default::default()
                 }
             });
