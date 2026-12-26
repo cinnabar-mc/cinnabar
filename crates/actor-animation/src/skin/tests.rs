@@ -93,9 +93,17 @@ fn strip_using_the_player_model_samples_one_frame_of_the_body_texture() {
         rgba8: vec![255; 32 * 64 * 4].into(),
     }]
     .into();
-    let body = prepared_model(&mut store, source);
     let actor = super::super::tests::actor_with_metadata(HashMap::new());
-    let rig = store.get(actor.runtime_id).unwrap();
+    let runtime_id = actor.runtime_id;
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(runtime_id, actor)]);
+    warm_source(&mut store, &source);
+    store.advance_tick(&actors, None, None, true, true, |_| ActorTickContext {
+        skin_geometry: Some(Arc::clone(&source)),
+        ..ActorTickContext::default()
+    });
+    let rig = store.get(runtime_id).unwrap();
+    let body = rig.skin_geometry.unwrap();
     let [layer] = rig.skin_layers else {
         panic!("missing animated body")
     };
