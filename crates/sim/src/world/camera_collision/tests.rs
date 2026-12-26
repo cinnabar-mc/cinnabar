@@ -10,10 +10,7 @@ fn direct(world: &PaletteWorld<'_>, origin: Vec3, delta: Vec3) -> CameraSegmentE
     let mut skipped = LenientSkipCounts::default();
     let mut best: Option<f64> = None;
     let mut cells = vec![state.cell];
-    let [x, y, z] = world
-        .registry
-        .selection_halo
-        .with_displacement(world.registry.collision_halo);
+    let [x, y, z] = world.registry.query_halo();
     loop {
         for cell in cells {
             for x in x.0..=x.1 {
@@ -66,10 +63,19 @@ fn corners(eye: Vec3) -> [Vec3; 8] {
     })
 }
 
-/// Pick-only offsets must not add neighbouring X/Z columns to the camera sweep.
-fn registry() -> CollisionRegistry {
+/// The base collider at the sampled origin, without any pick-only offsets.
+fn dripstone_registry() -> CollisionRegistry {
     let mut registry = CollisionRegistry::new();
     registry.register(0, []).unwrap();
+    let base = Aabb::new(Vec3::new(0.125, 0.0, 0.125), Vec3::new(0.875, 1.0, 0.875));
+    registry.register(5, [base]).unwrap();
+    assert!(registry.set_dripstone_column_offset(5));
+    registry
+}
+
+/// Pick-only offsets must not add neighbouring X/Z columns to the camera sweep.
+fn registry() -> CollisionRegistry {
+    let mut registry = dripstone_registry();
     registry
         .register(1, [Aabb::new(Vec3::ZERO, Vec3::ONE)])
         .unwrap();
@@ -82,6 +88,30 @@ fn registry() -> CollisionRegistry {
         assert!(registry.set_random_offset(id, block_transform::random_offset::SHORT_GRASS));
     }
     registry
+}
+
+#[test]
+fn boom_hits_a_dripstone_base_beyond_its_owner_cell() {
+    let registry = dripstone_registry();
+    let mut store = ChunkStore::new();
+    for (x, z) in [(0, -1), (0, 0), (1, 0)] {
+        let key = SubChunkKey::new(0, x, 0, z);
+        store.apply_request_mode_air(key).unwrap();
+        store.mark_sub_chunk_loaded(key).unwrap();
+    }
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    for (x, z) in [(1, 0), (15, 3)] {
+        store
+            .update_block(key, BlockUpdate::new(x, 8, z, 0, 5), 0)
+            .unwrap();
+    }
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let delta = Vec3::new(0.0, 0.0, 4.0);
+    for origin in [Vec3::new(2.05, 8.5, -1.5), Vec3::new(16.05, 8.5, 1.5)] {
+        let expected = direct(&world, origin, delta);
+        assert!(expected.as_ref().unwrap().0.is_some());
+        assert_eq!(world.camera_segment_entry(origin, delta), expected);
+    }
 }
 
 #[test]

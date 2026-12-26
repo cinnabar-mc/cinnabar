@@ -103,11 +103,7 @@ impl ParticleCollisionScratch {
     pub fn scan(mut self, world: PaletteWorld<'_>) -> ParticleCollisionScan<'_> {
         ParticleCollisionScan {
             halo: world.registry.query_halo(),
-            margins: std::array::from_fn(|i| {
-                let (lo, hi) = world.registry.collision_halo[i];
-                let (a, b) = world.registry.offset_halo[i];
-                (lo.min(a), hi.max(b))
-            }),
+            margins: world.registry.displaced_collision_halo(),
             last: 0,
             world,
             sections: std::mem::take(&mut self.vacant),

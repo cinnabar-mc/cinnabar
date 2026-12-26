@@ -251,12 +251,23 @@ fn a_moved_block_pushes_the_player_out_of_the_cell_it_enters() {
 #[test]
 fn the_farthest_moved_block_pushes_a_player_beyond_the_arm() {
     let registry = registry();
-    let mut store = store(EAST);
-    let row: Vec<[i32; 3]> = (5..12).map(|x| [x, 4, 4]).collect();
-    report(&mut store, EXPANDING, &row, [1, 0, 0], "minecraft:stone");
-    let players = ride(&mut store, &registry, Vec3::new(12.4, 4.0, 4.5), 2);
-    let face = Aabb::player_at(players[1].position).min.x;
-    assert!((face - 13.0).abs() < 1e-5, "{face}");
+    for length in [7, 12, 16] {
+        let mut store = store(EAST);
+        store.mark_chunk_loaded(ChunkKey::new(0, 1, 0)).unwrap();
+        let destination = 5 + length;
+        for x in 16..=destination + 1 {
+            set_block(&mut store, [x, 3, 4], STONE);
+        }
+        let row: Vec<_> = (5..destination).map(|x| [x, 4, 4]).collect();
+        report(&mut store, EXPANDING, &row, [1, 0, 0], "minecraft:stone");
+        let feet = Vec3::new(f64::from(destination) + 0.4, 4.0, 4.5);
+        let players = ride(&mut store, &registry, feet, 2);
+        let face = Aabb::player_at(players[1].position).min.x;
+        assert!(
+            (face - f64::from(destination + 1)).abs() < 1e-5,
+            "{length}: {face}"
+        );
+    }
 }
 
 #[test]

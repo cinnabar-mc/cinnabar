@@ -3,6 +3,7 @@
 use super::{
     Aabb, BlockPhysics, CameraSegmentEntry, EXACT_COORDINATE, LenientSkipCounts, PaletteWorld,
     SubChunkKey, Vec3, WorldQueryError,
+    bamboo::{Halo, union_halo},
     raycast::{TraversalState, checked_offset, strictly_precedes},
     section::{BlockLayers, section_ids, section_slot},
     validate_collision_query,
@@ -19,7 +20,7 @@ enum CameraBlock<'a> {
 struct CameraSection<'a> {
     key: SubChunkKey,
     loaded: bool,
-    readable: Option<bool>,
+    halo: Option<Halo>,
     chunk: Option<&'a world::SubChunk>,
 }
 
@@ -43,38 +44,47 @@ impl<'a> Sections<'a> {
                 } else {
                     None
                 },
-                readable: None,
+                halo: None,
             });
         }
         slot.as_mut().expect("matching section")
     }
 
-    /// Only a missing section or unknown layer needs the wider per-cell skip tally.
-    fn readable(
+    /// Adjacent palettes can shift colliders across seams. Unreadable layers need the full skip tally.
+    fn halo(
         &mut self,
         world: &PaletteWorld<'a>,
         cell: [i32; 3],
-        halo: [(i32, i32); 3],
-    ) -> Result<bool, WorldQueryError> {
-        let min = checked_offset(cell, halo.map(|(lo, _)| lo))?.map(|v| v >> 4);
-        let max = checked_offset(cell, halo.map(|(_, hi)| hi))?.map(|v| v >> 4);
+        full: Halo,
+    ) -> Result<Halo, WorldQueryError> {
+        let min = checked_offset(cell, full.map(|(lo, _)| lo))?.map(|v| v >> 4);
+        let max = checked_offset(cell, full.map(|(_, hi)| hi))?.map(|v| v >> 4);
+        let mut halo = world.registry.collision_halo;
         for x in min[0]..=max[0] {
             for y in min[1]..=max[1] {
                 for z in min[2]..=max[2] {
                     let section = self.section(world, SubChunkKey::new(world.dimension, x, y, z));
                     if !section.loaded {
-                        return Ok(false);
+                        return Ok(full);
                     }
-                    if !*section.readable.get_or_insert_with(|| {
-                        section_ids(section.chunk, world.registry.air_runtime_id)
-                            .all(|id| world.registry.physics(id).is_some())
-                    }) {
-                        return Ok(false);
+                    let local = *section.halo.get_or_insert_with(|| {
+                        let mut local = world.registry.collision_halo;
+                        for id in section_ids(section.chunk, world.registry.air_runtime_id) {
+                            let Some(physics) = world.registry.physics(id) else {
+                                return full;
+                            };
+                            physics.include_offset_halo(&mut local);
+                        }
+                        local
+                    });
+                    if min == max || local == full {
+                        return Ok(local);
                     }
+                    halo = union_halo(halo, local);
                 }
             }
         }
-        Ok(true)
+        Ok(halo)
     }
 
     /// Single-layer cells can retain the resolved physics directly.
@@ -219,21 +229,20 @@ impl<'a> PaletteWorld<'a> {
         let mut skipped = LenientSkipCounts::default();
         let mut best: Option<f64> = None;
         let collision = self.registry.collision_halo;
-        let diagnostic = self.registry.selection_halo.with_displacement(collision);
+        let diagnostic = self
+            .registry
+            .selection_halo
+            .with_displacement(self.registry.displaced_collision_halo());
         // Closed faces can touch the origin from either side of an integer plane.
         let boundary = (0..3).any(|i| {
             collision[i] != diagnostic[i]
                 && (origin[i].fract() == 0.0 || end[i].abs() >= f64::from(EXACT_COORDINATE / 2))
         });
         let mut inspect = |cell, best: &mut Option<f64>| -> Result<(), WorldQueryError> {
-            let halo = if collision != diagnostic
-                && (boundary
-                    || self.read_observation.is_some()
-                    || !boom.sections.readable(self, cell, diagnostic)?)
-            {
+            let halo = if collision == diagnostic || boundary || self.read_observation.is_some() {
                 diagnostic
             } else {
-                collision
+                boom.sections.halo(self, cell, diagnostic)?
             };
             for x in halo[0].0..=halo[0].1 {
                 for y in halo[1].0..=halo[1].1 {

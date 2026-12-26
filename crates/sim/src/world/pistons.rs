@@ -18,9 +18,6 @@ const CARRY_HEIGHT: f32 = 0.05;
 /// Blocks from a mover beyond which a moved block cannot meet it during one tick's pushes.
 const MOVED_BLOCK_REACH: i32 = 4;
 
-/// Maximum number of blocks in a piston push.
-const PISTON_PUSH_LIMIT: i32 = 12;
-
 /// A piston arm or moved block that advanced on the simulated tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PistonPush {
@@ -108,10 +105,17 @@ impl PaletteWorld<'_> {
         let margin = (query.max - query.min).component_max(Vec3::ONE) + Vec3::ONE;
         for (key, step) in pistons {
             let position = [key.x, key.y, key.z];
+            let Some(actor) = self.store.block_entity(key) else {
+                continue;
+            };
             let origin = Vec3::new(key.x.into(), key.y.into(), key.z.into());
-            // An earlier push can bring a later arm into range even outside the original search.
-            if !near(&position, PISTON_PUSH_LIMIT + MOVED_BLOCK_REACH)
+            // Earlier pushes can bring the arm into range. Attached cells can move one block either way.
+            if !near(&position, MOVED_BLOCK_REACH)
                 && !Aabb::new(origin - Vec3::ONE, origin + Vec3::ONE * 2.0).intersects(reachable)
+                && !actor
+                    .piston_attached()
+                    .iter()
+                    .any(|cell| near(cell, MOVED_BLOCK_REACH + 1))
             {
                 continue;
             }
@@ -134,9 +138,6 @@ impl PaletteWorld<'_> {
                 direction
             } else {
                 direction.map(std::ops::Neg::neg)
-            };
-            let Some(actor) = self.store.block_entity(key) else {
-                continue;
             };
             let mut cells: Vec<[i32; 3]> = actor
                 .piston_attached()

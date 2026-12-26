@@ -1,6 +1,13 @@
 use super::{BlockPhysics, CollisionRegistry, Vec3};
 use std::sync::Arc;
 
+pub(super) type Halo = [(i32, i32); 3];
+
+/// Includes owners on either side of each swept axis.
+pub(super) fn union_halo(a: Halo, b: Halo) -> Halo {
+    std::array::from_fn(|i| (a[i].0.min(b[i].0), a[i].1.max(b[i].1)))
+}
+
 impl CollisionRegistry {
     /// Resolves origin-sampled carrier bounds against each bamboo column.
     pub fn set_bamboo_column_offset(&mut self, runtime_id: u32) -> bool {
@@ -66,6 +73,11 @@ impl CollisionRegistry {
             .map(|physics| physics.shape_offset(position))
     }
 
+    /// Bounds candidate sections before their palettes narrow the scan.
+    pub(super) fn displaced_collision_halo(&self) -> Halo {
+        union_halo(self.collision_halo, self.offset_halo)
+    }
+
     /// Volume scans include at least one neighbouring cell on each side.
     pub(super) fn query_halo(&self) -> [(i32, i32); 3] {
         self.collision_halo.map(|(lo, hi)| (lo.min(-1), hi.max(1)))
@@ -89,10 +101,13 @@ impl CollisionRegistry {
 
 impl BlockPhysics {
     /// Rounding the displaced origin before adding the shape can move it a full cell.
-    pub(super) fn include_offset_halo(&self, halo: &mut [(i32, i32); 3]) {
+    pub(super) fn include_offset_halo(&self, halo: &mut Halo) {
         let Some((component, origin)) = self.random_offset else {
             return;
         };
+        if self.shapes.is_empty() && self.door.is_none() {
+            return;
+        }
         for (i, (lo, hi)) in halo.iter_mut().enumerate() {
             let shift = i32::from(component.axes[i].range != [origin[i]; 2]);
             *lo = (*lo).min(-shift);

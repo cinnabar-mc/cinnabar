@@ -2,6 +2,7 @@
 
 use super::super::{
     CollisionRegistry, PaletteWorld,
+    bamboo::union_halo,
     section::{Reach, section_ids},
 };
 use assets::block_shapes::{CompiledBlockShapes, PISTON_DIRECTIONS, SelectionContext};
@@ -53,12 +54,7 @@ impl SelectionHalo {
         &self,
         collision: [(i32, i32); 3],
     ) -> [(i32, i32); 3] {
-        std::array::from_fn(|i| {
-            (
-                collision[i].0.min(self.displaced[i].0),
-                collision[i].1.max(self.displaced[i].1),
-            )
-        })
+        union_halo(collision, self.displaced)
     }
 
     /// Unions selection owner reach with movement and any registered moving-actor reach.
