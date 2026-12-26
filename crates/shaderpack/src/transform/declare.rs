@@ -651,23 +651,30 @@ fn varying(
     let interp: Vec<&str> = quals
         .iter()
         .map(String::as_str)
-        .filter(|q| matches!(*q, "flat" | "smooth" | "noperspective" | "centroid"))
+        .filter(|q| {
+            matches!(
+                *q,
+                "flat" | "smooth" | "noperspective" | "centroid" | "sample"
+            )
+        })
         .collect();
     let qualifiers = |leaf_ty: &str| {
         let mut q = interp.clone();
         if is_integer(leaf_ty) && !q.contains(&"flat") {
             q.push("flat");
         }
+        if q.contains(&"flat") {
+            q.retain(|s| !matches!(*s, "centroid" | "sample"));
+        } else if !q.is_empty() && q.iter().all(|s| matches!(*s, "centroid" | "sample")) {
+            // Without an interpolation mode naga also resets sampling to center.
+            q.push("smooth");
+        }
         q.join(" ")
     };
     if key == path && arr.is_empty() && mat_cols(ty).is_none() && !structs.contains_key(ty) {
         let size = loc_size(ty);
         let loc = iface.varying(stage, key, size, explicit);
-        let q = if dir == "in" {
-            qualifiers(ty)
-        } else {
-            interp.join(" ")
-        };
+        let q = qualifiers(ty);
         c.io.extend(
             lex(&format!("layout(location = {loc}) {q} {dir} {ty} {path};"))
                 .into_iter()

@@ -39,14 +39,19 @@ pub(super) fn declarations(
         _ => None,
     };
     if let Some(dir) = varying_dir {
-        let front = (stage == StageKind::Vertex && lg.builtins.contains("gl_FrontColor"))
-            || (stage == StageKind::Fragment && lg.builtins.contains("gl_Color"));
         let mut varying = |name: &str, ty: &str| {
             let loc = iface.varying(stage, name, 1, None);
             builtin_io.push_str(&format!("layout(location = {loc}) {dir} {ty} {name};\n"));
         };
-        if front {
-            varying("iris_FrontColor", "vec4");
+        for (output, input, translated) in legacy::COLOR_VARYINGS {
+            let builtin = if stage == StageKind::Vertex {
+                output
+            } else {
+                input
+            };
+            if lg.builtins.contains(builtin) {
+                varying(translated, "vec4");
+            }
         }
         if lg.builtins.contains("gl_FogFragCoord") {
             varying("iris_FogFragCoord", "float");

@@ -10,6 +10,9 @@ mod inputs;
 mod order;
 mod wire;
 
+// wgpu's downlevel default selects when to compact wide interfaces, never an admission limit.
+pub(crate) const PORTABLE_LOCATIONS: u32 = 15;
+
 #[cfg(test)]
 mod tests;
 
