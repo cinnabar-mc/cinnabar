@@ -165,10 +165,11 @@ impl LocalPhysicsController {
             self.boosts.apply(state.tick + 1, &mut input.effects);
             input.sprinting = sprint_request;
             input.movement_speed = requested_movement_speed;
-            input.liquid_contact_height = Some(
-                self.modes
-                    .spin_aware_contact_height(state.spin_attack_ticks.is_some()),
-            );
+            input.liquid_contact_height =
+                Some(self.posture.sync_state.server_height().unwrap_or_else(|| {
+                    self.modes
+                        .spin_aware_contact_height(state.spin_attack_ticks.is_some())
+                }));
             input.liquid_flow_enabled = Some(self.modes.mode() != sim::MovementMode::Flying);
             let mut forced_sneak = false;
             let mut start_sprinting = false;

@@ -329,6 +329,13 @@ impl SyncState {
         self.resize()
     }
 
+    /// The body height a server write set, until a pose change sizes the body again.
+    pub(super) fn server_height(&self) -> Option<f64> {
+        self.size
+            .filter(|_| self.explicit_size)
+            .map(|[_, height]| f64::from(height))
+    }
+
     /// Whether the accepted sneak bit requests a crouching upright size.
     fn sneaking_pose(&self) -> bool {
         matches!(

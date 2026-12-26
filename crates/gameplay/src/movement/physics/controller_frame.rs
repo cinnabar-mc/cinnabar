@@ -86,13 +86,15 @@ impl ControllerFrame {
     }
 
     /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state,
-    /// stepping the ease this frame retained or, without one, `movement_lerp`.
+    /// stepping the ease this frame retained or, without one, `movement_lerp`. Liquid contact
+    /// uses `server_height` while a server write owns the body size.
     pub(super) fn prepare(
         &mut self,
         modes: &mut ModeTracker,
         environment: sim::MovementEnvironment,
         state: &mut PlayerState,
         input: &mut MovementInput,
+        server_height: Option<f64>,
         movement_lerp: &mut Option<super::movement_lerp::MovementLerp>,
         world: &dyn CollisionWorld,
     ) -> Result<(), SimulationError> {
@@ -135,8 +137,9 @@ impl ControllerFrame {
         if input.sprinting != self.input.sprinting {
             self.sprint_override = Some(input.sprinting);
         }
-        input.liquid_contact_height =
-            Some(modes.spin_aware_contact_height(state.spin_attack_ticks.is_some()));
+        input.liquid_contact_height = Some(server_height.unwrap_or_else(|| {
+            modes.spin_aware_contact_height(state.spin_attack_ticks.is_some())
+        }));
         input.liquid_flow_enabled = Some(modes.mode() != sim::MovementMode::Flying);
         input.sprinting = modes.replay_sprint_request(self.sprint_override, self.requested_sprint);
         if self.sprint_override == Some(false) {

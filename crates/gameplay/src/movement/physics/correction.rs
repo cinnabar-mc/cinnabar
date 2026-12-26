@@ -428,6 +428,7 @@ impl LocalPhysicsController {
                         environment,
                         state,
                         input,
+                        sync_state.server_height(),
                         &mut movement_lerp,
                         world,
                     )?;
