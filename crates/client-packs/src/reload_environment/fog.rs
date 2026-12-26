@@ -14,7 +14,67 @@ type Profiles = BTreeMap<Box<str>, FogProfile>;
 /// The legacy biome table merges separately from client-biome components.
 #[derive(Default)]
 pub(super) struct BiomeFogRoutes {
-    by_biome: Profiles,
+    by_biome: BTreeMap<Box<str>, BiomeFogRoute>,
+}
+
+/// Direct fields are resolved after the stack selects its default fog.
+#[derive(Default)]
+struct BiomeFogRoute {
+    named: Option<FogProfile>,
+    air_color: Option<u32>,
+    water_color: Option<u32>,
+    water_distance: Option<f32>,
+}
+
+impl BiomeFogRoute {
+    /// Direct colors use the active default's range without its transition.
+    fn resolve(self, default: Option<&FogProfile>) -> FogProfile {
+        let mut direct = Vec::new();
+        if let Some(rgb8) = self.air_color {
+            let mut air = default
+                .and_then(|fog| fog.distance(FogMedium::Air))
+                .unwrap_or(FogDistance {
+                    medium: FogMedium::Air,
+                    mode: FogDistanceMode::RenderRelative,
+                    start_bits: 0.92_f32.to_bits(),
+                    end_bits: 1.0_f32.to_bits(),
+                    rgb8,
+                    transition: None,
+                });
+            air.rgb8 = rgb8;
+            air.transition = None;
+            direct.push(air);
+        }
+        if self.water_color.is_some() || self.water_distance.is_some() {
+            let mut water = default
+                .and_then(|fog| fog.distance(FogMedium::Water))
+                .unwrap_or(FogDistance {
+                    medium: FogMedium::Water,
+                    mode: FogDistanceMode::Fixed,
+                    start_bits: 0,
+                    end_bits: 15.0_f32.to_bits(),
+                    rgb8: 0x44aff5,
+                    transition: None,
+                });
+            water.rgb8 = self.water_color.unwrap_or(water.rgb8);
+            if let Some(end) = self.water_distance {
+                water.start_bits = water.start().min(end).to_bits();
+                water.end_bits = end.to_bits();
+            }
+            water.transition = None;
+            direct.push(water);
+        }
+        if let Some(mut profile) = self.named {
+            inherit_media(&mut profile, &direct);
+            profile
+        } else {
+            // Anonymous profiles receive a collision-free name on registration.
+            FogProfile {
+                identifier: Box::default(),
+                distances: direct.into_boxed_slice(),
+            }
+        }
+    }
 }
 
 impl BiomeFogRoutes {
@@ -26,14 +86,8 @@ impl BiomeFogRoutes {
         if root["biomes"]["default"]["remove_all_prior_fog"] == true {
             self.by_biome.clear();
         }
+        let mut unresolved = 0;
         for (name, entry) in entries {
-            let Some(id) = entry["fog_identifier"].as_str() else {
-                continue;
-            };
-            let Some(profile) = fogs.get(id) else {
-                bevy::log::warn!(biome = %name, fog = id, "unresolved biome fog");
-                continue;
-            };
             if name.is_empty() || name.len() > assets::MAX_ENVIRONMENT_IDENTIFIER_BYTES {
                 continue;
             }
@@ -48,13 +102,41 @@ impl BiomeFogRoutes {
             {
                 continue;
             }
-            let mut current = profile.clone();
-            if entry["inherit_from_prior_fog"] == true
-                && let Some(prior) = self.by_biome.get(&key)
-            {
-                inherit_media(&mut current, &prior.distances);
+            if let Some(id) = entry["fog_identifier"].as_str() {
+                // Replacement clears the previous route even when lookup fails.
+                if entry["inherit_from_prior_fog"].as_bool() != Some(true) {
+                    self.by_biome.remove(&key);
+                }
+                let Some(mut profile) = fogs.get(id).cloned() else {
+                    unresolved += 1;
+                    continue;
+                };
+                let route = self.by_biome.entry(key).or_default();
+                if let Some(prior) = &route.named {
+                    inherit_media(&mut profile, &prior.distances);
+                }
+                route.named = Some(profile);
+                continue;
             }
-            self.by_biome.insert(key, current);
+            let air = fog_rgb(&entry["fog_color"]);
+            let water = fog_rgb(&entry["water_fog_color"]);
+            let distance = entry["water_fog_distance"]
+                .as_f64()
+                .map(|value| value.max(0.0) as f32)
+                .filter(|value| value.is_finite());
+            if air.is_some() || water.is_some() || distance.is_some() {
+                let route = self.by_biome.entry(key).or_default();
+                route.named = None;
+                route.air_color = air.or(route.air_color);
+                route.water_color = water.or(route.water_color);
+                route.water_distance = distance.or(route.water_distance);
+            }
+        }
+        if unresolved > 0 {
+            bevy::log::warn!(
+                unresolved,
+                "unresolved fog identifiers in biomes_client.json"
+            );
         }
     }
 
@@ -65,7 +147,10 @@ impl BiomeFogRoutes {
         fogs: &mut Profiles,
         runtime: &RuntimeAtmosphereAssets,
     ) {
-        let default = self.by_biome.remove("default");
+        let default = self
+            .by_biome
+            .remove("default")
+            .map(|route| route.resolve(None));
         let fallback = default_overrides(
             default.as_ref(),
             fogs.get(DEFAULT_FOG),
@@ -81,39 +166,35 @@ impl BiomeFogRoutes {
                 biomes.insert(name.clone(), profile);
             }
         }
-        let mut merged = BTreeMap::<Box<str>, Box<str>>::new();
+        let mut merged = Vec::<FogProfile>::new();
         let mut next = 0;
         for (name, biome) in biomes {
-            let Some(selected) = self
+            let routed = self
                 .by_biome
-                .get(name)
-                .or_else(|| fogs.get(&biome.fog_identifier))
+                .remove(name)
+                .map(|route| route.resolve(default.as_ref().or_else(|| fogs.get(DEFAULT_FOG))));
+            let Some(mut profile) = routed.or_else(|| fogs.get(&biome.fog_identifier).cloned())
             else {
                 continue;
             };
-            let inherited = fogs.get(&selected.identifier) != Some(selected);
-            if !inherited && let Some(id) = merged.get(&selected.identifier) {
-                biome.fog_identifier = id.clone();
-                continue;
-            }
-            let mut profile = selected.clone();
             inherit_media(&mut profile, &fallback);
-            if !inherited && profile == *selected {
+            if fogs.get(&profile.identifier) == Some(&profile) {
                 biome.fog_identifier = profile.identifier;
                 continue;
             }
-            if fogs.len() >= assets::MAX_ENVIRONMENT_PROFILES {
+            if let Some(existing) = merged.iter().find(|fog| fog.distances == profile.distances) {
+                biome.fog_identifier = existing.identifier.clone();
+                continue;
+            }
+            if fogs.len() + merged.len() >= assets::MAX_ENVIRONMENT_PROFILES {
                 bevy::log::warn!(biome = %name, "no room for a merged fog profile");
                 continue;
             }
-            let id = merged_identifier(fogs, &mut next);
-            if !inherited {
-                merged.insert(profile.identifier, id.clone());
-            }
-            profile.identifier = id.clone();
-            fogs.insert(id.clone(), profile);
-            biome.fog_identifier = id;
+            profile.identifier = merged_identifier(fogs, &mut next);
+            biome.fog_identifier = profile.identifier.clone();
+            merged.push(profile);
         }
+        fogs.extend(merged.into_iter().map(|fog| (fog.identifier.clone(), fog)));
     }
 }
 

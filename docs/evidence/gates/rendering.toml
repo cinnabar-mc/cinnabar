@@ -110,6 +110,14 @@ built = "Adapters rank by power preference, device type, backend order and block
 
 # Lighting, sky, fog and weather
 [[gap]]
+id = "rendering-resource-pack-fog"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/client-packs/src/reload_environment/fog.rs"]
+summary = "Live resource pack fog overrides and the fallback to startup defaults for omitted media lack a matched Bedrock capture."
+closes_when = "Paired captures match with a pack that overrides air fog and omits water and weather."
+
+[[gap]]
 id = "rendering-encoded-fog"
 kind = "unmeasured"
 gate = "P2.7-ATMOSPHERE"
