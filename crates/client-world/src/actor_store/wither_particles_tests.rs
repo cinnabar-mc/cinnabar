@@ -148,3 +148,40 @@ fn wither_spawn_swirls_accept_short_invulnerability_ticks() {
         .insert(key, ActorMetadataValue::Short(0));
     assert_eq!(tick(&mut store).len(), 3);
 }
+
+#[test]
+fn wither_particles_follow_the_advertised_base_even_after_spawn() {
+    for late in [false, true] {
+        let mut store = ActorStore::new(1, 0);
+        let register = |store: &mut ActorStore| {
+            store.apply_actor_interactions(protocol::ActorIdentifierRegistry {
+                entries: [protocol::ActorIdentifier {
+                    identifier: "fixture:boss".into(),
+                    base_identifier: "minecraft:wither".into(),
+                }]
+                .into(),
+                skipped: 0,
+            });
+        };
+        if !late {
+            register(&mut store);
+        }
+        store.apply(1, 1, entity_spawn(7, 17, "fixture:boss", [].into()));
+        if late {
+            assert!(tick(&mut store).is_empty());
+            register(&mut store);
+        }
+        let particles = tick(&mut store);
+        assert_eq!(particles.len(), 6, "late registration = {late}");
+        for pair in particles.chunks_exact(2) {
+            assert_eq!(
+                pair[0].effect.as_ref(),
+                ParticleEffect::BasicSmokeParticle.identifier()
+            );
+            assert_eq!(
+                pair[1].effect.as_ref(),
+                ParticleEffect::WitherBossInvulnerable.identifier()
+            );
+        }
+    }
+}

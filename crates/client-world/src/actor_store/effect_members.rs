@@ -81,11 +81,7 @@ impl EffectMembers {
             runtime,
             class == NativeEntityClass::AreaEffectCloud,
         );
-        set(
-            &mut self.withers,
-            runtime,
-            matches!(&actor.kind, protocol::ActorKind::Entity { identifier } if identifier.as_ref() == assets::facts::VanillaEntity::Wither.identifier()),
-        );
+        set(&mut self.withers, runtime, actor.entity_fact.is_wither());
         set(
             &mut self.dragon_fireballs,
             runtime,
