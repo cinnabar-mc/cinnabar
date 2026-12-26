@@ -69,7 +69,7 @@ impl MeshLightSampler for FullBrightLightSampler {
     }
 }
 
-/// Bakes a stored face as in [`bake_quad_lighting_with_sampler`], with full-bright light.
+/// Bakes a face as in [`bake_quad_lighting_with_sampler`], with full-bright light.
 /// For a [`crate::CellOverlay`], use [`bake_template_lighting_for_contributor`].
 #[must_use]
 pub fn bake_quad_lighting(
@@ -94,9 +94,9 @@ pub fn bake_quad_lighting(
 }
 
 /// Bakes one face sidecar from solved block/sky light and geometric AO.
-/// An unambiguous stored cube face skips corner AO when emitting. A coincident stored
-/// model keeps corner AO. Both use the primary surface's emission coefficient.
-/// Pass [`QuadGeometry::Authored`] for an external face whose coordinates match a cube.
+/// A position array uses authored corner shading, including at coordinates shared with a cube.
+/// Pass [`QuadGeometry::Stored`] to skip corner AO on a stored emitting cube face that has no
+/// coincident stored model face. Both use the primary surface's emission coefficient.
 /// Use [`bake_template_lighting_for_contributor`] for a specific model or overlay and
 /// [`bake_cube_face_lighting_with_sampler`] for a cube sharing a face with a model.
 #[must_use]
@@ -706,12 +706,13 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
         let emitting_cube =
             emitting_block && quad.flags & assets::MODEL_QUAD_FLAG_CUBE_LIGHTING != 0;
         output.push(if component && inputs.smooth_lighting() {
-            let flags = if emitting_cube {
-                flags | assets::MATERIAL_FLAG_DISABLE_AO
+            let lighting = component::bake_quad(inputs, block, positions, flags, &mut surroundings);
+            if emitting_cube {
+                let light_mask = (1 << crate::LIGHT_SAMPLE_DARKNESS_SHIFT) - 1;
+                PackedQuadLighting::new(lighting.samples().map(|sample| sample & light_mask))
             } else {
-                flags
-            };
-            component::bake_quad(inputs, block, positions, flags, &mut surroundings)
+                lighting
+            }
         } else if let Some(face) = model_quad_face(*quad, rotation) {
             // A component sample holds darkness where others flag an emitter.
             let emitting = emitting_block && !component;

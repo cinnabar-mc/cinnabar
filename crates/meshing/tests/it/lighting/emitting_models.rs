@@ -167,6 +167,31 @@ fn external_cell_overlay_keeps_corner_ao_over_an_emitting_cube() {
     let shade_and_emission = [0x0a00, 0x0800, 0x0800, 0x0a00];
     assert_eq!(default.samples(), shade_and_emission.map(|s| s | 0xf0));
     assert_eq!(sampled.samples(), shade_and_emission.map(|s| s | 0x49));
+    assert_eq!(
+        (
+            bake_quad_lighting(
+                &classifier,
+                &assets,
+                mode,
+                &neighbourhood,
+                block,
+                face,
+                side.positions,
+            ),
+            bake_quad_lighting_with_sampler(
+                &classifier,
+                &assets,
+                mode,
+                &neighbourhood,
+                &sampler,
+                block,
+                face,
+                side.positions,
+            ),
+        ),
+        (default, sampled),
+        "legacy position arrays preserve the authored face's corner AO"
+    );
 }
 
 #[test]

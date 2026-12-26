@@ -217,6 +217,7 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
             face,
         );
         let positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
+        let geometry = meshing::QuadGeometry::Stored(positions);
         let quad = bake_quad_lighting(
             &classifier,
             &assets,
@@ -224,7 +225,7 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
             &neighbourhood,
             block,
             face,
-            positions,
+            geometry,
         );
         let quad_sampled = bake_quad_lighting_with_sampler(
             &classifier,
@@ -234,7 +235,7 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
             &sampler,
             block,
             face,
-            positions,
+            geometry,
         );
         assert_eq!(quad, direct);
         assert_eq!(quad_sampled, sampled);

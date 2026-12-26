@@ -249,7 +249,11 @@ fn custom_blended_full_blocks_keep_ground_ao_only_for_non_emitters() {
     let runtime = base.with_block_overlay(2, &compiled.overlay).unwrap();
     let mode = NetworkIdMode::Sequential;
     let classifier = meshing::BlockClassifier::new(5);
-    for id in [2, 3, 4] {
+    let gradient = |[_, _, z]: [i32; 3]| {
+        let step = (z - 7).clamp(0, 2) as u8;
+        meshing::MeshLightSample::try_new(4 + 4 * step, 12 - 4 * step).unwrap()
+    };
+    let [ordinary, emitting, authored] = [2, 3, 4].map(|id| {
         let section = world::SubChunk::from_runtime_layers(&[grounded_blocks(5, id)]);
         let neighbourhood = world::MeshNeighbourhood::new(&section);
         let mesh =
@@ -287,7 +291,37 @@ fn custom_blended_full_blocks_keep_ground_ao_only_for_non_emitters() {
                 "emitting component face keeps all corners lit"
             );
         }
-    }
+        let gradient_mesh = meshing::mesh_sub_chunk_in_neighbourhood_with_lighting(
+            &classifier,
+            &runtime,
+            mode,
+            &neighbourhood,
+            &gradient,
+        );
+        let direct = meshing::bake_template_lighting_with_sampler(
+            &classifier,
+            &runtime,
+            mode,
+            &neighbourhood,
+            &gradient,
+            [8, 8, 8],
+            template,
+            0,
+        )
+        .unwrap();
+        assert_eq!(direct[east], gradient_mesh.model_lighting()[east]);
+        direct[east].samples()
+    });
+    let block_light = ordinary.map(|sample| sample & 0xf);
+    let sky_light = ordinary.map(|sample| (sample >> 4) & 0xf);
+    assert!(block_light.iter().any(|&level| level != block_light[0]));
+    assert!(sky_light.iter().any(|&level| level != sky_light[0]));
+    assert_eq!(
+        emitting,
+        ordinary.map(|sample| sample & 0xff),
+        "the emitting cube keeps the same corner light without ground AO"
+    );
+    assert!(authored.iter().any(|&sample| sample >> 8 > 0));
 }
 
 #[test]
