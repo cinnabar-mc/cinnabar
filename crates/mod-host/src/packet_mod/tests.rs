@@ -271,6 +271,24 @@ fn granted_wasi_refuses_sockets() {
     assert!(!guest.is_active());
 }
 
+/// Frame work waits on the global pool, so neither form may compile there.
+#[test]
+fn both_forms_compile_while_the_global_pool_is_busy() {
+    // No other test compiles this module, so the program cache cannot answer for it.
+    let core = core_module(false, "(nop)");
+    let component = packet_mod_component(&core).unwrap();
+    let _busy = execution::tests::BusyGlobalPool::new();
+    for (form, bytes) in [("core", core), ("component", component)] {
+        let compile = std::thread::spawn(move || {
+            CompiledPacketMod::compile(&bytes, &grants(false)).map(drop)
+        });
+        test_time::eventually(&format!("the {form} compile to finish"), || {
+            compile.is_finished()
+        });
+        compile.join().unwrap().unwrap();
+    }
+}
+
 #[test]
 fn untrusted_cache_artifacts_cannot_replace_the_selected_source() {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -285,8 +303,8 @@ fn untrusted_cache_artifacts_cannot_replace_the_selected_source() {
     )
     .unwrap();
     for (form, source) in programs(false) {
-        let (engine, _ticker, _) = execution::trusted_engine().unwrap();
-        let artifact = match form {
+        let (engine, _ticker, workers) = execution::trusted_engine().unwrap();
+        let artifact = workers.compile(|| match form {
             "core" => wasmtime::Module::new(&engine, &replacement)
                 .unwrap()
                 .serialize()
@@ -299,7 +317,7 @@ fn untrusted_cache_artifacts_cannot_replace_the_selected_source() {
             .serialize()
             .unwrap(),
             _ => unreachable!(),
-        };
+        });
         // Seed the legacy source-adjacent filename with different, compatible native code.
         let mut settings = DefaultHasher::new();
         engine.precompile_compatibility_hash().hash(&mut settings);

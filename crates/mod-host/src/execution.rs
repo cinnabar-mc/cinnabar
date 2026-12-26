@@ -300,7 +300,7 @@ impl Drop for EpochTicker {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::AtomicU64;
     use wasmtime::{Instance, Module, Trap};
@@ -314,10 +314,10 @@ mod tests {
     }
 
     /// Holds every thread of the global rayon pool until dropped.
-    struct BusyGlobalPool(Arc<std::sync::Barrier>);
+    pub(crate) struct BusyGlobalPool(Arc<std::sync::Barrier>);
 
     impl BusyGlobalPool {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let barrier = Arc::new(std::sync::Barrier::new(rayon::current_num_threads() + 1));
             let held = Arc::clone(&barrier);
             rayon::spawn_broadcast(move |_| {
@@ -341,14 +341,10 @@ mod tests {
         const COMPONENT: &[u8] = b"(component (core module (func) (func)))";
         const MODULE: &str = "(module (func) (func))";
         type Compile = fn() -> Result<()>;
-        let compiles: [(&str, Compile); 3] = [
+        let compiles: [(&str, Compile); 2] = [
             ("personal", || {
                 let source = crate::Source::Component("busy-global-pool.wat".into());
                 crate::compiled::CompiledComponent::get(&source, COMPONENT, COMPONENT).map(drop)
-            }),
-            ("packet", || {
-                let (engine, _ticker, workers) = trusted_engine()?;
-                workers.compile(|| Module::new(&engine, MODULE)).map(drop)
             }),
             ("server", || {
                 let (engine, _ticker) = synchronous_engine()?;
