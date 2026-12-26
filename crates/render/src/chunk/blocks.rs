@@ -93,9 +93,7 @@ impl FromWorld for Pipelines {
     /// Uses the terrain owner's canonical shader descriptors and table layouts.
     fn from_world(world: &mut World) -> Self {
         let mut descriptors = pipeline::layouts::descriptors::build(false, false);
-        let transparent = &mut descriptors[3];
-        transparent.vertex.entry_point = Some("vertex_blocks".into());
-        transparent.vertex.shader_defs.push("MOD_BLOCKS".into());
+        pipeline::layouts::descriptors::ordered_faces(&mut descriptors[3]);
         Self {
             variants: descriptors.map(|descriptor| Variants::new(Specialization, descriptor)),
             supported: world.get_resource::<RenderDevice>().is_some_and(|device| {

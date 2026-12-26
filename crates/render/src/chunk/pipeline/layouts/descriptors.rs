@@ -129,6 +129,14 @@ pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelin
     ]
 }
 
+pub(super) const ORDERED_FACES_DEF: &str = "MOD_BLOCKS";
+
+/// Fetches each face's instance and base vertex from the shared transparent reference table.
+pub(in crate::chunk) fn ordered_faces(descriptor: &mut RenderPipelineDescriptor) {
+    descriptor.vertex.entry_point = Some("vertex_blocks".into());
+    descriptor.vertex.shader_defs.push(ORDERED_FACES_DEF.into());
+}
+
 /// The cube and model index buffers use the same winding.
 pub(super) fn solid(
     source: &RenderPipelineDescriptor,

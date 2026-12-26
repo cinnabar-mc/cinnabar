@@ -37,8 +37,8 @@ pub(crate) struct ChunkPipeline {
     pub(in crate::chunk) tint_cache: bool,
     pub(in crate::chunk) solid_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
     pub(in crate::chunk) model_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
-    /// Sorted transparent liquid and model draws, one pipeline so they never switch programs.
     pub(in crate::chunk) transparent_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
+    pub(in crate::chunk) mixed_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
     pub(in crate::chunk) depth_liquid_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
     pub(in crate::chunk) bind_group_layout: BindGroupLayoutDescriptor,
     pub(in crate::chunk) transparent_bind_group_layout: BindGroupLayoutDescriptor,
@@ -73,6 +73,8 @@ impl FromWorld for ChunkPipeline {
         ] = descriptors::build(compact, tint_cache);
         let bind_group_layout = descriptor.layout[0].clone();
         let transparent_bind_group_layout = transparent_descriptor.layout[0].clone();
+        let mut mixed_descriptor = transparent_descriptor.clone();
+        descriptors::ordered_faces(&mut mixed_descriptor);
         let model_solid = descriptors::solid(&model_descriptor, "packed solid model pipeline");
         let unit_variants = [
             &solid_descriptor,
@@ -91,6 +93,7 @@ impl FromWorld for ChunkPipeline {
             solid_variants: Variants::new(ChunkPipelineSpecializer, solid_descriptor),
             model_variants: Variants::new(ChunkPipelineSpecializer, model_descriptor),
             transparent_variants: Variants::new(ChunkPipelineSpecializer, transparent_descriptor),
+            mixed_variants: Variants::new(ChunkPipelineSpecializer, mixed_descriptor),
             depth_liquid_variants: Variants::new(ChunkPipelineSpecializer, depth_liquid_descriptor),
             bind_group_layout,
             transparent_bind_group_layout,
@@ -537,6 +540,14 @@ mod review_tests {
                 &layout,
             );
         }
+        crate::shader_test_support::assert_binding_visibility(
+            &crate::shader_source::composed(
+                include_str!("../../transparent_terrain.wesl"),
+                &["PACKED_TERRAIN", descriptors::ORDERED_FACES_DEF],
+            ),
+            0,
+            &layout,
+        );
     }
     #[test]
     fn review_render_storage_budget_covers_the_actual_layout() {
@@ -582,6 +593,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ChunkPipeline {
             &mut self.solid_variants,
             &mut self.model_variants,
             &mut self.transparent_variants,
+            &mut self.mixed_variants,
             &mut self.depth_liquid_variants,
         ] {
             ids.push(variants.specialize(cache, key(false))?);
