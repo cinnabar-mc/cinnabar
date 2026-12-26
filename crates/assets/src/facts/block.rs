@@ -136,6 +136,40 @@ pub struct BlockFacts {
 impl BlockFacts {
     /// Copies facts after requiring a dense, ordered runtime-id palette.
     pub fn new(records: &[RegistryRecord]) -> Result<Self, AssetError> {
+        Self::project(records, |_, _| {})
+    }
+
+    /// Shares each placement decode with other state consumers.
+    pub fn project(
+        records: &[RegistryRecord],
+        mut visit: impl FnMut(&RegistryRecord, &serde_json::Map<String, serde_json::Value>),
+    ) -> Result<Self, AssetError> {
+        let mut rules = Vec::with_capacity(records.len());
+        for record in records {
+            let state = serde_json::from_str(&record.canonical_state)
+                .map_err(|_| AssetError::InvalidRegistryFlags(0xff))?;
+            rules.push(Self::placement(record, &state)?);
+            visit(record, &state);
+        }
+        Self::from_placements(records, &rules)
+    }
+
+    /// Reserved states have no placement selector.
+    pub(crate) fn placement(
+        record: &RegistryRecord,
+        fields: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<super::PlacementRule, AssetError> {
+        if record.name.as_ref() == RESERVED_BLOCK_NAME {
+            return Ok(super::PlacementRule::Unresolved);
+        }
+        super::placement::rule(record, &super::rules::policy().placement_rules, fields)
+    }
+
+    /// Binds the rules produced in the same pass as the records.
+    pub(crate) fn from_placements(
+        records: &[RegistryRecord],
+        rules: &[super::PlacementRule],
+    ) -> Result<Self, AssetError> {
         if records
             .iter()
             .enumerate()
@@ -143,8 +177,9 @@ impl BlockFacts {
         {
             return Err(AssetError::InvalidRegistryFlags(0xff));
         }
-        let catalog =
-            super::placement::placement_catalog(records, &super::rules::policy().placement_rules)?;
+        let catalog = super::placement::catalog_with(records, |record| {
+            Ok(rules[record.sequential_id as usize])
+        })?;
         let mut names = std::collections::BTreeMap::new();
         for record in records
             .iter()

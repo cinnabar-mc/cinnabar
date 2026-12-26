@@ -52,7 +52,7 @@ struct Samples<'a, 'world> {
     world: &'a PaletteWorld<'world>,
     liquids: BTreeMap<[i32; 3], Option<LiquidCell>>,
     identity: Option<WorldCollisionIdentity>,
-    section: SectionCache,
+    section: SectionCache<'world>,
 }
 
 impl Samples<'_, '_> {

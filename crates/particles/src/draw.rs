@@ -7,7 +7,7 @@ use super::{
     emitter::{Emitter, transform},
     material::{Material, ParticleBlend},
     molang::{Program, Queries, Rng},
-    particle::{cell, exact, offset_exact},
+    particle::{ParticleVars, cell, exact, offset_exact},
     system::ParticleSystem,
     world::ParticleWorld,
 };
@@ -40,11 +40,11 @@ impl ParticleView {
 
 #[derive(Clone, Debug, Default)]
 pub struct DrawLists {
-    /// Cutout materials, which write depth, sorted far to near.
+    /// Depth-writing cutouts in emission order.
     pub opaque: Vec<ParticleInstance>,
     /// Blended materials, sorted far to near.
     pub blend: Vec<ParticleInstance>,
-    /// Additive materials, sorted far to near, then the instances of each `custom_blends` run.
+    /// Additive instances followed by the `custom_blends` runs, each sorted far to near.
     pub add: Vec<ParticleInstance>,
     /// Pack-chosen blend modes and how many instances at the end of `add` each one draws.
     pub custom_blends: Vec<(ParticleBlend, u32)>,
@@ -143,14 +143,14 @@ fn basis_for(
 
 fn eval_color(
     programs: &[Program; 4],
-    vars: &mut Vec<f32>,
+    vars: &mut ParticleVars,
     rng: &mut Rng,
     queries: &Queries,
 ) -> [f32; 4] {
     std::array::from_fn(|i| programs[i].eval(vars, rng, queries))
 }
 
-fn tint_of(tint: &Tint, vars: &mut Vec<f32>, rng: &mut Rng, queries: &Queries) -> [f32; 4] {
+fn tint_of(tint: &Tint, vars: &mut ParticleVars, rng: &mut Rng, queries: &Queries) -> [f32; 4] {
     match tint {
         Tint::White => [1.0; 4],
         Tint::Fixed(color) => eval_color(color, vars, rng, queries),
@@ -179,7 +179,7 @@ fn uv_of(
     def: &EffectDef,
     placement: [f32; 4],
     age_fraction: (f32, f32),
-    vars: &mut Vec<f32>,
+    vars: &mut ParticleVars,
     rng: &mut Rng,
     queries: &Queries,
 ) -> [f32; 4] {
@@ -246,16 +246,19 @@ fn light_sample(world: &dyn ParticleWorld, cell: [i32; 3]) -> u8 {
 /// `cells` is caller-owned scratch; its previous contents are discarded.
 fn sample_particle_light(
     world: &dyn ParticleWorld,
-    instances: &mut [(f32, ParticleInstance, Material)],
+    lists: &mut DrawLists,
     cells: &mut Vec<([i32; 3], usize)>,
 ) -> (usize, usize) {
     cells.clear();
     cells.extend(
-        instances
+        lists
+            .opaque
             .iter()
+            .chain(&lists.blend)
+            .chain(&lists.add)
             .enumerate()
-            .filter(|(_, (_, instance, _))| instance.is_lit())
-            .map(|(index, (_, instance, _))| {
+            .filter(|(_, instance)| instance.is_lit())
+            .map(|(index, instance)| {
                 let [x, y, z, _] = instance.center_light;
                 (cell([x, y, z], instance.center_remainder()), index)
             }),
@@ -271,7 +274,16 @@ fn sample_particle_light(
                 light_sample(world, cell)
             }
         };
-        instances[index].1.set_light(sample);
+        let opaque = lists.opaque.len();
+        let blend = lists.blend.len();
+        let instance = if index < opaque {
+            &mut lists.opaque[index]
+        } else if index < opaque + blend {
+            &mut lists.blend[index - opaque]
+        } else {
+            &mut lists.add[index - opaque - blend]
+        };
+        instance.set_light(sample);
         last = Some((cell, sample));
     }
     (lookups, cells.len() - lookups)
@@ -282,7 +294,7 @@ fn emit_emitter(
     emitter: &mut Emitter,
     view: &ParticleView,
     cos_limit: f32,
-    out: &mut Vec<(f32, ParticleInstance, Material)>,
+    out: &mut impl FnMut([f32; 3], ParticleInstance, Material),
     hides_box: &mut impl FnMut([f32; 3], [f32; 3]) -> bool,
     cave_hidden: &mut usize,
 ) {
@@ -416,17 +428,20 @@ fn emit_emitter(
                 color[3],
             ],
         };
-        out.push((dot(relative, view.forward), instance, def.material));
+        out(relative, instance, def.material);
     }
 }
 
 /// Frame-to-frame buffers for draw-list building; contents never outlive one build.
 #[derive(Default)]
 pub(super) struct DrawScratch {
-    instances: Vec<(f32, ParticleInstance, Material)>,
+    instances: Vec<(ParticleInstance, Material)>,
+    order: Vec<(f32, u32)>,
+    custom: [Vec<u32>; super::material::SUPPORTED_BLENDS.len()],
+    custom_retention: [render_model::CapacityRetention; super::material::SUPPORTED_BLENDS.len()],
     cells: Vec<([i32; 3], usize)>,
     lists: DrawLists,
-    retention: [render_model::CapacityRetention; 5],
+    retention: [render_model::CapacityRetention; 6],
 }
 
 impl ParticleSystem {
@@ -471,67 +486,73 @@ impl ParticleSystem {
     ) {
         let cos_limit = view.cos_limit();
         let mut scratch = std::mem::take(&mut self.draw_scratch);
-        let collected = &mut scratch.instances;
-        collected.clear();
+        lists.opaque.clear();
+        lists.blend.clear();
+        lists.add.clear();
+        lists.custom_blends.clear();
+        scratch.instances.clear();
+        scratch.order.clear();
+        for bucket in &mut scratch.custom {
+            bucket.clear();
+        }
         let mut cave_hidden = 0;
         for emitter in self.emitters_mut() {
             emit_emitter(
                 emitter,
                 view,
                 cos_limit,
-                collected,
+                &mut |relative, instance, material| match material {
+                    Material::Alpha => lists.opaque.push(instance),
+                    Material::Blend | Material::Add | Material::Custom(_) => {
+                        scratch
+                            .order
+                            .push((dot(relative, view.forward), scratch.instances.len() as u32));
+                        scratch.instances.push((instance, material));
+                    }
+                },
                 &mut hides_box,
                 &mut cave_hidden,
             );
         }
-        let (light_lookups, light_cache_hits) =
-            sample_particle_light(world, collected, &mut scratch.cells);
-        collected.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        let (mut opaque, mut add) = (0, 0);
-        lists.custom_blends.clear();
-        for (_, _, material) in collected.iter() {
-            match *material {
-                Material::Alpha => opaque += 1,
-                Material::Blend => {}
-                Material::Add => add += 1,
-                Material::Custom(blend) => {
-                    add += 1;
-                    match lists.custom_blends.iter_mut().find(|run| run.0 == blend) {
-                        Some((_, count)) => *count += 1,
-                        None => lists.custom_blends.push((blend, 1)),
-                    }
-                }
-            }
-        }
-        for (list, count) in [
-            (&mut lists.opaque, opaque),
-            (&mut lists.blend, collected.len() - opaque - add),
-            (&mut lists.add, add),
-        ] {
-            list.clear();
-            list.reserve(count);
-        }
-        lists.cave_hidden = cave_hidden;
-        lists.light_lookups = light_lookups;
-        lists.light_cache_hits = light_cache_hits;
-        for &(_, instance, material) in collected.iter() {
-            match material {
-                Material::Alpha => lists.opaque.push(instance),
-                Material::Blend => lists.blend.push(instance),
-                Material::Add => lists.add.push(instance),
-                Material::Custom(_) => {}
-            }
-        }
-        for &(blend, _) in &lists.custom_blends {
-            lists.add.extend(
-                collected
+        scratch
+            .order
+            .sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        for &(_, index) in &scratch.order {
+            let (instance, material) = &scratch.instances[index as usize];
+            if let Material::Custom(blend) = material {
+                // The furthest particle of each custom material selects its run order.
+                let slot = lists
+                    .custom_blends
                     .iter()
-                    .filter(|(_, _, material)| *material == Material::Custom(blend))
-                    .map(|&(_, instance, _)| instance),
+                    .position(|run| run.0 == *blend)
+                    .unwrap_or_else(|| {
+                        lists.custom_blends.push((*blend, 0));
+                        lists.custom_blends.len() - 1
+                    });
+                scratch.custom[slot].push(index);
+                lists.custom_blends[slot].1 += 1;
+            } else if *material == Material::Add {
+                lists.add.push(*instance);
+            } else {
+                lists.blend.push(*instance);
+            }
+        }
+        for bucket in &scratch.custom[..lists.custom_blends.len()] {
+            lists.add.extend(
+                bucket
+                    .iter()
+                    .map(|&index| scratch.instances[index as usize].0),
             );
         }
-        trim(collected, &mut scratch.retention[0]);
+        lists.cave_hidden = cave_hidden;
+        (lists.light_lookups, lists.light_cache_hits) =
+            sample_particle_light(world, lists, &mut scratch.cells);
+        trim(&mut scratch.instances, &mut scratch.retention[0]);
         trim(&mut scratch.cells, &mut scratch.retention[1]);
+        trim(&mut scratch.order, &mut scratch.retention[5]);
+        for (indices, retention) in scratch.custom.iter_mut().zip(&mut scratch.custom_retention) {
+            trim(indices, retention);
+        }
         for (list, retention) in [&mut lists.opaque, &mut lists.blend, &mut lists.add]
             .into_iter()
             .zip(&mut scratch.retention[2..])
@@ -744,30 +765,6 @@ mod tests {
                 .next()
                 .unwrap();
             assert_eq!(instance.is_alpha_tested(), alpha_test);
-        }
-    }
-
-    #[test]
-    fn translucent_particles_sort_by_view_depth_when_radial_distance_disagrees() {
-        for material in ["particles_blend", "particles_add"] {
-            let mut system = ParticleSystem::default();
-            assert!(system.register_effect(EFFECT.replace("particles_alpha", material).as_bytes()));
-            for position in [[3.0, 0.0, -4.0], [0.0, 0.0, -4.5]] {
-                system.spawn(&SpawnRequest {
-                    effect: "minecraft:quad".into(),
-                    position,
-                    ..SpawnRequest::default()
-                });
-            }
-            system.tick(0.02, &EmptyWorld);
-            let lists = system.build_draw(&view(), &EmptyWorld);
-            let depths = lists
-                .blend
-                .iter()
-                .chain(&lists.add)
-                .map(|particle| particle.center_light[2])
-                .collect::<Vec<_>>();
-            assert_eq!(depths, [-4.5, -4.0], "{material}");
         }
     }
 

@@ -4,14 +4,14 @@
 //! a cell is read when the solve first reaches it, and only cells whose light differs are
 //! reported. Applied to the prior field they give what a whole solve gives.
 
-use crate::LightChannel;
+use crate::{BLOCKS_PER_SUB_CHUNK, LightChannel, SubChunkKey};
 
 use super::{
     scratch::LightSolverScratch,
     types::{
-        BlockPos, DimensionLightProfile, LightBlockAccess, LightBounds, LightReadAccess,
-        LightSolveError, NEIGHBOURS, SolverLimits, enqueue_counted, light_axis_len,
-        light_channel_index, light_dense_index,
+        BlockPos, DimensionLightProfile, LightBlockAccess, LightBlockSample, LightBounds,
+        LightReadAccess, LightSolveError, NEIGHBOURS, SolverLimits, enqueue_counted,
+        light_axis_len, light_channel_index, light_dense_index, split_position,
     },
 };
 
@@ -46,6 +46,7 @@ pub(super) struct ChangesScratch {
     /// Per dense index, where in `cells` that cell is if this solve has reached it. A slot is
     /// only believed when its cell names the same index, so nothing is cleared between solves.
     slots: Vec<u32>,
+    sections: [SectionSamples; 8],
     cells: Vec<Cell>,
     /// Darkened slots whose neighbours are still to be visited, with the level each lost.
     darken: Vec<(usize, u8)>,
@@ -79,6 +80,7 @@ pub fn solve_light_changes_with_scratch<A: LightBlockAccess, P: LightReadAccess>
     }
     let ChangesScratch {
         slots,
+        sections,
         cells,
         darken,
         relit,
@@ -88,6 +90,9 @@ pub fn solve_light_changes_with_scratch<A: LightBlockAccess, P: LightReadAccess>
         slots.resize(volume, 0);
     }
     cells.clear();
+    for section in sections.iter_mut() {
+        section.key = None;
+    }
     let mut relight = Relight {
         blocks,
         prior,
@@ -97,6 +102,7 @@ pub fn solve_light_changes_with_scratch<A: LightBlockAccess, P: LightReadAccess>
         profile,
         limits,
         queued: 0,
+        sections,
         slots,
         cells,
         darken,
@@ -121,6 +127,52 @@ pub fn solve_light_changes_with_scratch<A: LightBlockAccess, P: LightReadAccess>
         .collect())
 }
 
+/// Adjacent sections occupy distinct slots, even across the origin.
+#[derive(Default)]
+struct SectionSamples {
+    key: Option<SubChunkKey>,
+    hits: usize,
+    bulk: bool,
+    values: Vec<LightBlockSample>,
+}
+
+impl SectionSamples {
+    /// Delay a whole section read until a wave touches enough cells to amortize it.
+    fn sample(
+        slots: &mut [Self; 8],
+        blocks: &impl LightBlockAccess,
+        dimension: i32,
+        position: BlockPos,
+    ) -> LightBlockSample {
+        const PROMOTE: usize = 64;
+        let (key, [x, y, z]) = split_position(dimension, position);
+        let index = ((key.x & 1) << 2 | (key.y & 1) << 1 | (key.z & 1)) as usize;
+        let slot = &mut slots[index];
+        if slot.key != Some(key) {
+            slot.key = Some(key);
+            slot.hits = 0;
+            slot.bulk = false;
+        }
+        slot.hits += 1;
+        if slot.hits == PROMOTE {
+            slot.values
+                .resize(BLOCKS_PER_SUB_CHUNK, LightBlockSample::Unknown);
+            slot.bulk = blocks.sample_section(
+                key,
+                slot.values
+                    .as_mut_slice()
+                    .try_into()
+                    .expect("section length"),
+            );
+        }
+        if slot.bulk {
+            slot.values[usize::from(x) << 8 | usize::from(z) << 4 | usize::from(y)]
+        } else {
+            blocks.sample(position)
+        }
+    }
+}
+
 /// One relight's inputs and worker buffers.
 struct Relight<'a, A, P> {
     blocks: &'a A,
@@ -132,6 +184,7 @@ struct Relight<'a, A, P> {
     limits: SolverLimits,
     queued: usize,
     slots: &'a mut [u32],
+    sections: &'a mut [SectionSamples; 8],
     cells: &'a mut Vec<Cell>,
     darken: &'a mut Vec<(usize, u8)>,
     relit: &'a mut Vec<usize>,
@@ -250,7 +303,8 @@ impl<A: LightBlockAccess, P: LightReadAccess> Relight<'_, A, P> {
                 Ok(value)
             }
         };
-        let sample = self.blocks.sample(position);
+        let sample =
+            SectionSamples::sample(self.sections, self.blocks, self.bounds.dimension, position);
         let filter = sample.filter();
         let sky_base = match filter {
             Some(filter) if self.profile.allows_sky() => {
@@ -395,5 +449,46 @@ fn arriving_level(level: u8, direct: bool, filter: u8) -> u8 {
         level
     } else {
         level.saturating_sub(filter.max(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn adjacent_sections_share_no_samples_and_collisions_refill() {
+        struct Source(Cell<usize>);
+        impl LightBlockAccess for Source {
+            fn sample(&self, position: BlockPos) -> LightBlockSample {
+                if position.x < 0 {
+                    LightBlockSample::KnownAir
+                } else {
+                    LightBlockSample::Unknown
+                }
+            }
+            fn sample_section(
+                &self,
+                key: SubChunkKey,
+                out: &mut [LightBlockSample; BLOCKS_PER_SUB_CHUNK],
+            ) -> bool {
+                self.0.set(self.0.get() + 1);
+                out.fill(self.sample(BlockPos::new(key.x * 16, 0, 0)));
+                true
+            }
+        }
+        let blocks = Source(Cell::new(0));
+        let mut slots = Default::default();
+        for x in [-1, 0, -1, 16, -1] {
+            for index in 0..128 {
+                let position = BlockPos::new(x, index % 16, index / 16);
+                assert_eq!(
+                    SectionSamples::sample(&mut slots, &blocks, 0, position),
+                    blocks.sample(position)
+                );
+            }
+        }
+        assert_eq!(blocks.0.get(), 4);
     }
 }

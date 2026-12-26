@@ -148,6 +148,18 @@ impl CollisionWorld for CollisionSnapshot {
         self.world().collision_boxes_for_mover(query)
     }
 
+    fn sample_layers(
+        &self,
+        block: [i32; 3],
+        identity: &mut Option<WorldCollisionIdentity>,
+    ) -> Result<PhysicsLayers, WorldQueryError> {
+        self.world().sample_layers(block, identity)
+    }
+
+    fn may_have_surface(&self, bottom: [i32; 3], top: i32, surface: SurfaceResponse) -> bool {
+        self.world().may_have_surface(bottom, top, surface)
+    }
+
     fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
         self.world().block_physics(block)
     }

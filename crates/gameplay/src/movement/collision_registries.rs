@@ -18,7 +18,9 @@ mod placement;
 mod selection;
 mod session_palette;
 mod sleeping;
+mod tables;
 mod tags;
+use tables::{InteractionBlocks, Rows, StateIds, States};
 
 /// Custom blocks use a solid material whatever their collision box.
 const CUSTOM_BLOCK_FLOW: sim::FlowBlockFacts = sim::FlowBlockFacts {
@@ -61,15 +63,9 @@ pub(crate) struct ConnectionFacts {
     pub(crate) orientation: Option<u32>,
 }
 
-type InteractionBlocks = BTreeMap<u32, InteractionBlock>;
-
-/// Sequential and hashed IDs grouped by block identity and canonical state.
-type StateIds = BTreeMap<u32, BTreeMap<String, (u32, u32)>>;
-
 /// Runtime-ID collision registries for both Bedrock palette identity modes.
 ///
-/// The two maps are intentionally distinct: a 32-bit network hash may have
-/// the same numeric value as an unrelated sequential ID.
+/// Independent indices let a hash equal an unrelated sequential ID.
 #[derive(Debug, Clone)]
 pub struct PhysicsCollisionRegistries {
     sequential: CollisionRegistry,
@@ -85,8 +81,8 @@ pub struct PhysicsCollisionRegistries {
     vanilla_runs: Arc<[(u64, Arc<str>, u32)]>,
     /// False when the carrier's ids are not in vanilla sort order, so customs cannot interleave.
     interleave_supported: bool,
-    canonical_states: Arc<BTreeMap<u32, Arc<str>>>,
-    hashed_canonical_states: Arc<BTreeMap<u32, Arc<str>>>,
+    canonical_states: Arc<Rows<Arc<str>>>,
+    hashed_canonical_states: Arc<Rows<Arc<str>>>,
     state_ids: Arc<StateIds>,
     named_block_identities: Arc<BTreeMap<Arc<str>, u32>>,
     max_vanilla_sort_key: u64,
@@ -155,9 +151,23 @@ impl PhysicsCollisionRegistries {
             }
             _ => {}
         }
-        let (records, physics) =
-            assets::PhysicsRegistry::read_with_blocks(preg_bytes, breg_bytes, expected_protocol)?;
-        Self::from_decoded(&records, &physics)
+        let mut states = States::default();
+        let (records, physics, facts) = assets::PhysicsRegistry::read_with_facts(
+            preg_bytes,
+            breg_bytes,
+            expected_protocol,
+            |record, fields| states.push(record, fields),
+        )?;
+        Self::build_projected(
+            &records,
+            &physics,
+            &[
+                assets::NetworkIdMode::Sequential,
+                assets::NetworkIdMode::Hashed,
+            ],
+            facts,
+            states,
+        )
     }
 
     pub fn from_assets(
@@ -213,6 +223,21 @@ impl PhysicsCollisionRegistries {
         physics: &assets::PhysicsRegistry,
         modes: &[assets::NetworkIdMode],
     ) -> Result<Self, PhysicsCollisionRegistryError> {
+        let mut states = States::default();
+        let facts = assets::facts::BlockFacts::project(records, |record, fields| {
+            states.push(record, fields)
+        })?;
+        Self::build_projected(records, physics, modes, facts, states)
+    }
+
+    /// Registers each physics and interaction row once under its dense ID.
+    fn build_projected(
+        records: &[RegistryRecord],
+        physics: &assets::PhysicsRegistry,
+        modes: &[assets::NetworkIdMode],
+        block_facts: assets::facts::BlockFacts,
+        states: States,
+    ) -> Result<Self, PhysicsCollisionRegistryError> {
         // The registry retains the protocol and digest already validated by its decoder.
         let sequential_identity = CollisionRegistryIdentity {
             protocol: physics.protocol(),
@@ -224,17 +249,19 @@ impl PhysicsCollisionRegistries {
             ..sequential_identity
         };
         let mut sequential = CollisionRegistry::with_identity(sequential_identity);
-        let mut hashed = CollisionRegistry::with_identity(hashed_identity);
-        let mut interaction_blocks = BTreeMap::new();
-        let mut hashed_interaction_blocks = BTreeMap::new();
-        let mut canonical_states = BTreeMap::new();
-        let mut hashed_canonical_states = BTreeMap::new();
+        if records.len() != physics.len() {
+            return Err(assets::AssetError::InvalidPhysicsRegistry {
+                detail: "block and physics record counts differ".into(),
+            }
+            .into());
+        }
+        let mut bindings = Vec::with_capacity(records.len());
+        let mut canonical = Vec::with_capacity(records.len());
         let mut state_ids = StateIds::new();
         let mut named_block_identities = BTreeMap::new();
         let mut max_vanilla_sort_key = 0;
         let mut vanilla_runs: Vec<(u64, Arc<str>, u32)> = Vec::new();
-        let block_facts = assets::facts::BlockFacts::new(records)?;
-        for record in records {
+        for (record, state) in records.iter().zip(states.rows) {
             let fact = physics
                 .by_sequential_id(record.sequential_id)
                 .ok_or_else(|| assets::AssetError::InvalidPhysicsRegistry {
@@ -250,10 +277,12 @@ impl PhysicsCollisionRegistries {
             let full_cube = shapes
                 .flags
                 .contains(assets::block_shapes::ShapeFlags::FULL_CUBE);
-            let states = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(
-                &record.canonical_state,
-            )
-            .ok();
+            if fact.network_hash != record.network_hash {
+                return Err(assets::AssetError::InvalidPhysicsRegistry {
+                    detail: "block and physics identities differ".into(),
+                }
+                .into());
+            }
             let binding = InteractionBlock {
                 custom_state: None,
                 identifier: Arc::from(record.name.as_ref()),
@@ -268,7 +297,7 @@ impl PhysicsCollisionRegistries {
                     .iter()
                     .map(|tag| Arc::from(tag.as_ref()))
                     .collect(),
-                states: mining::native_states(states.as_ref()),
+                states: state.values,
                 connections: Some(ConnectionFacts {
                     family: record.model_family,
                     role: record.contributor_role,
@@ -278,40 +307,23 @@ impl PhysicsCollisionRegistries {
                     links_as_unit_cube: assets::facts::connection::links_as_unit_cube(record),
                     orientation: record.model_state.get(assets::ModelStateField::Orientation),
                 }),
-                bed_rotation: states.as_ref().and_then(sleeping::rotation),
-                second_part: states.as_ref().and_then(|states| {
-                    multipart::second_part_offset(block_facts.get(record.sequential_id), states)
-                }),
+                bed_rotation: state.bed_rotation,
+                second_part: state.second_part,
             };
-            let state: Arc<str> = Arc::from(record.canonical_state.as_ref());
-            if let (Some(states), Some(identity)) =
-                (states, block_facts.get(record.sequential_id).identity)
-            {
+            if let Some(identity) = binding.facts.identity {
                 named_block_identities
-                    .entry(Arc::from(record.name.as_ref()))
+                    .entry(Arc::clone(&binding.identifier))
                     .or_insert(identity);
-                state_ids.entry(identity).or_default().insert(
-                    serde_json::to_string(&states).expect("block state JSON is serializable"),
-                    (record.sequential_id, record.network_hash),
-                );
+                state_ids
+                    .entry(identity)
+                    .or_default()
+                    .insert(state.key, (record.sequential_id, record.network_hash));
             }
-            for mode in modes {
-                let (registry, blocks, canonical, id) = match mode {
-                    assets::NetworkIdMode::Sequential => (
-                        &mut sequential,
-                        &mut interaction_blocks,
-                        &mut canonical_states,
-                        record.sequential_id,
-                    ),
-                    assets::NetworkIdMode::Hashed => (
-                        &mut hashed,
-                        &mut hashed_interaction_blocks,
-                        &mut hashed_canonical_states,
-                        record.network_hash,
-                    ),
-                };
-                blocks.insert(id, binding.clone());
-                canonical.insert(id, Arc::clone(&state));
+            bindings.push(binding);
+            canonical.push(state.canonical);
+            {
+                let registry = &mut sequential;
+                let id = record.sequential_id;
                 registry.register_primitives(
                     id,
                     fact.boxes.iter().copied().map(collision_box_to_aabb),
@@ -392,6 +404,26 @@ impl PhysicsCollisionRegistries {
                 }
             }
         }
+        let build_sequential = modes.contains(&assets::NetworkIdMode::Sequential);
+        let hashes = modes
+            .contains(&assets::NetworkIdMode::Hashed)
+            .then(|| physics.network_hashes());
+        let hashed = if hashes.is_some() {
+            sequential.hashed_view(physics).ok_or_else(|| {
+                assets::AssetError::InvalidPhysicsRegistry {
+                    detail: "incomplete sequential physics carrier".into(),
+                }
+            })?
+        } else {
+            CollisionRegistry::with_identity(hashed_identity)
+        };
+        if !build_sequential {
+            sequential = CollisionRegistry::with_identity(sequential_identity);
+        }
+        let (interaction_blocks, hashed_interaction_blocks) =
+            Rows::views(bindings, build_sequential, hashes);
+        let (canonical_states, hashed_canonical_states) =
+            Rows::views(canonical, build_sequential, hashes);
         let available_record_count = physics.len();
         let preg_sha256 = physics.sha256();
         let breg_sha256 = physics.breg_sha256();
@@ -410,14 +442,14 @@ impl PhysicsCollisionRegistries {
             hashed_count: count(assets::NetworkIdMode::Hashed),
             preg_sha256,
             breg_sha256,
-            interaction_blocks: Arc::new(interaction_blocks),
-            hashed_interaction_blocks: Arc::new(hashed_interaction_blocks),
+            interaction_blocks,
+            hashed_interaction_blocks,
             interleave_supported: vanilla_runs
                 .windows(2)
                 .all(|pair| (pair[0].0, &pair[0].1) < (pair[1].0, &pair[1].1)),
             vanilla_runs: vanilla_runs.into(),
-            canonical_states: Arc::new(canonical_states),
-            hashed_canonical_states: Arc::new(hashed_canonical_states),
+            canonical_states,
+            hashed_canonical_states,
             state_ids: Arc::new(state_ids),
             named_block_identities: Arc::new(named_block_identities),
             max_vanilla_sort_key,
@@ -441,8 +473,8 @@ impl PhysicsCollisionRegistries {
         }
         let first = u32::try_from(self.sequential_count).ok()?;
         self.sequential.remove_runtime_ids_from(first);
-        if self.interaction_blocks.range(first..).next().is_some() {
-            Arc::make_mut(&mut self.interaction_blocks).split_off(&first);
+        if !self.interaction_blocks.custom.is_empty() {
+            Arc::make_mut(&mut self.interaction_blocks).custom.clear();
         }
         Arc::make_mut(&mut self.session_defaults).clear();
         let vanilla_remap = self.admit_server_definitions(custom);
@@ -479,7 +511,7 @@ impl PhysicsCollisionRegistries {
             let state_values = block.hashed_states();
             for state in 0..block.state_count {
                 let effective = block.physics_for_state(state);
-                Arc::make_mut(&mut self.interaction_blocks).insert(
+                Arc::make_mut(&mut self.interaction_blocks).custom.insert(
                     next,
                     InteractionBlock {
                         custom_state: Some((Arc::clone(&definition), state)),
@@ -521,7 +553,9 @@ impl PhysicsCollisionRegistries {
     pub fn begin_session_hashed_custom_blocks(&mut self, custom: &protocol::CustomBlocks) -> usize {
         for hash in Arc::make_mut(&mut self.session_hashes).drain(..) {
             self.hashed.remove_runtime_id(hash);
-            Arc::make_mut(&mut self.hashed_interaction_blocks).remove(&hash);
+            Arc::make_mut(&mut self.hashed_interaction_blocks)
+                .custom
+                .remove(&hash);
         }
         Arc::make_mut(&mut self.hashed_session_defaults).clear();
         for block in custom.blocks.iter() {
@@ -538,22 +572,24 @@ impl PhysicsCollisionRegistries {
                     .is_ok()
                 {
                     self.hashed.set_flow_facts(state.hash, CUSTOM_BLOCK_FLOW);
-                    Arc::make_mut(&mut self.hashed_interaction_blocks).insert(
-                        state.hash,
-                        InteractionBlock {
-                            custom_state: Some((Arc::clone(&definition), index as u32)),
-                            identifier: Arc::clone(&block.name),
-                            facts: custom_block_facts(block),
-                            full_cube: custom_block_is_full_cube(&effective),
-                            build_intention: custom_build_intention(&effective),
-                            shape_flags: assets::block_shapes::ShapeFlags::empty(),
-                            tags: Arc::clone(&block.tags),
-                            states: mining::custom_states(block, Some(&state)),
-                            connections: None,
-                            second_part: None,
-                            bed_rotation: None,
-                        },
-                    );
+                    Arc::make_mut(&mut self.hashed_interaction_blocks)
+                        .custom
+                        .insert(
+                            state.hash,
+                            InteractionBlock {
+                                custom_state: Some((Arc::clone(&definition), index as u32)),
+                                identifier: Arc::clone(&block.name),
+                                facts: custom_block_facts(block),
+                                full_cube: custom_block_is_full_cube(&effective),
+                                build_intention: custom_build_intention(&effective),
+                                shape_flags: assets::block_shapes::ShapeFlags::empty(),
+                                tags: Arc::clone(&block.tags),
+                                states: mining::custom_states(block, Some(&state)),
+                                connections: None,
+                                second_part: None,
+                                bed_rotation: None,
+                            },
+                        );
                     apply_selection(
                         &mut self.hashed,
                         state.hash,
@@ -639,7 +675,7 @@ impl PhysicsCollisionRegistries {
             }
         };
         let key = serde_json::to_string(states).ok()?;
-        let &(sequential, hashed) = self.state_ids.get(&identity)?.get(&key)?;
+        let &(sequential, hashed) = self.state_ids.get(&identity)?.get(key.as_str())?;
         Some(match mode {
             assets::NetworkIdMode::Sequential => sequential,
             assets::NetworkIdMode::Hashed => hashed,

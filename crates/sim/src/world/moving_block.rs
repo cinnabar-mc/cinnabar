@@ -90,9 +90,7 @@ impl PaletteWorld<'_> {
         else {
             return None;
         };
-        let carried = self
-            .registry
-            .physics(*self.registry.shape_state_ids.get(state_identity)?)?;
+        let carried = self.registry.shape_physics(state_identity)?;
         let bounds = carried.shapes.iter().copied().reduce(union)?;
         let slide = self
             .piston_motion(*piston)

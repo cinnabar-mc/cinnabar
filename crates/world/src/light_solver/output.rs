@@ -4,7 +4,7 @@ use crate::{LightChannel, SUB_CHUNK_SIDE, SubChunkKey, SubChunkLight, light::PAC
 
 use super::types::{
     BlockPos, BoundaryLightSample, LightBounds, LightReadAccess, LightSolveStats, light_axis_len,
-    light_channel_index, light_dense_index, split_position,
+    light_dense_index, split_position,
 };
 
 /// Cells with direct-sky provenance, one flag per dense index of the solve bounds.
@@ -13,7 +13,7 @@ pub(super) struct DensePositionSet {
     bounds: LightBounds,
     y_len: usize,
     z_len: usize,
-    present: Box<[bool]>,
+    present: Box<[u64]>,
 }
 
 impl DensePositionSet {
@@ -22,19 +22,24 @@ impl DensePositionSet {
             bounds,
             y_len: light_axis_len(bounds.min.y, bounds.max.y),
             z_len: light_axis_len(bounds.min.z, bounds.max.z),
-            present: vec![false; volume].into_boxed_slice(),
+            present: vec![0; volume.div_ceil(64)].into_boxed_slice(),
         }
     }
 
     pub(super) fn contains(&self, position: &BlockPos) -> bool {
         light_dense_index(self.bounds, self.y_len, self.z_len, *position)
-            .is_some_and(|index| self.present[index])
+            .is_some_and(|index| self.has(index))
     }
 
     /// Records provenance without remapping a validated cell coordinate.
     #[inline]
     pub(super) fn insert_at_index(&mut self, index: usize) {
-        self.present[index] = true;
+        self.present[index / 64] |= 1 << (index % 64);
+    }
+
+    /// Tests a dense index within the solve bounds.
+    fn has(&self, index: usize) -> bool {
+        self.present[index / 64] & (1 << (index % 64)) != 0
     }
 
     /// Calls `visit` with each present position inside `min..=max`, walking the set's rows
@@ -54,7 +59,7 @@ impl DensePositionSet {
             for y in from[1]..=to[1] {
                 let row = ((x - low[0]) as usize * self.y_len + (y - low[1]) as usize) * self.z_len;
                 for z in from[2]..=to[2] {
-                    if self.present[row + (z - low[2]) as usize] {
+                    if self.has(row + (z - low[2]) as usize) {
                         visit(BlockPos::new(x as i32, y as i32, z as i32));
                     }
                 }
@@ -141,86 +146,54 @@ impl LightReadAccess for LightSolveOutput {
     }
 }
 
-#[derive(Default)]
-pub(super) struct MutableOutputScratch {
-    pub(super) values: Vec<[u8; 2]>,
-    pub(super) known: Vec<bool>,
-}
-
-pub(super) struct MutableOutput<'a> {
-    bounds: LightBounds,
-    generation: u64,
-    y_len: usize,
-    z_len: usize,
-    values: &'a mut [[u8; 2]],
-    known: &'a mut [bool],
-}
-
-impl<'a> MutableOutput<'a> {
-    /// Clears retained dense buffers before a new bounded solve.
-    pub(super) fn new(
+impl LightSolveOutput {
+    /// Packs channels and provenance from the solve grid in one traversal of known sections.
+    pub(super) fn pack(
         bounds: LightBounds,
         generation: u64,
-        volume: usize,
-        scratch: &'a mut MutableOutputScratch,
-    ) -> Self {
-        scratch.values.clear();
-        scratch.values.resize(volume, [0; 2]);
-        scratch.known.clear();
-        scratch.known.resize(volume, false);
-        let y_len = light_axis_len(bounds.min.y, bounds.max.y);
-        let z_len = light_axis_len(bounds.min.z, bounds.max.z);
-        Self {
-            bounds,
-            generation,
-            y_len,
-            z_len,
-            values: &mut scratch.values,
-            known: &mut scratch.known,
-        }
-    }
-
-    /// Maps a bounded position to the retained dense buffers.
-    pub(super) fn index(&self, position: BlockPos) -> Option<usize> {
-        light_dense_index(self.bounds, self.y_len, self.z_len, position)
-    }
-
-    /// Writes a validated cell and records that it belongs in the final output.
-    #[inline]
-    pub(super) fn set_at_index(&mut self, index: usize, channel: LightChannel, value: u8) {
-        self.values[index][light_channel_index(channel)] = value;
-        self.known[index] = true;
-    }
-
-    /// Copies completed light into independently owned sub-chunk results.
-    pub(super) fn freeze(
-        self,
-        direct_sky: DensePositionSet,
         stats: LightSolveStats,
-    ) -> LightSolveOutput {
+        dark: &[SubChunkKey],
+        read: impl Fn(usize, usize, usize) -> Option<([u8; 2], bool)>,
+    ) -> Self {
+        let mut direct_sky =
+            DensePositionSet::new(bounds, bounds.volume().expect("validated bounds"));
         let mut sub_chunks = BTreeMap::new();
-        let (min, _) = split_position(self.bounds.dimension, self.bounds.min);
-        let (max, _) = split_position(self.bounds.dimension, self.bounds.max);
+        let (min, _) = split_position(bounds.dimension, bounds.min);
+        let (max, _) = split_position(bounds.dimension, bounds.max);
+        let mut dark = dark.iter().peekable();
         for x in min.x..=max.x {
             for y in min.y..=max.y {
                 for z in min.z..=max.z {
-                    let key = SubChunkKey::new(self.bounds.dimension, x, y, z);
-                    if let Some(light) = self.pack_section(key) {
+                    let key = SubChunkKey::new(bounds.dimension, x, y, z);
+                    let light = if dark.next_if_eq(&&key).is_some() {
+                        Some(SubChunkLight::dark(generation))
+                    } else {
+                        direct_sky.pack_section(key, generation, &read)
+                    };
+                    if let Some(light) = light {
                         sub_chunks.insert(key, Arc::new(light));
                     }
                 }
             }
         }
-        LightSolveOutput {
-            dimension: self.bounds.dimension,
-            bounds: self.bounds,
+        Self {
+            dimension: bounds.dimension,
+            bounds,
             sub_chunks,
             direct_sky,
             stats,
         }
     }
+}
 
-    fn pack_section(&self, key: SubChunkKey) -> Option<SubChunkLight> {
+impl DensePositionSet {
+    /// Records sky provenance while filling the section's paired vertical nibbles.
+    fn pack_section(
+        &mut self,
+        key: SubChunkKey,
+        generation: u64,
+        read: &impl Fn(usize, usize, usize) -> Option<([u8; 2], bool)>,
+    ) -> Option<SubChunkLight> {
         let side = SUB_CHUNK_SIDE as i32;
         let extent = side - 1;
         let origin = BlockPos::new(key.x * side, key.y * side, key.z * side);
@@ -239,26 +212,28 @@ impl<'a> MutableOutput<'a> {
         let mut any_known = false;
         for x in min.x..=max.x {
             for y in min.y..=max.y {
-                let start = self
-                    .index(BlockPos::new(x, y, min.z))
-                    .expect("clipped section rows stay inside the solve bounds");
+                let dx = x.abs_diff(self.bounds.min.x) as usize;
+                let dy = y.abs_diff(self.bounds.min.y) as usize;
+                let dz = min.z.abs_diff(self.bounds.min.z) as usize;
+                let start = (dx * self.y_len + dy) * self.z_len + dz;
                 let local_y = (y - origin.y) as usize;
                 let row = ((x - origin.x) as usize) << 7 | (local_y >> 1);
                 let shift = (local_y & 1) * 4;
                 for (offset, z) in (min.z..=max.z).enumerate() {
-                    let index = start + offset;
-                    if !self.known[index] {
+                    let Some(([block_value, sky_value], direct)) = read(dx, dy, dz + offset) else {
                         continue;
+                    };
+                    if direct {
+                        self.insert_at_index(start + offset);
                     }
                     any_known = true;
                     let packed_index = row | (((z - origin.z) as usize) << 3);
-                    let [block_value, sky_value] = self.values[index];
                     block[packed_index] |= block_value << shift;
                     sky[packed_index] |= sky_value << shift;
                 }
             }
         }
-        any_known.then(|| SubChunkLight::from_packed(block, sky, self.generation))
+        any_known.then(|| SubChunkLight::from_packed(block, sky, generation))
     }
 }
 
@@ -284,8 +259,7 @@ mod tests {
             for pattern in 0..4 {
                 let bounds = LightBounds::new(-3, min, max).unwrap();
                 let volume = bounds.volume().unwrap();
-                let mut scratch = MutableOutputScratch::default();
-                let output = MutableOutput::new(bounds, 137, volume, &mut scratch);
+                let mut samples = Vec::with_capacity(volume);
                 let mut expected = BTreeMap::new();
                 for (index, position) in bounds.positions().enumerate() {
                     let known = match pattern {
@@ -298,8 +272,7 @@ mod tests {
                     } else {
                         [((index * 7 + 3) & 15) as u8, ((index / 3 + 5) & 15) as u8]
                     };
-                    output.values[index] = values;
-                    output.known[index] = known;
+                    samples.push(known.then_some((values, index % 3 == 1)));
                     if !known {
                         continue;
                     }
@@ -314,10 +287,23 @@ mod tests {
                         light.set(channel, x, y, z, value).unwrap();
                     }
                 }
-                let frozen = output.freeze(
-                    DensePositionSet::new(bounds, volume),
+                let frozen = LightSolveOutput::pack(
+                    bounds,
+                    137,
                     LightSolveStats::default(),
+                    &[],
+                    |x, y, z| {
+                        samples[(x * light_axis_len(min.y, max.y) + y)
+                            * light_axis_len(min.z, max.z)
+                            + z]
+                    },
                 );
+                for (index, position) in bounds.positions().enumerate() {
+                    assert_eq!(
+                        frozen.direct_sky.contains(&position),
+                        samples[index].is_some_and(|(_, direct)| direct)
+                    );
+                }
                 assert_eq!(frozen.sub_chunks.len(), expected.len());
                 for (key, light) in expected {
                     assert_eq!(frozen.sub_chunks[&key].as_ref(), &light);

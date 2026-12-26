@@ -73,7 +73,29 @@ fn small_batches_patch_only_final_cells() {
     }
 }
 
-/// A disappearing slot or a surviving new value still needs the ordered batch rebuild.
+#[test]
+fn small_replacements_reuse_slots_and_noops_share_storage() {
+    let mut layer = editable_fixture();
+    reset(&layer.work);
+    assert!(layer.apply_block_edits(&[(0, 97), (1, 98), (2, 99)]));
+    assert_eq!(work(&layer.work), [0; 3]);
+    assert_eq!(layer.palette.values(), &[0, 97, 98, 99]);
+    let previous = section(PalettedStorage::uniform(7));
+    let prepared = ChunkStore::prepare_sub_chunk_blocks(
+        SubChunkKey::new(0, 0, 0, 0),
+        Some(&previous),
+        &[update(3, 0, 7)],
+        0,
+    )
+    .unwrap();
+    assert!(!prepared.changed());
+    assert!(std::ptr::eq(
+        previous.storages(),
+        prepared.replacement().unwrap().storages()
+    ));
+}
+
+/// Disappearing slots and new values must preserve the normalizer's palette order.
 #[test]
 fn small_structural_batches_keep_survivor_and_insertion_order() {
     for updates in [

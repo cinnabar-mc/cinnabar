@@ -243,7 +243,12 @@ impl Code {
     }
 
     /// Runs the program; the result is the `return` value or the last statement's value.
-    pub(super) fn eval(&self, vars: &mut Vec<f32>, rng: &mut Rng, queries: &Queries) -> f32 {
+    pub(super) fn eval(
+        &self,
+        vars: &mut impl super::Variables,
+        rng: &mut Rng,
+        queries: &Queries,
+    ) -> f32 {
         if self.stack <= INLINE_STACK {
             self.run(&mut [0.0f32; INLINE_STACK], vars, rng, queries)
         } else {
@@ -252,7 +257,13 @@ impl Code {
     }
 
     /// Executes on `stack`, which holds at least [`Code::stack`] values.
-    fn run(&self, stack: &mut [f32], vars: &mut Vec<f32>, rng: &mut Rng, queries: &Queries) -> f32 {
+    fn run(
+        &self,
+        stack: &mut [f32],
+        vars: &mut impl super::Variables,
+        rng: &mut Rng,
+        queries: &Queries,
+    ) -> f32 {
         let mut temps = [f32::NAN; MAX_TEMPS];
         let mut sp = 0usize;
         let mut pc = 0usize;
@@ -364,11 +375,7 @@ impl Code {
                     sp += 1;
                 }
                 Inst::AssignVar(slot) => {
-                    let slot_index = slot as usize;
-                    if slot_index >= vars.len() {
-                        vars.resize(slot_index + 1, f32::NAN);
-                    }
-                    vars[slot_index] = stack[sp - 1];
+                    vars.set(slot, stack[sp - 1]);
                     stack[sp - 1] = 0.0;
                 }
                 Inst::AssignTemp(slot) => {

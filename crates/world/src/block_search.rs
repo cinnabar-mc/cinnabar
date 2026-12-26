@@ -27,6 +27,8 @@ pub struct LoadedBlockScan {
     scope: Option<(i32, [i32; 3], u32)>,
     keys: Vec<SubChunkKey>,
     cursor: usize,
+    matching: Vec<usize>,
+    palette_mask: Vec<u64>,
     content_revision: Option<u64>,
     cached: HashMap<ChunkKey, CachedColumn>,
     #[cfg(test)]
@@ -190,9 +192,18 @@ impl LoadedBlockScan {
             changed = true;
         }
         changed |= self.invalidate(store, dimension, cell, radius as u32, moved);
+        if changed {
+            self.matching.clear();
+            self.matching
+                .extend(self.keys.iter().enumerate().filter_map(|(rank, key)| {
+                    let cached = self.cached.get(&key.chunk())?.sections.get(&key.y)?;
+                    (!cached.indices.is_empty()).then_some(rank)
+                }));
+        }
         let mut scanned = 0;
         for _ in 0..PROBES_PER_UPDATE.min(self.keys.len()) {
-            let key = self.keys[self.cursor];
+            let rank = self.cursor;
+            let key = self.keys[rank];
             self.cursor = (self.cursor + 1) % self.keys.len();
             if self
                 .cached
@@ -204,28 +215,37 @@ impl LoadedBlockScan {
             let Some(source) = store.sub_chunk(key) else {
                 continue;
             };
-            let matching = source.storages().first().is_some_and(|storage| {
-                storage
-                    .palette()
-                    .values()
-                    .iter()
-                    .any(|id| self.lookup_ids.binary_search(id).is_ok())
-            });
             let mut indices = Vec::new();
-            if matching {
-                if scanned == SCANS_PER_UPDATE {
-                    self.cursor = (self.cursor + self.keys.len() - 1) % self.keys.len();
-                    break;
+            if let Some(storage) = source.storages().first() {
+                let palette = storage.palette().values();
+                self.palette_mask.clear();
+                self.palette_mask.resize(palette.len().div_ceil(64), 0);
+                for (slot, id) in palette.iter().enumerate() {
+                    if self.lookup_ids.binary_search(id).is_ok() {
+                        self.palette_mask[slot / 64] |= 1 << (slot % 64);
+                    }
                 }
-                scanned += 1;
-                self.scans += 1;
-                for index in 0..BLOCKS_PER_SUB_CHUNK {
-                    let [x, y, z] = local_position(index as u16);
-                    if source
-                        .runtime_id(0, x, y, z)
-                        .is_some_and(|id| self.lookup_ids.binary_search(&id).is_ok())
-                    {
-                        indices.push(index as u16);
+                if self.palette_mask.iter().any(|&bits| bits != 0) {
+                    if scanned == SCANS_PER_UPDATE {
+                        self.cursor = rank;
+                        break;
+                    }
+                    scanned += 1;
+                    self.scans += 1;
+                    for index in 0..BLOCKS_PER_SUB_CHUNK {
+                        if let Some(slot) = storage.palette_index(index)
+                            && self
+                                .palette_mask
+                                .get(slot / 64)
+                                .is_some_and(|bits| bits & (1 << (slot % 64)) != 0)
+                        {
+                            indices.push(index as u16);
+                        }
+                    }
+                    if !indices.is_empty() {
+                        let at = self.matching.partition_point(|&other| other < rank);
+                        self.matching.insert(at, rank);
+                        changed = true;
                     }
                 }
             }
@@ -243,7 +263,6 @@ impl LoadedBlockScan {
                         indices,
                     },
                 );
-            changed = true;
         }
         if !changed && self.previous_position == Some(position) && self.previous_limit == limit {
             return &self.output;
@@ -252,62 +271,76 @@ impl LoadedBlockScan {
         self.previous_limit = limit;
         self.nearest.clear();
         let mut visited = 0;
-        'keys: for key in &self.keys {
-            let Some(cached) = self
-                .cached
-                .get(&key.chunk())
-                .and_then(|column| column.sections.get(&key.y))
-            else {
+        for &rank in &self.matching {
+            let key = self.keys[rank];
+            let cached = &self.cached[&key.chunk()].sections[&key.y];
+            let count = cached.indices.len().min(CANDIDATES_PER_UPDATE - visited);
+            if count == 0 {
+                break;
+            }
+            // Skipped cells still consume the same prefix of the candidate budget.
+            visited += count;
+            let origin = [key.x, key.y, key.z].map(|v| v.checked_mul(side));
+            let [Some(x), Some(y), Some(z)] = origin else {
                 continue;
             };
-            for index in &cached.indices {
-                if visited == CANDIDATES_PER_UPDATE {
-                    break 'keys;
-                }
-                visited += 1;
-                let local = local_position(*index);
-                let point = [key.x, key.y, key.z].map(|v| i64::from(v) * i64::from(side));
-                let Some(point) = point[0]
-                    .checked_add(i64::from(local[0]))
-                    .zip(point[1].checked_add(i64::from(local[1])))
-                    .zip(point[2].checked_add(i64::from(local[2])))
-                    .and_then(|((x, y), z)| {
-                        Some([
-                            i32::try_from(x).ok()?,
-                            i32::try_from(y).ok()?,
-                            i32::try_from(z).ok()?,
-                        ])
-                    })
-                else {
+            let origin = [x, y, z];
+            let lower_bound = origin
+                .into_iter()
+                .zip(position)
+                .map(|(base, p)| {
+                    let nearest = p.clamp(base as f32 + 0.5, (base + (side - 1)) as f32 + 0.5);
+                    (nearest - p).powi(2)
+                })
+                .sum::<f32>();
+            if lower_bound > range * range
+                || (self.nearest.len() == limit
+                    && self
+                        .nearest
+                        .peek()
+                        .is_some_and(|worst| lower_bound > worst.distance))
+            {
+                continue;
+            }
+            // Packed x,z,y order groups each vertical run. Bound it before ranking cells.
+            let row = |index: u16| index / SUB_CHUNK_SIDE as u16;
+            for run in cached.indices[..count].chunk_by(|&a, &b| row(a) == row(b)) {
+                let [lx, _, lz] = local_position(run[0]);
+                let (x, z) = (x + i32::from(lx), z + i32::from(lz));
+                let dx = (x as f32 + 0.5 - position[0]).powi(2);
+                let dz = (z as f32 + 0.5 - position[2]).powi(2);
+                if dx + dz > range * range
+                    || (self.nearest.len() == limit
+                        && self
+                            .nearest
+                            .peek()
+                            .is_some_and(|worst| dx + dz > worst.distance))
+                {
                     continue;
-                };
-                let distance = point
-                    .iter()
-                    .zip(position)
-                    .map(|(v, p)| (*v as f32 + 0.5 - p).powi(2))
-                    .sum::<f32>();
-                if distance > range * range {
-                    continue;
                 }
-                let candidate = Candidate {
-                    position: point,
-                    distance,
-                };
-                if self.nearest.len() < limit {
-                    self.nearest.push(candidate);
-                } else if self.nearest.peek().is_some_and(|worst| candidate < *worst) {
-                    self.nearest.pop();
-                    self.nearest.push(candidate);
+                for &index in run {
+                    let y = y + i32::from(local_position(index)[1]);
+                    let distance = dx + (y as f32 + 0.5 - position[1]).powi(2) + dz;
+                    if distance > range * range {
+                        continue;
+                    }
+                    let candidate = Candidate {
+                        position: [x, y, z],
+                        distance,
+                    };
+                    if self.nearest.len() < limit {
+                        self.nearest.push(candidate);
+                    } else if self.nearest.peek().is_some_and(|worst| candidate < *worst) {
+                        *self.nearest.peek_mut().expect("full heap") = candidate;
+                    }
                 }
             }
         }
         self.output.clear();
-        self.output.extend(
-            std::mem::take(&mut self.nearest)
-                .into_sorted_vec()
-                .into_iter()
-                .map(|candidate| candidate.position),
-        );
+        while let Some(candidate) = self.nearest.pop() {
+            self.output.push(candidate.position);
+        }
+        self.output.reverse();
         &self.output
     }
 }
@@ -444,6 +477,65 @@ mod tests {
         );
         scan.update(&store, 1, [-0.5, -0.5, -0.5], 24.0, &[7], 2);
         assert!(scan.output.is_empty());
+    }
+
+    #[test]
+    fn moving_search_reuses_the_heap_and_keeps_ties_across_section_boundaries() {
+        let (mut store, _) = fixture(7);
+        let key = SubChunkKey::new(0, 0, -1, -1);
+        store
+            .apply_sub_chunk(key, &[8, 1, 1, 14], &RawBlockIds { air: 0 })
+            .unwrap();
+        let mut scan = LoadedBlockScan::default();
+        let ids = [9, 7, 7];
+        scan.update(&store, 0, [0.25, -0.5, -0.5], 16.0, &ids, 2);
+        let capacity = scan.nearest.capacity();
+        assert!(capacity >= 2);
+        assert_eq!(
+            scan.update(&store, 0, [0.0, -0.5, -0.5], 16.0, &ids, 2),
+            [[-1, -1, -1], [0, -1, -1]]
+        );
+        assert_eq!(scan.nearest.capacity(), capacity);
+        assert_eq!(scan.matching.len(), 2);
+    }
+
+    #[test]
+    fn moving_dense_search_matches_full_ranking_across_range_and_limit_changes() {
+        let (store, _) = fixture(7);
+        let mut scan = LoadedBlockScan::default();
+        for (position, range, limit) in [
+            ([-8.0; 3], 16.0, 7),
+            ([-8.1, -8.2, -8.3], 16.0, 31),
+            ([-2.25, -9.6, -3.0], 3.5, 300),
+        ] {
+            let mut expected = Vec::new();
+            for x in -16..0 {
+                for y in -16..0 {
+                    for z in -16..0 {
+                        let point = [x, y, z];
+                        let distance = point
+                            .into_iter()
+                            .zip(position)
+                            .map(|(v, p)| (v as f32 + 0.5 - p).powi(2))
+                            .sum::<f32>();
+                        if distance <= range * range {
+                            expected.push(Candidate {
+                                position: point,
+                                distance,
+                            });
+                        }
+                    }
+                }
+            }
+            expected.sort_unstable();
+            let actual = scan.update(&store, 0, position, range, &[7], limit);
+            assert!(
+                actual
+                    .iter()
+                    .copied()
+                    .eq(expected.iter().take(limit).map(|c| c.position))
+            );
+        }
     }
 
     #[test]

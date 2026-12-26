@@ -11,7 +11,7 @@ use std::ops::RangeInclusive;
 use crate::{BLOCKS_PER_SUB_CHUNK, LightChannel, SUB_CHUNK_SIDE, SubChunkKey};
 
 use super::{
-    output::{DensePositionSet, LightSolveOutput, MutableOutput},
+    output::LightSolveOutput,
     scratch::LightSolverScratch,
     types::{
         BlockPos, BoundaryLightSection, DimensionLightProfile, LightBlockAccess, LightBlockSample,
@@ -32,7 +32,7 @@ pub(super) struct FullSolveScratch {
     filter: Vec<u8>,
     block: Vec<u8>,
     sky: Vec<u8>,
-    direct: Vec<bool>,
+    dark: Vec<SubChunkKey>,
     /// Per column of the top face: trusted direct sky enters it from above.
     direct_above: Vec<bool>,
     buckets: [Vec<u32>; LEVELS],
@@ -109,7 +109,7 @@ pub fn solve_light_full_with_scratch<A: LightBlockAccess, P: LightReadAccess>(
     reset(&mut full.filter, grid.volume(), BLOCKED);
     reset(&mut full.block, grid.volume(), 0);
     reset(&mut full.sky, grid.volume(), 0);
-    reset(&mut full.direct, grid.volume(), false);
+    full.dark.clear();
     reset(&mut full.direct_above, grid.x_len * grid.z_len, false);
 
     read_blocks(blocks, bounds, grid, profile, full)?;
@@ -148,26 +148,22 @@ pub fn solve_light_full_with_scratch<A: LightBlockAccess, P: LightReadAccess>(
         )?;
     }
 
-    let mut output = MutableOutput::new(bounds, generation, volume, &mut scratch.output);
-    let mut direct_sky = DensePositionSet::new(bounds, volume);
-    let full = &scratch.full;
-    let mut dense = 0;
-    for x in 0..grid.x_len {
-        for y in 0..grid.y_len {
-            let row = grid.index(x, y, 0);
-            for cell in row..row + grid.z_len {
-                if full.filter[cell] != BLOCKED {
-                    output.set_at_index(dense, LightChannel::Block, full.block[cell]);
-                    output.set_at_index(dense, LightChannel::Sky, full.sky[cell]);
-                    if full.direct[cell] {
-                        direct_sky.insert_at_index(dense);
-                    }
-                }
-                dense += 1;
-            }
-        }
-    }
-    Ok(output.freeze(direct_sky, stats))
+    Ok(LightSolveOutput::pack(
+        bounds,
+        generation,
+        stats,
+        &full.dark,
+        |x, y, z| {
+            let cell = grid.index(x, y, z);
+            // Only an unattenuated direct ray can retain level 15 in this profile.
+            (full.filter[cell] != BLOCKED).then(|| {
+                (
+                    [full.block[cell], full.sky[cell]],
+                    profile.direct_sky_down() && full.sky[cell] == 15,
+                )
+            })
+        },
+    ))
 }
 
 /// Empties `values` and refills it with `volume` copies of `fill`, keeping its allocation.
@@ -209,6 +205,27 @@ fn read_blocks<A: LightBlockAccess>(
                 let clip = |axis: usize, low: i32, high: i32| {
                     i64::from(low).max(origin[axis])..=i64::from(high).min(origin[axis] + side - 1)
                 };
+                // Opaque, non-emitting sections cannot transmit either channel. Leave the
+                // grid blocked but retain known darkness and validate every supplied seed.
+                if bulk
+                    && section
+                        .iter()
+                        .all(|sample| sample.filter() == Some(15) && sample.emission() == 0)
+                {
+                    full.dark.push(key);
+                    for x in clip(0, min.x, max.x) {
+                        for y in clip(1, min.y, max.y) {
+                            for z in clip(2, min.z, max.z) {
+                                let value =
+                                    blocks.sky_seed(BlockPos::new(x as i32, y as i32, z as i32));
+                                if value > 15 {
+                                    return Err(LightSolveError::LightValueOutOfRange { value });
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
                 for world_x in clip(0, min.x, max.x) {
                     for world_y in clip(1, min.y, max.y) {
                         for world_z in clip(2, min.z, max.z) {
@@ -397,7 +414,6 @@ fn fill_direct_sky(grid: Grid, full: &mut FullSolveScratch) {
                 let direct = full.filter[cell] == 0 && (lit_from_above || full.sky[cell] == 15);
                 if direct {
                     full.sky[cell] = 15;
-                    full.direct[cell] = true;
                 }
                 lit_from_above = direct;
             }
@@ -486,6 +502,7 @@ mod tests {
     /// Known sections answered in bulk; `sample` counts per-block property reads.
     struct BulkBlocks {
         reads: Cell<usize>,
+        seed: u8,
     }
 
     fn stone() -> LightBlockSample {
@@ -496,6 +513,10 @@ mod tests {
         fn sample(&self, _position: BlockPos) -> LightBlockSample {
             self.reads.set(self.reads.get() + 1);
             stone()
+        }
+
+        fn sky_seed(&self, _position: BlockPos) -> u8 {
+            self.seed
         }
 
         fn is_known(&self, _position: BlockPos) -> bool {
@@ -512,6 +533,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn uniform_dark_sections_still_validate_clipped_seeds() {
+        let at = BlockPos::new(-1, 15, 3);
+        let result = solve_light_full_with_scratch(
+            &BulkBlocks {
+                reads: Cell::new(0),
+                seed: 16,
+            },
+            &EmptyLight,
+            LightBounds::new(0, at, at).unwrap(),
+            1,
+            DimensionLightProfile::Overworld {
+                direct_sky_down: true,
+            },
+            SolverLimits::new(1, 1024),
+            &mut LightSolverScratch::default(),
+        );
+        assert!(matches!(
+            result,
+            Err(LightSolveError::LightValueOutOfRange { value: 16 })
+        ));
+    }
+
     /// Seeding a section's faces asks only whether each neighbour is known, so a source that
     /// knows its sections serves a full solve without one per-block property read.
     #[test]
@@ -520,8 +564,9 @@ mod tests {
             LightBounds::new(0, BlockPos::new(0, 0, 0), BlockPos::new(15, 15, 15)).unwrap();
         let blocks = BulkBlocks {
             reads: Cell::new(0),
+            seed: 15,
         };
-        solve_light_full_with_scratch(
+        let output = solve_light_full_with_scratch(
             &blocks,
             &EmptyLight,
             bounds,
@@ -534,5 +579,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(blocks.reads.get(), 0);
+        assert_eq!(output.sub_chunks().len(), 1);
+        assert_eq!(
+            output.sub_chunks().values().next().unwrap().as_ref(),
+            &crate::SubChunkLight::dark(1)
+        );
     }
 }

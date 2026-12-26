@@ -31,6 +31,7 @@ impl LocalPhysicsController {
             retained:
                 RetainedTicks {
                     history,
+                    retired: _,
                     last_world_identity,
                     sample_history,
                     controller_history,
@@ -104,7 +105,7 @@ impl LocalPhysicsController {
         let deferred = deferred_corrections.replay_rollback(tick);
         let tick = self.rewind_before(tick).unwrap_or(tick);
         let start = release.map_or(tick, |release| tick.min(release));
-        let history = history.replay_rollback(start);
+        let history = history.replay_rollback_retiring(start);
         let samples = suffix_rollback(sample_history, start, |sample| sample.tick);
         let controllers = suffix_rollback(controller_history, start, |frame| frame.tick);
         let identity = last_world_identity.clone();
@@ -122,7 +123,9 @@ impl LocalPhysicsController {
         let held = held_controls.clone();
         let sync = prediction_sync.clone();
         move |physics| {
-            history(&mut physics.retained.history);
+            history(&mut physics.retained.history, &mut |world| {
+                physics.retained.retired.release(world);
+            });
             samples(&mut physics.retained.sample_history);
             controllers(&mut physics.retained.controller_history);
             physics.retained.last_world_identity = identity;

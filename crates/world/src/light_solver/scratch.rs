@@ -1,10 +1,9 @@
-use super::{changes::ChangesScratch, full::FullSolveScratch, output::MutableOutputScratch};
+use super::{changes::ChangesScratch, full::FullSolveScratch};
 
 /// Reusable worker-local buffers whose capacity follows the largest bounded solve.
 /// Completed results own their data and never borrow these buffers.
 #[derive(Default)]
 pub struct LightSolverScratch {
-    pub(super) output: MutableOutputScratch,
     pub(super) full: FullSolveScratch,
     pub(super) changes: ChangesScratch,
 }

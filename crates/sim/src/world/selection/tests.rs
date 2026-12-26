@@ -40,6 +40,20 @@ fn shapes(
     }
 }
 
+#[test]
+fn compiled_selection_and_collision_share_identical_boxes() {
+    let mut registry = CollisionRegistry::new();
+    let target = shapes(SelectionContext::Static, vec![UNIT], vec![]);
+    for id in [1, 2] {
+        registry.register(id, [box_to_aabb(UNIT)]).unwrap();
+        assert!(registry.set_compiled_selection(id, &target));
+    }
+    assert!(std::ptr::eq(
+        registry.collision_shapes(1).unwrap(),
+        registry.selection_shapes(2).unwrap()
+    ));
+}
+
 /// Creates a loaded air neighbourhood and registers a target in either ID space.
 fn fixture(
     space: CollisionIdSpace,

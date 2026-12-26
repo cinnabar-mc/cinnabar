@@ -268,11 +268,12 @@ impl LocalPhysicsController {
                 Some(error) => Err(sim::PredictionError::Simulation(SimulationError::World(
                     error,
                 ))),
-                None => self.retained.history.predict_with_controls(
+                None => self.retained.history.predict_retiring(
                     state,
                     input,
                     &self.simulator,
                     world,
+                    |snapshot| self.retained.retired.release(snapshot),
                 ),
             };
             let held = self
@@ -318,11 +319,12 @@ impl LocalPhysicsController {
                 self.jump.jump_edge_pending = false;
                 self.jump.jump_pulse_pending = false;
                 let mut held_input = held.tick_input(&input);
-                predicted = self.retained.history.predict_with_controls(
+                predicted = self.retained.history.predict_retiring(
                     state,
                     held_input,
                     &self.simulator,
                     world,
+                    |snapshot| self.retained.retired.release(snapshot),
                 );
                 std::mem::swap(&mut input, &mut held_input);
                 live_input = Some(held_input);

@@ -4,10 +4,77 @@ use std::{cmp::Ordering, collections::BTreeMap};
 
 use world::{ChunkCollisionRevision, ChunkKey};
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+
 use super::{
-    CollisionRegistryIdentity, MAX_COLLISION_IDENTITY_CHUNKS, WorldCollisionIdentity,
-    WorldQueryError,
+    CollisionIdSpace, CollisionRegistryIdentity, MAX_COLLISION_IDENTITY_CHUNKS,
+    WorldCollisionIdentity, WorldQueryError,
 };
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorldIdentityWire {
+    protocol: u32,
+    id_space: CollisionIdSpace,
+    preg_sha256: [u8; 32],
+    chunks: Vec<ChunkRevisionWire>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChunkRevisionWire {
+    dimension: i32,
+    x: i32,
+    z: i32,
+    revision: u64,
+}
+
+impl Serialize for WorldCollisionIdentity {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        WorldIdentityWire {
+            protocol: self.registry.protocol,
+            id_space: self.registry.id_space,
+            preg_sha256: self.registry.preg_sha256,
+            chunks: self
+                .chunks
+                .iter()
+                .map(|revision| ChunkRevisionWire {
+                    dimension: revision.chunk.dimension,
+                    x: revision.chunk.x,
+                    z: revision.chunk.z,
+                    revision: revision.revision,
+                })
+                .collect(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for WorldCollisionIdentity {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let wire = WorldIdentityWire::deserialize(deserializer)?;
+        Self::new(
+            CollisionRegistryIdentity {
+                protocol: wire.protocol,
+                id_space: wire.id_space,
+                preg_sha256: wire.preg_sha256,
+            },
+            wire.chunks
+                .into_iter()
+                .map(|revision| ChunkCollisionRevision {
+                    chunk: ChunkKey::new(revision.dimension, revision.x, revision.z),
+                    revision: revision.revision,
+                }),
+        )
+        .map_err(D::Error::custom)
+    }
+}
 
 impl WorldCollisionIdentity {
     /// Canonicalizes revisions into ascending distinct columns, polling `chunks` one at a
@@ -95,6 +162,18 @@ impl WorldCollisionIdentity {
             *self = merged;
         }
         Ok(())
+    }
+
+    /// Skips a new identity allocation only when merging this read would be a no-op.
+    pub(super) fn covers(
+        &self,
+        registry: CollisionRegistryIdentity,
+        read: ChunkCollisionRevision,
+    ) -> bool {
+        self.registry == registry
+            && self.chunks.len() <= MAX_COLLISION_IDENTITY_CHUNKS
+            && is_canonical(&self.chunks)
+            && self.chunks.contains(&read)
     }
 
     /// Takes the first read by value and validates every later read against it.

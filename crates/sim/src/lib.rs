@@ -48,8 +48,8 @@ pub use world::{
     CollisionSnapshot, CollisionWorld, DEFAULT_SURFACE_FRICTION, DoorFacing, DoorState,
     FlowBlockFacts, LenientCollisionBoxes, LenientSkipCounts, MAX_COLLISION_IDENTITY_CHUNKS,
     MAX_COLLISION_QUERY_EXTENT, MoverColliders, OverlayHit, PaletteWorld, ParticleCollisionScan,
-    ParticleCollisionScratch, PistonPush, ProvenancedCollider, RegistryError, SurfaceResponse,
-    TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry, TerrainSample,
-    TerrainSampleError, TerrainSampler, TerrainShape, TerrainShapeBinding, TerrainShapeOverride,
-    TerrainState, WorldCollisionIdentity, WorldQueryError,
+    ParticleCollisionScratch, PhysicsLayers, PistonPush, ProvenancedCollider, RegistryError,
+    SurfaceResponse, TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry,
+    TerrainSample, TerrainSampleError, TerrainSampler, TerrainShape, TerrainShapeBinding,
+    TerrainShapeOverride, TerrainState, WorldCollisionIdentity, WorldQueryError,
 };

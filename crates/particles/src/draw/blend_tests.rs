@@ -49,12 +49,10 @@ fn pack_declared_blends_draw_in_their_own_runs() {
         [1.0, 1.0, 0.0, 0.0, 2.0, 2.0]
     };
     assert_eq!(columns, expected);
-    assert!(
-        lists
-            .add
-            .chunks(2)
-            .all(|run| run[0].center_light[2] < run[1].center_light[2])
-    );
+    for run in lists.add.chunks(2) {
+        assert_eq!(run[0].center_light[2], -6.0);
+        assert_eq!(run[1].center_light[2], -4.0);
+    }
 }
 
 /// A zero-alpha tint is only invisible when alpha is what scales the particle's colour.
