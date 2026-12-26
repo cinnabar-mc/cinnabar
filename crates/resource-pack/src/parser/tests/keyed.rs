@@ -44,10 +44,7 @@ fn encrypted_pack_decrypts_listed_files_and_keeps_plaintext_despite_key() {
     let index = format!(
         r#"{{"content":[{{"path":"texts/en_US.lang","key":"{FILE_KEY}"}},{{"path":"plain.json","key":"{FILE_KEY}"}}]}}"#
     );
-    let mut contents = vec![0u8; 256];
-    let mut body = index.into_bytes();
-    crate::crypto::tests::encrypt(PACK_KEY, &mut body);
-    contents.extend_from_slice(&body);
+    let contents = crate::crypto::tests::encrypted_index(PACK_KEY, index.as_bytes());
     let mut lang = b"a=secret".to_vec();
     crate::crypto::tests::encrypt(FILE_KEY.as_bytes(), &mut lang);
     let manifest = manifest("");
@@ -102,10 +99,7 @@ fn keyed_plaintext_json_too_large_for_a_value_tree_is_still_read_as_plaintext() 
     const PACK_KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
     const FILE_KEY: &str = "abcdefghijklmnopqrstuvwxyz012345";
     let index = format!(r#"{{"content":[{{"path":"dense.json","key":"{FILE_KEY}"}}]}}"#);
-    let mut contents = vec![0u8; 256];
-    let mut body = index.into_bytes();
-    crate::crypto::tests::encrypt(PACK_KEY, &mut body);
-    contents.extend_from_slice(&body);
+    let contents = crate::crypto::tests::encrypted_index(PACK_KEY, index.as_bytes());
     let mut dense = b"[".to_vec();
     for _ in 0..1_200_000 {
         dense.extend_from_slice(br#"{"":0},"#);
@@ -279,4 +273,43 @@ fn unusable_contents_index_is_not_treated_as_plaintext() {
         .unwrap_err(),
         AdmissionError::MissingContentsIndex,
     );
+}
+
+#[test]
+fn wrapped_archive_finds_mixed_case_index_and_only_mounts_selected_keys() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    let manifest =
+        manifest(r#", "subpacks": [{"folder_name":"high","name":"High","memory_tier":2}]"#);
+    let index = encrypted_index(
+        KEY,
+        br#"{"content":[{"path":"root.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
+    );
+    let high = encrypted_index(
+        KEY,
+        br#"{"content":[{"path":"./texts\\entry.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
+    );
+    let mut data = b"readable".to_vec();
+    encrypt(KEY, &mut data);
+    let archive = zip_files(&[
+        ("wrapped/manifest.json", manifest.as_bytes()),
+        ("./wrapped\\Contents.JSON", &index),
+        ("wrapped/root.txt", &data),
+        ("wrapped/subpacks/high/CONTENTS.json", &high),
+        ("wrapped/subpacks/high/texts/entry.txt", &data),
+        ("wrapped/subpacks/low/contents.json", b"malformed"),
+    ]);
+    let (pack, _) = validate_archive_parts(
+        PACK_ID,
+        crate::manifest::Version([1, 2, 3]),
+        "high",
+        archive,
+        ContentKey::new(KEY),
+        None,
+    )
+    .unwrap();
+    for path in ["root.txt", "texts/entry.txt"] {
+        assert_eq!(pack.read_file(path).unwrap().unwrap().as_ref(), b"readable");
+    }
 }

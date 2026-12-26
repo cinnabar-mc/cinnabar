@@ -402,3 +402,47 @@ fn rejection_indexes_and_first_pack_priority_survive_normalization() {
         Some(b"fallback".as_slice())
     );
 }
+
+#[test]
+fn required_stack_reads_all_layers_with_padded_encrypted_indexes() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const PACK_KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    const FILE_KEY: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz012345";
+    let mut archives = Vec::new();
+    for layer in 0u8..12 {
+        let id = Uuid::from_u128(u128::from(layer) + 1);
+        let path = "texts/en_US.lang";
+        if layer >= 8 {
+            archives.push(archive(id, pack_zip(id, &[(path, &[layer])])));
+            continue;
+        }
+        let suffix = match layer {
+            1 => "\0\0\0",
+            7 => "trailing data",
+            _ => "",
+        };
+        let index = format!(
+            r#"{{"content":[{{"path":"{path}","key":"{}"}}]}}{suffix}"#,
+            std::str::from_utf8(FILE_KEY).unwrap()
+        );
+        let contents = encrypted_index(PACK_KEY, index.as_bytes());
+        let mut data = [layer];
+        encrypt(FILE_KEY, &mut data);
+        archives.push(ResourcePackArchive::with_content_key(
+            id,
+            "1.2.3".into(),
+            String::new(),
+            pack_zip(id, &[("contents.json", &contents), (path, &data)]),
+            PACK_KEY.to_vec(),
+        ));
+    }
+    let stack = validate_handoff(handoff(archives).with_required(true));
+    assert!(stack.rejections().is_empty(), "{:?}", stack.rejections());
+    let view = LayeredPackView::new(stack);
+    let layers = view.read_layers("texts/en_US.lang");
+    assert_eq!(layers.len(), 12);
+    for (bytes, layer) in layers.iter().zip((0u8..12).rev()) {
+        assert_eq!(bytes.as_ref(), &[layer]);
+    }
+}

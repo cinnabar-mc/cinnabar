@@ -1,26 +1,31 @@
 //! Resource-pack content encryption: AES-CFB8 whose IV is the key's first
 //! 16 bytes, a `contents.json` index behind a 256-byte header, and per-file keys.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
-use serde::Deserialize;
+use serde::{Deserialize, de::Error};
+use serde_json::value::RawValue;
 use zeroize::{Zeroize, Zeroizing};
 
-use pack_json::{parse_jsonc, validate_jsonc};
+use pack_json::parse_jsonc;
 
 use crate::{AdmissionError, MAX_ENTRIES_PER_PACK, parser::canonical_path};
 
 const CONTENTS_HEADER_BYTES: usize = 256;
+const CONTENTS_PREFIX: &[u8] = b"\0\0\0\0\xfc\xb9\xcf\x9b";
 
 /// A content key retained only in memory and zeroed on drop.
 pub(crate) struct ContentKey(Box<[u8]>);
 
 impl ContentKey {
-    /// Accepts only AES-128/192/256 key lengths after trimming ASCII whitespace.
+    /// Bedrock uses the first 32 bytes verbatim. Keep shorter AES keys for legacy packs.
     pub(crate) fn new(bytes: &[u8]) -> Option<Self> {
+        if let Some(key) = bytes.get(..32) {
+            return Some(Self(key.into()));
+        }
         let trimmed = bytes.trim_ascii();
-        matches!(trimmed.len(), 16 | 24 | 32).then(|| Self(trimmed.into()))
+        matches!(trimmed.len(), 16 | 24).then(|| Self(trimmed.into()))
     }
 
     /// Whether both keys decrypt identically; used only to compare admitted packs in memory.
@@ -91,7 +96,7 @@ struct Contents {
     content: Vec<ContentsEntry>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct ContentsEntry {
     #[serde(default)]
     path: String,
@@ -107,31 +112,112 @@ fn deserialize_key<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(deserializer).map(|key| key.map(Zeroizing::new))
 }
 
-/// Returns per-file keys from a `contents.json` that is either plaintext or
-/// encrypted with the pack key after its fixed header. Entries with a malformed
-/// path or key are ignored; the file is then read as stored.
+/// Finds the first complete object without interpreting braces in strings or comments.
+/// The pack parser still checks the syntax of the entire prefix.
+fn index_object(bytes: &[u8]) -> Option<&[u8]> {
+    let mut depth = 0usize;
+    let mut string = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        i += 1;
+        match byte {
+            b'\\' if string => i += 1,
+            b'"' => string = !string,
+            _ if string => {}
+            b'/' if bytes.get(i) == Some(&b'/') => {
+                while i < bytes.len() && !matches!(bytes[i], b'\n' | b'\r') {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i) == Some(&b'*') => {
+                i += 1;
+                i += bytes[i..].windows(2).position(|pair| pair == b"*/")? + 2;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(&bytes[..i]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Repeated fields replace earlier values without copying the discarded keys.
+type Fields<'a> = BTreeMap<String, &'a RawValue>;
+
+struct EncryptedContents(Contents);
+
+impl<'de> Deserialize<'de> for EncryptedContents {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let root = Fields::deserialize(deserializer)?;
+        let rows = match root.get("content").map(|value| value.get()) {
+            Some(array) if array.starts_with('[') => {
+                serde_json::from_str::<Vec<&RawValue>>(array).map_err(D::Error::custom)?
+            }
+            Some(object) if object.starts_with('{') => serde_json::from_str::<Fields>(object)
+                .map_err(D::Error::custom)?
+                .into_values()
+                .collect(),
+            _ => Vec::new(),
+        };
+        // Keep one excess row so the caller can report the same limit as plaintext indexes.
+        let content = rows
+            .into_iter()
+            .take(MAX_ENTRIES_PER_PACK + 1)
+            .map(encrypted_entry)
+            .collect();
+        Ok(Self(Contents { content }))
+    }
+}
+
+/// Only irregular objects need a field map. A positional array is never a file entry.
+fn encrypted_entry(row: &RawValue) -> ContentsEntry {
+    let json = row.get();
+    if !json.starts_with('{') {
+        return ContentsEntry::default();
+    }
+    if let Ok(entry) = serde_json::from_str(json) {
+        return entry;
+    }
+    let fields = serde_json::from_str::<Fields>(json).unwrap_or_default();
+    let string = |name: &str| serde_json::from_str::<String>(fields.get(name)?.get()).ok();
+    ContentsEntry {
+        path: string("path").unwrap_or_default(),
+        key: string("key").map(Zeroizing::new),
+    }
+}
+
+/// Reads a version-zero index. The packet already supplied the key for this archive.
+fn encrypted_contents(raw: &[u8], pack_key: &ContentKey) -> Option<Contents> {
+    let (header, payload) = raw.split_at_checked(CONTENTS_HEADER_BYTES)?;
+    let id = &header[17..];
+    if id.iter().position(|&byte| byte == 0).unwrap_or(id.len()) != usize::from(header[16]) {
+        return None;
+    }
+    let mut body = Zeroizing::new(payload.to_vec());
+    pack_key.decrypt(&mut body);
+    parse_jsonc::<EncryptedContents>(index_object(&body)?)
+        .ok()
+        .map(|index| index.0)
+}
+
+/// Retains usable file keys even when other entries have no usable key or path.
 pub(crate) fn contents_file_keys(
     raw: &[u8],
     pack_key: &ContentKey,
 ) -> Result<HashMap<Box<str>, ContentKey>, AdmissionError> {
-    // Wipe the decrypted input and owned keys; parser temporaries are outside this boundary.
-    let contents = match parse_jsonc::<Contents>(raw) {
-        Ok(contents) => contents,
-        Err(_) => {
-            // A well-formed document with the wrong shape is not an encrypted index.
-            if validate_jsonc(raw).is_ok() {
-                return Err(AdmissionError::MalformedContentsIndex);
-            }
-            let mut body = Zeroizing::new(
-                raw.get(CONTENTS_HEADER_BYTES..)
-                    .filter(|body| !body.is_empty())
-                    .ok_or(AdmissionError::MalformedContentsIndex)?
-                    .to_vec(),
-            );
-            pack_key.decrypt(&mut body);
-            parse_jsonc::<Contents>(&body).map_err(|_| AdmissionError::MalformedContentsIndex)?
-        }
-    };
+    let encrypted = raw.starts_with(CONTENTS_PREFIX);
+    let contents = if encrypted {
+        encrypted_contents(raw, pack_key)
+    } else {
+        parse_jsonc::<Contents>(raw).ok()
+    }
+    .ok_or(AdmissionError::MalformedContentsIndex)?;
     if contents.content.len() > MAX_ENTRIES_PER_PACK {
         return Err(AdmissionError::TooManyEntries);
     }
@@ -145,7 +231,11 @@ pub(crate) fn contents_file_keys(
             continue;
         };
         if let Some(path) = canonical_path(entry.path.as_bytes()) {
-            keys.insert(path, key);
+            if encrypted {
+                keys.entry(path).or_insert(key);
+            } else {
+                keys.insert(path, key);
+            }
         }
     }
     Ok(keys)
@@ -171,6 +261,18 @@ pub(crate) mod tests {
     }
 
     const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+
+    /// Builds a version-zero index with a length-prefixed, NUL-padded content ID.
+    pub(crate) fn encrypted_index(key: &[u8; 32], body: &[u8]) -> Vec<u8> {
+        let mut raw = vec![0; CONTENTS_HEADER_BYTES];
+        raw[..CONTENTS_PREFIX.len()].copy_from_slice(CONTENTS_PREFIX);
+        let id = b"11111111-2222-3333-4444-555555555555";
+        raw[16] = id.len() as u8;
+        raw[17..17 + id.len()].copy_from_slice(id);
+        raw.extend_from_slice(body);
+        encrypt(key, &mut raw[CONTENTS_HEADER_BYTES..]);
+        raw
+    }
 
     #[test]
     fn batched_decryption_matches_serial_feedback_across_block_boundaries() {
@@ -256,10 +358,7 @@ pub(crate) mod tests {
     #[test]
     fn contents_index_accepts_encrypted_or_plaintext_bodies() {
         let body = br#"{"content":[{"path":"a.json","key":"abcdefghijklmnopqrstuvwxyz012345"},{"path":"b.png"},{"path":"c","key":"short"}]}"#;
-        let mut encrypted = vec![0u8; CONTENTS_HEADER_BYTES];
-        let mut tail = body.to_vec();
-        encrypt(KEY, &mut tail);
-        encrypted.extend_from_slice(&tail);
+        let encrypted = encrypted_index(KEY, body);
         let pack_key = ContentKey::new(KEY).unwrap();
         for raw in [encrypted.as_slice(), body.as_slice()] {
             let keys = contents_file_keys(raw, &pack_key).expect("index");
@@ -274,38 +373,158 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn contents_index_jsonc_matches_previous_normalization() {
-        let pack_key = ContentKey::new(KEY).unwrap();
+    fn encrypted_index_ends_at_the_first_complete_object() {
+        let key = ContentKey::new(KEY).unwrap();
+        let body = br#"/* } */ {"ignored":[{"s":"\"} // \\ {"}], // }
+            "content":[{"path":"a","key":"0123456789abcdefghijklmnopqrstuv",},],}"#;
+        for suffix in [b"\0\0".as_slice(), b"\x04\x04\x04\x04", b"\xff\"/*", b"{}"] {
+            let bytes = [b"\xef\xbb\xbf".as_slice(), body, suffix].concat();
+            let keys = contents_file_keys(&encrypted_index(KEY, &bytes), &key).unwrap();
+            assert!(keys["a"].same_key(&key));
+        }
+    }
+
+    #[test]
+    fn encrypted_index_keeps_valid_keys_among_irregular_entries() {
+        let key = ContentKey::new(KEY).unwrap();
+        let raw = encrypted_index(
+            KEY,
+            br#"{
+            "content":[], "content":[
+                null, 3, false, ["not", "an object"], {},
+                {"path":null,"key":"0123456789abcdefghijklmnopqrstuv"},
+                {"path":"plain"}, {"path":"plain","key":null}, {"path":"plain","key":""},
+                {"path":"plain","key":{}}, {"path":"plain","key":42},
+                {"path":"../outside","key":"0123456789abcdefghijklmnopqrstuv"},
+                {"path":"old","path":"a","key":"short","key":"0123456789abcdefghijklmnopqrstuv"},
+                {"path":"a","key":"abcdefghijklmnopqrstuvwxyz012345"},
+                {"path":"b","key":"0123456789abcdefghijklmnopqrstuv","ignored":1e309}
+            ]
+        }"#,
+        );
+        let keys = contents_file_keys(&raw, &key).unwrap();
+        assert_eq!(keys.len(), 2);
+        assert!(keys["a"].same_key(&key));
+        assert!(keys["b"].same_key(&key));
+    }
+
+    #[test]
+    fn encrypted_index_iterates_object_values_and_ignores_empty_content() {
+        let key = ContentKey::new(KEY).unwrap();
+        let raw = encrypted_index(
+            KEY,
+            br#"{"content":{"row":{"path":"a","key":"0123456789abcdefghijklmnopqrstuv"}}}"#,
+        );
+        assert!(contents_file_keys(&raw, &key).unwrap()["a"].same_key(&key));
         for body in [
-            br#"{"content":[{"path":"a.json","key":"abcdefghijklmnopqrstuvwxyz012345"}]}"#.as_slice(),
-            b"\xef\xbb\xbf{/* index */\"content\":[{\"path\":\"caf\xe9.json\",\"key\":\"abcdefghijklmnopqrstuvwxyz012345\",},],}",
-            br#"{"content":[],"ignored":1e309}"#,
-            br#"{"content":[],"content":[]}"#,
+            b"{}".as_slice(),
+            br#"{"content":null}"#,
+            br#"{"Content":[]}"#,
+        ] {
+            assert!(
+                contents_file_keys(&encrypted_index(KEY, body), &key)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn encrypted_index_rejects_incomplete_or_non_object_roots() {
+        let key = ContentKey::new(KEY).unwrap();
+        for body in [
+            b"".as_slice(),
+            b"[]",
+            b"null",
+            b"\0{}",
+            b"{",
+            br#"{"content":[{}]"#,
+            br#"{"content":}"#,
+            br#"{"text":"}""#,
+            b"{/* } */",
+            b"{\"content\":[\0]}",
+            b"not json {}",
+        ] {
+            assert_eq!(
+                contents_file_keys(&encrypted_index(KEY, body), &key).err(),
+                Some(AdmissionError::MalformedContentsIndex)
+            );
+        }
+    }
+
+    #[test]
+    fn encrypted_header_checks_version_magic_and_id_byte_count() {
+        let key = ContentKey::new(KEY).unwrap();
+        let mut raw = encrypted_index(KEY, b"{}");
+        raw[17..53].copy_from_slice(b"ABCDEF01-ABCD-ABCD-ABCD-ABCDEF012345");
+        assert!(contents_file_keys(&raw, &key).is_ok());
+        for index in [0, 4, 16, 53] {
+            raw[index] ^= 1;
+            assert_eq!(
+                contents_file_keys(&raw, &key).err(),
+                Some(AdmissionError::MalformedContentsIndex)
+            );
+            raw[index] ^= 1;
+        }
+        for len in [0, 7, 17, 255, 256] {
+            assert_eq!(
+                contents_file_keys(&raw[..len], &key).err(),
+                Some(AdmissionError::MalformedContentsIndex)
+            );
+        }
+    }
+
+    #[test]
+    fn pack_and_file_keys_preserve_whitespace_and_use_the_cipher_key_width() {
+        let key = b" 123456789abcdefghijklmnopqrstu ";
+        let raw = encrypted_index(
+            key,
+            br#"{"content":[{"path":"a","key":" 123456789abcdefghijklmnopqrstu extra"}]}"#,
+        );
+        let advertised = ContentKey::new(&[key.as_slice(), b"extra"].concat()).unwrap();
+        let keys = contents_file_keys(&raw, &advertised).unwrap();
+        assert!(keys["a"].same_key(&ContentKey::new(key).unwrap()));
+        assert!(ContentKey::new(&key[..31]).is_none());
+    }
+
+    #[test]
+    fn encrypted_index_counts_unusable_rows_against_the_entry_limit() {
+        let rows = "null,".repeat(MAX_ENTRIES_PER_PACK);
+        let body = format!(r#"{{"content":[{rows}null]}}"#);
+        let raw = encrypted_index(KEY, body.as_bytes());
+        assert_eq!(
+            contents_file_keys(&raw, &ContentKey::new(KEY).unwrap()).err(),
+            Some(AdmissionError::TooManyEntries)
+        );
+    }
+
+    #[test]
+    fn plaintext_index_still_requires_one_complete_document() {
+        let key = ContentKey::new(KEY).unwrap();
+        let body = b"\xef\xbb\xbf{/* index */\"content\":[{\"path\":\"caf\xe9.json\",\"key\":\"abcdefghijklmnopqrstuvwxyz012345\",},],}";
+        for raw in [body.as_slice(), encrypted_index(KEY, body).as_slice()] {
+            let keys = contents_file_keys(raw, &key).unwrap();
+            assert_eq!(keys.len(), 1);
+            assert!(
+                keys["café.json"]
+                    .same_key(&ContentKey::new(b"abcdefghijklmnopqrstuvwxyz012345").unwrap())
+            );
+        }
+        assert!(
+            contents_file_keys(br#"{"content":[],"ignored":1e309}"#, &key)
+                .unwrap()
+                .is_empty()
+        );
+        for body in [
+            br#"{"content":[],"content":[]}"#.as_slice(),
             br#"{"content":[{"path":"a","path":"b"}]}"#,
             br#"{"content":[{"key":"abcdefghijklmnopqrstuvwxyz012345","key":"abcdefghijklmnopqrstuvwxyz012345"}]}"#,
             br#"{"content":false}"#,
             br#"{"content":false,"truncated":}"#,
             b"{} {}",
+            b"{}\0",
         ] {
-            let before = pack_json::normalize_jsonc(body)
-                .and_then(|json| serde_json::from_slice::<Contents>(&json).ok());
-            let mut encrypted = vec![0; CONTENTS_HEADER_BYTES];
-            let mut tail = body.to_vec();
-            encrypt(KEY, &mut tail);
-            encrypted.extend_from_slice(&tail);
-            for raw in [body, encrypted.as_slice()] {
-                let after = contents_file_keys(raw, &pack_key);
-                if let Some(expected) = &before {
-                    let after = after.expect("previously accepted index");
-                    assert_eq!(after.len(), expected.content.len());
-                    for entry in &expected.content {
-                        let key = ContentKey::new(entry.key.as_ref().unwrap().as_bytes()).unwrap();
-                        assert!(after[entry.path.as_str()].same_key(&key));
-                    }
-                } else {
-                    assert_eq!(after.err(), Some(AdmissionError::MalformedContentsIndex));
-                }
-            }
+            assert_eq!(contents_file_keys(body, &key).err(), Some(AdmissionError::MalformedContentsIndex));
         }
     }
 }

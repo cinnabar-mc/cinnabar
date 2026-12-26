@@ -740,10 +740,7 @@ fn pack_optimizer_decrypts_archived_members_with_contents_keys() {
     const FILE_KEY: &str = "abcdefghijklmnopqrstuvwxyz012345";
     for listed in ["textures/item_texture.json", "textures/Item_Texture.json"] {
         let index = format!(r#"{{"content":[{{"path":"{listed}","key":"{FILE_KEY}"}}]}}"#);
-        let mut contents = vec![0u8; 256];
-        let mut body = index.into_bytes();
-        crate::crypto::tests::encrypt(PACK_KEY, &mut body);
-        contents.extend_from_slice(&body);
+        let contents = crate::crypto::tests::encrypted_index(PACK_KEY, index.as_bytes());
         let mut archived = b"{\"texture_data\":{}}".to_vec();
         crate::crypto::tests::encrypt(FILE_KEY.as_bytes(), &mut archived);
         let manifest = manifest("");

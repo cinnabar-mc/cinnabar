@@ -255,7 +255,7 @@ struct ArchiveIndex {
     zip: PackZip,
     physical: HashMap<Box<str>, EntryIndex>,
     containers: Vec<BrArchiveContainer>,
-    contents_paths: HashSet<Box<str>>,
+    contents_paths: HashMap<String, Option<EntryIndex>>,
     declared: u64,
     skipped: usize,
     archive_bytes: usize,
@@ -277,7 +277,7 @@ fn index_archive(
     let mut folded_seen = HashSet::with_capacity(zip.len());
     let mut containers = Vec::new();
     // An unreadable index must retain its rejection instead of enabling plaintext fallback.
-    let mut contents_paths = HashSet::new();
+    let mut contents_paths = HashMap::new();
     let (mut declared, mut skipped) = (0u64, 0usize);
     for archive_index in 0..zip.len() {
         let file = zip
@@ -288,11 +288,18 @@ fn index_archive(
             .filter(|total| *total <= MAX_DECLARED_BYTES_PER_PACK)
             .ok_or(AdmissionError::DeclaredSizeTooLarge)?;
         let path = canonical_path(file.name_raw());
-        if let Some(path) = &path
-            && path.rsplit('/').next() == Some("contents.json")
-        {
-            contents_paths.insert(path.clone());
-        }
+        let contents = path
+            .as_deref()
+            .filter(|path| {
+                path.rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("contents.json"))
+            })
+            .map(|path| {
+                contents_paths
+                    .entry(path.to_ascii_lowercase())
+                    .or_insert(None)
+            });
         let usable = !file.is_dir()
             && is_regular_file(file.unix_mode())
             && !file.encrypted()
@@ -317,6 +324,9 @@ fn index_archive(
                     key: None,
                     cached: files.entry(),
                 };
+                if let Some(index) = contents {
+                    *index = Some(entry.clone());
+                }
                 physical.insert(path, entry);
             }
             _ => skipped += usize::from(!file.is_dir()),
@@ -356,7 +366,7 @@ fn admit_index(
     let room = caches.room;
     room.check(expected_entries, declared)?;
     let root = pack_root(&physical);
-    let mut rooted: HashMap<Box<str>, EntryIndex> = physical
+    let rooted: HashMap<Box<str>, EntryIndex> = physical
         .into_iter()
         .filter_map(|(path, entry)| Some((path.strip_prefix(root.as_str())?.into(), entry)))
         .collect();
@@ -364,13 +374,6 @@ fn admit_index(
         .into_iter()
         .find(|path| rooted.contains_key(*path))
         .ok_or(AdmissionError::MissingManifest)?;
-    let (file_keys, keys) = match key {
-        Some(pack_key) if contents_paths.contains(format!("{root}contents.json").as_str()) => {
-            read_file_keys(&zip, &caches.containers, &rooted, &pack_key)?
-        }
-        _ => Default::default(),
-    };
-    attach_file_keys(&mut rooted, &file_keys);
     let mut pack = ValidatedPack {
         pack_id,
         version: identity.version_text().into(),
@@ -385,10 +388,27 @@ fn admit_index(
         files: rooted,
         folded: HashMap::new(),
         file_order: Box::default(),
-        keys: keys.into(),
+        keys: Arc::default(),
         admitted_entry_count: expected_entries,
         skipped_entries: skipped,
     };
+    let load_keys = |pack: &mut ValidatedPack, prefix: &str| {
+        if let Some(pack_key) = &key
+            && let Some(index) =
+                contents_paths.get(&format!("{root}{prefix}contents.json").to_ascii_lowercase())
+        {
+            read_file_keys(pack, index.as_ref(), pack_key)
+        } else {
+            Ok(KeyPositions::new())
+        }
+    };
+    let file_keys = load_keys(&mut pack, "")?;
+    if let Some(&key) = file_keys.get(manifest_path) {
+        pack.files
+            .get_mut(manifest_path)
+            .expect("root manifest")
+            .key = Some(key);
+    }
     let manifest_bytes = pack
         .read_file(manifest_path)?
         .ok_or(AdmissionError::MissingManifest)?;
@@ -407,6 +427,11 @@ fn admit_index(
     }) {
         return Err(AdmissionError::InvalidSubpack);
     }
+    let subpack_keys = if selected.is_empty() {
+        KeyPositions::new()
+    } else {
+        load_keys(&mut pack, &format!("subpacks/{selected}/"))?
+    };
     containers.retain(|container| {
         // Only the selected subpack is mounted, so the others are never decoded.
         brarchive_directory(&container.path, &root)
@@ -416,7 +441,9 @@ fn admit_index(
     });
     if caches.expand_containers && !containers.is_empty() {
         expand_brarchives(&mut pack, &containers, &root, selected, room)?;
-        attach_file_keys(&mut pack.files, &file_keys);
+    }
+    if !file_keys.is_empty() || !subpack_keys.is_empty() {
+        attach_file_keys(&mut pack.files, &file_keys, selected, &subpack_keys);
     }
     pack.files = logical_files(&pack.files, selected)?;
     if memory.is_some() {
@@ -729,36 +756,52 @@ fn brarchive_container(path: &str) -> Option<(&str, &str)> {
 /// Each listed path's position in the pack's content keys.
 type KeyPositions = HashMap<Box<str>, usize>;
 
-/// Reads a present, bounded contents index into its keys and their positions.
+/// The pack owns all keys before any clones can share them.
 fn read_file_keys(
-    zip: &crate::pack::PackZip,
-    containers: &ReadCache,
-    rooted: &HashMap<Box<str>, EntryIndex>,
+    pack: &mut ValidatedPack,
+    index: Option<&EntryIndex>,
     pack_key: &ContentKey,
-) -> Result<(KeyPositions, Vec<ContentKey>), AdmissionError> {
-    let contents = rooted
-        .get("contents.json")
-        .ok_or(AdmissionError::MissingContentsIndex)?;
-    let raw = read_entry(zip, containers, contents, MAX_CONTENTS_INDEX_BYTES)
-        .map_err(|_| AdmissionError::MalformedContentsIndex)?;
-    Ok(contents_file_keys(&raw, pack_key)?
-        .into_iter()
-        .enumerate()
-        .map(|(index, (path, key))| ((path, index), key))
-        .unzip())
+) -> Result<KeyPositions, AdmissionError> {
+    let contents = index.ok_or(AdmissionError::MissingContentsIndex)?;
+    let raw = read_entry(
+        &pack.zip,
+        &pack.containers,
+        contents,
+        MAX_CONTENTS_INDEX_BYTES,
+    )
+    .map_err(|_| AdmissionError::MalformedContentsIndex)?;
+    let entries = contents_file_keys(&raw, pack_key)?;
+    let keys = Arc::get_mut(&mut pack.keys).expect("pack has not been shared");
+    let mut positions = KeyPositions::with_capacity(entries.len());
+    for (path, key) in entries {
+        positions.insert(path, keys.len());
+        keys.push(key);
+    }
+    Ok(positions)
 }
 
-/// Points every listed file at its key.
-fn attach_file_keys(rooted: &mut HashMap<Box<str>, EntryIndex>, file_keys: &KeyPositions) {
+/// A subpack index names files relative to its own directory.
+fn attach_file_keys(
+    rooted: &mut HashMap<Box<str>, EntryIndex>,
+    file_keys: &KeyPositions,
+    selected: &str,
+    subpack_keys: &KeyPositions,
+) {
+    let lookup = |path: &str| {
+        selected_subpack_logical_path(path, selected)
+            .and_then(|logical| subpack_keys.get(logical))
+            .or_else(|| file_keys.get(path))
+            .copied()
+    };
     for (path, entry) in rooted.iter_mut() {
-        if path.as_ref() == "contents.json" {
+        if path.eq_ignore_ascii_case("contents.json") {
             continue;
         }
-        let archived = entry.member.as_ref();
-        entry.key = archived
-            .and_then(|member| file_keys.get(member.respelled_from.as_ref()?))
-            .or_else(|| file_keys.get(path))
-            .copied();
+        entry.key = entry
+            .member
+            .as_ref()
+            .and_then(|member| lookup(member.respelled_from.as_deref()?))
+            .or_else(|| lookup(path));
     }
 }
 
