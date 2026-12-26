@@ -12,12 +12,17 @@ pub(crate) fn player_stream() -> WorldStream {
             uuid: [1; 16],
             username: "fixture".into(),
         },
+        None,
     )
 }
 
-/// Creates actor 2 without metadata in a session with the given local player.
-fn actor_stream(local_runtime_id: u64, kind: protocol::ActorKind) -> WorldStream {
-    let mut stream = WorldStream::new(protocol::WorldBootstrap {
+/// Creates actor 2 without metadata, optionally replacing its body with a pack fixture.
+fn actor_stream(
+    local_runtime_id: u64,
+    kind: protocol::ActorKind,
+    pack_entities: Option<Arc<assets::RuntimeEntityAssets>>,
+) -> WorldStream {
+    let bootstrap = protocol::WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: local_runtime_id,
         local_player_unique_id: local_runtime_id as i64,
@@ -25,7 +30,21 @@ fn actor_stream(local_runtime_id: u64, kind: protocol::ActorKind) -> WorldStream
         world_spawn_position: [0; 3],
         air_network_id: 0,
         block_network_ids_are_hashes: false,
-    });
+    };
+    let mut stream = if let Some(entities) = pack_entities {
+        let mut stream = WorldStream::new_with_asset_sets(
+            bootstrap,
+            Arc::new(assets::RuntimeAssets::diagnostic()),
+            Arc::clone(&entities),
+            [0.0, 64.0, 0.0],
+            None,
+        );
+        let rig_ids = (0..entities.rig_geometries().len() as u32).collect();
+        stream.set_pack_entities(Some((entities, rig_ids)));
+        stream
+    } else {
+        WorldStream::new(bootstrap)
+    };
     stream
         .submit(
             1,
@@ -112,12 +131,110 @@ fn overlays_remain_flat_for_positive_ticks_and_restart_on_real_damage() {
 }
 
 #[test]
+fn wither_spawn_fade_reaches_pack_body_without_authored_overlay() {
+    use crate::presentation::{actors, entity_layers};
+
+    let wither = assets::facts::VanillaEntity::Wither.identifier();
+    let mut texture = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([30, 40, 50, 255]))
+        .write_to(&mut texture, image::ImageFormat::Png)
+        .unwrap();
+    let pack = pack_entity_compiler::compile_actor_pack(vec![
+        ("textures/fixture.png".into(), texture.into_inner()),
+        ("entity/wither.json".into(), serde_json::to_vec(&serde_json::json!({
+            "format_version": "1.10.0", "minecraft:client_entity": {"description": {
+                "identifier": wither, "materials": {"default": "entity"},
+                "textures": {"default": "textures/fixture"},
+                "geometry": {"default": "geometry.fixture"},
+                "render_controllers": ["controller.render.fixture"]
+            }}
+        })).unwrap()),
+        ("models/entity/fixture.geo.json".into(), br#"{
+            "format_version":"1.12.0","minecraft:geometry":[{
+                "description":{"identifier":"geometry.fixture","texture_width":16,"texture_height":16},
+                "bones":[{"name":"body","pivot":[0,0,0],"cubes":[{"origin":[0,0,0],"size":[4,4,4],"uv":[0,0]}]}]
+            }]
+        }"#.to_vec()),
+        ("render_controllers/fixture.json".into(), br#"{
+            "format_version":"1.8.0","render_controllers":{"controller.render.fixture":{
+                "geometry":"Geometry.default","materials":[{"*":"Material.default"}],
+                "textures":["Texture.default"],"ignore_lighting":true
+            }}
+        }"#.to_vec()),
+    ])
+    .unwrap()
+    .unwrap();
+    let artwork = render_model::ActorArtworkPages::default().with_pack_artwork(
+        &pack.textures,
+        &pack.bindings,
+        &Default::default(),
+    );
+    let entities = Arc::new(assets::RuntimeEntityAssets::from_compiled(pack.entities).unwrap());
+    let mut stream = actor_stream(
+        1,
+        protocol::ActorKind::Entity {
+            identifier: wither.into(),
+        },
+        Some(entities),
+    );
+    stream
+        .submit(
+            2,
+            WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                runtime_id: 2,
+                dimension: 0,
+                tick: 0,
+                metadata: Arc::from([protocol::ActorMetadata {
+                    key: protocol_ids::ActorDataKey::InvulnerableTicks.wire_value(),
+                    value: protocol::ActorMetadataValue::Short(150),
+                }]),
+                properties: Arc::from([]),
+            })),
+        )
+        .unwrap();
+    for (ticks, expected) in [
+        (40, pack_overlay_rgba8([1.0, 1.0, 1.0, 0.7])),
+        (60, pack_overlay_rgba8([1.0, 1.0, 1.0, 0.25])),
+        (40, 0),
+    ] {
+        stream.advance_actor_interpolation_frame(ticks);
+        let world = stream.authority();
+        let actor = world.actor(2).unwrap();
+        let rig = world.actor_rig(2).unwrap();
+        let body = actors::entity_rig_presentation(&rig, actor, &artwork, 1.0).unwrap();
+        let mut batch = actors::select_actor_presentations(1, false, None, [body]);
+        let mut frame = world.actor_render_frame(1.0);
+        let sampled = frame.layers_with_skin(2).unwrap();
+        assert_eq!(sampled.render.len(), 1);
+        assert!(sampled.render[0].pack);
+        assert_eq!(sampled.render[0].overlay, [0.0; 4]);
+        entity_layers::apply_render_layers_cached(
+            &mut batch,
+            |_| Some(sampled.clone()),
+            &artwork,
+            &mut Default::default(),
+        );
+        assert_eq!(batch.submissions.len(), 1);
+        let body = &batch.submissions[0];
+        assert_ne!(body.route, render_model::ActorRigRoute::NoDraw);
+        assert!(batch.artwork.contains_key(&body.input.identity));
+        assert_eq!(
+            body.light,
+            render_model::pack_actor_light_without_lightmap()
+        );
+        assert!(body.material.allows_overlay());
+        assert_eq!(body.overlay_rgba8, expected);
+    }
+}
+
+#[test]
 fn wither_death_uses_white_without_invulnerability_metadata() {
     let mut stream = actor_stream(
         1,
         protocol::ActorKind::Entity {
             identifier: assets::facts::VanillaEntity::Wither.identifier().into(),
         },
+        None,
     );
     let profile = CombatVisuals::Modern;
     event(&mut stream, 2, ActorStatusKind::Hurt);
@@ -153,6 +270,7 @@ fn custom_wither_inherits_the_white_death_overlay_only_with_the_native_base() {
             protocol::ActorKind::Entity {
                 identifier: "custom:wither".into(),
             },
+            None,
         );
         stream
             .submit(

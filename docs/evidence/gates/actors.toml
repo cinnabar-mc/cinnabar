@@ -646,6 +646,14 @@ summary = "The Wither death overlay curve lacks a version-matched retail capture
 closes_when = "Matched frames confirm the full death overlay sequence."
 
 [[gap]]
+id = "actors-wither-pack-spawn-overlay"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-presentation/src/presentation/combat.rs"]
+summary = "The Wither spawn fade on a pack body controller without an authored overlay lacks a version-matched retail capture."
+closes_when = "Matched frames confirm the white fade using the same replacement body controller."
+
+[[gap]]
 id = "actors-wither-smoke"
 kind = "defect"
 gate = "P4.4-LIVE-ACTOR"
