@@ -35,6 +35,25 @@ fn shade_test_chunk(mode: NetworkIdMode, placements: &[([u8; 3], u32)]) -> SubCh
 const SHADE_TEST_FACE: [[i16; 3]; 4] = [[0, 256, 0], [0, 256, 256], [256, 256, 256], [256, 256, 0]];
 
 #[test]
+fn emitting_cube_uses_its_own_light_when_the_outward_cell_is_dimmer() {
+    let assets = runtime_assets();
+    let mode = NetworkIdMode::Sequential;
+    let center = shade_test_chunk(mode, &[([8, 8, 8], EMITTING)]);
+    let sample = |cell| MeshLightSample::try_new(if cell == [8, 8, 8] { 9 } else { 8 }, 0).unwrap();
+    let lit = bake_quad_lighting_with_sampler(
+        &BlockClassifier::new(AIR),
+        &assets,
+        mode,
+        &MeshNeighbourhood::new(&center),
+        &sample,
+        [8, 8, 8],
+        Face::PositiveY,
+        SHADE_TEST_FACE,
+    );
+    assert_eq!(lit.samples(), [9 | (1 << 11); 4]);
+}
+
+#[test]
 fn emitting_surface_keeps_its_directional_shading_in_direct_and_cached_bakes() {
     let assets = runtime_assets();
     for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {

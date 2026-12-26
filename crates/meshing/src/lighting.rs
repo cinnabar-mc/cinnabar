@@ -106,7 +106,8 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     face: Face,
     positions: [[i16; 3]; 4],
 ) -> PackedQuadLighting {
-    bake_quad(
+    let emitter = surface_emitter(classifier, assets, network_id_mode, neighbourhood, block);
+    bake_quad_with(
         &DirectInputs {
             classifier,
             assets,
@@ -117,7 +118,8 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         block,
         face,
         positions,
-        surface_emits(classifier, assets, network_id_mode, neighbourhood, block),
+        emitter.is_some_and(|kind| kind != VisualKind::Cube),
+        emitter.is_some(),
     )
 }
 
@@ -155,25 +157,19 @@ pub(crate) trait LightingInputs {
     }
 }
 
-fn surface_emits(
+fn surface_emitter(
     classifier: &BlockClassifier,
     assets: &RuntimeAssets,
     network_id_mode: NetworkIdMode,
     neighbourhood: &MeshNeighbourhood<'_>,
     coordinate: [i32; 3],
-) -> bool {
-    let Some((chunk, local)) = neighbourhood.block_source(coordinate) else {
-        return false;
-    };
-    ContributorResolver::resolve_direct(*classifier, assets, network_id_mode, chunk, local)
-        .primary_network_value()
-        .is_some_and(|id| {
-            assets
-                .resolve(network_id_mode, id)
-                .light_properties()
-                .emission()
-                > 0
-        })
+) -> Option<VisualKind> {
+    let (chunk, local) = neighbourhood.block_source(coordinate)?;
+    let id =
+        ContributorResolver::resolve_direct(*classifier, assets, network_id_mode, chunk, local)
+            .primary_network_value()?;
+    let surface = assets.resolve(network_id_mode, id);
+    (surface.light_properties().emission() > 0).then_some(surface.kind())
 }
 
 struct DirectInputs<'a, 'n, S: MeshLightSampler + ?Sized> {
@@ -357,10 +353,7 @@ pub(crate) fn bake_quad<I: LightingInputs + ?Sized>(
     positions: [[i16; 3]; 4],
     emitting_block: bool,
 ) -> PackedQuadLighting {
-    if emitting_block {
-        return bake_flat_quad(inputs, block, face, positions, true);
-    }
-    bake_quad_with(inputs, block, face, positions, false, false)
+    bake_quad_with(inputs, block, face, positions, false, emitting_block)
 }
 
 /// Current liquid tessellation never applies terrain AO;
@@ -389,7 +382,7 @@ pub(crate) fn bake_quad_with<I: LightingInputs + ?Sized>(
     block: [i32; 3],
     face: Face,
     positions: [[i16; 3]; 4],
-    check_bounds: bool,
+    model_face: bool,
     emitting_block: bool,
 ) -> PackedQuadLighting {
     if !inputs.smooth_lighting() {
@@ -400,7 +393,7 @@ pub(crate) fn bake_quad_with<I: LightingInputs + ?Sized>(
         block,
         face,
         positions,
-        check_bounds,
+        model_face,
         false,
         emitting_block,
     )
@@ -440,14 +433,14 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
     block: [i32; 3],
     face: Face,
     positions: [[i16; 3]; 4],
-    check_bounds: bool,
+    model_face: bool,
     liquid_outward_center: bool,
     emitting_block: bool,
 ) -> PackedQuadLighting {
     let (normal, tangent_a, tangent_b) = face_basis(face);
     let outward = add_normal(block, normal);
     let axis = normal.iter().position(|&n| n != 0).expect("face axis");
-    let boundary = !check_bounds
+    let boundary = !model_face
         || positions.iter().all(|p| {
             let position = f32::from(p[axis]) / 256.0;
             if normal[axis] < 0 {
@@ -500,7 +493,12 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
             + u8::from(b.shade_darkened)
             + u8::from(diagonal.shade_darkened);
         let light = maximum_light([origin_light, a.light, b.light, diagonal.light]);
-        pack_sample(light.block(), light.sky(), ao + shade_face) | emitter
+        let shade = if emitting_block && !model_face {
+            0
+        } else {
+            ao + shade_face
+        };
+        pack_sample(light.block(), light.sky(), shade) | emitter
     });
     PackedQuadLighting::new(samples)
 }
@@ -559,7 +557,7 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         template_id,
         rotation,
         u32::MAX,
-        surface_emits(classifier, assets, network_id_mode, neighbourhood, block),
+        surface_emitter(classifier, assets, network_id_mode, neighbourhood, block).is_some(),
         &mut lighting,
     )
     .then_some(lighting)
