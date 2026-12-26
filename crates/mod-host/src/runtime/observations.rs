@@ -2,15 +2,61 @@
 
 use super::*;
 
-impl Instance {
-    /// Validates presentation observations before they enter the callback sandbox.
-    pub(crate) fn observe_presentation(
-        &mut self,
+use crate::module_observations::ModuleObservations;
+
+/// Validated once, then borrowed by each host before its callback.
+pub struct FrameObservations {
+    presentation: Presentation,
+    modules: ModuleObservations,
+}
+
+impl FrameObservations {
+    /// Freezes one set of native facts before distributing it to active hosts.
+    pub fn new(
         world: Option<crate::WorldObservation>,
         fps: Option<f32>,
-        sidebar: Option<crate::SidebarSnapshot>,
-        chat: Vec<crate::ObservedChatMessage>,
-    ) -> Result<()> {
+        sidebar: Option<&crate::SidebarSnapshot>,
+        chat: &[crate::ObservedChatMessage],
+        modules: ModuleObservations,
+    ) -> Result<Self> {
+        let presentation = Presentation::new(world, fps, sidebar, chat)?;
+        crate::module_observations::validate(&modules)?;
+        Ok(Self {
+            presentation,
+            modules,
+        })
+    }
+}
+
+impl crate::ModHost {
+    /// Installs this frame's observations while keeping session and grant checks host-local.
+    pub fn observe_shared(&mut self, frame: &FrameObservations) {
+        self.instance.publish_presentation(&frame.presentation);
+        self.instance.store.data_mut().player_state.observations = frame.modules.clone();
+    }
+}
+
+struct Presentation {
+    world: Option<crate::WorldObservation>,
+    fps: Option<f32>,
+    sidebar: Option<Sidebar>,
+    chat: Arc<[crate::ObservedChatMessage]>,
+}
+
+#[derive(Clone)]
+pub(super) struct Sidebar {
+    pub(super) title: Arc<str>,
+    pub(super) rows: Arc<[crate::SidebarRow]>,
+}
+
+impl Presentation {
+    /// Bounds all text and checks chat order before copying the slices.
+    fn new(
+        world: Option<crate::WorldObservation>,
+        fps: Option<f32>,
+        sidebar: Option<&crate::SidebarSnapshot>,
+        chat: &[crate::ObservedChatMessage],
+    ) -> Result<Self> {
         anyhow::ensure!(
             world.as_ref().is_none_or(|w| w.session != 0
                 && !w.world.is_empty()
@@ -26,7 +72,7 @@ impl Instance {
             "invalid frame observation"
         );
         anyhow::ensure!(
-            sidebar.as_ref().is_none_or(|s| s.rows.len() <= 15
+            sidebar.is_none_or(|s| s.rows.len() <= 15
                 && s.title.len() <= ui::mod_hud::MAX_OBSERVED_TEXT_BYTES
                 && s.rows
                     .iter()
@@ -43,23 +89,50 @@ impl Instance {
                     .all(|pair| pair[0].sequence < pair[1].sequence),
             "invalid chat observation"
         );
+        Ok(Self {
+            world,
+            fps,
+            sidebar: sidebar.map(|sidebar| Sidebar {
+                title: sidebar.title.as_str().into(),
+                rows: sidebar.rows.as_slice().into(),
+            }),
+            chat: chat.into(),
+        })
+    }
+}
+
+impl Instance {
+    /// Validates a standalone host's presentation before publishing it.
+    pub(crate) fn observe_presentation(
+        &mut self,
+        world: Option<crate::WorldObservation>,
+        fps: Option<f32>,
+        sidebar: Option<crate::SidebarSnapshot>,
+        chat: Vec<crate::ObservedChatMessage>,
+    ) -> Result<()> {
+        let presentation = Presentation::new(world, fps, sidebar.as_ref(), &chat)?;
+        self.publish_presentation(&presentation);
+        Ok(())
+    }
+
+    /// A suspended guest must never resume with a different observed session.
+    fn publish_presentation(&mut self, presentation: &Presentation) {
+        let session = presentation.world.as_ref().map(|world| world.session);
         if self
             .continuation
             .as_ref()
-            .is_some_and(|call| call.observed_world != world.as_ref().map(|world| world.session))
+            .is_some_and(|call| call.observed_world != session)
         {
             self.cancel_continuation();
         }
         let state = self.store.data_mut();
         if state.world_output_available() {
-            self.world_entry
-                .observe(world.as_ref().map(|world| world.session));
+            self.world_entry.observe(session);
         }
-        state.player_state.world = world;
-        state.player_state.fps = fps;
-        state.player_state.sidebar = sidebar;
-        state.player_state.chat = chat;
-        Ok(())
+        state.player_state.world = presentation.world.clone();
+        state.player_state.fps = presentation.fps;
+        state.player_state.sidebar = presentation.sidebar.clone();
+        state.player_state.chat = presentation.chat.clone();
     }
 
     /// Validates native cosmetic facts before exposing any current callback data.
@@ -99,5 +172,80 @@ impl Instance {
     /// Records where the host last laid out this mod's open panel, for `panel.read-layout`.
     pub(crate) fn observe_panel_layout(&mut self, layout: Option<ui::mod_hud::PanelLayout>) {
         self.store.data_mut().controls.layout = layout.filter(|layout| layout.valid());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::cinnabar::extension::player_state::Host as _;
+
+    #[test]
+    fn hosts_and_suspended_transactions_share_rows_but_keep_grants_and_lifetimes() {
+        let directory = tempfile::tempdir().unwrap();
+        let load = |players| {
+            crate::ModHost::load_snapshot_with_grants(
+                &directory.path().join("shared.wat"),
+                crate::tests::fixture("", "shared").as_bytes(),
+                ModGrants {
+                    players,
+                    player_state: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let mut first = load(true);
+        let mut second = load(false);
+        let sidebar = crate::SidebarSnapshot {
+            title: "title".into(),
+            rows: vec![crate::SidebarRow {
+                label: "row".into(),
+                score: 1,
+            }],
+        };
+        let frame = FrameObservations::new(
+            None,
+            None,
+            Some(&sidebar),
+            &[crate::ObservedChatMessage {
+                sequence: 1,
+                text: "line".into(),
+            }],
+            crate::module_observations::tests::facts(),
+        )
+        .unwrap();
+        first.observe_shared(&frame);
+        second.observe_shared(&frame);
+        let mut frozen = first.instance.store.data().frame_transaction();
+        for host in [&first, &second] {
+            let state = &host.instance.store.data().player_state;
+            assert!(Arc::ptr_eq(
+                &state.observations.actors,
+                &frozen.player_state.observations.actors
+            ));
+            assert!(Arc::ptr_eq(&state.chat, &frozen.player_state.chat));
+            assert!(Arc::ptr_eq(
+                &state.sidebar.as_ref().unwrap().rows,
+                &frozen.player_state.sidebar.as_ref().unwrap().rows
+            ));
+        }
+        assert!(
+            second
+                .instance
+                .store
+                .data_mut()
+                .read_actors()
+                .unwrap()
+                .is_err()
+        );
+        first.instance.finish_frame();
+        let cleared = first.instance.store.data_mut();
+        assert!(cleared.read_actors().unwrap().unwrap().is_empty());
+        assert!(cleared.read_sidebar().unwrap().unwrap().is_none());
+        assert!(cleared.read_chat(0, 1).unwrap().unwrap().is_empty());
+        assert_eq!(frozen.read_actors().unwrap().unwrap().len(), 1);
+        assert_eq!(frozen.read_sidebar().unwrap().unwrap(), Some(sidebar));
+        assert_eq!(frozen.read_chat(0, 1).unwrap().unwrap()[0].text, "line");
     }
 }

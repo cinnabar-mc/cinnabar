@@ -63,6 +63,7 @@ impl EndingSession<'_> {
         // must publish them again.
         if let Some(reload) = self.pack_reload.as_mut()
             && !reload.has_active_session()
+            && !matches!(cause, EndCause::Transferred(_))
         {
             reload.end_session();
         }
@@ -93,10 +94,12 @@ impl EndingSession<'_> {
     fn quiesce(&mut self, cause: &EndCause) {
         self.resource_packs.clear_current();
         // A join from the menu has no server layers to end, so it must not recompile the globals.
-        if let Some(reload) = self.pack_reload.as_mut()
-            && reload.has_active_session()
-        {
-            reload.end_session();
+        if let Some(reload) = self.pack_reload.as_mut() {
+            if matches!(cause, EndCause::Transferred(_)) {
+                reload.transfer();
+            } else if reload.has_active_session() {
+                reload.end_session();
+            }
         }
         self.ui.set_server_lang(None);
         self.player.facts.clear_block_breaking_mode();

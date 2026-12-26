@@ -17,7 +17,9 @@ mod hand_publication;
 mod hand_reuse;
 mod hats;
 pub use ground_effects::{GroundEffectWearer, GroundEffectWearers};
-pub use hats::{CosmeticEmitterKey, CosmeticEmitterPlacement, CosmeticEmitterPlacements};
+pub use hats::{
+    CosmeticEmitterKey, CosmeticEmitterPlacement, CosmeticEmitterPlacements, RemoteHats,
+};
 mod layers;
 pub use layers::mod_actor_facts;
 mod occlusion;
@@ -71,7 +73,7 @@ pub struct ActorWorld<'a> {
 pub struct ActorFrameInput {
     pub cosmetics: Vec<cosmetics::Item>,
     /// Authenticated nearby hats bound to current actor lifetimes.
-    pub remote_hats: Vec<RemoteHat>,
+    pub remote_hats: RemoteHats,
     pub local_feed: Option<LocalPlayerFeed>,
     pub predicted_eye: Option<[f32; 3]>,
     pub predicted_feet: Option<[f32; 3]>,
@@ -102,7 +104,7 @@ impl ActorFrameInput {
     /// Applies the local visibility preference before attachments and ground effects are sampled.
     fn apply_cosmetic_visibility(&mut self, show_other_players: bool) {
         if !show_other_players {
-            self.remote_hats.clear();
+            self.remote_hats = RemoteHats::default();
         }
     }
 }

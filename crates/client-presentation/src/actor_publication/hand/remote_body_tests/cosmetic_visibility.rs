@@ -23,7 +23,8 @@ fn hiding_other_player_cosmetics_preserves_local_items_and_restores_remote_effec
                     spawn_revision: revision,
                     hat,
                 })
-                .into(),
+                .into_iter()
+                .collect(),
             local_feed: None,
             predicted_eye: None,
             predicted_feet: None,
@@ -109,7 +110,7 @@ fn first_person_local_cosmetics_schedule_no_attachment_emitter_or_ground_work() 
     let mut wearers = GroundEffectWearers::default();
     let input = ActorFrameInput {
         cosmetics: items.to_vec(),
-        remote_hats: Vec::new(),
+        remote_hats: Default::default(),
         local_feed: None,
         predicted_eye: None,
         predicted_feet: None,
@@ -125,7 +126,7 @@ fn first_person_local_cosmetics_schedule_no_attachment_emitter_or_ground_work() 
         hats.attach(
             &mut batch,
             Some(&stream),
-            &[],
+            &Default::default(),
             &mut scene,
             0.5,
             crate::actor_publication::hats::AttachmentFrame {
@@ -170,7 +171,7 @@ fn visible_static_cosmetics_reuse_poses_textures_and_submission_storage() {
         hats.attach(
             &mut batch,
             Some(&stream),
-            &[],
+            &Default::default(),
             &mut scene,
             0.5,
             Default::default(),
@@ -186,7 +187,7 @@ fn visible_static_cosmetics_reuse_poses_textures_and_submission_storage() {
         hats.attach(
             &mut batch,
             Some(&stream),
-            &[],
+            &Default::default(),
             &mut scene,
             0.5,
             Default::default(),

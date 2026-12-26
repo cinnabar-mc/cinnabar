@@ -170,7 +170,14 @@ struct Admitted {
     clip: Clip,
 }
 static ITEMS: RwLock<Vec<&'static Admitted>> = RwLock::new(Vec::new());
-static ACTIVE: RwLock<Vec<Item>> = RwLock::new(Vec::new());
+
+#[derive(Default)]
+struct ActiveClips {
+    ordered: Vec<Item>,
+    by_id: HashMap<&'static str, Item>,
+}
+
+static ACTIVE: LazyLock<RwLock<ActiveClips>> = LazyLock::new(RwLock::default);
 static REJECTED: AtomicU64 = AtomicU64::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -270,13 +277,17 @@ impl Item {
         ACTIVE
             .read()
             .unwrap_or_else(|error| error.into_inner())
+            .ordered
             .clone()
     }
     /// Resolves shared or saved identifiers only against the current catalog.
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::all()
-            .into_iter()
-            .find(|item| item.descriptor().id == id)
+        ACTIVE
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .by_id
+            .get(id)
+            .copied()
     }
     /// Detects catalog refreshes so saved wheel IDs can be resolved again.
     pub fn generation() -> u64 {
@@ -286,10 +297,10 @@ impl Item {
 
 /// Publishes the complete supported catalog after all clip assets have been checked.
 pub fn activate(items: &[Item]) {
-    let active = items.to_vec();
     let mut current = ACTIVE.write().unwrap_or_else(|error| error.into_inner());
-    if *current != active {
-        *current = active;
+    if current.ordered != items {
+        current.ordered = items.to_vec();
+        current.by_id = items.iter().rev().map(|&item| (item.id(), item)).collect();
         GENERATION.fetch_add(1, Ordering::Release);
     }
 }

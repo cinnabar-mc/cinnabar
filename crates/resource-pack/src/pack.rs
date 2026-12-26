@@ -261,12 +261,15 @@ impl ValidatedPack {
         Ok(decrypted.into_boxed_slice())
     }
 
+    /// Borrows logical paths in deterministic lexical order, including their original case.
+    pub fn file_paths(&self) -> impl Iterator<Item = &str> {
+        self.file_order.iter().map(Box::as_ref)
+    }
+
     /// Lists logical files under `prefix` in deterministic lexical order.
     #[must_use]
     pub fn files_under<'a>(&'a self, prefix: &str) -> Box<[&'a str]> {
-        self.file_order
-            .iter()
-            .map(Box::as_ref)
+        self.file_paths()
             .filter(|path| path.starts_with(prefix))
             .collect()
     }
@@ -274,9 +277,7 @@ impl ValidatedPack {
     /// [`Self::files_under`] with the prefix matched as reads match paths, ignoring ASCII case.
     #[must_use]
     pub fn files_under_any_case<'a>(&'a self, prefix: &str) -> Box<[&'a str]> {
-        self.file_order
-            .iter()
-            .map(Box::as_ref)
+        self.file_paths()
             .filter(|path: &&str| {
                 path.as_bytes()
                     .get(..prefix.len())

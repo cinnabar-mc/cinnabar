@@ -90,3 +90,118 @@ fn ending_without_a_session_leaves_the_menu_packs_applied() {
         .unwrap();
     assert!(app.world().resource::<PackReload>().progress().is_none());
 }
+
+/// Retire a joined world before the receiving server has supplied its packs.
+fn transferring() -> App {
+    let mut app = app();
+    app.world_mut()
+        .resource_mut::<PackReload>()
+        .begin_session(1, &PackApplication::default());
+    app.world_mut()
+        .run_system_cached(|mut session: SessionWorld| {
+            session.end(
+                &EndCause::Transferred(session_world::TransferNotice {
+                    host: "next.example.net".into(),
+                    port: 19132,
+                }),
+                2,
+            );
+        })
+        .unwrap();
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .show_connecting();
+    app
+}
+
+#[test]
+fn successful_transfer_supersedes_the_unseen_menu() {
+    let mut app = transferring();
+    app.update();
+    let reload = app.world().resource::<PackReload>();
+    assert!(matches!(reload.phase, ReloadPhase::Idle));
+    assert!(reload.progress().is_some());
+    app.world_mut()
+        .resource_mut::<PackReload>()
+        .begin_session(2, &PackApplication::default());
+    app.update();
+    let mut reload = app.world_mut().resource_mut::<PackReload>();
+    assert_eq!(reload.finish_compile().ticket.generation, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn provisioning_failure_and_cancellation_restore_the_deferred_menu_once() {
+    for cancel in [true, false] {
+        let mut app = transferring();
+        let (reply, ready) = crossbeam_channel::bounded(1);
+        app.world_mut()
+            .resource_mut::<SessionController>()
+            .adopt_join(
+                "local world",
+                true,
+                crate::session::JoinStage::Launcher(ready),
+            );
+        app.add_systems(Update, drive_session.before(reload_resource_packs));
+        // A network failure may already have retired the login before the launcher sees it.
+        if !cancel {
+            app.world_mut().resource_mut::<PackReload>().end_session();
+        }
+        app.update();
+        assert!(matches!(
+            app.world().resource::<PackReload>().phase,
+            ReloadPhase::Idle
+        ));
+        if cancel {
+            client_shell::menu::test_support::request_disconnect(
+                &mut app.world_mut().resource_mut::<MenuRuntime>(),
+            );
+        } else {
+            reply.send(Err("provisioning failed".into())).unwrap();
+        }
+        app.update();
+        let menu = app.world().resource::<MenuRuntime>();
+        assert!(menu.is_visible() && !menu.is_connecting());
+        let mut reload = app.world_mut().resource_mut::<PackReload>();
+        assert!(matches!(reload.scope, ReloadScope::Menu));
+        assert_eq!(reload.finish_compile().ticket.generation, 0);
+    }
+}
+
+#[test]
+fn exhausted_transfer_chain_restores_the_menu_without_another_join() {
+    let mut app = transferring();
+    let mut controller = app.world_mut().resource_mut::<SessionController>();
+    for _ in 0..client_session::MAX_TRANSFER_CHAIN_HOPS {
+        assert!(controller.consume_transfer_chain_hop());
+    }
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .connection
+        .transfer_notice = Some(session_world::TransferNotice {
+        host: "loop.example.net".into(),
+        port: 19132,
+    });
+    app.world_mut()
+        .run_system_cached(crate::session::follow_server_transfer)
+        .unwrap();
+    app.update();
+    let mut reload = app.world_mut().resource_mut::<PackReload>();
+    assert!(matches!(reload.scope, ReloadScope::Menu));
+    assert_eq!(reload.finish_compile().ticket.generation, 0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn nested_reload_jobs_stay_off_the_frame_pool() {
+    let frame = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let probe =
+        || frame.current_thread_index().is_none() && rayon::current_thread_index().is_some();
+    let jobs = frame
+        .install(|| on_reload_workers(|| rayon::join(probe, probe)))
+        .unwrap();
+    assert_eq!(jobs, (true, true));
+}

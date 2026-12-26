@@ -68,6 +68,7 @@ pub use runtime::input_bindings::InputBindingWrite;
 pub use runtime::legacy_input::{
     MovementSnapshot as GameplayMovementSnapshot, Snapshot as GameplaySnapshot,
 };
+pub use runtime::observations::FrameObservations;
 pub use screens::{DataSource, KeyModifiers, LoadedPackage, ModEvent, ModScreens};
 
 pub use runtime::cinnabar::extension::gameplay::{

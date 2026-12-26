@@ -115,7 +115,7 @@ impl Frames {
                 renders_game: true,
                 hide_hand: false,
                 remote_emotes: Vec::new(),
-                remote_hats: Vec::new(),
+                remote_hats: Default::default(),
                 custom_emote: None,
             },
             |_| {},

@@ -69,11 +69,9 @@ impl Attachments<'_> {
         let hats = self
             .input
             .remote_hats
+            .for_actor(runtime_id, actor.spawn_revision)
             .iter()
-            .filter(|hat| {
-                hat.runtime_id == runtime_id && hat.spawn_revision == actor.spawn_revision
-            })
-            .map(|hat| render_model::hats::rig(hat.hat).reach())
+            .map(|&hat| render_model::hats::rig(hat).reach())
             .fold(0.0, f32::max);
         let has_cape = stream
             .authority()
