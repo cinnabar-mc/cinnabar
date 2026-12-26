@@ -75,6 +75,7 @@ pub(super) struct Artwork {
 /// Dressing Room art. Server textures never join it: they have slots of their own.
 #[derive(Clone, Default)]
 pub(super) struct ArtworkSet {
+    pub(super) layers: Arc<[super::player_preview::model::Layer]>,
     pub(super) logo: Option<Arc<Artwork>>,
     pub(super) paths: Vec<(String, u32)>,
     /// Encoded images held in memory, by the key they draw under, such as world thumbnails.
@@ -92,6 +93,8 @@ impl ArtworkSet {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }) && self.paths == other.paths
+            && ((self.layers.is_empty() && other.layers.is_empty())
+                || Arc::ptr_eq(&self.layers, &other.layers))
             && self.images.len() == other.images.len()
             && self
                 .images

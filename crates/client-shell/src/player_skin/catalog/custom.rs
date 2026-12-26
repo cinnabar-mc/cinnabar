@@ -51,6 +51,7 @@ pub fn import(
             None
         };
         vec![SkinPackEntry {
+            animated_pack: None,
             name: png
                 .file_stem()
                 .and_then(|v| v.to_str())
@@ -72,14 +73,14 @@ pub fn import(
         let directory = layout.dressing_room_dir();
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         for input in entries {
-            let PreparedSkin { png, mut entry } =
+            let PreparedSkin { file, mut entry } =
                 prepare_entry(input, |model| geometry_for_view(layout, view, model))?;
-            if !library.admit(&entry.id)? {
+            if !library.admit(&entry)? {
                 continue;
             }
             let path = directory.join(&entry.path);
-            write_new(&path, &png, &mut files)?;
-            if entry.model == SkinModel::Custom {
+            write_new(&path, &file, &mut files)?;
+            if entry.model == SkinModel::Custom && !is_pack(&entry.path) {
                 let geometry = entry.skin.geometry.as_ref().unwrap();
                 write_new(
                     &path.with_extension("json"),
@@ -115,6 +116,7 @@ pub(super) struct Additions {
     /// Imported skins the library held before this import.
     held: usize,
     imported: usize,
+    pixels: usize,
 }
 
 impl Additions {
@@ -126,16 +128,26 @@ impl Additions {
             selected: view.selected,
             held,
             imported: held,
+            pixels: view
+                .skins
+                .iter()
+                .filter(|entry| entry.imported)
+                .map(|entry| pixel_bytes(&entry.skin))
+                .sum(),
         }
     }
 
     /// Whether to add skin `id`: one already in the library is selected instead.
-    pub(super) fn admit(&mut self, id: &str) -> Result<bool, String> {
-        if let Some(index) = self.skins.iter().position(|entry| entry.id == id) {
+    pub(super) fn admit(&mut self, candidate: &DressingRoomSkin) -> Result<bool, String> {
+        if let Some(index) = self.skins.iter().position(|entry| entry.id == candidate.id) {
             self.selected = Some(index);
             return Ok(false);
         }
         if self.imported < MAX_IMPORTED_SKINS {
+            self.pixels += pixel_bytes(&candidate.skin);
+            if self.pixels > skin_import::MAX_IMPORTED_PIXEL_BYTES {
+                return Err("The skin library has no room for these animation textures.".into());
+            }
             return Ok(true);
         }
         Err(if self.held < MAX_IMPORTED_SKINS {
@@ -258,7 +270,7 @@ pub(super) fn valid_engine_version(value: &str) -> bool {
 
 /// A validated import retains encoded bytes only until the catalog accepts it.
 pub(super) struct PreparedSkin {
-    pub(super) png: Vec<u8>,
+    pub(super) file: Vec<u8>,
     pub(super) entry: DressingRoomSkin,
 }
 
@@ -273,6 +285,20 @@ impl PreparedSkin {
                     .as_deref()
                     .ok_or("The custom skin is missing its model.")?,
             )?;
+        }
+        if let Some(source) = &self.entry.skin.geometry {
+            for image in &source.animations[..] {
+                let layer = assets::parse_skin_geometry_layer(
+                    &source.resource_patch,
+                    &source.geometry_data,
+                    image.kind.geometry_key(),
+                )
+                .map_err(|_| "The animated skin layer could not be read.")?;
+                if let Some(layer) = layer {
+                    render_model::skin_geometry(&layer, render_model::DIAGNOSTIC_RIG_ID)
+                        .map_err(|_| "The animated skin layer has no drawable geometry.")?;
+                }
+            }
         }
         Ok(())
     }
@@ -298,11 +324,19 @@ pub(super) fn decode_entry(
         alpha_model(input.model, input.geometry.as_deref()),
     )?;
     skin.geometry = match input.geometry {
-        Some(geometry) => Some(geometry),
+        Some(source) if input.model != SkinModel::Custom => {
+            Some(with_builtin(&source, geometry(input.model)?, input.model)?)
+        }
+        Some(source) => Some(source),
         None => geometry(input.model)?,
     };
     let mut hash = Sha256::new();
-    hash.update(&input.png);
+    let (file, extension) = if let Some(pack) = input.animated_pack {
+        (pack, "mcpack")
+    } else {
+        (input.png, "png")
+    };
+    hash.update(&file);
     if input.model == SkinModel::Custom {
         let geometry = skin
             .geometry
@@ -333,12 +367,141 @@ pub(super) fn decode_entry(
         entry: DressingRoomSkin {
             id,
             name: edits::valid_name(&input.name)?.to_owned(),
-            path: format!("{digest}.png"),
+            path: format!("{digest}.{extension}"),
             imported: true,
             model: input.model,
             skin,
             engine_version: input.engine_version,
         },
-        png: input.png,
+        file,
     })
+}
+
+/// The catalog stores animated entries as one private, independently readable file.
+pub(super) fn is_pack(path: &str) -> bool {
+    path.ends_with(".mcpack")
+}
+
+/// Counts every retained raster once per library entry.
+pub(super) fn pixel_bytes(skin: &render_api::StandardSkin) -> usize {
+    skin.rgba8.len()
+        + skin.geometry.as_ref().map_or(0, |source| {
+            source
+                .animations
+                .iter()
+                .map(|image| image.rgba8.len())
+                .sum::<usize>()
+        })
+}
+
+/// Revalidates an isolated skin before trusting its saved identity or applying user edits.
+pub(super) fn restore_pack(
+    layout: &InstallLayout,
+    saved: Imported,
+    builtin: impl Fn(SkinModel) -> Result<Option<Arc<render_api::SkinGeometrySource>>, String>,
+) -> Result<DressingRoomSkin, String> {
+    let path = layout.dressing_room_dir().join(&saved.file);
+    let bytes = read_bounded(&path, resource_pack::MAX_ARCHIVE_BYTES as u64)?;
+    let mut reader = skin_import::SkinPackReader::new(bytes).map_err(|e| e.to_string())?;
+    let input = reader
+        .next()
+        .ok_or("Empty skin pack.")?
+        .map_err(|e| e.to_string())?;
+    if reader.next().is_some() || input.animated_pack.is_none() || saved.geometry.is_some() {
+        return Err("Invalid saved skin pack.".into());
+    }
+    let mut entry = prepare_entry(input, &builtin)?.entry;
+    if entry.id != saved.id
+        || entry.path != saved.file
+        || entry.engine_version.as_ref() != saved.engine_version
+    {
+        return Err("The saved skin pack has changed.".into());
+    }
+    if entry.model != saved.model {
+        if entry.model == SkinModel::Custom || saved.model == SkinModel::Custom {
+            return Err("Invalid saved skin model.".into());
+        }
+        change_model(&mut entry, saved.model, builtin(saved.model)?)?;
+    }
+    entry.name = edits::valid_name(&saved.name)?.to_owned();
+    entry.path = path.to_string_lossy().into_owned();
+    Ok(entry)
+}
+
+/// Changes arm shape without resetting the equipped skin's clip bindings or image strips.
+pub(crate) fn change_model(
+    entry: &mut DressingRoomSkin,
+    model: SkinModel,
+    builtin: Option<Arc<render_api::SkinGeometrySource>>,
+) -> Result<(), String> {
+    entry.skin.geometry = if is_pack(&entry.path) {
+        let source = entry
+            .skin
+            .geometry
+            .as_ref()
+            .ok_or("Missing animated skin model.")?;
+        Some(with_builtin(source, builtin, model)?)
+    } else {
+        builtin
+    };
+    entry.model = model;
+    Ok(())
+}
+
+/// Resolves a pack using a built-in body against the installed classic and slim models.
+fn with_builtin(
+    source: &render_api::SkinGeometrySource,
+    builtin: Option<Arc<render_api::SkinGeometrySource>>,
+    model: SkinModel,
+) -> Result<Arc<render_api::SkinGeometrySource>, String> {
+    use serde_json::Value;
+    let mut patch: Value =
+        serde_json::from_str(&source.resource_patch).map_err(|e| e.to_string())?;
+    let previous = patch["geometry"]["default"].clone();
+    let slots = patch["geometry"]
+        .as_object_mut()
+        .ok_or("Invalid skin geometry.")?;
+    for slot in slots.values_mut() {
+        if *slot == previous {
+            *slot = Value::from(model.geometry());
+        }
+    }
+    let mut data = source.geometry_data.clone();
+    if let Some(builtin) = builtin {
+        if data.trim() == "null" {
+            data = builtin.geometry_data.clone();
+        } else if assets::parse_skin_geometry(&builtin.resource_patch, &data).is_err() {
+            let mut layer: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+            let mut body: Value =
+                serde_json::from_str(&builtin.geometry_data).map_err(|e| e.to_string())?;
+            let models = body
+                .as_object_mut()
+                .ok_or("Missing built-in skin models.")?;
+            for (key, value) in models {
+                if key == "minecraft:geometry" {
+                    if let Some(existing) = layer[key].as_array_mut() {
+                        existing.append(
+                            value
+                                .as_array_mut()
+                                .ok_or("Invalid built-in skin models.")?,
+                        );
+                    } else {
+                        layer[key] = value.take();
+                    }
+                } else if key.starts_with("geometry.") {
+                    layer[key] = value.take();
+                }
+            }
+            data = layer.to_string().into();
+        }
+    }
+    let patch = patch.to_string();
+    if patch.len() + data.len() > render_api::MAX_SKIN_GEOMETRY_SOURCE_BYTES {
+        return Err("The skin model is too large.".into());
+    }
+    Ok(Arc::new(render_api::SkinGeometrySource {
+        resource_patch: patch.into(),
+        geometry_data: data,
+        animations: source.animations.clone(),
+    }))
 }

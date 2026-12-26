@@ -5394,6 +5394,7 @@ dependencies = [
  "assets",
  "bridge",
  "cosmetics",
+ "image",
  "json-ui",
  "render-api",
  "resource-pack",

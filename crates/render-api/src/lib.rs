@@ -50,10 +50,10 @@ pub use publication::{
     TerrainRemovalKind,
 };
 pub use skin::{
-    CAPE_DIMENSIONS, CLASSIC_SKIN_SIDE, CapeImage, DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION,
-    MAX_CLASSIC_SKIN_SIDE, MAX_SKIN_ANIMATION_LAYERS, MAX_SKIN_GEOMETRY_SOURCE_BYTES,
-    MAX_STANDARD_SKIN_SIDE, SkinAnimation, SkinAnimationKind, SkinGeometrySource, SkinRgba8,
-    StandardSkin, expand_legacy_skin_rgba8,
+    ABSENT_GEOMETRY_DATA, CAPE_DIMENSIONS, CLASSIC_SKIN_SIDE, CapeImage,
+    DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION, MAX_CLASSIC_SKIN_SIDE, MAX_SKIN_ANIMATION_LAYERS,
+    MAX_SKIN_GEOMETRY_SOURCE_BYTES, MAX_STANDARD_SKIN_SIDE, SkinAnimation, SkinAnimationKind,
+    SkinGeometrySource, SkinRgba8, StandardSkin, expand_legacy_skin_rgba8,
 };
 pub use upscaling::UpscalingMode;
 pub use vrr::VrrPreference;

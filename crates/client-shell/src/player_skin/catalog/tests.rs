@@ -807,3 +807,141 @@ fn cosmetics_persist_independently_of_the_selected_skin_and_can_be_removed() {
     assert!(load(&layout, &fallback).selected_cosmetics.is_empty());
     fs::remove_dir_all(layout.user_data_root).unwrap();
 }
+
+/// The two skins have identical base pixels. Only the second carries a clip and face texture.
+fn animated_pack(texture: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut png = Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([20, 160, 230, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let model = SkinModel::Classic.geometry();
+    let catalog = serde_json::json!({"skins":[
+        {"localization_name":"Static","texture":"skin.png","geometry":model,"type":"free"},
+        {"localization_name":"Blink","texture":"skin.png","geometry":model,"type":"free",
+        "animations":{"move.arms":"animation.player.move.arms.zombie"},
+        "animated_face":{"image":"eyes.png","frames":2,"expression_type":"blinking","geometry":"geometry.eyes"}}
+    ]}).to_string();
+    let geometry = serde_json::json!({"format_version":"1.12.0","minecraft:geometry":[{
+        "description":{"identifier":"geometry.eyes","texture_width":32,"texture_height":64},
+        "bones":[{"name":"head","cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]}]
+    }]})
+    .to_string();
+    let manifest =
+        br#"{"modules":[{"type":"skin_pack"}],"header":{"min_engine_version":[1,21,1]}}"#;
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("manifest.json", manifest.as_slice()),
+        ("skins.json", catalog.as_bytes()),
+        ("geometry.json", geometry.as_bytes()),
+        ("skin.png", png.get_ref().as_slice()),
+        ("eyes.png", texture),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn animation_survives_reselection_restart_arm_changes_and_upload() {
+    let layout = layout();
+    native_fixture(&layout);
+    let local = LocalPlayerSkin::generated_default("fixture");
+    let mut view = load(&layout, &local);
+    let path = layout.user_data_root.join("blink.mcpack");
+    let mut atlas = Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(32, 64, image::Rgba([17, 55, 99, 123]))
+        .write_to(&mut atlas, image::ImageFormat::Png)
+        .unwrap();
+    let bytes = animated_pack(atlas.get_ref());
+    let mut session = memory::Import::begin(
+        &view,
+        vec![launcher::skin_import::picked::PickedFile {
+            name: "blink.mcpack".into(),
+            bytes: bytes.clone(),
+        }],
+    )
+    .unwrap();
+    while !session.step().unwrap() {}
+    let session = session.finish();
+    fs::write(&path, bytes).unwrap();
+    import(&layout, &mut view, &path).unwrap();
+    import(&layout, &mut view, &path).unwrap();
+    fs::remove_file(&path).unwrap();
+    let imported: Vec<_> = view.skins.iter().filter(|skin| skin.imported).collect();
+    assert_eq!(imported.len(), 2);
+    assert_ne!(imported[0].id, imported[1].id);
+    assert_eq!(imported[0].skin.rgba8, imported[1].skin.rgba8);
+    assert!(
+        imported[0]
+            .skin
+            .geometry
+            .as_ref()
+            .unwrap()
+            .animations
+            .is_empty()
+    );
+    assert_eq!(session.active_skin(), view.active_skin());
+    assert_eq!(session.selected_skin().unwrap().id, imported[1].id);
+    let selected = view.selected.unwrap();
+    let saved_path = PathBuf::from(&imported[1].path);
+    rename(&layout, &mut view, selected, "Animated").unwrap();
+    set_model(&layout, &mut view, SkinModel::Slim).unwrap();
+    let restarted = load(&layout, &local);
+    let entry = restarted.selected_skin().unwrap();
+    assert_eq!(entry.name, "Animated");
+    assert_eq!(entry.model, SkinModel::Slim);
+    assert_eq!(restarted.active_skin(), view.active_skin());
+    let restored = LocalPlayerSkin::load(&layout, "fixture");
+    assert_eq!(restored.standard_skin(), entry.skin);
+    let login = restored.to_client_skin().geometry.unwrap();
+    assert_eq!(login.engine_version, "1.21.1");
+    let patch: serde_json::Value = serde_json::from_str(&login.resource_patch).unwrap();
+    assert_eq!(patch["geometry"]["default"], SkinModel::Slim.geometry());
+    assert_eq!(patch["geometry"]["animated_face"], "geometry.eyes");
+    assert_eq!(
+        patch["animations"]["move.arms"],
+        "animation.player.move.arms.zombie"
+    );
+    assert_eq!(login.animations.len(), 1);
+    assert!(login.animations[0].blinking);
+    assert_eq!(
+        login.animations[0].rgba8.as_ref(),
+        [17, 55, 99, 123].repeat(32 * 64)
+    );
+    fs::write(&saved_path, b"damaged archive").unwrap();
+    assert!(
+        load(&layout, &local)
+            .skins
+            .iter()
+            .all(|skin| skin.id != entry.id)
+    );
+    select(&layout, &mut view, 0).unwrap();
+    assert!(
+        load(&layout, &local)
+            .active_skin()
+            .unwrap()
+            .geometry
+            .unwrap()
+            .animations
+            .is_empty()
+    );
+    delete(&layout, &mut view, selected).unwrap();
+    assert!(!saved_path.exists());
+}
+
+#[test]
+fn invalid_animation_does_not_save_the_preceding_static_skin() {
+    let layout = layout();
+    native_fixture(&layout);
+    let local = LocalPlayerSkin::generated_default("fixture");
+    let mut view = load(&layout, &local);
+    let before = view.clone();
+    let path = layout.user_data_root.join("broken.mcpack");
+    fs::write(&path, animated_pack(b"not an image")).unwrap();
+    assert!(import(&layout, &mut view, &path).is_err());
+    assert_eq!(view, before);
+    assert!(!layout.skin_selection_file().exists());
+}

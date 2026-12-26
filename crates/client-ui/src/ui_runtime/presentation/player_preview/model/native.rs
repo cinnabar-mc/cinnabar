@@ -9,14 +9,8 @@ pub(super) fn spawn(
     std::thread::Builder::new()
         .name("menu-skin-model".into())
         .spawn(move || {
-            let prepared = model_vertices(&skin).map(|vertices| PreparedModel {
-                bounds: skin
-                    .geometry
-                    .as_ref()
-                    .map(|_| super::super::fitting::OrbitBounds::new(&vertices)),
-                source: skin.geometry,
-                vertices,
-            });
+            let prepared =
+                model_vertices(&skin).map(|vertices| PreparedModel::new(skin.geometry, vertices));
             let prepared = if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
                 None
             } else {

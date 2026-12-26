@@ -120,6 +120,7 @@ impl UiPresentationRuntime {
 
     /// Requests a changed artwork set and installs completed pages.
     pub(super) fn sync_artwork_set(&mut self, mut set: menu_artwork::ArtworkSet) {
+        set.layers = self.preview.menu_preview_model.layers.clone();
         set.logo = self
             .menu
             .mod_menu_branding

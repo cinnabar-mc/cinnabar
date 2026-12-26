@@ -27,6 +27,7 @@ pub(super) struct SkinLayerSkeleton {
     pub(super) bones: Vec<RuntimeBone>,
     pub(super) names: Vec<Box<str>>,
     body_indices: Vec<Option<u32>>,
+    uses_body: bool,
     pub(super) rest: Arc<[BoneTransform]>,
 }
 
@@ -68,21 +69,32 @@ impl SkinLayerSkeleton {
 /// Resolves each animation image's own named geometry once per skin update.
 pub(super) fn parse(
     source: &SkinGeometrySource,
+    body: &Arc<assets::SkinGeometry>,
     body_names: &[Box<str>],
 ) -> Vec<SkinLayerSkeleton> {
     source
         .animations
         .iter()
         .filter_map(|image| {
-            let geometry = assets::parse_skin_geometry_layer(
-                &source.resource_patch,
-                &source.geometry_data,
-                image.kind.geometry_key(),
-            )
-            .ok()??;
+            let key = image.kind.geometry_key();
+            let name = assets::skin_geometry_layer_name(&source.resource_patch, key)?;
+            let uses_body = body.identifier.eq_ignore_ascii_case(&name);
+            let geometry = if uses_body {
+                Arc::clone(body)
+            } else {
+                Arc::new(
+                    assets::parse_skin_geometry_layer(
+                        &source.resource_patch,
+                        &source.geometry_data,
+                        key,
+                    )
+                    .ok()??,
+                )
+            };
             let (bones, names) = skeleton(&geometry.bones)?;
             let rest = compose_pose(&bones, &[])?.into();
             Some(SkinLayerSkeleton {
+                uses_body,
                 body_indices: names
                     .iter()
                     .map(|name| {
@@ -94,7 +106,7 @@ pub(super) fn parse(
                     .collect(),
                 image: image.clone(),
                 mesh: render_model::skin_geometry(&geometry, render_model::DIAGNOSTIC_RIG_ID).ok(),
-                geometry: Arc::new(geometry),
+                geometry,
                 bones,
                 names,
                 rest,
@@ -155,15 +167,6 @@ pub(super) fn seed(
     }
 }
 
-/// Applies the pack's seven-frame-per-second scroll, or its evaluated blink state.
-fn uv_offset(image: &SkinAnimation, life_seconds: f32, blinking: f32) -> f32 {
-    if image.kind == SkinAnimationKind::Face && image.blinking {
-        blinking * 0.5
-    } else {
-        (life_seconds * 7.0).floor().rem_euclid(image.frames as f32) / image.frames as f32
-    }
-}
-
 /// Poses persona layers from the body's current and optional distinct previous local deltas.
 pub(super) fn evaluate(
     state: &ActorRigState,
@@ -219,6 +222,12 @@ fn metadata(
         .zip(&layer.body_indices)
         .enumerate()
         .filter_map(|(index, (name, body_index))| {
+            if layer.uses_body
+                && layer.image.kind == SkinAnimationKind::Face
+                && !matches!(name.as_ref(), "head" | "hat")
+            {
+                return Some(index as u32);
+            }
             if !evaluator.context.is_local_first_person && matches!(name.as_ref(), "head" | "hat") {
                 return None;
             }
@@ -234,13 +243,16 @@ fn metadata(
         hidden,
         [
             0.0,
-            uv_offset(
-                &layer.image,
+            layer.image.uv_offset(
                 evaluator.life_tick as f32 * ANIMATION_TICK_SECONDS,
                 blinking,
             ),
             1.0,
-            1.0,
+            if layer.uses_body {
+                1.0 / layer.image.frames as f32
+            } else {
+                1.0
+            },
         ],
     )
 }
@@ -342,10 +354,10 @@ mod tests {
             frames: 2,
             blinking: false,
         };
-        assert_eq!(uv_offset(&image, 1.0 / 7.0, 0.0), 0.5);
-        assert_eq!(uv_offset(&image, 2.0 / 7.0, 0.0), 0.0);
+        assert_eq!(image.uv_offset(1.0 / 7.0, 0.0), 0.5);
+        assert_eq!(image.uv_offset(2.0 / 7.0, 0.0), 0.0);
         image.blinking = true;
-        assert_eq!(uv_offset(&image, 0.0, 1.0), 0.5);
-        assert_eq!(uv_offset(&image, 1.0 / 7.0, 0.0), 0.0);
+        assert_eq!(image.uv_offset(0.0, 1.0), 0.5);
+        assert_eq!(image.uv_offset(1.0 / 7.0, 0.0), 0.0);
     }
 }

@@ -773,6 +773,16 @@ impl UiPresentationRuntime {
             self.gui_fire_frame(view),
             cape,
         );
+        if live.is_none() {
+            for layer in self.preview.menu_preview_model.layers.iter() {
+                if let Some(icon) = self.menu_artwork_icon(&layer.key) {
+                    sources = sources.with_attachment(
+                        &layer.vertices,
+                        layer.frame(icon, self.time.clock.seconds()),
+                    );
+                }
+            }
+        }
         for &hat in &self.preview.menu_preview_model.cosmetics {
             if render_model::hats::rig(hat).is_ground_effect() {
                 continue;

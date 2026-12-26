@@ -145,6 +145,7 @@ impl UiPresentationRuntime {
             );
         }
         self.sync_artwork_set(ArtworkSet {
+            layers: self.preview.menu_preview_model.layers.clone(),
             logo: self.menu.menu_artwork_set.logo.clone(),
             paths: super::view_paths(view),
             images: super::view_images(view, &self.menu.menu_hit_targets),

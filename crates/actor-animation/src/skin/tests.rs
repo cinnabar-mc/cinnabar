@@ -77,6 +77,33 @@ fn prepared_model(
 }
 
 #[test]
+fn strip_using_the_player_model_samples_one_frame_of_the_body_texture() {
+    let mut store = ActorAnimationStore::with_assets(crate::test_support::counting_random_assets());
+    let mut source = skin_source(SKIN_MODEL);
+    let skin = Arc::make_mut(&mut source);
+    skin.resource_patch =
+        r#"{"geometry":{"default":"geometry.skin_cache","animated_32x32":"geometry.skin_cache"}}"#
+            .into();
+    skin.animations = [render_api::SkinAnimation {
+        kind: render_api::SkinAnimationKind::Body32,
+        width: 32,
+        height: 64,
+        frames: 2,
+        blinking: false,
+        rgba8: vec![255; 32 * 64 * 4].into(),
+    }]
+    .into();
+    let body = prepared_model(&mut store, source);
+    let actor = super::super::tests::actor_with_metadata(HashMap::new());
+    let rig = store.get(actor.runtime_id).unwrap();
+    let [layer] = rig.skin_layers else {
+        panic!("missing animated body")
+    };
+    assert_eq!(layer.geometry.identifier, body.identifier);
+    assert_eq!(layer.uv_anim[3], 0.5);
+}
+
+#[test]
 fn skin_preparation_is_owned_by_the_catalog_and_session_lifetime() {
     let assets = crate::test_support::counting_random_assets();
     let mut first_store = ActorAnimationStore::with_assets(assets.clone());

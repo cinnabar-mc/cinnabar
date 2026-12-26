@@ -271,7 +271,7 @@ pub use runtime::{
 pub use skin_geometry::{
     MAX_SKIN_GEOMETRY_BONES, MAX_SKIN_GEOMETRY_VERTICES, SkinGeometry, SkinGeometryBounds,
     SkinGeometryError, parse_skin_geometry, parse_skin_geometry_layer, skin_animations,
-    skin_geometry_name,
+    skin_geometry_layer_name, skin_geometry_name,
 };
 pub use skybox::{DEFAULT_NATIVE_SKYBOX_OFFSET, SKYBOX_FACE_COUNT};
 pub use skybox::{PackSkybox, SkyboxDimension, SkyboxFace};
