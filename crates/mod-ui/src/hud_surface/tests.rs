@@ -11,7 +11,7 @@ use ui_engine::{
     text_metrics::TextMetrics,
 };
 
-const OWNER: PanelUiOwner = PanelUiOwner::Environment(0);
+pub(super) const OWNER: PanelUiOwner = PanelUiOwner::Environment(0);
 const OTHER: PanelUiOwner = PanelUiOwner::Environment(1);
 
 struct NoImages;
@@ -24,7 +24,7 @@ impl RemoteSource for NoImages {
 
 /// The real engine with an empty atlas and a small redistributable font fixture.
 pub(crate) struct Harness {
-    engine: FormEngine,
+    pub(super) engine: FormEngine,
     font: Arc<assets::RuntimeFontCatalog>,
     layouts: ui::TextLayoutCache,
     pub nodes: Vec<UiNode>,
@@ -147,7 +147,7 @@ pub(super) fn surface(bindings: Value) -> Arc<Surface> {
 }
 
 /// Publishes `surface` for `owner` at `revision` with full actor authority; whether any changed.
-fn publish(ui: &mut ModUi, layers: &[(PanelUiOwner, u64, &Arc<Surface>)]) -> bool {
+pub(super) fn publish(ui: &mut ModUi, layers: &[(PanelUiOwner, u64, &Arc<Surface>)]) -> bool {
     ui.set_hud_surfaces(
         layers
             .iter()

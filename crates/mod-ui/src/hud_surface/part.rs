@@ -166,11 +166,10 @@ impl Part {
         measure: bool,
     ) -> Result<(), PaintError> {
         let mut changed = self.resolve_icons(icon);
-        let mut changed_textures = self
-            .laid
-            .as_ref()
-            .and_then(Weak::upgrade)
-            .is_some_and(|laid| engine.refresh_fragment_textures(&mut self.textures, &laid));
+        let mut changed_textures = self.laid.as_ref().is_some_and(|laid| {
+            laid.upgrade()
+                .is_none_or(|laid| engine.refresh_fragment_textures(&mut self.textures, &laid))
+        });
         let px = frame.metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
         let key = [
             frame.font as *const _ as usize as u64,
@@ -332,33 +331,85 @@ impl Part {
     }
 }
 
-#[test]
-fn measuring_an_embedded_root_adds_no_layout_work() {
-    use super::{
-        document::Document,
-        tests::{Harness, surface},
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ModUi,
+        hud_surface::{
+            document::Document,
+            tests::{Harness, OWNER, publish, surface},
+        },
     };
-    let mut harness = Harness::new();
-    let (catalog, spec) =
-        Document::embedded(&surface(serde_json::json!({})), None, "card").unwrap();
-    let mut part = Part::new(catalog, spec, json_ui::DataSource::new());
-    harness.with_frame(|engine, frame| {
-        let mut prepare = |value, measure| {
-            part.set_global("#unused", Scalar::Num(value));
-            test_alloc::count(|| {
-                part.prepare(engine, frame, [100., 60.], &|_, _| None, measure)
-                    .unwrap();
+    use serde_json::json;
+
+    #[test]
+    fn visibility_change_keeps_the_hud_sprite_visible_when_its_texture_moves() {
+        let mut harness = Harness::new();
+        let head = render_model::UiTexturePage::owned([8; 2], vec![255; 8 * 8 * 4].into()).unwrap();
+        harness
+            .engine
+            .textures
+            .atlas_mut()
+            .set_local_player_head(Some(&head));
+        let mut hud = surface(json!({"#show":true, "#opacity":0.5}));
+        Arc::make_mut(&mut hud).document = json!({"namespace":"hud","root":{
+            "type":"image","size":[16,16],"texture":ui_engine::atlas::LOCAL_PLAYER_HEAD,
+            "visible":false,"bindings":[
+                {"binding_name":"#show","binding_name_override":"#visible"},
+                {"binding_name":"#opacity","binding_name_override":"#alpha",
+                    "binding_condition":"visibility_changed"}
+            ]
+        }})
+        .to_string();
+        let mut ui = ModUi::default();
+        publish(&mut ui, &[(OWNER, 1, &hud)]);
+        let sprite_page = |harness: &Harness| {
+            harness.nodes.iter().find_map(|node| match node.visual() {
+                ui::UiVisual::Sprite { texture_page, .. } => Some(*texture_page),
+                _ => None,
             })
-            .1
         };
-        prepare(0., true);
-        prepare(1., false);
-        let unmeasured = prepare(2., false);
-        assert_eq!(prepare(3., true), unmeasured);
-    });
-    assert_eq!(part.rect, Some([30., 20., 40., 20.]));
-    assert_eq!(part.screen.passes, 1);
-    assert_eq!(part.paints, 1);
-    part.screen.invalidate_textures();
-    assert!(part.laid.unwrap().upgrade().is_none());
+        harness.paint(&mut ui, false);
+        assert_eq!(
+            sprite_page(&harness),
+            Some(harness.engine.textures.server_page)
+        );
+        // The draw pass applied the newly visible image's alpha and replaced the prepared nodes.
+        let part = &ui.hud_surfaces.layers[0].parts[0];
+        assert!(part.laid.as_ref().unwrap().upgrade().is_none());
+
+        harness.engine.textures.server_page += 1;
+        harness.paint(&mut ui, false);
+        assert_eq!(
+            sprite_page(&harness),
+            Some(harness.engine.textures.server_page)
+        );
+    }
+
+    #[test]
+    fn measuring_an_embedded_root_adds_no_layout_work() {
+        let mut harness = Harness::new();
+        let (catalog, spec) = Document::embedded(&surface(json!({})), None, "card").unwrap();
+        let mut part = Part::new(catalog, spec, DataSource::new());
+        harness.with_frame(|engine, frame| {
+            let mut prepare = |value, measure| {
+                part.set_global("#unused", Scalar::Num(value));
+                test_alloc::count(|| {
+                    part.prepare(engine, frame, [100., 60.], &|_, _| None, measure)
+                        .unwrap();
+                })
+                .1
+            };
+            prepare(0., true);
+            prepare(1., false);
+            let unmeasured = prepare(2., false);
+            assert_eq!(prepare(3., true), unmeasured);
+        });
+        assert_eq!(part.rect, Some([30., 20., 40., 20.]));
+        assert_eq!(part.screen.passes, 1);
+        assert_eq!(part.paints, 1);
+        part.screen.invalidate_textures();
+        assert!(part.laid.unwrap().upgrade().is_none());
+    }
 }

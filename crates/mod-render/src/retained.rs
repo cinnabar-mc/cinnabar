@@ -630,7 +630,7 @@ impl Store {
     }
 
     /// Allocates a token even if subsequent admission fails, so rollback cannot recycle it.
-    fn token(&mut self) -> Result<Handle, DrawError> {
+    fn token(&self) -> Result<Handle, DrawError> {
         let mut owner = self.owner.lock().expect("drawing owner");
         owner.next_slot = owner
             .next_slot
