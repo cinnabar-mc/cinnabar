@@ -360,6 +360,14 @@ fn runtime_assets_with_model_geometry(
     model_templates: Vec<ModelTemplate>,
     model_quads: Vec<ModelQuad>,
 ) -> RuntimeAssets {
+    assets_with_model_turn(model_templates, model_quads, 0)
+}
+
+fn assets_with_model_turn(
+    model_templates: Vec<ModelTemplate>,
+    model_quads: Vec<ModelQuad>,
+    turn: u32,
+) -> RuntimeAssets {
     let textures = TextureArray {
         layers: 1,
         mips: [16_u32, 8, 4, 2, 1]
@@ -405,7 +413,7 @@ fn runtime_assets_with_model_geometry(
             contributor_role: ContributorRole::Primary,
             model_template: 0,
             animation: NO_ANIMATION,
-            variant: 0,
+            variant: turn,
             destroy: assets::compiled::block_destroy::BlockDestroyFacts::Unresolved,
         },
         BlockVisual {
@@ -713,15 +721,22 @@ fn emitting_model_face_keeps_corner_shading_in_public_bakes() {
 
 #[test]
 fn full_face_authored_quad_keeps_ao_alongside_an_emitting_cube() {
-    assert_authored_face_keeps_ao_alongside_an_emitting_cube(false);
+    assert_authored_face_keeps_ao_alongside_an_emitting_cube(false, 0);
 }
 
 #[test]
 fn later_authored_model_part_keeps_ao_alongside_an_emitting_cube() {
-    assert_authored_face_keeps_ao_alongside_an_emitting_cube(true);
+    assert_authored_face_keeps_ao_alongside_an_emitting_cube(true, 0);
 }
 
-fn assert_authored_face_keeps_ao_alongside_an_emitting_cube(compound: bool) {
+#[test]
+fn rotated_model_parts_keep_ao_alongside_an_emitting_cube() {
+    for turn in 1..=3 {
+        assert_authored_face_keeps_ao_alongside_an_emitting_cube(true, turn);
+    }
+}
+
+fn assert_authored_face_keeps_ao_alongside_an_emitting_cube(compound: bool, turn: u32) {
     let mut side = model_quad(4);
     side.positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
     let mut templates = Vec::new();
@@ -741,9 +756,13 @@ fn assert_authored_face_keeps_ao_alongside_an_emitting_cube(compound: bool) {
         quad_count: 1,
         flags: 0,
     });
-    quads.push(side);
+    let mut authored = model_quad([4, 5, 3, 6][turn as usize]);
+    authored.positions = side
+        .positions
+        .map(|p| meshing::turn_model_position(p, (4 - turn) & 3));
+    quads.push(authored);
     expected_model_lighting.push(PackedQuadLighting::new([0x0249, 0x0049, 0x0049, 0x0249]));
-    let assets = runtime_assets_with_model_geometry(templates, quads);
+    let assets = assets_with_model_turn(templates, quads, turn);
     let index = |[x, y, z]: [usize; 3]| (x * world::SUB_CHUNK_SIDE + z) * world::SUB_CHUNK_SIDE + y;
     let mut layers = [[AIR; world::BLOCKS_PER_SUB_CHUNK]; 2];
     for coordinate in [[8, 7, 8], [9, 7, 7], [9, 7, 8], [9, 7, 9]] {
