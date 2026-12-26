@@ -70,6 +70,7 @@ pub(super) fn tick_without_travel(
     super::inside::after_move(
         world,
         next.collision_box(height),
+        None,
         &mut next,
         &input,
         &mut sampled,
@@ -324,6 +325,7 @@ pub(super) fn tick_mode(
     super::inside::after_move(
         world,
         motion.aabb,
+        motion.support,
         &mut next,
         &input,
         &mut sampled,

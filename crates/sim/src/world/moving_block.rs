@@ -5,7 +5,7 @@
 //! for its shape. It fills both the cell the last piston update started from and the cell it
 //! reached.
 
-use assets::block_shapes::PISTON_DIRECTIONS;
+use assets::block_shapes::{PISTON_DIRECTIONS, SelectionContext};
 use world::{ChunkKey, PistonMotion, PistonStep, ShapeActor};
 
 use super::{Aabb, PaletteWorld, SurfaceResponse, Vec3};
@@ -72,6 +72,17 @@ impl PaletteWorld<'_> {
             ShapeActor::Moving { piston, .. } => Some(*piston),
             _ => None,
         }
+    }
+
+    /// Whether `runtime_id` at `position` is a moving block whose carried slime a landing body
+    /// bounces off.
+    pub(super) fn carries_slime(&self, runtime_id: u32, position: [i32; 3]) -> bool {
+        self.registry
+            .physics(runtime_id)
+            .is_some_and(|physics| physics.selection_context == SelectionContext::MovingBlock)
+            && self
+                .moving_block(position, |motion| motion.step_at(self.tick()))
+                .is_some_and(|block| block.bounces)
     }
 
     /// Resolves the moving block at `position` with its piston at `step` of its motion. A piston

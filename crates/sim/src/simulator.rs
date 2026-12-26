@@ -637,6 +637,7 @@ impl Simulator {
         inside::after_move(
             world,
             motion.aabb,
+            motion.support,
             &mut next,
             &input,
             &mut sampled,

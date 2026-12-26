@@ -100,10 +100,12 @@ fn stand_on(velocity: &mut Vec3, surface: SurfaceResponse, sneaking: bool) {
 
 /// Applies the geyser lift, then bubble-column and honey velocity changes for every cell the moved
 /// body is inside, in x, y, z cell order, then the damping of the block it stands
-/// on, merging fresh reads into `identity`.
+/// on, merging fresh reads into `identity`. `support` is the block that stopped the fall. Once
+/// the body has moved off it, the block below the body's centre stands in.
 pub(super) fn after_move(
     world: &impl CollisionWorld,
     player: Aabb,
+    support: Option<[i32; 3]>,
     next: &mut PlayerState,
     input: &MovementInput,
     sampled: &mut SampledEnvironment,
@@ -170,11 +172,22 @@ pub(super) fn after_move(
         next.fall_distance = 0.0;
     }
     if next.on_ground {
-        let below = environment::block_below(next.position)?;
+        let below = match support.filter(|block| stands_over(player, *block)) {
+            Some(block) => block,
+            None => environment::block_below(next.position)?,
+        };
         let standing = primary(world, sampled, identity, below)?;
         stand_on(velocity, standing.surface_response, input.sneaking);
     }
     Ok(())
+}
+
+/// Whether part of the body is above `block`'s column.
+fn stands_over(player: Aabb, block: [i32; 3]) -> bool {
+    [0, 2].into_iter().all(|axis| {
+        player.max[axis] as f32 > block[axis] as f32
+            && (player.min[axis] as f32) < (block[axis] + 1) as f32
+    })
 }
 
 /// Whether the player's position is low enough and beyond a honey block's edge to slide.

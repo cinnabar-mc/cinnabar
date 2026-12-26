@@ -923,9 +923,14 @@ impl CollisionWorld for PaletteWorld<'_> {
             .layers_at(block, &mut section::SectionCache::default())?
             .iter()
             .map(|runtime_id| {
-                self.registry
+                let mut facts = self
+                    .registry
                     .movement_facts(runtime_id)
-                    .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })
+                    .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })?;
+                if self.carries_slime(runtime_id, block) {
+                    facts.surface_response = SurfaceResponse::Slime;
+                }
+                Ok(facts)
             })
             .collect::<Result<Box<[_]>, WorldQueryError>>()?;
         Ok(BlockPhysicsSample { layers, identity })
