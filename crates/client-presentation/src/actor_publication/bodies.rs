@@ -185,11 +185,11 @@ pub(super) fn sample<'a>(
                 let rigged = rigs.len();
                 // Runtime ids make every key unique, so an unstable sort is deterministic.
                 rigs.sort_unstable_by_key(|(order, ..)| *order);
-                let queues = !java_mode && remote_players > 0;
-                let mut pending = Vec::with_capacity(if queues { rigged } else { 0 });
+                let java_players = if java_mode { remote_players } else { 0 };
+                let native = rigged - java_players;
+                let mut pending = Vec::with_capacity(native);
                 if let Some(frame) = render_frame.as_mut() {
-                    let java_players = if java_mode { remote_players } else { 0 };
-                    frame.reserve_layers(rigged - java_players);
+                    frame.reserve_layers(native);
                     frame.reserve_java_layers(java_players);
                 }
                 let mut skins = SkinReservations::default();
@@ -470,7 +470,9 @@ pub(super) fn sample<'a>(
                     let Some(mut presentation) = presentation else {
                         continue;
                     };
-                    let batch_geometry = !pending.is_empty()
+                    let batch_geometry = !coverage
+                        && matches!(actor.kind, protocol::ActorKind::Entity { .. })
+                        && rig.actor.runtime_id != local_runtime_id
                         && cull_view.is_some()
                         && presentation.artwork.is_some()
                         && remote_emote_pose.is_none()
@@ -529,7 +531,7 @@ pub(super) fn sample<'a>(
                         if pending.is_empty() {
                             remotes.push(presentation);
                         } else {
-                            // Waits its turn behind the queued players, keeping admission order.
+                            // Waits its turn behind the queued bodies, keeping admission order.
                             pending.push(parallel::RemoteBody {
                                 presentation,
                                 unsampled: None,

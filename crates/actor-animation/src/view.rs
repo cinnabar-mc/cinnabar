@@ -4,12 +4,17 @@ impl super::ActorRigSnapshot<'_> {
     /// Uses the displayed model's authored visibility box independently of collision metadata.
     #[must_use]
     pub fn culling_bounds(&self) -> SkinGeometryBounds {
+        self.visible_bounds().unwrap_or_default()
+    }
+
+    /// Returns only authored boxes, excluding the default frustum fallback.
+    #[must_use]
+    pub fn visible_bounds(&self) -> Option<SkinGeometryBounds> {
         if let Some(geometry) = self.skin_geometry {
-            return geometry.visible_bounds.unwrap_or_default();
+            return geometry.visible_bounds;
         }
         self.geometry_source()
             .and_then(|(assets, geometry)| assets.geometry_visible_bounds(geometry))
-            .unwrap_or_default()
     }
 }
 

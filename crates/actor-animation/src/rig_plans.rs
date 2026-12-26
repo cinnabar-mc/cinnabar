@@ -73,7 +73,7 @@ pub(super) struct RigPlan {
     pub(super) names: Box<[Box<str>]>,
     pub(super) rest: Box<[BoneTransform]>,
     pub(super) channels: Arc<pose::ChannelBindings>,
-    pub(super) bounds: Option<assets::SkinGeometryBounds>,
+    pub(super) bounds: Option<LayerBounds>,
     pub(super) skeletons: Box<[(u32, Option<Arc<render::LayerSkeleton>>)]>,
     pub(super) rest_pivots: Arc<rest_pivots::RestPivots>,
     pub(super) attachments: Arc<render_model::ActorAttachmentBindings>,
@@ -279,27 +279,92 @@ impl VariableLayout {
     }
 }
 
+/// Mesh-derived fallback boxes are valid only while the rig stays at rest.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LayerBounds {
+    pub(super) bounds: assets::SkinGeometryBounds,
+    pub(super) rest_only: bool,
+}
+
 /// Covers inactive controller branches as well as every selectable body skeleton.
 fn geometry_bounds(
     assets: &RuntimeEntityAssets,
     binding: usize,
     skeletons: &[(u32, Option<Arc<render::LayerSkeleton>>)],
-) -> Option<assets::SkinGeometryBounds> {
+) -> Option<LayerBounds> {
     let rig = assets.rig_bindings().get(binding)?;
     let first = rig.first_geometry as usize;
     let choices = assets
         .rig_geometries()
         .get(first..first + usize::from(rig.geometry_count))?;
+    let static_layers = assets.render_layers(binding).len() > 1
+        && choices
+            .iter()
+            .all(|choice| choice.animation_count == 0 && choice.controller_count == 0);
+    let mut bounds: Option<assets::SkinGeometryBounds> = None;
+    let mut rest_only = false;
     let (base, others) = choices.split_first()?;
-    let bounds = assets.geometry_visible_bounds(base.geometry as usize)?;
-    others
+    let additional = others
         .iter()
         .map(|choice| choice.geometry)
         .chain(skeletons.iter().map(|(geometry, _)| *geometry))
-        .filter(|&geometry| geometry != base.geometry)
-        .try_fold(bounds, |bounds, geometry| {
-            Some(bounds.union(assets.geometry_visible_bounds(geometry as usize)?))
+        .filter(|&geometry| geometry != base.geometry);
+    for geometry in std::iter::once(base.geometry).chain(additional) {
+        let geometry = geometry as usize;
+        let next = if let Some(authored) = assets.geometry_visible_bounds(geometry) {
+            authored
+        } else {
+            if choices.len() == 1 && skeletons.is_empty() {
+                return None;
+            }
+            let bones = render_model::resolve_geometry_bones(assets, geometry).ok()?;
+            if bones.iter().all(|bone| {
+                bone.never_render == Some(true)
+                    || (bone.cubes.is_empty()
+                        && bone.poly_mesh.is_none()
+                        && bone.texture_meshes.is_empty())
+            }) {
+                continue;
+            }
+            if !static_layers {
+                return None;
+            }
+            rest_only = true;
+            static_geometry_bounds(assets, geometry)?
+        };
+        bounds = Some(bounds.map_or(next, |current| current.union(next)));
+    }
+    Some(LayerBounds {
+        bounds: bounds?,
+        rest_only,
+    })
+}
+
+/// The cull box stays upright while yaw and death tilt rotate the mesh about the model origin.
+fn static_geometry_bounds(
+    assets: &RuntimeEntityAssets,
+    geometry: usize,
+) -> Option<assets::SkinGeometryBounds> {
+    let mesh =
+        render_model::entity_geometry(assets, geometry, render_model::EntityRigId(0)).ok()?;
+    let (bones, _) = resolve_bones(assets, geometry)?;
+    let pose = compose_pose(&bones, &[])?;
+    let radii = mesh.bone_reaches();
+    if pose.len() != radii.len() {
+        return None;
+    }
+    let reach = pose
+        .iter()
+        .zip(radii)
+        .map(|(bone, radius)| {
+            let [x, y, z, _] = bone.translation_scale;
+            glam::Vec3::new(x, y, z).length() / 16.0 + radius
         })
+        .reduce(f32::max)?;
+    reach.is_finite().then_some(assets::SkinGeometryBounds {
+        center: [0.0; 3],
+        half_extents: [reach; 3],
+    })
 }
 
 impl RigPlan {

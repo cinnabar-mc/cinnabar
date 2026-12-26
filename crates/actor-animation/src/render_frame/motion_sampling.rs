@@ -12,7 +12,7 @@ pub(super) const ROTATION_FRAME: u8 = 8;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MotionSampling {
-    frame_queries: Option<Arc<[u32]>>,
+    frame_queries: Option<Arc<[cache::Read]>>,
     uses_swell: bool,
     uses_rotation: bool,
     uses_walk: bool,
@@ -272,7 +272,7 @@ impl MotionSampling {
                 let extra = match frame_queries {
                     Some(queries) => queries
                         .len()
-                        .checked_mul(std::mem::size_of::<u32>())?
+                        .checked_mul(std::mem::size_of::<cache::Read>())?
                         .checked_add(2 * std::mem::size_of::<usize>())?,
                     None => 0,
                 };
@@ -290,7 +290,7 @@ impl MotionSampling {
     }
 
     /// Returns live-query dependencies analyzed with this exact rig and clip topology.
-    pub(super) fn frame_queries(&self) -> Option<Arc<[u32]>> {
+    pub(super) fn frame_queries(&self) -> Option<Arc<[cache::Read]>> {
         self.frame_queries.clone()
     }
 
@@ -313,9 +313,14 @@ impl MotionSampling {
         self.rig_scale
     }
 
-    /// A persona can add a blink controller after the motion plan was bound.
+    /// Persona controllers may be appended after the plan was bound.
+    pub(super) fn covers(&self, controllers: usize) -> bool {
+        self.controller_count == controllers
+    }
+
+    /// Only controllers covered by the plan can be omitted from a bone replay.
     pub(super) fn independent_pose(&self, controllers: usize) -> bool {
-        self.controller_count == controllers && !self.pose_effects && !self.rig_scale
+        self.covers(controllers) && !self.pose_effects && !self.rig_scale
     }
 
     /// Replaces only dependent scale slots, retaining the completed ordinary rig scale.

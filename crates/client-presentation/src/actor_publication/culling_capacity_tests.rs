@@ -845,6 +845,58 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
     }
 }
 
+/// No player needs to open the queue for mobs that choose a model during admission.
+#[test]
+fn mob_only_admission_batches_geometry_choices_in_distance_order() {
+    let (assets, artwork) = catalog(
+        Some("query.frame_alpha < 0.75"),
+        true,
+        "query.frame_alpha > 0.75 ? Geometry.wide : Geometry.default",
+    );
+    let world = || {
+        let mut stream = new_stream(&assets, 100);
+        for id in 1..=24 {
+            let mob = spawn(
+                id,
+                ActorKind::Entity {
+                    identifier: "minecraft:creeper".into(),
+                },
+                [0.0, 0.0, -30.0 + id as f32],
+            );
+            stream
+                .submit(id, WorldEvent::Actor(ActorEvent::Spawn(mob)))
+                .unwrap();
+        }
+        stream.advance_actor_interpolation_frame(3);
+        stream
+    };
+    let (serial, batched) = (world(), world());
+    let mut expected = serial.authority().actor_render_frame(0.5);
+    let ids: Vec<_> = (1..=24).rev().collect();
+    for &id in &ids {
+        expected.layers_with_skin(id);
+    }
+    let before = bodies::PLAYER_SAMPLES.get();
+    let (mut sampled, _) = Caches::default().sample(&batched, &artwork, 0.5);
+    assert_eq!(bodies::PLAYER_SAMPLES.get() - before, 1);
+    assert_eq!(
+        sampled
+            .remotes
+            .iter()
+            .map(|body| body.submission.input.identity.runtime_id)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    let frame = sampled.render_frame.as_mut().unwrap();
+    assert_eq!(frame.remaining_ops(), expected.remaining_ops());
+    for id in ids {
+        assert_eq!(
+            frame.layers_with_skin(id).unwrap().render,
+            expected.layers_with_skin(id).unwrap().render
+        );
+    }
+}
+
 /// A mob's geometry choice shares the ordered batch and spends the same budget as serial sampling.
 #[test]
 fn mobs_between_players_keep_one_pose_sample_in_admission_order() {

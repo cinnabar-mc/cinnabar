@@ -536,7 +536,7 @@ impl Evaluator<'_> {
     }
 
     /// The literal's value, sharing the layout's interned copy instead of allocating one.
-    fn string(&self, symbol: u32) -> Result<Arc<str>, EvalError> {
+    pub(super) fn string(&self, symbol: u32) -> Result<Arc<str>, EvalError> {
         let identifier = self
             .symbols()
             .get(symbol as usize)

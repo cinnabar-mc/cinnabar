@@ -52,7 +52,7 @@ pub(super) struct Storage {
     pub values: Vec<Slot>,
     pub temps: Vec<Slot>,
     /// Every slot assigned since clearing, including slots subsequently unassigned.
-    assigned: Vec<u64>,
+    pub assigned: Vec<u64>,
     /// Temporary slots assigned since their last clear.
     pub live_temps: Vec<usize>,
     /// Each stored string slot owns one live side-table entry.

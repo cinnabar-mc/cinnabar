@@ -19,8 +19,8 @@ pub(super) struct RestPivots {
 /// The models a rig's render controllers draw instead of its own.
 #[derive(Debug)]
 pub(super) struct LayerModels {
-    /// Every candidate and controller model, or none if any lacks an authored box.
-    pub(super) bounds: Option<assets::SkinGeometryBounds>,
+    /// Covers every drawable candidate and controller model.
+    pub(super) bounds: Option<rig_plans::LayerBounds>,
     /// By geometry.
     pub(super) skeletons: BTreeMap<u32, Option<Arc<LayerSkeleton>>>,
     /// Relative to the selected geometry, so they change with it.

@@ -234,7 +234,7 @@ impl ActorAnimationStore {
             && !context.is_local_first_person
             && !state.may_replace_geometry(geometry)
             && *remaining_ops >= allowance
-            && frame.independent_pose(state.controllers.len());
+            && frame.independent_pose(assets, state);
         let sample_skin = sample_skin && !java;
         let mut budget = EvalBudget {
             actor_left: allowance,
@@ -274,11 +274,9 @@ impl ActorAnimationStore {
             }
             _ => None,
         };
-        let reusable =
-            revision.is_some() || !state.complete_spear_variables || layout.engine.spear.is_empty();
         // Skipped frames draw the last sample even where its inputs cannot prove it unchanged.
         let keep = matches!(request, Request::Remote(_) | Request::Paced | Request::Java);
-        let mut retained = if cache::enabled() && (reusable || keep) {
+        let mut retained = if cache::enabled() {
             Some(retained.get_or_insert_with(|| retained::Sample::new(&evaluator, state, frame)))
         } else {
             None
@@ -294,10 +292,15 @@ impl ActorAnimationStore {
                 java,
                 revision,
             );
-            if !reusable {
+            if revision.is_none()
+                && frame.motion.sampling.as_ref().is_some_and(|plan| {
+                    !plan.covers(state.controllers.len())
+                        && !tick_only_blink(assets, state, |count| plan.covers(count))
+                })
+            {
                 retained.begin(key);
             } else if let Some(layers) =
-                retained.get(key, &evaluator, &frame.motion.variables, &budget)
+                retained.get(key, &evaluator, &frame.motion.variables, &mut budget)
             {
                 return Some(SharedRenderLayers::retained(layers, state, render));
             }
@@ -852,10 +855,9 @@ impl ActorAnimationStore {
 
 impl FrameState {
     /// Only replay-free motion can omit both endpoints. Scale and clip writes can reach layers.
-    fn independent_pose(&self, controllers: usize) -> bool {
-        self.selection_effects.is_empty()
-            && self.retained_pose_effects.is_empty()
-            && std::iter::once(&self.motion)
+    fn independent_pose(&self, assets: &RuntimeEntityAssets, state: &ActorRigState) -> bool {
+        let independent = |controllers| {
+            std::iter::once(&self.motion)
                 .chain(self.previous_motion.iter())
                 .all(|endpoint| {
                     !endpoint.has_script_writes()
@@ -864,5 +866,33 @@ impl FrameState {
                             .as_ref()
                             .is_some_and(|plan| plan.independent_pose(controllers))
                 })
+        };
+        if !self.retained_pose_effects.is_empty() {
+            return false;
+        }
+        if self.selection_effects.is_empty() && independent(state.controllers.len()) {
+            return true;
+        }
+        tick_only_blink(assets, state, independent)
     }
+}
+
+/// A transition-only blink runs last. Its tick writes and random draws are in selection_effects.
+fn tick_only_blink(
+    assets: &RuntimeEntityAssets,
+    state: &ActorRigState,
+    covered: impl Fn(usize) -> bool,
+) -> bool {
+    let Some((last, planned)) = state.controllers.split_last() else {
+        return false;
+    };
+    if !covered(planned.len())
+        || skin_layers::blink_controller(assets, state) != Some(last.controller)
+    {
+        return false;
+    }
+    let blink = &assets.controllers()[last.controller];
+    assets.controller_states()[blink.first_state as usize..][..usize::from(blink.state_count)]
+        .iter()
+        .all(|state| state.animation_count == 0)
 }
