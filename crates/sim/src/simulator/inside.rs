@@ -152,6 +152,9 @@ pub(super) fn after_move(
             }
         }
     }
+    if stuck_multiplier(stuck, input).is_some() {
+        next.fall_distance = 0.0;
+    }
     next.stuck = Some(stuck);
     velocity.y = f64::from(vertical);
     if !was_in_water {

@@ -32,10 +32,12 @@ pub(super) fn tick(
         flight::apply_vertical_control(&mut next.velocity, &input, controls.move_vector);
         next.requested_movement = next.velocity;
         next.movement = next.velocity;
-        next.position = (next.position + next.velocity).rounded();
+        let height = next.hitbox_height(input);
+        let body = next.collision_box(height).translated(next.velocity);
+        next.position = super::collision::floor_centre(body).rounded();
+        next.retain_collision_box(body, height);
         flight::apply_drag(&mut next.velocity, &input, controls.move_vector, 1.0);
     }
-    next.collision_shape = None;
     next.climber = None;
     next.stuck = None;
     next.on_climbable = false;

@@ -167,6 +167,17 @@ impl PlayerState {
         self.stuck = previous.stuck;
     }
 
+    /// Whether a slowing block touched after the latest move waits to slow the next one.
+    #[must_use]
+    pub fn is_slowed(&self) -> bool {
+        self.stuck != Some(super::environment::StuckContact::default())
+    }
+
+    /// Keeps `previous`'s collision contacts, which only the next move replaces.
+    pub fn keep_collisions(&mut self, previous: &PlayerState) {
+        self.collisions = previous.collisions;
+    }
+
     pub fn keep_depenetration(&mut self, previous: &PlayerState) {
         self.depenetration = previous.depenetration;
     }

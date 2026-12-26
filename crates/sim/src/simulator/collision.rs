@@ -36,12 +36,7 @@ pub(super) fn resolve_motion(
         return Ok(ResolvedMotion {
             aabb,
             resolved: velocity,
-            position: Vec3::new(
-                (aabb.min.x + aabb.max.x) * 0.5,
-                aabb.min.y,
-                (aabb.min.z + aabb.max.z) * 0.5,
-            )
-            .rounded(),
+            position: floor_centre(aabb).rounded(),
             collisions: AxisCollisions::default(),
             identity: WorldCollisionIdentity {
                 registry: world.registry_identity(),
@@ -153,6 +148,16 @@ fn raised_ejection_limit(
         .map(|nearby| nearby.max(own))
 }
 
+/// Where a body stands: the centre of its box's lower face, in float precision.
+pub(super) fn floor_centre(body: Aabb) -> Vec3 {
+    let centre = |low: f64, high: f64| f64::from((low as f32 + high as f32) * 0.5);
+    Vec3::new(
+        centre(body.min.x, body.max.x),
+        body.min.y,
+        centre(body.min.z, body.max.z),
+    )
+}
+
 /// Builds the motion result: the box's floor-centre position and the per-axis collisions
 /// between the requested and resolved displacement.
 fn resolved_motion(
@@ -164,11 +169,7 @@ fn resolved_motion(
     overlapped: bool,
     support: Option<[i32; 3]>,
 ) -> ResolvedMotion {
-    let position = Vec3::new(
-        f64::from((aabb.min.x as f32 + aabb.max.x as f32) * 0.5),
-        aabb.min.y,
-        f64::from((aabb.min.z as f32 + aabb.max.z as f32) * 0.5),
-    );
+    let position = floor_centre(aabb);
     ResolvedMotion {
         aabb,
         resolved,

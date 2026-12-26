@@ -463,11 +463,6 @@ fn replay_reproduces_the_pushes_of_each_retained_tick() {
         )
         .unwrap();
     assert_eq!(current.position, predicted[2].position);
-    let retained: Vec<f64> = predicted
-        .iter()
-        .map(|state| reach(history.world_at(state.tick).unwrap()))
-        .collect();
-    assert_eq!(retained, [5.5, 6.0, 6.0]);
     let trailing = Aabb::player_at(current.position).min.x;
     assert!(
         (trailing - 6.0).abs() < 1e-5,

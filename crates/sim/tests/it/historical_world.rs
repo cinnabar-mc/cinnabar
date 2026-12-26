@@ -2,11 +2,11 @@ use sim::{
     Aabb, CollisionRegistry, CollisionWorld, MovementInput, PaletteWorld, PlayerState,
     PredictionHistory, Simulator, Vec3,
 };
-use world::{BlockUpdate, ChunkKey, ChunkStore, SubChunkKey};
+use world::{BlockUpdate, ChunkStore, SubChunkKey};
 
-/// Replay retains each tick's palettes and registry after updates and complete unloads.
+/// A block that appeared since a tick ran live stops that tick's replay.
 #[test]
-fn replay_uses_each_historical_world_after_the_live_chunk_is_evicted() {
+fn replay_reads_blocks_changed_since_the_live_tick() {
     let mut registry = CollisionRegistry::new();
     registry.register(0, []).unwrap();
     registry
@@ -19,41 +19,29 @@ fn replay_uses_each_historical_world_after_the_live_chunk_is_evicted() {
     let mut state = PlayerState::new(Vec3::new(8.5, 8.0, 8.5));
     state.velocity.z = 0.2;
     let mut history = PredictionHistory::new(8).unwrap();
-    let mut anchor = None;
-    for tick in 1..=4 {
-        if tick == 2 || tick == 3 {
-            store
-                .update_block(key, BlockUpdate::new(8, 8, 9, 0, u32::from(tick == 2)), 0)
+    let input = MovementInput {
+        forward: 1.0,
+        ..MovementInput::default()
+    };
+    let ticks: Vec<PlayerState> = (0..4)
+        .map(|_| {
+            let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+            history
+                .predict(&mut state, input, &simulator, &world)
                 .unwrap();
-        }
-        history
-            .predict(
-                &mut state,
-                MovementInput {
-                    forward: 1.0,
-                    ..MovementInput::default()
-                },
-                &simulator,
-                &PaletteWorld::new(&store, &registry, 0, Default::default()),
-            )
-            .unwrap();
-        if tick == 1 {
-            anchor = Some(state.clone());
-        }
-    }
-    let expected = state.clone();
-    store.evict_chunk(ChunkKey::new(0, 0, 0));
-    registry.remove_runtime_id(1);
-    let result = history
-        .rewind_and_replay(
-            &mut state,
-            anchor.unwrap(),
-            &simulator,
-            &PaletteWorld::new(&store, &registry, 0, Default::default()),
-        )
+            state.clone()
+        })
+        .collect();
+    assert!(state.position.z > 9.0);
+    store
+        .update_block(key, BlockUpdate::new(8, 8, 9, 0, 1), 0)
         .unwrap();
-    assert_eq!(result.replayed_ticks, 3);
-    assert_eq!(state, expected);
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    history
+        .rewind_and_replay(&mut state, ticks[0].clone(), &simulator, &world)
+        .unwrap();
+    assert!(state.collisions.z);
+    assert!(state.position.z < 8.8, "{:?}", state.position);
 }
 
 /// Snapshots keep block geometry, provenance and collision revisions immutable.

@@ -11,7 +11,6 @@ use crate::{
 struct PredictedFrame {
     input: MovementInput,
     state: PlayerState,
-    world: Option<crate::CollisionSnapshot>,
 }
 
 /// One server-authoritative velocity replacement applied immediately before
@@ -100,15 +99,6 @@ impl PredictionHistory {
             .map(|frame| &frame.state)
     }
 
-    /// Returns the immutable world retained for a tick, when its adapter supports snapshots.
-    pub fn world_at(&self, tick: u64) -> Option<&crate::CollisionSnapshot> {
-        self.frames
-            .iter()
-            .find(|frame| frame.state.tick == tick)?
-            .world
-            .as_ref()
-    }
-
     /// Returns the exact input recorded for one retained tick's prediction.
     ///
     /// Correction replays re-feed these inputs verbatim, so callers rebuilding
@@ -170,7 +160,6 @@ impl PredictionHistory {
         self.frames.push_back(PredictedFrame {
             input,
             state: state.clone(),
-            world: world.snapshot(),
         });
         Ok(result)
     }
@@ -178,8 +167,8 @@ impl PredictionHistory {
     /// Replaces the retained post-tick state at the correction tick and
     /// deterministically replays every later retained input.
     ///
-    /// Palette worlds replay their retained snapshots. Other adapters must supply
-    /// the original world or an equivalent snapshot. Packet-specific
+    /// Every replayed tick reads `world` as it is now, as vanilla does, so blocks that changed
+    /// since the live tick count. Packet-specific
     /// eye/feet and delta interpretation belongs at the protocol boundary.
     pub fn rewind_and_replay(
         &mut self,
@@ -254,7 +243,7 @@ impl PredictionHistory {
         )
     }
 
-    /// Rebuilds controller decisions before each tick against its retained world.
+    /// Rebuilds controller decisions before each tick.
     pub fn rewind_and_replay_prepared(
         &mut self,
         current: &mut PlayerState,
@@ -298,28 +287,13 @@ impl PredictionHistory {
                 replayed_state.velocity = overlay.velocity;
             }
             let mut input = frame.input;
-            let retained_world: &dyn CollisionWorld = frame
-                .world
-                .as_ref()
-                .map_or(world as &dyn CollisionWorld, |snapshot| snapshot);
             // Controller decisions read the world as the preceding tick left it, as live
             // prediction does.
-            if let Some(snapshot) = &frame.world
-                && let Some(preceding) = simulated_tick.checked_sub(1)
-            {
-                snapshot.begin_tick(preceding);
+            if let Some(preceding) = simulated_tick.checked_sub(1) {
+                world.begin_tick(preceding);
             }
-            prepare(
-                &mut replayed_state,
-                &mut input,
-                retained_world,
-                ticks.last(),
-            )?;
-            let tick = if let Some(snapshot) = &frame.world {
-                simulator.tick_with_controls(&mut replayed_state, input, snapshot)?
-            } else {
-                simulator.tick_with_controls(&mut replayed_state, input, world)?
-            };
+            prepare(&mut replayed_state, &mut input, world, ticks.last())?;
+            let tick = simulator.tick_with_controls(&mut replayed_state, input, world)?;
             replayed.push((input, replayed_state.clone()));
             ticks.push(tick);
         }
