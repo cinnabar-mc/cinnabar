@@ -70,7 +70,8 @@ impl MeshLightSampler for FullBrightLightSampler {
 }
 
 /// Bakes a face as in [`bake_quad_lighting_with_sampler`], with full-bright light.
-/// For a [`crate::CellOverlay`], use [`bake_template_lighting_for_contributor`].
+/// Plain positions keep authored shading. Use [`QuadGeometry::Stored`] for a stored face
+/// or [`bake_template_lighting_for_contributor`] for a [`crate::CellOverlay`].
 #[must_use]
 pub fn bake_quad_lighting(
     classifier: &BlockClassifier,
@@ -94,10 +95,9 @@ pub fn bake_quad_lighting(
 }
 
 /// Bakes one face sidecar from solved block/sky light and geometric AO.
-/// A position array resolves a stored face. An unambiguous stored cube face skips corner AO
-/// when emitting, and a coincident stored model keeps corner AO. Both use the primary surface's
-/// emission coefficient. Pass [`QuadGeometry::Authored`] for faces supplied outside block
-/// storage, where the corners can be identical to a stored cube face.
+/// Plain positions keep authored corner AO even when a stored cube has identical corners.
+/// Pass [`QuadGeometry::Stored`] to skip AO on an emitting cube face with no coincident
+/// stored model face. Both paths use the primary surface's emission coefficient.
 /// Use [`bake_template_lighting_for_contributor`] for a specific model or overlay and
 /// [`bake_cube_face_lighting_with_sampler`] for a cube sharing a face with a model.
 #[must_use]

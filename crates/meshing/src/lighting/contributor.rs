@@ -7,15 +7,15 @@ use crate::{BlockClassifier, CellOverlay, PackedQuadLighting, overlays::overlay_
 /// Source of a quad when a model can cover a stored cube exactly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuadGeometry {
-    /// Resolve the corners against block storage. Plain position arrays use this path.
+    /// Resolve the corners against block storage.
     Stored([[i16; 3]; 4]),
-    /// Preserve corner shading for authored geometry outside block storage.
+    /// Preserve authored corner shading. Plain position arrays use this path.
     Authored([[i16; 3]; 4]),
 }
 
 impl From<[[i16; 3]; 4]> for QuadGeometry {
     fn from(value: [[i16; 3]; 4]) -> Self {
-        Self::Stored(value)
+        Self::Authored(value)
     }
 }
 

@@ -32,7 +32,8 @@ fn shade_test_chunk(mode: NetworkIdMode, placements: &[([u8; 3], u32)]) -> SubCh
     )
 }
 
-const SHADE_TEST_FACE: [[i16; 3]; 4] = [[0, 256, 0], [0, 256, 256], [256, 256, 256], [256, 256, 0]];
+const SHADE_TEST_FACE: meshing::QuadGeometry =
+    meshing::QuadGeometry::Stored([[0, 256, 0], [0, 256, 256], [256, 256, 256], [256, 256, 0]]);
 
 #[test]
 fn emitting_cube_uses_its_own_light_when_the_outward_cell_is_dimmer() {
@@ -217,6 +218,7 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
             face,
         );
         let positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
+        let geometry = meshing::QuadGeometry::Stored(positions);
         let quad = bake_quad_lighting(
             &classifier,
             &assets,
@@ -224,7 +226,7 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
             &neighbourhood,
             block,
             face,
-            positions,
+            geometry,
         );
         let quad_sampled = bake_quad_lighting_with_sampler(
             &classifier,
@@ -234,7 +236,7 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
             &sampler,
             block,
             face,
-            positions,
+            geometry,
         );
         assert_eq!(quad, direct);
         assert_eq!(quad_sampled, sampled);

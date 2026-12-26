@@ -189,11 +189,37 @@ fn external_cell_overlay_keeps_corner_ao_over_an_emitting_cube() {
                 side.positions,
             ),
         ),
+        (default, sampled),
+        "plain positions retain the authored face's corner AO"
+    );
+    let stored = meshing::QuadGeometry::Stored(side.positions);
+    assert_eq!(
+        (
+            bake_quad_lighting(
+                &classifier,
+                &assets,
+                mode,
+                &neighbourhood,
+                block,
+                face,
+                stored,
+            ),
+            bake_quad_lighting_with_sampler(
+                &classifier,
+                &assets,
+                mode,
+                &neighbourhood,
+                &sampler,
+                block,
+                face,
+                stored,
+            ),
+        ),
         (
             PackedQuadLighting::new([0x08f0; 4]),
             PackedQuadLighting::new([0x0849; 4]),
         ),
-        "the same corners resolve to the stored cube without an authored source"
+        "the same corners explicitly identify the stored cube"
     );
 }
 
@@ -331,6 +357,32 @@ fn assert_authored_face_keeps_ao_alongside_an_emitting_cube(compound: bool, turn
         block,
         face,
         side.positions,
+    );
+    let stored = meshing::QuadGeometry::Stored(side.positions);
+    assert_eq!(
+        bake_quad_lighting(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            block,
+            face,
+            stored
+        ),
+        authored_default,
+    );
+    assert_eq!(
+        bake_quad_lighting_with_sampler(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &sampler,
+            block,
+            face,
+            stored,
+        ),
+        authored_sampled,
     );
     let shade = [0x0a00, 0x0800, 0x0800, 0x0a00];
     assert_eq!(

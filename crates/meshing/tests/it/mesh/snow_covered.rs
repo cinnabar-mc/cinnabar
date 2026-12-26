@@ -288,7 +288,7 @@ fn covered_mushroom_light_does_not_select_emitting_snow_shading() {
                 let direct = meshing::bake_quad_lighting_with_sampler(
                     &classifier, &fixture.assets, mode, &MeshNeighbourhood::new(&covered),
                     &|_| sample, [8, 8, 8], Face::NegativeX,
-                    [[0, 0, 0], [0, 0, 256], [0, 256, 256], [0, 256, 0]],
+                    meshing::QuadGeometry::Stored([[0, 0, 0], [0, 0, 256], [0, 256, 256], [0, 256, 0]]),
                 );
                 assert!(direct.samples().iter().all(|value| value & (1 << 11) == 0));
                 assert_eq!(actual.cube_lighting(), baseline.cube_lighting(), "full-height snow keeps its own material shading");
