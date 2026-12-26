@@ -481,14 +481,20 @@ fn a_held_actor_samples_at_once_when_its_state_changes_or_it_comes_near() {
 }
 
 #[test]
-fn an_equipped_player_stays_at_full_rate_after_the_equip_tick() {
+fn a_distant_player_wakes_on_equip_then_holds_the_armed_pose() {
     let mut lobby = Lobby::new(1, |_| 60.0);
+    lobby.paced(3, 0.1);
     lobby.main_hand = Some("minecraft:diamond_sword".into());
     lobby.tick();
-    for index in 3..=6 {
-        let work = lobby.paced(index, index as f32 / 10.0).animation_work();
-        assert_eq!((work.high, work.held), (1, 0));
-    }
+    let mut equipped = lobby.paced(4, 0.2);
+    let work = equipped.animation_work();
+    assert_eq!((work.low_frequency, work.held), (1, 0));
+    let sampled = equipped.layers_with_skin(1).unwrap();
+
+    let mut next = lobby.paced(5, 0.6);
+    let work = next.animation_work();
+    assert_eq!((work.low_frequency, work.held, spent(&next)), (1, 1, 0));
+    assert!(std::ptr::eq(&*sampled, &*next.layers_with_skin(1).unwrap()));
 }
 
 #[test]

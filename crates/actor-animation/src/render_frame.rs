@@ -461,37 +461,6 @@ impl FrameSamplingCache {
     }
 }
 
-impl ActorRigState {
-    /// Includes geometry choices that only a frame-time expression can select.
-    fn may_replace_geometry(&self, base: u32) -> bool {
-        !self.initialized
-            || self
-                .layer_models
-                .skeletons
-                .first_key_value()
-                .is_some_and(|(geometry, _)| *geometry != base)
-            || self
-                .layer_models
-                .skeletons
-                .last_key_value()
-                .is_some_and(|(geometry, _)| *geometry != base)
-    }
-
-    /// These actions need fresh samples even inside a remote player's reuse window.
-    fn urgent_pose(&self, actor: &dyn AnimatedActor, context: &ActorTickContext) -> bool {
-        context.is_riding
-            || context.main_hand.is_some()
-            || context.off_hand.is_some()
-            || context.main_hand_is_spear
-            || actor.is_dead()
-            || actor.shows_damage()
-            || actor.hurt_time() > 0
-            || actor.is_using_item()
-            || self.local_swing.is_some()
-            || self.remote_swing().is_some()
-    }
-}
-
 impl FrameState {
     /// Both endpoints contribute until the renderer finishes blending the tick pair.
     fn samples_camera_poses(&self) -> bool {

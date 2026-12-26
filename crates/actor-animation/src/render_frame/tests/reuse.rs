@@ -564,12 +564,26 @@ fn a_turn_after_a_reused_camera_pose_resamples_remote_bones() {
 }
 
 #[test]
-fn remote_batch_keeps_local_riding_swinging_and_equipped_players_at_frame_rate() {
-    for (local, riding, swinging, equipped) in [
-        (true, false, false, false),
-        (false, true, false, false),
-        (false, false, true, false),
-        (false, false, false, true),
+fn remote_batch_reuses_an_idle_players_spear_and_shield_pose() {
+    let (mut store, actors) = moving_fixture();
+    store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+        main_hand: Some("minecraft:iron_spear".into()),
+        main_hand_is_spear: true,
+        off_hand: Some("minecraft:shield".into()),
+        ..Default::default()
+    });
+    let camera = ([0.0; 2], [0.0, 0.0, 90.0]);
+    let first = remote_layer(&store, &actors, camera, 0.2);
+    assert_eq!(first.color[0], 0.2);
+    assert_eq!(remote_layer(&store, &actors, camera, 0.25), first);
+}
+
+#[test]
+fn remote_batch_keeps_local_riding_and_swinging_players_at_frame_rate() {
+    for (local, riding, swinging) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
     ] {
         let (mut store, actors) = moving_fixture();
         for tick in 0..3 {
@@ -581,7 +595,6 @@ fn remote_batch_keeps_local_riding_swinging_and_equipped_players_at_frame_rate()
                     is_local: local,
                     is_local_player: local,
                     is_riding: riding,
-                    main_hand: equipped.then(|| "minecraft:diamond_sword".into()),
                     ..Default::default()
                 }
             });
