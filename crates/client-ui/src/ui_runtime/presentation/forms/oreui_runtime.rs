@@ -527,9 +527,8 @@ pub(in crate::ui_runtime::presentation) fn with_oreui_pages(
                 .map_err(|error| format!("{error:?}"))?,
         );
     }
-    let dynamic_start = pages.len();
-    pages.extend_from_slice(&textures.pages()[textures.dynamic_start()..]);
-    UiRenderTextureArray::with_source_identity(pages, dynamic_start, textures.static_identity())
+    textures
+        .replace_static(pages, textures.static_identity())
         .map_err(|error| format!("{error:?}"))
 }
 

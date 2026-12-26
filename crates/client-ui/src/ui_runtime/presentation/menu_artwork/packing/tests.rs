@@ -10,10 +10,11 @@ fn title_page_stops_after_the_last_occupied_shelf() {
     let page = &packed.pages[usize::from(icon.page)];
     let [left, top, right, bottom] = icon.uv.map(u32::from);
     let [width, height] = page.dimensions();
+    assert_eq!([left, top], [GUTTER; 2]);
     assert_eq!([right - left, bottom - top], [title.width, title.height]);
     assert_eq!(height, (bottom + GUTTER).next_power_of_two());
     assert_eq!(packed.pages.len(), 1);
-    assert!(page.byte_len() <= 512 * 1024);
+    assert_eq!(page.byte_len(), 512 * 1024);
     let stride = width as usize * 4;
     for (y, row) in title
         .pixels

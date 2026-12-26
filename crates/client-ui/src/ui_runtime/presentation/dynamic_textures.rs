@@ -412,6 +412,9 @@ mod tests {
         assert_eq!(small.resident_plan(), title.resident_plan());
         assert_eq!(small.pages()[first + 1].byte_len(), 4);
         assert!(small.pages()[first + 1].is_blank());
+        let server = small.dynamic_start() + render_model::UI_SERVER_IMAGE_PAGE_OFFSET;
+        let locations = small.resident_plan().locations();
+        assert_eq!(locations[first + 1], locations[server]);
         assert!(large.resident_plan().bytes() - small.resident_plan().bytes() >= full.byte_len());
     }
 

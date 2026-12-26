@@ -10,9 +10,11 @@ use crate::ui::{
     MAX_UI_TEXTURE_SIDE, UiRenderRejectReason,
 };
 
+mod budget;
 mod glyph_sheets;
 mod mipmaps;
 mod server_images;
+use budget::{fixed_budget_bytes, menu_art_budget};
 use mipmaps::{UiMip, storage_bytes};
 pub use server_images::{
     UI_SERVER_IMAGE_BYTES, UI_SERVER_IMAGE_GROUPS, UI_SERVER_IMAGE_PAGES, UI_SERVER_IMAGE_SIDE,
@@ -702,6 +704,22 @@ impl UiTextureCatalog {
         })
     }
 
+    /// Replaces the static prefix while keeping the dynamic pages and their menu allowance.
+    pub fn replace_static(
+        &self,
+        mut pages: Vec<UiTexturePage>,
+        source_identity: [u8; 32],
+    ) -> Result<Self, UiRenderRejectReason> {
+        let dynamic_start = pages.len();
+        pages.extend_from_slice(&self.pages[self.dynamic_start..]);
+        Self::with_menu_art_reservation(
+            pages,
+            dynamic_start,
+            source_identity,
+            self.menu_art_reservation,
+        )
+    }
+
     pub fn replace_dynamic(
         &self,
         replacement: Vec<UiTexturePage>,
@@ -750,36 +768,6 @@ impl UiTextureCatalog {
     pub const fn dynamic_start(&self) -> usize {
         self.dynamic_start
     }
-}
-
-/// Full-height storage at the slot's current format and mip count.
-fn menu_art_budget(page: &UiTexturePage) -> usize {
-    storage_bytes([UI_ART_PAGE_SIDE; 2], page.format, page.mip_level_count())
-        .expect("validated artwork fits a full page")
-}
-
-/// Charges the retained menu reservation and the fixed portion of all other pages.
-fn fixed_budget_bytes(
-    pages: &[UiTexturePage],
-    dynamic_start: usize,
-    menu_art_reservation: usize,
-) -> usize {
-    let blank = UI_DYNAMIC_PAGE_SIDE as usize
-        * UI_DYNAMIC_PAGE_SIDE as usize
-        * UiTextureFormat::Rgba8.bytes_per_texel();
-    pages
-        .iter()
-        .enumerate()
-        .map(|(index, page)| match index.checked_sub(dynamic_start) {
-            Some(offset) if UI_SERVER_IMAGE_SLOTS.contains(&offset) => 0,
-            Some(offset) if UI_ART_SLOTS.contains(&offset) => 0,
-            Some(offset) if offset != UI_LOCAL_FONT_PAGE_OFFSET && is_resizable_slot(offset) => {
-                blank
-            }
-            _ => page.byte_len(),
-        })
-        .sum::<usize>()
-        + menu_art_reservation
 }
 
 /// Original sources can resize within reserved capacity without changing logical slots.

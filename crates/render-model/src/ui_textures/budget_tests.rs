@@ -214,6 +214,18 @@ fn cleared_menu_art_cannot_fund_local_font_growth() {
         })
     ));
     assert_eq!(cleared.fixed_budget_bytes(), base.fixed_budget_bytes());
+    let mut static_pages = cleared.pages()[..cleared.dynamic_start()].to_vec();
+    static_pages.push(rgba([1; 2]));
+    let rebased = cleared
+        .replace_static(static_pages.clone(), [0; 32])
+        .unwrap();
+    assert_eq!(rebased.fixed_budget_bytes(), MAX_UI_FIXED_TEXTURE_BYTES);
+    static_pages.push(rgba([1; 2]));
+    assert!(matches!(
+        cleared.replace_static(static_pages, [0; 32]),
+        Err(UiRenderRejectReason::TextureByteLimitExceeded { actual, limit })
+            if actual == MAX_UI_FIXED_TEXTURE_BYTES + 4 && limit == MAX_UI_FIXED_TEXTURE_BYTES
+    ));
     let restored = cleared
         .replace_dynamic(base.pages()[base.dynamic_start()..].to_vec())
         .unwrap();
@@ -297,17 +309,22 @@ fn mipmapped_menu_art_regrows_at_the_fixed_limit() {
     let mut cleared_pages = full_pages.clone();
     cleared_pages[UI_ART_SLOTS].fill(UiTexturePage::empty_server_image());
     let cleared = grown.replace_dynamic(cleared_pages.clone()).unwrap();
+    let rebased = cleared
+        .replace_static(cleared.pages()[..dynamic_start].to_vec(), [0; 32])
+        .unwrap();
     cleared_pages[UI_SHIELD_PAGE_OFFSET] = model;
-    assert!(matches!(
-        cleared.replace_dynamic(cleared_pages),
-        Err(UiRenderRejectReason::TextureByteLimitExceeded {
-            limit: MAX_UI_TEXTURE_BYTES,
-            ..
-        })
-    ));
-    assert_eq!(cleared.fixed_budget_bytes(), grown.fixed_budget_bytes());
-    assert_eq!(cleared.static_identity(), grown.static_identity());
-    assert_eq!(cleared.replace_dynamic(full_pages).unwrap(), grown);
+    for catalog in [cleared, rebased] {
+        assert!(matches!(
+            catalog.replace_dynamic(cleared_pages.clone()),
+            Err(UiRenderRejectReason::TextureByteLimitExceeded {
+                limit: MAX_UI_TEXTURE_BYTES,
+                ..
+            })
+        ));
+        assert_eq!(catalog.fixed_budget_bytes(), grown.fixed_budget_bytes());
+        assert_eq!(catalog.static_identity(), grown.static_identity());
+        assert_eq!(catalog.replace_dynamic(full_pages.clone()).unwrap(), grown);
+    }
 }
 
 /// Full server slots, full original sheets and full selected player art are all admitted
