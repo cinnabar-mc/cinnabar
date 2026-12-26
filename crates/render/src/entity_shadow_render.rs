@@ -143,6 +143,16 @@ fn shadows_uploaded(gpu: Option<Res<EntityShadowGpu>>) -> bool {
     gpu.is_some_and(|gpu| gpu.count != 0)
 }
 
+/// Only a visible shadow volume with a prepared depth binding can sample this view.
+pub(crate) fn reads_depth(world: &World, view: Entity) -> bool {
+    world
+        .get::<EntityShadowView>(view)
+        .is_some_and(|state| state.rect.is_some() && state.bind_group.is_some())
+        && world
+            .get_resource::<EntityShadowGpu>()
+            .is_some_and(|gpu| gpu.count != 0)
+}
+
 mod gpu;
 mod node;
 mod view;

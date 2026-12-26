@@ -50,8 +50,8 @@ use crate::chunk::*;
 use direct::{DirectOcclusion, direct_occlusion_supported, reset_direct_occlusion_frame};
 pub(in crate::chunk) use direct::{DirectOcclusionFrame, SkipOccludedTerrain};
 use model::STREAM_COUNT;
-pub(crate) use node::GpuCullLateLabel;
 pub(in crate::chunk) use node::{DrawGpuCulledCommands, draw_function_ids, install_commands};
+pub(crate) use node::{GpuCullLateLabel, direct_depth, late_depth};
 pub(in crate::chunk) use prepare::ChunkHiddenEntities;
 use prepare::{GpuCull, extract_hidden_chunks, prepare_gpu_cull, upload_gpu_cull};
 

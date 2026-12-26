@@ -5,19 +5,33 @@ use bevy::{
     core_pipeline::{Core3d, Core3dSystems},
     render::{
         render_phase::{DrawFunctionId, TrackedRenderPass},
-        render_resource::{RenderPassDescriptor, StoreOp},
+        render_resource::RenderPassDescriptor,
         renderer::RenderContext,
         view::ViewDepthStencilTexture,
     },
 };
 
 use super::{
-    GpuCull, GpuCullFrame, GpuCullSubmission,
+    DirectOcclusion, GpuCull, GpuCullFrame, GpuCullSubmission,
     model::{CullPhase, CullStream, STREAM_COUNT, args_region, count_index, region_draws},
 };
 use crate::chunk::*;
 use crate::gpu_timing::{SectionSpan, compute_pass_timestamps, within_span};
 use render_scene::RuntimeStage;
+
+/// A prepared late pass samples and then extends opaque depth.
+pub(crate) fn late_depth(world: &World, view: Entity) -> bool {
+    world
+        .get_resource::<GpuCull>()
+        .is_some_and(|cull| cull.prepared_view == Some(view))
+}
+
+/// Direct occlusion retains terrain depth for its visibility capture.
+pub(crate) fn direct_depth(world: &World, view: Entity) -> bool {
+    world
+        .get_resource::<DirectOcclusion>()
+        .is_some_and(|cull| cull.solid_order(view).is_some() || cull.occluder_order(view).is_some())
+}
 
 /// Draws one stream's compacted args for one phase of the GPU-culled view.
 pub(in crate::chunk) struct DrawGpuCulled<const STREAM: usize, const LATE: bool>;
@@ -235,9 +249,13 @@ pub(crate) fn late_cull(
         SectionSpan::claim(world, "late cull dispatch"),
         SectionSpan::claim(world, "late cull draws"),
     ];
-    let colour = scene_target.color_attachment(target, false);
     let raster_depth = crate::scene_sampling::view_depth(depth).clone();
-    let depth = depth.get_attachment(StoreOp::Store);
+    let (colour, depth) = scene_target.world_attachments(
+        target,
+        depth,
+        false,
+        crate::scene_target::WorldPass::LateCull,
+    );
     let timestamps = crate::gpu_timing::render_pass_timestamps(
         world,
         if cfg!(target_os = "macos") {

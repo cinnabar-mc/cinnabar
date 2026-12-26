@@ -82,6 +82,7 @@ impl SceneTarget {
             linear,
             format: target.main_texture_format(),
             main: Some(main),
+            frame: Default::default(),
             resolved: Default::default(),
             skipped_clear: Default::default(),
             pending: Default::default(),

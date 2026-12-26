@@ -105,7 +105,7 @@ mod markers;
 #[cfg(test)]
 pub(crate) use gpu_cull::app_tests::noop_render_plugin;
 pub(crate) use gpu_cull::direct::terrain_pass_draws_color;
-pub(crate) use gpu_cull::{GpuCullLateLabel, admit_depth_sampling};
+pub(crate) use gpu_cull::{GpuCullLateLabel, admit_depth_sampling, direct_depth, late_depth};
 
 pub(crate) mod pipeline;
 pub use pipeline::layouts::{minimum_vertex_storage_buffers, required_vertex_storage_buffers};

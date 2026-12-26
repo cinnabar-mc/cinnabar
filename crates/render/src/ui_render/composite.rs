@@ -309,59 +309,16 @@ struct RetainedLayer {
     uploaded: UiTiles,
 }
 
-/// Keeps the two scene orientations without retaining replaced views indefinitely.
-#[derive(Default)]
-struct CompositeBindings {
-    entries: Vec<([TextureViewId; 2], BindGroupLayoutId, BindGroup)>,
-    tiles: Option<Buffer>,
-}
-
-impl CompositeBindings {
-    /// Detached filter targets never enter a scene composite.
-    fn tiles(&self) -> &Buffer {
-        self.tiles.as_ref().expect("retained UI tile mask")
-    }
-
-    /// Reuses a binding until one source or its layout changes; at most two pairs stay resident.
-    fn get(
-        &mut self,
-        device: &RenderDevice,
-        layout: &BindGroupLayout,
-        sources: [&TextureView; 2],
-        live_scenes: [TextureViewId; 2],
-    ) -> BindGroup {
-        self.entries
-            .retain(|(views, _, _)| live_scenes.contains(&views[1]));
-        let key = sources.map(TextureView::id);
-        if let Some((_, _, group)) = self
-            .entries
-            .iter()
-            .find(|(views, id, _)| *views == key && *id == layout.id())
-        {
-            return group.clone();
-        }
-        let group = device.create_bind_group(
-            "UI composite bind group",
-            layout,
-            &BindGroupEntries::with_indices((
-                (0, sources[0]),
-                (1, sources[1]),
-                (TILE_BINDING, self.tiles().as_entire_binding()),
-            )),
-        );
-        if self.entries.len() == 2 {
-            self.entries.remove(0);
-        }
-        self.entries.push((key, layout.id(), group.clone()));
-        group
-    }
-}
+#[path = "composite/bindings.rs"]
+mod bindings;
+use bindings::CompositeBindings;
 
 /// Per-view layers kept across frames, unlike the frame-scoped texture cache.
 #[derive(Default, Resource)]
 pub(crate) struct UiLayerStore {
     device: Option<wgpu::Device>,
     views: HashMap<Entity, Vec<RetainedLayer>>,
+    planned: PlannedLayers,
     /// Extent and segment count whose rasters ran out of memory.
     failed: crate::gpu_allocation::FailedRequests<(Extent3d, usize)>,
 }
@@ -400,13 +357,13 @@ pub(crate) fn prepare_ui_layers(
     views: Query<LayerView>,
     gpu: Option<Res<UiGpu>>,
     profile: Option<Res<super::profile::UiProfile>>,
-    mut planned: bevy::prelude::Local<PlannedLayers>,
     mut frames: Query<&mut UiLayerTexture>,
 ) {
     let device = &uploads.device;
     let store = &mut *store;
     store.synchronize_device(device);
     store.retain_live_views(|view| views.contains(view));
+    let planned = &mut store.planned;
     let requested = gpu
         .as_ref()
         .filter(|gpu| gpu.accepted_revision.is_some())
@@ -498,10 +455,11 @@ pub(crate) fn prepare_ui_layers(
 /// The layer count planned for the last accepted batches, which the same batches would plan
 /// again.
 #[derive(Default)]
-pub(crate) struct PlannedLayers {
+struct PlannedLayers {
     /// Held weakly, so later batches never reuse its address.
     batches: Option<std::sync::Weak<[render_model::UiRenderBatch]>>,
     count: usize,
+    usage: sparse::BatchUse,
     coverage: Option<(Weak<UiRenderInput>, UiTiles)>,
 }
 
@@ -523,13 +481,16 @@ impl PlannedLayers {
         tiles
     }
 
-    /// How many rasters `batches`' screen passes use, planned once per distinct batch list.
-    fn layer_count(&mut self, batches: &Arc<[render_model::UiRenderBatch]>) -> usize {
-        if self
-            .batches
+    /// Weak ownership prevents address reuse while a plan is cached.
+    fn matches(&self, batches: &Arc<[UiRenderBatch]>) -> bool {
+        self.batches
             .as_ref()
             .is_some_and(|planned| std::ptr::addr_eq(planned.as_ptr(), Arc::as_ptr(batches)))
-        {
+    }
+
+    /// How many rasters `batches`' screen passes use, planned once per distinct batch list.
+    fn layer_count(&mut self, batches: &Arc<[UiRenderBatch]>) -> usize {
+        if self.matches(batches) {
             return self.count;
         }
         let screen: Vec<_> = batches
@@ -540,6 +501,7 @@ impl PlannedLayers {
             })
             .map(|(index, batch)| (index, batch, ()))
             .collect();
+        self.usage = sparse::BatchUse::new(batches);
         self.count = super::segments::plan_ui_passes(&screen, false).layer_count();
         self.batches = Some(Arc::downgrade(batches));
         self.count
@@ -651,10 +613,7 @@ fn retained_layer(device: &RenderDevice, size: Extent3d) -> Option<RetainedLayer
         texture,
         view,
         held: Arc::default(),
-        bindings: Arc::new(Mutex::new(CompositeBindings {
-            tiles: Some(tiles),
-            entries: Vec::new(),
-        })),
+        bindings: Arc::new(Mutex::new(CompositeBindings::retained(tiles))),
         uploaded: UiTiles::EMPTY,
     })
 }
@@ -664,6 +623,8 @@ pub(crate) struct UiCompositePipeline {
     pub(crate) layout: BindGroupLayoutDescriptor,
     variants: Variants<RenderPipeline, UiCompositeSpecializer>,
     clear: Option<CachedRenderPipelineId>,
+    sparse: std::sync::OnceLock<CachedRenderPipelineId>,
+    sparse_layout: BindGroupLayoutDescriptor,
 }
 
 struct UiCompositeSpecializer;
@@ -725,6 +686,20 @@ impl FromWorld for UiCompositePipeline {
             layout,
             variants: Variants::new(UiCompositeSpecializer, descriptor),
             clear: None,
+            sparse: default(),
+            sparse_layout: BindGroupLayoutDescriptor::new(
+                "sparse HUD",
+                &[
+                    BindGroupLayoutEntry {
+                        visibility: ShaderStages::VERTEX_FRAGMENT,
+                        ..texture(0)
+                    },
+                    BindGroupLayoutEntry {
+                        visibility: ShaderStages::VERTEX,
+                        ..TILE_LAYOUT
+                    },
+                ],
+            ),
         }
     }
 }
@@ -979,6 +954,8 @@ fn encode_composite<'c>(
 pub(crate) mod fused;
 #[path = "composite/output.rs"]
 pub(crate) mod output;
+#[path = "composite/sparse.rs"]
+pub(crate) mod sparse;
 
 #[cfg(test)]
 #[path = "composite_tests.rs"]
