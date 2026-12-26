@@ -1,9 +1,6 @@
 //! Terrain colliders kept between frames for a body that queries the blocks around it repeatedly.
 
-use std::{
-    ops::ControlFlow,
-    sync::{Arc, atomic::Ordering},
-};
+use std::{ops::ControlFlow, sync::Arc};
 
 use world::{ChunkCollisionRevision, ChunkStore};
 
@@ -144,7 +141,6 @@ impl PaletteWorld<'_> {
             && self.actor_colliders.is_none()
             && self.dimension_bottom.is_none()
             && self.read_observation.is_none()
-            && !self.pistons_settled.load(Ordering::Relaxed)
             && self.tick() == self.store.simulation_tick()
     }
 

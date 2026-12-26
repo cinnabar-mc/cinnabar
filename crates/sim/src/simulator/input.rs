@@ -43,6 +43,9 @@ pub struct MovementInput {
     /// Suppresses this tick's travel while jump state and block contacts still update.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_travel: bool,
+    /// A server move eased the body before this tick's travel, so no block nudges it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub eased: bool,
     /// Axes precede item and pose slowdown. False preserves historical
     /// already-processed input clamping; true retains partial-axis magnitude.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

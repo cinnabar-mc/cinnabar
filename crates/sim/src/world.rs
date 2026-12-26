@@ -27,7 +27,6 @@ pub use camera_collision::CameraShapeCache;
 pub use collider_cache::ColliderCache;
 pub use contracts::CollisionWorld;
 pub use flow::FlowBlockFacts;
-pub use pistons::PistonPush;
 pub use terrain::{
     TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry, TerrainSample,
     TerrainSampleError, TerrainSampler, TerrainShape, TerrainShapeBinding, TerrainShapeOverride,
@@ -563,7 +562,6 @@ pub struct PaletteWorld<'a> {
     unsupported_actor_selections: std::sync::atomic::AtomicU32,
     /// The client simulation tick whose piston arm progress the geometry shows.
     tick: std::sync::atomic::AtomicU64,
-    pistons_settled: std::sync::atomic::AtomicBool,
     pick_context: assets::block_shapes::PickContext,
     store: &'a ChunkStore,
     registry: &'a CollisionRegistry,
@@ -642,7 +640,6 @@ impl<'a> PaletteWorld<'a> {
             read_observation: None,
             unsupported_actor_selections: std::sync::atomic::AtomicU32::new(0),
             tick: std::sync::atomic::AtomicU64::new(store.simulation_tick()),
-            pistons_settled: std::sync::atomic::AtomicBool::new(false),
             pick_context,
             store,
             registry,
@@ -804,21 +801,13 @@ impl CollisionWorld for PaletteWorld<'_> {
 
     fn begin_tick(&self, tick: u64) {
         self.tick.store(tick, std::sync::atomic::Ordering::Relaxed);
-        self.pistons_settled
-            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
-    fn settle_pistons(&self) {
-        self.pistons_settled
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    fn piston_pushes(
+    fn moved_slime(
         &self,
         query: Aabb,
-        tick: u64,
-    ) -> Result<Option<CollisionQuery<Vec<PistonPush>>>, WorldQueryError> {
-        self.moved_pistons(query, tick).map(Some)
+    ) -> Result<Option<CollisionQuery<Vec<Aabb>>>, WorldQueryError> {
+        self.slime_moved_near(query).map(Some)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {

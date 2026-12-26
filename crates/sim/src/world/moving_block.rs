@@ -56,13 +56,7 @@ impl PaletteWorld<'_> {
     /// The local collision of the moving block at `position`, or `None` when its actor is
     /// absent or carries a block without collision.
     pub(super) fn moving_block_collision(&self, position: [i32; 3]) -> Option<Aabb> {
-        let settled = self
-            .pistons_settled
-            .load(std::sync::atomic::Ordering::Relaxed);
-        let block = self.moving_block(position, |motion| {
-            let step = motion.step_at(self.tick());
-            if settled { step.settled() } else { step }
-        })?;
+        let block = self.moving_block(position, |motion| motion.step_at(self.tick()))?;
         Some(block.collision())
     }
 

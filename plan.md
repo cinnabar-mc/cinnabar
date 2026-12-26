@@ -408,15 +408,15 @@ Movement and collision:
   outstanding.
 - Moves eject the player from overlapped blocks for two ticks, or push toward closest space under
   the server's flag. Only a teleport into one block has a retail packet comparison.
-- Recorded scenes that still differ: riding upward on a piston, a second sprint into a wall within
-  the server's round trip, and rideable mobs, whose movement is not predicted.
+- Recorded scenes that still differ: blocks a piston moves before the server's updates for them
+  arrive, a second sprint into a wall within the server's round trip, and rideable mobs, whose
+  movement is not predicted.
 - Lava's pull on a submerged player whose gravity the server cleared is unverified. Movement speed
   attributes above 32 are ignored to keep collision queries bounded; vanilla's limit is not
   confirmed.
 - Water currents: a custom block's `minecraft:liquid_detection` component is not read, and
   `red_shrub` is assumed to let water past like other plants.
-- Unverified: the tick a crawl resizes the player, and lifts by a piston whose arm block arrives a
-  tick after it moves.
+- Unverified: the tick a crawl resizes the player.
 - Missing: the sideways push of Education border blocks.
 - Outstanding: live strict-server acceptance of the surface-exit and wet-jump [sprint
   stops](docs/reference/swimming-trigger.md), and native rendered acceptance of server sprint resets

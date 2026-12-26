@@ -43,16 +43,6 @@ impl PistonStep {
     pub fn moved(self) -> bool {
         self.progress != self.last_progress
     }
-
-    /// The step a piston shows while it moves the actors in its way: native holds it at the
-    /// progress before the update.
-    #[must_use]
-    pub fn settled(self) -> Self {
-        Self {
-            last_progress: self.progress,
-            ..self
-        }
-    }
 }
 
 impl PistonMotion {

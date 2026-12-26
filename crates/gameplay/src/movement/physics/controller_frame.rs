@@ -109,7 +109,9 @@ impl ControllerFrame {
         if let Some(on_ground) = self.server_ground {
             state.on_ground = on_ground;
         }
-        if let Some(lerp) = self.movement_lerp.or(*movement_lerp) {
+        let lerp = self.movement_lerp.or(*movement_lerp);
+        input.eased = lerp.is_some_and(|lerp| lerp.moves());
+        if let Some(lerp) = lerp {
             *movement_lerp = lerp.step(state, &mut self.network_height);
         }
         input.no_clip = self.intent.no_clip;

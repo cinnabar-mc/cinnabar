@@ -95,7 +95,7 @@ pub(super) fn finish_tick(
     next.depenetration = next
         .depenetration
         .after_move(true, pushes_to_space || !entered.is_empty());
-    if !pushes_to_space {
+    if !pushes_to_space || input.eased {
         return Ok(());
     }
     let pushing = nearby

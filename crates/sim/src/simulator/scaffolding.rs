@@ -386,16 +386,11 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
         self.inner.begin_tick(tick);
     }
 
-    fn settle_pistons(&self) {
-        self.inner.settle_pistons();
-    }
-
-    fn piston_pushes(
+    fn moved_slime(
         &self,
         query: Aabb,
-        tick: u64,
-    ) -> Result<Option<CollisionQuery<Vec<crate::PistonPush>>>, WorldQueryError> {
-        self.inner.piston_pushes(query, tick)
+    ) -> Result<Option<CollisionQuery<Vec<Aabb>>>, WorldQueryError> {
+        self.inner.moved_slime(query)
     }
 
     fn actor_ejection_limit(&self, mover: crate::ActorMover, body: Aabb) -> [f32; 3] {

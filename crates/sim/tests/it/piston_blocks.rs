@@ -20,8 +20,6 @@ const UP: u8 = 1;
 const EAST: u8 = 4;
 const WEST: u8 = 5;
 const EXPANDING: i8 = 1;
-const EXPANDED: i8 = 2;
-const RETRACTING: i8 = 3;
 
 fn body_id(facing: u8) -> u32 {
     20 + u32::from(facing)

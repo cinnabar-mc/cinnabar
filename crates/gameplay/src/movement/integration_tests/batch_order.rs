@@ -261,3 +261,19 @@ fn an_impulse_for_the_newest_tick_replays_a_nearby_teleport() {
     tick_then_settle(&mut ticker, &mut physics, input, &WORLD);
     assert_ne!(physics.sample_at(104).unwrap().movement, [0.0; 3]);
 }
+
+/// Blocks nudge an embedded player only once a server move has finished easing it in.
+#[test]
+fn an_eased_player_is_not_nudged_out_of_blocks() {
+    let (mut physics, _) = walked_physics(0);
+    let sunk = [0.0, 0.5 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
+    assert!(physics.start_server_movement_lerp(sunk, true, Default::default(), &WORLD));
+    let input = MovementInput {
+        push_towards_closest_space: true,
+        ..Default::default()
+    };
+    for eased in [true, true, true, false] {
+        let frame = physics.advance(simulation_clock::TICK_DURATION, input, &WORLD);
+        assert_eq!(frame.samples[0].velocity[0] == 0.0, eased);
+    }
+}

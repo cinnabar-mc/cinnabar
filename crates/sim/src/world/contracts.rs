@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use super::{
     Aabb, ActorMover, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
     CollisionRegistryIdentity, CollisionSnapshot, DEFAULT_SURFACE_FRICTION, LenientCollisionBoxes,
-    LenientSkipCounts, PistonPush, ProvenancedCollider, SurfaceResponse, Vec3, WorldQueryError,
+    LenientSkipCounts, ProvenancedCollider, SurfaceResponse, Vec3, WorldQueryError,
 };
 
 pub trait CollisionWorld {
@@ -50,21 +50,16 @@ pub trait CollisionWorld {
         None
     }
 
-    /// Shows the world as the client simulation tick `tick` leaves it, so piston arms stand
+    /// Shows the world as the client simulation tick `tick` left it, so piston arms stand
     /// at that tick's progress. Worlds without tick-dependent geometry ignore it.
     fn begin_tick(&self, _tick: u64) {}
 
-    /// Holds every block a piston moves at the progress the shown tick reached, dropping where
-    /// the tick started, until [`Self::begin_tick`]. Pistons move actors in this state.
-    fn settle_pistons(&self) {}
-
-    /// Piston arms and the blocks they move that advance on the update of client simulation
-    /// tick `tick` and may meet `query`. Worlds without piston actors push nothing.
-    fn piston_pushes(
+    /// Where the slime blocks that pistons moved on the shown tick stand near `query`. Worlds
+    /// without piston actors move none.
+    fn moved_slime(
         &self,
         _query: Aabb,
-        _tick: u64,
-    ) -> Result<Option<CollisionQuery<Vec<PistonPush>>>, WorldQueryError> {
+    ) -> Result<Option<CollisionQuery<Vec<Aabb>>>, WorldQueryError> {
         Ok(None)
     }
 

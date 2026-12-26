@@ -171,7 +171,7 @@ impl Simulator {
         world: &impl CollisionWorld,
     ) -> Result<ControlledTickResult, SimulationError> {
         let rotation = [input.pitch_degrees as f32, input.yaw_degrees as f32];
-        // Arms stand where the preceding tick left them until this tick's update moves them.
+        // Vanilla moves pistons after its players, so this tick meets them where the last left them.
         world.begin_tick(state.tick);
         let start = state.climber;
         let mut next = state.clone();
@@ -206,7 +206,6 @@ impl Simulator {
             // `scaffolding::finish_tick`. Without a move request, there is no fall check.
             let output =
                 immobile::tick(state, input.travel(), controls, world.registry_identity())?;
-            world.begin_tick(state.tick);
             riptide::launch(state, input, false);
             riptide::settle(state, input.struck_mobs);
             return Ok(output);
@@ -227,14 +226,11 @@ impl Simulator {
             .checked_add(1)
             .ok_or(SimulationError::TickOverflow)?;
 
-        // Native `_moveCollidedEntitiesHelper` stops at an actor whose
-        // `canInteractWithOtherEntitiesInGame` is false, which for a player means a spectator.
-        let pushed = if input.spectator {
+        let bounced_by = if input.spectator {
             None
         } else {
-            piston::push(world, &mut next, input)?
+            piston::bounce(world, &mut next, input)?
         };
-        world.begin_tick(next.tick);
         let raised = raising_floor::lift(world, &mut next)?;
         if input.spectator {
             riptide::settle(&mut next, input.struck_mobs);
@@ -251,7 +247,7 @@ impl Simulator {
             next.moving_height(next.hitbox_height(input)),
             input.liquid_contact_height,
         )?;
-        for moved in [pushed, raised].into_iter().flatten() {
+        for moved in [bounced_by, raised].into_iter().flatten() {
             sampled.identity = sampled.identity.merge(&moved)?;
         }
         fall::sense_liquid(&mut next.fall_distance, &sampled.movement);

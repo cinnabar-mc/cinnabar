@@ -6,9 +6,7 @@ use std::{
 };
 
 use super::{ChunkStore, column_map::ColumnMap};
-use crate::{
-    BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, CollisionRevisionError, PistonMotion,
-};
+use crate::{BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, CollisionRevisionError};
 
 #[cfg(test)]
 mod tests;

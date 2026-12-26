@@ -328,13 +328,13 @@ fn a_retracting_arm_collides_where_each_tick_leaves_it() {
     assert_eq!(reach, [6.0, 5.5, 5.0, 5.0]);
 }
 
-/// Lets a player standing at `feet` settle, then reports `state` for the piston at
+/// Lets a player standing at `feet` settle, then extends the piston at
 /// [4, 4, 4] at the player's tick and returns the player's feet after each of `ticks` ticks.
 fn ride(
     store: &mut ChunkStore,
     registry: &CollisionRegistry,
     feet: Vec3,
-    state: i8,
+    input: MovementInput,
     ticks: usize,
 ) -> Vec<Vec3> {
     let mut player = PlayerState::new(feet);
@@ -352,46 +352,40 @@ fn ride(
         player.position
     );
     store.set_simulation_tick(player.tick).unwrap();
-    report_state(store, [4, 4, 4], state);
+    report_state(store, [4, 4, 4], EXPANDING);
     let world = PaletteWorld::for_movement(store, registry, 0);
     (0..ticks)
         .map(|_| {
             Simulator::default()
-                .tick(&mut player, MovementInput::default(), &world)
+                .tick(&mut player, input, &world)
                 .unwrap();
             player.position
         })
         .collect()
 }
 
-/// An extending upward arm lifts a player standing on its piston half a block per tick, as
-/// native `PistonBlockActor::_moveCollidedEntities` pushes actors out of the arm's cube.
+/// The server moves a player whom an arm lifts. The client itself never raises its own player.
 #[test]
-fn an_extending_arm_lifts_the_player_standing_on_it() {
+fn an_extending_arm_leaves_the_player_to_the_server() {
     let registry = registry();
     let mut store = store();
     piston(&mut store, [4, 4, 4], UP, Some(RETRACTED));
-    let feet: Vec<f64> = ride(
+    let feet = ride(
         &mut store,
         &registry,
         Vec3::new(4.5, 5.0, 4.5),
-        EXPANDING,
+        MovementInput {
+            push_towards_closest_space: true,
+            ..MovementInput::default()
+        },
         4,
-    )
-    .into_iter()
-    .map(|position| position.y)
-    .collect();
-    for (tick, (feet, expected)) in feet.iter().zip([5.5, 6.0, 6.0, 6.0]).enumerate() {
-        assert!(
-            (feet - expected).abs() < 1e-5,
-            "tick {tick}: feet at {feet}, expected {expected}"
-        );
-    }
+    );
+    assert!(feet.iter().all(|feet| feet.y <= 5.0), "{feet:?}");
 }
 
-/// An extending sideways arm pushes a player beside it out along its facing.
+/// An extending sideways arm ejects a player it overlaps along its facing.
 #[test]
-fn an_extending_sideways_arm_pushes_the_player_along_its_facing() {
+fn an_extending_sideways_arm_ejects_the_player_along_its_facing() {
     let registry = registry();
     let mut store = store();
     for x in 2..9 {
@@ -402,7 +396,7 @@ fn an_extending_sideways_arm_pushes_the_player_along_its_facing() {
         &mut store,
         &registry,
         Vec3::new(5.3, 4.0, 4.5),
-        EXPANDING,
+        MovementInput::default(),
         3,
     );
     let trailing = Aabb::player_at(*positions.last().unwrap()).min.x;
@@ -413,10 +407,10 @@ fn an_extending_sideways_arm_pushes_the_player_along_its_facing() {
     assert!(positions.iter().all(|position| position.y == 4.0));
 }
 
-/// Replay shows each retained tick's arm progress, so a correction reproduces the pushes
+/// Replay shows each retained tick's arm progress, so a correction reproduces the ejection
 /// that live prediction applied even after the world's clock moved on.
 #[test]
-fn replay_reproduces_the_pushes_of_each_retained_tick() {
+fn replay_reproduces_the_ejection_of_each_retained_tick() {
     let registry = registry();
     let mut store = store();
     for x in 2..9 {
