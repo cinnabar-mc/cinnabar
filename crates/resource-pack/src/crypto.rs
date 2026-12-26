@@ -24,8 +24,13 @@ impl ContentKey {
         if let Some(key) = bytes.get(..32) {
             return Some(Self(key.into()));
         }
+        Self::from_trimmed(bytes)
+    }
+
+    /// Plaintext indexes accept only complete AES keys after trimming ASCII whitespace.
+    fn from_trimmed(bytes: &[u8]) -> Option<Self> {
         let trimmed = bytes.trim_ascii();
-        matches!(trimmed.len(), 16 | 24).then(|| Self(trimmed.into()))
+        matches!(trimmed.len(), 16 | 24 | 32).then(|| Self(trimmed.into()))
     }
 
     /// Whether both keys decrypt identically; used only to compare admitted packs in memory.
@@ -222,12 +227,17 @@ pub(crate) fn contents_file_keys(
         return Err(AdmissionError::TooManyEntries);
     }
     let mut keys = HashMap::with_capacity(contents.content.len());
+    let parse_key = if encrypted {
+        ContentKey::new
+    } else {
+        ContentKey::from_trimmed
+    };
     for entry in contents.content {
-        let key = entry
+        let Some(key) = entry
             .key
             .as_deref()
-            .and_then(|key| ContentKey::new(key.as_bytes()));
-        let Some(key) = key else {
+            .and_then(|key| parse_key(key.as_bytes()))
+        else {
             continue;
         };
         if let Some(path) = canonical_path(entry.path.as_bytes()) {

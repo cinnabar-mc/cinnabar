@@ -29,6 +29,7 @@ use crate::{
 use crate::{PackRejection, ValidatedPackStack, fingerprint::ContentHash};
 
 const MAX_CONTENTS_INDEX_BYTES: u64 = 4 * 1024 * 1024;
+const CONTENTS_INDEX_NAME: &str = "contents.json";
 
 /// Validates one unencrypted archive under a nil identity; used by fuzzing.
 pub fn validate_archive_bytes(bytes: &[u8]) -> Result<(), AdmissionError> {
@@ -255,7 +256,7 @@ struct ArchiveIndex {
     zip: PackZip,
     physical: HashMap<Box<str>, EntryIndex>,
     containers: Vec<BrArchiveContainer>,
-    contents_paths: HashMap<String, Option<EntryIndex>>,
+    contents_paths: Vec<(Box<str>, Option<EntryIndex>)>,
     declared: u64,
     skipped: usize,
     archive_bytes: usize,
@@ -276,8 +277,7 @@ fn index_archive(
     let mut physical = HashMap::with_capacity(zip.len());
     let mut folded_seen = HashSet::with_capacity(zip.len());
     let mut containers = Vec::new();
-    // An unreadable index must retain its rejection instead of enabling plaintext fallback.
-    let mut contents_paths = HashMap::new();
+    let mut contents_paths = Vec::new();
     let (mut declared, mut skipped) = (0u64, 0usize);
     for archive_index in 0..zip.len() {
         let file = zip
@@ -288,18 +288,6 @@ fn index_archive(
             .filter(|total| *total <= MAX_DECLARED_BYTES_PER_PACK)
             .ok_or(AdmissionError::DeclaredSizeTooLarge)?;
         let path = canonical_path(file.name_raw());
-        let contents = path
-            .as_deref()
-            .filter(|path| {
-                path.rsplit('/')
-                    .next()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("contents.json"))
-            })
-            .map(|path| {
-                contents_paths
-                    .entry(path.to_ascii_lowercase())
-                    .or_insert(None)
-            });
         let usable = !file.is_dir()
             && is_regular_file(file.unix_mode())
             && !file.encrypted()
@@ -307,7 +295,23 @@ fn index_archive(
                 file.compression(),
                 CompressionMethod::Stored | CompressionMethod::Deflated
             );
+        let entry = || EntryIndex {
+            archive_index,
+            member: None,
+            uncompressed_size: file.size(),
+            key: None,
+            cached: files.entry(),
+        };
         match path {
+            Some(path)
+                if path
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(CONTENTS_INDEX_NAME)) =>
+            {
+                contents_paths.push((path, usable.then(entry)));
+                skipped += usize::from(!usable && !file.is_dir());
+            }
             Some(path) if usable && folded_seen.insert(path.to_ascii_lowercase()) => {
                 if brarchive_container(&path).is_some() {
                     containers.push(BrArchiveContainer {
@@ -317,17 +321,7 @@ fn index_archive(
                     });
                     continue;
                 }
-                let entry = EntryIndex {
-                    archive_index,
-                    member: None,
-                    uncompressed_size: file.size(),
-                    key: None,
-                    cached: files.entry(),
-                };
-                if let Some(index) = contents {
-                    *index = Some(entry.clone());
-                }
-                physical.insert(path, entry);
+                physical.insert(path, entry());
             }
             _ => skipped += usize::from(!file.is_dir()),
         }
@@ -359,17 +353,35 @@ fn admit_index(
         mut containers,
         contents_paths,
         declared,
-        skipped,
+        mut skipped,
         archive_bytes,
     } = indexed;
     let expected_entries = zip.len();
     let room = caches.room;
     room.check(expected_entries, declared)?;
     let root = pack_root(&physical);
-    let rooted: HashMap<Box<str>, EntryIndex> = physical
+    let mut rooted: HashMap<Box<str>, EntryIndex> = physical
         .into_iter()
         .filter_map(|(path, entry)| Some((path.strip_prefix(root.as_str())?.into(), entry)))
         .collect();
+    let mut contents_indexes = HashMap::new();
+    for (path, entry) in contents_paths {
+        // Match case within the mounted tree. Unreadable indexes still block plaintext fallback.
+        let Some(path) = path.strip_prefix(root.as_str()) else {
+            continue;
+        };
+        let index = contents_indexes
+            .entry(path.to_ascii_lowercase())
+            .or_insert(None);
+        if let Some(entry) = entry {
+            if index.is_some() {
+                skipped += 1;
+            } else {
+                *index = Some(entry.clone());
+                rooted.insert(path.into(), entry);
+            }
+        }
+    }
     let manifest_path = MANIFEST_NAMES
         .into_iter()
         .find(|path| rooted.contains_key(*path))
@@ -395,7 +407,7 @@ fn admit_index(
     let load_keys = |pack: &mut ValidatedPack, prefix: &str| {
         if let Some(pack_key) = &key
             && let Some(index) =
-                contents_paths.get(&format!("{root}{prefix}contents.json").to_ascii_lowercase())
+                contents_indexes.get(&format!("{prefix}{CONTENTS_INDEX_NAME}").to_ascii_lowercase())
         {
             read_file_keys(pack, index.as_ref(), pack_key)
         } else {
@@ -794,7 +806,7 @@ fn attach_file_keys(
             .copied()
     };
     for (path, entry) in rooted.iter_mut() {
-        if path.eq_ignore_ascii_case("contents.json") {
+        if path.eq_ignore_ascii_case(CONTENTS_INDEX_NAME) {
             continue;
         }
         entry.key = entry

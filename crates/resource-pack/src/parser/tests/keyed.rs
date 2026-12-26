@@ -247,6 +247,65 @@ fn advertised_key_does_not_bypass_bad_indexes_or_manifests() {
 }
 
 #[test]
+fn wrapped_plaintext_archive_ignores_index_outside_its_root() {
+    let manifest = manifest("");
+    let archive = zip_files(&[
+        ("bundle/contents.json", b"not an index"),
+        ("Bundle/manifest.json", manifest.as_bytes()),
+        ("Bundle/texts/en_US.lang", b"fixture.name=Plain resource"),
+    ]);
+    let (pack, _) = validate_archive_parts(
+        PACK_ID,
+        crate::manifest::Version([1, 2, 3]),
+        "",
+        archive,
+        ContentKey::new(b"0123456789abcdefghijklmnopqrstuv"),
+        None,
+    )
+    .unwrap();
+    assert!(pack.read_file("contents.json").unwrap().is_none());
+    assert_eq!(
+        pack.read_file("texts/en_US.lang").unwrap().as_deref(),
+        Some(b"fixture.name=Plain resource".as_slice()),
+    );
+}
+
+#[test]
+fn plaintext_index_trims_file_keys_without_truncating_them() {
+    const FILE_KEY: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz012345";
+    let manifest = manifest("");
+    let index = br#"{"content":[
+        {"path":"texts/en_US.lang","key":" abcdefghijklmnopqrstuvwxyz012345"},
+        {"path":"plain.txt","key":"abcdefghijklmnopqrstuvwxyz012345extra"}
+    ]}"#;
+    let mut lang = b"fixture.name=Readable".to_vec();
+    crate::crypto::tests::encrypt(FILE_KEY, &mut lang);
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        ("contents.json", index),
+        ("texts/en_US.lang", &lang),
+        ("plain.txt", b"read as stored"),
+    ]);
+    let (pack, _) = validate_archive_parts(
+        PACK_ID,
+        crate::manifest::Version([1, 2, 3]),
+        "",
+        archive,
+        ContentKey::new(b"0123456789abcdefghijklmnopqrstuv"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        pack.read_file("texts/en_US.lang").unwrap().as_deref(),
+        Some(b"fixture.name=Readable".as_slice()),
+    );
+    assert_eq!(
+        pack.read_file("plain.txt").unwrap().as_deref(),
+        Some(b"read as stored".as_slice()),
+    );
+}
+
+#[test]
 fn unusable_contents_index_is_not_treated_as_plaintext() {
     let manifest = manifest("");
     let mut archive = zip_files(&[
@@ -293,6 +352,8 @@ fn wrapped_archive_finds_mixed_case_index_and_only_mounts_selected_keys() {
     let mut data = b"readable".to_vec();
     encrypt(KEY, &mut data);
     let archive = zip_files(&[
+        ("WRAPPED/contents.json", b"malformed"),
+        ("WRAPPED/subpacks/high/contents.json", b"malformed"),
         ("wrapped/manifest.json", manifest.as_bytes()),
         ("./wrapped\\Contents.JSON", &index),
         ("wrapped/root.txt", &data),
