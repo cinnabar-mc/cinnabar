@@ -51,6 +51,33 @@ fn cinnabar_badge_display_is_independent_and_defaults_on() {
 }
 
 #[test]
+fn unastar_is_a_local_opt_in_under_general_advanced() {
+    let id = SettingId::ExperimentalUnastarServer;
+    assert_eq!(
+        SettingPanel::GeneralAdvanced.options().nth(2).unwrap().id,
+        id
+    );
+    assert!(id.definition().reset_group.is_empty());
+    let mut settings = SettingsOptions::default();
+    assert!(!settings.experimental_unastar_server());
+    assert!(settings.set(id.index(), 1));
+    let saved = serde_json::to_value(&settings).unwrap();
+    assert_eq!(saved["values"]["experimental_unastar_server"], 1);
+    let loaded = SettingsOptions::decode(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(loaded.experimental_unastar_server());
+    assert!(
+        loaded.encode_transfer().unwrap()["values"]
+            .get(id.name())
+            .is_none()
+    );
+    assert!(
+        !SettingsOptions::decode_transfer(&saved)
+            .unwrap()
+            .experimental_unastar_server()
+    );
+}
+
+#[test]
 fn registered_ids_keep_names_and_indices_unique_at_string_boundaries() {
     let mut names = BTreeSet::new();
     for (index, option) in SETTINGS_OPTIONS.iter().enumerate() {

@@ -3,6 +3,23 @@ use {
     launcher::local_worlds::model::{Input, Screen},
 };
 
+#[test]
+fn advanced_setting_switches_the_attached_managers_setup_policy() {
+    use crate::menu::MenuRuntime;
+    use launcher::menu::settings_options::SettingId;
+
+    let dir = tempfile::tempdir().unwrap();
+    let manager = launcher_host::local_worlds::open_store(dir.path().join("worlds")).unwrap();
+    let mut menu = MenuRuntime::new(true, 2, "Steve".into());
+    let mut worlds = LocalWorlds::default();
+    worlds.manager = Some(manager.clone());
+    for enabled in [false, true, false] {
+        menu.set_named_option(SettingId::ExperimentalUnastarServer, i32::from(enabled));
+        menu.sync_local_worlds(&mut worlds, false);
+        assert_eq!(manager.status().setup.is_none(), enabled);
+    }
+}
+
 /// Attaching the launcher loads its catalog and preferences without requesting a world start.
 #[test]
 fn attaching_never_requests_a_saved_world_start() {

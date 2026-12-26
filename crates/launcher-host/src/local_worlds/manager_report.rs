@@ -5,6 +5,7 @@ use launcher::local_worlds::world::{World, WorldStatus};
 
 use super::Manager;
 use crate::local_worlds::{lock, process::Instance};
+use std::sync::atomic::Ordering;
 
 impl Manager {
     /// The open world's lifecycle and the dedicated server's setup.
@@ -26,7 +27,9 @@ impl Manager {
                     .and_then(|instance| instance.max_players()),
             }
         };
-        if let Some(setup) = &self.inner.setup {
+        if !self.inner.use_unastar.load(Ordering::Relaxed)
+            && let Some(setup) = &self.inner.setup
+        {
             let (setup, unavailable) = setup.status();
             status.setup = Some(setup);
             status.backend_unavailable_reason = unavailable;
@@ -50,9 +53,10 @@ impl Manager {
                 name: world.name.clone(),
                 game_mode: world.game_mode,
                 backend: world.backend,
-                multiplayer_disabled: !world
-                    .options
-                    .enabled(launcher::local_worlds::options::WorldOption::Multiplayer),
+                multiplayer_disabled: life.unastar
+                    || !world
+                        .options
+                        .enabled(launcher::local_worlds::options::WorldOption::Multiplayer),
             }),
             target,
             error: life.failure.clone(),
@@ -60,8 +64,7 @@ impl Manager {
     }
 }
 
-/// Where the core dials the running BDS world: NetherNet, through its
-/// LAN advertisement when the server publishes one.
+/// The core dials NetherNet directly unless the server advertises over LAN.
 pub(super) fn target_for(world: &World, instance: &dyn Instance) -> LocalTarget {
     let address = instance.address().to_owned();
     match instance.lan_address() {

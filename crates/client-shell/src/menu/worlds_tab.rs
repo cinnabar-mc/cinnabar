@@ -37,6 +37,7 @@ pub(super) struct LocalWorldsUi {
     /// The world being joined, for the loading screen's connect stage.
     joining: Option<String>,
     world_id: Option<String>,
+    unastar: bool,
     /// The joined world runs on the dedicated server, which the core hosts for Xbox friends.
     hosted: bool,
     /// The open world's player limit, as its server reported it.
@@ -109,6 +110,7 @@ impl Default for LocalWorldsUi {
                 .collect(),
             joining: None,
             world_id: None,
+            unastar: false,
             hosted: false,
             max_players: None,
             editing: Default::default(),
@@ -120,11 +122,10 @@ impl Default for LocalWorldsUi {
 }
 
 impl MenuRuntime {
-    /// The local world the player is in, by id; `None` outside one.
+    /// The active BDS save whose thumbnail can be refreshed.
     #[must_use]
     pub fn playing_local_world(&self) -> Option<&str> {
-        self.play
-            .local_world_active
+        (self.play.local_world_active && !self.worlds.local_ui.unastar)
             .then_some(self.worlds.local_ui.world_id.as_deref())
             .flatten()
     }
@@ -170,6 +171,11 @@ impl MenuRuntime {
     /// Mirror the module's worlds and screens, forward presses and typed text, join a world
     /// that finished opening, and track whether a local-world session is live.
     pub fn sync_local_worlds(&mut self, worlds: &mut LocalWorlds, in_session: bool) {
+        worlds.set_use_unastar(
+            self.preferences
+                .settings_options
+                .experimental_unastar_server(),
+        );
         worlds.set_host(self.local_world_host());
         self.sync_storage_worlds(worlds);
         self.push_local_text(worlds);
@@ -199,9 +205,11 @@ impl MenuRuntime {
             view = worlds.menu().view();
         }
         if let Some(id) = worlds.take_ready() {
+            self.worlds.local_ui.unastar = worlds.unastar_active();
             let world = worlds.menu().worlds().iter().find(|world| world.id == id);
             let hosted = world.is_some_and(|world| {
                 world.backend == Backend::Bds
+                    && !self.worlds.local_ui.unastar
                     && world
                         .options
                         .enabled(launcher::local_worlds::options::WorldOption::Multiplayer)
@@ -218,7 +226,10 @@ impl MenuRuntime {
         self.finish_storage_world(view.screen);
         self.worlds.local_ui.view = view;
         let active = self.play.local_world_joined && (in_session || self.is_connecting());
-        self.sync_world_settings(worlds, active && in_session);
+        self.sync_world_settings(
+            worlds,
+            active && in_session && !self.worlds.local_ui.unastar,
+        );
         if active != self.play.local_world_active {
             self.play.local_world_active = active;
             if !active {

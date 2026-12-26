@@ -1,5 +1,8 @@
 use std::{
-    sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, TryLockError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -46,6 +49,7 @@ pub enum Host {
 pub(crate) struct Parts {
     pub store: Arc<Store>,
     pub runner: Option<Arc<dyn Runner>>,
+    pub unastar: Option<Arc<dyn Runner>>,
     /// The dedicated-server installer whose status is reported and whose EULA gates BDS worlds.
     pub setup: Option<Arc<Provisioner>>,
     pub stop_timeout: Duration,
@@ -60,6 +64,7 @@ impl Parts {
         Self {
             store,
             runner: None,
+            unastar: None,
             setup: None,
             stop_timeout: DEFAULT_STOP_TIMEOUT,
             runtime_wait: DEFAULT_RUNTIME_WAIT,
@@ -77,6 +82,8 @@ pub struct Manager {
 struct Inner {
     store: Arc<Store>,
     runner: Option<Arc<dyn Runner>>,
+    unastar: Option<Arc<dyn Runner>>,
+    use_unastar: AtomicBool,
     setup: Option<Arc<Provisioner>>,
     stop_timeout: Duration,
     runtime_wait: Duration,
@@ -102,6 +109,7 @@ struct Inner {
 #[derive(Default)]
 struct Life {
     state: WorldState,
+    unastar: bool,
     world: Option<World>,
     instance: Option<Arc<dyn Instance>>,
     failure: Option<String>,
@@ -146,6 +154,8 @@ impl Manager {
                 },
                 store: parts.store,
                 runner: parts.runner,
+                unastar: parts.unastar,
+                use_unastar: AtomicBool::new(false),
                 setup: parts.setup,
                 stop_timeout: parts.stop_timeout,
                 runtime_wait: parts.runtime_wait,
@@ -199,7 +209,19 @@ impl Manager {
         self.inner.store.save_thumbnail(id, image)
     }
 
-    /// Saves a BDS world after any runtime detection completes; unsupported hosts save nothing.
+    /// Selects the runner for subsequent opens and returns whether the selection changed.
+    pub fn set_use_unastar(&self, enabled: bool) -> bool {
+        let selected = &self.inner.use_unastar;
+        selected.load(Ordering::Relaxed) != enabled
+            && selected.swap(enabled, Ordering::Relaxed) != enabled
+    }
+
+    /// The current open keeps the runner it passed setup checks for.
+    pub fn unastar_active(&self) -> bool {
+        lock(&self.inner.life).unastar
+    }
+
+    /// Saves a BDS world after any required runtime detection completes.
     /// A world whose packs cannot be installed is not kept.
     pub fn create(&self, world: &NewWorld) -> Result<World, WorldError> {
         let mut world = world.clone();
@@ -248,6 +270,9 @@ impl Manager {
     fn creatable_backend(&self, requested: Option<Backend>) -> Result<Backend, WorldError> {
         if requested == Some(Backend::LegacyDragonfly) {
             return Err(WorldError::LegacyWorld);
+        }
+        if self.inner.use_unastar.load(Ordering::Relaxed) {
+            return Ok(Backend::Bds);
         }
         if let Some(setup) = &self.inner.setup
             && !setup.await_runtime(self.inner.runtime_wait)
@@ -475,6 +500,7 @@ impl Manager {
     /// Applies `update`, re-probing Docker first when asked, and returns the saved preferences.
     pub fn prefs(&self, update: PrefsUpdate) -> Result<Prefs, WorldError> {
         if update.redetect
+            && !self.inner.use_unastar.load(Ordering::Relaxed)
             && let Some(setup) = &self.inner.setup
         {
             setup.redetect();
@@ -505,7 +531,11 @@ impl Manager {
         if world.backend == Backend::LegacyDragonfly {
             return Err(WorldError::LegacyWorld);
         }
-        {
+        let unastar = self.inner.use_unastar.load(Ordering::Relaxed);
+        let dir = if unastar {
+            // Both servers create a db/ folder. Keep experimental writes out of the BDS level.
+            dir.join("unastar")
+        } else {
             let setup = self
                 .inner
                 .setup
@@ -519,7 +549,8 @@ impl Manager {
             if !setup.eula_accepted {
                 return Err(WorldError::EulaRequired);
             }
-        }
+            dir
+        };
         let (handle, cancel) = cancel_pair();
         let (start_running, start_done) = crossbeam_channel::bounded::<()>(0);
         life.retiring.retain(|retiring| !retiring.done());
@@ -531,6 +562,7 @@ impl Manager {
         life.generation += 1;
         life.live_applied = None;
         let generation = life.generation;
+        life.unastar = unastar;
         life.world = Some(world.clone());
         life.instance = None;
         life.failure = None;
@@ -546,7 +578,7 @@ impl Manager {
             local_terrain: self.inner.local_terrain.clone(),
         };
         let started = self.background(move |manager| {
-            manager.start(&spec, &cancel, generation, after);
+            manager.start(&spec, &cancel, generation, after, unastar);
             drop(start_running);
         });
         if !started {
@@ -557,7 +589,14 @@ impl Manager {
     }
 
     /// Starts `spec`'s server once every server in `after` has finished stopping.
-    fn start(&self, spec: &StartSpec, cancel: &Cancel, generation: u64, after: Vec<Receiver<()>>) {
+    fn start(
+        &self,
+        spec: &StartSpec,
+        cancel: &Cancel,
+        generation: u64,
+        after: Vec<Receiver<()>>,
+        unastar: bool,
+    ) {
         for retiring in after {
             let cancelled = crossbeam_channel::select! {
                 recv(retiring) -> _ => false,
@@ -567,11 +606,12 @@ impl Manager {
                 break;
             }
         }
-        let grant = self
-            .inner
-            .runner
-            .as_ref()
-            .map_or(HostGrant::None, |runner| runner.host_grant());
+        let runner = if unastar {
+            self.inner.unastar.as_deref()
+        } else {
+            self.inner.runner.as_deref()
+        };
+        let grant = runner.map_or(HostGrant::None, Runner::host_grant);
         // Set before launch, so a new world's creation run counts against the host's wait.
         let host_deadline = Instant::now() + self.inner.host_wait;
         let host_xuid = match grant {
@@ -595,10 +635,7 @@ impl Manager {
                         host_xuid: host_xuid.clone(),
                         local_terrain: spec.local_terrain.clone(),
                     };
-                    let started = self
-                        .inner
-                        .runner
-                        .as_ref()
+                    let started = runner
                         .ok_or(WorldError::BackendUnavailable)
                         .and_then(|runner| runner.start(&fresh, cancel));
                     fresh_world = Some(fresh.world);
@@ -641,7 +678,8 @@ impl Manager {
         self.set_state(&mut life, WorldState::Running);
         drop(host_guard);
         drop(life);
-        if let Err(error) = self.inner.store.touch(&spec.world.id, &applied) {
+        // Only BDS applies the pending level.dat edits and creation options.
+        if !unastar && let Err(error) = self.inner.store.touch(&spec.world.id, &applied) {
             tracing::warn!("record when {} was last played: {error}", spec.world.id);
         }
         let watched = Arc::clone(&instance);
