@@ -632,10 +632,11 @@ fn resident_player_renderers_resolve_trimmed_base_and_pack_armor() {
 
 #[test]
 fn hud_pet_skips_owner_hit_overlay() {
+    use crate::ui_runtime::presentation::menu_artwork::{ArtworkSet, cosmetic_requests};
+
     let (mut presentation, mut stream) = fixture();
     let pet = hats::fixture::shoulder_parrot();
-    presentation.set_preview_cosmetics(&[pet]);
-    presentation.menu.menu_artwork_loader.wait();
+    presentation.preview.menu_preview_model.cosmetics = vec![pet];
     stream
         .submit(
             2,
@@ -647,6 +648,18 @@ fn hud_pet_skips_owner_hit_overlay() {
         )
         .unwrap();
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
+    presentation.menu.menu_artwork_loader.request(ArtworkSet {
+        cosmetics: cosmetic_requests::requested(
+            &presentation.preview.menu_preview_model.cosmetics,
+            &[],
+            false,
+        ),
+        ..Default::default()
+    });
+    let texture_key = pet.texture_key();
+    assert!(presentation.menu_artwork_icon(&texture_key).is_none());
+    presentation.finish_menu_artwork();
+    assert!(presentation.menu_artwork_icon(&texture_key).is_some());
     let mesh = presentation
         .hud_player_mesh([None, None], |_, _, _, _| true)
         .unwrap();
