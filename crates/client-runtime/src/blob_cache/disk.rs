@@ -52,9 +52,11 @@ struct Mailbox {
 }
 
 impl Mailbox {
-    /// Leaves bursts queued in arrival order so demand reads can run between commits.
+    /// Lets reads run between commits until shutdown, when one commit drains the queue.
     fn take_writes(&mut self) -> HashMap<u64, (Arc<[u8]>, u64)> {
-        if self.writes.len() <= WRITE_BATCH_ENTRIES && self.queued_bytes <= WRITE_BATCH_BYTES {
+        if self.stopping
+            || (self.writes.len() <= WRITE_BATCH_ENTRIES && self.queued_bytes <= WRITE_BATCH_BYTES)
+        {
             self.queued_bytes = 0;
             self.write_order.clear();
             return std::mem::take(&mut self.writes);

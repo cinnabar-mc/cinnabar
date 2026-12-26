@@ -531,7 +531,8 @@ fn blob_cache_queues_bursts_and_keeps_later_touches_across_batches() {
     }
     let last = (MAX_QUEUED_ENTRIES - 1) as u64;
     disk.touch(&[last]);
-    let mut mailbox = disk.shared.mailbox.lock().unwrap();
+    let shared = disk.shared.clone();
+    let mut mailbox = shared.mailbox.lock().unwrap();
     assert_eq!(mailbox.writes.len(), MAX_QUEUED_ENTRIES);
     let first = mailbox.take_writes();
     assert_eq!(first.len(), WRITE_BATCH_ENTRIES);
@@ -541,9 +542,13 @@ fn blob_cache_queues_bursts_and_keeps_later_touches_across_batches() {
         MAX_QUEUED_ENTRIES - WRITE_BATCH_ENTRIES
     );
     assert_eq!(mailbox.writes[&last].1, mailbox.clock);
-    while !mailbox.writes.is_empty() {
-        assert!(!mailbox.take_writes().is_empty());
-    }
+    drop(mailbox);
+    drop(disk);
+    let mut mailbox = shared.mailbox.lock().unwrap();
+    let remaining = mailbox.take_writes();
+    assert_eq!(remaining.len(), MAX_QUEUED_ENTRIES - WRITE_BATCH_ENTRIES);
+    assert_eq!(remaining[&last].1, mailbox.clock);
+    assert!(mailbox.writes.is_empty());
     assert!(mailbox.write_order.is_empty());
     assert_eq!(mailbox.queued_bytes, 0);
 }

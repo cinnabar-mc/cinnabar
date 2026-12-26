@@ -1,6 +1,8 @@
 use super::{BlockIds, Reader, SubChunk};
-use arc_swap::ArcSwapOption;
-use std::{any::Any, sync::Arc};
+use std::{
+    any::Any,
+    sync::{Arc, Mutex},
+};
 use xxhash_rust::xxh3::xxh3_128;
 
 pub(super) struct InlinePayload {
@@ -12,19 +14,34 @@ pub(super) struct InlinePayload {
 
 /// A cache update never changes block values or the section's shared Arc identity.
 #[derive(Debug, Default)]
-pub(super) struct InlinePayloadCache(ArcSwapOption<InlinePayload>);
+pub(super) struct InlinePayloadCache(Mutex<Option<Arc<InlinePayload>>>);
 
 impl Clone for InlinePayloadCache {
     /// Clones the identity into an independent cache so mutations cannot invalidate older snapshots.
     fn clone(&self) -> Self {
-        Self(ArcSwapOption::from(self.0.load_full()))
+        Self(Mutex::new(self.snapshot()))
     }
 }
 
 impl InlinePayloadCache {
+    /// Releases the lock before registry checks and hashing.
+    fn snapshot(&self) -> Option<Arc<InlinePayload>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Keeps the resident section shared when only its wire encoding changed.
+    fn replace(&self, payload: Option<Arc<InlinePayload>>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = payload;
+    }
+
+    /// Decoding and block edits already have exclusive access.
+    fn slot(&mut self) -> &mut Option<Arc<InlinePayload>> {
+        self.0.get_mut().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Clears only the exclusively owned section before mutation.
     pub(super) fn clear(&mut self) {
-        *self = Self::default();
+        *self.slot() = None;
     }
 }
 
@@ -48,8 +65,7 @@ impl SubChunk {
         ids: &dyn BlockIds,
         slot_y: i32,
     ) -> bool {
-        let snapshot = self.inline_payload.0.load();
-        let Some(payload) = snapshot.as_ref() else {
+        let Some(payload) = self.inline_payload.snapshot() else {
             return false;
         };
         if payload
@@ -72,8 +88,7 @@ impl SubChunk {
     /// Transfers a freshly decoded wire identity when equal block values keep the resident Arc.
     pub(crate) fn retain_inline_identity_from(&self, decoded: &Self) {
         self.inline_payload
-            .0
-            .store(decoded.inline_payload.0.load_full());
+            .replace(decoded.inline_payload.snapshot());
     }
 
     /// Retains the consumed byte length, digest, wire Y, and registry identity after a complete decode.
@@ -96,8 +111,7 @@ impl SubChunk {
                 y_index: section.y_index(),
                 context: Arc::clone(context),
             };
-            section.inline_payload =
-                InlinePayloadCache(ArcSwapOption::from(Some(Arc::new(payload))));
+            *section.inline_payload.slot() = Some(Arc::new(payload));
         }
         section
     }

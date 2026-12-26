@@ -14,7 +14,6 @@ runtime-profile = []
 benchmark-mimalloc = ["runtime-profile"]
 
 [dependencies]
-arc-swap = "1.9"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 block-transform = { path = "../block-transform" }
 sha2.workspace = true

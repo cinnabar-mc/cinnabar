@@ -99,11 +99,10 @@ fn service(
                     .unwrap_or_else(|e| e.into_inner());
                 continue;
             }
-            let writes = mailbox.take_writes();
             (
-                writes,
+                mailbox.take_writes(),
                 std::mem::take(&mut mailbox.touches),
-                mailbox.stopping && mailbox.writes.is_empty(),
+                mailbox.stopping,
             )
         };
         if !writes.is_empty() || !touches.is_empty() {
