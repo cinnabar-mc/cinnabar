@@ -67,6 +67,7 @@ pub struct ValidatedPack {
     pub(crate) archive_bytes: usize,
     pub(crate) declared_bytes: u64,
     pub(crate) zip: PackZip,
+    pub(crate) compile_identity: Arc<OnceLock<[u8; 32]>>,
     pub(crate) content_hash: Arc<crate::fingerprint::ContentHash>,
     pub(crate) reads: Arc<ReadCache>,
     /// Bounded inflated container blocks shared by their member entries.
@@ -220,6 +221,12 @@ impl ValidatedPack {
         path: &str,
         limit: u64,
     ) -> Result<Option<Box<[u8]>>, AdmissionError> {
+        self.read_shared(path, limit)
+            .map(|bytes| bytes.map(|bytes| Box::from(bytes.as_ref())))
+    }
+
+    /// Shares the verified plaintext while enforcing the caller's limit even on a cache hit.
+    pub fn read_shared(&self, path: &str, limit: u64) -> Result<Option<Arc<[u8]>>, AdmissionError> {
         let Some(entry) = self.entry(path) else {
             return Ok(None);
         };
@@ -228,7 +235,7 @@ impl ValidatedPack {
         }
         self.reads
             .read(&entry.cached, || self.read_uncached(path, entry, limit))
-            .map(|bytes| Some(bytes.as_ref().clone()))
+            .map(Some)
     }
 
     /// Hashes the same bounded plaintext returned by a file read, retaining the hash
@@ -260,17 +267,23 @@ impl ValidatedPack {
         let Some(key) = entry.key.map(|index| &self.keys[index]) else {
             return Ok(raw);
         };
-        let mut decrypted = raw.to_vec();
-        key.decrypt(&mut decrypted);
+
         // Some packs list a key for a file stored as plaintext; for JSON keep
         // whichever side parses.
         let is_json = path
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("json"));
-        if is_json && validate_jsonc(&decrypted).is_err() && validate_jsonc(&raw).is_ok() {
+        if !is_json {
+            let mut decrypted = raw;
+            key.decrypt(&mut decrypted);
+            return Ok(decrypted);
+        }
+        let mut decrypted = raw.clone();
+        key.decrypt(&mut decrypted);
+        if validate_jsonc(&decrypted).is_err() && validate_jsonc(&raw).is_ok() {
             return Ok(raw);
         }
-        Ok(decrypted.into_boxed_slice())
+        Ok(decrypted)
     }
 
     /// Borrows logical paths in deterministic lexical order, including their original case.

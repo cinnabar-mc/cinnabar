@@ -1,7 +1,7 @@
 use redb::StorageBackend;
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, Seek, SeekFrom, Write},
     path::Path,
     sync::Mutex,
 };
@@ -10,6 +10,8 @@ use std::{
 #[derive(Debug)]
 pub(super) struct CappedFile {
     file: Mutex<File>,
+    #[cfg(unix)]
+    reader: File,
     cap: u64,
 }
 
@@ -27,6 +29,8 @@ impl CappedFile {
             return Err(io::Error::other("blob cache file exceeds its byte limit"));
         }
         Ok(Self {
+            #[cfg(unix)]
+            reader: file.try_clone()?,
             file: Mutex::new(file),
             cap,
         })
@@ -69,12 +73,21 @@ impl StorageBackend for CappedFile {
             .map(|m| m.len())
     }
 
-    /// Reads only on the cache worker, using one file cursor protected from concurrent access.
+    /// Positional reads let independent page faults overlap without moving the writer cursor.
     fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
         self.check_end(offset, out.len())?;
-        let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(out)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            self.reader.read_exact_at(out, offset)
+        }
+        #[cfg(not(unix))]
+        {
+            use std::io::Read;
+            let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(out)
+        }
     }
 
     /// Enforces the physical byte cap even during a transaction or database growth.

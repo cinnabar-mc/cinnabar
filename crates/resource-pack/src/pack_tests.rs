@@ -546,8 +546,12 @@ fn keyed_jsonc_reads_keep_the_previous_plaintext_selection() {
 fn compile_identity_tracks_admitted_paths_and_is_stable_across_admissions() {
     let bytes = zip_files(&[("a.txt", b"a"), ("b.txt", b"b")]);
     let original = admit(bytes.clone(), "", None);
+    let clone = original.clone();
+    assert!(clone.compile_identity.get().is_none());
+    let identity = original.compile_identity();
+    assert_eq!(clone.compile_identity.get(), Some(&identity));
+    assert_eq!(identity, admit(bytes.clone(), "", None).compile_identity());
     let mut changed = admit(bytes.clone(), "", None);
-    assert_eq!(original.compile_identity(), changed.compile_identity());
     changed.files.remove("a.txt");
     assert_ne!(original.compile_identity(), changed.compile_identity());
     let mut reordered = admit(bytes, "", None);
@@ -690,4 +694,23 @@ fn an_encrypted_offer_keeps_the_servers_copy() {
     let composed = ValidatedPackStack::compose_session(&player, &server).unwrap();
     assert_eq!(composed.packs().len(), 2);
     assert!(!composed.packs()[1].contains("a.txt"));
+}
+
+#[test]
+fn bounded_shared_reads_alias_without_hashing_until_requested() {
+    let pack = admit(zip_files(&[("a.txt", b"shared")]), "", None);
+    let entry = &pack.files["a.txt"].cached;
+    let a = pack.read_shared("a.txt", 6).unwrap().unwrap();
+    let b = pack.clone().read_shared("A.TXT", 6).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&a, &b));
+    assert_eq!(
+        pack.read_shared("a.txt", 5),
+        Err(AdmissionError::FileTooLarge)
+    );
+    assert!(entry.fingerprint.get().is_none());
+    let digest = pack
+        .file_fingerprint_with_limit("a.txt", 6)
+        .unwrap()
+        .unwrap();
+    assert_eq!(entry.fingerprint.get(), Some(&Ok(digest)));
 }

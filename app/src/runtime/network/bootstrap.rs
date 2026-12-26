@@ -184,6 +184,7 @@ pub(super) fn apply(
     }
     if let Some(mut reload) = pack_reload {
         reload.begin_session(session_generation, &packs);
+        reload.adopt_join(&packs, &registries.assets);
     }
     resource_pack_admission.replace_for_generation(
         session_generation,

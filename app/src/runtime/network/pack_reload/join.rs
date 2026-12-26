@@ -1,0 +1,276 @@
+//! Startup carriers and a single-use environment handoff for the current player stack.
+use super::*;
+use client_presentation::presentation::equipment::BlockItemPreparer;
+use pack_runtime::reload_diff::{Dependencies, Subscriber};
+
+#[derive(Clone)]
+pub(crate) struct JoinLayers {
+    pub(crate) stack: Arc<ValidatedPackStack>,
+    carriers: Option<Arc<Carriers>>,
+}
+
+struct Carriers {
+    assets: Arc<assets::RuntimeAssets>,
+    environment: EnvironmentBase,
+    blocks: Option<BlockItemPreparer>,
+    has_equipment: bool,
+    ready: Mutex<Option<Joined>>,
+}
+
+struct Joined {
+    generation: u64,
+    dependencies: std::sync::Weak<Dependencies>,
+    environment: PreparedEnvironment,
+    assets: std::sync::Weak<assets::RuntimeAssets>,
+    compiled_under: resource_packs::reuse::CompileEnvironment,
+    elapsed: Duration,
+}
+
+impl std::fmt::Debug for JoinLayers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JoinLayers")
+            .field("stack", &self.stack)
+            .finish_non_exhaustive()
+    }
+}
+
+impl JoinLayers {
+    /// A new selection cannot adopt work from the previous selection.
+    pub(crate) fn new(stack: Arc<ValidatedPackStack>) -> Self {
+        Self {
+            stack,
+            carriers: None,
+        }
+    }
+
+    /// Captures the immutable startup resources once they are installed.
+    pub(super) fn capture(
+        &mut self,
+        assets: &Arc<assets::RuntimeAssets>,
+        environment: &EnvironmentPublication<'_>,
+        equipment: Option<&client_presentation::presentation::equipment::EquipmentRuntime>,
+    ) {
+        if self.carriers.as_ref().is_some_and(|base| {
+            Arc::ptr_eq(&base.assets, assets) && base.has_equipment == equipment.is_some()
+        }) {
+            return;
+        }
+        if let Some(environment) = environment.base() {
+            self.carriers = Some(Arc::new(Carriers {
+                assets: Arc::clone(assets),
+                environment,
+                has_equipment: equipment.is_some(),
+                blocks: equipment.and_then(|equipment| equipment.block_item_preparer()),
+                ready: Mutex::default(),
+            }));
+        }
+    }
+
+    /// Finishes the terrain overlay before registry preparation selects the session carrier.
+    pub(crate) fn prepare(
+        &self,
+        packs: &mut PackApplication,
+        context: &CompileContext,
+    ) -> Option<PreparedEnvironment> {
+        let base = self.carriers.as_ref()?;
+        let PackAdmission::Validated(stack) = &packs.admission else {
+            return None;
+        };
+        // A failed composition leaves the server alone in both fields. Reload reports the error.
+        if matches!(&packs.server, PackAdmission::Validated(server) if Arc::ptr_eq(stack, server)) {
+            return None;
+        }
+        let stack = Arc::clone(stack);
+        let view = resource_pack::LayeredPackView::new(stack.clone());
+        let (environment, ()) = parallel(
+            || {
+                prepare_environment(
+                    &view,
+                    &base.environment,
+                    context.vanilla_refs.as_deref(),
+                    true,
+                    true,
+                )
+            },
+            || prepare_biomes(packs, &stack, &base.assets),
+        );
+        Arc::make_mut(&mut packs.dependencies).extend(environment.dependencies.clone());
+        packs.terrain_identity = resource_packs::terrain_identity(&stack, &packs.dependencies);
+        Some(environment)
+    }
+
+    /// Keeps the environment only for this bootstrap's exact dependencies and asset allocation.
+    pub(crate) fn finish(
+        &self,
+        packs: &mut PackApplication,
+        generation: u64,
+        current: Option<&render_model::ActorArtworkPages>,
+        environment: PreparedEnvironment,
+        compiled_under: resource_packs::reuse::CompileEnvironment,
+        started: Instant,
+    ) {
+        let base = self.carriers.as_ref().expect("prepared join");
+        let assets = &packs
+            .registries
+            .as_ref()
+            .expect("prepared registries")
+            .assets;
+        let weak = Arc::downgrade(assets);
+        if let Some(blocks) = base
+            .blocks
+            .as_ref()
+            .and_then(|preparer| preparer.prepare(assets))
+        {
+            let artwork = current.map(|art| {
+                resource_packs::entity_artwork_base(art, packs.entity_artwork.as_deref()).clone()
+            });
+            packs.prepare_actor_artwork(artwork.as_ref(), Some(blocks));
+        }
+        let mut ready = base.ready.lock().unwrap_or_else(|error| error.into_inner());
+        if ready
+            .as_ref()
+            .is_none_or(|previous| previous.generation <= generation)
+        {
+            *ready = Some(Joined {
+                generation,
+                dependencies: Arc::downgrade(&packs.dependencies),
+                environment,
+                assets: weak,
+                compiled_under,
+                elapsed: started.elapsed(),
+            });
+        }
+    }
+}
+
+impl PackReload {
+    /// Publishes the remaining join resources through the usual atomic publication boundary.
+    pub(crate) fn adopt_join(
+        &mut self,
+        packs: &PackApplication,
+        assets: &Arc<assets::RuntimeAssets>,
+    ) {
+        let Some(base) = self.globals.carriers.as_ref() else {
+            return;
+        };
+        let Some(result) = base
+            .ready
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        else {
+            return;
+        };
+        if result.generation != self.scope.generation()
+            || !result
+                .dependencies
+                .ptr_eq(&Arc::downgrade(&packs.dependencies))
+            || !result.assets.ptr_eq(&Arc::downgrade(assets))
+            || result.compiled_under
+                != resource_packs::reuse::CompileEnvironment::current(&self.entity_context)
+        {
+            client_runtime::session::release_off_frame(result);
+            return;
+        }
+        self.geometry = Default::default();
+        self.await_gpu(Box::new(Prepared {
+            ticket: self.ticket(),
+            application: packs.clone(),
+            assets: Arc::clone(assets),
+            environment: Some(result.environment),
+            elapsed: result.elapsed,
+        }));
+    }
+}
+
+/// Tracks biome reads alongside block reads for subsequent incremental reloads.
+pub(super) fn prepare_biomes(
+    application: &mut PackApplication,
+    stack: &Arc<ValidatedPackStack>,
+    base: &assets::RuntimeAssets,
+) {
+    let _zone = bevy::log::info_span!("pack_apply.biome_overlay").entered();
+    let mut biome_overlay = assets::BlockOverlay::default();
+    let biome_view = resource_pack::LayeredPackView::tracked(stack.clone());
+    apply_biome_overlay(&biome_view, base, &mut biome_overlay);
+    Arc::make_mut(&mut application.dependencies)
+        .entry(Subscriber::Blocks)
+        .or_default()
+        .extend(biome_view.dependencies().expect("tracked view").snapshot());
+    if biome_overlay.biomes.is_some() {
+        let overlay = application.block_overlay.get_or_insert_with(|| {
+            Arc::new(block_overlay::CompiledBlockOverlay {
+                overlay: assets::BlockOverlay {
+                    base_texture_pages: base.texture_pages().len() as u32,
+                    ..Default::default()
+                },
+                gaps: Default::default(),
+                vanilla_carried: Vec::new(),
+            })
+        });
+        Arc::make_mut(overlay).overlay.biomes = biome_overlay.biomes;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::network::session::Preparation;
+    use client_packs::test_support::{archive, overlay_cache, registry_base};
+    use simulation_clock::identity::SessionGeneration;
+
+    #[test]
+    fn join_hands_off_environment_and_the_exact_registry_carrier_once() {
+        let _guard = overlay_cache();
+        for stale in [false, true] {
+            let mut reload = PackReload::default();
+            reload.globals.carriers = Some(Arc::new(Carriers {
+                assets: Arc::new(assets::RuntimeAssets::diagnostic()),
+                environment: EnvironmentBase::new(Default::default(), None, Default::default()),
+                blocks: None,
+                has_equipment: false,
+                ready: Mutex::default(),
+            }));
+            let preparation = Preparation {
+                registry_base: registry_base(),
+                session_generation: SessionGeneration::new(3),
+                globals: Some(reload.globals.clone()),
+                actor_artwork: None,
+                ui_catalog: None,
+                entity_context: CompileContext::default(),
+                physical_memory_bytes: u64::MAX,
+            };
+            let handoff = protocol::ResourcePackHandoff::from_archives(vec![archive(
+                0x659,
+                &[("texts/en_US.lang", b"test.join=ok")],
+            )]);
+            let mut packs = preparation
+                .run(handoff, &protocol::GameData::default(), &|| false)
+                .unwrap()
+                .unwrap()
+                .packs;
+            let registries = packs.registries.take().unwrap();
+            for subscriber in [
+                Subscriber::Atmosphere,
+                Subscriber::Particles,
+                Subscriber::Blocks,
+            ] {
+                assert!(packs.dependencies.contains_key(&subscriber));
+            }
+            if stale {
+                reload.request_globals(empty_stack());
+            }
+            reload.begin_session(3, &packs);
+            reload.adopt_join(&packs, &registries.assets);
+            if !stale {
+                let Some(Finished::Ready(prepared)) = reload.take_result() else {
+                    panic!("missing join resources")
+                };
+                assert!(prepared.environment.is_some());
+                assert!(Arc::ptr_eq(&prepared.assets, &registries.assets));
+            }
+            reload.adopt_join(&packs, &registries.assets);
+            assert!(reload.take_result().is_none());
+        }
+    }
+}

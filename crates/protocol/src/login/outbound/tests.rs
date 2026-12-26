@@ -168,6 +168,25 @@ async fn reset_before_acceptance_retires_only_status_and_preserves_the_ordinary_
     assert_eq!(status.missing_ids, [wire::U64LE(2)]);
 }
 
+/// Waits for the asynchronous guest while keeping the socket writer paused.
+#[cfg(unix)]
+async fn finish_guest(outbound: &mut PlayOutbound) {
+    poll_fn(|cx| {
+        let pending = outbound.pending.front_mut().expect("retained send");
+        assert!(
+            pending
+                .poll(&outbound.writer, &outbound.cache_status, cx)
+                .is_pending()
+        );
+        if matches!(pending.state, BatchState::Preparing(_)) {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn reset_before_acceptance_preserves_the_first_relay_replacement() {
@@ -201,6 +220,7 @@ async fn reset_before_acceptance_preserves_the_first_relay_replacement() {
                 std::pin::pin!(outbound.send_batch(vec![ordinary()], Some(Moment::default())));
             assert!(poll_once(send.as_mut()).is_pending());
         }
+        finish_guest(&mut outbound).await;
         assert_eq!(relay.state().outbound.len(), 1);
         session.reset_blob_cache_pending();
         // Repeated epoch changes must neither replay the guest nor discard its replacement.
@@ -453,6 +473,7 @@ async fn relay_replacements_survive_cancelled_outbound_flushes() {
         let mut send = std::pin::pin!(outbound.send_batch(vec![ordinary()], None));
         assert!(poll_once(send.as_mut()).is_pending());
     }
+    finish_guest(&mut outbound).await;
     assert_eq!(relay.state().outbound.len(), 1);
     let mut writer = std::pin::pin!(writer);
     assert!(poll_once(writer.as_mut()).is_pending());

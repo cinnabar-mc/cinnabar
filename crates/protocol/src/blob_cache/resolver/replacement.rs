@@ -252,6 +252,7 @@ impl BlobCacheResolver {
             self.pending_accounted_bytes += accounted_bytes;
             self.retained_column_slots += columns.len();
             self.pending_order.insert(sequence);
+            self.index_columns(sequence, &columns);
             self.pending.insert(
                 sequence,
                 PendingTransaction {

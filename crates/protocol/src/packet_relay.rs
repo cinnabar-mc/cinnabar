@@ -12,7 +12,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
+use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot};
 
 /// How often a relay's timed work runs: one client tick.
 pub const RELAY_TICK: Duration = Duration::from_millis(50);
@@ -63,10 +63,50 @@ pub struct RelayOutput {
     pub to_server: Vec<u8>,
 }
 
+/// The reader, gated writer and ticker each retain at most one outstanding call.
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "only native sessions install a relay worker")
+)]
+enum Call {
+    Incoming(Bytes, bool, oneshot::Sender<Option<Bytes>>),
+    Outgoing(
+        Bytes,
+        oneshot::Sender<Option<Bytes>>,
+        Arc<OwnedMutexGuard<()>>,
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    Tick(oneshot::Sender<RelayOutput>),
+}
+
+/// Serializes blocking guest calls in submission order without parking a runtime worker.
+#[cfg(not(target_arch = "wasm32"))]
+fn serve(relay: Arc<dyn PacketRelay>, requests: std::sync::mpsc::Receiver<Call>) {
+    for request in requests {
+        match request {
+            Call::Incoming(body, startup, reply) => {
+                let output = if startup {
+                    relay.inbound_startup(&body)
+                } else {
+                    relay.inbound(&body)
+                };
+                let _ = reply.send(output.map(Bytes::from));
+            }
+            Call::Outgoing(body, reply, _gate) => {
+                let _ = reply.send(relay.outbound(&body).map(Bytes::from));
+            }
+            Call::Tick(reply) => {
+                let _ = reply.send(relay.tick());
+            }
+        }
+    }
+}
+
 /// The relay and the gate that keeps its view of client batches in write order.
 struct Shared {
     relay: Arc<dyn PacketRelay>,
     gate: Arc<Mutex<()>>,
+    calls: std::sync::mpsc::Sender<Call>,
     active: AtomicBool,
 }
 
@@ -98,7 +138,7 @@ impl Shared {
 pub(crate) struct PreparedBatch {
     pub(crate) frame: Bytes,
     pub(crate) replaced: bool,
-    _gate: Option<OwnedMutexGuard<()>>,
+    _gate: Option<Arc<OwnedMutexGuard<()>>>,
 }
 
 /// Writes whole client batch frames to the core, through the relay when one is set.
@@ -171,7 +211,8 @@ impl BatchWriter {
                 _gate: None,
             });
         };
-        let gate = Arc::clone(&shared.gate).lock_owned().await;
+        // A cancelled send cannot queue another guest call while this one still runs.
+        let gate = Arc::new(Arc::clone(&shared.gate).lock_owned().await);
         if !shared.active.load(Ordering::Acquire) {
             return Some(PreparedBatch {
                 frame,
@@ -180,10 +221,13 @@ impl BatchWriter {
             });
         }
         let mut replaced = false;
-        let frame = match shared.relay.outbound(&frame[1..]) {
+        let (reply, result) = oneshot::channel();
+        let _ = shared
+            .calls
+            .send(Call::Outgoing(frame.slice(1..), reply, Arc::clone(&gate)));
+        let frame = match result.await.unwrap_or_default() {
             None => frame,
             Some(body) => {
-                let body = Bytes::from(body);
                 if !shared.valid(body.clone()) {
                     frame
                 } else if body.is_empty() {
@@ -251,10 +295,19 @@ impl RelayLink {
         frames: FrameQueue,
         tap: Option<Arc<dyn PacketTap>>,
     ) -> (Self, BatchWriter) {
+        let (calls, requests) = std::sync::mpsc::channel();
+        let worker = Arc::clone(&relay);
+        let started = std::thread::Builder::new()
+            .name("packet-relay".into())
+            .spawn(move || serve(worker, requests));
+        if let Err(error) = &started {
+            tracing::warn!(%error, "packet relay unavailable; packets pass through");
+        }
         let shared = Arc::new(Shared {
+            calls,
             relay: Arc::clone(&relay),
             gate: Arc::new(Mutex::new(())),
-            active: AtomicBool::new(true),
+            active: AtomicBool::new(started.is_ok()),
         });
         let writer = BatchWriter {
             frames,
@@ -271,19 +324,26 @@ impl RelayLink {
         (link, writer)
     }
 
-    /// Lets the relay replace a server batch body; `None` keeps the original.
-    pub(crate) fn inbound(&self, body: &[u8], startup: bool) -> Option<Bytes> {
+    /// Retains the response separately so cancellation never resubmits a server batch.
+    pub(crate) fn inbound(
+        &self,
+        body: &Bytes,
+        startup: bool,
+    ) -> Option<oneshot::Receiver<Option<Bytes>>> {
         if !self.shared.active.load(Ordering::Acquire) {
             return None;
         }
-        let replacement = if startup {
-            self.shared.relay.inbound_startup(body)
-        } else {
-            self.shared.relay.inbound(body)
-        };
-        replacement
-            .map(Bytes::from)
-            .filter(|body| self.shared.valid(body.clone()))
+        let (reply, result) = oneshot::channel();
+        self.shared
+            .calls
+            .send(Call::Incoming(body.clone(), startup, reply))
+            .ok()?;
+        Some(result)
+    }
+
+    /// Rejects malformed replacements before they can consume the original packet.
+    pub(crate) fn valid(&self, body: &Bytes) -> bool {
+        self.shared.valid(body.clone())
     }
 }
 
@@ -304,8 +364,9 @@ async fn run_ticks(shared: Arc<Shared>, writer: BatchWriter, inject: mpsc::Sende
         if !shared.active.load(Ordering::Acquire) {
             return;
         }
-        let relay = Arc::clone(&shared.relay);
-        let Ok(output) = tokio::task::spawn_blocking(move || relay.tick()).await else {
+        let (reply, result) = oneshot::channel();
+        let _ = shared.calls.send(Call::Tick(reply));
+        let Ok(output) = result.await else {
             return;
         };
         let to_client = Bytes::from(output.to_client);

@@ -54,6 +54,84 @@ pub(super) fn cached_level_chunk(x: i32, hashes: Vec<u64>) -> LevelChunk {
     }
 }
 
+#[test]
+fn one_batch_preserves_duplicates_and_lru_order() {
+    let cache = ClientBlobCache::default();
+    let a = cache.insert(b"first").unwrap();
+    let b = cache.insert(b"second").unwrap();
+    let batch = cache.get_batch(&[a, b, a]).unwrap();
+    assert!(Arc::ptr_eq(&batch[0], &batch[2]));
+    assert_eq!(&*batch[1], b"second");
+    let store = cache.lock();
+    assert!(store.entries[&a].last_used > store.entries[&b].last_used);
+    drop(store);
+    let missing = client_blob_hash(b"missing");
+    assert!(
+        matches!(cache.get_batch(&[b,missing,a]), Err(BlobCacheError::MissingResolvedBlob(hash)) if hash == missing)
+    );
+}
+
+#[test]
+fn unrelated_pending_columns_do_not_delay_ordinary_work() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    for x in 0..128 {
+        let chunk = cached_level_chunk(x, vec![client_blob_hash(b"waiting")]);
+        assert!(
+            resolver
+                .accept_cached_packet(Packet::new(chunk))
+                .unwrap()
+                .accepted()
+        );
+    }
+    let event = WorldEvent::LevelChunk(LevelChunkEvent {
+        dimension: 0,
+        x: -1,
+        z: 0,
+        mode: crate::LevelChunkMode::Inline { count: 0 },
+        payload: vec![1; 32],
+    });
+    resolver.accept_world_event(event.clone(), 32).unwrap();
+    assert_eq!(
+        resolver.stats().ordinary_ready_bytes,
+        size_of::<(u64, ImmediateReady)>() + 32
+    );
+    resolver::ORDERING_VISITS.set(0);
+    assert_eq!(
+        resolver.pop_ready(),
+        Some(BlobCacheReady::WorldEvent(event))
+    );
+    assert_eq!(resolver::ORDERING_VISITS.get(), 1);
+    assert_eq!(resolver.stats().ordinary_ready_bytes, 0);
+    resolver.reset_pending();
+    assert!(resolver.by_column.is_empty());
+}
+
+#[test]
+fn recovery_totals_charge_merged_heights_once_and_release_them_on_pop() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    for ys in [vec![1, 2], vec![2, 3]] {
+        resolver.enqueue_recovery(ChunkResyncEvent {
+            dimension: 0,
+            x: 42,
+            z: 0,
+            requested_sub_chunks: None,
+            requested_sub_chunk_ys: Some(ys),
+        });
+    }
+    assert_eq!(
+        resolver.stats().recovery_ready_bytes,
+        size_of::<RecoveryReady>() + 3 * size_of::<i32>()
+    );
+    assert_eq!(
+        resolver
+            .pop_recovery_ready()
+            .unwrap()
+            .requested_sub_chunk_ys,
+        Some(vec![1, 2, 3])
+    );
+    assert_eq!(resolver.stats().recovery_ready_bytes, 0);
+}
+
 /// Interleaved misses fill the window, resolve out of order and publish in exact wire order.
 #[test]
 fn full_window_resolves_and_delivers_with_linear_ordering_work() {
@@ -234,7 +312,7 @@ fn pending_accounting_includes_owned_hash_capacity() {
 fn recovery_index_has_deterministically_bounded_ordering_work() {
     const RECOVERY_COUNT: usize = 4_096;
     let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
-    RECOVERY_ORDER_COMPARISONS.store(0, AtomicOrdering::Relaxed);
+    RECOVERY_ORDER_COMPARISONS.set(0);
 
     for x in 0..RECOVERY_COUNT {
         resolver.enqueue_recovery(ChunkResyncEvent {
@@ -246,7 +324,7 @@ fn recovery_index_has_deterministically_bounded_ordering_work() {
         });
     }
 
-    let comparisons = RECOVERY_ORDER_COMPARISONS.load(AtomicOrdering::Relaxed);
+    let comparisons = RECOVERY_ORDER_COMPARISONS.get();
     assert_eq!(resolver.recovery_ready.len(), RECOVERY_COUNT);
     assert!(
         comparisons < RECOVERY_COUNT * 64,

@@ -111,33 +111,75 @@ pub(super) fn validate_stack(
     let (mut entry_count, mut declared_bytes) = (0usize, 0u64);
     let mut seen = HashSet::with_capacity(archives.len());
     let caches = AdmissionCaches::default();
-    for (stack_index, archive) in archives.into_iter().enumerate() {
-        let admitted = admit_stack_entry(
-            archive,
-            &mut seen,
-            memory,
-            caches.after(entry_count, declared_bytes),
-            |pack, declared| {
-                let entries = entry_count.saturating_add(pack.entry_count());
-                let bytes = declared_bytes.saturating_add(declared);
-                if entries > MAX_ENTRIES_PER_STACK {
-                    Err(AdmissionError::TooManyStackEntries)
-                } else if bytes > MAX_DECLARED_BYTES_PER_STACK {
-                    Err(AdmissionError::StackDeclaredSizeTooLarge)
-                } else {
-                    Ok((entries, bytes))
+    use rayon::iter::IntoParallelRefMutIterator;
+    let mut archives = archives.into_iter().enumerate();
+    let mut batch = Vec::with_capacity(2);
+    while let Some(first) = archives.next() {
+        // Bound speculative directories. Only ordered admission may inflate containers.
+        batch.push(first);
+        batch.extend(archives.next());
+        let indexes = batch
+            .par_iter_mut()
+            .map(|(_, archive)| {
+                let identity =
+                    Version::parse(&archive.version).map(|version| (archive.pack_id, version));
+                if identity.is_some_and(|id| seen.contains(&id)) {
+                    return Err(AdmissionError::DuplicatePack);
                 }
-            },
-        );
-        match admitted {
-            Ok((pack, (entries, declared))) => {
-                (entry_count, declared_bytes) = (entries, declared);
-                packs.push(pack);
+                let key = archive.content_key.expose();
+                let key = if key.is_empty() {
+                    None
+                } else {
+                    Some(ContentKey::new(key).ok_or(AdmissionError::InvalidContentKey)?)
+                };
+                let bytes = std::mem::replace(&mut archive.archive, Vec::new().into());
+                let verified = bytes.verified_sha256().map(|digest| (bytes.len(), digest));
+                let index = index_archive(bytes.into_bytes(), &caches.files)?;
+                Ok((index, key, verified))
+            })
+            .collect::<Vec<_>>();
+        for ((stack_index, archive), indexed) in batch.drain(..).zip(indexes) {
+            let identity =
+                Version::parse(&archive.version).map(|version| (archive.pack_id, version));
+            // An earlier member of this batch can win even if the later directory is malformed.
+            if identity.is_some_and(|id| seen.contains(&id)) {
+                rejections.push(PackRejection {
+                    stack_index,
+                    reason: AdmissionError::DuplicatePack,
+                });
+                continue;
             }
-            Err(reason) => rejections.push(PackRejection {
-                stack_index,
-                reason,
-            }),
+            let admitted = indexed.and_then(|(index, key, verified)| {
+                let caches = caches.after(entry_count, declared_bytes);
+                let (mut pack, declared) = admit_index(
+                    archive.pack_id,
+                    &archive.sub_pack_name,
+                    index,
+                    key,
+                    memory,
+                    caches,
+                    IdentityPolicy::ServerAdvertisement(archive.version),
+                )?;
+                // Stripping a ZIP comment changes the bytes the digest describes.
+                if let Some((len, digest)) = verified
+                    && pack.archive_bytes == len
+                {
+                    pack.content_hash = Arc::new(ContentHash::verified(digest));
+                }
+                Ok((pack, declared))
+            });
+            match admitted {
+                Ok((pack, declared)) => {
+                    entry_count += pack.entry_count();
+                    declared_bytes += declared;
+                    seen.extend(identity);
+                    packs.push(pack);
+                }
+                Err(reason) => rejections.push(PackRejection {
+                    stack_index,
+                    reason,
+                }),
+            }
         }
     }
     packs.reverse();
@@ -148,48 +190,6 @@ pub(super) fn validate_stack(
     };
     let _ = stack.fingerprint();
     stack
-}
-
-#[cfg(feature = "handoff")]
-fn admit_stack_entry<T>(
-    archive: ResourcePackArchive,
-    seen: &mut HashSet<(Uuid, Version)>,
-    memory: Option<u32>,
-    caches: AdmissionCaches,
-    stack_bounds: impl FnOnce(&ValidatedPack, u64) -> Result<T, AdmissionError>,
-) -> Result<(ValidatedPack, T), AdmissionError> {
-    // The client keys stack entries by UUID and numeric version, so one pack may appear at
-    // several versions; an unparsable version is rejected by validation below.
-    let identity = Version::parse(&archive.version).map(|version| (archive.pack_id, version));
-    if identity.is_some_and(|identity| seen.contains(&identity)) {
-        return Err(AdmissionError::DuplicatePack);
-    }
-    let key = archive.content_key.expose();
-    let key = if key.is_empty() {
-        None
-    } else {
-        Some(ContentKey::new(key).ok_or(AdmissionError::InvalidContentKey)?)
-    };
-    let received_bytes = archive.archive.len();
-    let verified_sha256 = archive.archive.verified_sha256();
-    let (mut pack, declared) = validate_archive_parts_cached(
-        archive.pack_id,
-        &archive.sub_pack_name,
-        archive.archive.into_bytes(),
-        key,
-        memory,
-        caches,
-        IdentityPolicy::ServerAdvertisement(archive.version),
-    )?;
-    // Admission may strip a ZIP comment; the received digest does not describe what remains.
-    if let Some(sha256) = verified_sha256
-        && pack.archive_bytes == received_bytes
-    {
-        pack.content_hash = Arc::new(ContentHash::verified(sha256));
-    }
-    let bounds = stack_bounds(&pack, declared)?;
-    seen.extend(identity);
-    Ok((pack, bounds))
 }
 
 /// Admits one local selection with its own bounded read cache and exact manifest identity.
@@ -233,12 +233,39 @@ pub(crate) fn validate_loose_files(
 pub(crate) fn validate_archive_parts_cached(
     pack_id: Uuid,
     sub_pack_name: &str,
-    mut archive_bytes: Vec<u8>,
+    archive_bytes: Vec<u8>,
     key: Option<ContentKey>,
     memory: Option<u32>,
     caches: AdmissionCaches,
     identity: IdentityPolicy,
 ) -> Result<(ValidatedPack, u64), AdmissionError> {
+    let indexed = index_archive(archive_bytes, &caches.files)?;
+    admit_index(
+        pack_id,
+        sub_pack_name,
+        indexed,
+        key,
+        memory,
+        caches,
+        identity,
+    )
+}
+
+struct ArchiveIndex {
+    zip: PackZip,
+    physical: HashMap<Box<str>, EntryIndex>,
+    containers: Vec<BrArchiveContainer>,
+    contents_paths: HashSet<Box<str>>,
+    declared: u64,
+    skipped: usize,
+    archive_bytes: usize,
+}
+
+/// Reads only the directory and per-archive limits, independent of other packs' priority.
+fn index_archive(
+    mut archive_bytes: Vec<u8>,
+    files: &ReadCache,
+) -> Result<ArchiveIndex, AdmissionError> {
     let expected_entries = prepare_zip_bytes(&mut archive_bytes)?;
     let bytes = Arc::new(archive_bytes);
     let mut zip = ZipArchive::new(Cursor::new(ArchiveBytes(Arc::clone(&bytes))))
@@ -288,13 +315,44 @@ pub(crate) fn validate_archive_parts_cached(
                     member: None,
                     uncompressed_size: file.size(),
                     key: None,
-                    cached: caches.files.entry(),
+                    cached: files.entry(),
                 };
                 physical.insert(path, entry);
             }
             _ => skipped += usize::from(!file.is_dir()),
         }
     }
+    Ok(ArchiveIndex {
+        zip,
+        physical,
+        containers,
+        contents_paths,
+        declared,
+        skipped,
+        archive_bytes: bytes.len(),
+    })
+}
+
+/// Applies aggregate bounds before opening the manifest or inflating container entries.
+fn admit_index(
+    pack_id: Uuid,
+    sub_pack_name: &str,
+    indexed: ArchiveIndex,
+    key: Option<ContentKey>,
+    memory: Option<u32>,
+    caches: AdmissionCaches,
+    identity: IdentityPolicy,
+) -> Result<(ValidatedPack, u64), AdmissionError> {
+    let ArchiveIndex {
+        zip,
+        physical,
+        mut containers,
+        contents_paths,
+        declared,
+        skipped,
+        archive_bytes,
+    } = indexed;
+    let expected_entries = zip.len();
     let room = caches.room;
     room.check(expected_entries, declared)?;
     let root = pack_root(&physical);
@@ -306,7 +364,6 @@ pub(crate) fn validate_archive_parts_cached(
         .into_iter()
         .find(|path| rooted.contains_key(*path))
         .ok_or(AdmissionError::MissingManifest)?;
-    let archive_bytes = bytes.len();
     let (file_keys, keys) = match key {
         Some(pack_key) if contents_paths.contains(format!("{root}contents.json").as_str()) => {
             read_file_keys(&zip, &caches.containers, &rooted, &pack_key)?
@@ -321,6 +378,7 @@ pub(crate) fn validate_archive_parts_cached(
         archive_bytes,
         declared_bytes: declared,
         zip,
+        compile_identity: Arc::default(),
         content_hash: Arc::default(),
         reads: caches.files,
         containers: caches.containers,

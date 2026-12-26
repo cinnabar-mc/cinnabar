@@ -570,3 +570,50 @@ fn blob_cache_writer_accepts_largest_deliverable_body() {
         protocol::MAX_CLIENT_BLOB_RECONSTRUCTED_BYTES
     );
 }
+
+#[test]
+fn persisted_hashes_only_refresh_age_until_evicted() {
+    let shared = Arc::new(Shared::default());
+    let disk = DiskCache {
+        shared: shared.clone(),
+        worker: Mutex::new(None),
+    };
+    let body: Arc<[u8]> = Arc::from(b"known".as_slice());
+    let hash = protocol::client_blob_hash(&body);
+    shared.mailbox.lock().unwrap().keys.insert(hash);
+    disk.persist(hash, body.clone());
+    {
+        let mut mailbox = shared.mailbox.lock().unwrap();
+        assert!(mailbox.writes.is_empty());
+        assert_eq!(mailbox.queued_bytes, 0);
+        assert_eq!(mailbox.touches.get(&hash), Some(&1));
+        mailbox.keys.remove(&hash);
+    }
+    disk.persist(hash, body.clone());
+    assert_eq!(shared.mailbox.lock().unwrap().queued_bytes, body.len());
+}
+
+#[test]
+fn a_durable_empty_batch_checkpoints_earlier_burst_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blobs.redb");
+    let mut store = Store::open(&path, CLIENT_BLOB_DISK_CAP_BYTES).unwrap();
+    store
+        .commit_batch(
+            batch(b"deferred", 1),
+            HashMap::new(),
+            redb::Durability::None,
+        )
+        .unwrap();
+    store.flush(HashMap::new(), HashMap::new()).unwrap();
+    drop(store);
+    let reopened = Store::open(&path, CLIENT_BLOB_DISK_CAP_BYTES).unwrap();
+    assert_eq!(
+        reopened
+            .read(protocol::client_blob_hash(b"deferred"))
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"deferred"
+    );
+}

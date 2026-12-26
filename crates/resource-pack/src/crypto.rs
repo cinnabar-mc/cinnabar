@@ -63,21 +63,58 @@ impl Drop for ContentKey {
 }
 
 /// Decrypts CFB8 using the first 16 bytes of the supplied IV.
-fn cfb8_decrypt<C: BlockCipherEncrypt<BlockSize = aes::cipher::consts::U16>>(
+fn cfb8_decrypt<C: BlockCipherEncrypt<BlockSize = aes::cipher::consts::U16> + Sync>(
     cipher: &C,
     iv: &[u8],
     data: &mut [u8],
 ) {
-    let mut register = [0u8; 16];
-    register.copy_from_slice(&iv[..16]);
-    let mut block = aes::Block::default();
-    for byte in data {
-        block.copy_from_slice(&register);
-        cipher.encrypt_block(&mut block);
-        let ciphertext = *byte;
-        *byte ^= block[0];
-        register.copy_within(1.., 0);
-        register[15] = ciphertext;
+    use rayon::prelude::*;
+    const CHUNK: usize = 64 * 1024;
+    if data.len() <= CHUNK || rayon::current_num_threads() == 1 {
+        decrypt_chunk(cipher, &iv[..16], data);
+        return;
+    }
+    // Save each boundary before any worker overwrites the preceding ciphertext.
+    let boundaries: Vec<[u8; 16]> = (CHUNK..data.len())
+        .step_by(CHUNK)
+        .map(|end| {
+            data[end - 16..end]
+                .try_into()
+                .expect("complete feedback block")
+        })
+        .collect();
+    data.par_chunks_mut(CHUNK)
+        .enumerate()
+        .for_each(|(index, chunk)| {
+            let prefix = if index == 0 {
+                &iv[..16]
+            } else {
+                &boundaries[index - 1]
+            };
+            decrypt_chunk(cipher, prefix, chunk);
+        });
+}
+
+/// Each feedback block is the 16 ciphertext bytes immediately before its output byte.
+fn decrypt_chunk<C: BlockCipherEncrypt<BlockSize = aes::cipher::consts::U16>>(
+    cipher: &C,
+    prefix: &[u8],
+    data: &mut [u8],
+) {
+    let mut window = [0; 32];
+    window[..16].copy_from_slice(prefix);
+    let mut blocks = [aes::Block::default(); 16];
+    for chunk in data.chunks_mut(16) {
+        window[16..16 + chunk.len()].copy_from_slice(chunk);
+        let batch = &mut blocks[..chunk.len()];
+        for (block, input) in batch.iter_mut().zip(window.windows(16)) {
+            block.copy_from_slice(input);
+        }
+        cipher.encrypt_blocks(batch);
+        for (out, block) in chunk.iter_mut().zip(batch) {
+            *out ^= block[0];
+        }
+        window.copy_within(16.., 0);
     }
 }
 
@@ -167,6 +204,31 @@ pub(crate) mod tests {
     }
 
     const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+
+    #[test]
+    fn batched_decryption_matches_serial_feedback_across_block_and_worker_tails() {
+        let mut state = 0x5a713951_u32;
+        let plain: Vec<_> = (0..131_105)
+            .map(|_| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                (state >> 24) as u8
+            })
+            .collect();
+        let mut encrypted = plain.clone();
+        encrypt(KEY, &mut encrypted);
+        let key = ContentKey::new(KEY).unwrap();
+        let workers = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+        workers.install(|| {
+            for length in (0..34).chain([65535, 65536, 65537, 65551, 131072, plain.len()]) {
+                let mut actual = encrypted[..length].to_vec();
+                key.decrypt(&mut actual);
+                assert_eq!(actual, &plain[..length]);
+            }
+        });
+    }
 
     #[test]
     fn cfb8_round_trips_with_key_prefix_iv() {

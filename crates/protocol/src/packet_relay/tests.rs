@@ -21,6 +21,7 @@ pub(crate) struct FakeState {
     pub(crate) started: Option<(SessionIdentity, String, Vec<u8>)>,
     pub(crate) packs: Vec<(Vec<u8>, bool)>,
     pub(crate) inbound: Vec<Vec<u8>>,
+    inbound_gate: Option<(oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)>,
     pub(crate) startup_inbound: Vec<Vec<u8>>,
     pub(crate) inbound_replies: VecDeque<Option<Vec<u8>>>,
     pub(crate) outbound: Vec<Vec<u8>>,
@@ -59,6 +60,11 @@ impl PacketRelay for FakeRelay {
     }
 
     fn inbound(&self, body: &[u8]) -> Option<Vec<u8>> {
+        let gate = self.state().inbound_gate.take();
+        if let Some((entered, resume)) = gate {
+            entered.send(()).unwrap();
+            resume.recv().unwrap();
+        }
         let mut state = self.state();
         state.inbound.push(body.to_vec());
         state.inbound_replies.pop_front().flatten()
@@ -116,6 +122,24 @@ async fn read_frame(pair: &mut Pair) -> Vec<u8> {
     let mut frame = vec![0; length as usize];
     pair.peer.read_exact(&mut frame).await.unwrap();
     frame
+}
+
+#[tokio::test]
+async fn cancelled_receive_resumes_the_same_guest_call() {
+    let relay = Arc::new(FakeRelay::default());
+    let (entered, started) = oneshot::channel();
+    let (resume, wait) = std::sync::mpsc::channel();
+    relay.state().inbound_gate = Some((entered, wait));
+    relay.state().inbound_replies.push_back(Some(body(&[9])));
+    let mut pair = relayed_pair("relay-resume", &relay).await;
+    write_frame(&mut pair.peer, &batch_frame(&[set_time(1)]).unwrap()).await;
+    tokio::select! {
+        result = started => result.unwrap(),
+        _ = pair.transport.recv() => panic!("received before guest replied"),
+    }
+    resume.send(()).unwrap();
+    assert_eq!(next_times(&mut pair, 1).await, [9]);
+    assert_eq!(relay.state().inbound, [body(&[1])]);
 }
 
 /// Invalid replacements preserve the original and disable later relay calls.

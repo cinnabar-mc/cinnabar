@@ -66,16 +66,16 @@ pub fn stores_idle() -> bool {
 
 /// Writes optional disk-cache entries on one worker, with room for one waiting entry.
 /// Overflow or incomplete writes leave a cache miss; joins never wait for disk encoding.
-fn store_in_background(write: Box<dyn FnOnce() + Send>) {
+pub(crate) fn store_in_background(write: Box<dyn FnOnce() + Send>) {
     use std::sync::atomic::Ordering;
     type Writes = std::sync::Mutex<std::sync::mpsc::SyncSender<Box<dyn FnOnce() + Send>>>;
     static WRITER: std::sync::OnceLock<Option<Writes>> = std::sync::OnceLock::new();
     let writer = WRITER.get_or_init(|| {
         let (writes, pending) = std::sync::mpsc::sync_channel::<Box<dyn FnOnce() + Send>>(1);
         std::thread::Builder::new()
-            .name("entity-pack-store".to_owned())
+            .name("pack-compile-store".to_owned())
             .spawn(move || pending.into_iter().for_each(|write| write()))
-            .map_err(|error| tracing::debug!(%error, "compiled entity packs are not stored"))
+            .map_err(|error| tracing::debug!(%error, "compiled packs are not stored"))
             .ok()
             .map(|_| std::sync::Mutex::new(writes))
     });
@@ -92,7 +92,7 @@ fn store_in_background(write: Box<dyn FnOnce() + Send>) {
         }));
     if queued.is_err() {
         PENDING_STORES.fetch_sub(1, Ordering::AcqRel);
-        tracing::debug!("a compiled entity pack was not stored while others were");
+        tracing::debug!("a compiled pack was not stored while others were");
     }
 }
 

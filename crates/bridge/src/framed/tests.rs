@@ -500,3 +500,21 @@ async fn coalesced_frames_keep_their_own_write_times() {
         "the second frame was fed after the first: {times:?}"
     );
 }
+
+#[test]
+fn partial_payload_reserves_once_after_validation() {
+    let mut codec = BridgeCodec::new();
+    let mut wire = BytesMut::new();
+    wire.put_u32(128 * 1024);
+    wire.put_u8(1);
+    assert!(codec.decode(&mut wire).unwrap().is_none());
+    assert!(wire.capacity() >= 128 * 1024);
+    let ptr = wire.as_ptr();
+    wire.resize(128 * 1024, 2);
+    assert_eq!(codec.decode(&mut wire).unwrap().unwrap().as_ptr(), ptr);
+    let mut oversized = BytesMut::from(&u32::MAX.to_be_bytes()[..]);
+    oversized.put_u8(1);
+    let capacity = oversized.capacity();
+    assert!(codec.decode(&mut oversized).is_err());
+    assert_eq!(oversized.capacity(), capacity);
+}
