@@ -750,37 +750,48 @@ fn releasing_food_resumes_walking_unless_sprint_is_held() {
     }
 }
 
-/// A use without slowdown leaves a real double tap available.
+/// Even a speed boost blocks double-tap sprint unless the modifier rounds to neutral.
 #[test]
-fn full_speed_item_use_allows_a_forward_double_tap() {
-    let (mut physics, mut ticker) = walked_physics(0);
-    let mut locals = super::LocomotionState::default();
-    let mut speed = super::LocalMovementSpeedAuthority::default();
-    let mut effects = super::LocalMovementEffectTimeline::default();
-    for forward in [true, false, true] {
-        let mut frame = speed_frame(Default::default());
-        frame.facts.sprint_start_blocked = true;
-        frame.item_use_modifier = Some(f64::from(1.0 - f32::EPSILON));
-        if !forward {
-            frame.movement = [0.0; 2];
-            frame.raw_movement = frame.movement;
-            frame.analogue_movement = frame.movement;
-            frame.movement_buttons.forward = false;
+fn only_neutral_item_use_allows_a_forward_double_tap() {
+    for (modifier, allows_sprint) in [
+        (1.0 - f32::EPSILON, true),
+        (1.0 + f32::EPSILON, true),
+        (1.2, false),
+    ] {
+        let (mut physics, mut ticker) = walked_physics(0);
+        let mut locals = super::LocomotionState::default();
+        let mut speed = super::LocalMovementSpeedAuthority::default();
+        let mut effects = super::LocalMovementEffectTimeline::default();
+        for forward in [true, false, true] {
+            let mut frame = speed_frame(Default::default());
+            frame.facts.sprint_start_blocked = true;
+            frame.item_use_modifier = Some(f64::from(modifier));
+            if !forward {
+                frame.movement = [0.0; 2];
+                frame.raw_movement = frame.movement;
+                frame.analogue_movement = frame.movement;
+                frame.movement_buttons.forward = false;
+            }
+            assert!(locals.advance(
+                frame,
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                &VersionedFloor(1)
+            ));
         }
-        assert!(locals.advance(
-            frame,
-            &mut physics,
-            &mut ticker,
-            &mut effects,
-            &mut speed,
-            &VersionedFloor(1)
-        ));
+        let packets = ticker.pending_snapshots();
+        assert_eq!(
+            packets[2].flags.bits() & PlayerInputFlags::START_SPRINTING.bits() != 0,
+            allows_sprint,
+            "modifier {modifier}"
+        );
+        assert_eq!(
+            physics.sample_at(103).unwrap().processed.sprinting,
+            allows_sprint
+        );
     }
-    let packets = ticker.pending_snapshots();
-    assert_ne!(
-        packets[2].flags.bits() & PlayerInputFlags::START_SPRINTING.bits(),
-        0
-    );
 }
 
 /// Holding sprint into a wall ends the sprint on the blocked tick. Render frames between

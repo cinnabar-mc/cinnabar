@@ -631,6 +631,14 @@ summary = "Whether vanilla slows the tick on which an item without a held use co
 closes_when = "A recording settles the tick and both properties are mapped."
 
 [[gap]]
+id = "movement-continuous-eating-corrections"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/advance.rs", "crates/gameplay/src/movement/physics/correction.rs"]
+summary = "Server corrections while walking and eating continuously lack a version-matched packet comparison."
+closes_when = "A paired replay matches retail movement inputs, item-use timing and corrections across consecutive bites."
+
+[[gap]]
 id = "movement-held-use-repeats"
 kind = "defect"
 gate = "P3-MOVEMENT"

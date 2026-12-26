@@ -114,11 +114,10 @@ impl LocalPhysicsController {
                 .filter(|(through_tick, _)| state.tick < *through_tick)
                 .map(|(_, modifier)| item_use_factor(modifier))
                 .or(item_use_modifier);
-            // A full-speed item has no slowdown component to block sprint admission.
-            context.mode_intent.sprint_start_blocked = input.item_use_movement_modifier.map_or(
-                input.using_consumable || context.mode_intent.sprint_start_blocked,
-                |factor| factor < 1.0,
-            );
+            // Even an item that speeds up movement blocks new sprints.
+            if let Some(factor) = input.item_use_movement_modifier {
+                context.mode_intent.sprint_start_blocked = factor != 1.0;
+            }
             input.riptide = self
                 .riptide_pending
                 .filter(|request| state.tick >= request.after_tick)
