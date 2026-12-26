@@ -275,7 +275,7 @@ fn skin_page(
     let camera = sources.camera.extend(0.0).to_array();
     let block_lists = sources
         .block_entities
-        .map(|source| [source.solid, source.overlay]);
+        .map(|source| source.layers().map(|(_, list)| list));
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some("shader-pack actor skinning"),
         timestamp_writes: None,

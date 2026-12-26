@@ -220,9 +220,20 @@ impl BlockEntityAtlas {
         })
     }
 
+    /// Prepares the world atlas once per pack, leaving the shared source pixels untouched.
+    pub(super) fn prepare(assets: &RuntimeBlockEntityAssets, textures: &[StaticTexture]) -> Self {
+        let mut atlas = Self::from_assets(assets);
+        atlas.append_textures(textures);
+        super::banner::prepare_masks(assets, &mut atlas.static_rgba8);
+        if !Arc::ptr_eq(&atlas.static_rgba8, assets.atlas_rgba8()) {
+            atlas.refresh_identity();
+        }
+        atlas
+    }
+
     /// Shelf-packs `textures` into new static rows below the packed ones, moving the dynamic
     /// strips down; textures wider than the atlas or already present are skipped.
-    pub(super) fn append_textures(&mut self, textures: &[StaticTexture]) {
+    fn append_textures(&mut self, textures: &[StaticTexture]) {
         let Some((added_height, placements)) = appended_layout(self.size[0], textures, |name| {
             self.placements.contains_key(name)
         }) else {
@@ -250,11 +261,15 @@ impl BlockEntityAtlas {
         self.static_height = height;
         self.size[1] = height + self.layout.height;
         self.static_rgba8 = Arc::from(pixels);
+    }
+
+    /// Identifies the final pixels and placements independently of dynamic canvas growth.
+    fn refresh_identity(&mut self) {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
         hash.update(self.identity);
-        hash.update(width.to_le_bytes());
-        hash.update(height.to_le_bytes());
+        hash.update(self.size[0].to_le_bytes());
+        hash.update(self.static_height.to_le_bytes());
         hash.update(&self.static_rgba8);
         for (name, rect) in &self.placements {
             hash.update((name.len() as u64).to_le_bytes());

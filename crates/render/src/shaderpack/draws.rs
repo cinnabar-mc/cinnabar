@@ -60,6 +60,8 @@ pub(crate) enum DrawKind {
     HandGlint,
     /// Block entities (`gbuffers_block`).
     Block,
+    /// Blended surface colours over the matching block geometry, before deferred lighting.
+    BlockDecal,
     /// Blended block-entity layers (`gbuffers_block_translucent`), after the deferred passes.
     BlockTranslucent,
     /// The beacon beam (`gbuffers_beaconbeam`), after the deferred passes.
@@ -104,7 +106,7 @@ pub(crate) const GLINT_BLEND: BlendMode = BlendMode::Factors {
 };
 
 impl DrawKind {
-    pub(crate) const ALL: [DrawKind; 33] = [
+    pub(crate) const ALL: [DrawKind; 34] = [
         DrawKind::Sky,
         DrawKind::Sunset,
         DrawKind::Effect(Effect::Sun),
@@ -129,6 +131,7 @@ impl DrawKind {
         DrawKind::ArmorGlintTranslucent,
         DrawKind::HandGlint,
         DrawKind::Block,
+        DrawKind::BlockDecal,
         DrawKind::BlockTranslucent,
         DrawKind::BeaconBeam,
         DrawKind::Hand,
@@ -153,7 +156,7 @@ impl DrawKind {
             DrawKind::ArmorGlint | DrawKind::ArmorGlintTranslucent | DrawKind::HandGlint => {
                 "gbuffers_armor_glint"
             }
-            DrawKind::Block => "gbuffers_block",
+            DrawKind::Block | DrawKind::BlockDecal => "gbuffers_block",
             DrawKind::BlockTranslucent => "gbuffers_block_translucent",
             DrawKind::BeaconBeam => "gbuffers_beaconbeam",
             DrawKind::Hand => "gbuffers_hand",
@@ -238,8 +241,7 @@ impl DrawKind {
         }
     }
 
-    /// Writes depth when it tests it, except effects Java draws without depth writes and
-    /// Vanilla's no-depth-write layers (eyes, glint and the beacon beam's translucent shell).
+    /// Surface decals and blended effects leave the underlying depth intact.
     pub(crate) fn depth_write(self, settings: &EffectSettings) -> bool {
         match self {
             DrawKind::Effect(effect) => effect.depth_write(settings.rain_depth),
@@ -248,6 +250,7 @@ impl DrawKind {
                     && !matches!(
                         self,
                         DrawKind::SpiderEyes
+                            | DrawKind::BlockDecal
                             | DrawKind::ArmorGlint
                             | DrawKind::ArmorGlintTranslucent
                             | DrawKind::HandGlint
@@ -327,6 +330,7 @@ impl DrawKind {
             | DrawKind::ArmorGlintTranslucent
             | DrawKind::ShadowEntities => render_stage::ENTITIES,
             DrawKind::Block
+            | DrawKind::BlockDecal
             | DrawKind::BlockTranslucent
             | DrawKind::BeaconBeam
             | DrawKind::ShadowBlock => render_stage::BLOCK_ENTITIES,
@@ -355,6 +359,7 @@ impl DrawKind {
             | DrawKind::Translucent
             | DrawKind::ShadowTranslucent
             | DrawKind::EntitiesTranslucent
+            | DrawKind::BlockDecal
             | DrawKind::BlockTranslucent
             | DrawKind::BeaconBeam
             | DrawKind::HandWater => TRANSLUCENT_BLEND,
@@ -796,6 +801,20 @@ mod tests {
             resolve(DrawKind::ShadowEntities, &["shadow", "shadow_entities"]),
             Some("shadow_entities")
         );
+    }
+
+    #[test]
+    fn block_decals_blend_before_deferred_lighting_and_translucent_terrain() {
+        let settings = EffectSettings::default();
+        let decal = DrawKind::BlockDecal;
+        assert_eq!(decal.program(), DrawKind::Block.program());
+        assert_eq!(decal.render_stage(), DrawKind::Block.render_stage());
+        assert_eq!(decal.default_blend(), TRANSLUCENT_BLEND);
+        assert_eq!(decal.depth_compare(), wgpu::CompareFunction::LessEqual);
+        assert!(decal.depth() && !decal.depth_write(&settings));
+        assert!(!decal.after_deferred(&settings));
+        assert!(DrawKind::Translucent.after_deferred(&settings));
+        assert!(DrawKind::BlockTranslucent.after_deferred(&settings));
     }
 
     #[test]
