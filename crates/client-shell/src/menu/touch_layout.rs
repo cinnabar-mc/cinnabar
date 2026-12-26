@@ -178,19 +178,7 @@ fn read_code() -> Option<String> {
 
 #[cfg(target_os = "android")]
 fn copy_code(code: String) -> bool {
-    use crate::mobile_input::android::with_activity;
-    use jni::objects::JValue;
-    with_activity(|env, activity| {
-        let code = env.new_string(code)?;
-        env.call_method(
-            activity,
-            "copyTouchLayoutCode",
-            "(Ljava/lang/String;)Z",
-            &[JValue::Object(&code)],
-        )?
-        .z()
-    })
-    .unwrap_or(false)
+    super::input::clipboard::copy_android_text("Touch layout code", &code)
 }
 
 #[cfg(test)]

@@ -114,3 +114,17 @@ pub struct GraphicsAdapterMetadata {
     pub effective_present_mode: String,
     pub present_mode_proven: bool,
 }
+
+impl GraphicsAdapterMetadata {
+    /// The renderer substitutes this for blank adapter fields.
+    pub const UNAVAILABLE: &str = "unavailable";
+
+    /// GLES reports its GL version in the detail field and leaves the driver name blank.
+    #[must_use]
+    pub fn driver_label(&self) -> &str {
+        [self.driver.as_str(), self.driver_info.as_str()]
+            .into_iter()
+            .find(|value| !matches!(value.trim(), "" | Self::UNAVAILABLE))
+            .unwrap_or(Self::UNAVAILABLE)
+    }
+}

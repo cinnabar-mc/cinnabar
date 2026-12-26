@@ -225,14 +225,14 @@ public final class CinnabarActivity extends NativeActivity {
         return text != null && text.length() <= maximumLength ? text.toString() : null;
     }
 
-    /** Copies a layout code and returns whether the clipboard was available. */
-    public boolean copyTouchLayoutCode(String code) {
+    /** Copies the full text and returns whether the clipboard was available. */
+    public boolean copyPlainText(String label, String text) {
         android.content.ClipboardManager clipboard =
                 getSystemService(android.content.ClipboardManager.class);
         if (clipboard == null) {
             return false;
         }
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Touch layout code", code));
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, text));
         return true;
     }
 
