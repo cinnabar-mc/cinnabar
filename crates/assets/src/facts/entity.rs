@@ -82,6 +82,7 @@ pub enum NativeEntityClass {
     Shulker,
     ThrownTrident,
     HappyGhast,
+    Wither,
 }
 
 impl NativeEntityClass {
@@ -158,9 +159,6 @@ pub struct EntityFact {
     pub actor_use_resolver: ActorUseResolver,
     /// Stable within this carrier's sorted constructor inventory; zero is unresolved.
     pub class_key: u16,
-    /// Derived from this carrier's constructor name before custom actors copy its facts.
-    #[serde(skip)]
-    pub wither: bool,
     pub shadow: ShadowRadius,
     pub shadow_drop: f32,
     pub network_y_offset: f32,
@@ -188,7 +186,6 @@ impl Default for EntityFact {
             native_class: NativeEntityClass::Unresolved,
             actor_use_resolver: Default::default(),
             class_key: 0,
-            wither: false,
             shadow: ShadowRadius::Width(1.0),
             shadow_drop: 0.0,
             network_y_offset: 0.0,
@@ -212,7 +209,7 @@ impl EntityFact {
     /// Matches the native Wither constructor, including custom actors admitted with that base.
     #[must_use]
     pub fn is_wither(&self) -> bool {
-        self.wither
+        self.native_class == NativeEntityClass::Wither
     }
 }
 
@@ -293,8 +290,11 @@ impl EntityFacts {
             return Err(bad());
         }
         for record in &mut facts.records {
-            record.fact.wither =
-                record.identifier.as_ref() == super::VanillaEntity::Wither.identifier();
+            if record.identifier.as_ref() == super::VanillaEntity::Wither.identifier() {
+                record.fact.native_class = NativeEntityClass::Wither;
+            } else if record.fact.is_wither() {
+                return Err(bad());
+            }
         }
         Ok(facts)
     }
@@ -312,12 +312,22 @@ impl EntityFacts {
 
     /// Encodes deterministic compiler output and validates it using the runtime reader.
     pub fn encode(&self) -> Result<Vec<u8>, AssetError> {
-        let mut bytes = MAGIC.to_vec();
-        bytes.extend(
-            serde_json::to_vec(self).map_err(|e| AssetError::InvalidCompiledAssets {
+        // EFACT001 represents the Wither constructor as Ordinary and binds its class on load.
+        let mut carrier = Self {
+            records: self.records.clone(),
+            ..*self
+        };
+        for record in &mut carrier.records {
+            if record.fact.is_wither() {
+                record.fact.native_class = NativeEntityClass::Ordinary;
+            }
+        }
+        let payload =
+            serde_json::to_vec(&carrier).map_err(|e| AssetError::InvalidCompiledAssets {
                 detail: e.to_string().into(),
-            })?,
-        );
+            })?;
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend(payload);
         bytes.extend_from_slice(&Sha256::digest(&bytes));
         Self::decode(&bytes, self.protocol)?;
         Ok(bytes)
