@@ -180,13 +180,27 @@ fn tick_then_settle(
 /// A floor whose air is cobweb while the flag is set.
 struct WebbedFloor(std::cell::Cell<bool>);
 
+impl WebbedFloor {
+    /// Attributes a read to one column whose revision follows the web.
+    fn attribute(&self, identity: &mut sim::WorldCollisionIdentity) {
+        identity.chunks = [world::ChunkCollisionRevision {
+            chunk: world::ChunkKey::new(0, 0, 0),
+            revision: 1 + u64::from(self.0.get()),
+        }]
+        .into();
+    }
+}
+
 impl CollisionWorld for WebbedFloor {
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
-        WORLD.collision_boxes(query)
+        let mut boxes = WORLD.collision_boxes(query)?;
+        self.attribute(&mut boxes.identity);
+        Ok(boxes)
     }
 
     fn block_physics(&self, block: [i32; 3]) -> Result<sim::BlockPhysicsSample, WorldQueryError> {
         let mut sample = WORLD.block_physics(block)?;
+        self.attribute(&mut sample.identity);
         if self.0.get() && block[1] >= 1 {
             for layer in &mut sample.layers {
                 layer.flags = sim::BlockPhysicsFlags::COBWEB;
@@ -212,6 +226,34 @@ fn a_held_correction_keeps_the_web_it_arrived_in() {
     tick_then_settle(&mut ticker, &mut physics, input, &world);
     let moved = physics.state().unwrap().position.z - 3.0;
     assert!((-0.05..0.0).contains(&moved), "moved {moved}");
+}
+
+/// Vanilla reads a whole server batch before it rewinds, so blocks that follow a correction in it
+/// already meet the replayed ticks.
+#[test]
+fn a_correction_replays_on_the_blocks_behind_it_in_the_batch() {
+    let settled = |webbed_first: bool| {
+        let world = WebbedFloor(false.into());
+        let (mut physics, mut ticker) = walked_physics(0);
+        for _ in 0..4 {
+            tick_then_settle(&mut ticker, &mut physics, forward_physics_input(), &world);
+        }
+        world.0.set(webbed_first);
+        crate::movement::reconcile_prediction_correction(
+            &mut ticker,
+            &mut physics,
+            [0.0, 2.620_01, 3.0],
+            101,
+            true,
+            [0.0, -0.0784, 0.0],
+            &world,
+        )
+        .unwrap();
+        world.0.set(true);
+        crate::movement::settle_current_correction(&mut ticker, &mut physics, &world);
+        physics.network_position().unwrap()
+    };
+    assert_eq!(settled(false), settled(true));
 }
 
 /// The next sprint decision measures from where the live tick stood, so a correction against a

@@ -195,15 +195,26 @@ pub fn reconcile_prediction_correction(
     )
 }
 
-/// Rewinds a correction held for the tick it arrived on once the following tick completed.
+/// Finishes the rewinds of a server batch before the next tick: repeats one whose blocks changed
+/// behind it, and applies a correction held for the tick it arrived on once the following tick
+/// completed.
 ///
-/// That tick was sampled before the rewind, so its packet keeps reporting the uncorrected pose
-/// even when it has not reached the socket.
+/// The tick after a held correction was sampled before the rewind, so its packet keeps
+/// reporting the uncorrected pose even when it has not reached the socket.
 pub fn settle_current_correction(
     ticker: &mut MovementTicker,
     physics: &mut LocalPhysicsController,
     world: &impl CollisionWorld,
 ) {
+    if let Some(tick) = physics.stale_batch_rewind(world)
+        && let Err(fault) = reconcile_timeline_rewind(ticker, physics, tick, world)
+    {
+        tracing::debug!(
+            ?fault,
+            tick,
+            "a rewind could not repeat on the changed blocks"
+        );
+    }
     let impulse = physics.take_due_impulse_rewind();
     let Some(anchor) = physics.take_due_correction() else {
         if let Some(tick) = impulse

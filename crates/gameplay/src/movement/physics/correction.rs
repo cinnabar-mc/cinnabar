@@ -214,6 +214,24 @@ impl LocalPhysicsController {
         self.corrections.batch_rewind
     }
 
+    /// The start of this batch's rewind when terrain its ticks read has changed since, as the
+    /// same batch can bring the blocks behind the correction.
+    pub(in crate::movement) fn stale_batch_rewind(
+        &self,
+        world: &impl CollisionWorld,
+    ) -> Option<u64> {
+        let tick = self.corrections.batch_rewind?;
+        let feet = self.state.as_ref()?.position;
+        self.retained
+            .sample_history
+            .iter()
+            .filter(|sample| sample.tick > tick)
+            .any(|sample| {
+                !collision_identity_is_current(world, feet, &sample.world_identity).unwrap_or(true)
+            })
+            .then_some(tick)
+    }
+
     /// Re-simulates every retained tick after `tick` from its unchanged state so
     /// timeline edits recorded after it (motion, attributes, flags) take effect.
     pub(in crate::movement) fn replay_retained_from(
