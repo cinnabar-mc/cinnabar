@@ -81,3 +81,38 @@ fn committed_camera_events_count_toward_retained_commit_accounting() {
     let stats = stream.stats();
     assert_eq!(stats.committed_camera_events, 4);
 }
+
+/// Camera and cooldown queues apply independent backpressure despite sharing ordering lanes.
+#[test]
+fn full_camera_and_cooldown_queues_leave_controls_and_audio_available() {
+    let mut stream = camera_stream();
+    let cooldown = WorldEvent::ItemCooldown(protocol::ItemCooldownEvent {
+        category: "test".into(),
+        ticks: 1,
+    });
+    let capacity = protocol::WORLD_EVENT_CAPACITY as u64;
+    for sequence in 1..=capacity {
+        stream.submit(sequence, shake(0.5)).unwrap();
+    }
+    assert!(!stream.can_admit(&shake(0.5)));
+    for sequence in capacity + 1..=capacity * 2 {
+        stream.submit(sequence, cooldown.clone()).unwrap();
+    }
+    assert!(!stream.can_admit(&cooldown));
+    stream
+        .submit(capacity * 2 + 1, WorldEvent::NetworkStackLatency(9))
+        .unwrap();
+    let audio = WorldEvent::Audio(protocol::AudioEvent::Stop(protocol::StopAudioEvent {
+        name: "test".into(),
+        stop_all_sounds: true,
+        stop_music_legacy: false,
+    }));
+    stream.submit(capacity * 2 + 2, audio).unwrap();
+    assert_eq!(stream.take_committed_controls().len(), 1);
+    assert_eq!(stream.take_committed_audio().len(), 1);
+    assert_eq!(stream.take_committed_camera().len() as u64, capacity);
+    assert!(stream.can_admit(&shake(0.5)));
+    assert!(!stream.can_admit(&cooldown));
+    assert!(stream.pop_item_cooldown().is_some());
+    assert!(stream.can_admit(&cooldown));
+}

@@ -2,13 +2,13 @@
 #[cfg(test)]
 use protocol_ids::{HASHED_AIR_NETWORK_ID, SEQUENTIAL_AIR_NETWORK_ID};
 
-use crate::ingestion::MAX_ADMITTED_WORLD_EVENTS;
 use crate::{
     ActorArmorSnapshot, ActorEquipmentSnapshot, ActorSnapshot, LocalPlayerFeed, PlayerProfile,
     ResolvedServerPosition, actor_store::ActorStore, server_position::resolve_server_position,
 };
 use actor_animation::{ActorAnimationStats, ActorRigSnapshot};
 use assets::{NetworkIdMode, ResolvedBiomeTints, RuntimeAssets, RuntimeEntityAssets};
+use protocol::WORLD_EVENT_CAPACITY;
 use protocol::{
     ActorAttribute, ActorEvent, ActorHandedness, AudioEvent, BiomeDefinitionEvent, BlockCrackEvent,
     ChangeDimensionEvent, CustomBlocks, DaylightCycleUpdateEvent, DimensionHeightDiagnostic,
@@ -65,6 +65,8 @@ mod pickup_tests;
 #[cfg(test)]
 mod primitive_shape_tests;
 mod queues;
+pub use queues::CommitSlots;
+use queues::QueuedControl;
 #[cfg(test)]
 mod server_fog_tests;
 #[cfg(test)]
@@ -101,11 +103,10 @@ pub(crate) fn allocate_actor_session_id() -> u64 {
         })
         .expect("actor session identity space exhausted")
 }
-/// A local spawn can publish item use, movement attributes and a local death.
-pub const COMMITTED_CONTROL_CAPACITY: usize = 3 * MAX_ADMITTED_WORLD_EVENTS;
-pub const COMMITTED_UI_CAPACITY: usize = MAX_ADMITTED_WORLD_EVENTS;
-pub const COMMITTED_AUDIO_CAPACITY: usize = MAX_ADMITTED_WORLD_EVENTS;
-pub const COMMITTED_CAMERA_CAPACITY: usize = MAX_ADMITTED_WORLD_EVENTS;
+pub const COMMITTED_CONTROL_CAPACITY: usize = WORLD_EVENT_CAPACITY;
+pub const COMMITTED_UI_CAPACITY: usize = WORLD_EVENT_CAPACITY;
+pub const COMMITTED_AUDIO_CAPACITY: usize = WORLD_EVENT_CAPACITY;
+pub const COMMITTED_CAMERA_CAPACITY: usize = WORLD_EVENT_CAPACITY;
 pub const COMMITTED_PARTICLE_CAPACITY: usize = 512;
 
 /// Block network ids, names and remaps for the session's palette.
@@ -167,7 +168,7 @@ struct LocalActor {
 
 /// Committed events waiting for their consumers.
 struct CommittedQueues {
-    committed_controls: VecDeque<CommittedControlEvent>,
+    committed_controls: VecDeque<QueuedControl>,
     committed_ui: VecDeque<CommittedUiEvent>,
     committed_audio: VecDeque<CommittedAudioEvent>,
     committed_camera: VecDeque<CommittedCameraEvent>,

@@ -27,6 +27,13 @@ summary = "Outstanding command and protocol conformance findings are unresolved,
 closes_when = "Every finding and decode error has a disposition or an upstream fix."
 
 [[gap]]
+id = "networking-ingress-burst-order"
+kind = "unverified"
+paths = ["crates/client-runtime/src/ingress.rs", "crates/client-world/src/ingestion/ordered.rs"]
+summary = "Knockback and movement timing during sound and UI bursts behind stalled terrain lack a retail comparison."
+closes_when = "Version-matched runs agree on packet bodies, order and tick offsets through the burst and recovery."
+
+[[gap]]
 id = "networking-batch-size"
 kind = "unverified"
 paths = ["core/proxy/session_wire.go"]

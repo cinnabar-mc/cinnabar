@@ -1,6 +1,6 @@
 //! Admission credit for payloads retained by ingress lookahead.
 
-use super::{Footprint, Held, OrderedCommitState, WorldStreamError};
+use super::{CommitSlots, Footprint, Held, OrderedCommitState, WorldStreamError};
 
 impl OrderedCommitState {
     /// Records a bounded ingress payload and reserves light credit when available.
@@ -10,7 +10,7 @@ impl OrderedCommitState {
         sequence: u64,
         footprint: Footprint,
         capacity: usize,
-        retained_commits: usize,
+        queued: CommitSlots,
     ) -> Result<bool, WorldStreamError> {
         self.validate_sequence(sequence)?;
         if self.ingress >= capacity {
@@ -24,12 +24,12 @@ impl OrderedCommitState {
                 light_reserved: false,
             },
         );
-        Ok(self.reserve_ingress_light(sequence, retained_commits))
+        Ok(self.reserve_ingress_light(sequence, queued))
     }
 
     /// Reserves a retained light payload's eventual admission before later packets pass.
     /// Heavy payloads need no light credit; false leaves a full light lane unchanged.
-    pub fn reserve_ingress_light(&mut self, sequence: u64, retained_commits: usize) -> bool {
+    pub fn reserve_ingress_light(&mut self, sequence: u64, queued: CommitSlots) -> bool {
         let entry = self
             .entries
             .get(&sequence)
@@ -40,9 +40,10 @@ impl OrderedCommitState {
         if entry.footprint.heavy || light_reserved {
             return true;
         }
-        if self.light_capacity(retained_commits) == 0 {
+        if !self.can_admit_light(&entry.footprint, queued) {
             return false;
         }
+        self.reserved_commits.reserve(entry.footprint.commits);
         self.ingress_light += 1;
         self.entries
             .get_mut(&sequence)
@@ -66,7 +67,7 @@ impl OrderedCommitState {
 
     /// Reports light headroom after excluding this payload's own reserved credit.
     /// Panics if the sequence does not hold an ingress reservation.
-    pub fn retained_ingress_light_capacity(&self, sequence: u64, retained_commits: usize) -> usize {
+    pub fn retained_ingress_light_capacity(&self, sequence: u64) -> usize {
         let entry = self
             .entries
             .get(&sequence)
@@ -74,10 +75,7 @@ impl OrderedCommitState {
         let Held::Ingress { light_reserved } = entry.held else {
             panic!("only retained ingress can spend its light credit");
         };
-        self.light_capacity_with_reservations(
-            retained_commits,
-            self.ingress_light - usize::from(light_reserved),
-        )
+        self.light_capacity() + usize::from(light_reserved)
     }
 
     /// Releases a payload's dependency record and credit immediately before normal admission.
