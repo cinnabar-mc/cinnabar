@@ -229,7 +229,7 @@ pub(super) fn validate(input: MovementInput) -> Result<(), SimulationError> {
     }
     if input
         .item_use_movement_modifier
-        .is_some_and(|value| !value.is_finite() || !(0.0..=1.0).contains(&value))
+        .is_some_and(|value| !value.is_finite() || value < 0.0)
     {
         return Err(SimulationError::InvalidItemUseMovementModifier);
     }
