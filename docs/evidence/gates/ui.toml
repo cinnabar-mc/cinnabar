@@ -252,6 +252,14 @@ summary = "Vanilla unassigns Menu Cancel duplicates on remap and reset; ours can
 closes_when = "Both match on a physical device."
 
 [[gap]]
+id = "ui-home-pointer"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-shell/src/menu/input.rs"]
+summary = "Home clicks during a touch drag on the character or a simultaneous mouse Back press lack a live comparison."
+closes_when = "Matched runs confirm button activation, head tracking and drag release."
+
+[[gap]]
 id = "ui-offhand-swap"
 kind = "unverified"
 gate = "P5.1-UI"
