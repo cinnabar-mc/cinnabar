@@ -1,6 +1,6 @@
 use crate::audio::{
     engine::MAX_VOICES,
-    voice::{BufferedVoice, VoiceShared, VoiceSource},
+    voice::{BufferedVoice, VoiceShared, VoiceSource, unbounded_voice_hint},
 };
 use rodio::{
     Source,
@@ -27,41 +27,72 @@ fn voice_only(source: &dyn Any) -> bool {
         || source.is::<Delay<BufferedVoice>>()
 }
 
-enum Queued {
-    Waiting(Samples),
-    Started(Box<Playback>),
+enum MixerSource {
+    Original(Samples),
+    Converted(Box<Playback>),
 }
 
-impl Queued {
+impl MixerSource {
+    /// Delay adds its remaining silence to both bounds. Loosening the stopped voice's
+    /// hint leaves that silence intact but removes the upper bound. A mix or a source
+    /// with an independent length does not forward that change.
+    fn stopped(&self) -> bool {
+        let Self::Original(source) = self else {
+            return false;
+        };
+        let (lower, upper) = source.size_hint();
+        upper == Some(lower)
+            && (lower == 0 || unbounded_voice_hint(source.as_ref()) == (lower, None))
+    }
+
     /// An adapter can still emit independent audio after all observed voices stop.
     /// A nonzero lower bound guarantees a tail without pulling any samples.
     fn tail(self, input: &MixerInput) -> Option<Self> {
-        if let Self::Waiting(source) = &self {
-            match source.size_hint() {
-                (_, Some(0)) => return None,
-                (1.., _) => return Some(self),
-                _ => {}
-            }
+        if self.stopped() {
+            return None;
         }
-        let mut source = self.start(input);
+        if let Self::Original(source) = &self
+            && source.size_hint().0 > 0
+        {
+            return Some(self);
+        }
+        let mut source = self.convert(input);
         source.peek()?;
-        Some(Self::Started(Box::new(source)))
+        Some(Self::Converted(source))
     }
 
-    /// Converts at first pull, preserving any sample inspected while reclaiming a slot.
-    fn start(self, input: &MixerInput) -> Playback {
+    /// Keep a matching fixed-format source's size hints available during playback.
+    fn start(self, input: &MixerInput) -> Self {
+        if let Self::Original(source) = &self
+            && source.current_frame_len().is_none()
+            && source.channels() == input.channels
+            && source.sample_rate() == input.rate
+        {
+            return self;
+        }
+        Self::Converted(self.convert(input))
+    }
+
+    fn convert(self, input: &MixerInput) -> Box<Playback> {
         match self {
-            Self::Waiting(source) => {
-                UniformSourceIterator::new(source, input.channels, input.rate).peekable()
+            Self::Original(source) => {
+                Box::new(UniformSourceIterator::new(source, input.channels, input.rate).peekable())
             }
-            Self::Started(source) => *source,
+            Self::Converted(source) => source,
+        }
+    }
+
+    fn next(&mut self) -> Option<f32> {
+        match self {
+            Self::Original(source) => source.next(),
+            Self::Converted(source) => source.next(),
         }
     }
 }
 
-struct Entry<S> {
+struct Entry {
     slot: Arc<()>,
-    source: S,
+    source: MixerSource,
     voice_only: bool,
 }
 
@@ -96,7 +127,7 @@ impl Slot {
 #[derive(Default)]
 struct Pending {
     slots: Vec<Slot>,
-    queued: Vec<Entry<Queued>>,
+    queued: Vec<Entry>,
 }
 
 impl Pending {
@@ -143,8 +174,8 @@ pub(super) struct MixerInput {
 /// A pull-driven mix of everything played while capturing.
 pub struct CaptureMixer {
     input: Arc<MixerInput>,
-    active: Vec<Entry<Playback>>,
-    incoming: Vec<Entry<Queued>>,
+    active: Vec<Entry>,
+    incoming: Vec<Entry>,
     channel: u16,
 }
 
@@ -251,7 +282,7 @@ impl MixerInput {
         });
         pending.queued.push(Entry {
             slot,
-            source: Queued::Waiting(Box::new(source)),
+            source: MixerSource::Original(Box::new(source)),
             voice_only,
         });
         self.ready.store(true, Ordering::Release);
@@ -281,8 +312,9 @@ impl CaptureMixer {
         } in self.incoming.drain(..)
         {
             if Arc::strong_count(&slot) > 1 {
-                self.active
-                    .retain(|old| !old.voice_only || !Arc::ptr_eq(&old.slot, &slot));
+                self.active.retain(|old| {
+                    !Arc::ptr_eq(&old.slot, &slot) || (!old.voice_only && !old.source.stopped())
+                });
             }
             let source = source.start(&self.input);
             self.active.push(Entry {
