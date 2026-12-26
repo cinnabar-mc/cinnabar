@@ -150,7 +150,7 @@ fn ordinary_ice_water_overlap_never_hits_the_former_independent_segment_cap() {
         |offset, refs| {
             assert_eq!(offset, transparent_ref_offset(1, slot, 0));
             assert_eq!(refs.len(), slot);
-            for (i, pair) in refs.chunks_exact(2).enumerate() {
+            for (i, pair) in refs.as_chunks::<2>().0.iter().enumerate() {
                 assert_eq!(pair[0], [30 + i as u32, 28]);
                 assert_eq!(
                     pair[1],
