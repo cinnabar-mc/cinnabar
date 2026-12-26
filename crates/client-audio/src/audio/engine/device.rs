@@ -17,11 +17,11 @@ pub(super) struct VoiceOutput {
 }
 
 impl VoiceOutput {
-    /// Reads the selected device's current route, including changes between frame pumps.
-    pub(super) fn is_capturing(&self) -> bool {
+    /// Checks whether admission is bound to a device currently routing to hardware.
+    pub(super) fn reserves_hardware(&self) -> bool {
         self.capture_active
             .upgrade()
-            .is_some_and(|active| active.load(Ordering::Relaxed))
+            .is_some_and(|active| !active.load(Ordering::Relaxed))
     }
 }
 

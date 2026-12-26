@@ -69,9 +69,9 @@ impl VoiceShared {
         self.cancel.store(true, Ordering::Release);
     }
 
-    /// A detached recording only needs its controls until the caller stops or drains it.
+    /// A cancelled voice with no known hardware submission can release its controls immediately.
     pub fn finished(&self) -> bool {
-        self.done.load(Ordering::Acquire) || (self.cancelled() && self.detached_capture())
+        self.done.load(Ordering::Acquire) || (self.cancelled() && !self.on_hardware())
     }
 
     /// Whether the source belongs to a recording that stopped receiving new sounds.

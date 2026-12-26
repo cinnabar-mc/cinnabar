@@ -2,6 +2,7 @@ use super::tests::engine;
 use super::*;
 
 use assets::audio_category::AudioCategory;
+use rodio::Source;
 #[test]
 fn review_replacing_a_loop_discards_its_pending_start() {
     let mut engine = engine(&[("loop.a", "ambient"), ("loop.b", "ambient")]);
@@ -163,4 +164,66 @@ fn retained_recordings_keep_unread_audio_and_remain_stoppable() {
     assert!(current.next().is_some_and(|sample| sample > 0.0));
     assert!(engine.pump(None, 0.0, &settings).is_empty());
     assert_eq!(engine.voices.len(), MAX_VOICES);
+}
+
+#[test]
+fn fresh_capture_after_stopping_unbound_hardware_voices() {
+    fresh_capture_after_stopping_hardware_voices(false, false);
+}
+
+#[test]
+fn fresh_capture_after_stopping_adapted_hardware_voices() {
+    for selected in [false, true] {
+        fresh_capture_after_stopping_hardware_voices(selected, true);
+    }
+}
+
+fn fresh_capture_after_stopping_hardware_voices(selected: bool, adapted: bool) {
+    use crate::named_audio::{AudioDevice, CAPTURE_CHANNELS};
+
+    let mut engine = engine(&[("cue", "ui")]);
+    let (mut device, mut hardware) = AudioDevice::memory_mixer();
+    let settings = AudioSettings::default();
+    if selected {
+        engine.prepare_output(Some(&device));
+    }
+    for _ in 0..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("cue"));
+    }
+    let sources = engine.pump(None, 0.0, &settings);
+    assert_eq!(sources.len(), MAX_VOICES);
+    for source in sources {
+        let submitted = if adapted {
+            device.play_source(source.amplify(0.5))
+        } else {
+            device.play_source(source)
+        };
+        assert!(submitted);
+    }
+
+    let mut recording = device.start_capture();
+    engine.enqueue(SoundRequest::new("cue"));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    engine.stop_named("cue");
+
+    engine.enqueue(SoundRequest::new("cue"));
+    let mut sources = engine.pump_filtered(None, 0.0, &settings, |_| Some(vec![true]));
+    assert_eq!(sources.len(), 1);
+    assert!(device.play_source(sources.pop().unwrap().amplify(0.5)));
+    for _ in 0..CAPTURE_CHANNELS {
+        assert!(recording.next().is_some_and(|sample| sample > 0.0));
+    }
+    device.stop_capture();
+
+    engine.enqueue(SoundRequest::new("cue").scaled(0.5, 1.0));
+    let source = engine.pump(None, 0.0, &settings).pop().unwrap();
+    assert!(!device.play_source(source.amplify(0.5)));
+    for _ in 0..CAPTURE_CHANNELS {
+        assert_eq!(hardware.next(), None);
+    }
+    engine.enqueue(SoundRequest::new("cue"));
+    let source = engine.pump(None, 0.0, &settings).pop().unwrap();
+    assert!(device.play_source(source.amplify(0.5)));
+    assert!(hardware.next().is_some_and(|sample| sample > 0.0));
+    assert!(recording.next().is_some_and(|sample| sample > 0.0));
 }

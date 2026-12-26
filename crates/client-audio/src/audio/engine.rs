@@ -622,7 +622,7 @@ impl AudioEngine {
 
     /// Admits a stronger voice without freeing a slot still owned by stalled hardware.
     fn reserve_voice(&mut self, priority: u8, gain: f32) -> bool {
-        let capturing = self.output.is_capturing();
+        let reserves_hardware = self.output.reserves_hardware();
         let mut count = 0;
         let victim = self
             .voices
@@ -630,7 +630,8 @@ impl AudioEngine {
             .enumerate()
             .filter(|(_, voice)| {
                 !voice.shared.detached_capture()
-                    && (!capturing || !voice.shared.on_hardware() || !voice.shared.cancelled())
+                    && (!voice.shared.cancelled()
+                        || (reserves_hardware && voice.shared.on_hardware()))
             })
             .inspect(|_| count += 1)
             .min_by(|(_, a), (_, b)| {
@@ -646,7 +647,7 @@ impl AudioEngine {
         };
         if (priority, gain) > (victim.priority, victim.gain) {
             victim.shared.cancel();
-            if !capturing || !victim.shared.on_hardware() {
+            if reserves_hardware || !victim.shared.on_hardware() {
                 self.voices.remove(index);
             }
             return true;
