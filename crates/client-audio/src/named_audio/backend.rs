@@ -250,8 +250,9 @@ impl AudioDevice {
         true
     }
 
-    /// Plays a source when its destination has capacity. Source adapters that forward format
-    /// queries retain engine voice controls. Use [`Self::play_adapted_voice`] for other adapters.
+    /// Plays a source when its destination has capacity. Adapters that forward source metadata
+    /// or iterator size queries keep engine voice controls. Use [`Self::play_adapted_voice`]
+    /// when the adapter hides those queries.
     pub fn play_source(&mut self, source: impl Source<Item = f32> + Send + 'static) -> bool {
         let voices = observe_voices(&source);
         self.route_source(source, &voices)

@@ -402,6 +402,108 @@ fn review_opaque_adapter_can_preserve_a_recorded_voice() {
 }
 
 #[test]
+fn uniform_sources_release_stopped_recording_budget() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("cue", "ui")]);
+    let (mut device, mut hardware) = AudioDevice::memory_mixer();
+    let settings = AudioSettings::default();
+    for _ in 0..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("cue"));
+    }
+    for source in engine.pump(None, 0.0, &settings) {
+        assert!(device.play_source(uniform(source)));
+    }
+
+    let mut previous = device.start_capture();
+    engine.enqueue(SoundRequest::new("cue"));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    engine.stop_all();
+    for _ in 0..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("cue"));
+    }
+    let sources = engine.pump(None, 0.0, &settings);
+    assert_eq!(sources.len(), MAX_VOICES);
+    for source in sources {
+        assert!(device.play_source(uniform(source)));
+    }
+
+    device.stop_capture();
+    let mut current = device.start_capture();
+    engine.enqueue(SoundRequest::new("cue"));
+    let mut sources = engine.pump(None, 0.0, &settings);
+    assert_eq!(sources.len(), 1);
+    assert!(device.play_source(uniform(sources.pop().unwrap())));
+    assert!(current.next().is_some_and(|sample| sample > 0.0));
+    assert!(previous.next().is_some_and(|sample| sample > 0.0));
+
+    device.stop_capture();
+    assert!(!device.play_source(rodio::source::Zero::<f32>::new(
+        crate::named_audio::CAPTURE_CHANNELS,
+        crate::audio::OUTPUT_RATE,
+    )));
+    assert_eq!(hardware.next(), None);
+}
+
+#[test]
+fn uniform_sources_obey_capture_priority_and_stop_while_unread() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
+    let mut device = AudioDevice::disabled();
+    let mut recording = device.start_capture();
+    let settings = AudioSettings::default();
+    for _ in 0..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("low"));
+    }
+    let sources = engine.pump(None, 0.0, &settings);
+    assert_eq!(sources.len(), MAX_VOICES);
+    let mut controls = Vec::new();
+    for source in sources {
+        controls.push(Arc::downgrade(source.shared()));
+        let adapted: Box<dyn Source<Item = f32> + Send> = Box::new(uniform(source));
+        assert!(device.play_source(adapted));
+    }
+
+    engine.enqueue(SoundRequest::new("low"));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    engine.enqueue(SoundRequest::new("high"));
+    let mut sources = engine.pump(None, 0.0, &settings);
+    assert_eq!(sources.len(), 1);
+    let winner = sources.pop().unwrap();
+    let winner_control = Arc::downgrade(winner.shared());
+    assert!(device.play_source(uniform(winner)));
+    assert_eq!(
+        controls
+            .iter()
+            .filter(|voice| voice.strong_count() > 0)
+            .count(),
+        MAX_VOICES - 1
+    );
+
+    engine.stop_all();
+    for _ in 0..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("low"));
+    }
+    let sources = engine.pump(None, 0.0, &settings);
+    assert_eq!(sources.len(), MAX_VOICES);
+    for source in sources {
+        assert!(device.play_source(uniform(source)));
+    }
+    assert!(controls.iter().all(|voice| voice.strong_count() == 0));
+    assert_eq!(winner_control.strong_count(), 0);
+    assert!(recording.next().is_some_and(|sample| sample > 0.0));
+}
+
+fn uniform(source: VoiceSource) -> impl Source<Item = f32> + Send + 'static {
+    rodio::source::UniformSourceIterator::new(
+        source,
+        crate::named_audio::CAPTURE_CHANNELS,
+        crate::audio::OUTPUT_RATE,
+    )
+}
+
+#[test]
 fn review_stalled_capture_releases_cancelled_pcm() {
     use crate::named_audio::AudioDevice;
 

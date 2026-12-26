@@ -247,6 +247,11 @@ impl Drop for VoiceSource {
 impl Iterator for VoiceSource {
     type Item = f32;
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.report_voice();
+        (usize::from(self.pending_right.is_some()), None)
+    }
+
     fn next(&mut self) -> Option<f32> {
         if let Some(right) = self.pending_right.take() {
             return Some(right);
@@ -277,7 +282,7 @@ thread_local! {
     static SOURCE_VOICES: RefCell<Option<Vec<Arc<VoiceShared>>>> = const { RefCell::new(None) };
 }
 
-/// Identifies voices through ordinary Source queries without pulling the adapter or its PCM.
+/// Identifies voices through metadata queries without pulling the adapter or its PCM.
 pub(crate) fn observe_voices(source: &impl Source<Item = f32>) -> Vec<Arc<VoiceShared>> {
     struct Restore(Option<Vec<Arc<VoiceShared>>>);
     impl Drop for Restore {
@@ -291,6 +296,7 @@ pub(crate) fn observe_voices(source: &impl Source<Item = f32>) -> Vec<Arc<VoiceS
     let _ = source.channels();
     let _ = source.sample_rate();
     let _ = source.total_duration();
+    let _ = source.size_hint();
     SOURCE_VOICES.take().unwrap_or_default()
 }
 
