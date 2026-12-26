@@ -113,18 +113,14 @@ fn compile_encoded(
         fancy_graphics,
         cancelled,
     )?;
-    let artwork_sources = equipment_artwork::collect(view, base_equipment, &mut files);
-    let equipment_priorities = artwork_sources
-        .iter()
-        .filter_map(|(path, _)| path.rsplit_once('.').map(|(identifier, _)| identifier))
-        .collect::<Vec<_>>();
+    let artwork_sources = equipment_artwork::collect(view, base_equipment, &mut files, cancelled)?;
     if cancelled() {
         return None;
     }
     let mut compiled =
         match pack_entity_compiler::compile_actor_pack_unless_with_equipment_priorities(
             files,
-            &equipment_priorities,
+            &artwork_sources,
             cancelled,
         )? {
             Ok(Some(compiled)) => compiled,
