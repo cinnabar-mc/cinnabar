@@ -1,6 +1,9 @@
 use bevy::{
-    prelude::{Res, ResMut, Resource},
-    render::renderer::{FrameTailOnRenderThread, RenderFrameTail},
+    prelude::{Query, Res, ResMut, Resource},
+    render::{
+        renderer::{FrameSubmission, FrameTailOnRenderThread, RenderFrameTail},
+        view::window::ExtractedWindow,
+    },
 };
 use render_scene::{RenderSections, RuntimeStage, RuntimeStageProfiler};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -52,6 +55,82 @@ pub(crate) fn install_surface_trace(app: &mut bevy::app::SubApp) {
                 .in_set(RenderSystems::Render),
         );
     install_sections(app);
+    if app
+        .world()
+        .get_resource::<RuntimeStageProfiler>()
+        .is_some_and(RuntimeStageProfiler::enabled)
+    {
+        install_setup_trace(app);
+        install_tail_trace(app);
+    }
+}
+
+#[derive(bevy::prelude::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum SetupBoundary {
+    Start,
+    End,
+}
+
+/// Brackets setup only in profiling runs. The markers must not flush deferred commands.
+fn install_setup_trace(app: &mut bevy::app::SubApp) {
+    use bevy::prelude::*;
+    use bevy::render::{Render, RenderStartup, RenderSystems, view::window::create_surfaces};
+    use render_scene::{begin_stage_span, end_stage_span};
+    const COMMANDS: usize = RuntimeStage::RenderExtractCommands as usize;
+    const ASSETS: usize = RuntimeStage::RenderPrepareAssets as usize;
+    const VIEWS: usize = RuntimeStage::RenderPrepareViews as usize;
+
+    app.add_systems(
+        Render,
+        (
+            begin_stage_span::<COMMANDS>
+                .after_ignore_deferred(SetupBoundary::Start)
+                .before_ignore_deferred(RenderSystems::ExtractCommands),
+            end_stage_span::<COMMANDS>.after_ignore_deferred(RenderSystems::ExtractCommands),
+            begin_stage_span::<ASSETS>.before_ignore_deferred(RenderSystems::PrepareAssets),
+            end_stage_span::<ASSETS>.after_ignore_deferred(RenderSystems::PrepareAssets),
+            begin_stage_span::<VIEWS>
+                .before_ignore_deferred(RenderSystems::PrepareViews)
+                .before_ignore_deferred(create_surfaces),
+            end_stage_span::<VIEWS>
+                .after_ignore_deferred(RenderSystems::PrepareViews)
+                .before_ignore_deferred(SetupBoundary::End),
+        )
+            .chain_ignore_deferred(),
+    )
+    .add_systems(
+        RenderStartup,
+        time_surface_creation.run_if(bevy::ecs::schedule::common_conditions::run_once),
+    );
+}
+
+/// Keep Bevy's run condition and UI-thread affinity so idle frames report no surface creation.
+fn time_surface_creation(world: &mut bevy::prelude::World) {
+    use bevy::ecs::schedule::{ScheduleCleanupPolicy, ScheduleError};
+    use bevy::prelude::*;
+    use bevy::render::{
+        Render,
+        view::window::{create_surfaces, need_surface_configuration, prepare_windows},
+    };
+    const CREATE: usize = RuntimeStage::RenderCreateSurfaces as usize;
+    world.schedule_scope(Render, |world, schedule| {
+        match schedule.remove_systems_in_set(
+            create_surfaces,
+            world,
+            ScheduleCleanupPolicy::RemoveSystemsOnly,
+        ) {
+            Err(ScheduleError::SetNotFound) | Ok(0) => return,
+            Err(error) => panic!("surface creation cannot be timed: {error}"),
+            Ok(_) => {}
+        }
+        schedule.add_systems(
+            render_scene::begin_stage_span::<CREATE>
+                .pipe(create_surfaces)
+                .pipe(render_scene::end_stage_span::<CREATE>)
+                .run_if(need_surface_configuration)
+                .before(prepare_windows),
+        );
+    });
 }
 
 /// Divides the render frame's unnamed time where the schedule already waits for the phase before,
@@ -64,9 +143,11 @@ fn install_sections(app: &mut bevy::app::SubApp) {
         Render,
         (
             enter(Some(RuntimeStage::RenderSetup))
+                .in_set(SetupBoundary::Start)
                 .after(render_scene::begin_stage_span::<FRAME>)
                 .before(RenderSystems::ExtractCommands),
             enter(Some(RuntimeStage::RenderPrepare))
+                .in_set(SetupBoundary::End)
                 .after(RenderSystems::PrepareViews)
                 .before(RenderSystems::Queue),
             enter(Some(RuntimeStage::RenderFinish))
@@ -134,6 +215,171 @@ fn close_frame_tail(
     });
 }
 
+/// The graph queues submission and presentation together. The poll follows all post-submit work.
+fn install_tail_trace(app: &mut bevy::app::SubApp) {
+    use crate::device_poll::{FrameSubmissions, FrameSubmitted, poll_device};
+    use bevy::prelude::*;
+    use bevy::render::{Render, RenderSystems, renderer::render_system};
+    let trace = TailTrace::default();
+    let times = Arc::clone(&trace.times);
+    // The poll may first submit an empty batch. Start the poll clock after that submission.
+    app.world_mut()
+        .get_resource_or_init::<FrameSubmitted>()
+        .subscribe(move || {
+            times.lock().unwrap_or_else(PoisonError::into_inner).poll = Some(Instant::now());
+        });
+    app.insert_resource(trace).add_systems(
+        Render,
+        (
+            before_graph
+                .before(render_system)
+                .after_ignore_deferred(bevy::render::view::window::prepare_windows),
+            after_graph.after(render_system).before(FrameSubmissions),
+            before_poll.after(FrameSubmissions).before(poll_device),
+            after_poll.after(poll_device),
+        )
+            .chain_ignore_deferred()
+            .in_set(RenderSystems::Render),
+    );
+}
+
+/// Capture markers in the tail and publish them together after the GPU work.
+#[derive(Resource, Default)]
+pub(crate) struct TailTrace {
+    times: Arc<Mutex<TailTimes>>,
+    acquired: usize,
+}
+
+#[derive(Default)]
+struct TailTimes {
+    start: Option<Instant>,
+    submitted: Option<Instant>,
+    present: Option<Instant>,
+    presented: Option<Instant>,
+    poll: Option<Instant>,
+}
+
+impl TailTimes {
+    /// A synchronous submission leaves only presentation and polling in the tail.
+    fn record(self, profiler: &RuntimeStageProfiler, finished: Instant) {
+        let Some(start) = self.start else { return };
+        if let Some(submitted) = self.submitted {
+            profiler.record(
+                RuntimeStage::RenderSubmit,
+                start,
+                submitted.duration_since(start),
+            );
+        }
+        if let Some(presented) = self.presented {
+            let present = self.present.unwrap_or(start);
+            profiler.record(
+                RuntimeStage::RenderPresent,
+                present,
+                presented.duration_since(present),
+            );
+        }
+        if let Some(poll) = self.poll {
+            profiler.record(
+                RuntimeStage::RenderDevicePoll,
+                poll,
+                finished.duration_since(poll),
+            );
+        }
+    }
+}
+
+/// Counts textures Bevy can take for presentation during the render graph.
+fn acquired(windows: &Query<&ExtractedWindow>) -> usize {
+    windows
+        .iter()
+        .filter(|window| window.swap_chain_texture.is_some())
+        .count()
+}
+
+/// Queues a marker immediately before the graph's deferred submissions.
+pub(crate) fn before_graph(
+    tail: Option<Res<RenderFrameTail>>,
+    threaded: Option<Res<FrameTailOnRenderThread>>,
+    windows: Query<&ExtractedWindow>,
+    mut trace: ResMut<TailTrace>,
+) {
+    if let Some(tail) = tail.filter(|_| threaded.is_some()) {
+        trace.acquired = acquired(&windows);
+        let times = Arc::clone(&trace.times);
+        tail.defer(move || {
+            // Inline after_submit callbacks ran before this marker and belong to the graph.
+            *times.lock().unwrap_or_else(PoisonError::into_inner) = TailTimes {
+                start: Some(Instant::now()),
+                ..Default::default()
+            };
+        });
+    }
+}
+
+/// The first post-submit callback precedes any work registered by FrameSubmissions.
+pub(crate) fn after_graph(
+    threaded: Option<Res<FrameTailOnRenderThread>>,
+    submission: Option<Res<FrameSubmission>>,
+    trace: Res<TailTrace>,
+) {
+    if let Some(submission) = submission.filter(|_| threaded.is_some()) {
+        let times = Arc::clone(&trace.times);
+        submission.after_submit(move || {
+            times
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .submitted = Some(Instant::now());
+        });
+    }
+}
+
+/// Brackets presentation between the last post-submit callback and the poll.
+fn before_poll(
+    tail: Option<Res<RenderFrameTail>>,
+    threaded: Option<Res<FrameTailOnRenderThread>>,
+    submission: Option<Res<FrameSubmission>>,
+    windows: Query<&ExtractedWindow>,
+    trace: Res<TailTrace>,
+) {
+    let Some(tail) = tail.filter(|_| threaded.is_some()) else {
+        return;
+    };
+    if acquired(&windows) >= trace.acquired {
+        return;
+    }
+    if let Some(submission) = submission {
+        let times = Arc::clone(&trace.times);
+        submission.after_submit(move || {
+            times.lock().unwrap_or_else(PoisonError::into_inner).present = Some(Instant::now());
+        });
+    }
+    let times = Arc::clone(&trace.times);
+    tail.defer(move || {
+        times
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .presented = Some(Instant::now());
+    });
+}
+
+/// Closes the deferred poll on the thread that ran its callbacks and waited on the GPU.
+fn after_poll(
+    tail: Option<Res<RenderFrameTail>>,
+    threaded: Option<Res<FrameTailOnRenderThread>>,
+    trace: Res<TailTrace>,
+    profiler: Res<RuntimeStageProfiler>,
+) {
+    if let Some(tail) = tail.filter(|_| threaded.is_some()) {
+        let times = Arc::clone(&trace.times);
+        let profiler = profiler.clone();
+        tail.defer(move || {
+            let finished = Instant::now();
+            let frame = std::mem::take(&mut *times.lock().unwrap_or_else(PoisonError::into_inner));
+            frame.record(&profiler, finished);
+        });
+    }
+}
+
 /// Carries the input identity into the render world before its queued commands run.
 fn extract_frame_identity(
     mut commands: bevy::prelude::Commands,
@@ -178,6 +424,145 @@ mod tests {
         assert_eq!(app.world().resource::<Open>().0, [true, true, false]);
         let snapshot = profiler.take_snapshot_if_due(Duration::ZERO).unwrap();
         assert_eq!(snapshot.samples[FRAME].count, 1);
+    }
+
+    /// Each setup span covers its phase, and the ordinary gameplay recorder opens none.
+    #[test]
+    fn detailed_setup_is_opt_in() {
+        use bevy::prelude::*;
+        use bevy::render::{Render, RenderSystems};
+
+        const STAGES: [RuntimeStage; 3] = [
+            RuntimeStage::RenderExtractCommands,
+            RuntimeStage::RenderPrepareAssets,
+            RuntimeStage::RenderPrepareViews,
+        ];
+        #[derive(Resource, Default)]
+        struct Open(Vec<[bool; 3]>);
+        fn probe(spans: Res<RuntimeStageSpans>, mut open: ResMut<Open>) {
+            open.0.push(STAGES.map(|stage| spans.is_open(stage)));
+        }
+        for enabled in [false, true] {
+            let mut app = App::new();
+            app.add_schedule(Render::base_schedule())
+                .insert_resource(RuntimeStageProfiler::for_gameplay(enabled, None))
+                .init_resource::<Open>();
+            super::install_surface_trace(app.main_mut());
+            app.add_systems(
+                Render,
+                (
+                    probe.in_set(RenderSystems::ExtractCommands),
+                    probe.in_set(RenderSystems::PrepareAssets),
+                    probe.in_set(RenderSystems::PrepareViews),
+                    probe.in_set(RenderSystems::Queue),
+                )
+                    .chain(),
+            );
+            app.world_mut().run_schedule(Render);
+            assert_eq!(app.world().contains_resource::<super::TailTrace>(), enabled);
+            assert_eq!(
+                app.world().resource::<Open>().0,
+                [
+                    [enabled, false, false],
+                    [false, enabled, false],
+                    [false, false, enabled],
+                    [false; 3],
+                ]
+            );
+        }
+    }
+
+    /// Reconfiguration gets its own sample only when Bevy actually configures a surface.
+    #[test]
+    fn surface_configuration_is_conditional() {
+        use bevy::prelude::*;
+        use bevy::render::{
+            Render, RenderStartup,
+            view::window::{
+                ExtractedWindow, create_surfaces, need_surface_configuration, prepare_windows,
+            },
+        };
+        let profiler = RuntimeStageProfiler::new(true);
+        let mut app = crate::swap_chain::tests::surface::render_app(|| {});
+        app.insert_resource(profiler.clone()).add_systems(
+            Render,
+            create_surfaces
+                .run_if(need_surface_configuration)
+                .before(prepare_windows),
+        );
+        super::install_surface_trace(&mut app);
+        let world = app.world_mut();
+        world.run_schedule(RenderStartup);
+        let count =
+            || profiler.stage_samples().unwrap()[RuntimeStage::RenderCreateSurfaces as usize].count;
+        world.run_schedule(Render);
+        assert_eq!(count(), 0);
+        let mut query = world.query::<&mut ExtractedWindow>();
+        let mut window = query.single_mut(world).unwrap();
+        window.swap_chain_texture = None;
+        window.swap_chain_texture_view = None;
+        window.size_changed = true;
+        world.run_schedule(Render);
+        assert_eq!(count(), 1);
+    }
+
+    /// Post-submit callbacks and the gap before polling belong only to the tail total.
+    #[test]
+    fn tail_stages_exclude_work_between_boundaries() {
+        let profiler = RuntimeStageProfiler::new(true);
+        let start = web_time::Instant::now();
+        let ms = Duration::from_millis;
+        super::TailTimes {
+            start: Some(start),
+            submitted: Some(start + ms(3)),
+            present: Some(start + ms(8)),
+            presented: Some(start + ms(19)),
+            poll: Some(start + ms(21)),
+        }
+        .record(&profiler, start + ms(28));
+        let samples = profiler.stage_samples().unwrap();
+        assert_eq!(samples[RuntimeStage::RenderSubmit as usize].total, ms(3));
+        assert_eq!(samples[RuntimeStage::RenderPresent as usize].total, ms(11));
+        assert_eq!(
+            samples[RuntimeStage::RenderDevicePoll as usize].total,
+            ms(7)
+        );
+    }
+
+    /// Bevy takes an acquired texture during rendering and presents it only in the tail.
+    #[test]
+    fn presentation_waits_for_the_tail() {
+        use bevy::prelude::*;
+        use bevy::render::{
+            Render, RenderSystems,
+            renderer::{FrameTailOnRenderThread, RenderFrameTail},
+            view::window::ExtractedWindow,
+        };
+        fn present(mut windows: Query<&mut ExtractedWindow>, tail: Res<RenderFrameTail>) {
+            windows
+                .single_mut()
+                .unwrap()
+                .present_with(|frame| tail.defer(move || drop(frame)));
+        }
+        let profiler = RuntimeStageProfiler::new(true);
+        let mut app = crate::swap_chain::tests::surface::render_app(|| {});
+        app.insert_resource(profiler.clone())
+            .init_resource::<RenderFrameTail>()
+            .insert_resource(FrameTailOnRenderThread);
+        super::install_surface_trace(&mut app);
+        app.add_systems(
+            Render,
+            present
+                .in_set(RenderSystems::Render)
+                .after(super::before_graph)
+                .before(super::after_graph),
+        );
+        let count =
+            || profiler.stage_samples().unwrap()[RuntimeStage::RenderPresent as usize].count;
+        app.world_mut().run_schedule(Render);
+        assert_eq!(count(), 0);
+        app.world().resource::<RenderFrameTail>().run();
+        assert_eq!(count(), 1);
     }
 
     /// Every render phase falls in its own section, and none outlives the frame.

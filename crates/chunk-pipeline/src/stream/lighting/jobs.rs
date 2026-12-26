@@ -715,12 +715,16 @@ impl WorldStream {
             }
         }
         // Geometry dispatch checks each notified key after all accepted light invalidations.
+        let observed = self.mesh.wait_profile.as_ref().map(|_| Instant::now());
         for dependent in key.mesh_neighbourhood_dependents() {
             if self.mesh.mesh_jobs.pending.contains_key(&dependent) {
                 self.mesh
                     .mesh_jobs
                     .notify_deferred(RESIDENT_MESH_LANE, dependent);
                 self.mesh.mesh_jobs.refresh.wake_near(dependent);
+                if let Some(now) = observed {
+                    self.observe_mesh_inputs(dependent, now);
+                }
             }
         }
     }

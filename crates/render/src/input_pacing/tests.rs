@@ -44,6 +44,46 @@ fn unpipelined_wait_starts_after_ordinary_frame_work() {
     );
 }
 
+/// Waiting for the prior render and extracting the next frame leave the handoff total intact.
+#[test]
+fn handoff_splits_at_render_world_return_only_when_profiling() {
+    for enabled in [false, true] {
+        let mut app = App::new();
+        let clock = FakeClock::new();
+        let pacer = InputPacer::new(clock.clone(), false);
+        let mut render = SubApp::new();
+        let work = clock.clone();
+        render.set_extract(move |_, _| work.advance(ms(3.0)));
+        app.insert_sub_app(RenderApp, render);
+        app.insert_sub_app(RenderExtractApp, SubApp::new());
+        // Stand in for the channel receive, extraction and send inside Bevy's callback.
+        app.sub_app_mut(RenderExtractApp).set_extract(|_, _| {});
+        app.add_plugins(InputPacingPlugin::with_pacer(pacer.clone()));
+        let profiler = RuntimeStageProfiler::new(enabled);
+        app.insert_resource(profiler.clone());
+        app.finish();
+        assert_eq!(app.world().contains_resource::<ExtractTiming>(), enabled);
+        let mut render = app.remove_sub_app(RenderApp).unwrap();
+        pacer.handoff(app.world_mut(), &mut World::new(), &mut |main, _| {
+            clock.advance(ms(11.0));
+            render.extract(main);
+            clock.advance(ms(1.0));
+        });
+        if enabled {
+            let samples = profiler.stage_samples().unwrap();
+            assert_eq!(
+                samples[RuntimeStage::RenderHandoffWait as usize].total,
+                ms(11.0)
+            );
+            assert_eq!(samples[RuntimeStage::RenderExtract as usize].total, ms(3.0));
+            assert_eq!(
+                samples[RuntimeStage::RenderHandoff as usize].total,
+                ms(15.0)
+            );
+        }
+    }
+}
+
 /// Advances only when the simulated frame works or waits, firing scheduled events on the way.
 struct FakeClock {
     base: Instant,

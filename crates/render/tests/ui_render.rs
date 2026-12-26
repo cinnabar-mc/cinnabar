@@ -44,6 +44,8 @@ mod pipeline_warmup;
 mod render_bounds;
 #[path = "../src/render_scale.rs"]
 mod render_scale;
+#[path = "../src/runtime_profile_trace.rs"]
+mod runtime_profile_trace;
 #[path = "../src/scene_target.rs"]
 #[allow(
     dead_code,

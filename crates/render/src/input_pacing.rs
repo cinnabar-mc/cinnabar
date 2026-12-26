@@ -457,6 +457,21 @@ impl InputPacer {
         };
         let profiler = main.get_resource::<RuntimeStageProfiler>().cloned();
         if let Some(profiler) = &profiler {
+            if profiler.enabled()
+                && let Some(mut timing) = main.get_resource_mut::<ExtractTiming>()
+                && let Some((start, end)) = timing.0.take()
+            {
+                profiler.record(
+                    RuntimeStage::RenderHandoffWait,
+                    ready,
+                    start.saturating_duration_since(ready),
+                );
+                profiler.record(
+                    RuntimeStage::RenderExtract,
+                    start,
+                    end.saturating_duration_since(start),
+                );
+            }
             profiler.record(
                 RuntimeStage::RenderHandoff,
                 ready,
@@ -612,7 +627,41 @@ impl Plugin for InputPacingPlugin {
             track_feeding_work(render_app.world_mut());
         }
     }
+
+    // The stage profiler is installed after the pacing plugin is built.
+    fn finish(&self, app: &mut App) {
+        let Some(profiler) = app
+            .world()
+            .get_resource::<RuntimeStageProfiler>()
+            .filter(|profiler| profiler.enabled())
+            .cloned()
+        else {
+            return;
+        };
+        if app.get_sub_app(RenderExtractApp).is_none() {
+            return;
+        }
+        let clock = app.world().resource::<InputPacer>().clock.clone();
+        let Some(render) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        let Some(mut extract) = render.take_extract() else {
+            return;
+        };
+        render.set_extract(move |main, render| {
+            let start = clock.now();
+            // The ExtractCommands span starts before extracted resources are applied.
+            render.insert_resource(profiler.for_frame());
+            extract(main, render);
+            main.resource_mut::<ExtractTiming>().0 = Some((start, clock.now()));
+        });
+        app.init_resource::<ExtractTiming>();
+    }
 }
+
+/// Bevy invokes the inner extract only after the render world is back on the main thread.
+#[derive(Resource, Default)]
+struct ExtractTiming(Option<(Instant, Instant)>);
 
 /// Ends each frame's feeding work once the frame is submitted, before its poll waits on the GPU.
 #[cfg(any(target_os = "macos", target_os = "windows", test))]

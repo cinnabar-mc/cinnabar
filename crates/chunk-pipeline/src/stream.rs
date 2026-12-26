@@ -384,6 +384,7 @@ struct MeshWork {
     revisions: RevisionTracker,
     sections: MeshSections,
     mesh_jobs: scheduler::KeyedJobs<PendingMesh, MeshJob, 2>,
+    wait_profile: Option<Box<meshing::timing::MeshWaitProfile>>,
     admitted_mesh_jobs: Arc<AtomicUsize>,
     mesh_memory: meshing::memory::MeshMemoryBudget,
     air_removals: AirRemovals,

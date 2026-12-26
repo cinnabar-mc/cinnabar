@@ -46,8 +46,7 @@ fn uniform_payload(y: i32, runtime_id: u32) -> Vec<u8> {
 }
 
 fn hillside_harness() -> Harness {
-    let mut harness = Harness::for_tests();
-    harness.stream = WorldStream::new_with_assets(
+    let stream = WorldStream::new_with_assets(
         WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
@@ -61,6 +60,7 @@ fn hillside_harness() -> Harness {
         [8.0, 81.62, 8.0],
         None,
     );
+    let mut harness = Harness::for_test_stream(stream);
     harness.terrain = |_| false;
     harness.highest = 12;
     harness
