@@ -217,6 +217,13 @@ pub(super) fn prepare(params: PrepareViewmodel) {
     {
         return;
     }
+    if !ensure_skin(&mut gpu, &device, &queue, token, &frame.skin)
+        || !ensure_depth(&mut gpu, &device, token.owner, render_size, token.samples)
+    {
+        gate.reject(token);
+        gpu.token = None;
+        return;
+    }
     if gpu.geometry != Some(token.geometry) {
         gpu.vertices = None;
         gpu.vertices = Some(device.create_buffer_with_data(&BufferInitDescriptor {
@@ -226,47 +233,6 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         }));
         gpu.geometry = Some(token.geometry);
         gpu.vertex_count = frame.geometry.vertices.len() as u32;
-    }
-    if gpu
-        .skin
-        .as_ref()
-        .is_none_or(|skin| skin.identity != token.skin || skin.geometry != token.geometry)
-    {
-        gpu.bind_group = None;
-        gpu.skin = None;
-        let texture = device.create_texture_with_data(
-            &queue,
-            &TextureDescriptor {
-                label: Some("validated neutral hand skin"),
-                size: Extent3d {
-                    width: render_model::viewmodel::VIEWMODEL_TEXTURE_SIDE,
-                    height: render_model::viewmodel::VIEWMODEL_TEXTURE_SIDE,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8UnormSrgb,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                texture_binding_view_dimension: None,
-                view_formats: &[],
-            },
-            TextureDataOrder::LayerMajor,
-            &frame.skin.rgba8,
-        );
-        let view = texture.create_view(&TextureViewDescriptor::default());
-        gpu.skin = Some(PixelGpu {
-            _texture: texture,
-            view,
-            identity: token.skin,
-            geometry: token.geometry,
-            pixels: std::sync::Arc::clone(&frame.skin.rgba8),
-        });
-    }
-    if !ensure_depth(&mut gpu, &device, token.owner, render_size, token.samples) {
-        gate.reject(token);
-        gpu.token = None;
-        return;
     }
     queue.profiled_write_buffer(
         &gpu.projection,
@@ -309,6 +275,56 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         return;
     }
     gpu.token = Some(token);
+}
+
+/// Keeps the last usable skin and binding until the requested replacement is ready.
+pub(super) fn ensure_skin(
+    gpu: &mut HandGpu,
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    token: ViewmodelToken,
+    skin: &render_model::ViewmodelSkin,
+) -> bool {
+    if gpu
+        .skin
+        .as_ref()
+        .is_some_and(|skin| skin.identity == token.skin && skin.geometry == token.geometry)
+    {
+        return true;
+    }
+    let Some((texture, view)) = crate::gpu_allocation::texture_with_data(
+        device,
+        queue,
+        &TextureDescriptor {
+            label: Some("validated neutral hand skin"),
+            size: Extent3d {
+                width: render_model::viewmodel::VIEWMODEL_TEXTURE_SIDE,
+                height: render_model::viewmodel::VIEWMODEL_TEXTURE_SIDE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
+            view_formats: &[],
+        },
+        TextureDataOrder::LayerMajor,
+        &skin.rgba8,
+        &TextureViewDescriptor::default(),
+    ) else {
+        return false;
+    };
+    gpu.skin = Some(PixelGpu {
+        _texture: texture,
+        view,
+        identity: token.skin,
+        geometry: token.geometry,
+        pixels: std::sync::Arc::clone(&skin.rgba8),
+    });
+    gpu.bind_group = None;
+    true
 }
 
 /// Keeps the published output identity while admitting a bounded internal hand attachment.

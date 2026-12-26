@@ -429,6 +429,42 @@ fn test_token() -> ViewmodelToken {
     }
 }
 
+/// A failed skin replacement keeps the previous view reusable without admitting stale pixels.
+#[test]
+fn failed_skin_upload_preserves_the_previous_skin_until_retry() {
+    let mut world = empty_hand_world();
+    let mut gpu = world.remove_resource::<HandGpu>().unwrap();
+    let device = world.resource::<RenderDevice>();
+    let queue = world.resource::<RenderQueue>();
+    let token = test_token();
+    let skin = |value, identity| {
+        render_model::ViewmodelSkin::new(
+            vec![value; render_model::viewmodel::VIEWMODEL_TEXTURE_BYTES].into(),
+            identity,
+        )
+        .unwrap()
+    };
+    let previous = skin(255, token.skin);
+    assert!(ensure_skin(&mut gpu, device, queue, token, &previous));
+    let view = gpu.skin.as_ref().unwrap().view.id();
+    let next = ViewmodelToken {
+        skin: [7; 32],
+        ..token
+    };
+    let replacement = skin(0, next.skin);
+    {
+        let _failure =
+            crate::gpu_allocation::inject(|label, _| label == "validated neutral hand skin");
+        assert!(!ensure_skin(&mut gpu, device, queue, next, &replacement));
+        assert!(ensure_skin(&mut gpu, device, queue, token, &previous));
+        assert_eq!(gpu.skin.as_ref().unwrap().view.id(), view);
+    }
+    assert!(ensure_skin(&mut gpu, device, queue, next, &replacement));
+    let skin = gpu.skin.as_ref().unwrap();
+    assert_eq!(skin.identity, next.skin);
+    assert_ne!(skin.view.id(), view);
+}
+
 /// Neutral-hand depth backs off and retries changed requests without retaining stale targets.
 #[test]
 fn neutral_depth_allocation_failure_backs_off_then_recovers() {

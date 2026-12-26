@@ -128,7 +128,7 @@ fn arena_growth_that_runs_out_of_memory_waits_and_retries() {
         }
     });
     let full_buffer = gpu_app.world().resource::<ChunkGpuArena>().quad_buffer.id();
-    for frame in 1..=3 {
+    for _ in 0..=crate::gpu_allocation::retry_frames(1) {
         gpu_app
             .world_mut()
             .run_system_once(prepare_gpu_chunks)
@@ -136,7 +136,7 @@ fn arena_growth_that_runs_out_of_memory_waits_and_retries() {
         assert!(acknowledgements.drain().is_empty(), "nothing fits yet");
         let stats = *gpu_app.world().resource::<ChunkGpuUploadStats>();
         assert_eq!(stats.uploads_waiting_for_growth, 1);
-        assert_eq!(attempts.get(), frame, "one growth attempt per frame");
+        assert_eq!(attempts.get(), 1, "no retry during the initial backoff");
         let arena = gpu_app.world().resource::<ChunkGpuArena>();
         assert!(arena.migration.is_none());
         assert_eq!(arena.quad_buffer.id(), full_buffer);

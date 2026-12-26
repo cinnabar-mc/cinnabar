@@ -211,9 +211,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     let mut candidates_examined = 0;
     let mut model_streams_validated = 0;
     let mut range_plans = 0;
-    // Set when the device ran out of memory for a growth buffer; uploads needing growth then
-    // wait for the next frame's attempt instead of retrying it per upload.
-    let mut growth_failed = false;
+    let mut defer_growth = arena.growth.waiting();
     let frame_items = if limits.pack.as_deref().is_some_and(|drawn| drawn.terrain) {
         SHADER_PACK_FRAME_UPLOADS
     } else {
@@ -223,11 +221,12 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     };
     // Spread large buffer allocations across frames while leaving room for uploads now.
     if !recovering
+        && !defer_growth
         && arena.origin_len == 0
         && arena.quad_len == 0
         && arena.geometry_stream_len == 0
         && arena.migration.is_none()
-        && !arena.growth_blocked
+        && !arena.growth.speculative_blocked
     {
         let initial_target = super::capacity::initial_capacity_target(
             capacity_target,
@@ -246,13 +245,8 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             first_arena_growth(arena_capacities(&arena), initial_target, arena.limits)
         {
             let growth = super::capacity::backlog_growth(&arena, stream, minimum, initial_target);
-            if !begin_arena_migration(
-                &mut arena,
-                uploads.device,
-                stream,
-                growth,
-                crate::gpu_allocation::Requirement::Optional,
-            ) {
+            if !begin_arena_migration(&mut arena, uploads.device, stream, growth) {
+                arena.growth.speculative_blocked = true;
                 break;
             }
             migrations_started += 1;
@@ -450,13 +444,16 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
                 Ok(None) => break true,
                 Ok(Some((stream, minimum))) => {
                     if arena.migration.is_none() {
-                        if growth_failed {
+                        if defer_growth {
                             break false;
                         }
                         // Earlier uploads reserved one write. Issue them before a migration
                         // can make the write path mirror them into an uncharged destination.
                         if !writes.is_empty() {
                             result = result.and(writes.issue(&arena, uploads));
+                        }
+                        if result.is_err() {
+                            break false;
                         }
                         let growth = if recovering {
                             minimum
@@ -475,9 +472,12 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
                             growth,
                             minimum,
                         ) {
-                            growth_failed = true;
+                            arena.growth.failed();
+                            arena.tint_cache.release_for_required_storage();
+                            defer_growth = true;
                             break false;
                         }
+                        arena.growth.reset_minimum();
                         migrations_started += 1;
                     }
                     // A slice copy is submitted at once; stage this frame's earlier
@@ -754,6 +754,9 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     upload_stats.range_plans = range_plans;
     upload_stats.candidates_deferred = selected.len().saturating_sub(successful_updates.len());
     upload_stats.publication_complete = result.is_ok() && upload_stats.candidates_deferred == 0;
+    if upload_stats.publication_complete {
+        arena.growth.reset_minimum();
+    }
     upload_stats.time_limited = time_limited;
     #[cfg(feature = "tracy")]
     if let Some(client) = tracy_client::Client::running() {
