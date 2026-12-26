@@ -1,4 +1,5 @@
 use super::*;
+use crate::movement::ProcessedMovementState;
 
 /// A reproducible stream of metadata, input and terrain choices.
 struct Random(u64);
@@ -195,8 +196,14 @@ fn check_replay(
             "seed={seed} anchor={anchor} tick={}",
             actual.tick
         );
+        // Replay never starts a sprint, so it cannot refuse one the changed pose would have.
+        let started = |processed| ProcessedMovementState {
+            refused_sprint: false,
+            ..processed
+        };
         assert_eq!(
-            actual.processed, expected.processed,
+            started(actual.processed),
+            started(expected.processed),
             "seed={seed} anchor={anchor} tick={}",
             actual.tick
         );

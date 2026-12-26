@@ -40,6 +40,11 @@ impl LocalPhysicsController {
         }
     }
 
+    /// Whether an edit stamped `tick` rewrites retained ticks rather than only live state.
+    pub(crate) fn rewrites_history(&self, tick: u64) -> bool {
+        matches!(self.timeline_slot(tick), TimelineSlot::Rewind(_))
+    }
+
     /// Whether `tick` names a retained frame a correction can edit.
     pub(in crate::movement) fn retains_tick(&self, tick: u64) -> bool {
         tick != 0
@@ -125,26 +130,42 @@ impl LocalPhysicsController {
             .retain(|motion| Some(motion.tick) != tick.checked_add(1));
     }
 
-    /// Rewrites the movement speed of retained ticks after an `UpdateAttributes`
-    /// stamped `tick`, replaying only actual local sprint transitions.
+    /// Whether the retained tick `tick` ended with this very speed attribute.
+    pub(crate) fn recorded_speed_matches(
+        &self,
+        tick: u64,
+        attribute: &client_world::MovementSpeedAttribute,
+    ) -> bool {
+        self.rewrites_history(tick)
+            && self
+                .retained
+                .controller_history
+                .iter()
+                .find(|frame| frame.tick == tick)
+                .and_then(|frame| frame.speed.attribute())
+                .is_some_and(|recorded| recorded.same_value(attribute))
+    }
+
+    /// Records a server speed edit stamped `tick` on the retained ticks after it. Attributes
+    /// replace the edits their first tick kept, while effects join them.
     ///
-    /// Live and stale stamps need no rewrite: the live authority already
-    /// carries the value into future ticks.
+    /// Returns the tick a replay of the edit starts from when some retained input changed. Live
+    /// and stale stamps need no rewrite, as the live speed already carries the value onward.
     pub(crate) fn retime_movement_speed(
         &mut self,
         tick: u64,
-        attribute: client_world::MovementSpeedAttribute,
-    ) -> Option<(
-        Option<u64>,
-        crate::movement::speed_authority::EffectiveMovementSpeed,
-    )> {
+        update: crate::movement::speed_authority::MovementSpeedUpdate,
+    ) -> Option<u64> {
+        use crate::movement::speed_authority::MovementSpeedUpdate;
         let TimelineSlot::Rewind(tick) = self.timeline_slot(tick) else {
             return None;
         };
-        let sprinting = self.retained.history.input_at(tick)?.sprinting;
-        let mut speed = crate::movement::speed_authority::EffectiveMovementSpeed::authoritative(
-            attribute, sprinting,
-        );
+        let mut speed = self
+            .retained
+            .controller_history
+            .iter()
+            .find(|frame| frame.tick == tick)?
+            .speed;
         let mut changed = false;
         for (index, (input, frame)) in self
             .retained
@@ -158,12 +179,12 @@ impl LocalPhysicsController {
             )
             .enumerate()
         {
-            if index == 0 {
-                let update =
-                    crate::movement::speed_authority::MovementSpeedUpdate::Attribute(attribute);
-                changed |= frame.speed_updates.as_slice() != [update];
-                frame.speed_updates.clear();
+            if index == 0 && frame.speed_updates.last() != Some(&update) {
+                if matches!(update, MovementSpeedUpdate::Attribute(_)) {
+                    frame.speed_updates.clear();
+                }
                 frame.speed_updates.push(update);
+                changed = true;
             }
             for update in &frame.speed_updates {
                 update.apply(&mut speed);
@@ -180,7 +201,7 @@ impl LocalPhysicsController {
             }
             frame.speed = speed;
         }
-        Some((changed.then_some(tick), speed))
+        changed.then_some(tick)
     }
 
     /// Rewrites the modifiers of retained ticks after an `UpdateAttributes` stamped `tick`.
@@ -213,6 +234,46 @@ impl LocalPhysicsController {
         changed |= rewrite(modifiers.air_drag, |input| {
             &mut input.vertical_physics.air_drag_modifier
         });
+        changed.then_some(tick)
+    }
+
+    /// Gives retained ticks after a `MobEffect` stamped `tick` the `live` state of `effect_id`.
+    /// Returns the tick to replay from when an input changed.
+    pub(crate) fn retime_effect(
+        &mut self,
+        tick: u64,
+        effect_id: i32,
+        live: sim::MovementEffects,
+    ) -> Option<u64> {
+        use protocol_ids::Effect;
+        let TimelineSlot::Rewind(tick) = self.timeline_slot(tick) else {
+            return None;
+        };
+        let inputs = self.retained.history.retained_inputs_after_mut(tick);
+        let changed = match Effect::from_wire(effect_id)? {
+            Effect::JumpBoost => rewrite_server_owned(
+                inputs,
+                |input| &mut input.effects.jump_boost,
+                live.jump_boost,
+            ),
+            Effect::Levitation => rewrite_server_owned(
+                inputs,
+                |input| &mut input.effects.levitation,
+                live.levitation,
+            ),
+            Effect::SlowFalling => rewrite_server_owned(
+                inputs,
+                |input| &mut input.effects.slow_falling,
+                live.slow_falling,
+            ),
+            Effect::Weaving => {
+                rewrite_server_owned(inputs, |input| &mut input.effects.weaving, live.weaving)
+            }
+            Effect::Blindness => {
+                rewrite_server_owned(inputs, |input| &mut input.effects.blindness, live.blindness)
+            }
+            _ => false,
+        };
         changed.then_some(tick)
     }
 
@@ -487,7 +548,10 @@ impl LocalPhysicsController {
                 },
             )
         };
-        if (edited || replaces_event)
+        // The write changes how the following tick starts even when the client's own sprint
+        // already ended on it.
+        let changed = edited || replaces_event || base != sprinting;
+        if changed
             && let Some(frame) = self
                 .retained
                 .controller_history
@@ -496,7 +560,7 @@ impl LocalPhysicsController {
         {
             frame.server_sprinting = Some(sprinting);
         }
-        Some((edited || replaces_event, reached))
+        Some((changed, reached))
     }
 
     /// Returns only genuine live metadata awaiting a completed tick, excluding replay handoffs.

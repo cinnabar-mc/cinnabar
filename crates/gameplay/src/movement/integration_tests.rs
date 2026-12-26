@@ -21,6 +21,7 @@ use sim::{
 #[path = "transport_tests.rs"]
 mod transport_tests;
 
+mod batch_order;
 #[path = "integration_tests/crouch_camera.rs"]
 mod crouch_camera;
 mod frame_sprint_speed;

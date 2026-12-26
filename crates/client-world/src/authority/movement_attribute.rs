@@ -216,7 +216,7 @@ impl MovementSpeedAttribute {
     }
 
     /// Reads an attribute received while the actor still holds `previous_default`.
-    pub(super) fn received(attribute: &ActorAttribute, previous_default: f32) -> Option<Self> {
+    pub fn received(attribute: &ActorAttribute, previous_default: f32) -> Option<Self> {
         let speed = Self::from_attribute(attribute)?;
         let installed = modified(previous_default, attribute);
         if !installed.is_finite() {
@@ -247,6 +247,19 @@ impl MovementSpeedAttribute {
         Self {
             current: f64::from(current.clamp(self.min, self.max)),
             ..self
+        }
+    }
+
+    /// Whether `other` gives the same speed through the same modifiers, however either was
+    /// installed.
+    #[must_use]
+    pub fn same_value(&self, other: &Self) -> bool {
+        Self {
+            installed: None,
+            ..*self
+        } == Self {
+            installed: None,
+            ..*other
         }
     }
 

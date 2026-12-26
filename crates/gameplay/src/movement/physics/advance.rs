@@ -305,6 +305,7 @@ impl LocalPhysicsController {
                         tick: state.tick,
                         speed: movement_speed,
                         start_sprinting,
+                        sprint_started_live: start_sprinting,
                         refused_sprint,
                         speed_updates: std::mem::take(&mut speed_updates),
                         sync_state: Default::default(),
@@ -337,6 +338,7 @@ impl LocalPhysicsController {
                         movement_lerp: movement_lerp
                             .filter(movement_lerp::MovementLerp::is_retained),
                         network_height: self.easing.network_height,
+                        teleported_live: input.skip_travel,
                         input,
                         modes: self.modes,
                         environment: result.environment,
@@ -353,6 +355,7 @@ impl LocalPhysicsController {
                     let world_identity = result.world_identity;
                     self.retained.last_world_identity = Some(world_identity.clone());
                     frame.completed_ticks += 1;
+                    self.corrections.batch_rewind = None;
                     self.prediction_sync.tick();
                     // The simulator owns initiation; held inputs alone cannot prove a jump.
                     let mut processed = ProcessedMovementState::next(

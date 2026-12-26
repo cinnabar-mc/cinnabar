@@ -5,8 +5,8 @@
 
 use crate::movement::{
     self, LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
-    MovementTicker, PhysicsCorrectionMode, PhysicsCorrectionOutcome, ServerTeleportKind,
-    reconcile_candidate_physics_correction, reconcile_committed_correction,
+    MovementSpeedUpdate, MovementTicker, PhysicsCorrectionMode, PhysicsCorrectionOutcome,
+    ServerTeleportKind, reconcile_candidate_physics_correction, reconcile_committed_correction,
 };
 use client_world::CommittedControlEvent;
 use sim::CollisionWorld;
@@ -104,8 +104,24 @@ impl CommittedGameplayState<'_> {
         }
         if let CommittedControlEvent::LocalMovementEffect { sequence, event } = control {
             self.effects.apply(self.session_generation, sequence, event);
-            self.speed
+            let speed = self
+                .speed
                 .apply_effect(self.session_generation, sequence, event);
+            if self.movement.physics_is_authorized() {
+                let edited = self.physics.retime_effect(
+                    event.tick,
+                    event.effect_id,
+                    self.effects.current_snapshot(),
+                );
+                let slowed =
+                    speed.and_then(|edit| self.physics.retime_movement_speed(event.tick, edit));
+                if speed.is_some() && self.physics.rewrites_history(event.tick) {
+                    self.speed.note_recorded();
+                }
+                if let Some(rewind) = edited.or(slowed) {
+                    replay_timeline_edit(self.movement, self.physics, rewind, world);
+                }
+            }
             return ControlDisposition::Handled;
         }
         if let CommittedControlEvent::LocalMovementSpeed {
@@ -119,22 +135,31 @@ impl CommittedGameplayState<'_> {
             tick,
         } = control
         {
-            // Every attribute edit shares the packet's stamp, so one replay covers them.
-            let mut rewind = None;
+            // A stamped attribute rewrites the ticks later rewinds replay but starts none itself.
+            let mut edited = false;
             if movement_received && movement.is_none() {
                 self.speed
                     .invalidate_reported(self.session_generation, sequence, dimension);
             }
-            if let Some(attribute) = movement
-                && self
+            let authorized = self.movement.physics_is_authorized();
+            if let Some(attribute) = movement {
+                if authorized && self.physics.recorded_speed_matches(tick, &attribute) {
+                    self.speed
+                        .note_repeated(self.session_generation, sequence, dimension);
+                } else if self
                     .speed
                     .apply(self.session_generation, sequence, dimension, attribute)
-                && self.movement.physics_is_authorized()
-                && let Some(attribute) = self.speed.attribute()
-                && let Some((edited, speed)) = self.physics.retime_movement_speed(tick, attribute)
-            {
-                self.speed.adopt_recorded_speed(speed);
-                rewind = edited;
+                    && authorized
+                    && let Some(attribute) = self.speed.attribute()
+                {
+                    edited |= self
+                        .physics
+                        .retime_movement_speed(tick, MovementSpeedUpdate::Attribute(attribute))
+                        .is_some();
+                    if self.physics.rewrites_history(tick) {
+                        self.speed.note_recorded();
+                    }
+                }
             }
             if (underwater.is_some() || lava.is_some())
                 && let Some(speeds) = self.speed.apply_liquid(
@@ -144,17 +169,20 @@ impl CommittedGameplayState<'_> {
                     underwater,
                     lava,
                 )
-                && self.movement.physics_is_authorized()
-                && let Some(edited) = self.physics.retime_liquid_movement_speeds(tick, speeds)
+                && authorized
             {
-                rewind = Some(rewind.map_or(edited, |earlier: u64| earlier.min(edited)));
+                edited |= self
+                    .physics
+                    .retime_liquid_movement_speeds(tick, speeds)
+                    .is_some();
             }
-            if self.movement.physics_is_authorized()
-                && let Some(edited) = self.physics.retime_movement_modifiers(tick, modifiers)
-            {
-                rewind = Some(rewind.map_or(edited, |earlier: u64| earlier.min(edited)));
+            if authorized {
+                edited |= self
+                    .physics
+                    .retime_movement_modifiers(tick, modifiers)
+                    .is_some();
             }
-            if let Some(rewind) = rewind {
+            if edited && let Some(rewind) = self.physics.batch_rewind() {
                 replay_timeline_edit(self.movement, self.physics, rewind, world);
             }
             return ControlDisposition::Handled;

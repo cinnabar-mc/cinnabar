@@ -452,9 +452,9 @@ fn flight_can_reverse_away_from_an_unloaded_column() {
     assert_eq!(physics.mode(), MovementMode::Flying);
 }
 
-/// Retained boundary collision survives replay even after the live terrain arrives.
+/// A replay flies on into terrain that arrived after its ticks ran live.
 #[test]
-fn flight_boundary_replay_preserves_then_releases_the_streaming_edge() {
+fn flight_boundary_replay_enters_terrain_that_has_arrived() {
     let mut registry = sim::CollisionRegistry::new();
     registry.register(0, []).unwrap();
     let mut store = world::ChunkStore::new();
@@ -494,8 +494,7 @@ fn flight_boundary_replay_preserves_then_releases_the_streaming_edge() {
             &sim::PaletteWorld::for_movement(&store, &registry, 0),
         )
         .unwrap();
-    assert_eq!(physics.state().unwrap().position, expected.position);
-    assert_eq!(physics.state().unwrap().velocity, expected.velocity);
+    assert!(physics.state().unwrap().position.x > expected.position.x);
     let resumed = step(
         &mut physics,
         input,

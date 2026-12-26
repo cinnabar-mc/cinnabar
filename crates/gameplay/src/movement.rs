@@ -80,6 +80,7 @@ pub use physics::{
 pub use prediction_sync::{send_movement_prediction_sync, send_movement_prediction_sync_for_actor};
 use sim::WorldCollisionIdentity;
 pub use speed_authority::LocalMovementSpeedAuthority;
+pub(crate) use speed_authority::MovementSpeedUpdate;
 pub use state::{PoseFlags, ProcessedMovementState};
 pub use teleport_ack::ServerTeleportKind;
 use tokio::sync::watch;

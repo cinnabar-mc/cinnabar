@@ -272,7 +272,7 @@ impl LocalMovementEffectTimeline {
         }
     }
 
-    fn current_snapshot(&self) -> MovementEffects {
+    pub(crate) fn current_snapshot(&self) -> MovementEffects {
         MovementEffects {
             jump_boost: self.active[TrackedEffect::JumpBoost.index()]
                 .map(|effect| effect.amplifier),

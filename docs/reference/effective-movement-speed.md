@@ -29,6 +29,11 @@ The simulator's pre-sprint input is adapted using its shared multiplier once.
 Retained corrections replay the same attribute recalculation through subsequent
 sprint transitions; authoritative flag rewrites preserve current.
 
+An attribute stamped with a past tick re-simulates nothing by itself. It changes the
+live speed on arrival and the ticks after its stamp only for the next rewind, while a
+stamped effect rewinds at once. An attribute equal to what its stamped tick already had
+is ignored, so the server's echo of a walking speed cannot undo a sprint started since.
+
 Replay publication applies pending speed edits before overlaying newer live sprint
 metadata. A local actor replacement clears speed immediately and records the reset
 on its first tick; later rewinds retain it even when the actor has no movement attribute.

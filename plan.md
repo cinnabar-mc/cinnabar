@@ -394,22 +394,22 @@ Inherited movement acceptance covers sprint/double-tap/toggle timing, forced sne
 entry/exit, flight, swimming/gliding, liquid correction and scaffolding descent. Reconcile each case
 with current code and evidence before calling it missing.
 
-Evidence so far: local physics replays one recorded 1.26.70 session with identical positions, deltas
-and move vectors, covering flat walking and sprinting, sneaking, low openings, ledges, still water,
-creative flight, teleports, knockback, position corrections, and moving while attacking and mining.
+Evidence so far: local physics replays about 800 scenes recorded on BDS 1.26.70 with identical
+positions, deltas, move vectors, rotations and movement flags, covering walking, sprinting, sneaking,
+low openings, ledges, liquids and their currents, bubble columns, climbing, scaffolding, bouncing and
+slowing blocks, effects, flight, gliding, riptide, item use, teleports, knockback and corrections.
 
 Movement and collision:
 
-- Unverified, because no such comparison exists: the attack and mining packets themselves, gliding,
-  riptide, climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction,
-  air drag and bounciness attributes, a full session of matched input packets, and the raw jump and
-  sneak flags under a server input lock.
+- Unverified, because no such comparison exists: the attack and mining packets themselves, touch,
+  gamepad, server friction, air drag and bounciness attributes, a full session of matched input
+  packets, and the raw jump and sneak flags under a server input lock.
 - Auto-steps ignore ceilings above the starting head along the path. A retail packet comparison is
   outstanding.
 - Moves eject the player from overlapped blocks for two ticks, or push toward closest space under
   the server's flag. Only a teleport into one block has a retail packet comparison.
-- The riptide release tick, open flowing water and the tick powder snow and soul speed change the
-  speed attribute still draw small corrections.
+- Recorded scenes that still differ: riding upward on a piston, a second sprint into a wall within
+  the server's round trip, and rideable mobs, whose movement is not predicted.
 - Lava's pull on a submerged player whose gravity the server cleared is unverified. Movement speed
   attributes above 32 are ignored to keep collision queries bounded; vanilla's limit is not
   confirmed.

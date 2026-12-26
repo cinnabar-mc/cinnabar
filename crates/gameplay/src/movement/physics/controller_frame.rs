@@ -61,6 +61,11 @@ pub(super) struct ControllerFrame {
     pub movement_lerp: Option<super::movement_lerp::MovementLerp>,
     /// Native height used by this tick's interpolation and completed sample.
     pub network_height: Option<super::movement_lerp::NetworkHeight>,
+    /// A teleport suppressed this tick's travel when it ran live. Replays leave it unchanged,
+    /// as each rewind decides afresh whether the frame opens it.
+    pub teleported_live: bool,
+    /// The local sprint started on this tick when it ran live.
+    pub sprint_started_live: bool,
     pub input: MovementInput,
     pub modes: ModeTracker,
     pub environment: sim::MovementEnvironment,
@@ -167,7 +172,7 @@ impl ControllerFrame {
             spinning: state.spins_through(input),
         };
         let choice = modes.select(self.intent, observed, world);
-        let choice = match choice {
+        let mut choice = match choice {
             Ok(choice) => choice,
             Err(_) if input.immobile => {
                 *modes = previous_modes;
@@ -185,6 +190,13 @@ impl ControllerFrame {
             }
             Err(error) => return Err(error.into()),
         };
+        // Replay repeats the sprint actions of the live tick, so it may end a sprint early but
+        // never starts one the player did not.
+        if choice.start_sprinting && !self.sprint_started_live {
+            choice.start_sprinting = false;
+            choice.refused_sprint = false;
+            choice.sprinting = false;
+        }
         self.refused_sprint = choice.refused_sprint;
         self.start_sprinting = choice.start_sprinting && self.sprint_override != Some(false);
         input.mode = self.mode_override.unwrap_or(choice.mode);

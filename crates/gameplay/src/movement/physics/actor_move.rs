@@ -196,6 +196,15 @@ impl LocalPhysicsController {
                 self.corrections.actor_position_pending = Some(update);
             }
             Some(boundary) => {
+                // A correction still held for this frame starts from the newer placement.
+                if let Some(held) = self
+                    .corrections
+                    .current_correction
+                    .as_mut()
+                    .filter(|held| held.tick.checked_add(1) == Some(boundary))
+                {
+                    update.replace_anchor_position(held);
+                }
                 if let Some(frame) = self.controller_frame_mut(boundary) {
                     frame.actor_position = Some(update);
                 }

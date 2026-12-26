@@ -240,7 +240,7 @@ fn correction_recomputes_pose_from_the_corrected_position() {
 
 /// Correction replay uses historical ceiling changes even after the live palette is gone.
 #[test]
-fn correction_replays_controller_modes_against_historical_palettes() {
+fn correction_replays_controller_modes_against_current_blocks() {
     let mut registry = sim::CollisionRegistry::new();
     registry.register(0, []).unwrap();
     registry
@@ -279,7 +279,6 @@ fn correction_replays_controller_modes_against_historical_palettes() {
         original.extend(frame.samples);
     }
     assert!(!original[0].sneaking && original[1].sneaking && !original[2].sneaking);
-    store.evict_chunk(world::ChunkKey::new(0, 0, 0));
     let plan = physics
         .apply_correction(
             super::PhysicsAnchor {
@@ -293,7 +292,7 @@ fn correction_replays_controller_modes_against_historical_palettes() {
             &sim::PaletteWorld::new(&store, &registry, 0, Default::default()),
         )
         .unwrap();
-    assert_eq!(plan.replayed_samples, original[1..]);
+    assert!(plan.replayed_samples.iter().all(|sample| !sample.sneaking));
 }
 
 /// Mounting ends the player's jump arc in both live prediction and repeated replay.

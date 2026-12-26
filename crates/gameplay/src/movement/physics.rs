@@ -334,6 +334,8 @@ struct PendingCorrections {
     /// actor position.
     server_ground_pending: Option<bool>,
     deferred_corrections: prediction_corrections::DeferredPredictionCorrections,
+    /// Where a rewind since the last completed tick started.
+    batch_rewind: Option<u64>,
 }
 
 /// A server move being eased and the height and aim it leaves.
@@ -438,6 +440,7 @@ impl Default for LocalPhysicsController {
                 actor_position_pending: None,
                 server_ground_pending: None,
                 deferred_corrections: Default::default(),
+                batch_rewind: None,
             },
             easing: MoveEasing {
                 movement_lerp: None,

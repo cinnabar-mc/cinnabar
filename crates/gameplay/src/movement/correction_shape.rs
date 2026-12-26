@@ -48,6 +48,13 @@ impl LocalPhysicsController {
             // Invalid anchors are rejected before reconciliation mutates state.
             return CorrectionShape::Replay;
         }
+        // Vanilla compares a batch's corrections with history no edit of that batch has replayed.
+        if self
+            .batch_rewind()
+            .is_some_and(|rewound| rewound < correction_tick)
+        {
+            return CorrectionShape::Replay;
+        }
         let Some(state) = self.retained_state(correction_tick) else {
             return CorrectionShape::Replay;
         };

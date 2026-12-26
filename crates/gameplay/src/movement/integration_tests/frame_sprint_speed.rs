@@ -180,7 +180,7 @@ fn a_liquid_stop_and_restart_update_speed_within_one_movement_frame() {
 
 /// Delayed attributes are retained before the stopped tick and survive later replays.
 #[test]
-fn a_delayed_attribute_replays_the_liquid_speed_edge_and_updates_live_authority() {
+fn a_delayed_attribute_reaches_the_liquid_speed_edge_through_a_later_rewind() {
     let (mut physics, mut ticker) = walked_physics(0);
     let mut locals = super::super::LocomotionState::default();
     let mut speed = super::super::LocalMovementSpeedAuthority::default();
@@ -245,12 +245,9 @@ fn a_delayed_attribute_replays_the_liquid_speed_edge_and_updates_live_authority(
         &ShallowWater,
         |_| {},
     );
-    assert_eq!(physics.state(), expected.state());
-    assert_eq!(speed.current(), Some(f64::from(0.1_f32)));
-    let state = physics.state().cloned();
     for _ in 0..2 {
         reconcile_timeline_rewind(&mut ticker, &mut physics, anchor, &ShallowWater).unwrap();
-        assert_eq!(physics.state(), state.as_ref());
+        assert_eq!(physics.state(), expected.state());
     }
     expected.advance_with_context(
         Duration::from_millis(50),

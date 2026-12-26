@@ -74,7 +74,7 @@ fn run_tick_with(physics: &mut LocalPhysicsController, input: MovementInput) {
     assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
 }
 
-/// A delayed movement-speed attribute applies from its tick through replay, not from arrival.
+/// Ticks replayed after a delayed movement-speed attribute run at its speed from its stamp on.
 #[test]
 fn delayed_movement_speed_rewinds_to_its_tick_and_matches_on_time_delivery() {
     let faster = MovementInput {
@@ -88,19 +88,15 @@ fn delayed_movement_speed_rewinds_to_its_tick_and_matches_on_time_delivery() {
     let (mut delayed, mut ticker) = walked_physics(4);
     assert_eq!(
         delayed
-            .retime_movement_speed(102, attribute(0.2, 0.2, None))
-            .unwrap()
-            .0,
-        Some(102)
+            .retime_movement_speed(102, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None)))
+            ,Some(102)
     );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
     assert_eq!(delayed.state(), on_time.state());
     assert_eq!(
         delayed
-            .retime_movement_speed(102, attribute(0.2, 0.2, None))
-            .unwrap()
-            .0,
-        None,
+            .retime_movement_speed(102, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None)))
+            ,None,
         "a repeated value changes nothing and needs no replay"
     );
 }
@@ -109,15 +105,15 @@ fn delayed_movement_speed_rewinds_to_its_tick_and_matches_on_time_delivery() {
 fn live_and_stale_movement_speed_stamps_leave_retained_inputs_alone() {
     let (mut physics, _) = walked_physics(3);
     assert_eq!(
-        physics.retime_movement_speed(0, attribute(0.2, 0.2, None)),
+        physics.retime_movement_speed(0, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))),
         None
     );
     assert_eq!(
-        physics.retime_movement_speed(103, attribute(0.2, 0.2, None)),
+        physics.retime_movement_speed(103, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))),
         None
     );
     assert_eq!(
-        physics.retime_movement_speed(50, attribute(0.2, 0.2, None)),
+        physics.retime_movement_speed(50, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))),
         None
     );
 }
@@ -165,9 +161,12 @@ fn delayed_effective_speed_replays_only_sprint_edges_after_its_stamp() {
         physics.queue_server_motion([0.3, 0.2, -0.1], 102),
         Some(102)
     );
-    let (_, speed) = physics
-        .retime_movement_speed(101, attribute(f64::from(0.13_f32), 0.1, None))
-        .unwrap();
+    let edit = attribute(f64::from(0.13_f32), 0.1, None);
+    assert_eq!(
+        physics.retime_movement_speed(101, crate::movement::MovementSpeedUpdate::Attribute(edit)),
+        Some(101)
+    );
+    let speed = physics.latest_movement_speed().unwrap();
     // Re-entry recalculates from packet default after the empty-modifier stop.
     assert_eq!(
         speed.prediction_speed(),

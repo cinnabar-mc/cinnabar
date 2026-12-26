@@ -319,10 +319,10 @@ fn a_later_correction_replays_only_a_recorded_teleport() {
 }
 
 #[test]
-fn a_correction_after_a_late_teleport_resumes_travel_on_the_next_tick() {
+fn a_correction_after_a_teleport_keeps_its_stationary_tick() {
     let world = VersionedFloor(1);
     let target = [1.0, 2.620_01, 3.0];
-    for (stamp, resumes) in [(0, false), (103, true), (104, false)] {
+    for stamp in [0, 103, 104] {
         let (mut physics, mut ticker) = walked_physics(4);
         super::reconcile_move_player_teleport(
             &mut ticker,
@@ -350,9 +350,7 @@ fn a_correction_after_a_late_teleport_resumes_travel_on_the_next_tick() {
 
         let mut expected = LocalPhysicsController::default();
         expected.reanchor_network_position(target, 104, true);
-        if !resumes {
-            expected.skip_next_travel_tick();
-        }
+        expected.skip_next_travel_tick();
         run_one_tick(&mut expected, &world);
         assert_eq!(
             physics.network_position(),

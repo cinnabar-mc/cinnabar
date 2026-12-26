@@ -415,7 +415,7 @@ impl CollisionWorld for CountingAir {
 
 /// A delayed update that changes movement and liquid speeds replays history once.
 #[test]
-fn a_combined_delayed_speed_update_replays_once() {
+fn a_delayed_speed_update_replays_nothing_by_itself() {
     let replay_queries = |underwater: Option<f64>| {
         let (mut movement, mut physics, mut effects, mut speed) = owners();
         for _ in 0..4 {
@@ -452,9 +452,8 @@ fn a_combined_delayed_speed_update_replays_once() {
         );
         world.0.get()
     };
-    let movement_only = replay_queries(None);
-    assert!(movement_only > 0, "the delayed movement speed replays");
-    assert_eq!(replay_queries(Some(0.05)), movement_only);
+    assert_eq!(replay_queries(None), 0);
+    assert_eq!(replay_queries(Some(0.05)), 0);
 }
 
 /// A Speed amplifier update refreshes the effective attribute without a sprint edge.
