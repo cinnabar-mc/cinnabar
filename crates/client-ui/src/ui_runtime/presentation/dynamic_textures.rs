@@ -306,15 +306,19 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
             .cloned()
             .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
     }));
-    // Unused art pages keep their old pixels; nothing references them.
+    // Keep the installed atlas until a replacement arrives, then release its unused slots.
     let art_pages = previous
         .len()
         .saturating_sub(art_start)
         .min(render_model::MAX_UI_ART_PAGES);
     for offset in 0..art_pages {
-        let page = match fresh.and_then(|packed| packed.pages.get(offset)) {
-            Some(page) => page.clone(),
-            _ => previous[art_start + offset].clone(),
+        let page = match fresh {
+            Some(packed) => packed
+                .pages
+                .get(offset)
+                .cloned()
+                .unwrap_or_else(UiTexturePage::empty_server_image),
+            None => previous[art_start + offset].clone(),
         };
         dynamic.push(page);
     }
@@ -377,6 +381,39 @@ fn warn_rebuild_failed(reason: &render_model::UiRenderRejectReason) {
 #[cfg(test)]
 mod tests {
     use {super::*, ui::IconRef};
+
+    /// A smaller atlas releases the old second page only when its replacement arrives.
+    #[test]
+    fn menu_artwork_reclaims_unused_slots_after_replacement() {
+        let mut runtime =
+            UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+        runtime.finish_menu_artwork();
+        let title = runtime.images.textures.clone();
+        let first = title.dynamic_start() + render_model::MAX_UI_DYNAMIC_PAGES;
+        let side = render_model::UI_ART_PAGE_SIDE;
+        let full =
+            UiTexturePage::owned([side; 2], vec![41; (side * side * 4) as usize].into()).unwrap();
+        runtime
+            .menu
+            .menu_artwork_loader
+            .set_pending_fixture(vec![full.clone(), full.clone()], Default::default());
+        rebuild(&mut runtime);
+        rebuild(&mut runtime);
+        let large = runtime.images.textures.clone();
+        assert_eq!(large.pages()[first + 1].identity(), full.identity());
+        runtime
+            .menu
+            .menu_artwork_loader
+            .set_pending_fixture(vec![title.pages()[first].clone()], Default::default());
+        rebuild(&mut runtime);
+        let small = &runtime.images.textures;
+        assert_eq!(small.static_identity(), large.static_identity());
+        assert_eq!(small.fixed_budget_bytes(), large.fixed_budget_bytes());
+        assert_eq!(small.resident_plan(), title.resident_plan());
+        assert_eq!(small.pages()[first + 1].byte_len(), 4);
+        assert!(small.pages()[first + 1].is_blank());
+        assert!(large.resident_plan().bytes() - small.resident_plan().bytes() >= full.byte_len());
+    }
 
     #[test]
     fn rejected_rebuild_keeps_pending_artwork_and_preview_for_retry() {

@@ -155,6 +155,31 @@ fn unused() -> UiTextureCatalog {
     UiTextureCatalog::new(pages, 1).unwrap()
 }
 
+/// Compact menu pages leave enough fixed capacity to grow both slots to full height.
+#[test]
+fn menu_art_resizes_without_spending_the_reserved_budget() {
+    let base = unused();
+    let mut pages = base.pages()[base.dynamic_start()..].to_vec();
+    let first = MAX_UI_DYNAMIC_PAGES;
+    pages[first] = rgba([UI_ART_PAGE_SIDE, 128]);
+    pages[first + 1] = UiTexturePage::empty_server_image();
+    let compact = base.replace_dynamic(pages.clone()).unwrap();
+    assert_eq!(compact.static_identity(), base.static_identity());
+    assert_eq!(compact.fixed_budget_bytes(), base.fixed_budget_bytes());
+    assert!(compact.resident_plan().bytes() < base.resident_plan().bytes());
+    let restored = compact
+        .replace_dynamic(base.pages()[base.dynamic_start()..].to_vec())
+        .unwrap();
+    assert_eq!(restored, base);
+    for dimensions in [
+        [UI_ART_PAGE_SIDE, UI_ART_PAGE_SIDE + 1],
+        [UI_DYNAMIC_PAGE_SIDE; 2],
+    ] {
+        pages[first] = rgba(dimensions);
+        assert!(compact.replace_dynamic(pages.clone()).is_err());
+    }
+}
+
 /// Full server slots, full original sheets and full selected player art are all admitted
 /// together, and passing one allowance never spends another's.
 #[test]

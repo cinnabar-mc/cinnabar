@@ -88,6 +88,7 @@ pub const MAX_UI_ART_PAGES: usize = 2;
 pub const UI_ART_PAGE_SIDE: u32 = 1024;
 /// Original-resolution UI images occupy independent, bounded logical slots.
 pub const UI_NATIVE_SHEET_PAGE_OFFSET: usize = MAX_UI_DYNAMIC_PAGES + MAX_UI_ART_PAGES;
+const UI_ART_SLOTS: std::ops::Range<usize> = MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET;
 pub const MAX_UI_NATIVE_SHEET_PAGES: usize = 8;
 /// Dedicated slots for server images the shared server pages cannot hold.
 pub const UI_SERVER_IMAGE_PAGE_OFFSET: usize =
@@ -584,20 +585,9 @@ impl UiTextureCatalog {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
         let dynamic = &pages[dynamic_start..];
-        let art = dynamic
+        if pages[..dynamic_start]
             .iter()
-            .enumerate()
-            .filter(|(offset, page)| {
-                (MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET).contains(offset)
-                    && page.dimensions == [UI_ART_PAGE_SIDE; 2]
-            })
-            .count();
-        let small = dynamic.len().min(UI_NATIVE_SHEET_PAGE_OFFSET) - art;
-        if small > MAX_UI_DYNAMIC_PAGES
-            || art > MAX_UI_ART_PAGES
-            || pages[..dynamic_start]
-                .iter()
-                .any(UiTexturePage::is_glyph_sheet)
+            .any(UiTexturePage::is_glyph_sheet)
             || dynamic
                 .iter()
                 .enumerate()
@@ -714,8 +704,7 @@ impl UiTextureCatalog {
     pub fn resident_plan(&self) -> &UiTexturePlan {
         &self.resident
     }
-    /// Native slots are charged at their blank extent; only their growth uses reserved capacity.
-    /// Server image slots are all growth, so they never take room from static artwork.
+    /// Menu art reserves full pages, native slots their blank extent and server images no fixed space.
     pub fn fixed_budget_bytes(&self) -> usize {
         fixed_budget_bytes(&self.pages, self.dynamic_start)
     }
@@ -739,6 +728,11 @@ fn fixed_budget_bytes(pages: &[UiTexturePage], dynamic_start: usize) -> usize {
         .enumerate()
         .map(|(index, page)| match index.checked_sub(dynamic_start) {
             Some(offset) if UI_SERVER_IMAGE_SLOTS.contains(&offset) => 0,
+            Some(offset) if UI_ART_SLOTS.contains(&offset) => page.byte_len().max(
+                UI_ART_PAGE_SIDE as usize
+                    * UI_ART_PAGE_SIDE as usize
+                    * page.format.bytes_per_texel(),
+            ),
             Some(offset) if offset != UI_LOCAL_FONT_PAGE_OFFSET && is_resizable_slot(offset) => {
                 blank
             }
@@ -749,7 +743,7 @@ fn fixed_budget_bytes(pages: &[UiTexturePage], dynamic_start: usize) -> usize {
 
 /// Original sources can resize within reserved capacity without changing logical slots.
 fn is_resizable_slot(offset: usize) -> bool {
-    offset >= UI_NATIVE_SHEET_PAGE_OFFSET
+    offset >= MAX_UI_DYNAMIC_PAGES
         || offset == UI_LOCAL_FONT_PAGE_OFFSET
         || UI_SESSION_MODEL_PAGES.contains(&offset)
         || offset == UI_PARTICLE_PAGE_OFFSET
@@ -763,6 +757,10 @@ fn valid_dynamic_dimensions(
     [width, height]: [u32; 2],
     format: UiTextureFormat,
 ) -> bool {
+    if UI_ART_SLOTS.contains(&offset) {
+        return [width, height] == [server_images::EMPTY_SIDE; 2]
+            || (width == UI_ART_PAGE_SIDE && (1..=UI_ART_PAGE_SIDE).contains(&height));
+    }
     if UI_SERVER_IMAGE_SLOTS.contains(&offset) {
         return format == UiTextureFormat::Rgba8
             && server_images::valid_dimensions(
