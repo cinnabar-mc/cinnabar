@@ -713,16 +713,37 @@ fn emitting_model_face_keeps_corner_shading_in_public_bakes() {
 
 #[test]
 fn full_face_authored_quad_keeps_ao_alongside_an_emitting_cube() {
+    assert_authored_face_keeps_ao_alongside_an_emitting_cube(false);
+}
+
+#[test]
+fn later_authored_model_part_keeps_ao_alongside_an_emitting_cube() {
+    assert_authored_face_keeps_ao_alongside_an_emitting_cube(true);
+}
+
+fn assert_authored_face_keeps_ao_alongside_an_emitting_cube(compound: bool) {
     let mut side = model_quad(4);
     side.positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
-    let assets = runtime_assets_with_model_geometry(
-        vec![ModelTemplate {
+    let mut templates = Vec::new();
+    let mut quads = Vec::new();
+    let mut expected_model_lighting = Vec::new();
+    if compound {
+        templates.push(ModelTemplate {
             quad_start: 0,
             quad_count: 1,
-            flags: 0,
-        }],
-        vec![side],
-    );
+            flags: assets::MODEL_TEMPLATE_FLAG_COMPOUND_NEXT,
+        });
+        quads.push(model_quad(0));
+        expected_model_lighting.push(PackedQuadLighting::new([0x0049; 4]));
+    }
+    templates.push(ModelTemplate {
+        quad_start: quads.len() as u32,
+        quad_count: 1,
+        flags: 0,
+    });
+    quads.push(side);
+    expected_model_lighting.push(PackedQuadLighting::new([0x0249, 0x0049, 0x0049, 0x0249]));
+    let assets = runtime_assets_with_model_geometry(templates, quads);
     let index = |[x, y, z]: [usize; 3]| (x * world::SUB_CHUNK_SIDE + z) * world::SUB_CHUNK_SIDE + y;
     let mut layers = [[AIR; world::BLOCKS_PER_SUB_CHUNK]; 2];
     for coordinate in [[8, 7, 8], [9, 7, 7], [9, 7, 8], [9, 7, 9]] {
@@ -754,10 +775,7 @@ fn full_face_authored_quad_keeps_ao_alongside_an_emitting_cube() {
         .position(|quad| quad.origin() == [8, 8, 8] && quad.face() == face)
         .expect("emitting cube side");
     assert_eq!(mesh.cube_lighting()[cube].samples(), [0x0849; 4]);
-    assert_eq!(
-        mesh.model_lighting(),
-        [PackedQuadLighting::new([0x0249, 0x0049, 0x0049, 0x0249])]
-    );
+    assert_eq!(mesh.model_lighting(), expected_model_lighting);
 
     let default = bake_quad_lighting(
         &classifier,

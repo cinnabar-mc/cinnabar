@@ -95,19 +95,21 @@ impl ResolvedContributors {
         self.primary
     }
 
+    /// Checks every part of the extra model for a face that coincides with the cube.
     pub(crate) fn has_extra_model_face(self, assets: &RuntimeAssets, face: Face) -> bool {
-        let Some(template) = self
-            .extra_model
-            .and_then(|entry| assets.model_templates().get(entry.model_template as usize))
-        else {
+        let Some(parts) = self.extra_model.and_then(|entry| {
+            assets::model_template_parts(assets.model_templates(), entry.model_template)
+        }) else {
             return false;
         };
-        let start = template.quad_start as usize;
-        let end = start.saturating_add(template.quad_count as usize);
-        assets.model_quads().get(start..end).is_some_and(|quads| {
-            quads
-                .iter()
-                .any(|quad| crate::surface::is_full_face(face, quad.positions))
+        parts.iter().any(|template| {
+            let start = template.quad_start as usize;
+            let end = start.saturating_add(template.quad_count as usize);
+            assets.model_quads().get(start..end).is_some_and(|quads| {
+                quads
+                    .iter()
+                    .any(|quad| crate::surface::is_full_face(face, quad.positions))
+            })
         })
     }
 
