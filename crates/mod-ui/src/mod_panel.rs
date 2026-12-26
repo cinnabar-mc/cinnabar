@@ -275,7 +275,6 @@ impl ModUi {
     /// Closing releases input at once; a painted surface whose transitions declare exit values
     /// keeps drawing until they settle, including authored panel chrome.
     /// Reopening during that exit eases back from the displayed values.
-    /// Whether the visibility changed; a panel that stays shown is built every frame anyway.
     pub fn set_mod_panel_open(&mut self, open: bool) -> bool {
         let exit = !self.reduced_motion;
         let Some(panel) = self.mod_panel.as_mut() else {
@@ -393,10 +392,8 @@ impl ModUi {
         pressed: bool,
         held: bool,
     ) -> Vec<Event> {
-        let exit = !self.reduced_motion;
-        self.mod_panel.as_mut().map_or_else(Vec::new, |panel| {
-            panel.pointer_events(position, pressed, held, exit)
-        })
+        self.update_mod_panel_pointer(position, pressed, held)
+            .unwrap_or_default()
     }
 
     /// Draws the open or exiting panel, fitted to its authored reference size.

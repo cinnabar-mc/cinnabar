@@ -67,6 +67,21 @@ pub(crate) fn mini_carrier_with_textures(textures: &[UiTexturePlacement]) -> Arc
     carrier(&[("ui/server_form.json", SERVER_FORM)], textures)
 }
 
+/// The built-in chat pack needs a listed document and a root to host its editor.
+#[cfg(test)]
+pub(crate) fn frame_reuse_carrier() -> Arc<RuntimeUiAssets> {
+    let common = r#"{"namespace":"common","base_screen":{"type":"screen",
+        "controls":[{"root_screen_panel@$screen_content":{}}]}}"#;
+    carrier(
+        &[
+            ("ui/chat_screen.json", r#"{"namespace":"chat"}"#),
+            ("ui/server_form.json", SERVER_FORM),
+            ("ui/ui_common.json", common),
+        ],
+        &[],
+    )
+}
+
 /// Encodes `documents`, sorted by path as the format requires, with the index that lists them.
 fn carrier(documents: &[(&str, &str)], textures: &[UiTexturePlacement]) -> Arc<RuntimeUiAssets> {
     let paths: Vec<_> = documents.iter().map(|(path, _)| *path).collect();

@@ -127,6 +127,43 @@ fn touch_controls_build_only_when_a_contact_changes() {
 }
 
 #[test]
+fn an_open_panel_repeats_between_pointer_changes() {
+    let mut harness = settled();
+    let panel = mod_ui::test_support::sample_panel();
+    harness.present(|presentation| {
+        let ui = presentation.mod_ui_mut();
+        ui.set_mod_panel(PanelUiOwner::Environment(0), Some(&panel))
+            .unwrap();
+        ui.set_mod_panel_open(true)
+    });
+    harness.assert_builds("opening the panel");
+    harness.assert_idles("the open panel");
+    for (what, pressed, held) in [
+        ("hover", false, false),
+        ("press", true, true),
+        ("release", false, false),
+    ] {
+        let sample = |presentation: &mut UiPresentationRuntime, pressed| {
+            presentation
+                .mod_ui_mut()
+                .update_mod_panel_pointer([40.0, 40.0], pressed, held)
+                .is_some()
+        };
+        harness.present(|presentation| sample(presentation, pressed));
+        harness.assert_builds(what);
+        harness.present(|presentation| sample(presentation, false));
+        harness.assert_repeats("unchanged panel pointer");
+    }
+    let cancel = |presentation: &mut UiPresentationRuntime| {
+        presentation.mod_ui_mut().cancel_mod_panel_pointer_input()
+    };
+    harness.present(cancel);
+    harness.assert_builds("leaving the window");
+    harness.present(cancel);
+    harness.assert_repeats("the pointer remains outside");
+}
+
+#[test]
 fn chat_repeats_between_blinks_and_rebuilds_at_the_edge() {
     let mut harness = settled();
     harness.change(|player, runtime| {
@@ -134,15 +171,25 @@ fn chat_repeats_between_blinks_and_rebuilds_at_the_edge() {
         true
     });
     harness.assert_builds("opening chat");
-    harness.run(1000, 16);
+    harness.run(1_000, 16);
+    assert!(
+        harness
+            .repeating
+            .chat_hits()
+            .iter()
+            .any(|(hit, _)| *hit == ui_screens::chat_screen::ChatHit::TextInput),
+        "the built-in chat editor must be present"
+    );
     let period = ui_screens::chat_screen::CARET_BLINK_MILLIS;
     let edge = (harness.now / period + 2) * period;
     harness.now = edge - 100;
     harness.frame();
     harness.now = edge - 1;
     harness.assert_repeats("settled chat");
+    let before = harness.revision();
     harness.now = edge;
     assert!(harness.frame());
+    assert_ne!(harness.revision(), before, "the caret must blink");
     harness.now += 1;
     harness.assert_repeats("after the blink");
 }

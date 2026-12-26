@@ -140,6 +140,23 @@ mod tests {
         fn menu(&mut self) -> Mut<'_, MenuRuntime> {
             self.app.world_mut().resource_mut::<MenuRuntime>()
         }
+
+        /// The revision used to decide whether input invalidated the last UI frame.
+        fn presentation_tick(&self) -> bevy::ecs::change_detection::Tick {
+            self.app
+                .world()
+                .resource_ref::<UiPresentationResource>()
+                .last_changed()
+        }
+
+        /// Idle frames must leave the presentation unchanged.
+        fn assert_idle(&mut self) {
+            let settled = self.presentation_tick();
+            for _ in 0..3 {
+                self.app.update();
+                assert_eq!(self.presentation_tick(), settled);
+            }
+        }
     }
 
     /// Shows a one-button server form.
@@ -170,23 +187,30 @@ mod tests {
         assert!(ui.server_forms().owns_input());
     }
 
-    /// The UI frame repeats only while the presentation keeps its change tick.
     #[test]
     fn a_hidden_menu_leaves_the_presentation_unchanged() {
         let mut fixture = Fixture::new();
         fixture.app.update();
-        let changed = |fixture: &Fixture| {
-            fixture
-                .app
-                .world()
-                .resource_ref::<UiPresentationResource>()
-                .last_changed()
-        };
-        let settled = changed(&fixture);
-        for _ in 0..3 {
-            fixture.app.update();
-            assert_eq!(changed(&fixture), settled);
-        }
+        fixture.assert_idle();
+    }
+
+    #[test]
+    fn visible_pause_changes_the_presentation_only_when_the_pointer_moves() {
+        let mut fixture = Fixture::new();
+        fixture.menu().open_pause();
+        fixture.app.update();
+        fixture.assert_idle();
+        let before = fixture.presentation_tick();
+        let world = fixture.app.world_mut();
+        world
+            .query::<&mut Window>()
+            .single_mut(world)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(80.0, 60.0)));
+        fixture.app.update();
+        assert_eq!(fixture.menu().scene(), Some(MenuScreen::Pause));
+        assert_ne!(fixture.presentation_tick(), before);
+        fixture.assert_idle();
     }
 
     #[test]
