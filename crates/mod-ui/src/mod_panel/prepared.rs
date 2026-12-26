@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use json_ui::{Catalog, Context, ResolvedControl};
-use ui::mod_panel::{Panel, PanelBundle, Surface};
+use ui::mod_panel::{Panel, PanelBundle, Surface, ValidPanelBundle, try_map_routes};
 use ui_engine::cached_screen::CachedScreen;
 
 use super::{SCREEN, template};
@@ -119,7 +119,7 @@ pub struct PreparedPanelUi {
 
 /// Resolved route data shared across fresh publishers without sharing rendered owner state.
 struct PreparedCatalog {
-    bundle: Arc<PanelBundle>,
+    bundle: Arc<ValidPanelBundle>,
     routes: Vec<Arc<PreparedRoute>>,
 }
 
@@ -166,15 +166,14 @@ pub struct PreparedRoute {
 }
 
 impl PreparedPanelUi {
-    /// Checks and prepares every bounded route once, outside the renderer's frame path.
-    pub fn prepare(bundle: Arc<PanelBundle>) -> Result<Arc<Self>, String> {
+    /// Prepares every bounded route once, outside the renderer's frame path.
+    pub fn prepare(bundle: Arc<ValidPanelBundle>) -> Result<Arc<Self>, String> {
         if let Some(prepared) = cached(
             &mut catalogs().lock().expect("prepared panel catalogs"),
             &bundle,
         ) {
             return Ok(Arc::new(Self { catalog: prepared }));
         }
-        bundle.validate()?;
         let mut panels: Vec<Panel> = bundle
             .surfaces
             .keys()
@@ -186,22 +185,29 @@ impl PreparedPanelUi {
         }) {
             panels.push(bundle.panel.clone());
         }
-        let mut routes = Vec::with_capacity(panels.len());
-        for panel in panels {
-            let catalog = template::catalog(&panel, [0.0; 2], None)?;
+        let resolved = try_map_routes(&panels, |panel| {
+            let catalog = template::catalog(panel, [0.0; 2], None)?;
             let catalog = Arc::new(catalog);
             let resolution = json_ui::resolve(&catalog, SCREEN, &Context::default());
             if !resolution.diagnostics.is_empty() {
                 return Err(resolution.diagnostics.join("; "));
             }
             let tree = Arc::new(resolution.control.ok_or("prepared panel root is missing")?);
-            routes.push(Arc::new(PreparedRoute {
-                index: routes.len(),
-                panel,
-                catalog,
-                tree,
-            }));
-        }
+            Ok((catalog, tree))
+        })?;
+        let routes = panels
+            .into_iter()
+            .zip(resolved)
+            .enumerate()
+            .map(|(index, (panel, (catalog, tree)))| {
+                Arc::new(PreparedRoute {
+                    index,
+                    panel,
+                    catalog,
+                    tree,
+                })
+            })
+            .collect();
         let mut catalogs = catalogs().lock().expect("prepared panel catalogs");
         if let Some(prepared) = cached(&mut catalogs, &bundle) {
             return Ok(Arc::new(Self { catalog: prepared }));

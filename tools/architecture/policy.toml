@@ -720,7 +720,7 @@ forbidden_dependencies = ["protocol", "world"]
 [[crates]]
 name = "ui"
 path = "crates/ui"
-allowed_dependencies = ["json-ui", "assets", "render-api", "semantic-input", "test-alloc"]
+allowed_dependencies = ["cpu-cores", "json-ui", "assets", "render-api", "semantic-input", "test-alloc"]
 forbidden_dependencies = ["asset-compiler"]
 
 # The portable JSON-UI engine; hosts supply reads, the clock and worker threads through its sources.

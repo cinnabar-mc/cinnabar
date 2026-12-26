@@ -228,7 +228,7 @@ pub struct ModHost {
     embedded_logo: Option<Arc<[u8]>>,
     embedded_title: Option<Arc<str>>,
     embedded_notices: Option<Arc<str>>,
-    panel_bundle_override: Option<Arc<ui::mod_panel::PanelBundle>>,
+    panel_bundle_override: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
     source: Source,
     attempted: [u8; 32],
     admitted_digest: [u8; 32],

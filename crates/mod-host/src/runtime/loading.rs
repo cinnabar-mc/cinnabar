@@ -96,7 +96,7 @@ impl Instance {
         grants: ModGrants,
         settings: String,
         declared: Declared,
-        panel_bundle: Option<Arc<ui::mod_panel::PanelBundle>>,
+        panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
     ) -> Result<Self> {
         let component = Component::new(engine, bytes)?;
         Self::new_with_drawing_policy(
@@ -117,7 +117,7 @@ impl Instance {
         grants: ModGrants,
         settings: String,
         declared: Declared,
-        panel_bundle: Option<Arc<ui::mod_panel::PanelBundle>>,
+        panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
         policy: Option<mod_api::drawing::DrawingSession>,
     ) -> Result<Self> {
         let grants = policy.map_or_else(
@@ -217,7 +217,7 @@ impl Instance {
         grants: ModGrants,
         settings: String,
         declared: Declared,
-        panel_bundle: Option<Arc<ui::mod_panel::PanelBundle>>,
+        panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
     ) -> Result<Self> {
         let budget = self.callback_budget.clone();
         if let Some(budget) = &budget {

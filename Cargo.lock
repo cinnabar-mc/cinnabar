@@ -6150,6 +6150,7 @@ name = "mod-ui"
 version = "0.4.1"
 dependencies = [
  "assets",
+ "criterion",
  "glam",
  "json-ui",
  "render-model",
@@ -9570,6 +9571,7 @@ name = "ui"
 version = "0.4.1"
 dependencies = [
  "assets",
+ "cpu-cores",
  "criterion",
  "json-ui",
  "render-api",
