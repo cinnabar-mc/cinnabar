@@ -355,7 +355,7 @@ fn a_correction_after_a_teleport_keeps_its_stationary_tick() {
         let landed = run_one_tick(&mut physics, &world);
         assert_eq!(landed.position, target, "stamp {stamp}");
         ticker.enqueue_completed_physics(landed).unwrap();
-        super::settle_current_correction(&mut ticker, &mut physics, &world);
+        super::settle_server_writes(&mut ticker, &mut physics, &world);
 
         let mut expected = LocalPhysicsController::default();
         expected.reanchor_network_position(target, 104, true);
@@ -443,7 +443,7 @@ fn check_current_tick_correction(rewind_history_size: i32) {
     assert_eq!(next.position, run_one_tick(&mut plain, &world).position);
     ticker.enqueue_completed_physics(next).unwrap();
 
-    super::settle_current_correction(&mut ticker, &mut physics, &world);
+    super::settle_server_writes(&mut ticker, &mut physics, &world);
     let mut expected = LocalPhysicsController::default();
     expected.reanchor_network_position(corrected, 104, true);
     run_one_tick(&mut expected, &world);

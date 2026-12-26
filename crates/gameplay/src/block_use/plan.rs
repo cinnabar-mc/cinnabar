@@ -275,9 +275,13 @@ impl UseScene<'_, '_> {
         let cells = placement
             .filter(|_| outcome == LocalUse::Place)
             .map(|placement| {
+                let liquid = placement
+                    .contained_liquid
+                    .map(|liquid| (placement.position, 1, liquid));
                 std::iter::once((placement.position, placement.block))
                     .chain(placement.additional)
                     .map(|(position, block)| (position, 0, block))
+                    .chain(liquid)
                     .collect::<Vec<_>>()
             })
             .or_else(|| planted.map(|(cell, crop)| vec![(cell, 0, crop)]))

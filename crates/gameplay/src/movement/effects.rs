@@ -156,6 +156,8 @@ pub struct LocalMovementEffectTimeline {
     session_generation: u64,
     last_sequence: Option<u64>,
     active: [Option<ActiveEffect>; TRACKED_EFFECT_COUNT],
+    /// The strength and remaining ticks of every effect in force, by wire id.
+    in_force: std::collections::BTreeMap<i32, (i32, Option<u32>)>,
     diagnostics: MovementEffectDiagnostics,
     recent_mining: [(MiningEffects, MiningEffects); super::MAX_LOCAL_PHYSICS_TICKS_PER_FRAME],
     recent_tick_count: usize,
@@ -167,6 +169,7 @@ impl LocalMovementEffectTimeline {
         self.session_generation = session_generation;
         self.last_sequence = None;
         self.active = [None; TRACKED_EFFECT_COUNT];
+        self.in_force.clear();
         self.diagnostics = MovementEffectDiagnostics::default();
         self.begin_frame();
     }
@@ -182,6 +185,17 @@ impl LocalMovementEffectTimeline {
             return;
         }
         self.last_sequence = Some(sequence);
+        let remaining = u32::try_from(event.duration_ticks).ok();
+        match event.action {
+            ActorEffectAction::Add | ActorEffectAction::Update if remaining != Some(0) => {
+                self.in_force
+                    .insert(event.effect_id, (event.amplifier, remaining));
+            }
+            ActorEffectAction::Unknown(_) => {}
+            _ => {
+                self.in_force.remove(&event.effect_id);
+            }
+        }
 
         let Some(effect) = TrackedEffect::from_protocol_id(event.effect_id) else {
             self.diagnostics.unknown_effect_or_action =
@@ -219,6 +233,13 @@ impl LocalMovementEffectTimeline {
                     self.diagnostics.unknown_effect_or_action.saturating_add(1);
             }
         }
+    }
+
+    /// The strength of an effect in force, whether or not movement reads it.
+    pub(crate) fn strength(&self, effect_id: i32) -> Option<i32> {
+        self.in_force
+            .get(&effect_id)
+            .map(|(amplifier, _)| *amplifier)
     }
 
     /// Wire amplifiers of the effects that scale destroy speed.
@@ -289,6 +310,13 @@ impl LocalMovementEffectTimeline {
     }
 
     fn consume_successful_tick(&mut self) {
+        self.in_force.retain(|_, (_, remaining)| {
+            let Some(remaining) = remaining else {
+                return true;
+            };
+            *remaining = remaining.saturating_sub(1);
+            *remaining > 0
+        });
         let before = self.mining_effects();
         for active in &mut self.active {
             let Some(effect) = active else {

@@ -33,7 +33,7 @@ fn delayed_server_motion_rewinds_to_its_tick_and_matches_on_time_delivery() {
             replayed_ticks: 2,
         }
     );
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     let pending: Vec<_> = ticker
         .pending_samples()
         .iter()
@@ -92,7 +92,7 @@ fn delayed_movement_speed_rewinds_to_its_tick_and_matches_on_time_delivery() {
             ,Some(102)
     );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     assert_eq!(
         delayed
             .retime_movement_speed(102, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None)))
@@ -194,25 +194,28 @@ fn flags(
 /// A server sprint stop applies from its tick through replay and reaches the live latch.
 #[test]
 fn delayed_sprint_stop_rewinds_to_its_tick_and_is_adopted_live() {
+    let stop = flags(|flags| flags.sprinting = Some(false));
     let (mut on_time, _) = walked_physics(0);
-    for sprinting in [true, true, false, false] {
-        run_tick_with(&mut on_time, sprinting_input(sprinting));
+    for index in 0..4 {
+        if index == 2 {
+            assert_eq!(on_time.apply_server_movement_flags(102, stop), None);
+        }
+        run_tick_with(&mut on_time, sprinting_input(index < 2));
     }
     let (mut delayed, mut ticker) = walked_physics(0);
-    for _ in 0..4 {
+    for index in 0..4 {
         let frame = delayed.advance(
             Duration::from_millis(50),
-            sprinting_input(true),
+            sprinting_input(index < 2),
             &VersionedFloor(1),
         );
         ticker
             .enqueue_completed_physics(frame.samples[0].clone())
             .unwrap();
     }
-    let stop = flags(|flags| flags.sprinting = Some(false));
     assert_eq!(delayed.apply_server_movement_flags(102, stop), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     assert_eq!(delayed.latest_sneak_sprint(), Some((false, false)));
     let adopted = delayed.take_server_control_flags().unwrap();
     assert_eq!(adopted.sprinting, Some(false));
@@ -235,18 +238,21 @@ fn a_redundant_flag_echo_changes_nothing() {
     assert_eq!(physics.take_server_control_flags(), None);
 }
 
+/// A stop that differs from what the tick after its stamp started with is written live, as in
+/// vanilla.
 #[test]
-fn a_later_client_transition_outranks_an_older_server_flag() {
+fn a_stop_older_than_the_live_sprint_is_written_live() {
     let (mut physics, _) = walked_physics(0);
-    for sprinting in [true, true, false, false] {
-        run_tick_with(&mut physics, sprinting_input(sprinting));
+    for _ in 0..4 {
+        run_tick_with(&mut physics, sprinting_input(true));
     }
     let stop = flags(|flags| flags.sprinting = Some(false));
     assert_eq!(physics.apply_server_movement_flags(101, stop), Some(101));
     assert_eq!(
-        physics.take_server_control_flags(),
-        None,
-        "the client already stopped on its own, so the latch is left alone"
+        physics
+            .take_server_control_flags()
+            .and_then(|flags| flags.sprinting),
+        Some(false)
     );
 }
 
@@ -282,7 +288,8 @@ fn a_server_glide_clear_ends_the_retained_glide_and_the_live_mode() {
 
 #[test]
 fn an_unstamped_flag_update_applies_live() {
-    let (mut physics, _) = walked_physics(1);
+    let (mut physics, _) = walked_physics(0);
+    run_tick_with(&mut physics, sprinting_input(true));
     let stop = flags(|flags| flags.sprinting = Some(false));
     assert_eq!(physics.apply_server_movement_flags(0, stop), None);
     assert_eq!(
@@ -444,7 +451,7 @@ fn delayed_gravity_clear_rewinds_to_its_tick_and_matches_on_time_delivery() {
     let clear = flags(|flags| flags.has_gravity = Some(false));
     assert_eq!(delayed.apply_server_movement_flags(102, clear), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     assert_eq!(delayed.state().unwrap().velocity.y, 0.0);
     let echo = flags(|flags| flags.has_gravity = Some(false));
     assert_eq!(delayed.apply_server_movement_flags(102, echo), None);
@@ -465,7 +472,7 @@ fn delayed_air_drag_modifier_rewinds_to_its_tick_and_matches_on_time_delivery() 
     assert_ne!(delayed.state(), on_time.state());
     assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     assert_eq!(
         delayed.retime_movement_modifiers(102, air_drag(2.0)),
         None,
@@ -498,7 +505,7 @@ fn delayed_friction_and_bounciness_rewind_to_their_tick() {
         Some(102)
     );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
 }
 
 /// A later update with the same stamp replaces the earlier one in replay and sync.
@@ -516,7 +523,7 @@ fn same_tick_server_updates_replay_the_latest_value() {
     assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
     assert_eq!(delayed.retime_movement_modifiers(102, air_drag(3.0)), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
 
     let (untouched, _) = walked_physics(4);
     let (mut restored, mut ticker) = walked_physics(4);

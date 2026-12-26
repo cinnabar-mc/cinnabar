@@ -10,7 +10,7 @@ use crate::movement::{
 };
 use client_world::CommittedControlEvent;
 use sim::CollisionWorld;
-use tracing::{debug, warn};
+use tracing::warn;
 
 /// The local interpolation boundary requested by a committed spatial change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,24 +103,30 @@ impl CommittedGameplayState<'_> {
             return ControlDisposition::Handled;
         }
         if let CommittedControlEvent::LocalMovementEffect { sequence, event } = control {
+            let previous = self.effects.strength(event.effect_id);
             self.effects.apply(self.session_generation, sequence, event);
             let speed = self
                 .speed
                 .apply_effect(self.session_generation, sequence, event);
-            if self.movement.physics_is_authorized() {
-                let edited = self.physics.retime_effect(
+            if self.movement.physics_is_authorized() && event.tick != 0 {
+                self.physics.retime_effect(
                     event.tick,
                     event.effect_id,
                     self.effects.current_snapshot(),
                 );
-                let slowed =
-                    speed.and_then(|edit| self.physics.retime_movement_speed(event.tick, edit));
-                if speed.is_some() && self.physics.rewrites_history(event.tick) {
-                    self.speed.note_recorded();
+                if let Some(edit) = speed {
+                    self.physics.retime_movement_speed(event.tick, edit);
+                    if self.physics.rewrites_history(event.tick) {
+                        self.speed.note_recorded();
+                    }
                 }
-                if let Some(rewind) = edited.or(slowed) {
-                    replay_timeline_edit(self.movement, self.physics, rewind, world);
-                }
+                // Only an effect that starts, ends or changes strength asks for a rewind.
+                let edit = if self.effects.strength(event.effect_id) == previous {
+                    movement::Edit::Noted
+                } else {
+                    movement::Edit::Rewinds
+                };
+                self.physics.note_clamped_edit(event.tick, edit);
             }
             return ControlDisposition::Handled;
         }
@@ -135,7 +141,6 @@ impl CommittedGameplayState<'_> {
             tick,
         } = control
         {
-            // A stamped attribute rewrites the ticks later rewinds replay but starts none itself.
             let mut edited = false;
             if movement_received && movement.is_none() {
                 self.speed
@@ -182,8 +187,8 @@ impl CommittedGameplayState<'_> {
                     .retime_movement_modifiers(tick, modifiers)
                     .is_some();
             }
-            if edited && let Some(rewind) = self.physics.batch_rewind() {
-                replay_timeline_edit(self.movement, self.physics, rewind, world);
+            if edited {
+                self.physics.note_edit(tick, movement::Edit::Noted);
             }
             return ControlDisposition::Handled;
         }
@@ -209,12 +214,7 @@ impl CommittedGameplayState<'_> {
                 return ControlDisposition::Handled;
             }
             if self.movement.physics_is_authorized() {
-                if let Some(rewind) = self.physics.apply_server_movement_flags(tick, flags) {
-                    replay_timeline_edit(self.movement, self.physics, rewind, world);
-                }
-                if let Some(dimensions) = dimensions {
-                    self.physics.note_server_dimensions(dimensions);
-                }
+                self.physics.defer_actor_data(tick, flags, dimensions);
             }
             return ControlDisposition::Handled;
         }
@@ -229,14 +229,19 @@ impl CommittedGameplayState<'_> {
             return ControlDisposition::Environment;
         }
         if let CommittedControlEvent::LocalMovementBoost { event, .. } = control {
-            // Vanilla applies a boost from the tick the server stamped, so
-            // retained ticks after it replay with the boost.
+            // Vanilla applies a boost from the tick the server stamped, and only one that
+            // starts or ends asks for a rewind.
             if let Some(boost) = movement::MovementBoost::from_kind(event.kind) {
                 let span = movement::BoostSpan::from_wire(event.duration_ticks);
-                if let Some(rewind) = self.physics.record_server_boost(boost, event.tick, span)
-                    && self.movement.physics_is_authorized()
-                {
-                    replay_timeline_edit(self.movement, self.physics, rewind, world);
+                let previous = self.physics.boosted_now(boost);
+                self.physics.record_server_boost(boost, event.tick, span);
+                if event.tick != 0 && self.movement.physics_is_authorized() {
+                    let edit = if self.physics.boosted_now(boost) == previous {
+                        movement::Edit::Noted
+                    } else {
+                        movement::Edit::Rewinds
+                    };
+                    self.physics.note_clamped_edit(event.tick, edit);
                 }
             }
             return ControlDisposition::Handled;
@@ -310,11 +315,7 @@ impl CommittedGameplayState<'_> {
             });
             if self.movement.physics_is_authorized() {
                 movement::note_motion(event.tick, event.motion);
-                if let Some(rewind) = self.physics.queue_server_motion(event.motion, event.tick)
-                    && !replay_timeline_edit(self.movement, self.physics, rewind, world)
-                {
-                    self.physics.replace_live_velocity(event.motion);
-                }
+                self.physics.queue_server_motion(event.motion, event.tick);
             }
             return ControlDisposition::Handled;
         }
@@ -354,29 +355,30 @@ impl CommittedGameplayState<'_> {
             } => {
                 if self.movement.physics_is_authorized() {
                     let previous = self.physics.network_position().unwrap_or(resolved.position);
-                    // Shape classification (confirming / replay / teleport)
-                    // lives with the movement authority; a confirming
-                    // correction deliberately mutates no prediction state.
-                    match movement::reconcile_prediction_correction(
+                    // The rewind waits for the next tick, so it takes the rest of the batch
+                    // with it. A confirming correction changes nothing.
+                    match movement::record_prediction_correction(
                         self.movement,
                         self.physics,
-                        resolved.position,
-                        correction.tick,
-                        correction.on_ground,
-                        correction.delta,
-                        world,
+                        movement::PhysicsAnchor {
+                            network_position: resolved.position,
+                            tick: correction.tick,
+                            on_ground: correction.on_ground,
+                            velocity: Some(correction.delta),
+                        },
                     ) {
-                        Ok(Some(outcome)) => {
+                        Ok(true) => {
+                            let newest = self.movement.completed_tick();
                             observe(ControlObservation::Correction {
-                                outcome,
+                                outcome: PhysicsCorrectionOutcome::Replayed {
+                                    corrected_tick: correction.tick,
+                                    replayed_ticks: newest.saturating_sub(correction.tick) as usize,
+                                },
                                 previous,
                                 position: resolved.position,
                             });
-                            // Opt-in HandledTeleport acknowledgement dispatch
-                            // (see the movement `teleport_ack` module).
-                            self.movement.note_committed_correction_outcome(outcome);
                         }
-                        Ok(None) => {}
+                        Ok(false) => {}
                         Err(fault) => warn!(
                             ?fault,
                             correction_tick = correction.tick,
@@ -668,25 +670,6 @@ impl CommittedGameplayState<'_> {
             Some(ControlDisposition::Aim)
         } else {
             Some(ControlDisposition::Spatial(SpatialReset::Correction))
-        }
-    }
-}
-
-/// Replays a timeline edit; on failure the caller keeps the edit's live effect.
-fn replay_timeline_edit(
-    movement: &mut MovementTicker,
-    physics: &mut LocalPhysicsController,
-    rewind: u64,
-    world: &impl CollisionWorld,
-) -> bool {
-    match movement::reconcile_timeline_rewind(movement, physics, rewind, world) {
-        Ok(_) => true,
-        Err(fault) => {
-            debug!(
-                ?fault,
-                rewind, "timeline replay failed; the edit applies live only"
-            );
-            false
         }
     }
 }

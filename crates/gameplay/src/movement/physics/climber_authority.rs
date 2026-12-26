@@ -51,31 +51,35 @@ impl LocalPhysicsController {
         }
     }
 
-    /// Adopts the climber bits by which `word` differs from the frame after `stamp`, or from the
-    /// live flags without one. Even a late word reaches only the live actor and its next input,
-    /// as vanilla keeps the extended flags out of the history it rewinds.
-    pub(super) fn adopt_climber_flags(&mut self, stamp: u64, word: u64) {
+    /// Adopts the climber bits by which `word` differs from what the frame after `stamp` started
+    /// with, or from the live flags without one, and keeps them with that frame. Returns whether
+    /// a retained frame changed.
+    pub(super) fn adopt_climber_flags(&mut self, stamp: Option<u64>, word: u64) -> bool {
         let Some(state) = self.state.as_mut() else {
-            return;
+            return false;
         };
         let live = self.posture.live_climber.unwrap_or_default().word();
-        let oldest = self.retained.history.oldest_tick().unwrap_or(state.tick);
-        let anchor = stamp.max(oldest);
-        let baseline = if stamp != 0 && anchor < state.tick {
+        let frame = stamp.and_then(|stamp| {
             self.retained
                 .controller_history
-                .iter()
-                .find(|frame| frame.tick == anchor.saturating_add(1))
-                .map(|frame| frame.flags.captured_climber.unwrap_or_default().word())
-        } else {
-            None
-        };
+                .iter_mut()
+                .find(|frame| frame.tick == stamp + 1)
+        });
+        let baseline = frame
+            .as_ref()
+            .map_or(live, |frame| frame.entry.climber.unwrap_or_default().word());
         let write = ClimberWrite {
             word,
-            mask: (baseline.unwrap_or(live) ^ word) & ClimberFlags::mask(),
+            mask: (baseline ^ word) & ClimberFlags::mask(),
         };
         self.posture.live_climber = write.apply_flags(Some(ClimberFlags::from_word(live)));
         write.apply(state);
-        self.posture.pending_climber.merge(write);
+        if let Some(frame) = frame {
+            frame.flags.climber_write.merge(write);
+            write.mask != 0
+        } else {
+            self.posture.pending_climber.merge(write);
+            false
+        }
     }
 }

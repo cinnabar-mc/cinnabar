@@ -25,7 +25,6 @@ impl LocalPhysicsController {
         self.retained.last_world_identity = None;
         self.retained.sample_history.clear();
         self.replayed_speed = None;
-        self.retained.rewind_pending = None;
         self.retained.controller_history.clear();
         self.posture.live_climber = None;
         self.posture.pending_climber = Default::default();
@@ -34,14 +33,12 @@ impl LocalPhysicsController {
             .state
             .as_ref()
             .map(motion_ticks::CompletedMotionTick::anchor);
-        self.server_motions.clear();
         self.corrections.actor_position_pending = None;
-        self.corrections.current_correction = None;
         self.corrections.server_ground_pending = None;
         self.easing.movement_lerp = None;
         self.easing.network_height = None;
         self.easing.eased_rotation = None;
-        self.corrections.deferred_corrections = Default::default();
+        self.corrections.writes = Default::default();
         self.posture.server_control_flags = None;
         self.posture.live_posture = Default::default();
         self.posture.server_flags = Default::default();
@@ -101,7 +98,6 @@ impl LocalPhysicsController {
         self.retained.last_world_identity = None;
         self.retained.sample_history.clear();
         self.replayed_speed = None;
-        self.retained.rewind_pending = None;
         self.retained.controller_history.clear();
         self.posture.live_climber = None;
         self.posture.pending_climber = Default::default();
@@ -110,15 +106,13 @@ impl LocalPhysicsController {
             .state
             .as_ref()
             .map(motion_ticks::CompletedMotionTick::anchor);
-        self.server_motions.clear();
         self.posture.server_flags.reset_history();
         self.corrections.actor_position_pending = None;
-        self.corrections.current_correction = None;
         self.corrections.server_ground_pending = None;
         self.easing.movement_lerp = None;
         self.easing.network_height = Some(movement_lerp::NetworkHeight::new(network_position[1]));
         self.easing.eased_rotation = None;
-        self.corrections.deferred_corrections = Default::default();
+        self.corrections.writes.forget_frames();
         self.modes.reset();
         self.posture.live_posture = Default::default();
         self.riptide_pending = None;

@@ -49,7 +49,7 @@ pub use correction_shape::{
 };
 pub use correction_shape::{
     reconcile_committed_correction, reconcile_move_player_reset, reconcile_move_player_teleport,
-    reconcile_prediction_correction, reconcile_timeline_rewind, settle_current_correction,
+    reconcile_timeline_rewind, record_prediction_correction, settle_server_writes,
 };
 pub use diagnostics::{
     CorrectionContext, CorrectionContextLine, CorrectionContextLog, CorrectionKind,
@@ -71,6 +71,9 @@ pub use outbox::{
     InteractionSample, MovementOutboxReconciliation, UnsentSampleView,
     flush_player_auth_inputs_guarded,
 };
+#[cfg(test)]
+pub(crate) use correction_shape::reconcile_prediction_correction;
+pub(crate) use physics::Edit;
 use physics::PhysicsCorrectionConfirmation;
 pub use physics::{
     LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,

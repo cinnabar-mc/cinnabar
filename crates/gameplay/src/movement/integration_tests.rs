@@ -35,6 +35,19 @@ mod server_flags;
 mod sneak_sync;
 mod swim_sprint_replay;
 
+/// Asserts a rewound controller holds the state on-time delivery reaches, apart from the movement
+/// request, which a rewind leaves at the live tick's value.
+#[track_caller]
+pub(super) fn assert_replayed_state(
+    replayed: &LocalPhysicsController,
+    on_time: &LocalPhysicsController,
+) {
+    let on_time = on_time.state().expect("on-time state");
+    let mut replayed = replayed.state().expect("replayed state").clone();
+    replayed.requested_movement = on_time.requested_movement;
+    assert_eq!(&replayed, on_time);
+}
+
 pub(super) fn evidence_context() -> PhysicsTickEvidenceContext {
     PhysicsTickEvidenceContext {
         fifo_sequence: 40,

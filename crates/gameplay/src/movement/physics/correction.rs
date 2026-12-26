@@ -3,22 +3,6 @@
 use super::*;
 
 impl LocalPhysicsController {
-    /// Keeps failed timeline edits inside every later rewind until their frames are rebuilt.
-    pub(in crate::movement) fn require_timeline_rewind(&mut self, tick: u64) {
-        self.retained.rewind_pending = Some(
-            self.retained
-                .rewind_pending
-                .map_or(tick, |pending| pending.min(tick)),
-        );
-    }
-
-    /// Returns an unresolved earlier edit, clamped to the history still available to replay.
-    pub(in crate::movement) fn rewind_before(&self, tick: u64) -> Option<u64> {
-        let pending = self.retained.rewind_pending?;
-        let pending = pending.max(self.retained.history.oldest_tick().unwrap_or(pending));
-        (pending < tick).then_some(pending)
-    }
-
     /// Defers travel suppression until a successful tick can retain it for replay.
     #[cfg(test)]
     pub(in crate::movement) fn skip_next_travel_tick(&mut self) {
@@ -44,7 +28,7 @@ impl LocalPhysicsController {
         &mut self,
         anchor: crate::movement::PhysicsAnchor,
         mode: PhysicsCorrectionMode,
-        confirmation: Option<&PhysicsCorrectionConfirmation>,
+        _confirmation: Option<&PhysicsCorrectionConfirmation>,
         world: &impl CollisionWorld,
     ) -> Result<PhysicsCorrectionPlan, PhysicsCorrectionError> {
         let crate::movement::PhysicsAnchor {
@@ -141,9 +125,6 @@ impl LocalPhysicsController {
         if tick > current_tick {
             return Err(PhysicsCorrectionError::NotRetained { tick });
         }
-        let Some(mut corrected) = self.retained.history.state_at(tick).cloned() else {
-            return Err(PhysicsCorrectionError::NotRetained { tick });
-        };
         if !self
             .retained
             .sample_history
@@ -152,100 +133,46 @@ impl LocalPhysicsController {
         {
             return Err(PhysicsCorrectionError::NotRetained { tick });
         }
-
-        let feet = Vec3::new(
-            f64::from(network_position[0]),
-            f64::from(network_position[1] - PLAYER_NETWORK_OFFSET),
-            f64::from(network_position[2]),
-        );
-        // Vanilla's correction input writes both position and velocity
-        // into the corrected frame before replaying later inputs.
-        corrected.set_position(feet);
-        corrected.on_ground = on_ground;
-        // Axis collisions describe the motion that produced a position, so they
-        // cannot be recomputed from a corrected anchor. They are retained only
-        // when a bounded transport-success record shows that the correction
-        // exactly matches the network position this client sent for that tick,
-        // the retained sample used that same immutable collision identity, and
-        // every chunk in that identity is still loaded at the same revision.
-        // Cinnabar provisionally interprets that combination as confirmation of
-        // the motion behind the position; this is a client replay policy, not
-        // an established vanilla or protocol guarantee. Any missing proof or
-        // mismatch clears the flags. Identity query failure
-        // is semantic unavailability and does not disconnect. The position
-        // comparison is exact in the sent `f32` network space because that is
-        // the serialized position available to compare. The loss is bounded
-        // to the corrected tick: `Simulator::tick` re-derives collisions.
-        let retained_sample = self
-            .retained
-            .sample_history
-            .iter()
-            .find(|sample| sample.tick == tick)
-            .expect("retained correction sample was checked");
-        let server_confirmed_prediction = confirmation.is_some_and(|confirmation| {
-            confirmation.position == network_position
-                && retained_sample.position == network_position
-                && confirmation.world_identity == retained_sample.world_identity
-                && collision_identity_is_current(world, feet, &confirmation.world_identity)
-                    .unwrap_or(false)
-        });
-        if !server_confirmed_prediction {
-            corrected.collisions = sim::AxisCollisions::default();
+        if tick < current_tick {
+            self.record_spatial(
+                tick,
+                rewind::SpatialEdit::Correction(anchor),
+                Edit::Rewinds,
+            );
+            return self.replay(tick, Some(anchor), world);
         }
-        if let Some(velocity) = velocity {
-            corrected.velocity = velocity;
+        // No frame follows the correction, so it moves the live player.
+        if let Some(state) = self.state.as_mut() {
+            rewind::SpatialEdit::Correction(anchor).apply(state, &mut self.easing.network_height);
         }
-        self.corrections.deferred_corrections.supersede(tick);
-        if let Some(frame) = self.controller_frame_mut(tick.saturating_add(1))
-            && let Some(position) = frame
-                .actor_position
-                .filter(|position| position.skips_travel())
-        {
-            frame.actor_position = position.superseded_by(&anchor);
-        }
-        self.replay_from_corrected(tick, corrected, Some(network_position), world)
+        self.replay(tick, Some(anchor), world)
     }
 
-    /// The tick a rewind since the last completed tick started from.
-    ///
-    /// Vanilla rewinds once it has read every packet of the batch, so a later edit in the
-    /// same batch still reaches the replayed ticks.
-    pub(crate) const fn batch_rewind(&self) -> Option<u64> {
-        self.corrections.batch_rewind
-    }
-
-    /// The start of this batch's rewind when terrain its ticks read has changed since, as the
-    /// same batch can bring the blocks behind the correction.
-    pub(in crate::movement) fn stale_batch_rewind(
-        &self,
-        world: &impl CollisionWorld,
-    ) -> Option<u64> {
-        let tick = self.corrections.batch_rewind?;
-        let feet = self.state.as_ref()?.position;
-        self.retained
-            .sample_history
-            .iter()
-            .filter(|sample| sample.tick > tick)
-            .any(|sample| {
-                !collision_identity_is_current(world, feet, &sample.world_identity).unwrap_or(true)
-            })
-            .then_some(tick)
-    }
-
-    /// Re-simulates every retained tick after `tick` from its unchanged state so
-    /// timeline edits recorded after it (motion, attributes, flags) take effect.
+    /// Replays every retained tick after `tick`, each from the writes kept with its frame.
     pub(in crate::movement) fn replay_retained_from(
         &mut self,
         tick: u64,
         world: &impl CollisionWorld,
     ) -> Result<PhysicsCorrectionPlan, PhysicsCorrectionError> {
-        let tick = self.rewind_before(tick).unwrap_or(tick);
-        let current_tick = self
+        self.replay(tick, None, world)
+    }
+
+    /// Replays the ticks after `tick` and hands the result to the live player.
+    ///
+    /// The first frame starts from what it recorded and later ones from the replayed player,
+    /// which becomes their record. A `correction` also becomes the reported position of `tick`.
+    fn replay(
+        &mut self,
+        tick: u64,
+        correction: Option<crate::movement::PhysicsAnchor>,
+        world: &impl CollisionWorld,
+    ) -> Result<PhysicsCorrectionPlan, PhysicsCorrectionError> {
+        let newest = self
             .state
             .as_ref()
             .ok_or(PhysicsCorrectionError::NotRetained { tick })?
             .tick;
-        if tick > current_tick
+        if tick > newest
             || !self
                 .retained
                 .sample_history
@@ -254,63 +181,43 @@ impl LocalPhysicsController {
         {
             return Err(PhysicsCorrectionError::NotRetained { tick });
         }
-        let Some(corrected) = self.retained.history.state_at(tick).cloned() else {
-            return Err(PhysicsCorrectionError::NotRetained { tick });
-        };
-        self.replay_from_corrected(tick, corrected, None, world)
-    }
-
-    fn replay_from_corrected(
-        &mut self,
-        tick: u64,
-        mut corrected: PlayerState,
-        corrected_network_position: Option<[f32; 3]>,
-        world: &impl CollisionWorld,
-    ) -> Result<PhysicsCorrectionPlan, PhysicsCorrectionError> {
+        let mut controller_frames = self.retained.controller_history.clone();
+        let start = controller_frames
+            .iter()
+            .find(|frame| frame.tick == tick + 1)
+            .map(|frame| frame.entry.clone())
+            .or_else(|| {
+                let frame = controller_frames.iter().find(|frame| frame.tick == tick)?;
+                Some(controller_frame::FrameEntry {
+                    state: self.state.clone()?,
+                    modes: frame.modes,
+                    speed: frame.speed,
+                    environment: frame.environment,
+                    climber: frame.climber,
+                    eye: frame.eye_offset,
+                    sync: frame.sync_state,
+                    network_height: self.easing.network_height,
+                })
+            })
+            .ok_or(PhysicsCorrectionError::NotRetained { tick })?;
         // Vanilla marks the actor corrected whenever it rewinds retained frames,
         // whatever caused the rewind; snaps never schedule a sync.
         self.prediction_sync.arm();
         let prior_state = self.state.clone();
-        // A rewind restores the slowing contact of the corrected tick only over a live one,
-        // which a held correction already met on arrival.
-        let held = self.corrections.settling.take().is_some() && false;
-        if let Some(live) = prior_state
-            .as_ref()
-            .filter(|live| !held && !live.is_slowed())
-        {
-            corrected.keep_stuck_contact(live);
-        }
         let prior_climber = self.posture.live_climber;
         let prior_position = prior_state.as_ref().map(|state| state.position);
         let prior_sprinting = self.latest_sneak_sprint().map(|(_, sprinting)| sprinting);
         let prior_previous_position = self.view.previous_position;
-        let on_ground = corrected.on_ground;
-        let feet = corrected.position;
-        let corrected_velocity = [
-            corrected.velocity.x as f32,
-            corrected.velocity.y as f32,
-            corrected.velocity.z as f32,
-        ];
-        let corrected_collisions = corrected.collisions;
-        let motion_overlays: Vec<sim::MotionOverlay> =
-            self.server_motions.iter().copied().collect();
-        let mut controller_frames = self.retained.controller_history.clone();
         // A target newer than the last tick has not started easing, so no replayed tick meets it.
         let unstarted = self
             .easing
             .movement_lerp
             .filter(movement_lerp::MovementLerp::is_retained);
         let mut movement_lerp = self.easing.movement_lerp.filter(|_| unstarted.is_none());
-        let anchor_controller = controller_frames
-            .iter()
-            .find(|frame| frame.tick == tick)
-            .cloned()
-            .ok_or(PhysicsCorrectionError::NotRetained { tick })?;
-        let mut modes = anchor_controller.modes;
-        let mut movement_speed = anchor_controller.speed;
-        let mut eye = anchor_controller.eye_offset;
-        let mut sync_state = anchor_controller.sync_state;
-        let deferred_corrections = self.corrections.deferred_corrections.clone();
+        let mut modes = start.modes;
+        let mut movement_speed = start.speed;
+        let mut eye = start.eye;
+        let mut sync_state = start.sync;
         // Replay copies the flags back but not the spin counter, which a clear
         // on the current tick has not reset yet, nor the swim blend.
         let live_spin = self.state.as_ref().and_then(|state| {
@@ -319,6 +226,7 @@ impl LocalPhysicsController {
                 .or_else(|| self.posture.server_flags.cleared_spin_on(state.tick))
         });
         let live_swim_amount = self.state.as_ref().map(|state| state.swim_amount);
+        let live_request = self.state.as_ref().map(|state| state.requested_movement);
         let live_modes = self.modes;
         let live_flag_state = self
             .state
@@ -328,14 +236,9 @@ impl LocalPhysicsController {
         let mut baselines = Vec::new();
         // The item-use bit the last replayed word carries.
         let mut replayed_using: Option<bool> = None;
-        let newest = prior_state.as_ref().map_or(tick, |state| state.tick);
-        // Whether a replayed tick already stood still for a teleport.
-        let mut replayed_teleport = false;
         let boosts = self.boosts.clone();
-        let mut effective_climber = anchor_controller.climber;
-        let mut network_height = corrected_network_position
-            .map(|position| movement_lerp::NetworkHeight::new(position[1]))
-            .or(anchor_controller.network_height);
+        let mut effective_climber = start.climber;
+        let mut network_height = start.network_height;
         let (replay, replayed_ticks) = self
             .retained
             .history
@@ -343,10 +246,10 @@ impl LocalPhysicsController {
                 self.state
                     .as_mut()
                     .expect("active correction checked for local state"),
-                corrected,
+                start.state.clone(),
                 &self.simulator,
                 world,
-                &motion_overlays,
+                &[],
                 |state, input, world, previous| {
                     if let Some(previous) = previous {
                         let frame = controller_frames
@@ -367,25 +270,31 @@ impl LocalPhysicsController {
                         sync_state.complete_tick(frame, state);
                         frame.sync_state = sync_state;
                     }
-                    // Vanilla restores the starting frame's eye from its snapshot and
-                    // refreshes later frames' from the replayed state.
-                    if let Some(frame) = controller_frames
-                        .iter_mut()
-                        .find(|frame| frame.tick == state.tick + 1)
-                    {
-                        if frame.tick == tick + 1 {
-                            eye = frame.entry_eye;
-                        } else {
-                            frame.entry_eye = eye;
-                        }
-                    }
+                    let environment = previous.map_or(start.environment, |output| {
+                        output.tick_result.environment
+                    });
                     input.liquid_attach_height = Some(f64::from(eye.height(1.0)));
-                    deferred_corrections.apply_before(state);
                     let next_tick = state.tick + 1;
                     let frame = controller_frames
                         .iter_mut()
                         .find(|frame| frame.tick == next_tick)
                         .expect("controller and prediction histories retain the same ticks");
+                    if frame.tick != tick + 1 {
+                        frame.entry = controller_frame::FrameEntry {
+                            state: state.clone(),
+                            modes,
+                            speed: movement_speed,
+                            environment,
+                            climber: effective_climber,
+                            eye,
+                            sync: sync_state,
+                            network_height,
+                        };
+                        frame.entered_by_teleport = false;
+                    }
+                    for write in &frame.spatial {
+                        write.apply(state, &mut network_height);
+                    }
                     boosts.apply(next_tick, &mut input.effects);
                     let replacement = frame
                         .sync_server
@@ -411,16 +320,11 @@ impl LocalPhysicsController {
                         state.spin_attack_ticks.is_some(),
                         entry_modes.sneaking(),
                     ));
-                    let environment = previous.map_or(anchor_controller.environment, |output| {
-                        output.tick_result.environment
-                    });
-                    // A teleport holds its tick only in a rewind that starts from it before
-                    // another tick has completed.
-                    frame.input.skip_travel =
-                        frame.teleported_live && frame.tick == tick + 1 && frame.tick == newest;
-                    replayed_teleport |= frame
-                        .actor_position
-                        .is_some_and(actor_move::ActorPositionUpdate::skips_travel);
+                    frame.input.skip_travel = frame.entered_by_teleport
+                        || frame
+                            .spatial
+                            .iter()
+                            .any(|write| write.holds_travel());
                     frame.prepare_speed(&mut movement_speed, modes.sprinting());
                     frame.network_height = network_height;
                     frame.prepare(
@@ -439,7 +343,9 @@ impl LocalPhysicsController {
             )
             .map_err(|_| PhysicsCorrectionError::ReplayFailed)?;
 
-        self.skip_travel_pending &= !replayed_teleport;
+        // Each replayed tick used up the teleport it started with, and the live player takes
+        // that over.
+        self.skip_travel_pending &= replay.replayed_ticks == 0;
         if let (Some(state), Some(previous)) = (self.state.as_mut(), prior_state.as_ref()) {
             state.keep_fall_distance(previous);
             state.keep_stuck_contact(previous);
@@ -449,24 +355,6 @@ impl LocalPhysicsController {
                 state.keep_depenetration(previous);
             }
         }
-
-        self.corrections.deferred_corrections.mark_replayed();
-        self.corrections.teleport_rewind = self
-            .corrections
-            .teleport_rewind
-            .filter(|teleport| corrected_network_position.is_some() && tick > *teleport)
-            .and_then(|_| {
-                controller_frames
-                    .iter()
-                    .any(|frame| frame.tick == tick + 1 && frame.teleported_live)
-                    .then_some(tick)
-            });
-        self.corrections.impulse_rewind = None;
-        self.corrections.batch_rewind = Some(
-            self.corrections
-                .batch_rewind
-                .map_or(tick, |earlier| earlier.min(tick)),
-        );
 
         if replayed_ticks.len() != replay.replayed_ticks {
             return Err(PhysicsCorrectionError::ReplayFailed);
@@ -498,7 +386,7 @@ impl LocalPhysicsController {
                 .find(|sample| sample.tick == tick)
                 .expect("retained correction sample was checked");
             ReplayJumpArcFold::seed(
-                on_ground,
+                start.state.on_ground,
                 corrected_sample.processed.jump_initiated,
                 corrected_sample.processed.jump_arc_active,
             )
@@ -638,6 +526,11 @@ impl LocalPhysicsController {
             if let Some(amount) = live_swim_amount {
                 state.swim_amount = amount;
             }
+            // Copy-back also leaves the movement request a blocked sprint is measured
+            // against, so the first tick after a replay still judges the live one.
+            if let Some(request) = live_request {
+                state.requested_movement = request;
+            }
         }
         modes.set_glide_counter(self.modes.fall_fly_ticks());
         if !keep_live_flags {
@@ -653,7 +546,7 @@ impl LocalPhysicsController {
         // stands; retained frames keep their replayed eye.
         self.last_environment = controller_frames
             .back()
-            .map_or(anchor_controller.environment, |frame| frame.environment);
+            .map_or(start.environment, |frame| frame.environment);
         self.posture.live_climber = if replay.replayed_ticks == 0 {
             prior_climber
         } else {
@@ -682,13 +575,12 @@ impl LocalPhysicsController {
                 .iter_mut()
                 .find(|sample| sample.tick == tick)
                 .expect("retained correction sample was checked");
-            if let Some(position) = corrected_network_position {
-                corrected_sample.position = position;
-                corrected_sample.velocity = corrected_velocity;
-                corrected_sample.grounded_after_tick = on_ground;
-                corrected_sample.horizontal_collision =
-                    corrected_collisions.x || corrected_collisions.z;
-                corrected_sample.vertical_collision = corrected_collisions.y;
+            if let Some(anchor) = correction {
+                corrected_sample.position = anchor.network_position;
+                corrected_sample.grounded_after_tick = anchor.on_ground;
+                if let Some(velocity) = anchor.velocity {
+                    corrected_sample.velocity = velocity;
+                }
             }
             (
                 corrected_sample.world_identity.clone(),
@@ -697,14 +589,6 @@ impl LocalPhysicsController {
         };
 
         self.refresh_motion_ticks();
-        if let Some(state) = self.state.as_mut()
-            && let Some(motion) = self
-                .server_motions
-                .iter()
-                .rfind(|motion| motion.tick == state.tick.saturating_add(1))
-        {
-            state.velocity = motion.velocity;
-        }
         if let (Some(position), Some(state)) =
             (self.corrections.actor_position_pending, self.state.as_mut())
         {
@@ -724,12 +608,12 @@ impl LocalPhysicsController {
         let final_position =
             movement_lerp::NetworkHeight::position(self.easing.network_height, state.position);
         self.view.previous_position = if final_tick == tick {
-            feet
+            start.state.position
         } else {
             self.retained
                 .history
                 .state_at(final_tick.saturating_sub(1))
-                .map_or(feet, |previous| previous.position)
+                .map_or(start.state.position, |previous| previous.position)
         };
         if let Some(prior_position) = prior_position {
             self.view.visual_correction.correct(
@@ -742,7 +626,7 @@ impl LocalPhysicsController {
             .last()
             .map(|sample| sample.world_identity.clone())
             .or(Some(corrected_world_identity));
-        self.retained.rewind_pending = None;
+        self.finish_rewind();
         Ok(PhysicsCorrectionPlan {
             outcome: PhysicsCorrectionOutcome::Replayed {
                 corrected_tick: replay.corrected_tick,
@@ -756,44 +640,4 @@ impl LocalPhysicsController {
             replayed_samples,
         })
     }
-}
-
-fn collision_identity_is_current(
-    world: &impl CollisionWorld,
-    corrected_feet: Vec3,
-    expected: &WorldCollisionIdentity,
-) -> Result<bool, sim::WorldQueryError> {
-    let y = checked_block_coordinate(corrected_feet.y)?;
-    let mut current: Option<WorldCollisionIdentity> = None;
-    if expected.chunks.is_empty() {
-        let block = [
-            checked_block_coordinate(corrected_feet.x)?,
-            y,
-            checked_block_coordinate(corrected_feet.z)?,
-        ];
-        current = Some(world.block_physics(block)?.identity);
-    } else {
-        for revision in &expected.chunks {
-            let Some(x) = revision.chunk.x.checked_mul(16) else {
-                return Err(sim::WorldQueryError::CoordinateOutOfRange);
-            };
-            let Some(z) = revision.chunk.z.checked_mul(16) else {
-                return Err(sim::WorldQueryError::CoordinateOutOfRange);
-            };
-            let identity = world.block_physics([x, y, z])?.identity;
-            current = Some(match current {
-                None => identity,
-                Some(previous) => previous.merge(&identity)?,
-            });
-        }
-    }
-    Ok(current.as_ref() == Some(expected))
-}
-
-fn checked_block_coordinate(value: f64) -> Result<i32, sim::WorldQueryError> {
-    let value = value.floor();
-    if value < f64::from(i32::MIN) || value > f64::from(i32::MAX) {
-        return Err(sim::WorldQueryError::CoordinateOutOfRange);
-    }
-    Ok(value as i32)
 }

@@ -73,8 +73,10 @@ fn climber_server_writes_survive_until_the_next_completed_action_and_scan() {
     }
 }
 
+/// A stamped climber write changes the live player at once. A later replay starts its tick with
+/// it, and that tick's own contact scan ends it, as vanilla writes the replayed flags back.
 #[test]
-fn late_climber_writes_skip_history_and_reach_the_next_input() {
+fn late_climber_writes_apply_live_and_join_a_later_replay() {
     let mut physics = due_physics();
     let mut actor = local_actor();
     let input = sim::MovementInput {
@@ -85,10 +87,7 @@ fn late_climber_writes_skip_history_and_reach_the_next_input() {
     let anchor = frame.samples[0].clone();
     let mut words = [0; 3];
     set_flag(&mut words, ActorFlag::OverDescendingBlock, true);
-    assert_eq!(
-        accept(&mut physics, &mut actor, anchor.tick, words[1]),
-        None
-    );
+    accept(&mut physics, &mut actor, anchor.tick, words[1]);
     assert!(flag_set(
         &reported(&physics, &actor),
         ActorFlag::OverDescendingBlock
@@ -106,11 +105,14 @@ fn late_climber_writes_skip_history_and_reach_the_next_input() {
             &OpenWorld,
         )
         .unwrap();
-    for sample in &plan.replayed_samples {
-        assert_ne!(sample.movement[1], -0.15_f32);
-    }
+    let descends: Vec<_> = plan
+        .replayed_samples
+        .iter()
+        .map(|sample| sample.movement[1] == -0.15_f32)
+        .collect();
+    assert_eq!(descends, [true, false]);
     let next = physics.advance(simulation_clock::TICK_DURATION, input, &OpenWorld);
-    assert_eq!(next.samples[0].movement[1], -0.15_f32);
+    assert_ne!(next.samples[0].movement[1], -0.15_f32);
 }
 
 #[test]
@@ -138,16 +140,10 @@ fn climber_server_writes_preserve_bits_unchanged_from_the_selected_capture() {
     );
     let mut captured = [0; 3];
     set_flag(&mut captured, ActorFlag::DescendThroughBlock, true);
-    assert_eq!(
-        accept(&mut physics, &mut actor, first.tick, captured[1]),
-        None
-    );
+    accept(&mut physics, &mut actor, first.tick, captured[1]);
     assert_eq!(reported(&physics, &actor)[1], 0);
     set_flag(&mut captured, ActorFlag::InAscendingBlock, true);
-    assert_eq!(
-        accept(&mut physics, &mut actor, first.tick, captured[1]),
-        None
-    );
+    accept(&mut physics, &mut actor, first.tick, captured[1]);
     assert!(flag_set(
         &reported(&physics, &actor),
         ActorFlag::InAscendingBlock

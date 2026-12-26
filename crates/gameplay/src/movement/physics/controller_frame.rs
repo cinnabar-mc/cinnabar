@@ -11,10 +11,29 @@ impl PhysicsSampleContext {
     }
 }
 
+/// The player a frame started from, before the server writes kept with it.
+#[derive(Debug, Clone)]
+pub(super) struct FrameEntry {
+    pub state: PlayerState,
+    pub modes: ModeTracker,
+    pub speed: crate::movement::speed_authority::EffectiveMovementSpeed,
+    pub environment: sim::MovementEnvironment,
+    pub climber: Option<ClimberFlags>,
+    pub eye: eye::LocalEyeOffset,
+    pub sync: posture::SyncState,
+    pub network_height: Option<movement_lerp::NetworkHeight>,
+}
+
 /// Input edges and controller state retained alongside one completed simulation tick.
 #[derive(Debug, Clone)]
 pub(super) struct ControllerFrame {
     pub tick: u64,
+    /// What a rewind to this frame restores. Rewinds from an earlier frame rewrite it.
+    pub entry: FrameEntry,
+    /// Server writes of the player's motion that this frame starts with, in arrival order.
+    pub spatial: Vec<rewind::SpatialEdit>,
+    /// Whether a server write changed how this frame starts since the last rewind.
+    pub edited: bool,
     /// Modifier state and actor flag after this tick, including ticks before an attribute arrives.
     pub speed: crate::movement::speed_authority::EffectiveMovementSpeed,
     pub start_sprinting: bool,
@@ -42,13 +61,9 @@ pub(super) struct ControllerFrame {
     pub server_sprinting: Option<bool>,
     /// Flags and accepted writes at this input boundary.
     pub flags: flag_frame::FrameFlags,
-    /// The camera eye this tick started with, which replay restores for the
-    /// frame it starts from and refreshes for later ones.
-    pub entry_eye: eye::LocalEyeOffset,
     pub input_mode: PlayerInputMode,
     pub mode_override: Option<sim::MovementMode>,
     pub sneak_override: Option<bool>,
-    pub sprint_override: Option<bool>,
     pub forced_sneak: bool,
     pub flight_request: Option<bool>,
     pub grounded_before_tick: bool,
@@ -61,11 +76,11 @@ pub(super) struct ControllerFrame {
     pub movement_lerp: Option<super::movement_lerp::MovementLerp>,
     /// Native height used by this tick's interpolation and completed sample.
     pub network_height: Option<super::movement_lerp::NetworkHeight>,
-    /// A teleport suppressed this tick's travel when it ran live. Replays leave it unchanged,
-    /// as each rewind decides afresh whether the frame opens it.
-    pub teleported_live: bool,
-    /// The local sprint started on this tick when it ran live.
-    pub sprint_started_live: bool,
+    /// Whether the player this frame started from had just been teleported, which holds the
+    /// travel of the tick.
+    pub entered_by_teleport: bool,
+    /// The sprint flag this tick started with when it ran live.
+    pub sprinting_live: bool,
     pub input: MovementInput,
     pub modes: ModeTracker,
     pub environment: sim::MovementEnvironment,
@@ -106,7 +121,6 @@ impl ControllerFrame {
         if let Some(position) = self.actor_position {
             position.apply(state);
             self.network_height = Some(position.height);
-            input.skip_travel |= position.skips_travel();
         }
         if let Some(on_ground) = self.server_ground {
             state.on_ground = on_ground;
@@ -134,17 +148,11 @@ impl ControllerFrame {
         if input.sneaking != self.input.sneaking {
             self.sneak_override = Some(input.sneaking);
         }
-        if input.sprinting != self.input.sprinting {
-            self.sprint_override = Some(input.sprinting);
-        }
         input.liquid_contact_height = Some(server_height.unwrap_or_else(|| {
             modes.spin_aware_contact_height(state.spin_attack_ticks.is_some())
         }));
         input.liquid_flow_enabled = Some(modes.mode() != sim::MovementMode::Flying);
-        input.sprinting = modes.replay_sprint_request(self.sprint_override, self.requested_sprint);
-        if self.sprint_override == Some(false) {
-            modes.restore_controls(false, modes.sneaking());
-        }
+        input.sprinting = modes.replay_sprint_request(self.sprinting_live, self.requested_sprint);
         let previous_modes = *modes;
         input.pose_speed_factor = Some(modes.pose_speed_factor(
             self.sneak_override.unwrap_or(self.requested_sneak),
@@ -177,7 +185,7 @@ impl ControllerFrame {
             spinning: state.spins_through(input),
         };
         let choice = modes.select(self.intent, observed, world);
-        let mut choice = match choice {
+        let choice = match choice {
             Ok(choice) => choice,
             Err(_) if input.immobile => {
                 *modes = previous_modes;
@@ -195,21 +203,11 @@ impl ControllerFrame {
             }
             Err(error) => return Err(error.into()),
         };
-        // Replay repeats the sprint actions of the live tick, so it may end a sprint early but
-        // never starts one the player did not.
-        if choice.start_sprinting && !self.sprint_started_live {
-            choice.start_sprinting = false;
-            choice.refused_sprint = false;
-            choice.sprinting = false;
-        }
         self.refused_sprint = choice.refused_sprint;
-        self.start_sprinting = choice.start_sprinting && self.sprint_override != Some(false);
+        self.start_sprinting = choice.start_sprinting;
         input.mode = self.mode_override.unwrap_or(choice.mode);
         input.travel_mode = choice.travel_mode.filter(|_| self.mode_override.is_none());
-        input.sprinting = self
-            .sprint_override
-            .filter(|sprinting| !sprinting)
-            .unwrap_or(choice.sprinting);
+        input.sprinting = choice.sprinting;
         input.glide_ascent = choice.glide_ascent;
         modes.restore_mode(input.mode);
         input.horizontal_pose = modes.pose_flags().horizontal();
@@ -234,7 +232,7 @@ impl ControllerFrame {
         }
         modes.restore_controls(input.sprinting, input.sneaking);
         if self.speed.attribute().is_none()
-            && (self.sprint_override.is_some() || self.mode_override.is_some())
+            && (input.sprinting != previous_sprinting || self.mode_override.is_some())
         {
             crate::movement::speed_authority::preserve_effective_speed(input, previous_sprinting);
         }

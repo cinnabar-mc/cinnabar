@@ -359,10 +359,10 @@ impl LocomotionState {
     ) -> bool {
         movement_effects.begin_frame();
         frame.delta = frame.delta.min(MAX_FRAME_ELAPSED);
-        // A held correction settles between the next tick and the one after it, even when a
-        // slow frame completes both.
+        // A rewind asked for by the next tick runs before the one after it, even when a slow
+        // frame completes both.
         if frame.hold.is_none()
-            && physics.holds_current_correction()
+            && physics.next_tick_rewinds()
             && physics.ticks_due(frame.delta) > 1
         {
             let (first, rest) = frame.split_at(physics.time_to_next_tick());
@@ -400,7 +400,7 @@ impl LocomotionState {
         world: &impl sim::CollisionWorld,
     ) -> bool {
         if frame.hold.is_none() && physics.ticks_due(frame.delta) > 0 {
-            super::settle_current_correction(movement_ticker, physics, world);
+            super::settle_server_writes(movement_ticker, physics, world);
         }
         physics.publish_replayed_movement_speed(movement_speed);
         movement_ticker.settle_riptide_input(physics);

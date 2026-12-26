@@ -26,7 +26,6 @@ const POSES: [sim::MovementMode; 3] = [
     sim::MovementMode::Swimming,
     sim::MovementMode::Crawling,
 ];
-/// The crawl bit, which the protocol carries in its extended flag word.
 const CRAWLING: u8 = 1 << 2;
 /// Flag word bits after the three pose bits, which follow [`POSES`].
 const SPINNING: u8 = 1 << POSES.len();
@@ -121,15 +120,6 @@ impl FlagCorrection {
             mask,
             value: write.value & mask,
         }
-    }
-
-    /// Separates the bits in `mask` from the others.
-    fn split(self, mask: u8) -> (Self, Self) {
-        let part = |mask| Self {
-            mask: self.mask & mask,
-            value: self.value & mask,
-        };
-        (part(mask), part(!mask))
     }
 
     /// Whether no adopted bit differs from the selected comparison word.
@@ -483,9 +473,7 @@ impl LocalPhysicsController {
     }
 
     /// Attaches a write stamped at retained `tick` to the following frame as
-    /// the difference from that frame's capture, and applies it live. Changed
-    /// adopted bits request replay from the stamp, except the extended word's,
-    /// which vanilla never records in history. Without a
+    /// the difference from that frame's capture, and applies it live. Without a
     /// following frame, as when a stale stamp clamps to the only retained
     /// tick, the write applies live and waits for the next capture. Returns
     /// whether a retained frame changed.
@@ -500,14 +488,7 @@ impl LocalPhysicsController {
             return false;
         };
         let frame = &self.retained.controller_history[index];
-        let (extended, correction) =
-            FlagCorrection::against(write, frame.flags.pose_entry).split(CRAWLING);
-        if !extended.is_empty() {
-            let write = self.correct_live(extended);
-            self.posture
-                .sync_pending
-                .push(posture::ServerWrite::LivePose(write));
-        }
+        let correction = FlagCorrection::against(write, frame.flags.pose_entry);
         if correction.is_empty() {
             return false;
         }

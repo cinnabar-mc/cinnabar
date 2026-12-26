@@ -42,20 +42,12 @@ impl LocalPhysicsController {
         on_ground: bool,
         velocity: Option<[f32; 3]>,
     ) -> CorrectionShape {
-        if !network_position.into_iter().all(f32::is_finite)
-            || self.has_pending_prediction_corrections()
-        {
-            // Invalid anchors are rejected before reconciliation mutates state.
+        // Invalid anchors are rejected before reconciliation mutates state. A rewind that is
+        // already due takes every further correction with it.
+        if !network_position.into_iter().all(f32::is_finite) || self.rewind_is_due() {
             return CorrectionShape::Replay;
         }
-        // Vanilla compares a batch's corrections with history no edit of that batch has replayed.
-        if self
-            .batch_rewind()
-            .is_some_and(|rewound| rewound < correction_tick)
-        {
-            return CorrectionShape::Replay;
-        }
-        let Some(state) = self.retained_state(correction_tick) else {
+        let Some(state) = self.state_after(correction_tick) else {
             return CorrectionShape::Replay;
         };
         let current = [
@@ -134,118 +126,118 @@ pub fn reconcile_committed_correction(
     .map(Some)
 }
 
-/// Enters one `CorrectPlayerMovePrediction` into prediction.
+/// Enters one `CorrectPlayerMovePrediction` into prediction, for the rewind before the next tick.
 ///
-/// Old and zero ticks are discarded. Missing newer ticks attach to the current
-/// captured frame and wait for a later correction to initiate a rewind. A mismatch on the
-/// current tick leaves the next tick uncorrected and rewinds it before the one after.
-pub fn reconcile_prediction_correction(
+/// Returns whether the correction differs from the prediction. Old and zero ticks are discarded.
+pub fn record_prediction_correction(
+    ticker: &MovementTicker,
+    physics: &mut LocalPhysicsController,
+    anchor: PhysicsAnchor,
+) -> Result<bool, PhysicsAuthorityFault> {
+    if !physics.names_a_frame(anchor.tick) {
+        super::diagnostics::note_dropped_correction(anchor.tick);
+        return Ok(false);
+    }
+    if !ticker.physics_is_authorized() {
+        return Err(PhysicsAuthorityFault::Unauthorized);
+    }
+    if !anchor.network_position.into_iter().all(f32::is_finite) {
+        return Err(PhysicsAuthorityFault::CorrectionReplayFailed);
+    }
+    let recorded = physics.record_correction(anchor);
+    if recorded {
+        super::diagnostics::note_correction(
+            super::diagnostics::CorrectionKind::Correct,
+            anchor.tick,
+            anchor.network_position,
+            anchor.on_ground,
+            physics.sample_at(anchor.tick),
+        );
+    }
+    Ok(recorded)
+}
+
+/// Records a correction and runs the rewind it asks for, as the start of the next tick does.
+#[cfg(test)]
+pub(crate) fn reconcile_prediction_correction(
     ticker: &mut MovementTicker,
     physics: &mut LocalPhysicsController,
     network_position: [f32; 3],
-    correction_tick: u64,
+    tick: u64,
     on_ground: bool,
     velocity: [f32; 3],
     world: &impl CollisionWorld,
 ) -> Result<Option<PhysicsCorrectionOutcome>, PhysicsAuthorityFault> {
-    if !physics.prediction_correction_is_eligible(correction_tick) {
-        super::diagnostics::note_dropped_correction(correction_tick);
-        return Ok(None);
-    }
-    if !physics.retains_tick(correction_tick) {
-        if !ticker.physics_is_authorized() {
-            return Err(PhysicsAuthorityFault::Unauthorized);
-        }
-        if !network_position.into_iter().all(f32::is_finite) {
-            return Err(PhysicsAuthorityFault::CorrectionReplayFailed);
-        }
-        physics.defer_prediction_correction(PhysicsAnchor {
-            network_position,
-            tick: correction_tick,
-            on_ground,
-            velocity: Some(velocity),
-        });
-        return Ok(None);
-    }
-    if physics.state().map(|state| state.tick) == Some(correction_tick)
-        && ticker.physics_is_authorized()
-        && network_position.into_iter().all(f32::is_finite)
-    {
-        if physics.correction_shape(network_position, correction_tick, on_ground, Some(velocity))
-            == CorrectionShape::Replay
-        {
-            physics.hold_current_correction(PhysicsAnchor {
-                network_position,
-                tick: correction_tick,
-                on_ground,
-                velocity: Some(velocity),
-            });
-        }
-        return Ok(None);
-    }
-    physics.discard_corrected_motion(correction_tick);
-    reconcile_committed_correction(
-        ticker,
-        physics,
+    let anchor = PhysicsAnchor {
         network_position,
-        correction_tick,
+        tick,
         on_ground,
-        Some(velocity),
-        world,
-    )
+        velocity: Some(velocity),
+    };
+    record_prediction_correction(ticker, physics, anchor)?;
+    Ok(settle_server_writes(ticker, physics, world))
 }
 
-/// Finishes the rewinds of a server batch before the next tick: repeats one whose blocks changed
-/// behind it, and applies a correction held for the tick it arrived on once the following tick
-/// completed.
+/// Starts a tick as vanilla does: the rewind the server's writes ask for, then the actor data
+/// that arrived with them. Returns the outcome of the rewind.
 ///
-/// The tick after a held correction was sampled before the rewind, so its packet keeps
-/// reporting the uncorrected pose even when it has not reached the socket.
-pub fn settle_current_correction(
+/// Every completed tick already sent its input, so the rewind changes none of them.
+pub fn settle_server_writes(
     ticker: &mut MovementTicker,
     physics: &mut LocalPhysicsController,
     world: &impl CollisionWorld,
-) {
-    if let Some(tick) = physics.stale_batch_rewind(world)
-        && let Err(fault) = reconcile_timeline_rewind(ticker, physics, tick, world)
-    {
-        tracing::debug!(
-            ?fault,
-            tick,
-            "a rewind could not repeat on the changed blocks"
-        );
-    }
-    let impulse = physics.take_due_impulse_rewind();
-    let Some(anchor) = physics.take_due_correction() else {
-        if let Some(tick) = impulse
-            && let Err(fault) = rewind_timeline(ticker, physics, tick, UnsentInputs::Keep, world)
-        {
-            tracing::debug!(?fault, tick, "the rewind of a current-tick impulse failed");
+) -> Option<PhysicsCorrectionOutcome> {
+    let outcome = physics
+        .due_rewind()
+        .and_then(|tick| run_due_rewind(ticker, physics, tick, world));
+    if ticker.physics_is_authorized() {
+        for data in physics.take_actor_data() {
+            if let Some(edited) = physics.apply_server_movement_flags(data.tick, data.flags) {
+                physics.note_edit(edited, physics::Edit::Noted);
+            }
+            if let Some(dimensions) = data.dimensions {
+                physics.note_server_dimensions(dimensions);
+            }
         }
-        return;
+    }
+    outcome
+}
+
+/// Rewinds to `tick`, or places the player at the server's newest position when the replay fails.
+fn run_due_rewind(
+    ticker: &mut MovementTicker,
+    physics: &mut LocalPhysicsController,
+    tick: u64,
+    world: &impl CollisionWorld,
+) -> Option<PhysicsCorrectionOutcome> {
+    let fault = match rewind_timeline(ticker, physics, tick, UnsentInputs::Keep, world) {
+        Ok(outcome) => {
+            ticker.note_committed_correction_outcome(outcome);
+            return Some(outcome);
+        }
+        Err(fault) => fault,
     };
-    super::diagnostics::note_correction(
-        super::diagnostics::CorrectionKind::Correct,
-        anchor.tick,
-        anchor.network_position,
-        anchor.on_ground,
-        physics.sample_at(anchor.tick),
+    let Some(anchor) = physics.latest_position_write() else {
+        tracing::debug!(?fault, tick, "the rewind failed, so its writes apply live only");
+        physics.postpone_rewind();
+        return None;
+    };
+    tracing::warn!(
+        ?fault,
+        tick,
+        "movement replay failed; snapping correction to the current tick"
     );
-    match reconcile_anchor(
+    let outcome = reconcile_anchor(
         ticker,
         physics,
         anchor,
-        PhysicsCorrectionMode::ReplayIfRetained,
+        PhysicsCorrectionMode::Snap,
         UnsentInputs::Keep,
         world,
-    ) {
-        Ok(outcome) => ticker.note_committed_correction_outcome(outcome),
-        Err(fault) => tracing::warn!(
-            ?fault,
-            correction_tick = anchor.tick,
-            "local physics authority failed while applying a held correction"
-        ),
-    }
+    )
+    .ok()?;
+    ticker.note_committed_correction_outcome(outcome);
+    Some(outcome)
 }
 
 /// Live-to-target distance from which a teleport `MovePlayer` clears retained history.
@@ -254,8 +246,9 @@ const MOVE_PLAYER_RESET_DISTANCE: f32 = 16.0;
 /// Enters one teleport-mode `MovePlayer`.
 ///
 /// The player lands on the target with cleared motion and skips the next tick's travel,
-/// whatever tick the packet names. A distant target also clears retained history. A nearby
-/// one keeps it, and only a later correction or impulse replays across the teleport.
+/// whatever tick the packet names. A distant target whose stamp names a frame also clears
+/// retained history. Otherwise history stays, and only a later correction or impulse replays
+/// across the teleport.
 pub fn reconcile_move_player_teleport(
     ticker: &mut MovementTicker,
     physics: &mut LocalPhysicsController,
@@ -267,7 +260,8 @@ pub fn reconcile_move_player_teleport(
     if !ticker.physics_is_authorized() {
         return Err(PhysicsAuthorityFault::Unauthorized);
     }
-    let keeps_history = physics.mode() == sim::MovementMode::Riding
+    let keeps_history = !physics.names_a_frame(tick)
+        || physics.mode() == sim::MovementMode::Riding
         || physics.network_position().is_some_and(|live| {
             squared_distance(live, network_position).sqrt() < MOVE_PLAYER_RESET_DISTANCE
         });
@@ -324,7 +318,7 @@ pub fn reconcile_move_player_reset(
 ) -> Result<PhysicsCorrectionOutcome, PhysicsAuthorityFault> {
     if ticker.physics_is_authorized()
         && physics.is_active()
-        && !physics.prediction_correction_is_eligible(tick)
+        && !physics.names_a_frame(tick)
         && network_position.into_iter().all(f32::is_finite)
     {
         physics.place_reset(network_position, on_ground);
@@ -405,7 +399,7 @@ fn reconcile_anchor(
         let mut candidate_physics = physics.clone();
         let mut candidate_ticker = ticker.clone();
         if matches!(mode, PhysicsCorrectionMode::ReplayIfRetained)
-            && let Some(pending) = candidate_physics.rewind_before(aligned_tick)
+            && let Some(pending) = candidate_physics.edit_before(aligned_tick)
         {
             rewind_timeline(
                 &mut candidate_ticker,
@@ -486,7 +480,7 @@ fn reconcile_anchor(
         // free-camera movement.
         let rewind_due = result.as_ref().err().is_some_and(rewind_was_due);
         result = apply_candidate(
-            physics.replay_fallback_anchor(anchor),
+            anchor,
             PhysicsCorrectionMode::Snap,
         );
         if rewind_due && let Ok((_, candidate_physics, _)) = &mut result {
@@ -537,7 +531,6 @@ fn rewind_timeline(
     if !ticker.physics_is_authorized() {
         return Err(PhysicsAuthorityFault::Unauthorized);
     }
-    physics.require_timeline_rewind(tick);
     let mut candidate_physics = physics.clone();
     let mut candidate_ticker = ticker.clone();
     if inputs == UnsentInputs::Rewrite

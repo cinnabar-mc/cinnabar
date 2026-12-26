@@ -20,10 +20,10 @@ fn correct(
     .unwrap();
 }
 
-/// A nearly matching correction normally confirms the prediction. Once an earlier edit of its
-/// batch rewound past it, it places the player exactly.
+/// A nearly matching correction confirms the prediction, whether or not an earlier edit of its
+/// batch rewound past it.
 #[test]
-fn a_correction_applies_exactly_after_its_batch_rewound() {
+fn a_nearly_matching_correction_confirms_after_its_batch_rewound() {
     for rewound in [false, true] {
         let (mut physics, mut ticker) = walked_physics(4);
         if rewound {
@@ -33,8 +33,7 @@ fn a_correction_applies_exactly_after_its_batch_rewound() {
         let sent = physics.sample_at(102).unwrap().position;
         let corrected = [sent[0] + 0.001, sent[1], sent[2]];
         correct(&mut ticker, &mut physics, corrected, 102);
-        let moved = physics.state().unwrap().position.x != 0.0;
-        assert_eq!(moved, rewound);
+        assert_eq!(physics.state().unwrap().position.x, 0.0, "rewound {rewound}");
     }
 }
 
@@ -43,7 +42,6 @@ fn a_correction_applies_exactly_after_its_batch_rewound() {
 fn an_attribute_behind_a_correction_reaches_its_replayed_ticks() {
     let (mut physics, mut ticker) = walked_physics(4);
     correct(&mut ticker, &mut physics, [3.0, 2.620_01, 6.0], 102);
-    assert_eq!(physics.batch_rewind(), Some(102));
     let slow = attribute(0.2, 0.2, None);
     assert!(
         physics
@@ -51,7 +49,6 @@ fn an_attribute_behind_a_correction_reaches_its_replayed_ticks() {
             .is_some()
     );
     run_one_tick(&mut physics, &WORLD);
-    assert_eq!(physics.batch_rewind(), None);
 }
 
 #[test]
@@ -159,7 +156,9 @@ fn a_repeated_sprint_stop_keeps_the_sprint_started_after_it() {
     let frame =
         physics.advance_with_context(simulation_clock::TICK_DURATION, sprint, context, &WORLD);
     assert!(frame.samples[0].processed.sprinting);
-    assert_eq!(physics.apply_server_movement_flags(101, stop), None);
+    physics.apply_server_movement_flags(101, stop);
+    assert_eq!(physics.take_server_control_flags(), None);
+    assert_eq!(physics.latest_sneak_sprint(), Some((false, true)));
 }
 
 /// Completes one tick, leaving its sample queued, then rewinds a correction held for the
@@ -174,7 +173,7 @@ fn tick_then_settle(
     for sample in frame.samples {
         ticker.enqueue_completed_physics(sample).unwrap();
     }
-    crate::movement::settle_current_correction(ticker, physics, world);
+    crate::movement::settle_server_writes(ticker, physics, world);
 }
 
 /// A floor whose air is cobweb while the flag is set.
@@ -239,18 +238,16 @@ fn a_correction_replays_on_the_blocks_behind_it_in_the_batch() {
             tick_then_settle(&mut ticker, &mut physics, forward_physics_input(), &world);
         }
         world.0.set(webbed_first);
-        crate::movement::reconcile_prediction_correction(
-            &mut ticker,
-            &mut physics,
-            [0.0, 2.620_01, 3.0],
-            101,
-            true,
-            [0.0, -0.0784, 0.0],
-            &world,
-        )
-        .unwrap();
+        let correction = crate::movement::PhysicsAnchor {
+            network_position: [0.0, 2.620_01, 3.0],
+            tick: 101,
+            on_ground: true,
+            velocity: Some([0.0, -0.0784, 0.0]),
+        };
+        crate::movement::record_prediction_correction(&mut ticker, &mut physics, correction)
+            .unwrap();
         world.0.set(true);
-        crate::movement::settle_current_correction(&mut ticker, &mut physics, &world);
+        crate::movement::settle_server_writes(&mut ticker, &mut physics, &world);
         physics.network_position().unwrap()
     };
     assert_eq!(settled(false), settled(true));

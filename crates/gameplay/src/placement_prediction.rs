@@ -35,6 +35,9 @@ pub struct PredictedPlacement {
     pub position: [i32; 3],
     pub block: u32,
     pub additional: Vec<([i32; 3], u32)>,
+    /// The water source `position` held, which a block that can contain one keeps in its
+    /// liquid layer.
+    pub contained_liquid: Option<u32>,
 }
 
 /// Resolves a verified placement state; missing world or survival facts defer to the server.
@@ -130,12 +133,14 @@ pub fn predicted_placement(
             return None;
         }
     }
-    if merged.is_none()
-        && !collisions
-            .block_facts(mode, existing)
+    let replaced = collisions.block_facts(mode, existing);
+    let submerged = merged.is_none()
+        && replaced.traits.intersects(T::WATER | T::LAVA)
+        && collisions
+            .block_facts(mode, world.extra_runtime_id(position).ok()?)
             .traits
-            .contains(T::AIR)
-    {
+            .contains(T::AIR);
+    if merged.is_none() && !replaced.traits.contains(T::AIR) && !submerged {
         return None;
     }
     let support = std::array::from_fn(|face| {
@@ -279,9 +284,20 @@ pub fn predicted_placement(
         }
     }
     neighbors.pop();
+    let holds_liquid = placed_fact.traits.contains(T::CAN_CONTAIN_LIQUID_SOURCE);
+    // A liquid washes other non-solid blocks away, so those wait for the server.
+    if submerged && !holds_liquid && !collisions.registry(mode).material_is_solid(block)? {
+        return None;
+    }
+    let contained_liquid = (submerged
+        && holds_liquid
+        && replaced.traits.contains(T::WATER)
+        && collisions.registry(mode).liquid_depth(existing) == Some(0))
+    .then_some(existing);
     Some(PredictedPlacement {
         position,
         block,
         additional: neighbors,
+        contained_liquid,
     })
 }

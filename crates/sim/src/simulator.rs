@@ -226,7 +226,10 @@ impl Simulator {
         if input.glide_ascent && input.travel() == MovementMode::Gliding {
             next.velocity = travel::glide_ascent(next.velocity);
         }
-        next.swim_amount = water::advance_swim_amount(next.swim_amount, next.swim_pose_active);
+        // Replay leaves the blend where the first replayed tick found it.
+        if next.replayed_terrain.is_none() {
+            next.swim_amount = water::advance_swim_amount(next.swim_amount, next.swim_pose_active);
+        }
         next.swim_pose_active = input.swim_pose_active.unwrap_or(matches!(
             input.travel(),
             MovementMode::Swimming | MovementMode::Crawling

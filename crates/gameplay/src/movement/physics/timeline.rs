@@ -56,15 +56,12 @@ impl LocalPhysicsController {
                 .any(|sample| sample.tick == tick)
     }
 
-    /// Records one server velocity replacement (`SetActorMotion`) and returns
-    /// the tick to rewind from when it lands inside retained history.
+    /// Replaces the live velocity (`SetActorMotion`) and keeps a stamped replacement with the
+    /// frame after its stamp, asking for a rewind. Returns the tick that rewind reaches back to
+    /// when it changes a completed frame.
     ///
-    /// Zero-stamped motion only replaces live velocity; it is not replay input.
-    /// Stamped motion replaces velocity before the tick after its stamp.
-    /// Live ticks replace velocity now; stale ticks clamp to the oldest retained
-    /// frame as vanilla's frame correction does, and a stamp ahead of the client
-    /// belongs to the current frame in later replays. Non-finite
-    /// motion is ignored; when inactive there is no timeline to enter.
+    /// A stamp older than every retained frame counts as the oldest one. Non-finite motion is
+    /// ignored; when inactive there is no timeline to enter.
     pub fn queue_server_motion(&mut self, motion: [f32; 3], tick: u64) -> Option<u64> {
         if !motion.into_iter().all(f32::is_finite) {
             return None;
@@ -74,75 +71,32 @@ impl LocalPhysicsController {
             f64::from(motion[1]),
             f64::from(motion[2]),
         );
+        let state = self.state.as_mut()?;
+        state.velocity = velocity;
+        let newest = state.tick;
+        self.knockback_sequence = self.knockback_sequence.saturating_add(1);
         if tick == 0 {
-            self.state.as_mut()?.velocity = velocity;
-            self.knockback_sequence = self.knockback_sequence.saturating_add(1);
             return None;
         }
-        let rewind = match self.timeline_slot(tick) {
-            TimelineSlot::Live => None,
-            TimelineSlot::Rewind(tick) => Some(tick),
-            TimelineSlot::Stale => self.retained.history.oldest_tick(),
-        };
-        let current = self.state.as_ref()?.tick;
-        let current_retained = self.retains_tick(current);
-        let state = self.state.as_mut()?;
-        let applies_before = match rewind {
-            Some(tick) => tick.checked_add(1)?,
-            None => {
-                state.velocity = velocity;
-                if tick > current && current_retained {
-                    current
-                } else {
-                    current.checked_add(1)?
-                }
-            }
-        };
-        let oldest = self.retained.history.oldest_tick().unwrap_or(current);
-        self.corrections
-            .deferred_corrections
-            .replace_motion(applies_before, motion);
-        if applies_before > current {
-            if let Some(placement) = self.corrections.actor_position_pending.as_mut() {
-                placement.replace_teleport_velocity(velocity);
-            }
-        } else if let Some(placement) = self
-            .controller_frame_mut(applies_before)
-            .and_then(|frame| frame.actor_position.as_mut())
-        {
-            placement.replace_teleport_velocity(velocity);
-        }
-        self.server_motions.retain(|overlay| overlay.tick > oldest);
-        if self.server_motions.len() >= self.retained.history_capacity {
-            self.server_motions.pop_front();
-        }
-        self.knockback_sequence = self.knockback_sequence.saturating_add(1);
-        self.server_motions.push_back(sim::MotionOverlay {
-            tick: applies_before,
-            velocity,
-        });
-        rewind
+        let tick = tick.max(self.oldest_frame()?);
+        self.record_spatial(tick, rewind::SpatialEdit::Motion(velocity), Edit::Rewinds);
+        (tick < newest).then_some(tick)
     }
 
-    /// Drops impulses a newer correction of `tick` replaces on the following frame.
-    pub(in crate::movement) fn discard_corrected_motion(&mut self, tick: u64) {
-        self.server_motions
-            .retain(|motion| Some(motion.tick) != tick.checked_add(1));
-    }
-
-    /// Whether the retained tick `tick` ended with this very speed attribute.
+    /// Whether the frame after `tick` started with this very speed attribute.
     pub(crate) fn recorded_speed_matches(
         &self,
         tick: u64,
         attribute: &client_world::MovementSpeedAttribute,
     ) -> bool {
-        self.rewrites_history(tick)
+        !self.corrections.writes.attributes_unsettled()
+            && self.rewrites_history(tick)
             && self
                 .retained
                 .controller_history
                 .iter()
-                .find(|frame| frame.tick == tick)
-                .and_then(|frame| frame.speed.attribute())
+                .find(|frame| frame.tick == tick + 1)
+                .and_then(|frame| frame.entry.speed.attribute())
                 .is_some_and(|recorded| recorded.same_value(attribute))
     }
 
@@ -167,6 +121,7 @@ impl LocalPhysicsController {
             .find(|frame| frame.tick == tick)?
             .speed;
         let mut changed = false;
+        let mut unsettled = false;
         for (index, (input, frame)) in self
             .retained
             .history
@@ -182,6 +137,7 @@ impl LocalPhysicsController {
             if index == 0 && frame.speed_updates.last() != Some(&update) {
                 if matches!(update, MovementSpeedUpdate::Attribute(_)) {
                     frame.speed_updates.clear();
+                    unsettled = true;
                 }
                 frame.speed_updates.push(update);
                 changed = true;
@@ -201,6 +157,9 @@ impl LocalPhysicsController {
             }
             frame.speed = speed;
         }
+        if unsettled {
+            self.corrections.writes.unsettle_attributes();
+        }
         changed.then_some(tick)
     }
 
@@ -211,10 +170,8 @@ impl LocalPhysicsController {
         tick: u64,
         modifiers: client_world::MovementModifiers,
     ) -> Option<u64> {
-        let tick = match self.timeline_slot(tick) {
-            TimelineSlot::Live => return None,
-            TimelineSlot::Rewind(tick) => tick,
-            TimelineSlot::Stale => self.retained.history.oldest_tick()?,
+        let TimelineSlot::Rewind(tick) = self.timeline_slot(tick) else {
+            return None;
         };
         let mut rewrite = |current: Option<f32>, lane: fn(&mut MovementInput) -> &mut _| {
             current.is_some_and(|current| {
@@ -246,8 +203,10 @@ impl LocalPhysicsController {
         live: sim::MovementEffects,
     ) -> Option<u64> {
         use protocol_ids::Effect;
-        let TimelineSlot::Rewind(tick) = self.timeline_slot(tick) else {
-            return None;
+        let tick = match self.timeline_slot(tick) {
+            TimelineSlot::Live => return None,
+            TimelineSlot::Rewind(tick) => tick,
+            TimelineSlot::Stale => self.oldest_frame()?,
         };
         let inputs = self.retained.history.retained_inputs_after_mut(tick);
         let changed = match Effect::from_wire(effect_id)? {
@@ -304,6 +263,11 @@ impl LocalPhysicsController {
         self.boosts
             .predict_rocket(start.max(self.next_boost_tick()));
         self.retire_boosts();
+    }
+
+    /// Whether `boost` applies to the next simulated tick.
+    pub(crate) fn boosted_now(&self, boost: crate::movement::MovementBoost) -> bool {
+        self.boosted(boost, self.next_boost_tick())
     }
 
     /// Whether `boost` applies to the input simulated on `tick`, live or replayed.
@@ -435,23 +399,35 @@ impl LocalPhysicsController {
             ..flags
         });
         self.state.as_ref()?;
-        if let Some(word) = flags.extended_flags {
-            self.adopt_climber_flags(tick, word);
-        }
-        let rewind = match self.timeline_slot(tick) {
+        let retained = match self.timeline_slot(tick) {
             TimelineSlot::Live => None,
             TimelineSlot::Rewind(tick) => Some(tick),
-            TimelineSlot::Stale => self.retained.history.oldest_tick(),
-        };
-        let Some(tick) = rewind else {
+            TimelineSlot::Stale => self.oldest_frame(),
+        }
+        .filter(|tick| {
+            self.state
+                .as_ref()
+                .is_some_and(|state| *tick < state.tick)
+        });
+        let climber = flags
+            .extended_flags
+            .is_some_and(|word| self.adopt_climber_flags(retained, word));
+        let Some(tick) = retained else {
             self.adopt_live_server_flags(tick, FlagWrite::from_flags(&flags));
             let latest = self.state.as_ref()?.tick;
+            let flags = client_world::MovementFlagUpdate {
+                sprinting: flags
+                    .sprinting
+                    .filter(|sprinting| *sprinting != self.modes.sprinting()),
+                ..flags
+            };
             self.adopt_live_flags(flags, latest.max(tick), false);
             return None;
         };
         let anchor = *self.retained.history.input_at(tick)?;
         let mut present = client_world::MovementFlagUpdate::default();
-        let mut changed = self.retain_server_flags(tick, FlagWrite::from_flags(&flags));
+        let mut changed = climber | self.crosses_flag_words(tick, &flags);
+        changed |= self.retain_server_flags(tick, FlagWrite::from_flags(&flags));
         if let Some(immobile) = flags.immobile.filter(|value| *value != anchor.immobile) {
             let (edited, _) = rewrite_run(
                 self.retained.history.retained_inputs_after_mut(tick),
@@ -489,10 +465,10 @@ impl LocalPhysicsController {
             );
         }
         if let Some(sprinting) = flags.sprinting
-            && let Some((edited, reached)) = self.rewrite_sprint(tick, anchor.sprinting, sprinting)
+            && self.store_server_sprint(tick, sprinting)
         {
-            changed |= edited;
-            present.sprinting = reached.then_some(sprinting);
+            changed = true;
+            present.sprinting = Some(sprinting);
         }
         if pose_flag_controls_sneak(anchor.mode)
             && let Some(sneaking) = flags.sneaking.filter(|value| *value != anchor.sneaking)
@@ -509,58 +485,63 @@ impl LocalPhysicsController {
         changed.then_some(tick)
     }
 
-    /// Records a delayed sprint write stamped `tick`. Native applies each write
-    /// once, in arrival order, on the following frame; continuation and later stop
-    /// intents then decide the rest of the run. Without an earlier write on that
-    /// frame, the client's own value at `tick` is the base, so a later client
-    /// transition still wins. An earlier write's frame value is replaced, and its
-    /// rewritten run becomes the base. Returns whether anything changed and
-    /// whether the run reached the newest input, or `None` when nothing applies.
-    fn rewrite_sprint(&mut self, tick: u64, anchor: bool, sprinting: bool) -> Option<(bool, bool)> {
-        let event = self
+    /// Whether vanilla counts these flags as a change of the frame after `tick` for what the
+    /// word they leave out holds there. It compares each word with the other one cleared.
+    fn crosses_flag_words(&self, tick: u64, flags: &client_world::MovementFlagUpdate) -> bool {
+        let Some(frame) = self
             .retained
             .controller_history
             .iter()
             .find(|frame| frame.tick == tick + 1)
-            .and_then(|frame| frame.server_sprinting);
-        let base = match event {
-            Some(_) => self
-                .retained
-                .history
-                .input_at(tick + 1)
-                .map_or(anchor, |input| input.sprinting),
-            None => anchor,
+        else {
+            return false;
         };
-        let replaces_event = event.is_some_and(|event| event != sprinting);
-        if base == sprinting && !replaces_event {
-            return None;
-        }
-        let (edited, reached) = if base == sprinting {
-            (false, false)
-        } else {
-            rewrite_run(
-                self.retained.history.retained_inputs_after_mut(tick),
-                |input| input.sprinting == base && (!sprinting || input.forward > 0.0),
-                |input| {
-                    let previous = input.sprinting;
-                    input.sprinting = sprinting;
-                    crate::movement::speed_authority::preserve_effective_speed(input, previous);
-                },
-            )
+        let modes = &frame.entry.modes;
+        let poses = modes.pose_flags();
+        let first = [
+            flags.sneaking,
+            flags.sprinting,
+            flags.using_item,
+            flags.gliding,
+            flags.swimming,
+            flags.spinning,
+        ]
+        .iter()
+        .any(Option::is_some);
+        (flags.extended_flags.is_some()
+            && (modes.sprinting()
+                || modes.sneaking()
+                || poses.gliding
+                || poses.swimming
+                || frame.flags.pose_entry.using_item()
+                || frame.entry.state.spin_attack_ticks.is_some()))
+            || (first
+                && (poses.crawling
+                    || frame
+                        .entry
+                        .climber
+                        .is_some_and(|climber| climber != ClimberFlags::default())))
+    }
+
+    /// Stores a sprint write stamped `tick` on the frame after it, where a rewind repeats it,
+    /// and reports whether it changes that frame.
+    ///
+    /// Vanilla writes a flag only where it differs from what the following frame started
+    /// with, so a sprint the client itself started or ended by then stays the client's.
+    fn store_server_sprint(&mut self, tick: u64, sprinting: bool) -> bool {
+        let Some(frame) = self
+            .retained
+            .controller_history
+            .iter_mut()
+            .find(|frame| frame.tick == tick + 1)
+        else {
+            return false;
         };
-        // The write changes how the following tick starts even when the client's own sprint
-        // already ended on it.
-        let changed = edited || replaces_event || base != sprinting;
-        if changed
-            && let Some(frame) = self
-                .retained
-                .controller_history
-                .iter_mut()
-                .find(|frame| frame.tick == tick + 1)
-        {
-            frame.server_sprinting = Some(sprinting);
+        if frame.server_sprinting.is_none() && frame.entry.modes.sprinting() == sprinting {
+            return false;
         }
-        Some((changed, reached))
+        frame.server_sprinting = Some(sprinting);
+        true
     }
 
     /// Returns only genuine live metadata awaiting a completed tick, excluding replay handoffs.
@@ -609,21 +590,13 @@ impl LocalPhysicsController {
         self.posture.server_control_flags.take()
     }
 
-    /// Adopts flags stamped `stamp` into the live latches. Live writes apply in
-    /// arrival order; a delayed write older than an unrecorded live sprint leaves
-    /// that newer sprint in place until a tick records it.
+    /// Adopts flags stamped `stamp` into the live latches, in arrival order.
     pub(super) fn adopt_live_flags(
         &mut self,
-        mut flags: client_world::MovementFlagUpdate,
+        flags: client_world::MovementFlagUpdate,
         stamp: u64,
         rewound: bool,
     ) {
-        if rewound
-            && self.posture.live_posture.sprinting.is_some()
-            && self.posture.live_posture.sprint_stamp > stamp
-        {
-            flags.sprinting = None;
-        }
         let flags = client_world::MovementFlagUpdate {
             sneaking: flags.sneaking,
             sprinting: flags.sprinting,

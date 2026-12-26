@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use super::integration_tests::{
-    VersionedFloor, VersionedWall, evidence_context, forward_physics_input,
+    VersionedFloor, VersionedWall, assert_replayed_state, evidence_context,
+    forward_physics_input,
 };
 use super::{
     CorrectionShape, LocalPhysicsController, MovementSource, MovementTicker, PhysicsCorrectionMode,
@@ -692,7 +693,7 @@ fn knockback_overlays_evolve_identically_through_a_confirming_correction() {
     let build_twin = |world: &VersionedWall| {
         let mut physics = LocalPhysicsController::default();
         physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);
-        physics.advance_with_context(
+        let frame = physics.advance_with_context(
             Duration::from_millis(100),
             forward_physics_input(),
             PhysicsSampleContext::default(),
@@ -700,17 +701,17 @@ fn knockback_overlays_evolve_identically_through_a_confirming_correction() {
         );
         // Pending for the next tick: a newer impulse supersedes nothing here.
         physics.queue_server_motion([0.5, 6.0, 0.125], 103);
-        physics
+        (physics, ticker_with_samples(frame.samples))
     };
     let world = VersionedWall(1);
-    let mut corrected = build_twin(&world);
-    let mut untouched = build_twin(&world);
+    let (mut corrected, mut ticker) = build_twin(&world);
+    let (mut untouched, _) = build_twin(&world);
     let network_position = corrected.network_position().unwrap();
     let tick = corrected.state().unwrap().tick;
     let on_ground = corrected.state().unwrap().on_ground;
 
     let reconciled = reconcile_committed_correction(
-        &mut ticker_with_samples([]),
+        &mut ticker,
         &mut corrected,
         network_position,
         tick,
@@ -719,7 +720,16 @@ fn knockback_overlays_evolve_identically_through_a_confirming_correction() {
         &world,
     )
     .expect("a confirming correction cannot fault");
-    assert_eq!(reconciled, None);
+    assert!(
+        matches!(
+            reconciled,
+            Some(PhysicsCorrectionOutcome::Replayed {
+                replayed_ticks: 0,
+                ..
+            })
+        ),
+        "only the impulse asks for a rewind, and no tick follows it: {reconciled:?}"
+    );
 
     let corrected_frame = corrected.advance_with_context(
         Duration::from_millis(50),
@@ -924,8 +934,6 @@ fn a_correction_restores_the_server_velocity_even_when_the_position_matches() {
             ..
         })
     ));
-    let retained = physics.retained_state(corrected.tick).unwrap();
-    assert_eq!(retained.velocity, sim::Vec3::new(0.0, 0.5, 0.0));
     assert!(
         physics.state().unwrap().position.y > uncorrected_final.y + 0.5,
         "the replay must follow the restored upward motion"
@@ -1032,7 +1040,7 @@ fn a_late_server_motion_replays_from_its_tick_into_current_prediction() {
     let after = late.state().unwrap();
     assert_eq!(after.tick, 103);
     assert!(after.position.x > before.x + 0.3, "{:?}", after.position);
-    assert_eq!(Some(after), on_time.state());
+    assert_replayed_state(&late, &on_time);
 }
 
 /// A motion older than the replay horizon clamps to the oldest retained frame.

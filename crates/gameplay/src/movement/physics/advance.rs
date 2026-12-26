@@ -92,10 +92,20 @@ impl LocalPhysicsController {
         let retained_ticks = self
             .retained
             .history_capacity
-            .max(1 + usize::from(self.corrections.current_correction.is_some()));
+            .max(1 + usize::from(self.corrections.writes.holds_next_frame()));
         self.retained.history.set_capacity(retained_ticks);
         for tick_index in 0..allowed {
             world.begin_tick(state.tick.saturating_add(1));
+            let entry = controller_frame::FrameEntry {
+                state: state.clone(),
+                modes: self.modes,
+                speed: movement_speed,
+                environment: self.last_environment,
+                climber: self.posture.live_climber,
+                eye: self.view.eye_offset,
+                sync: self.posture.sync_state,
+                network_height: self.easing.network_height,
+            };
             // A vent boosts the bodies in its plume before they move.
             if state.in_geyser_plume(&input, world) {
                 self.boosts.predict_geyser(state.tick + 1);
@@ -304,11 +314,15 @@ impl LocalPhysicsController {
                         self.retained.controller_history.pop_front();
                     }
                     flags.climber_write = std::mem::take(&mut self.posture.pending_climber);
+                    let (spatial, edited) = self.corrections.writes.complete_frame();
                     let mut controller = ControllerFrame {
                         tick: state.tick,
+                        entry,
+                        spatial,
+                        edited,
                         speed: movement_speed,
                         start_sprinting,
-                        sprint_started_live: start_sprinting,
+                        sprinting_live: previous_modes.sprinting(),
                         refused_sprint,
                         speed_updates: std::mem::take(&mut speed_updates),
                         sync_state: Default::default(),
@@ -326,11 +340,9 @@ impl LocalPhysicsController {
                         sprint_down: context.input.sprint_down,
                         server_sprinting: tick_input.server_sprinting,
                         flags,
-                        entry_eye: self.view.eye_offset,
                         input_mode: context.input_mode,
                         mode_override: None,
                         sneak_override: None,
-                        sprint_override: None,
                         forced_sneak,
                         flight_request,
                         grounded_before_tick,
@@ -341,7 +353,7 @@ impl LocalPhysicsController {
                         movement_lerp: movement_lerp
                             .filter(movement_lerp::MovementLerp::is_retained),
                         network_height: self.easing.network_height,
-                        teleported_live: input.skip_travel,
+                        entered_by_teleport: input.skip_travel,
                         input,
                         modes: self.modes,
                         environment: result.environment,
@@ -358,7 +370,6 @@ impl LocalPhysicsController {
                     let world_identity = result.world_identity;
                     self.retained.last_world_identity = Some(world_identity.clone());
                     frame.completed_ticks += 1;
-                    self.corrections.batch_rewind = None;
                     self.prediction_sync.tick();
                     // The simulator owns initiation; held inputs alone cannot prove a jump.
                     let mut processed = ProcessedMovementState::next(
@@ -381,6 +392,7 @@ impl LocalPhysicsController {
                     processed.forced_sneak = forced_sneak;
                     processed.flight_request = flight_request;
                     processed.refused_sprint = refused_sprint;
+                    processed.sprinting_before = Some(previous_modes.sprinting());
                     if input.immobile || input.mode == sim::MovementMode::Riding {
                         // Frozen travel and mount-owned jumping cannot continue a local jump arc.
                         processed.jump_initiated = false;

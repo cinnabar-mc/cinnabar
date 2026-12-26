@@ -112,6 +112,8 @@ struct ModelTick {
     input: sim::MovementInput,
     entry: u64,
     edits: Vec<Edit>,
+    /// Late writes kept with this tick, which every replay applies after its entry.
+    stored: Vec<Edit>,
     /// Only the pose and spin bits changed by the accepted live write.
     server_flags: client_world::MovementFlagUpdate,
 }
@@ -146,11 +148,15 @@ fn run_live_model(
 ) -> (
     LocalPhysicsController,
     Vec<crate::movement::PhysicsMovementSample>,
+    Vec<u64>,
 ) {
     let mut physics = due_physics();
     let mut samples = Vec::new();
+    let mut entries = Vec::new();
     for tick in ticks {
+        entries.push(flags(&physics));
         apply_edits(&mut physics, &tick.edits);
+        apply_edits(&mut physics, &tick.stored);
         let current = physics.state().unwrap().tick;
         assert_eq!(
             physics.apply_server_movement_flags(current, tick.server_flags),
@@ -161,7 +167,7 @@ fn run_live_model(
         samples.extend(frame.samples);
     }
     apply_edits(&mut physics, pending);
-    (physics, samples)
+    (physics, samples, entries)
 }
 
 /// Compares every replayed movement sample and the final flags with fresh live execution.
@@ -173,7 +179,7 @@ fn check_replay(
     world: &ContactWorld,
     seed: u64,
 ) {
-    let (expected, samples) = run_live_model(ticks, pending, world);
+    let (expected, samples, _) = run_live_model(ticks, pending, world);
     let replay = physics.replay_retained_from(anchor, world).unwrap();
     let expected_samples: Vec<_> = samples
         .iter()
@@ -262,6 +268,7 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
             input: first,
             entry: 0,
             edits: Vec::new(),
+            stored: Vec::new(),
             server_flags: Default::default(),
         }];
         let mut pending = Vec::<Edit>::new();
@@ -285,17 +292,25 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
                     mask: (baseline ^ word) & ClimberFlags::mask(),
                     word,
                 };
-                pending.push(edit);
-                let rewind = physics.apply_server_movement_flags(
+                physics.apply_server_movement_flags(
                     stamp,
                     client_world::MovementFlagUpdate {
                         extended_flags: Some(word),
                         ..Default::default()
                     },
                 );
-                assert_eq!(rewind, None);
                 if historical {
+                    let index = (stamp - 100) as usize;
+                    ticks[index].stored.push(edit);
                     check_replay(&mut physics, stamp, &ticks, &pending, &world, seed);
+                    // The replay rewrites what every later tick started with, before that
+                    // tick's own writes.
+                    let (_, _, entries) = run_live_model(&ticks, &pending, &world);
+                    for (tick, entry) in ticks.iter_mut().zip(entries).skip(index + 1) {
+                        tick.entry = entry;
+                    }
+                } else {
+                    pending.push(edit);
                 }
             }
             let choices = random.next();
@@ -354,6 +369,7 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
                 input,
                 entry,
                 edits: std::mem::take(&mut pending),
+                stored: Vec::new(),
                 // Matching server bits are no-ops, even if an earlier climber edit later
                 // changes the pose this reference run reaches before the write.
                 server_flags: client_world::MovementFlagUpdate {
@@ -364,7 +380,7 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
                     ..Default::default()
                 },
             });
-            let (expected, samples) = run_live_model(&ticks, &pending, &world);
+            let (expected, samples, _) = run_live_model(&ticks, &pending, &world);
             assert_eq!(
                 frame.samples[0].movement,
                 samples.last().unwrap().movement,
@@ -393,20 +409,18 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
             let mut cleared = physics.clone();
             let stamp = 100 + index as u64;
             let word = ticks[index].entry & !bit;
-            assert_eq!(
-                cleared.apply_server_movement_flags(
-                    stamp,
-                    client_world::MovementFlagUpdate {
-                        extended_flags: Some(word),
-                        ..Default::default()
-                    }
-                ),
-                None
+            cleared.apply_server_movement_flags(
+                stamp,
+                client_world::MovementFlagUpdate {
+                    extended_flags: Some(word),
+                    ..Default::default()
+                },
             );
-            let clear = [Edit { mask: bit, word: 0 }];
+            ticks[index].stored.push(Edit { mask: bit, word: 0 });
             for anchor in [stamp, 101, stamp] {
-                check_replay(&mut cleared, anchor, &ticks, &clear, &world, seed);
+                check_replay(&mut cleared, anchor, &ticks, &pending, &world, seed);
             }
+            ticks[index].stored.pop();
         }
     }
 }
@@ -449,7 +463,7 @@ fn a_late_climber_word_repeating_replayed_contact_changes_nothing() {
                 ..Default::default()
             };
             let stamp = 100 + u64::from(ticks);
-            assert_eq!(late.apply_server_movement_flags(stamp, repeated), None);
+            late.apply_server_movement_flags(stamp, repeated);
             assert_eq!(flags(&late), flags(&physics), "seed={seed} stamp={stamp}");
         }
     }

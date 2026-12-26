@@ -120,7 +120,11 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
             PlayerInputFlags::STOP_SNEAKING
         };
     }
-    let previous_sprinting = sample.input.server_sprinting.unwrap_or(previous.sprinting);
+    let previous_sprinting = sample
+        .processed
+        .sprinting_before
+        .or(sample.input.server_sprinting)
+        .unwrap_or(previous.sprinting);
     if sample.processed.sprinting != previous_sprinting {
         flags |= if sample.processed.sprinting {
             PlayerInputFlags::START_SPRINTING

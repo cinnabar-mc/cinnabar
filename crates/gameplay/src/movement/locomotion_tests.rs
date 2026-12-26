@@ -1129,7 +1129,7 @@ fn a_stamped_crawl_clear_lets_the_tunnel_restart_the_crawl() {
         ..Default::default()
     };
     let stamp = samples[0].tick;
-    assert_eq!(physics.apply_server_movement_flags(stamp, clear), None);
+    physics.apply_server_movement_flags(stamp, clear);
     assert!(!physics.pose_flags().crawling);
     let next = step(
         &mut physics,

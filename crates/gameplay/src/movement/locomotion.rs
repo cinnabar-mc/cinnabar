@@ -327,19 +327,16 @@ impl ModeTracker {
             .record_controls(input.processed_controls().move_vector[1] as f32, sneak_down);
     }
 
-    /// Sprint request for a replayed tick. A retained authoritative sprint keeps an
-    /// active sprint going like native continuation, which needs no request, but
-    /// never starts one: native applies the server flag once, so after any stop
-    /// only the player's own request restarts it. An authoritative stop holds.
-    pub(super) const fn replay_sprint_request(
-        &self,
-        sprint_override: Option<bool>,
-        requested: bool,
-    ) -> bool {
-        match sprint_override {
-            Some(true) => requested || self.sprinting,
-            Some(false) => false,
-            None => requested,
+    /// Sprint request for a replayed tick that ran live from `sprinting_live` with `requested`.
+    ///
+    /// Vanilla replays the sprint decision from the flag the replayed tick starts with. A sprint
+    /// that is on continues without a request, and only the sprint control or a double tap
+    /// starts one, so the live request stands only where the tick starts as it did live.
+    pub(super) const fn replay_sprint_request(&self, sprinting_live: bool, requested: bool) -> bool {
+        if self.sprinting == sprinting_live {
+            requested
+        } else {
+            self.sprinting
         }
     }
 

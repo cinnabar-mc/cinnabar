@@ -22,7 +22,6 @@ pub(super) struct SprintTrigger {
     previous_forward: bool,
     previous_sneak: bool,
     started_by_button: bool,
-    automatic_sprint: bool,
 }
 
 impl SprintTrigger {
@@ -35,7 +34,6 @@ impl SprintTrigger {
     /// Forgets how the current sprint started, as every native stop request does.
     pub(super) fn clear_latch(&mut self) {
         self.started_by_button = false;
-        self.automatic_sprint = false;
     }
 
     /// Updates the seven-tick forward latch and applies start/continuation conditions.
@@ -82,14 +80,13 @@ impl SprintTrigger {
         let started = !was_sprinting && start;
         if started {
             self.started_by_button = observed.sprint_down;
-            self.automatic_sprint = double_tap;
         }
         let touch_release = observed.input_mode == protocol::PlayerInputMode::Touch
             && self.started_by_button
             && !observed.sprint_down;
-        let continuing =
-            was_sprinting && (observed.sprinting || observed.sprint_down || self.automatic_sprint);
-        let sustained = (continuing || start)
+        // A sprint that is on needs no request to go on, so a control released and pressed again
+        // between two ticks does not end it.
+        let sustained = (was_sprinting || start)
             && !intent.stop_sprinting
             && !intent.sprint_blocked
             && !touch_release

@@ -17,13 +17,14 @@ mod climber_authority;
 mod controller_frame;
 mod correction;
 mod dimension_wait;
-mod prediction_corrections;
+mod rewind;
 mod riding;
 mod riptide;
 mod server_flags;
 mod speed;
 mod sprint_retention;
 use controller_frame::ControllerFrame;
+pub(crate) use rewind::Edit;
 mod eye;
 mod fixed_ticks;
 mod flag_frame;
@@ -266,8 +267,6 @@ struct RetainedTicks {
     last_world_identity: Option<WorldCollisionIdentity>,
     sample_history: VecDeque<PhysicsMovementSample>,
     controller_history: VecDeque<ControllerFrame>,
-    /// Earliest timeline edit not yet incorporated by a successful replay.
-    rewind_pending: Option<u64>,
     history_capacity: usize,
 }
 
@@ -325,24 +324,14 @@ struct MotionLog {
     motion_anchor: Option<motion_ticks::CompletedMotionTick>,
 }
 
-/// Server placements waiting for the next completed tick.
+/// Server writes waiting for the next tick or the next rewind.
 #[derive(Debug, Clone)]
 struct PendingCorrections {
     actor_position_pending: Option<actor_move::ActorPositionUpdate>,
-    /// A correction of the current tick, waiting for the next one to complete.
-    current_correction: Option<super::PhysicsAnchor>,
-    /// The tick of a held correction whose rewind is due.
-    settling: Option<u64>,
     /// A server ground flag the next completed tick starts with, adopted after any pending
     /// actor position.
     server_ground_pending: Option<bool>,
-    deferred_corrections: prediction_corrections::DeferredPredictionCorrections,
-    /// Where a rewind since the last completed tick started.
-    batch_rewind: Option<u64>,
-    /// The tick a recorded teleport follows, where the next rewind no correction causes starts.
-    teleport_rewind: Option<u64>,
-    /// The tick of an impulse that arrived for the newest one, rewound once the next completes.
-    impulse_rewind: Option<u64>,
+    writes: rewind::PendingWrites,
 }
 
 /// A server move being eased and the height and aim it leaves.
@@ -376,8 +365,6 @@ pub struct LocalPhysicsController {
     replayed_speed: Option<super::speed_authority::EffectiveMovementSpeed>,
     posture: PostureState,
     motion: MotionLog,
-    /// Server velocity replacements, retained while a replay can still reach them.
-    server_motions: VecDeque<sim::MotionOverlay>,
     corrections: PendingCorrections,
     easing: MoveEasing,
     /// One admitted release waiting for a successful movement tick.
@@ -402,7 +389,6 @@ impl Default for LocalPhysicsController {
                 last_world_identity: None,
                 sample_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),
                 controller_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),
-                rewind_pending: None,
                 history_capacity: LOCAL_PHYSICS_HISTORY_CAPACITY,
             },
             state: None,
@@ -441,16 +427,10 @@ impl Default for LocalPhysicsController {
                 motion_ticks: VecDeque::with_capacity(MAX_LOCAL_PHYSICS_TICKS_PER_FRAME),
                 motion_anchor: None,
             },
-            server_motions: VecDeque::new(),
             corrections: PendingCorrections {
-                current_correction: None,
-                settling: None,
                 actor_position_pending: None,
                 server_ground_pending: None,
-                deferred_corrections: Default::default(),
-                batch_rewind: None,
-                teleport_rewind: None,
-                impulse_rewind: None,
+                writes: Default::default(),
             },
             easing: MoveEasing {
                 movement_lerp: None,
@@ -469,11 +449,6 @@ impl Default for LocalPhysicsController {
 }
 
 impl LocalPhysicsController {
-    /// Returns the prediction state retained for one authoritative tick.
-    pub(super) fn retained_state(&self, tick: u64) -> Option<&PlayerState> {
-        self.retained.history.state_at(tick)
-    }
-
     #[must_use]
     pub const fn is_active(&self) -> bool {
         self.state.is_some()

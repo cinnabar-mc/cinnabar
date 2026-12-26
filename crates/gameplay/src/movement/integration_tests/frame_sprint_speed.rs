@@ -247,7 +247,7 @@ fn a_delayed_attribute_reaches_the_liquid_speed_edge_through_a_later_rewind() {
     );
     for _ in 0..2 {
         reconcile_timeline_rewind(&mut ticker, &mut physics, anchor, &ShallowWater).unwrap();
-        assert_eq!(physics.state(), expected.state());
+        assert_replayed_state(&physics, &expected);
     }
     expected.advance_with_context(
         Duration::from_millis(50),

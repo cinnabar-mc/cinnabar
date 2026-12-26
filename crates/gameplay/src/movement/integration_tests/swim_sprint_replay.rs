@@ -122,6 +122,7 @@ fn a_replayed_server_sprint_ends_at_a_liquid_stop() {
     let mut replayed = delayed.state().unwrap().clone();
     assert_eq!(replayed.swim_amount, live_swim_amount);
     replayed.swim_amount = on_time.state().unwrap().swim_amount;
+    replayed.requested_movement = on_time.state().unwrap().requested_movement;
     assert_eq!(Some(&replayed), on_time.state());
     assert_eq!(delayed.latest_sneak_sprint(), Some((false, false)));
     assert_eq!(delayed.prediction_sync_posture(), Some((false, false)));

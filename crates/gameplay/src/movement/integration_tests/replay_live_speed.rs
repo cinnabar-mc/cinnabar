@@ -11,7 +11,8 @@ enum ReplayTrigger {
     Frame,
 }
 
-/// Applies one packet to the same owners used by live movement frames.
+/// Applies one packet to the same owners used by live movement frames, then starts the next tick,
+/// which takes the writes that waited for it.
 fn apply_control(
     control: CommittedControlEvent,
     ticker: &mut MovementTicker,
@@ -32,6 +33,7 @@ fn apply_control(
     .apply(control, &VersionedFloor(1), |event| {
         observations.push(event)
     });
+    crate::movement::settle_server_writes(ticker, physics, &VersionedFloor(1));
     observations
 }
 
