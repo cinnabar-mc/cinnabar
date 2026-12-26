@@ -335,7 +335,7 @@ fn index_archive(
         let is_container = brarchive_container(&path).is_some();
         let folder = path
             .get(..root.len())
-            .filter(|prefix| prefix.eq_ignore_ascii_case(&root))
+            .filter(|prefix| keyed && prefix.eq_ignore_ascii_case(&root))
             .map(|_| &path[root.len()..])
             .and_then(|relative| {
                 if is_container {
@@ -458,9 +458,8 @@ fn admit_index(
     };
     let mounted = MountedSubpack {
         folder: selected,
-        allow_aliases: key.is_some()
-            && !selected.is_empty()
-            && !manifest
+        allow_aliases: key.is_none()
+            || !manifest
                 .subpacks
                 .iter()
                 .any(|pack| pack.folder != selected && pack.folder.eq_ignore_ascii_case(selected)),
@@ -481,7 +480,7 @@ fn admit_index(
         has_loose_aliases |= keep && folder != selected;
         keep
     });
-    if has_loose_aliases {
+    if has_loose_aliases && key.is_some() {
         pack.skipped_entries += mounted.dedup_loose_files(&mut pack.files);
     }
     containers.retain(|container| {
@@ -490,7 +489,7 @@ fn admit_index(
             .path
             .strip_prefix(root.as_str())
             .and_then(brarchive_subpack_folder)
-            .is_none_or(|folder| mounted.contains(folder))
+            .is_none_or(|folder| mounted.contains(folder) && (key.is_some() || folder == selected))
     });
     if caches.expand_containers && !containers.is_empty() {
         expand_brarchives(&mut pack, &containers, &root, mounted, room)?;

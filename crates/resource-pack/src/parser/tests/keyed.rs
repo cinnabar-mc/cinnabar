@@ -469,6 +469,28 @@ fn case_only_subpack_sibling_cannot_shadow_selected_files_or_index() {
 }
 
 #[test]
+fn unkeyed_subpack_keeps_the_first_loose_file_across_folder_spellings() {
+    let manifest =
+        manifest(r#", "subpacks":[{"folder_name":"high","name":"High","memory_tier":1}]"#);
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        ("subpacks/High/data.txt", b"first"),
+        ("subpacks/high/data.txt", b"second"),
+        ("subpacks/High/only.txt", b"alias"),
+    ]);
+    let pack = validate_fixture(archive, "high").unwrap();
+    assert_eq!(pack.skipped_entries(), 1);
+    assert_eq!(
+        pack.read_file("data.txt").unwrap().as_deref(),
+        Some(b"first".as_slice())
+    );
+    assert_eq!(
+        pack.read_file("only.txt").unwrap().as_deref(),
+        Some(b"alias".as_slice())
+    );
+}
+
+#[test]
 fn selected_subpack_reads_index_across_folder_spellings() {
     use crate::crypto::tests::{encrypt, encrypted_index};
 
