@@ -641,7 +641,7 @@ closes_when = "That scenario passes."
 id = "actors-wither-death-overlay"
 kind = "unverified"
 gate = "P4.4-LIVE-ACTOR"
-paths = ["crates/client-world/src/actor_store/hurt.rs", "crates/actor-animation/src/query.rs"]
+paths = ["crates/client-world/src/actor_store/hurt.rs", "crates/actor-animation/src/query.rs", "crates/client-presentation/src/presentation/combat.rs"]
 summary = "The Wither death overlay curve lacks a version-matched retail capture."
 closes_when = "Matched frames confirm the full death overlay sequence."
 
@@ -943,6 +943,14 @@ gate = "P4.3-RIGS"
 paths = ["crates/render/src/actor_render.rs"]
 summary = "Flat planes and equal-depth layer order remain unverified for actors (first layer wins) and first-person hands (last layer wins)."
 closes_when = "A native side-by-side settles each."
+
+[[gap]]
+id = "actors-wither-armor-overlap"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/data/entity-material-states.json"]
+summary = "Equal-depth additive Wither armor passes lack a matched retail capture of their overlapping pixels."
+closes_when = "A matched grounded Wither capture confirms both armor passes where they overlap."
 
 [[gap]]
 id = "actors-bone-selectors"

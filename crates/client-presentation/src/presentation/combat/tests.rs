@@ -6,10 +6,21 @@ use std::sync::Arc;
 
 /// Creates one ordinary player without installed artwork or a live account.
 pub(crate) fn player_stream() -> WorldStream {
+    actor_stream(
+        2,
+        protocol::ActorKind::Player {
+            uuid: [1; 16],
+            username: "fixture".into(),
+        },
+    )
+}
+
+/// Creates actor 2 without metadata in a session with the given local player.
+fn actor_stream(local_runtime_id: u64, kind: protocol::ActorKind) -> WorldStream {
     let mut stream = WorldStream::new(protocol::WorldBootstrap {
         dimension: 0,
-        local_player_runtime_id: 2,
-        local_player_unique_id: 2,
+        local_player_runtime_id: local_runtime_id,
+        local_player_unique_id: local_runtime_id as i64,
         player_position: [0.0, 64.0, 0.0],
         world_spawn_position: [0; 3],
         air_network_id: 0,
@@ -22,10 +33,7 @@ pub(crate) fn player_stream() -> WorldStream {
                 dimension: 0,
                 unique_id: 2,
                 runtime_id: 2,
-                kind: protocol::ActorKind::Player {
-                    uuid: [1; 16],
-                    username: "fixture".into(),
-                },
+                kind,
                 position: [0.0, 64.0, 0.0],
                 velocity: [0.0; 3],
                 pitch: 0.0,
@@ -101,4 +109,33 @@ fn overlays_remain_flat_for_positive_ticks_and_restart_on_real_damage() {
         overlay(actor, CombatVisuals::Modern),
         pack_overlay_rgba8([1.0, 0.0, 0.0, client_world::HURT_OVERLAY_ALPHA])
     );
+}
+
+#[test]
+fn wither_death_uses_white_without_invulnerability_metadata() {
+    let mut stream = actor_stream(
+        1,
+        protocol::ActorKind::Entity {
+            identifier: assets::facts::VanillaEntity::Wither.identifier().into(),
+        },
+    );
+    let profile = CombatVisuals::Modern;
+    event(&mut stream, 2, ActorStatusKind::Hurt);
+    assert_eq!(
+        overlay(stream.authority().actor(2).unwrap(), profile),
+        pack_overlay_rgba8([1.0, 0.0, 0.0, client_world::HURT_OVERLAY_ALPHA])
+    );
+    event(&mut stream, 3, ActorStatusKind::Death);
+    assert_eq!(overlay(stream.authority().actor(2).unwrap(), profile), 0);
+    for (ticks, alpha) in [(20, 0.1), (80, 0.5), (100, 1.0), (1, 1.0)] {
+        stream.advance_actor_interpolation_frame(ticks);
+        for profile in [CombatVisuals::Legacy112, CombatVisuals::Modern] {
+            assert_eq!(
+                overlay(stream.authority().actor(2).unwrap(), profile),
+                pack_overlay_rgba8([1.0, 1.0, 1.0, alpha])
+            );
+        }
+    }
+    event(&mut stream, 4, ActorStatusKind::SpawnAlive);
+    assert_eq!(overlay(stream.authority().actor(2).unwrap(), profile), 0);
 }

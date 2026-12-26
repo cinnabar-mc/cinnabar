@@ -38,6 +38,12 @@ const MAX_RUNTIME_BINDINGS_PER_RIG: usize = 4_096;
 /// Completed death ticks at which the Wither's overlay alpha reaches one.
 pub const WITHER_DEATH_TICKS: u16 = 200;
 
+/// White overlay strength after the given number of completed Wither death ticks.
+#[must_use]
+pub fn wither_death_overlay_alpha(death_ticks: u16) -> f32 {
+    f32::from(death_ticks.min(WITHER_DEATH_TICKS)) / f32::from(WITHER_DEATH_TICKS)
+}
+
 mod background;
 mod catalog;
 pub use catalog::ActorAnimationCatalog;

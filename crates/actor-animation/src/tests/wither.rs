@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn wither_spawn_overlay_accepts_the_same_ticks_as_the_body_controller() {
+    let key = ActorDataKey::InvulnerableTicks.wire_value();
+    let mut actor = actor_with_metadata(HashMap::new());
+    actor.kind = ActorKind::Entity {
+        identifier: assets::facts::VanillaEntity::Wither.identifier().into(),
+    };
+    let input = ActorTickInput::default();
+    for ticks in [
+        ActorMetadataValue::Short(80),
+        ActorMetadataValue::Int(80),
+        ActorMetadataValue::Byte(80),
+        ActorMetadataValue::Long(80),
+        ActorMetadataValue::Float(80.0),
+    ] {
+        actor.metadata.insert(key, ticks);
+        assert_eq!(read(&actor, &input, 100, "query.invulnerable_ticks"), 80.0);
+        assert_eq!(read(&actor, &input, 100, "query.overlay_alpha"), 0.25);
+    }
+}
+
+#[test]
 fn wither_overlay_fades_on_spawn_and_builds_during_death() {
     let key = ActorDataKey::InvulnerableTicks.wire_value();
     let mut actor = actor_with_metadata(HashMap::from([(key, ActorMetadataValue::Int(150))]));
@@ -20,6 +41,9 @@ fn wither_overlay_fades_on_spawn_and_builds_during_death() {
     assert_eq!(overlay(&actor, 0), 1.0);
     assert_eq!(overlay(&actor, 100), 0.25);
     assert_eq!(overlay(&actor, 140), 0.0);
+    actor.status.dead = true;
+    assert_eq!(overlay(&actor, 0), 0.0);
+    actor.status.dead = false;
     actor.metadata.insert(key, ActorMetadataValue::Int(0));
     assert_eq!(overlay(&actor, 0), 0.0);
     actor.status.death_ticks = 100;
@@ -54,12 +78,25 @@ fn shield_power_tracks_wither_flight_independently_of_health() {
     actor.kind = ActorKind::Entity {
         identifier: "minecraft:wither".into(),
     };
-    actor.attributes.clear();
     let key = ActorDataKey::AerialAttack.wire_value();
-    assert_eq!(powered(&actor), 1.0);
+    actor.metadata.insert(
+        ActorDataKey::InvulnerableTicks.wire_value(),
+        ActorMetadataValue::Short(80),
+    );
     actor.metadata.insert(key, ActorMetadataValue::Short(1));
     assert_eq!(powered(&actor), 0.0);
+    actor
+        .attributes
+        .get_mut("minecraft:health")
+        .unwrap()
+        .current = 225.0;
     actor.metadata.insert(key, ActorMetadataValue::Short(0));
+    assert_eq!(powered(&actor), 1.0);
+    actor.attributes.clear();
+    actor.metadata.remove(&key);
+    actor
+        .metadata
+        .remove(&ActorDataKey::InvulnerableTicks.wire_value());
     assert_eq!(powered(&actor), 1.0);
     actor.metadata.insert(key, ActorMetadataValue::Int(1));
     assert_eq!(powered(&actor), 1.0);

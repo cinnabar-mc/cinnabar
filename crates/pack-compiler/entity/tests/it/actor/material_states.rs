@@ -679,9 +679,13 @@ fn ordinary_aliases_keep_cutouts_and_one_sided_limbs() {
         state("axolotl_limbs", None),
         json!({"alpha_test":true,"cull":true,"blend":false,"depth_write":true})
     );
+}
+
+#[test]
+fn wither_armor_adds_both_passes_at_the_same_depth() {
     assert_eq!(
         state("wither_boss_armor", None),
-        json!({"alpha_test":false,"cull":false,"blend":true,"depth_write":true,"additive":true,"disable_overlay":true})
+        json!({"alpha_test":false,"cull":false,"blend":true,"depth_write":true,"additive":true,"disable_overlay":true,"depth_less_equal":true})
     );
 }
 

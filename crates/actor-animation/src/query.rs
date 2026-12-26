@@ -386,14 +386,12 @@ fn number(
         },
         Q::TextureFrameIndex => texture_frame_index(actor),
         Q::OverlayAlpha if is_wither(actor) => {
-            const DEATH_ALPHA_PER_TICK: f32 = 1.0 / WITHER_DEATH_TICKS as f32;
             let death_ticks = actor.death_ticks();
-            if death_ticks > 0 {
-                (f32::from(death_ticks) * DEATH_ALPHA_PER_TICK).min(1.0)
-            } else if matches!(
-                actor.metadata().get(&ActorDataKey::InvulnerableTicks.wire_value()),
-                Some(ActorMetadataValue::Int(ticks)) if *ticks > 0
-            ) {
+            if death_ticks > 0 || actor.is_dead() {
+                wither_death_overlay_alpha(death_ticks)
+            } else if metadata_number(actor, ActorDataKey::InvulnerableTicks.wire_value())
+                .is_some_and(|ticks| ticks > 0.0)
+            {
                 (1.0 - evaluator.life_tick as f32 * 0.0075).max(0.0)
             } else {
                 0.0
