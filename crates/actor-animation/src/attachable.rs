@@ -279,8 +279,9 @@ impl AttachableState {
     fn reuses_static(
         &mut self,
         identifier: &str,
+        owner: &dyn AnimatedActor,
         owner_rig: &ActorRigSnapshot<'_>,
-        input: &static_draw::Inputs,
+        input: AttachableAnimationInput<'_>,
         evaluation: u64,
     ) -> bool {
         if self.identifier.as_ref() != identifier {
@@ -288,7 +289,7 @@ impl AttachableState {
         }
         self.discard_preview();
         let unchanged = self.static_draw.as_mut().is_some_and(|cached| {
-            cached.input == *input
+            cached.input.matches(owner, owner_rig, input)
                 && cached
                     .owner_names
                     .matches(owner_rig.bone_names, owner_rig.presentation_revision)
@@ -311,7 +312,7 @@ impl AttachableState {
 pub struct AttachablesRuntime {
     assets: Arc<RuntimeEntityAssets>,
     layout: VariableLayout,
-    prepared_variables: BTreeMap<usize, Option<Box<[u32]>>>, // Shared by all owners of a binding.
+    prepared_variables: BTreeMap<usize, Option<static_draw::Preparation>>,
     states: BTreeMap<AttachableKey, AttachableState>,
     evaluations: u64,
     previewing: bool,
@@ -400,11 +401,10 @@ impl AttachablesRuntime {
             input.worn,
             if input.worn { input.worn_slot } else { 0 },
         );
-        let static_input = static_draw::Inputs::new(owner, owner_rig, input);
         // An unchanged result needs neither the definition search nor the state admission below.
         if !self.previewing
             && self.states.get_mut(&key).is_some_and(|state| {
-                state.reuses_static(identifier, owner_rig, &static_input, self.evaluations + 1)
+                state.reuses_static(identifier, owner, owner_rig, input, self.evaluations + 1)
             })
         {
             self.evaluations += 1;
@@ -509,9 +509,9 @@ impl AttachablesRuntime {
                 .prepared_variables
                 .entry(binding)
                 .or_insert_with(|| static_draw::prepared_variables(&self.assets, binding))
-                .as_deref()
+                .as_ref()
                 .filter(|_| !self.previewing)
-                .map(static_draw::Proof::Selecting),
+                .map(static_draw::Proof::selecting),
         };
         let geometry = if self.previewing {
             geometry::reselect_geometry_preview(
@@ -562,10 +562,11 @@ impl AttachablesRuntime {
                 return None;
             }
         };
-        let retain_static = budget.static_draw.is_some()
-            && evaluated.render.is_some()
-            && static_draw::clocks_are_timeless(&self.assets, &evaluated.clip_clocks)
-            && static_draw::eligible(&self.assets, state, &evaluated.controllers);
+        let retain_static = budget.static_draw.filter(|_| {
+            evaluated.render.is_some()
+                && static_draw::clocks_are_timeless(&self.assets, &evaluated.clip_clocks)
+                && static_draw::eligible(&self.assets, state, &evaluated.controllers)
+        });
         if self.previewing {
             entry.preview = Some(Preview {
                 evaluated,
@@ -584,11 +585,16 @@ impl AttachablesRuntime {
             if !drawable {
                 return None;
             }
-            if retain_static {
+            if let Some(proof) = retain_static {
                 let mut owner_names = OwnerBoneNames::default();
                 owner_names.retain(owner_rig.bone_names, owner_rig.presentation_revision);
                 entry.static_draw = Some(static_draw::StaticDraw {
-                    input: static_input,
+                    input: static_draw::Inputs::new(
+                        owner,
+                        owner_rig,
+                        input,
+                        proof.reads_attack_time,
+                    ),
                     owner_names,
                     owner_layers: static_draw::owner_layer_models(owner_rig).collect(),
                 });

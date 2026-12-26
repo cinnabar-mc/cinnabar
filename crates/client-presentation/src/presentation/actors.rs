@@ -114,7 +114,6 @@ pub(crate) fn rig_with_equipment_may_be_visible(
     ) else {
         return true;
     };
-    // Feet-based candidate and distance admission still apply above.
     let Some(authored) = admission::layered_culling_bounds(rig, actor, frame.as_deref()) else {
         return true;
     };

@@ -45,7 +45,7 @@ pub(super) struct Inputs {
     duration: u32,
     off_hand_duration: u32,
     frame: u32,
-    attack_time: u32,
+    attack_time: Option<u32>,
     /// The owner's native brandish, which raises the stock trident.
     brandishing: Value,
     enchanted: Option<Value>,
@@ -60,6 +60,7 @@ impl Inputs {
         owner: &dyn AnimatedActor,
         rig: &ActorRigSnapshot<'_>,
         input: AttachableAnimationInput<'_>,
+        reads_attack_time: bool,
     ) -> Self {
         let inherited = rig.animation_variables;
         let published = |wanted: V| {
@@ -94,7 +95,7 @@ impl Inputs {
                 .owner_context()
                 .map_or(0, |context| context.off_hand_max_use_ticks),
             frame: input.animation_frame,
-            attack_time: selection::attack_time(rig, input).to_bits(),
+            attack_time: reads_attack_time.then(|| selection::attack_time(rig, input).to_bits()),
             brandishing: published(V::IsBrandishingSpear).unwrap_or_else(|| {
                 // An owner that publishes none leaves the item to evaluate the native pose.
                 let main_hand = input.owner_main_hand.is_some() || !(input.worn || input.off_hand);
@@ -112,6 +113,16 @@ impl Inputs {
             trimmed: published(V::HasTrim),
             color: query::tint::default_render_color(owner, rig.completed_tick).map(f32::to_bits),
         }
+    }
+
+    /// Compares the same dependencies the retained draw proved.
+    pub(super) fn matches(
+        &self,
+        owner: &dyn AnimatedActor,
+        rig: &ActorRigSnapshot<'_>,
+        input: AttachableAnimationInput<'_>,
+    ) -> bool {
+        *self == Self::new(owner, rig, input, self.attack_time.is_some())
     }
 }
 
@@ -146,25 +157,47 @@ pub(super) fn expression_ops(
         .get(first..first + expression.op_count as usize)
 }
 
-/// Geometry conditions see the previous draw's variables, before inheritance or preparation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Proof<'a> {
-    Selecting(&'a [u32]),
-    Prepared(&'a [u32]),
+/// Pre-animation dependencies shared by every draw of this binding.
+#[derive(Debug, Default)]
+pub(super) struct Preparation {
+    writes: Box<[u32]>,
+    reads_attack_time: bool,
 }
 
-impl Proof<'_> {
+/// Geometry conditions see the previous draw's variables, before inheritance or preparation.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Proof<'a> {
+    writes: &'a [u32],
+    prepared: bool,
+    pub(super) reads_attack_time: bool,
+}
+
+impl<'a> Proof<'a> {
+    /// Starts with the script's reads and adds those of each evaluated expression.
+    pub(super) fn selecting(plan: &'a Preparation) -> Self {
+        Self {
+            writes: &plan.writes,
+            prepared: false,
+            reads_attack_time: plan.reads_attack_time,
+        }
+    }
+
     /// Enables the rig's proven writes only after its pre-animation script ran.
     pub(crate) fn prepared(self) -> Self {
-        let (Self::Selecting(writes) | Self::Prepared(writes)) = self;
-        Self::Prepared(writes)
+        Self {
+            prepared: true,
+            ..self
+        }
     }
 
     /// Checks every path, including reads hidden by the current branch.
-    pub(crate) fn accepts(self, assets: &RuntimeEntityAssets, ops: &[MolangOp]) -> bool {
+    pub(crate) fn accepts(&mut self, assets: &RuntimeEntityAssets, ops: &[MolangOp]) -> bool {
         ops.iter().all(|&op| match op {
-            MolangOp::LoadVariable(index) => matches!(self, Self::Prepared(writes)
-                if captured(assets, index) || writes.binary_search(&index).is_ok()),
+            MolangOp::LoadVariable(index) => {
+                self.prepared
+                    && (captured_read(assets, index, &mut self.reads_attack_time)
+                        || self.writes.binary_search(&index).is_ok())
+            }
             MolangOp::StoreVariable(_) => false,
             _ => deterministic(assets, op),
         })
@@ -176,26 +209,28 @@ impl Proof<'_> {
 pub(super) fn prepared_variables(
     assets: &RuntimeEntityAssets,
     binding: usize,
-) -> Option<Box<[u32]>> {
+) -> Option<Preparation> {
     let Some(script) = assets.rig_bindings()[binding].pre_animation else {
-        return Some(Box::default());
+        return Some(Preparation::default());
     };
     let ops = expression_ops(assets, script as usize)?;
     if !writes_are_unconditional(ops) {
         return None;
     }
     let mut written = std::collections::BTreeSet::new();
+    let mut reads_attack_time = false;
     let mut stable = true;
     for &op in ops {
         match op {
             MolangOp::LoadVariable(index)
-                if !captured(assets, index) && !written.contains(&index) =>
+                if !captured_read(assets, index, &mut reads_attack_time)
+                    && !written.contains(&index) =>
             {
                 return None;
             }
             MolangOp::StoreVariable(index) => {
                 let name = &assets.molang_symbols().get(index as usize)?.identifier;
-                if !name.starts_with("variable.") || captured(assets, index) {
+                if !name.starts_with("variable.") || captured(name) {
                     return None;
                 }
                 if stable {
@@ -210,15 +245,24 @@ pub(super) fn prepared_variables(
             _ => {}
         }
     }
-    Some(written.into_iter().collect())
+    Some(Preparation {
+        writes: written.into_iter().collect(),
+        reads_attack_time,
+    })
 }
 
-/// Context and owner values compared by `Inputs` or fixed by the attachable key.
-fn captured(assets: &RuntimeEntityAssets, index: u32) -> bool {
+/// Only a load in this draw makes the owner's swing part of its cache key.
+fn captured_read(assets: &RuntimeEntityAssets, index: u32, reads_attack_time: &mut bool) -> bool {
     let Some(symbol) = assets.molang_symbols().get(index as usize) else {
         return false;
     };
     let name = symbol.identifier.as_ref();
+    *reads_attack_time |= name == V::AttackTime.name();
+    captured(name)
+}
+
+/// Context and owner values compared by `Inputs` or fixed by the attachable key.
+fn captured(name: &str) -> bool {
     matches!(
         name,
         "context.is_first_person"

@@ -22,7 +22,7 @@ impl Evaluator<'_> {
             .checked_add(expression.op_count as usize)
             .ok_or(EvalError::Invalid)?;
         let ops = self.ops().get(first..end).ok_or(EvalError::Invalid)?;
-        if let Some(proof) = budget.static_draw
+        if let Some(proof) = &mut budget.static_draw
             && (self.program.is_some() || !proof.accepts(self.assets, ops))
         {
             budget.static_draw = None;

@@ -58,7 +58,7 @@ impl Attachments<'_> {
         let emoting = self.input.remote_emotes.iter().any(|emote| {
             emote.runtime_id == runtime_id && emote.spawn_revision == actor.spawn_revision
         });
-        if emoting || actor.is_on_fire() || stream.authority().has_fishing_hook(actor.unique_id) {
+        if emoting || stream.authority().has_fishing_hook(actor.unique_id) {
             return f32::INFINITY;
         }
         let hats = self
@@ -97,7 +97,7 @@ pub(super) fn mob_has_equipment(stream: &WorldStream, runtime_id: u64) -> bool {
             .any(|hand| world.actor_equipment_in_hand(runtime_id, hand).is_some())
 }
 
-/// A held or worn model may reach the frustum even when its mob's body misses it.
+/// Only measured equipment can extend a mob's frustum bounds beyond its body.
 pub(super) fn mob_equipment_in_view(
     rig: &actor_animation::ActorRigSnapshot<'_>,
     actor: &client_world::ActorSnapshot,
@@ -106,8 +106,8 @@ pub(super) fn mob_equipment_in_view(
     reach: f32,
     envelopes: &mut BoneEnvelopes,
 ) -> bool {
-    if !reach.is_finite() {
-        return true;
+    if !reach.is_finite() || reach <= 0.0 {
+        return false;
     }
     let Some(feet) = actor.interpolated_position(partial_tick.clamp(0.0, 1.0)) else {
         return true;
@@ -146,7 +146,6 @@ pub(super) fn body_and_shadow_bounds(
             .and_then(|(assets, geometry)| assets.geometry_visible_bounds(geometry)),
     };
     if authored.is_none()
-        || !reach.is_finite()
         || !rig.scale.is_finite()
         || rig.scale <= 0.0
         || low.iter().chain(&high).any(|v| !v.is_finite())

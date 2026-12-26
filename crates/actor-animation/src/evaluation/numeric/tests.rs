@@ -123,7 +123,7 @@ impl Harness {
                     work_left: 13,
                     used: 0,
                     stack: Default::default(),
-                    static_draw: Some(crate::attachable::static_draw::Proof::Prepared(&[])),
+                    static_draw: Some(crate::attachable::static_draw::Proof::default().prepared()),
                 };
                 take_query_work();
                 let mut reads = ObservedInputs::new(&variables);

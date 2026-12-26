@@ -605,6 +605,37 @@ fn converter_slot_assignments_override_inherited_values_before_reuse() {
 }
 
 #[test]
+fn worn_armor_reuses_swing_frames_unless_its_script_reads_attack_time() {
+    let mut rig = owner_rig();
+    rig.item_animation[1].attack_time = 0.5;
+    for reads_swing in [false, true] {
+        let mut compiled = scripted_item(&[
+            MolangOp::LoadVariable(if reads_swing { 6 } else { 5 }),
+            MolangOp::StoreVariable(7),
+            MolangOp::Push(crate::test_support::scalar(0.0)),
+        ]);
+        compiled.molang_symbols[6].identifier = "variable.attack_time".into();
+        let (mut cached, mut reference) = pair(compiled);
+        for (frame_alpha, commits) in [(0.0, 1), (0.5, 2), (1.0, 3), (1.0, 3)] {
+            let input = AttachableAnimationInput {
+                worn: true,
+                worn_slot: 1,
+                frame_alpha,
+                ..Default::default()
+            };
+            let (_, pose) = check_draw(
+                &mut cached,
+                &mut reference,
+                &rig,
+                input,
+                if reads_swing { commits } else { 1 },
+            );
+            assert_eq!(pose[1], if reads_swing { frame_alpha * 0.5 } else { 0.0 });
+        }
+    }
+}
+
+#[test]
 fn attack_time_reuses_only_the_exact_interpolated_swing() {
     let mut compiled = crate::test_support::compiled_fixture();
     compiled.rig_bindings[0].pre_animation = None;

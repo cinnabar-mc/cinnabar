@@ -418,15 +418,11 @@ fn see_through_pack_armor_keeps_its_player_drawn_behind_any_wall() {
     }
 }
 
-/// Flames extend past the body's measured box.
-#[test]
-fn a_burning_player_stays_drawn_behind_any_wall() {
-    let (mut stream, artwork) = world(skin(1, false));
-    let mut caches = Caches::default();
-    assert!(!drawn(&mut caches, &stream, &artwork, wide_wall));
+/// Sets the fixture actor's replicated fire flag.
+fn ignite(stream: &mut WorldStream) {
     stream
         .submit(
-            3,
+            stream.committed_sequence() + 1,
             WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
                 dimension: 0,
                 runtime_id: 1,
@@ -441,6 +437,15 @@ fn a_burning_player_stays_drawn_behind_any_wall() {
             })),
         )
         .unwrap();
+}
+
+/// Flames extend past the body's measured box.
+#[test]
+fn a_burning_player_stays_drawn_behind_any_wall() {
+    let (mut stream, artwork) = world(skin(1, false));
+    let mut caches = Caches::default();
+    assert!(!drawn(&mut caches, &stream, &artwork, wide_wall));
+    ignite(&mut stream);
     assert!(drawn(&mut caches, &stream, &artwork, wide_wall));
 }
 
@@ -589,7 +594,7 @@ fn held_and_worn_mob_items_are_culled_only_with_their_full_reach() {
 }
 
 #[test]
-fn armor_alone_can_reach_the_frustum_and_an_unknown_item_cannot_be_hidden() {
+fn armor_alone_can_reach_the_frustum_even_when_the_mob_is_burning() {
     let (mut stream, artwork) = mob("Geometry.default", false, [8.0, 0.0, -5.0]);
     seed_equipment(&mut stream);
     let mut caches = Caches {
@@ -599,12 +604,38 @@ fn armor_alone_can_reach_the_frustum_and_an_unknown_item_cannot_be_hidden() {
     assert!(caches.sample(&stream, &artwork, 0.5).0.remotes.is_empty());
     wear(&mut stream, CHESTPLATE);
     assert_eq!(caches.sample(&stream, &artwork, 0.5).0.remotes.len(), 1);
+    ignite(&mut stream);
+    assert_eq!(caches.sample(&stream, &artwork, 0.5).0.remotes.len(), 1);
+}
 
-    let (mut stream, artwork) = mob("Geometry.default", false, FEET);
-    seed_equipment(&mut stream);
-    hold_sword(&mut stream);
-    caches.equipment = Some(pack_equipment(attachable(SWORD, "rightitem", 8)));
-    assert!(drawn(&mut caches, &stream, &artwork, wide_wall));
+#[test]
+fn fire_and_unbounded_items_bypass_only_terrain_occlusion() {
+    for burning in [false, true] {
+        for (feet, visible) in [(FEET, true), ([0.0, 0.0, 30.0], false)] {
+            let (mut stream, artwork) = mob("Geometry.default", false, feet);
+            seed_equipment(&mut stream);
+            hold_sword(&mut stream);
+            let equipment = if burning {
+                ignite(&mut stream);
+                equipment(None)
+            } else {
+                pack_equipment(attachable(SWORD, "rightitem", 8))
+            };
+            let mut caches = Caches {
+                equipment: Some(equipment),
+                wall: Some(wide_wall),
+                ..Default::default()
+            };
+            let sampled = caches.sample(&stream, &artwork, 0.5).0;
+            assert_eq!(sampled.occlusion.candidates, 1);
+            assert_eq!(sampled.occlusion.hidden_by_occlusion, 0);
+            assert_eq!(sampled.remotes.len(), usize::from(visible));
+            if !visible {
+                assert_eq!(caches.poses.presentation_builds(), 0);
+                assert_eq!(sampled.render_frame.unwrap().body_sample_count(), 0);
+            }
+        }
+    }
 }
 
 /// A shader pack's shadow map draws hidden bodies too, so the frame must ignore terrain occlusion.

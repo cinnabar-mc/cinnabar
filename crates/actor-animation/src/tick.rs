@@ -567,8 +567,7 @@ pub(super) fn evaluate_state(
         variables.capture_writes();
     }
     let held_item_scale = scale::evaluate_held_item(&evaluator, rig, &mut variables, budget)?;
-    // The attachable already checked this script when binding the rig.
-    let static_draw = budget.static_draw.take();
+    let static_draw = budget.static_draw.take(); // Pre-animation was checked at binding time.
     if let Some(script) = rig.pre_animation {
         evaluator.run(script as usize, &mut variables, 0.0, budget)?;
     }

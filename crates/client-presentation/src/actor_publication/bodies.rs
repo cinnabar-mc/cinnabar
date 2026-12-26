@@ -296,15 +296,14 @@ pub(super) fn sample<'a>(
                         && occlusion::mob_has_equipment(stream, actor.runtime_id))
                     .then(&mut reach);
                     let equipment_in_view = measured.zip(cull_view).is_some_and(|(reach, view)| {
-                        reach > 0.0
-                            && occlusion::mob_equipment_in_view(
-                                &rig,
-                                actor,
-                                partial_tick,
-                                view,
-                                reach,
-                                envelopes,
-                            )
+                        occlusion::mob_equipment_in_view(
+                            &rig,
+                            actor,
+                            partial_tick,
+                            view,
+                            reach,
+                            envelopes,
+                        )
                     });
                     let visible = rig.actor.runtime_id == local_runtime_id
                         || crate::presentation::actors::rig_with_equipment_may_be_visible(
@@ -316,13 +315,21 @@ pub(super) fn sample<'a>(
                             equipment_in_view,
                             |low, high| {
                                 cull_view.is_some_and(|view| {
+                                    // Flames extend beyond the box tested against terrain.
+                                    if actor.is_on_fire() {
+                                        return false;
+                                    }
+                                    let reach = measured.unwrap_or_else(&mut reach);
+                                    if !reach.is_finite() {
+                                        return false;
+                                    }
                                     let (low, high) = occlusion::body_and_shadow_bounds(
                                         stream,
                                         &rig,
                                         partial_tick,
                                         low,
                                         high,
-                                        measured.unwrap_or_else(&mut reach),
+                                        reach,
                                         envelopes,
                                     );
                                     let hidden = hides_box(stream, view, low, high);
