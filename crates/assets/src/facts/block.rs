@@ -41,6 +41,20 @@ pub fn becomes_mud(identifier: &str) -> bool {
     )
 }
 
+/// Native placement replacements missing from the compiled block traits.
+pub fn replaceable_on_placement(identifier: &str) -> bool {
+    matches!(
+        identifier,
+        "minecraft:bush"
+            | "minecraft:leaf_litter"
+            | "minecraft:short_dry_grass"
+            | "minecraft:tall_dry_grass"
+            | "minecraft:sculk_vein"
+            | "minecraft:resin_clump"
+            | BUBBLE_COLUMN_IDENTIFIER
+    )
+}
+
 impl ToolKind {
     /// The native block tag the generated table's effective-tool column records for this family.
     /// Sword and shears effectiveness also folds in older evidence, so it identifies no tag.
