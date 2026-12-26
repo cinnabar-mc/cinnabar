@@ -20,7 +20,7 @@ pub(crate) use template::same_shape;
 
 #[cfg(test)]
 use json_ui::Context;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use json_ui::{Catalog, DataSource, ViewState};
 use ui::{
@@ -51,6 +51,8 @@ pub(super) struct ModPanel {
     catalog: Option<Arc<Catalog>>,
     screen: CachedScreen,
     frame: Option<EngineFrame>,
+    /// Unresolved regions whose item actions are captured in the last frame.
+    collection_hits: Option<Weak<[json_ui::HitRegion]>>,
     viewport: [f64; 2],
     drag: Option<usize>,
     vector_drag: Option<vector::Drag>,
@@ -206,6 +208,9 @@ impl ModUi {
             if !same_shape {
                 current.collection_reveals = reveal::CollectionReveals::default();
             }
+            if !same_shape || current.panel.surface.collections != panel.surface.collections {
+                current.collection_hits = None;
+            }
             current.collection_reveals.publish(panel);
             current.panel = panel.clone();
             if data_changed {
@@ -220,6 +225,7 @@ impl ModUi {
                 catalog: prepared.as_ref().map(|route| Arc::clone(&route.catalog)),
                 screen: CachedScreen::default(),
                 frame: None,
+                collection_hits: None,
                 viewport: [0.0; 2],
                 drag: None,
                 vector_drag: None,
@@ -594,10 +600,7 @@ impl ModUi {
         match result {
             Ok(Some(mut frame)) => {
                 if !panel.panel.surface.collections.is_empty() {
-                    surface::resolve_collection_hits(
-                        &panel.panel.surface,
-                        Arc::make_mut(&mut frame.hits),
-                    );
+                    panel.resolve_hits(&mut frame.hits);
                 }
                 scrolling::reconcile_scroll(
                     &mut panel.view,
@@ -666,6 +669,27 @@ fn out_of_render(panel: &mut ModPanel, paint_frame: &mut PaintFrame<'_>, rollbac
 }
 
 impl ModPanel {
+    /// Reuses mapped actions until layout, animation or the collection order changes.
+    fn resolve_hits(&mut self, hits: &mut Arc<[json_ui::HitRegion]>) {
+        if let Some(unique) = Arc::get_mut(hits) {
+            self.collection_hits = None;
+            surface::resolve_collection_hits(&self.panel.surface, unique);
+            return;
+        }
+        let source = Arc::downgrade(hits);
+        if let Some(frame) = &self.frame
+            && self
+                .collection_hits
+                .as_ref()
+                .is_some_and(|old| Weak::ptr_eq(old, &source))
+        {
+            *hits = Arc::clone(&frame.hits);
+            return;
+        }
+        self.collection_hits = Some(source);
+        surface::resolve_collection_hits(&self.panel.surface, Arc::make_mut(hits));
+    }
+
     /// Samples native feedback and surface transitions under both animation preferences.
     fn advance_motion(&mut self, now: f64, animate: bool) -> bool {
         let animate = animate && self.panel.motion;

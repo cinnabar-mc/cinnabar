@@ -492,3 +492,40 @@ fn collection_admission_rejects_tiny_geometry_without_overflow() {
             .is_err()
     );
 }
+
+#[test]
+fn steady_collection_frames_share_hits_and_reorders_remap_actions() {
+    let mut ui = crate::ModUi::default();
+    let mut harness = crate::hud_surface::tests::Harness::new();
+    let owner = crate::PanelUiOwner::Environment(0);
+    let mut panel = catalogue();
+    ui.set_mod_panel(owner, Some(&panel)).unwrap();
+    ui.set_mod_panel_open(true);
+    let mut paint = |ui: &mut crate::ModUi| {
+        harness.paint(ui, true);
+        Arc::clone(&ui.mod_panel_state().unwrap().frame.unwrap().hits)
+    };
+    let first = |hits: &[json_ui::HitRegion]| {
+        hits.iter()
+            .find(|hit| hit.collection_index == Some(0) && hit.pressed.is_some())
+            .unwrap()
+            .pressed
+            .clone()
+    };
+    paint(&mut ui);
+    let before = paint(&mut ui);
+    assert_eq!(first(&before).as_deref(), Some("mod.control:0"));
+    assert!(Arc::ptr_eq(&before, &paint(&mut ui)));
+    panel
+        .surface
+        .collections
+        .get_mut("modules")
+        .unwrap()
+        .order
+        .swap(0, 1);
+    ui.set_mod_panel(owner, Some(&panel)).unwrap();
+    let after = paint(&mut ui);
+    assert_eq!(first(&after).as_deref(), Some("mod.control:1"));
+    assert_eq!(first(&before).as_deref(), Some("mod.control:0"));
+    assert!(Arc::ptr_eq(&after, &paint(&mut ui)));
+}
