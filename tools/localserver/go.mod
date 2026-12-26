@@ -5,6 +5,7 @@ go 1.26.1
 require (
 	github.com/cinnabar-mc/protocolgen/generated/data v0.0.0-20261211002350-d975f478d816
 	github.com/df-mc/dragonfly v0.11.5
+	github.com/df-mc/go-nethernet v1.0.27-0.20261104184408-4c06b550759d
 	github.com/df-mc/goleveldb v1.1.9
 	github.com/go-gl/mathgl v1.2.0
 	github.com/google/uuid v1.6.0
@@ -18,7 +19,6 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.14 // indirect
 	github.com/coreos/go-oidc/v3 v3.17.0 // indirect
-	github.com/df-mc/go-nethernet v1.0.27-0.20261104184408-4c06b550759d // indirect
 	github.com/df-mc/go-playfab/v2 v2.0.3 // indirect
 	github.com/df-mc/go-xsapi/v2 v2.0.4-0.20261012072832-90ce120e31cd // indirect
 	github.com/df-mc/jsonc v1.0.5 // indirect

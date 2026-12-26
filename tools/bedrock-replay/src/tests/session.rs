@@ -288,3 +288,79 @@ fn nested_pack_keeps_input_hash_and_delivers_the_inner_archive() {
     assert_eq!(pack.metadata.version, "1.0.0");
     assert_eq!(pack.summary.sha256, format!("{:x}", Sha256::digest(bytes)));
 }
+
+/// The post-delivery drain must observe replies before declaring the report complete.
+#[tokio::test]
+async fn outgoing_assertions_cover_the_last_reply_and_record_actual_bodies() {
+    use protocol::capture::{CaptureRecord, read_capture as read_recording};
+    use protocol::packet_tap::PacketDirection;
+    use protocol::session_wire::{encode_batch, packet_from_body};
+
+    for matches in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opts = options(dir.path());
+        let reference = dir.path().join("canonical.cnbrcap");
+        let actual = dir.path().join("actual.cnbrcap");
+        super::outgoing::canonical(&reference);
+        super::outgoing::select(&mut opts, &reference);
+        opts.record_outgoing = Some(actual.clone());
+        let report_path = opts.report.clone();
+        let socket_dir = opts.socket_dir.clone();
+        let count = read_capture(io::Cursor::new(fixtures::capture()))
+            .unwrap()
+            .packets
+            .len();
+        let (ready, wait) = oneshot::channel();
+        let mut output = ReadyOutput {
+            ready: Some(ready),
+            bytes: Vec::new(),
+        };
+        let final_body: &[u8] = if matches { &[] } else { &[0xff] };
+        let client = async {
+            wait.await.unwrap();
+            let (mut reader, frames) = bridge::connect_session(&socket_dir).await.unwrap();
+            frames.send(connect()).await.unwrap();
+            let mut received = 0;
+            while received < count {
+                received +=
+                    match decode_core_message(reader.next().await.unwrap().unwrap()).unwrap() {
+                        CoreMessage::Handoff(handoff) => handoff.startup.len(),
+                        CoreMessage::Batch(batch) => batch.len(),
+                        _ => panic!("unexpected frame"),
+                    };
+            }
+            frames
+                .send(
+                    encode_batch([
+                        packet_from_body(321, &[0x80, 0, 0xff]).unwrap(),
+                        packet_from_body(45, final_body).unwrap(),
+                    ])
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(run(opts, &mut output, pending()), client);
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(report_path).unwrap()).unwrap();
+        assert_eq!(report["complete"], matches);
+        assert_eq!(report["outgoing"]["packet_counts"]["45"], 1);
+        assert_eq!(report["outgoing"]["expected_packets"], 2);
+        if matches {
+            result.unwrap();
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("body differs at byte 0")
+            );
+            assert!(report["error"].as_str().unwrap().contains("packet 1"));
+        }
+        let file = read_recording(std::fs::read(actual).unwrap().into()).unwrap();
+        assert_eq!(file.records.len(), 2);
+        assert!(matches!(&file.records[1], CaptureRecord::Packet {
+            direction: PacketDirection::Serverbound, sequence: 2, packet_id: 45, body, ..
+        } if body.as_ref() == final_body));
+    }
+}

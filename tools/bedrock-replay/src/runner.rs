@@ -1,6 +1,7 @@
 use crate::{
     capture::{CaptureSummary, read_capture},
     options::Options,
+    outgoing::{Outgoing, OutgoingSummary},
     packs::{PackSummary, read_pack},
     replay::{Burst, ReplayResult, Schedule, plan_bursts, replay_bursts},
 };
@@ -13,6 +14,7 @@ use std::{
     fs::{File, OpenOptions},
     future::Future,
     io::Write,
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -31,6 +33,8 @@ struct RunReport {
     replay_started_unix_ms: u128,
     finished_unix_ms: u128,
     replay: ReplayResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outgoing: Option<OutgoingSummary>,
     complete: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     end_reason: String,
@@ -57,14 +61,14 @@ pub async fn run(
         options.burst_bytes,
         schedule,
     )?;
-    let mut open = OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        open.mode(0o600);
+    if options.expect_outgoing.is_some() {
+        ensure!(
+            !captured.summary.truncated && captured.summary.dropped_packets == 0,
+            "cannot assert replies to an incomplete replay"
+        );
     }
-    let mut file = open.open(&options.report)?;
+    let mut outgoing = Outgoing::open(&options)?;
+    let mut file = create_private(&options.report)?;
     let mut report = RunReport {
         protocol: protocol::PROTOCOL_VERSION,
         version: protocol::GAME_VERSION,
@@ -79,15 +83,21 @@ pub async fn run(
         replay_started_unix_ms: 0,
         finished_unix_ms: 0,
         replay: ReplayResult::default(),
+        outgoing: None,
         complete: false,
         end_reason: String::new(),
         error: String::new(),
     };
-    let result = tokio::select! { biased;
+    let mut result = tokio::select! { biased;
         _ = cancelled => Err(anyhow::anyhow!("context canceled")),
         _ = tokio::time::sleep_until(deadline) => Err(anyhow::anyhow!("context deadline exceeded")),
-        result = serve(&options, captured.packets, bursts, &mut report, output) => result,
+        result = serve(&options, captured.packets, bursts, &mut report, output, outgoing.as_mut()) => result,
     };
+    if let Some(mut outgoing) = outgoing {
+        result = result.and(outgoing.finish());
+        report.outgoing = Some(outgoing.summary);
+        report.complete &= result.is_ok();
+    }
     report.finished_unix_ms = unix_ms();
     if let Err(error) = &result {
         report.error = format!("{error:#}");
@@ -105,6 +115,7 @@ async fn serve(
     bursts: Vec<Burst>,
     report: &mut RunReport,
     output: &mut impl Write,
+    mut outgoing: Option<&mut Outgoing>,
 ) -> Result<()> {
     let mut metadata = Vec::new();
     let mut archives = Vec::new();
@@ -150,9 +161,12 @@ async fn serve(
     let (mut sink, mut reader) = stream.split();
     let receive = async {
         while let Some(frame) = reader.next().await {
-            frame?;
+            let frame = frame?;
+            if let Some(observer) = &mut outgoing {
+                observer.observe(frame)?;
+            }
         }
-        Ok::<_, bridge::BridgeError>(())
+        Ok::<_, anyhow::Error>(())
     };
     tokio::pin!(receive);
     report.replay_started_unix_ms = unix_ms();
@@ -172,7 +186,7 @@ async fn serve(
         report.replay.packets, report.replay.sha256
     )?;
     output.flush()?;
-    report.end_reason = tokio::select! {
+    report.end_reason = tokio::select! { biased;
         result = &mut receive => { result?; "client_exit" },
         _ = tokio::time::sleep(options.hold), if !options.hold.is_zero() => "fixture_end",
     }
@@ -181,9 +195,21 @@ async fn serve(
 }
 
 /// Returns wall-clock report timestamps independently of the monotonic burst schedule.
-fn unix_ms() -> u128 {
+pub fn unix_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis()
+}
+
+/// Creates an owner-only evidence file and refuses to replace an existing run.
+pub fn create_private(path: &Path) -> Result<File> {
+    let mut open = OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    Ok(open.open(path)?)
 }
