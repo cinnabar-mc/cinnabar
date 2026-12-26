@@ -537,11 +537,11 @@ closes_when = "Captures record each within budget."
 
 [[gap]]
 id = "rendering-memory-pressure"
-kind = "defect"
+kind = "unverified"
 gate = "P5.7-PARITY-PERF"
-paths = ["crates/render-scene/src/device_memory.rs", "crates/render/src/chunk/gpu/arena.rs"]
-summary = "Real memory pressure, Bevy-owned view targets and discrete-GPU placement and recovery of terrain arenas are unqualified."
-closes_when = "A pressured device recovers with stable pacing."
+paths = ["crates/render-scene/src/device_memory.rs", "crates/render/src/chunk/gpu/upload.rs", "crates/render/src/gpu_allocation.rs"]
+summary = "The renderer keeps resident terrain on failed arena growth and skips failed panorama and hand uploads, but recovery, discrete GPU placement and Bevy view targets remain unverified on low-VRAM hardware."
+closes_when = "Low-VRAM captures confirm buffer placement, visible terrain and stable frame times through view target allocation and upload retries."
 
 [[gap]]
 id = "rendering-device-loss"

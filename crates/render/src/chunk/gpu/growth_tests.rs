@@ -184,7 +184,6 @@ fn ongoing_migration_does_not_block_uploads_in_existing_capacity() {
             new_capacity: capacity * 2,
             gpu_copy_bytes: capacity as u64 * PACKED_QUAD_BYTES,
         },
-        crate::gpu_allocation::Requirement::Required,
     ));
     advance_arena_migration(
         &mut arena,
@@ -398,6 +397,85 @@ fn migration_started_after_pending_uploads_respects_the_actual_frame_byte_ceilin
     assert!(config.maximum_frame_bytes - transferred_bytes < record_bytes);
 }
 
+/// A failed copy-on-write replacement leaves its old draw and room for smaller uploads.
+#[test]
+fn failed_growth_backs_off_without_invalidating_resident_terrain() {
+    use crate::chunk::recovery::{TerrainGpuRecovery, finish_publication};
+    use crate::gpu_allocation::{inject, retry_frames};
+    use std::{cell::Cell, rc::Rc};
+
+    let mut app = super::gpu_publication::noop_gpu_publication_app(
+        ChunkUploadAcknowledgements::default(),
+        ChunkGpuRemovalQueue::default(),
+    );
+    let world = app.world_mut();
+    world.insert_resource(TerrainGpuRecovery::new(world.resource::<RenderDevice>()));
+    world.insert_resource(ChunkUploadBudget::new(1, u64::MAX));
+    let mut mesh = instance();
+    let resident = world.spawn(mesh.clone()).id();
+    let mut small = mesh.clone();
+    small.key = SubChunkKey::new(0, 10, 0, 0);
+    small.origin = chunk_origin(small.key);
+    let fitting = world.spawn(small).id();
+    let prepare = |world: &mut World| {
+        world.run_system_once(prepare_gpu_chunks).unwrap();
+        finish_publication(world);
+    };
+    // The first frame reserves space for both meshes but admits only the nearer one.
+    prepare(world);
+    let old = world.get::<GpuChunkAllocation>(resident).unwrap().clone();
+    let buffer = world.resource::<ChunkGpuArena>().quad_buffer.id();
+    assert!(world.get::<GpuChunkAllocation>(fitting).is_none());
+    mesh.generation += 1;
+    mesh.cube_quads = mesh.cube_quads.repeat(2).into();
+    mesh.cube_lighting = mesh.cube_lighting.repeat(2).into();
+    world.entity_mut(resident).insert(mesh);
+    world
+        .resource::<render_scene::ChunkInstanceChanges>()
+        .mark(resident);
+
+    let attempts = Rc::new(Cell::new(0));
+    let observed = Rc::clone(&attempts);
+    let failure = inject(move |label, _| {
+        if label != "packed chunk quads" {
+            return false;
+        }
+        observed.set(observed.get() + 1);
+        true
+    });
+    for attempt in 1..=8 {
+        let before = attempts.get();
+        prepare(world);
+        let after = attempts.get();
+        assert!(after > before);
+        assert!(world.get::<GpuChunkAllocation>(fitting).is_some());
+        for _ in 0..retry_frames(attempt) {
+            prepare(world);
+            assert_eq!(attempts.get(), after);
+            assert!(!world.resource::<TerrainGpuRecovery>().waiting());
+            assert!(!terrain_uploads_complete(world));
+            let arena = world.resource::<ChunkGpuArena>();
+            assert_eq!(arena.quad_buffer.id(), buffer);
+            assert_eq!(arena.allocations[&resident].generation, old.generation);
+            assert!(arena.retired_allocations.is_empty());
+            let draw = world.get::<GpuChunkAllocation>(resident).unwrap();
+            assert_eq!(draw.generation, old.generation);
+            assert_eq!(draw.quad_range, old.quad_range);
+        }
+    }
+    drop(failure);
+    prepare(world);
+    assert!(terrain_uploads_complete(world));
+    assert_eq!(world.resource::<ChunkGpuUploadStats>().chunk_updates, 1);
+    assert_eq!(
+        world
+            .get::<GpuChunkAllocation>(resident)
+            .unwrap()
+            .generation,
+        old.generation + 1
+    );
+}
+
 /// Supplies a validating device and queue without a hardware dependency.
 fn noop_device() -> (RenderDevice, RenderQueue) {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
@@ -423,7 +501,6 @@ fn origin_growth_without_memory_for_offsets_keeps_the_arena() {
             &device,
             ArenaStream::Origins,
             growth,
-            crate::gpu_allocation::Requirement::Required,
         ));
     }
     assert!(arena.migration.is_none());
@@ -434,7 +511,6 @@ fn origin_growth_without_memory_for_offsets_keeps_the_arena() {
         &device,
         ArenaStream::Origins,
         growth,
-        crate::gpu_allocation::Requirement::Required,
     ));
     assert_ne!(arena.vertex_offset_buffer.id(), offsets);
 }
