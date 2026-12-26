@@ -221,7 +221,7 @@ impl WorldActorFlames {
                 uv_anim: render_model::IDENTITY_UV_ANIM,
                 light: 0,
             };
-            batch.artwork.insert(identity, artwork);
+            batch.artwork.push(identity, Some(artwork));
             batch.submissions.push(submission);
         }
     }

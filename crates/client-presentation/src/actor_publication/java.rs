@@ -201,6 +201,7 @@ pub(super) struct PoseScratch {
     retarget: actor_animation::JavaRetargetCache,
     targets: Vec<Option<BoneTransform>>,
     render: Vec<RenderBoneTransform>,
+    pub(super) previous: PosedPlayers,
 }
 
 impl PoseScratch {
@@ -250,9 +251,72 @@ pub(super) type PosedPlayers = bevy::platform::collections::HashMap<u64, Posed>;
 pub(super) struct Posed {
     pub(super) skin_layers: Vec<SkinRenderLayer>,
     pub(super) cape: JavaCapeInput,
+    retained: Option<Retained>,
 }
 
-/// Poses `actor` holding the item named `main`; `local` marks the client's own player.
+struct Retained {
+    frame: u64,
+    revision: actor_animation::PresentationRevision,
+    bones: Arc<[RenderBoneTransform]>,
+    input: JavaBipedInput,
+    pending: bool,
+}
+
+/// Only one controller request runs between these snapshots. High stays at render rate.
+pub(super) fn hold_biped(
+    before: actor_animation::AnimationWork,
+    after: actor_animation::AnimationWork,
+) -> bool {
+    after.held > before.held && after.high == before.high
+}
+
+impl Posed {
+    /// Only a completed, paced remote can supply the following frame.
+    pub(super) fn reusable(&self) -> bool {
+        self.retained.as_ref().is_some_and(|pose| !pose.pending)
+    }
+
+    /// Finishes a deferred pose at its controller's normal place in the sampling order.
+    pub(super) fn finish(
+        &mut self,
+        held: bool,
+        body: &mut render_model::ActorRigRenderInput,
+        stream: &WorldStream,
+        alpha: f32,
+        scratch: &mut PoseScratch,
+    ) {
+        let Some(retained) = &mut self.retained else {
+            return;
+        };
+        if !std::mem::take(&mut retained.pending) || held {
+            return;
+        }
+        let Some((bones, layers)) = stream
+            .authority()
+            .actor_rig(body.identity.runtime_id)
+            .and_then(|rig| scratch.biped(stream, &rig, &retained.input, alpha))
+        else {
+            self.retained = None;
+            return;
+        };
+        body.previous_bones = Arc::clone(&bones);
+        body.current_bones = Arc::clone(&bones);
+        retained.bones = bones;
+        self.skin_layers = layers;
+    }
+}
+
+/// Whether this player uses the Java body instead of a pack or native posture.
+pub(super) fn eligible(rig: &ActorRigSnapshot<'_>) -> bool {
+    !rig.java.vanilla_posture
+        && !render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0))
+        && biped_bones(rig)
+            .0
+            .iter()
+            .all(|index| index.is_some_and(|i| i < rig.rest.len()))
+}
+
+#[cfg(test)]
 pub(super) fn third_person<'a>(
     stream: &WorldStream,
     rig: &ActorRigSnapshot<'a>,
@@ -262,9 +326,22 @@ pub(super) fn third_person<'a>(
     alpha: f32,
     scratch: &mut PoseScratch,
 ) -> Option<ThirdPerson<'a>> {
-    if rig.java.vanilla_posture
-        || render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0))
-    {
+    third_person_at(stream, rig, actor, main, local, alpha, scratch, None)
+}
+
+/// Keeps placement and cape motion at frame rate even when the controller holds the biped.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn third_person_at<'a>(
+    stream: &WorldStream,
+    rig: &ActorRigSnapshot<'a>,
+    actor: &ActorSnapshot,
+    main: Option<&str>,
+    local: bool,
+    alpha: f32,
+    scratch: &mut PoseScratch,
+    frame: Option<u64>,
+) -> Option<ThirdPerson<'a>> {
+    if !eligible(rig) {
         return None;
     }
     let mut java_rig = ActorRigSnapshot {
@@ -282,19 +359,27 @@ pub(super) fn third_person<'a>(
         java_rig.previous_body_yaw = body_yaw;
         java_rig.body_yaw = body_yaw;
     }
-    let pose = java::java_biped(&third_person_input(&java_rig, actor, main, alpha, local));
-    let parts = [0, 1, 2, 3, 4, 5];
-    let bones = scratch.retargeted(stream, &java_rig, &pose, &parts, alpha)?;
-    let skin_layers = if rig.skin_layers.is_empty() {
-        Vec::new()
-    } else {
-        stream.authority().actor_retargeted_layers(
-            actor.runtime_id,
-            alpha,
-            |indices, rest, targets| targets_into(indices, rest, &pose, &parts, true, targets),
-            &mut scratch.retarget,
-        )?
-    };
+    let input = third_person_input(&java_rig, actor, main, alpha, local);
+    let frame = frame.filter(|_| !local);
+    let prior = frame.and_then(|frame| {
+        let posed = scratch.previous.remove(&actor.runtime_id)?;
+        let retained = posed.retained?;
+        (retained.revision == rig.presentation_revision
+            && retained.frame.wrapping_add(1) == frame
+            && !retained.pending
+            && retained.input.held_right == input.held_right
+            && retained.input.aimed_bow == input.aimed_bow)
+            .then_some((retained.bones, posed.skin_layers))
+    });
+    let pending = prior.is_some();
+    let (bones, skin_layers) = prior.or_else(|| scratch.biped(stream, &java_rig, &input, alpha))?;
+    let retained = frame.map(|frame| Retained {
+        frame,
+        revision: rig.presentation_revision,
+        bones: Arc::clone(&bones),
+        input,
+        pending,
+    });
     let motion = rig.java;
     let lerp = |[from, to]: [f32; 2]| from + (to - from) * alpha;
     let [chase_from, chase_to] = motion.cape.map(Vec3::from_array);
@@ -308,8 +393,38 @@ pub(super) fn third_person<'a>(
     Some(ThirdPerson {
         rig: java_rig,
         bones,
-        posed: Posed { skin_layers, cape },
+        posed: Posed {
+            skin_layers,
+            cape,
+            retained,
+        },
     })
+}
+
+impl PoseScratch {
+    /// Samples the body and every persona layer from one biped pose.
+    fn biped(
+        &mut self,
+        stream: &WorldStream,
+        rig: &ActorRigSnapshot<'_>,
+        input: &JavaBipedInput,
+        alpha: f32,
+    ) -> Option<(Arc<[RenderBoneTransform]>, Vec<SkinRenderLayer>)> {
+        let pose = java::java_biped(input);
+        let parts = [0, 1, 2, 3, 4, 5];
+        let bones = self.retargeted(stream, rig, &pose, &parts, alpha)?;
+        let skin_layers = if rig.skin_layers.is_empty() {
+            Vec::new()
+        } else {
+            stream.authority().actor_retargeted_layers(
+                rig.actor.runtime_id,
+                alpha,
+                |indices, rest, targets| targets_into(indices, rest, &pose, &parts, true, targets),
+                &mut self.retarget,
+            )?
+        };
+        Some((bones, skin_layers))
+    }
 }
 
 /// Replaces the presentation's pose with Java's and lifts it as Java draws players.

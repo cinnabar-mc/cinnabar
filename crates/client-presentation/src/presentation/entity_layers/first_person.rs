@@ -54,7 +54,8 @@ pub(crate) fn first_person_layers(
             models: Vec::new(),
         };
         for (index, layer) in resolved.iter().enumerate() {
-            let submission = layered(body, layer, index, cache);
+            let mut submission = body.clone();
+            apply_layer(&mut submission, layer, index, cache);
             if !shows_a_bone(&submission) {
                 continue;
             }

@@ -16,6 +16,14 @@ use client_ui::ui_runtime::UiRuntime;
 const FISHING_ROD_CAST_METADATA: u32 = 1;
 
 impl ActorEquipmentInput {
+    /// True when there are no held or worn layers.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.main.is_none()
+            && self.off.is_none()
+            && self.body.is_none()
+            && self.armor.iter().all(Option::is_none)
+    }
+
     /// Carries owner identity and complete equipment into attachable queries while retaining timing.
     pub fn attachable_input<'a>(
         &'a self,

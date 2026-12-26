@@ -4,7 +4,17 @@ use super::*;
 #[test]
 fn admitted_cosmetic_geometry_keeps_its_prepared_bone_bounds() {
     for item in [fixture::bunny(), fixture::dragon_wings(), fixture::cloth()] {
-        let geometry = &rig(item).geometry;
+        let model = rig(item);
+        assert_eq!(
+            model.geometry.id,
+            crate::actor::cosmetic_rig_id(item.index())
+        );
+        assert_eq!(
+            model.slot_layer,
+            ACTOR_LAYER_HAT + cosmetics::slot_index(&item.descriptor().slot).unwrap() as u8
+        );
+        assert_eq!(Item::admitted(item.descriptor()), Some(item));
+        let geometry = &model.geometry;
         assert!(geometry.vertex_fingerprint().is_some());
         for vertex in geometry.vertices.iter() {
             assert!(geometry.bone_bounds(vertex.bone_index as usize).is_some());

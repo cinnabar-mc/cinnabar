@@ -18,7 +18,10 @@ impl PreparedActorPublication {
                 return;
             }
             pending.batch.submissions.extend(batch.submissions);
-            pending.batch.artwork.extend(batch.artwork);
+            pending
+                .batch
+                .artwork
+                .extend(batch.artwork.iter().map(|(&id, &location)| (id, location)));
         }
     }
 

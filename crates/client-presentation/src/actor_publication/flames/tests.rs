@@ -102,7 +102,7 @@ fn batch(world: &client_world::WorldAuthority) -> ActorPresentationBatch {
             light: 0,
         }],
         skin_layers: Vec::new(),
-        artwork: HashMap::new(),
+        artwork: Default::default(),
     }
 }
 

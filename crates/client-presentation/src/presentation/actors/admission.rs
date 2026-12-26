@@ -115,11 +115,12 @@ pub(super) fn layered_culling_bounds(
     frame: Option<&actor_animation::ActorRenderFrame<'_>>,
 ) -> Option<(assets::SkinGeometryBounds, bool)> {
     let (bounds, measured) = if rig_may_replace_geometry(rig, frame) {
-        if !matches!(actor.kind, protocol::ActorKind::Entity { .. }) || rig.skin_geometry.is_some()
-        {
-            return None;
+        let mut union = frame?.body_geometry_bounds(rig.actor.runtime_id)?;
+        // A runtime skin can draw beside every controller model, including the base.
+        if matches!(actor.kind, protocol::ActorKind::Player { .. }) || rig.skin_geometry.is_some() {
+            union = union.union(rig.visible_bounds()?);
         }
-        (frame?.body_geometry_bounds(rig.actor.runtime_id)?, true)
+        (union, true)
     } else {
         let authored = rig.visible_bounds();
         (authored.unwrap_or_default(), authored.is_some())

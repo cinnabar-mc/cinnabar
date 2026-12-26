@@ -88,6 +88,16 @@ static ACTIVE: LazyLock<RwLock<Visible>> = LazyLock::new(RwLock::default);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 impl Item {
+    /// Finds an immutable revision even if a newer one is active.
+    pub fn admitted(descriptor: &Descriptor) -> Option<Self> {
+        ITEMS
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .position(|item| *item == descriptor)
+            .map(|index| Self(index as u16))
+    }
+
     /// Installs metadata after its renderer has admitted every asset; bounds lifetime allocations.
     pub fn admit(descriptor: Descriptor) -> Option<Self> {
         let mut items = ITEMS.write().unwrap_or_else(|error| error.into_inner());

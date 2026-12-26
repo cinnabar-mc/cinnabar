@@ -12,7 +12,7 @@ use render_model::{
     ActorRigRenderInput, ActorRigRoute, ActorRigSubmission, EquipmentRaster,
 };
 use render_model::{EntityRigId, RenderBoneTransform, STANDARD_SKIN_BYTES, STANDARD_SKIN_SIDE};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// Supplies a body and one enchanted wing draw with an ordinary equipment artwork route.
 fn batch() -> ActorPresentationBatch {
@@ -79,7 +79,7 @@ fn batch() -> ActorPresentationBatch {
         ..Default::default()
     };
     ActorPresentationBatch {
-        artwork: HashMap::from([(wing.input.identity, location)]),
+        artwork: [(wing.input.identity, location)].into(),
         submissions: vec![body, wing],
         skin_layers: vec![vec![0; STANDARD_SKIN_BYTES].into()],
     }

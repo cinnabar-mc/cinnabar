@@ -451,6 +451,39 @@ fn a_burning_player_stays_drawn_behind_any_wall() {
     assert!(drawn(&mut caches, &stream, &artwork, wide_wall));
 }
 
+/// Fire and emotes defer culling but cannot take a visible player's skin slot.
+#[test]
+fn layered_players_behind_the_camera_release_batched_and_immediate_skins() {
+    let count = render_model::MAX_PLAYER_SKIN_SLOTS as u64 + 2;
+    let (assets, artwork) = catalog(
+        None,
+        true,
+        "query.frame_alpha > 0.75 ? Geometry.wide : Geometry.default",
+    );
+    let mut stream = crowd_world(
+        &assets,
+        count,
+        |id| skin(id, false),
+        |id| [0.0, 0.0, if id <= 2 { 20.0 } else { -30.0 }],
+    );
+    ignite(&mut stream);
+    let mut caches = Caches {
+        remote_emotes: vec![RemoteEmote {
+            runtime_id: 2,
+            spawn_revision: stream.authority().actor(2).unwrap().spawn_revision,
+            emote: cosmetics::test_support::playback_emote(),
+            elapsed: 0.1,
+        }],
+        ..Default::default()
+    };
+    let (sampled, _) = caches.sample(&stream, &artwork, 0.5);
+    let drawn = sampled
+        .remotes
+        .iter()
+        .map(|body| body.submission.input.identity.runtime_id);
+    assert!(drawn.eq(3..=count));
+}
+
 /// An emote can move the body anywhere; one left by an earlier spawn must not count.
 #[test]
 fn an_emoting_player_stays_drawn_behind_any_wall() {

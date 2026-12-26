@@ -62,7 +62,7 @@ fn displays(stream: &WorldStream) -> Vec<CarriedBlock> {
     let batch = ActorPresentationBatch {
         submissions: vec![body],
         skin_layers: Vec::new(),
-        artwork: HashMap::new(),
+        artwork: Default::default(),
     };
     let mut frame = authority.actor_render_frame(0.5);
     carried_blocks_for(&batch, stream, &mut frame, 0.5)
