@@ -79,7 +79,7 @@ pub fn bake_quad_lighting(
     neighbourhood: &MeshNeighbourhood<'_>,
     block: [i32; 3],
     face: Face,
-    positions: [[i16; 3]; 4],
+    geometry: impl Into<QuadGeometry>,
 ) -> PackedQuadLighting {
     bake_quad_lighting_with_sampler(
         classifier,
@@ -89,14 +89,14 @@ pub fn bake_quad_lighting(
         &FullBrightLightSampler,
         block,
         face,
-        positions,
+        geometry,
     )
 }
 
 /// Bakes one face sidecar from solved block/sky light and geometric AO.
 /// An unambiguous stored cube face skips corner AO when emitting. A coincident stored
 /// model keeps corner AO. Both use the primary surface's emission coefficient.
-/// Coordinates cannot identify a [`crate::CellOverlay`] supplied outside block storage.
+/// Pass [`QuadGeometry::Authored`] for an external face whose coordinates match a cube.
 /// Use [`bake_template_lighting_for_contributor`] for a specific model or overlay and
 /// [`bake_cube_face_lighting_with_sampler`] for a cube sharing a face with a model.
 #[must_use]
@@ -112,7 +112,7 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     light_sampler: &S,
     block: [i32; 3],
     face: Face,
-    positions: [[i16; 3]; 4],
+    geometry: impl Into<QuadGeometry>,
 ) -> PackedQuadLighting {
     let inputs = DirectInputs {
         classifier,
@@ -125,7 +125,14 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     let emits = cell
         .primary_network_value()
         .is_some_and(|id| inputs.emits(id));
-    let path = if emits && cell.unique_cube_face(assets, face, positions) {
+    let geometry = geometry.into();
+    let positions = match geometry {
+        QuadGeometry::Stored(points) | QuadGeometry::Authored(points) => points,
+    };
+    let path = if emits
+        && matches!(geometry, QuadGeometry::Stored(_))
+        && cell.unique_cube_face(assets, face, positions)
+    {
         QuadLightingPath::Cube
     } else {
         QuadLightingPath::Direct
@@ -638,7 +645,7 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
 }
 
 mod contributor;
-pub use contributor::{TemplateContributor, bake_template_lighting_for_contributor};
+pub use contributor::{QuadGeometry, TemplateContributor, bake_template_lighting_for_contributor};
 
 /// Resolves a template and its complete quad span.
 fn template_geometry(

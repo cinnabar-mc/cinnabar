@@ -129,20 +129,44 @@ fn external_cell_overlay_keeps_corner_ao_over_an_emitting_cube() {
         assert_eq!(bake(&sampler), mesh.model_lighting());
         assert_eq!(bake(&FullBrightLightSampler), [expected(0xf0)]);
     }
+    let block = block.map(i32::from);
+    let face = Face::PositiveX;
     assert_eq!(
-        bake_quad_lighting(
+        bake_cube_face_lighting_with_sampler(
             &classifier,
             &assets,
             mode,
             &neighbourhood,
-            block.map(i32::from),
-            Face::PositiveX,
-            side.positions,
+            &FullBrightLightSampler,
+            block,
+            face,
         )
         .samples(),
         [0x08f0; 4],
-        "without an overlay the same coordinates identify the cube"
+        "the explicit cube bake removes corner AO"
     );
+    let default = bake_quad_lighting(
+        &classifier,
+        &assets,
+        mode,
+        &neighbourhood,
+        block,
+        face,
+        meshing::QuadGeometry::Authored(side.positions),
+    );
+    let sampled = bake_quad_lighting_with_sampler(
+        &classifier,
+        &assets,
+        mode,
+        &neighbourhood,
+        &sampler,
+        block,
+        face,
+        meshing::QuadGeometry::Authored(side.positions),
+    );
+    let shade_and_emission = [0x0a00, 0x0800, 0x0800, 0x0a00];
+    assert_eq!(default.samples(), shade_and_emission.map(|s| s | 0xf0));
+    assert_eq!(sampled.samples(), shade_and_emission.map(|s| s | 0x49));
 }
 
 #[test]

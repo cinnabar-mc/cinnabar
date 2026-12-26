@@ -4,6 +4,21 @@ use world::MeshNeighbourhood;
 use super::{DirectInputs, MeshLightSampler, bake_template};
 use crate::{BlockClassifier, CellOverlay, PackedQuadLighting, overlays::overlay_quad_mask};
 
+/// Source of a quad when a model can cover a stored cube exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuadGeometry {
+    /// Resolve the corners against block storage. Plain position arrays use this path.
+    Stored([[i16; 3]; 4]),
+    /// Preserve corner shading for authored geometry outside block storage.
+    Authored([[i16; 3]; 4]),
+}
+
+impl From<[[i16; 3]; 4]> for QuadGeometry {
+    fn from(value: [[i16; 3]; 4]) -> Self {
+        Self::Stored(value)
+    }
+}
+
 /// Identifies the model supplying a template even when several faces coincide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TemplateContributor {

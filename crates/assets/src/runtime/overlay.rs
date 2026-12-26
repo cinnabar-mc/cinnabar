@@ -511,7 +511,7 @@ impl RuntimeAssets {
                         !crate::model::unit_cube_quad_geometry_is_valid(
                             face,
                             quad.positions,
-                            quad.flags,
+                            quad.flags & !crate::MODEL_QUAD_FLAG_CUBE_LIGHTING,
                         )
                     })
             {

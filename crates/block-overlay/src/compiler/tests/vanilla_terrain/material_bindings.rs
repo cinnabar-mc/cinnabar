@@ -291,6 +291,72 @@ fn custom_blended_full_blocks_keep_ground_ao_only_for_non_emitters() {
 }
 
 #[test]
+fn zero_offset_full_blocks_keep_ground_ao_only_for_non_emitters() {
+    use block_transform::random_offset::{RandomOffsetAxis, RandomOffsetComponent};
+
+    let zero = RandomOffsetComponent::default();
+    let mut midpoint = zero;
+    midpoint.axes[0] = RandomOffsetAxis::from_pixels([-4.0, 4.0], 1);
+    let mut shifted = zero;
+    shifted.axes[0] = RandomOffsetAxis::from_pixels([4.0, 4.0], 1);
+    let blocks = CustomBlocks {
+        blocks: [
+            ("test:unlit", 0, zero),
+            ("test:lamp", 9, zero),
+            ("test:midpoint_lamp", 9, midpoint),
+            ("test:shifted_lamp", 9, shifted),
+        ]
+        .map(|(name, emission, random_offset)| {
+            block(
+                name,
+                1,
+                CustomBlockVisuals {
+                    base: CustomVisualComponents {
+                        geometry: Some("minecraft:geometry.full_block".into()),
+                        materials: materials("lucky"),
+                        light_emission: Some(emission),
+                        random_offset: Some(random_offset),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+        })
+        .into(),
+        ..Default::default()
+    };
+    let mut compiled = compile_block_overlay(&view(), &blocks, false, None).unwrap();
+    compiled.overlay.hashes.clear();
+    let runtime = base().with_block_overlay(2, &compiled.overlay).unwrap();
+    let mode = NetworkIdMode::Sequential;
+    let classifier = meshing::BlockClassifier::new(6);
+    let east = BlockFace::East as usize;
+    for (id, keeps_ao) in [(2, true), (3, false), (4, false), (5, true)] {
+        let section = world::SubChunk::from_runtime_layers(&[grounded_blocks(6, id)]);
+        let neighbourhood = world::MeshNeighbourhood::new(&section);
+        let mesh =
+            meshing::mesh_sub_chunk_in_neighbourhood(&classifier, &runtime, mode, &neighbourhood);
+        let [transform, template, light_start, visible] = mesh.model_refs()[0].words();
+        assert_ne!(transform & meshing::MODEL_REF_FLAG_RANDOM_OFFSET, 0);
+        assert_ne!(visible & (1 << east), 0);
+        let lighting = mesh.model_lighting()[light_start as usize + east];
+        let positions = template_quads(&runtime, template)[east].positions;
+        let shade = lighting.samples().map(|sample| sample >> 8);
+        if keeps_ao {
+            assert!(
+                shade
+                    .into_iter()
+                    .zip(positions)
+                    .any(|(shade, [_, y, _])| { shade > 0 && y == 0 }),
+                "block state {id} keeps its ground AO"
+            );
+        } else {
+            assert_eq!(shade, [0; 4], "block state {id} keeps all corners lit");
+        }
+    }
+}
+
+#[test]
 fn shared_cube_template_requires_the_emission_of_each_contributor() {
     let base = base_with_emissions([9, 0]);
     let pack = model_binding(json!({"material":{"states":["Blending"]}}));

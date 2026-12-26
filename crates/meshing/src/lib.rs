@@ -57,7 +57,7 @@ pub use cube_layout::{
 };
 pub use lighting::{
     FULL_BRIGHT_BLOCK_LIGHT, FULL_BRIGHT_SKY_LIGHT, FullBrightLightSampler, MeshLightSample,
-    MeshLightSampler, TemplateContributor, bake_cube_face_lighting_with_sampler,
+    MeshLightSampler, QuadGeometry, TemplateContributor, bake_cube_face_lighting_with_sampler,
     bake_quad_lighting, bake_quad_lighting_with_sampler, bake_template_lighting,
     bake_template_lighting_for_contributor, bake_template_lighting_with_sampler,
     mesh_dependency_mask,

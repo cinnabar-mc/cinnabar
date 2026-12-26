@@ -948,7 +948,9 @@ fn quantize(
     if matches!(
         components.geometry.as_deref(),
         None | Some(FULL_BLOCK | FULL_BLOCK_V1)
-    ) && components.random_offset.is_none()
+    ) && components
+        .random_offset
+        .is_none_or(block_transform::random_offset::RandomOffsetComponent::is_always_zero)
         && preserves_unit_cube(components)
     {
         flags |= assets::MODEL_QUAD_FLAG_CUBE_LIGHTING;
