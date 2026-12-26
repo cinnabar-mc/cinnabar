@@ -8,7 +8,11 @@ fn sliced_sub_chunk_commit_keeps_its_frontier_while_light_events_pass() {
     stream.enqueue_request(key.chunk(), key.y, 3, None);
     stream
         .order
-        .admit(2, Footprint::terrain([key.chunk()], true), 0)
+        .admit(
+            2,
+            Footprint::terrain([key.chunk()], true),
+            Default::default(),
+        )
         .unwrap();
     stream
         .order
@@ -30,7 +34,11 @@ fn sliced_sub_chunk_commit_keeps_its_frontier_while_light_events_pass() {
     let set_time = WorldEvent::SetTime(SetTimeEvent { time: 123 });
     stream
         .order
-        .admit(3, classify(&set_time, stream.lane_context()), 0)
+        .admit(
+            3,
+            classify(&set_time, stream.lane_context()),
+            Default::default(),
+        )
         .unwrap();
     stream
         .order
@@ -61,7 +69,7 @@ fn budget_does_not_bypass_block_mutation_fence() {
         mutation: true,
         ..Footprint::terrain([key.chunk()], true)
     };
-    stream.order.admit(2, mutation, 0).unwrap();
+    stream.order.admit(2, mutation, Default::default()).unwrap();
     stream
         .order
         .insert_ready(
@@ -79,7 +87,10 @@ fn budget_does_not_bypass_block_mutation_fence() {
         Some(CommitStep::BlockUpdates { sequence: 2, .. })
     ));
     stream.order.defer_block_updates(2);
-    stream.order.admit(3, Footprint::inventory(), 0).unwrap();
+    stream
+        .order
+        .admit(3, Footprint::inventory(), Default::default())
+        .unwrap();
     stream
         .order
         .insert_ready(3, PreparedWorldEvent::CommitOnly)
@@ -150,7 +161,11 @@ fn commit_observer_sees_each_sequence_as_it_commits() {
     let set_time = WorldEvent::SetTime(SetTimeEvent { time: 5 });
     stream
         .order
-        .admit(2, classify(&set_time, stream.lane_context()), 0)
+        .admit(
+            2,
+            classify(&set_time, stream.lane_context()),
+            Default::default(),
+        )
         .unwrap();
     stream
         .order

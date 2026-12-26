@@ -136,7 +136,9 @@ fn block_update(x: i32) -> WorldEvent {
 
 /// Admits a classified event; ready ones carry their wire event as the prepared form.
 fn admit(state: &mut OrderedCommitState, sequence: u64, event: WorldEvent, ready: bool) {
-    state.admit(sequence, classify(&event, CONTEXT), 0).unwrap();
+    state
+        .admit(sequence, classify(&event, CONTEXT), Default::default())
+        .unwrap();
     if ready {
         state
             .insert_ready(sequence, PreparedWorldEvent::Immediate(event))
@@ -732,7 +734,7 @@ fn retained_ingress_is_bounded_and_releases_its_reservation() {
                 sequence,
                 Footprint::terrain([ChunkKey::new(0, sequence as i32, 0)], true),
                 MAX_ADMITTED_WORLD_EVENTS,
-                0,
+                Default::default(),
             )
             .unwrap();
     }
@@ -743,20 +745,24 @@ fn retained_ingress_is_bounded_and_releases_its_reservation() {
                 next,
                 Footprint::session(Consumers::UI),
                 MAX_ADMITTED_WORLD_EVENTS,
-                0
+                Default::default()
             )
             .is_err()
     );
     state.release_ingress(1);
     state
-        .admit(1, Footprint::terrain([ChunkKey::new(0, 1, 0)], true), 0)
+        .admit(
+            1,
+            Footprint::terrain([ChunkKey::new(0, 1, 0)], true),
+            Default::default(),
+        )
         .unwrap();
     state
         .retain_ingress(
             next,
             Footprint::session(Consumers::UI),
             MAX_ADMITTED_WORLD_EVENTS,
-            0,
+            Default::default(),
         )
         .unwrap();
     assert_eq!(state.heavy_count(), 1);
@@ -771,23 +777,28 @@ fn retained_ingress_is_bounded_and_releases_its_reservation() {
 fn retained_light_ingress_credits_are_bounded_and_reusable() {
     let mut state = OrderedCommitState::new(1);
     let light = Footprint::session(Consumers::CONTROLS);
-    state.admit(1, light.clone(), 0).unwrap();
+    state.admit(1, light.clone(), Default::default()).unwrap();
     let last = MAX_ADMITTED_WORLD_EVENTS as u64 + 1;
     for sequence in 2..=last {
         let reserved = state
-            .retain_ingress(sequence, light.clone(), MAX_ADMITTED_WORLD_EVENTS, 0)
+            .retain_ingress(
+                sequence,
+                light.clone(),
+                MAX_ADMITTED_WORLD_EVENTS,
+                Default::default(),
+            )
             .unwrap();
         assert_eq!(reserved, sequence < last);
     }
-    assert_eq!(state.light_capacity(0), 0);
-    assert_eq!(state.retained_ingress_light_capacity(2, 0), 1);
-    assert_eq!(state.retained_ingress_light_capacity(last, 0), 0);
-    assert!(!state.reserve_ingress_light(last, 0));
+    assert_eq!(state.light_capacity(), 0);
+    assert_eq!(state.retained_ingress_light_capacity(2), 1);
+    assert_eq!(state.retained_ingress_light_capacity(last), 0);
+    assert!(!state.reserve_ingress_light(last, Default::default()));
     state
         .admit(
             last + 1,
             Footprint::terrain([ChunkKey::new(0, 0, 0)], true),
-            0,
+            Default::default(),
         )
         .unwrap();
     assert_eq!(
@@ -796,18 +807,13 @@ fn retained_light_ingress_credits_are_bounded_and_reusable() {
         "reserved light credit must not spend terrain credit"
     );
     state.cancel_admission(1);
-    assert!(state.reserve_ingress_light(last, 0));
-    assert_eq!(state.light_capacity(0), 0);
+    assert!(state.reserve_ingress_light(last, Default::default()));
+    assert_eq!(state.light_capacity(), 0);
     state.release_ingress(2);
-    assert_eq!(state.light_capacity(0), 1);
-    state.admit(2, light, 0).unwrap();
-    assert_eq!(state.light_capacity(0), 0);
-    assert_eq!(state.retained_ingress_light_capacity(3, 0), 1);
-    assert_eq!(
-        state.retained_ingress_light_capacity(3, 1),
-        0,
-        "consumer fanout still counts against admission"
-    );
+    assert_eq!(state.light_capacity(), 1);
+    state.admit(2, light, Default::default()).unwrap();
+    assert_eq!(state.light_capacity(), 0);
+    assert_eq!(state.retained_ingress_light_capacity(3), 1);
 }
 
 /// Constructs the player packet whose local identity decides retention and control dependencies.

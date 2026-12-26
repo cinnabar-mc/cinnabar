@@ -27,6 +27,11 @@ pub fn drain_network_controls<T>(
 pub struct WorldIngressDrain {
     deadline: Instant,
     stopped: bool,
+    // Only the head of this reserved, non-bypassable prefix can become admissible.
+    reserved_prefix: usize,
+    head: Option<(u64, u64)>,
+    #[cfg(test)]
+    interior_visits: usize,
 }
 
 impl WorldIngressDrain {
@@ -35,11 +40,15 @@ impl WorldIngressDrain {
         Self {
             deadline,
             stopped: false,
+            reserved_prefix: 0,
+            head: None,
+            #[cfg(test)]
+            interior_visits: 0,
         }
     }
 
     /// Returns the next event with lane capacity, retaining blocked payloads across frames.
-    /// The supplied clock is rechecked between payloads and retained scans.
+    /// Keep the same stream and pending queue for the drain. Only this method edits the queue.
     pub fn next(
         &mut self,
         receiver: &mut tokio::sync::mpsc::Receiver<WorldIngress>,
@@ -50,9 +59,19 @@ impl WorldIngressDrain {
         if self.stopped || now() >= self.deadline {
             return Ok(None);
         }
-        for index in 0..pending.len() {
+        let head = pending.front().map(WorldIngress::identity);
+        if head != self.head || self.reserved_prefix > pending.len() || stream.is_none() {
+            self.reserved_prefix = 0;
+            self.head = head;
+        }
+        let interior = self.reserved_prefix.max(1)..pending.len();
+        for index in (0..pending.len().min(1)).chain(interior) {
             if now() >= self.deadline {
                 return Ok(None);
+            }
+            #[cfg(test)]
+            if index > 0 {
+                self.interior_visits += 1;
             }
             let ingress = &pending[index];
             if let Some(stream) = stream.as_deref_mut()
@@ -68,9 +87,8 @@ impl WorldIngressDrain {
             if index > 0 && is_barrier {
                 return Ok(None);
             }
-            if (index == 0 || footprint.is_none_or(bypasses_terrain))
-                && admits_retained(ingress, stream.as_deref(), footprint)
-            {
+            let bypass = footprint.is_none_or(bypasses_terrain);
+            if (index == 0 || bypass) && admits_retained(ingress, stream.as_deref(), footprint) {
                 let ingress = pending.remove(index).expect("the retained ingress exists");
                 if let Some(stream) = stream.as_deref_mut() {
                     stream.release_ingress(sequence(&ingress));
@@ -79,6 +97,9 @@ impl WorldIngressDrain {
             }
             if is_barrier {
                 return Ok(None);
+            }
+            if !bypass && index == self.reserved_prefix {
+                self.reserved_prefix += 1;
             }
         }
         while pending.len() < client_session::WORLD_EVENT_CAPACITY {
@@ -95,7 +116,8 @@ impl WorldIngressDrain {
                 .as_deref_mut()
                 .expect("absent streams accept ingress");
             let footprint = footprint(&ingress, stream);
-            if bypasses_terrain(&footprint) && admits(&ingress, Some(stream), Some(&footprint)) {
+            let bypass = bypasses_terrain(&footprint);
+            if bypass && admits(&ingress, Some(stream), Some(&footprint)) {
                 return Ok(Some(self.admitted(ingress)));
             }
             let is_barrier = footprint.barrier;
@@ -104,9 +126,15 @@ impl WorldIngressDrain {
                 footprint,
                 client_session::WORLD_EVENT_CAPACITY,
             )?;
+            if pending.is_empty() {
+                self.head = Some(ingress.identity());
+            }
             pending.push_back(ingress);
             if is_barrier || !has_credit {
                 return Ok(None);
+            }
+            if !bypass && self.reserved_prefix + 1 == pending.len() {
+                self.reserved_prefix += 1;
             }
         }
         Ok(None)

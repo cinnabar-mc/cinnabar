@@ -1,6 +1,8 @@
 use super::*;
 use client_session::{SequencedWorldEvent, WorldIngress};
-use client_world::ingestion::{MAX_ADMITTED_HEAVY_EVENTS, MAX_DEFERRED_WORLD_EVENTS};
+use client_world::ingestion::{
+    MAX_ADMITTED_HEAVY_EVENTS, MAX_ADMITTED_WORLD_EVENTS, MAX_DEFERRED_WORLD_EVENTS,
+};
 use protocol::{LevelChunkEvent, LevelChunkMode, WorldEvent};
 use simulation_clock::identity::SessionGeneration;
 
@@ -256,6 +258,66 @@ fn stalled_chunk_head_still_admits_inventory_hud_movement_and_latency() {
     assert!(receiver.is_empty());
 }
 
+/// A retained terrain prefix is inspected once per drain, even across a full light burst.
+#[test]
+fn bypassing_moves_do_not_rescan_the_reserved_terrain_prefix() {
+    const BLOCKED: u64 = 128;
+    let (mut stream, full) = full_stream();
+    let first = full + 1;
+    let last_chunk = full + BLOCKED;
+    let last_move = last_chunk + MAX_ADMITTED_WORLD_EVENTS as u64;
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(client_session::WORLD_EVENT_CAPACITY);
+    let mut pending = VecDeque::new();
+    for sequence in first..=last_chunk {
+        let chunk = terrain(sequence as i32);
+        assert!(
+            stream
+                .retain_ingress(
+                    sequence,
+                    stream.ingress_footprint(&chunk),
+                    client_session::WORLD_EVENT_CAPACITY
+                )
+                .unwrap()
+        );
+        pending.push_back(event(sequence, chunk));
+    }
+    for sequence in last_chunk + 1..=last_move {
+        sender.try_send(event(sequence, movement())).unwrap();
+    }
+    let barrier = WorldIngress::FastTransferBarrier {
+        session_generation: SessionGeneration::new(1),
+        sequence: protocol::identity::FifoSequence::new(last_move + 1),
+        action_sequence: 7,
+    };
+    sender.try_send(barrier.clone()).unwrap();
+    sender.try_send(event(last_move + 2, movement())).unwrap();
+    let now = Instant::now();
+    let mut drain = WorldIngressDrain::new(now + WORLD_INGRESS_DRAIN_BUDGET);
+    for expected in last_chunk + 1..=last_move {
+        let Some(WorldIngress::Event(next)) = drain
+            .next(&mut receiver, &mut pending, Some(&mut stream), || now)
+            .unwrap()
+        else {
+            panic!("missing bypass at {expected}");
+        };
+        assert_eq!(next.sequence.get(), expected);
+        stream.submit(expected, next.event).unwrap();
+    }
+    assert_eq!(stream.inventory_committed_through(), Some(last_move));
+    for _ in 0..2 {
+        assert!(
+            drain
+                .next(&mut receiver, &mut pending, Some(&mut stream), || now)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(drain.interior_visits <= BLOCKED as usize + MAX_ADMITTED_WORLD_EVENTS);
+    assert_eq!(pending.pop_back(), Some(barrier));
+    assert!(pending.iter().map(sequence).eq(first..=last_chunk));
+    assert_eq!(receiver.len(), 1);
+}
+
 /// Earlier block mutations remain a local-authority fence even during ingress lookahead.
 #[test]
 fn retained_block_mutation_keeps_later_inventory_and_latency_ordered() {
@@ -448,15 +510,16 @@ fn lookahead_deadline_stops_retained_scan_before_later_light_admission() {
 
 /// Light consumer backpressure cannot spend the independent terrain allowance.
 #[test]
-fn full_light_lane_still_admits_terrain_head() {
+fn full_control_queue_still_admits_terrain_head() {
     let mut stream = stream();
-    let full = client_world::ingestion::MAX_ADMITTED_WORLD_EVENTS as u64;
+    let full = client_world::COMMITTED_CONTROL_CAPACITY as u64;
     for sequence in 1..=full {
         stream
             .submit(sequence, WorldEvent::NetworkStackLatency(sequence))
             .unwrap();
     }
-    assert_eq!(stream.light_admission_capacity(), 0);
+    assert_eq!(stream.light_admission_capacity(), MAX_ADMITTED_WORLD_EVENTS);
+    assert!(!stream.can_admit(&WorldEvent::NetworkStackLatency(0)));
     let (sender, mut receiver) = tokio::sync::mpsc::channel(2);
     for sequence in full + 1..=full + 2 {
         sender
@@ -477,22 +540,24 @@ fn full_light_lane_still_admits_terrain_head() {
         assert_eq!(event.sequence.get(), sequence);
         stream.submit(sequence, event.event).unwrap();
     }
-    assert_eq!(stream.light_admission_capacity(), 0);
+    assert_eq!(stream.light_admission_capacity(), MAX_ADMITTED_WORLD_EVENTS);
+    assert!(!stream.can_admit(&WorldEvent::NetworkStackLatency(0)));
     assert!(pending.is_empty());
     assert!(receiver.is_empty());
 }
 
 /// An unreserved light payload stops further reads until consumer fanout releases credit.
 #[test]
-fn full_light_lane_stops_lookahead_then_reserves_credit_when_consumers_drain() {
+fn full_control_queue_stops_at_unreserved_teleport_until_consumers_drain() {
     let (mut stream, terrain_count) = full_stream();
-    let light_count = client_world::ingestion::MAX_ADMITTED_WORLD_EVENTS as u64;
+    let light_count = client_world::COMMITTED_CONTROL_CAPACITY as u64;
     for sequence in terrain_count + 1..=terrain_count + light_count {
         stream
             .submit(sequence, WorldEvent::NetworkStackLatency(sequence))
             .unwrap();
     }
-    assert_eq!(stream.light_admission_capacity(), 0);
+    assert_eq!(stream.light_admission_capacity(), MAX_ADMITTED_WORLD_EVENTS);
+    assert!(!stream.can_admit(&WorldEvent::NetworkStackLatency(0)));
     let full = terrain_count + light_count;
     let (sender, mut receiver) = tokio::sync::mpsc::channel(3);
     sender.try_send(event(full + 1, terrain(1000))).unwrap();
@@ -509,10 +574,11 @@ fn full_light_lane_stops_lookahead_then_reserves_credit_when_consumers_drain() {
         .unwrap();
     sender.try_send(event(full + 3, movement())).unwrap();
     let now = Instant::now();
+    let mut drain = WorldIngressDrain::new(now + WORLD_INGRESS_DRAIN_BUDGET);
     let mut pending = VecDeque::new();
     for _ in 0..2 {
         assert!(
-            WorldIngressDrain::new(now + WORLD_INGRESS_DRAIN_BUDGET)
+            drain
                 .next(&mut receiver, &mut pending, Some(&mut stream), || now)
                 .unwrap()
                 .is_none()
@@ -521,7 +587,7 @@ fn full_light_lane_stops_lookahead_then_reserves_credit_when_consumers_drain() {
         assert_eq!(receiver.len(), 1);
     }
     assert_eq!(stream.take_committed_controls().len(), light_count as usize);
-    let Some(WorldIngress::Event(event)) = WorldIngressDrain::new(now + WORLD_INGRESS_DRAIN_BUDGET)
+    let Some(WorldIngress::Event(event)) = drain
         .next(&mut receiver, &mut pending, Some(&mut stream), || now)
         .unwrap()
     else {
@@ -529,7 +595,10 @@ fn full_light_lane_stops_lookahead_then_reserves_credit_when_consumers_drain() {
     };
     assert_eq!(event.sequence.get(), full + 3);
     stream.submit(event.sequence.get(), event.event).unwrap();
-    assert_eq!(stream.light_admission_capacity(), light_count as usize - 2);
+    assert_eq!(
+        stream.light_admission_capacity(),
+        MAX_ADMITTED_WORLD_EVENTS - 2
+    );
     assert!(stream.take_committed_controls().is_empty());
     assert_eq!(pending.len(), 2);
     assert!(receiver.is_empty());
@@ -585,7 +654,7 @@ fn retained_light_and_mutation_keep_later_latency_and_movement_ordered() {
 /// A retained head spends its own light slot, including when that head ends a session.
 #[test]
 fn retained_light_head_spends_its_reserved_credit_when_lane_is_full() {
-    let full = client_world::ingestion::MAX_ADMITTED_WORLD_EVENTS as u64;
+    let full = MAX_ADMITTED_WORLD_EVENTS as u64;
     for transfer in [false, true] {
         let mut stream = stream();
         let ingress = if transfer {

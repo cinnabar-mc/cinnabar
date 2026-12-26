@@ -85,10 +85,10 @@ impl WorldAuthority {
             }
             WorldEvent::WorldClocks(updates) => {
                 let sequence = sequence.expect("sequenced world clocks commit through submit");
-                for update in updates {
-                    self.push_committed_control(CommittedControlEvent::WorldClocks {
+                if !updates.is_empty() {
+                    self.push_control(QueuedControl::Clocks {
                         sequence,
-                        update,
+                        updates: updates.into(),
                     });
                 }
             }
@@ -138,13 +138,11 @@ impl WorldAuthority {
                 }
             }
             WorldEvent::PrimitiveShapes(event) => {
-                assert!(
-                    self.committed.committed_primitive_shapes.len() < MAX_ADMITTED_WORLD_EVENTS
-                );
+                assert!(self.committed.committed_primitive_shapes.len() < WORLD_EVENT_CAPACITY);
                 self.committed.committed_primitive_shapes.push_back(event);
             }
             WorldEvent::ItemCooldown(event) => {
-                assert!(self.committed.committed_item_cooldowns.len() < MAX_ADMITTED_WORLD_EVENTS);
+                assert!(self.committed.committed_item_cooldowns.len() < WORLD_EVENT_CAPACITY);
                 self.committed.committed_item_cooldowns.push_back(event);
             }
             WorldEvent::Camera(protocol::CameraEvent::InputLocks(locks)) => {
@@ -650,6 +648,11 @@ impl WorldAuthority {
 
     /// Retains a committed control within its admission-backed queue bound.
     pub fn push_committed_control(&mut self, event: CommittedControlEvent) {
+        self.push_control(QueuedControl::Single(event));
+    }
+
+    /// Each entry holds one control or one complete clock packet.
+    fn push_control(&mut self, event: QueuedControl) {
         assert!(
             self.committed.committed_controls.len() < COMMITTED_CONTROL_CAPACITY,
             "control admission invariant exceeded bounded commit-delta capacity"

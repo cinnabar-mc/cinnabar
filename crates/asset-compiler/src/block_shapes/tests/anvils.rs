@@ -1,4 +1,4 @@
-use super::{compile, fixture};
+use super::{UNIT, compile, fixture};
 use assets::block_shapes::ShapeBox;
 use assets::facts::shape::ShapeTraits;
 
@@ -32,7 +32,7 @@ fn anvil_selection_uses_the_directional_outline_for_every_state() {
             record.canonical_state
         );
         assert_eq!(shapes.outline, Some(expected));
-        assert_eq!(shapes.actor_visual, Some(expected));
+        assert_eq!(shapes.actor_visual, Some(UNIT));
         assert_eq!(output.boxes, input.boxes);
         directions.insert(direction);
         checked += 1;

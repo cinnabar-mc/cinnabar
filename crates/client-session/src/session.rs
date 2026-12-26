@@ -22,8 +22,8 @@ use tokio::sync::{mpsc, watch};
 use crate::SessionTrace;
 use protocol::{BatchSendError, FastTransferAction, InteractionPacketGuard, PhysicsSendIdentity};
 
-/// Holds a frame's light burst; terrain admission, not this bound, paces chunk ingress.
-pub const WORLD_EVENT_CAPACITY: usize = 256;
+/// Hold one burst, matching the space available to each world consumer.
+pub const WORLD_EVENT_CAPACITY: usize = protocol::WORLD_EVENT_CAPACITY;
 /// Bounds queued controls; send receipts wait here until the frame drains them.
 pub const CONTROL_EVENT_CAPACITY: usize = 64;
 const COMMAND_CAPACITY: usize = 64;

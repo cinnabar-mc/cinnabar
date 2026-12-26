@@ -98,7 +98,8 @@ pub(super) fn visual(
         )
         || (record.traits.contains(BlockTraits::PORTAL)
             && !record.traits.contains(BlockTraits::END_PORTAL))
-        || shapes.intersects(ShapeTraits::CHORUS_PLANT | ShapeTraits::PISTON_ARM))
+        || shapes
+            .intersects(ShapeTraits::ANVIL | ShapeTraits::CHORUS_PLANT | ShapeTraits::PISTON_ARM))
     {
         return Some(super::UNIT);
     }

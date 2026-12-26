@@ -9,8 +9,10 @@ pub const SHADOW_VOLUME_TOP_Y: f32 = 0.01;
 pub const SHADOW_VOLUME_TOP_RADIUS: f32 = 0.75;
 pub const SHADOW_VOLUME_BOTTOM_Y: f32 = -3.0;
 pub const SHADOW_VOLUME_BOTTOM_RADIUS: f32 = 0.25;
+/// The top and bottom rings share their corners with both caps.
+pub const SHADOW_VOLUME_VERTICES: usize = SHADOW_VOLUME_SIDES * 2;
 /// Side quads plus a triangle fan on each cap.
-pub const SHADOW_VOLUME_VERTICES: usize =
+pub const SHADOW_VOLUME_INDICES: usize =
     (SHADOW_VOLUME_SIDES * 2 + (SHADOW_VOLUME_SIDES - 2) * 2) * 3;
 /// Most casters one frame draws; bounded by the tracked actor table.
 pub const MAX_ENTITY_SHADOWS: usize = 8_192;
@@ -95,32 +97,26 @@ fn ring_point(index: usize, top: bool) -> [f32; 3] {
     [cosine * radius, y, -sine * radius]
 }
 
-/// Radius-1 triangle list, wound counter-clockwise seen from outside.
+/// Radius-1 rings and triangles, wound counter-clockwise seen from outside.
 #[must_use]
-pub fn shadow_volume_mesh() -> [[f32; 3]; SHADOW_VOLUME_VERTICES] {
-    let mut triangles = Vec::with_capacity(SHADOW_VOLUME_VERTICES / 3);
-    for side in 0..SHADOW_VOLUME_SIDES {
-        let (low, high) = (ring_point(side, false), ring_point(side + 1, false));
-        let (top_low, top_high) = (ring_point(side, true), ring_point(side + 1, true));
-        triangles.push([low, high, top_high]);
-        triangles.push([low, top_high, top_low]);
-    }
-    for index in 1..SHADOW_VOLUME_SIDES - 1 {
-        let ring = |top| {
-            [
-                ring_point(0, top),
-                ring_point(index, top),
-                ring_point(index + 1, top),
-            ]
+pub fn shadow_volume_mesh() -> (
+    [[f32; 3]; SHADOW_VOLUME_VERTICES],
+    [u16; SHADOW_VOLUME_INDICES],
+) {
+    let vertices = std::array::from_fn(|i| ring_point(i, i >= SHADOW_VOLUME_SIDES));
+    let n = SHADOW_VOLUME_SIDES as u16;
+    let mut indices = [0; SHADOW_VOLUME_INDICES];
+    for (i, pair) in indices.as_chunks_mut::<6>().0.iter_mut().enumerate() {
+        let i = i as u16;
+        *pair = if i < n {
+            let next = (i + 1) % n;
+            [i, next, n + next, i, n + next, n + i]
+        } else {
+            let fan = i - n + 1;
+            [n, n + fan, n + fan + 1, 0, fan + 1, fan]
         };
-        triangles.push(ring(true));
-        let [first, middle, last] = ring(false);
-        triangles.push([first, last, middle]);
     }
-    let corners: Vec<_> = triangles.into_iter().flatten().collect();
-    corners
-        .try_into()
-        .expect("mesh size matches SHADOW_VOLUME_VERTICES")
+    (vertices, indices)
 }
 
 /// Uniform block shared by every shadow in a frame.
@@ -191,20 +187,32 @@ pub fn entity_shadow_colour(sky: [f32; 3], sunrise: [f32; 4]) -> [f32; 4] {
     [r, g, b, 1.0]
 }
 
-/// Pixel rectangle `[x0, y0, x1, y1)` covering every volume inside `viewport` (`[x, y, w, h]`),
-/// or `None` when none reaches it. A volume touching the camera plane covers the viewport.
+/// Replaces `visible` in draw order and returns its scissor [x0, y0, x1, y1).
+/// The matrix projects offsets from the camera, matching the shadow vertex shader.
 #[must_use]
-pub fn shadow_screen_rect(
-    clip_from_world: glam::Mat4,
+pub fn visible_shadows(
+    clip_from_offset: glam::Mat4,
+    camera: glam::Vec3,
     shadows: &[EntityShadow],
     viewport: [u32; 4],
+    visible: &mut Vec<EntityShadow>,
 ) -> Option<[u32; 4]> {
+    use glam::{Vec3, Vec4};
+    visible.clear();
     let [vx, vy, width, height] = viewport.map(|value| value as f32);
     let mut low = [f32::INFINITY; 2];
     let mut high = [f32::NEG_INFINITY; 2];
-    for shadow in shadows {
-        let (min, max) = shadow.bounds();
-        let corners: [glam::Vec4; 8] = std::array::from_fn(|corner| {
+    for &shadow in shadows {
+        let relative = EntityShadow {
+            feet: (Vec3::from(shadow.feet) - camera).to_array(),
+            ..shadow
+        };
+        let (min, max) = relative.bounds();
+        if !crate::actor::cull::clip_may_see_box(clip_from_offset, min.into(), max.into()) {
+            continue;
+        }
+        visible.push(shadow);
+        let corners: [Vec4; 8] = std::array::from_fn(|corner| {
             let pick = |axis: usize| {
                 if corner >> axis & 1 == 0 {
                     min[axis]
@@ -212,25 +220,29 @@ pub fn shadow_screen_rect(
                     max[axis]
                 }
             };
-            clip_from_world * glam::Vec4::new(pick(0), pick(1), pick(2), 1.0)
+            clip_from_offset * Vec4::new(pick(0), pick(1), pick(2), 1.0)
         });
-        let behind = corners
+        // Allow for different multiply-add rounding, including cancellation at a clip plane.
+        let extent = Vec3::from(min).abs().max(Vec3::from(max).abs());
+        let magnitude = clip_from_offset.x_axis.abs() * extent.x
+            + clip_from_offset.y_axis.abs() * extent.y
+            + clip_from_offset.z_axis.abs() * extent.z
+            + clip_from_offset.w_axis.abs();
+        let error = magnitude.max_element().max(1.0) * crate::dropped_item::ROUNDING_ALLOWANCE;
+        if corners
             .iter()
-            .filter(|clip| clip.w.is_nan() || clip.w <= 1.0e-4)
-            .count();
-        if behind == corners.len() {
-            continue;
-        }
-        if behind > 0 {
+            .any(|c| !c.is_finite() || c.w <= error.max(1.0e-4))
+        {
             low = [vx, vy];
             high = [vx + width, vy + height];
-            break;
+            continue;
         }
         for clip in corners {
             let x = vx + (clip.x / clip.w * 0.5 + 0.5) * width;
             let y = vy + (0.5 - clip.y / clip.w * 0.5) * height;
-            low = [low[0].min(x), low[1].min(y)];
-            high = [high[0].max(x), high[1].max(y)];
+            let margin = error / (clip.w - error) * width.max(height);
+            low = [low[0].min(x - margin), low[1].min(y - margin)];
+            high = [high[0].max(x + margin), high[1].max(y + margin)];
         }
     }
     let x0 = low[0].floor().max(vx);

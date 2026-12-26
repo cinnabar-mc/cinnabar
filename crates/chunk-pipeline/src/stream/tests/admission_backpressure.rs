@@ -1,5 +1,4 @@
 use super::*;
-use client_world::ingestion::MAX_ADMITTED_WORLD_EVENTS;
 
 #[test]
 fn undrained_ui_commits_apply_bounded_backpressure_without_panicking() {
@@ -12,7 +11,7 @@ fn undrained_ui_commits_apply_bounded_backpressure_without_panicking() {
         air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         block_network_ids_are_hashes: false,
     });
-    for sequence in 1..=MAX_ADMITTED_WORLD_EVENTS as u64 {
+    for sequence in 1..=COMMITTED_UI_CAPACITY as u64 {
         stream
             .submit(
                 sequence,
@@ -22,14 +21,70 @@ fn undrained_ui_commits_apply_bounded_backpressure_without_panicking() {
     }
 
     assert_eq!(stream.remaining_admission_capacity(), 0);
+    assert!(stream.can_admit(&WorldEvent::NetworkStackLatency(1)));
     assert!(matches!(
         stream.submit(
-            MAX_ADMITTED_WORLD_EVENTS as u64 + 1,
+            COMMITTED_UI_CAPACITY as u64 + 1,
             WorldEvent::Ui(UiEvent::Hud(HudEvent::Health { health: 19 })),
         ),
         Err(WorldStreamError::AdmissionFull { .. })
     ));
-    assert_eq!(stream.take_committed_ui().len(), MAX_ADMITTED_WORLD_EVENTS);
+    assert_eq!(stream.take_committed_ui().len(), COMMITTED_UI_CAPACITY);
+}
+
+/// A blocked dimension change needs all three controls before it can change admission context.
+#[test]
+fn dimension_change_reserves_its_entire_control_batch() {
+    let mut stream = block_entity_visual_stream();
+    let count = client_world::COMMITTED_CONTROL_CAPACITY as u64 - 2;
+    for sequence in 1..=count {
+        stream
+            .submit(sequence, WorldEvent::NetworkStackLatency(sequence))
+            .unwrap();
+    }
+    let change = WorldEvent::ChangeDimension(ChangeDimensionEvent {
+        dimension: 1,
+        ..Default::default()
+    });
+    assert!(!stream.can_admit(&change));
+    assert!(matches!(
+        stream.submit(count + 1, change.clone()),
+        Err(WorldStreamError::AdmissionFull { .. })
+    ));
+    assert_eq!(stream.lane_context().dimension, 0);
+    assert_eq!(stream.take_committed_controls().len() as u64, count);
+    stream.submit(count + 1, change).unwrap();
+    assert_eq!(stream.lane_context().dimension, 1);
+    assert_eq!(stream.take_committed_controls().len(), 3);
+}
+
+/// A held audio event reserves the last sound slot without taking a control slot.
+#[test]
+fn unfinished_sound_reserves_capacity_until_publication() {
+    let mut stream = block_entity_visual_stream();
+    let sound = WorldEvent::Audio(protocol::AudioEvent::Stop(protocol::StopAudioEvent {
+        name: "burst".into(),
+        stop_all_sounds: true,
+        stop_music_legacy: false,
+    }));
+    let last = client_world::COMMITTED_AUDIO_CAPACITY as u64;
+    for sequence in 1..last {
+        stream.submit(sequence, sound.clone()).unwrap();
+    }
+    stream.submit(last + 1, sound.clone()).unwrap();
+    assert!(!stream.can_admit(&sound));
+    assert!(matches!(
+        stream.submit(last + 2, sound.clone()),
+        Err(WorldStreamError::AdmissionFull { .. })
+    ));
+    stream
+        .submit(last, WorldEvent::NetworkStackLatency(1))
+        .unwrap();
+    assert_eq!(stream.committed_sequence(), last + 1);
+    let audio = stream.take_committed_audio();
+    assert_eq!(audio.len() as u64, last);
+    assert_eq!(audio.last().unwrap().sequence, last + 1);
+    assert!(stream.can_admit(&sound));
 }
 
 /// A stationary dirty storm must not grow the mesh scan history without bound.

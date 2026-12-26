@@ -356,7 +356,8 @@ pub(super) fn app_with_noop_render_sub_app() -> App {
     app
 }
 
-fn standalone_actor_shader_source() -> String {
+/// Composes the actor stages with the production storage strides.
+fn standalone_actor_shader_source(definitions: &[&str]) -> String {
     let shader = crate::shader_safety::from_actor_wesl(
         ACTOR_SHADER_SOURCE,
         "actor.wesl",
@@ -366,19 +367,100 @@ fn standalone_actor_shader_source() -> String {
     let bevy::shader::Source::Wesl(source) = shader.source else {
         panic!("actor source is WGSL");
     };
-    shader_source::standalone(&source, &[])
+    shader_source::standalone_prepared(&source, definitions)
 }
 
+/// The fragment reads instance storage through a single flat index in every pipeline.
 #[test]
-fn actor_shader_parses_as_wgsl() {
-    let module = naga::front::wgsl::parse_str(&standalone_actor_shader_source())
-        .expect("actor shader parses");
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    )
-    .validate(&module)
-    .expect("shared fog and native multitexture varyings validate together");
+fn actor_stages_share_a_compact_invariant_interface() {
+    use naga::{Binding, BuiltIn, Interpolation, ShaderStage, TypeInner};
+    let layout = |source: &str, coverage: bool, motion: bool| {
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+        let instances = module
+            .global_variables
+            .iter()
+            .find(|(_, var)| {
+                var.binding
+                    .as_ref()
+                    .is_some_and(|b| b.group == 0 && b.binding == 1)
+            })
+            .unwrap()
+            .0;
+        let mut interface = None;
+        for (i, entry) in module.entry_points.iter().enumerate() {
+            let ty = match entry.stage {
+                ShaderStage::Vertex => entry.function.result.as_ref().unwrap().ty,
+                ShaderStage::Fragment => {
+                    assert!(
+                        !info.get_entry_point(i)[instances].is_empty(),
+                        "{}",
+                        entry.name
+                    );
+                    entry.function.arguments[0].ty
+                }
+                _ => continue,
+            };
+            let TypeInner::Struct { members, .. } = &module.types[ty].inner else {
+                panic!("actor interface must be a struct");
+            };
+            let fields: Vec<_> = members
+                .iter()
+                .map(|member| {
+                    (
+                        member.binding.clone().unwrap(),
+                        module.types[member.ty].inner.clone(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                fields.len(),
+                8 + usize::from(coverage) + 2 * usize::from(motion)
+            );
+            assert!(fields.iter().any(|(binding, _)| matches!(
+                binding,
+                Binding::BuiltIn(BuiltIn::Position { invariant: true })
+            )));
+            for location in [1, 2] {
+                assert!(fields.iter().any(|(binding, ty)| matches!(binding,
+                    Binding::Location { location: slot, interpolation: Some(Interpolation::Flat), .. } if *slot == location
+                ) && *ty == TypeInner::Scalar(naga::Scalar::U32)));
+            }
+            assert_eq!(interface.get_or_insert_with(|| fields.clone()), &fields);
+        }
+        interface.unwrap()
+    };
+    let solid = layout(&shader_source::actor_solid(), true, false);
+    for defines in [
+        &[][..],
+        &["ALPHA_TO_COVERAGE"],
+        &["ACTOR_GAMMA_BLEND"],
+        &["ACTOR_MASK"],
+        &["ACTOR_MASK", "ALPHA_TO_COVERAGE"],
+        &["MASK_BLEND"],
+        &["MASK_DISSOLVE"],
+        &["MASK_DISSOLVE", "MASK_DISSOLVE_MSAA"],
+        &["ACTOR_MOTION"],
+        &["ACTOR_MOTION", "ALPHA_TO_COVERAGE"],
+    ] {
+        let coverage = defines.contains(&"ALPHA_TO_COVERAGE");
+        let motion = defines.contains(&"ACTOR_MOTION");
+        let fields = layout(&standalone_actor_shader_source(defines), coverage, motion);
+        let mut compact = defines.to_vec();
+        compact.push("COMPACT_BONES");
+        assert_eq!(
+            layout(&standalone_actor_shader_source(&compact), coverage, motion),
+            fields
+        );
+        if coverage && !motion {
+            assert_eq!(fields, solid);
+        }
+    }
 }
 
 // A binding the fragment stage reads must be visible to it, or pipeline creation fails validation.
@@ -386,7 +468,7 @@ fn actor_shader_parses_as_wgsl() {
 fn fragment_view_reads_are_visible_to_the_fragment_stage() {
     use bevy::render::render_resource::ShaderStages;
     assert!(crate::shader_test_support::fragment_reads_binding(
-        &standalone_actor_shader_source(),
+        &standalone_actor_shader_source(&[]),
         0,
         0
     ));
@@ -546,7 +628,7 @@ fn pipeline_descriptor_specializes_and_noop_backend_accepts_the_binding_layout()
     let layout = actor_bind_group_layout();
     for (group, layout) in [(0, &layout), (2, &actor_artwork_layout())] {
         crate::shader_test_support::assert_binding_visibility(
-            &standalone_actor_shader_source(),
+            &standalone_actor_shader_source(&[]),
             group,
             layout,
         );
@@ -670,8 +752,9 @@ fn native_color_mask_alpha_controls_dye_not_opacity() {
 
 #[test]
 fn native_multitexture_mixes_rgb_once_without_using_base_alpha_as_coverage() {
-    assert!(
-        ACTOR_SHADER_SOURCE.contains("material_class.z != 0u && all(input.multitexture_layers")
+    assert_eq!(
+        std::mem::offset_of!(render_model::ActorGpuInstance, multitexture_layers) / 4,
+        25
     );
     assert!(ACTOR_SHADER_SOURCE.contains("!color_mask_material && !multitexture_material &&"));
     assert_eq!(

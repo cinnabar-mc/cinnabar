@@ -56,7 +56,7 @@ mod slot_recency;
 pub use slot_recency::FrameSlotRecency;
 
 mod artwork;
-mod cull;
+pub(crate) mod cull;
 pub mod frame;
 mod glint;
 mod material_variants;

@@ -85,6 +85,9 @@ pub use self::requests::{request_sub_chunk_column, request_sub_chunks};
 
 use protocol_ids::LevelEvent;
 
+/// One burst of world events, shared by transport and committed consumer queues.
+pub const WORLD_EVENT_CAPACITY: usize = 256;
+
 /// Client safety limit for block storage layers in update packets.
 pub const MAX_BLOCK_LAYERS: usize = 16;
 

@@ -651,7 +651,115 @@ fn faces(shape: Aabb) -> BoxFaces {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CollisionWorld;
     use world::{BLOCKS_PER_SUB_CHUNK, BlockUpdate, ChunkStore};
+
+    #[global_allocator]
+    static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
+
+    /// Hot sections keep their new faces and cost one lookup each, even across two table grows.
+    #[test]
+    fn edited_mixed_sections_survive_growth_without_repeated_work() {
+        const SECTIONS: usize = INITIAL_SLOTS + 1;
+        const HOT: usize = 16;
+        let (records, physics) = crate::world::tests::compiled_fixture();
+        let mut registry = CollisionRegistry::new();
+        let [air, stone, stairs, fence, bamboo] = [
+            "minecraft:air",
+            "minecraft:stone",
+            "minecraft:oak_stairs",
+            "minecraft:oak_fence",
+            "minecraft:bamboo",
+        ]
+        .map(|name| {
+            let id = records
+                .iter()
+                .find(|r| r.name.as_ref() == name)
+                .unwrap()
+                .sequential_id;
+            let blocks =
+                |n: i32| f64::from(n) / f64::from(assets::block_shapes::COLLISION_UNITS_PER_BLOCK);
+            let boxes = physics.by_sequential_id(id).unwrap().boxes.iter().map(|b| {
+                Aabb::new(
+                    Vec3::new(blocks(b.min_x), blocks(b.min_y), blocks(b.min_z)),
+                    Vec3::new(blocks(b.max_x), blocks(b.max_y), blocks(b.max_z)),
+                )
+            });
+            registry.register(id, boxes).unwrap();
+            id
+        });
+        registry.set_air_runtime_id(air);
+        assert!(registry.set_bamboo_column_offset(bamboo));
+        let sections = [air, fence].map(|below| {
+            let mut ids = [air; BLOCKS_PER_SUB_CHUNK];
+            ids[linear([4, 3, 4])] = below;
+            ids[linear([4, 4, 4])] = stone;
+            ids[linear([5, 4, 4])] = stairs;
+            ids[linear([6, 4, 4])] = stone;
+            SubChunk::from_runtime_ids(&ids)
+        });
+        let key = |i: usize| SubChunkKey::new(0, i as i32, 0, 0);
+        let mut store = ChunkStore::new();
+        for i in 0..SECTIONS {
+            store.mark_sub_chunk_loaded(key(i)).unwrap();
+            store
+                .commit_sub_chunk(key(i), sections[i % 2].clone())
+                .unwrap();
+        }
+        let mut scratch = ParticleCollisionScratch::default();
+        let mut actual = Vec::new();
+        for tick in 0..4 {
+            store.set_simulation_tick(tick).unwrap();
+            let id = if tick.is_multiple_of(2) { air } else { stone };
+            for i in 0..HOT {
+                store
+                    .update_block(key(i), BlockUpdate::new(4, 4, 4, 0, id), air)
+                    .unwrap();
+            }
+            let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+            let cases: Vec<_> = (0..SECTIONS)
+                .map(|i| {
+                    let x = (i as i32 * SIDE) as f32;
+                    let min = [x + 4.125, 4.125, 4.125];
+                    let max = [x + 5.875, 4.875, 4.875];
+                    let corner = |[x, y, z]: [f32; 3]| Vec3::new(x.into(), y.into(), z.into());
+                    let mut expected = Vec::new();
+                    world
+                        .visit_collision_boxes_camera_lenient(
+                            Aabb::new(corner(min), corner(max)),
+                            &mut |b| expected.push(faces(b)),
+                        )
+                        .unwrap();
+                    assert!(!expected.is_empty());
+                    (min, max, expected)
+                })
+                .collect();
+            let (_, _, hot) = &cases[0];
+            assert_eq!(hot.len(), if id == stone { 3 } else { 2 });
+            assert_eq!(cases[1].2.len(), hot.len() + 1);
+            let (next, allocations) = test_alloc::count(|| {
+                let mut scan = scratch.scan(world);
+                for i in (0..SECTIONS).flat_map(|i| [i, i % HOT]) {
+                    let (min, max, expected) = &cases[i];
+                    actual.clear();
+                    scan.collect(*min, *max, &mut actual);
+                    assert_eq!(&actual, expected);
+                    // Only the fence palettes need the row below the two swept cells.
+                    assert_eq!(
+                        scan.cell_reads.take(),
+                        if i.is_multiple_of(2) { 2 } else { 4 }
+                    );
+                }
+                assert_eq!(scan.section_reads, SECTIONS);
+                assert!(scan.probes <= SECTIONS * 2);
+                scan.into_scratch()
+            });
+            if tick > 0 {
+                assert_eq!(allocations, 0);
+            }
+            scratch = next;
+        }
+    }
 
     /// Ordinary terrain stays local even when other palettes can reach across three faces.
     #[test]

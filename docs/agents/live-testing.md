@@ -130,6 +130,33 @@ hardware gets lower resolution or view distance, never permission to stutter.
 For repeatable FPS comparisons of graphics backends, culling modes and DX12 shader compilers,
 use the [renderer matrix](../benchmarks.md#renderer-matrix).
 
+## Deterministic work tests
+
+For a performance, cache or fast-path change, exercise representative production
+inputs and an adversarial workload. Use checked-in registry data where available.
+Drive bounded caches past twice their capacity and revisit hot keys. Mutate
+invalidation-sensitive inputs every tick. Check warm allocations separately.
+
+Match the direct or reference path's output and order. Assert the work saved
+with a counter such as draws, misses, cell reads, evaluations or rebuilds.
+A skipped installed-carrier fixture leaves its acceptance evidence outstanding.
+
+## Performance review
+
+Answer all three questions in the review outcomes.
+
+1. Can direct computation remove the cache or fast path at comparable cost?
+2. What work survives capacity pressure and repeated invalidation? Show a bound
+   on repeated work, including any whole-cache reset.
+3. Which production inputs exercise the optimization, and which measured
+   counter proves the saving while preserving results?
+
+Shader changes and claimed rendering gains require target-hardware A/B evidence.
+Compare each [foliage view](../../tools/localserver/opaque-overdraw.md#hardware-comparison)
+with `--compare --base-binary BASE --head-binary HEAD` for terrain and shaders.
+Use the [FFA crowd](../benchmarks.md#ffa-crowd-scene) for actors. Report each
+scene separately and keep profiling runs separate from throughput measurements.
+
 ## Tracy frame attribution
 
 Tracy is the standard interactive frame/stall trace. `make play TRACY=1` enables

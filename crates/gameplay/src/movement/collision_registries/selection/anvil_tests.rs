@@ -12,6 +12,7 @@ fn anvil_bounds(direction: &str) -> Aabb {
 #[test]
 fn anvil_rays_pass_through_the_inset_strip_and_stop_on_the_body() {
     let fixture = fixture();
+    let mut checked = 0;
     for record in fixture.records.iter().filter(|record| {
         matches!(
             record.name.as_ref(),
@@ -103,5 +104,7 @@ fn anvil_rays_pass_through_the_inset_strip_and_stop_on_the_body() {
             );
             assert_eq!(outline, translated);
         }
+        checked += 1;
     }
+    assert_eq!(checked, 16);
 }

@@ -1,5 +1,4 @@
 use super::*;
-use render_scene::EntityShadowScene;
 
 /// Retains the overlap stencil and bindings for this view's shadow coverage.
 #[derive(Component)]
@@ -8,7 +7,6 @@ pub(crate) struct EntityShadowView {
     pub(super) stencil_view: TextureView,
     pub(super) format: TextureFormat,
     pub(super) pipeline: CachedRenderPipelineId,
-    pub(super) rect: Option<[u32; 4]>,
     pub(super) bind_group: Option<(BindGroupKey, BindGroup)>,
 }
 
@@ -24,10 +22,9 @@ type ShadowViews<'w, 's> = Query<
     's,
     (
         Entity,
-        &'static ExtractedView,
         &'static ViewTarget,
         &'static Msaa,
-        Option<&'static mut EntityShadowView>,
+        Option<&'static EntityShadowView>,
     ),
     With<Camera3d>,
 >;
@@ -35,34 +32,31 @@ type ShadowViews<'w, 's> = Query<
 /// Allocates a stencil only for views containing visible shadow volumes.
 pub(crate) fn prepare_shadow_views(
     mut commands: Commands,
-    scene: Res<EntityShadowScene>,
     device: Res<RenderDevice>,
     cache: Res<PipelineCache>,
     mut gpu: ResMut<EntityShadowGpu>,
-    mut views: ShadowViews,
+    views: ShadowViews,
     mut failed: bevy::prelude::Local<
         crate::gpu_allocation::FailedRequests<(bevy::render::render_resource::Extent3d, u32)>,
     >,
 ) {
     failed.retain(|view| views.contains(view));
-    for (entity, view, target, msaa, state) in &mut views {
-        let clip_from_world = view
-            .clip_from_world
-            .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
-        let rect = shadow_screen_rect(clip_from_world, &scene.0.shadows, view.viewport.to_array());
+    for (entity, target, msaa, state) in &views {
+        if gpu
+            .views
+            .get(&entity)
+            .and_then(|batch| batch.rect)
+            .is_none()
+        {
+            continue;
+        }
         let main = target.main_texture();
         let format = main.format().remove_srgb_suffix();
-        if let Some(mut state) = state {
-            state.rect = rect;
-            if rect.is_none()
-                || (state.stencil.size() == main.size()
-                    && state.format == format
-                    && state.stencil.sample_count() == msaa.samples())
-            {
-                continue;
-            }
-        }
-        if rect.is_none() {
+        if let Some(state) = state
+            && state.stencil.size() == main.size()
+            && state.format == format
+            && state.stencil.sample_count() == msaa.samples()
+        {
             continue;
         }
         let bytes = u64::from(main.width()) * u64::from(main.height()) * u64::from(msaa.samples());
@@ -91,7 +85,6 @@ pub(crate) fn prepare_shadow_views(
             stencil_view,
             format,
             pipeline,
-            rect,
             bind_group: None,
         });
     }
@@ -103,7 +96,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     cache: Res<PipelineCache>,
     gpu: Res<EntityShadowGpu>,
     view_uniforms: Res<ViewUniforms>,
-    mut views: Query<(&mut EntityShadowView, &ViewDepthStencilTexture)>,
+    mut views: Query<(Entity, &mut EntityShadowView, &ViewDepthStencilTexture)>,
 ) {
     let (Some(binding), Some(uniforms)) = (
         view_uniforms.uniforms.binding(),
@@ -111,13 +104,16 @@ pub(crate) fn prepare_shadow_bind_groups(
     ) else {
         return;
     };
-    for (mut state, depth) in &mut views {
-        if state.rect.is_none() || !depth_is_sampleable(depth) {
+    for (entity, mut state, depth) in &mut views {
+        let Some(batch) = gpu.views.get(&entity) else {
+            continue;
+        };
+        if batch.rect.is_none() || !depth_is_sampleable(depth) {
             continue;
         }
         let key = BindGroupKey {
             depth: crate::scene_sampling::view_depth(depth).id(),
-            instances: gpu.instances.id(),
+            instances: batch.instances.id(),
             view_uniforms: uniforms.id(),
         };
         if state
@@ -144,7 +140,7 @@ pub(crate) fn prepare_shadow_bind_groups(
                 },
                 BindGroupEntry {
                     binding: 3,
-                    resource: gpu.instances.as_entire_binding(),
+                    resource: batch.instances.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 4,

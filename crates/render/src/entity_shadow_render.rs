@@ -45,8 +45,8 @@ use bevy::{
     },
 };
 use render_model::{
-    EntityShadow, EntityShadowParams, SHADOW_VOLUME_VERTICES, entity_shadow_colour,
-    shadow_screen_rect, shadow_volume_mesh,
+    EntityShadow, EntityShadowParams, SHADOW_VOLUME_INDICES, entity_shadow_colour,
+    shadow_volume_mesh, visible_shadows,
 };
 
 use {crate::scene_target::SceneTarget, render_scene::SkyKind};
@@ -89,6 +89,7 @@ impl Plugin for EntityShadowRenderPlugin {
                 (
                     prepare_shadow_buffers.in_set(RenderSystems::PrepareResources),
                     prepare_shadow_views
+                        .after(prepare_shadow_buffers)
                         .in_set(RenderSystems::PrepareResources)
                         .after(bevy::render::view::prepare_view_targets)
                         .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
@@ -104,11 +105,18 @@ impl Plugin for EntityShadowRenderPlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 struct EntityShadowSystems;
 
-/// Whether the shadow prepare systems have anything to do: casters to upload and draw, or a
-/// caster list not yet uploaded, such as the empty one that clears the last casters' count and
-/// view rectangles. Without either, the shadow node finds no count and draws nothing.
-fn has_shadow_work(scene: Res<EntityShadowScene>, gpu: Res<EntityShadowGpu>) -> bool {
-    !scene.0.shadows.is_empty() || gpu.count != 0 || gpu.uploaded_revision != Some(scene.0.revision)
+/// Clear stale bindings once and retire idle buffers when their cameras disappear.
+fn has_shadow_work(
+    scene: Res<EntityShadowScene>,
+    gpu: Res<EntityShadowGpu>,
+    views: CasterViews,
+) -> bool {
+    !scene.0.shadows.is_empty()
+        || gpu.params_value.is_none()
+        || gpu
+            .views
+            .iter()
+            .any(|(entity, batch)| !batch.uploaded.is_empty() || !views.contains(*entity))
 }
 
 /// Orders shadows after all opaque terrain and before transparent geometry.
@@ -140,17 +148,18 @@ struct ShadowPassInstalled;
 
 /// Encodes the shadow pass only when casters were uploaded; the pass draws nothing otherwise.
 fn shadows_uploaded(gpu: Option<Res<EntityShadowGpu>>) -> bool {
-    gpu.is_some_and(|gpu| gpu.count != 0)
+    gpu.is_some_and(|gpu| gpu.views.values().any(|batch| batch.rect.is_some()))
 }
 
 /// Only a visible shadow volume with a prepared depth binding can sample this view.
 pub(crate) fn reads_depth(world: &World, view: Entity) -> bool {
     world
         .get::<EntityShadowView>(view)
-        .is_some_and(|state| state.rect.is_some() && state.bind_group.is_some())
+        .is_some_and(|state| state.bind_group.is_some())
         && world
             .get_resource::<EntityShadowGpu>()
-            .is_some_and(|gpu| gpu.count != 0)
+            .and_then(|gpu| gpu.views.get(&view))
+            .is_some_and(|batch| batch.rect.is_some())
 }
 
 mod gpu;

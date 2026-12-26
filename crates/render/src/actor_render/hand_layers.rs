@@ -247,7 +247,7 @@ impl HandLayers {
                 pass.set_render_pipeline(variant);
                 pass.set_bind_group(0, frame, &[view.offset]);
                 pass.set_bind_group(2, group, &[]);
-                pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+                gpu.draw_model(&mut pass, span);
             }
         }
     }

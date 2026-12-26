@@ -44,7 +44,7 @@ fn compare(world: &PaletteWorld<'_>, origin: Vec3, direction: Vec3, target: u32)
 /// Selects the portion outside the owner cell, including a fully retracted piston sleeve.
 #[test]
 fn every_compiled_overhang_matches_the_full_halo() {
-    let (records, physics) = seams::compiled_fixture();
+    let (records, physics) = crate::world::tests::compiled_fixture();
     let mut tested = 0;
     let mut arms = 0;
     let mut grasses = Vec::new();

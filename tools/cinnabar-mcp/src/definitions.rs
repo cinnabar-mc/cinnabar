@@ -36,6 +36,11 @@ pub fn definitions() -> Value {
         "description": "Report the client's log filter as {spec, effective}: spec is the runtime spec last set by log_filter_set (empty when none) and effective is the whole active filter, including the defaults and RUST_LOG.",
         "inputSchema": { "type": "object", "properties": {} }
     });
+    let benchmark_state = json!({
+        "name": "benchmark_state",
+        "description": "Read the effective window, camera, video settings, frame pacing, GPU, build and startup milestones.",
+        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    });
     let crash = json!({
         "name": "crash",
         "description": "Crash the client on purpose to exercise crash capture: panic, access_violation, stack_overflow or abort. The crash monitor writes a crashes/ folder and shows the crash window unless CINNABAR_CRASH_UI=0; the client is gone afterwards.",
@@ -164,6 +169,7 @@ pub fn definitions() -> Value {
             "description": "Position, rotation (Bedrock view angles in degrees: yaw 0 faces +Z/south, +90 faces -X/west; pitch positive looks down, negative up), health, dimension, loaded chunk columns, nearby actors (nearest first), screen stack, menu, sign-in status (signed_in, checking or signed_out), camera and recording status, and game time. aim_forward is the unit forward vector derived from rotation, not the quantized pick ray. view_tilt.pitch_degrees is an additive picture tilt in degrees with pitch positive up, not the camera aim; do not read it as a heading. See docs/reference/angle-conventions.md.",
             "inputSchema": { "type": "object", "properties": {} }
         },
+        benchmark_state,
         {
             "name": "wait_for",
             "description": "Block until a condition holds or timeout_ms (default 60000) passes.",
