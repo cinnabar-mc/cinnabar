@@ -40,9 +40,22 @@ impl<'a> ComponentAssets<'a> {
         Ok(assets)
     }
 
+    /// Reads and validates every asset, leaving only the other sections for compilation.
+    pub(super) fn read(bytes: &'a [u8]) -> Result<Self> {
+        let (mut assets, panel) = Self::scan(bytes)?;
+        assets.panel_bundle = panel.map(PanelSection::validated).transpose()?;
+        Ok(assets)
+    }
+
+    /// Returns the bytes to compile, without reading an embedded panel bundle's contents.
+    pub(super) fn executable(bytes: &'a [u8]) -> Result<Cow<'a, [u8]>> {
+        Ok(Self::scan(bytes)?.0.executable)
+    }
+
     /// Validates singleton top-level assets and excludes only those sections from compilation.
     /// Unknown custom sections remain executable metadata subject to the original byte ceiling.
-    pub(super) fn read(bytes: &'a [u8]) -> Result<Self> {
+    /// A panel bundle is returned unread.
+    fn scan(bytes: &'a [u8]) -> Result<(Self, Option<PanelSection<'a>>)> {
         ensure!(
             bytes.len() <= MAX_COMPONENT_SOURCE_BYTES,
             "component source exceeds byte limit"
@@ -61,8 +74,9 @@ impl<'a> ComponentAssets<'a> {
                 bytes.len() <= MAX_COMPONENT_BYTES,
                 "component exceeds byte limit"
             );
-            return Ok(assets);
+            return Ok((assets, None));
         }
+        let mut panel = None;
         let mut depth = 0usize;
         let mut component = false;
         let mut removed = BTreeSet::new();
@@ -95,23 +109,15 @@ impl<'a> ComponentAssets<'a> {
                     if name == mod_api::PANEL_BUNDLE_SECTION
                         || name == mod_api::COMPRESSED_PANEL_BUNDLE_SECTION
                     {
-                        ensure!(
-                            assets.panel_bundle.is_none(),
-                            "duplicate embedded panel bundle"
-                        );
+                        ensure!(panel.is_none(), "duplicate embedded panel bundle");
                         ensure!(
                             data.len() <= ui::mod_panel::MAX_PANEL_BUNDLE_BYTES,
                             "embedded panel bundle exceeds byte limit"
                         );
-                        let json = if name == mod_api::PANEL_BUNDLE_SECTION {
-                            Cow::Borrowed(data)
-                        } else {
-                            Cow::Owned(decompress_panel_bundle(data)?)
-                        };
-                        let json = std::str::from_utf8(&json)?;
-                        assets.panel_bundle = Some(Arc::new(
-                            PanelBundle::parse(json).map_err(anyhow::Error::msg)?,
-                        ));
+                        panel = Some(PanelSection {
+                            compressed: name == mod_api::COMPRESSED_PANEL_BUNDLE_SECTION,
+                            data,
+                        });
                     } else if name == mod_api::PANEL_FONT_SECTION {
                         ensure!(assets.font.is_none(), "duplicate embedded panel font");
                         ensure!(
@@ -164,7 +170,27 @@ impl<'a> ComponentAssets<'a> {
             assets.executable.len() <= MAX_COMPONENT_BYTES,
             "component exceeds executable byte limit"
         );
-        Ok(assets)
+        Ok((assets, panel))
+    }
+}
+
+/// An embedded panel bundle whose contents have not been read.
+struct PanelSection<'a> {
+    compressed: bool,
+    data: &'a [u8],
+}
+
+impl PanelSection<'_> {
+    /// Decodes the bundle and validates its every route.
+    fn validated(self) -> Result<Arc<ValidPanelBundle>> {
+        let json = if self.compressed {
+            Cow::Owned(decompress_panel_bundle(self.data)?)
+        } else {
+            Cow::Borrowed(self.data)
+        };
+        let json = std::str::from_utf8(&json)?;
+        let bundle = PanelBundle::parse(json).map_err(anyhow::Error::msg)?;
+        Ok(Arc::new(bundle))
     }
 }
 

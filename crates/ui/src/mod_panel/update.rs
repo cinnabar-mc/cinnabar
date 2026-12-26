@@ -1,14 +1,10 @@
 //! Prevalidated local screen catalogs and bounded changes to retained panel values.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::sync::{
-    Mutex, MutexGuard, PoisonError,
-    atomic::{AtomicBool, Ordering},
-};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::{
     Control, MAX_PANEL_CONTROLS, Panel, Surface, SurfaceValue, WidgetColors,
@@ -99,26 +95,13 @@ impl PanelBundle {
         Some(panel)
     }
 
-    /// Parses and validates every route against its declared control schema. Text that already
-    /// passed is only parsed again, so classifying a mod and then loading it validates once.
+    /// Parses and validates every route against its declared control schema.
     pub fn parse(json: &str) -> Result<ValidPanelBundle, String> {
         if json.len() > MAX_PANEL_BUNDLE_BYTES {
             return Err("panel bundle exceeds byte limit".into());
         }
         let bundle: Self = serde_json::from_str(json).map_err(|error| error.to_string())?;
-        let digest = Sha256::digest(json).into();
-        if known_valid().contains(&digest) {
-            return Ok(ValidPanelBundle(bundle));
-        }
-        let bundle = bundle.validated()?;
-        let mut known = known_valid();
-        if !known.contains(&digest) {
-            if known.len() == MAX_KNOWN_VALID {
-                known.pop_front();
-            }
-            known.push_back(digest);
-        }
-        Ok(bundle)
+        bundle.validated()
     }
 
     /// Checks a caller-constructed bundle, reporting its first invalid route in name order.
@@ -171,16 +154,6 @@ impl PanelBundle {
         })?;
         Ok(())
     }
-}
-
-/// Digests kept of bundle texts that passed validation.
-const MAX_KNOWN_VALID: usize = 256;
-
-/// The latest valid bundle texts, oldest first. Validity depends only on the text, and digests
-/// keep no bundle in memory for a mod that is classified but never loaded.
-fn known_valid() -> MutexGuard<'static, VecDeque<[u8; 32]>> {
-    static KNOWN: Mutex<VecDeque<[u8; 32]>> = Mutex::new(VecDeque::new());
-    KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A bundle whose every route passed validation. Only [`PanelBundle::validated`] and

@@ -36,10 +36,12 @@ impl ModHost {
     /// Rejects oversized bytes, invalid imports and incompatible callbacks without running
     /// guest code.
     pub fn validate_component(bytes: &[u8]) -> Result<()> {
-        let assets = ComponentAssets::read(bytes)?;
-        let (engine, _ticker, workers) =
-            execution::engine_with_policy(execution::EnginePolicy::current())?;
-        Instance::check(&engine, workers, &assets.executable)
+        check_executable(&ComponentAssets::read(bytes)?.executable)
+    }
+
+    /// Like [`Self::validate_component`], but leaves the contents of a panel bundle to the load.
+    pub(crate) fn validate_callbacks(bytes: &[u8]) -> Result<()> {
+        check_executable(&ComponentAssets::executable(bytes)?)
     }
 
     /// Loads the package at `dir` with what its manifest asks for granted, plus `extra`: the
@@ -462,6 +464,13 @@ impl ModGrants {
         }
         Ok(())
     }
+}
+
+/// Compiles executable bytes and checks their imports and callbacks without running them.
+fn check_executable(bytes: &[u8]) -> Result<()> {
+    let (engine, _ticker, workers) =
+        execution::engine_with_policy(execution::EnginePolicy::current())?;
+    Instance::check(&engine, workers, bytes)
 }
 
 pub(crate) fn read_settings(path: &Path, grants: &ModGrants) -> Result<String> {

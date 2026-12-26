@@ -88,22 +88,3 @@ fn reload_changes_both_embedded_assets_and_invalid_candidates_keep_previous() {
     assert_eq!(host.panel().unwrap().surface.screen, "Second.root");
     assert_eq!(host.panel_font_source(), Some(b"Second".as_slice()));
 }
-
-/// Classifying a new mod validates its bundle, so admitting the same bytes only parses it.
-#[test]
-fn a_classified_bundle_is_not_validated_again_by_its_load() {
-    let read = |source: &[u8]| {
-        let (bundle, allocations) = test_alloc::measure(|| {
-            crate::component_assets::ComponentAssets::read(source)
-                .unwrap()
-                .panel_bundle
-        });
-        assert!(bundle.is_some());
-        allocations.calls
-    };
-    let source = component("Classified");
-    assert!(crate::is_frame_source(&source));
-    let unseen = read(&component("Unexamined"));
-    let admitted = read(&source);
-    assert!(admitted * 2 < unseen, "{admitted} of {unseen}");
-}

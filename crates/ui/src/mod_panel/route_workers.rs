@@ -8,10 +8,8 @@ use std::sync::{
 /// Helper threads available to every bundle loading at the same time. With one loading thread
 /// they make a quarter of the logical processors, which leaves the rest to frame and world work
 /// during play. Further loads share these helpers instead of adding their own.
-static HELPERS: LazyLock<Helpers> = LazyLock::new(|| {
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    Helpers::new((cores / 4).saturating_sub(1))
-});
+static HELPERS: LazyLock<Helpers> =
+    LazyLock::new(|| Helpers::new((cpu_cores::available() / 4).saturating_sub(1)));
 
 /// Counts the helper threads that no load has claimed.
 struct Helpers(AtomicUsize);
@@ -80,7 +78,7 @@ fn try_map_with<T: Sync, R: Send>(
         }
         finished
     };
-    let mut finished = std::thread::scope(|scope| {
+    let finished = std::thread::scope(|scope| {
         let helpers: Vec<_> = (1..=claim.count)
             .map_while(|index| {
                 std::thread::Builder::new()
@@ -98,6 +96,12 @@ fn try_map_with<T: Sync, R: Send>(
         }
         finished
     });
+    in_route_order(finished)
+}
+
+/// Unwraps indexed results that finished in any order into route order, or returns the error of
+/// the earliest failing route.
+fn in_route_order<R>(mut finished: Vec<(usize, Result<R, String>)>) -> Result<Vec<R>, String> {
     finished.sort_unstable_by_key(|(index, _)| *index);
     finished.into_iter().map(|(_, result)| result).collect()
 }
@@ -105,7 +109,6 @@ fn try_map_with<T: Sync, R: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Barrier;
 
     /// Results keep route order at every helper count, including more helpers than routes.
     #[test]
@@ -122,19 +125,18 @@ mod tests {
         );
     }
 
-    /// The earliest failing route is reported even when a later one fails first.
+    /// Neither the first route to finish nor the first to fail decides the outcome.
     #[test]
-    fn the_first_failing_route_wins() {
-        let later_failed = Barrier::new(2);
-        let result = try_map_with(&Helpers::new(1), &[0, 1], |route| -> Result<(), String> {
-            if *route == 0 {
-                later_failed.wait();
-                return Err("route 0".into());
-            }
-            later_failed.wait();
+    fn results_that_finish_out_of_order_are_reported_in_route_order() {
+        let fail = |route: usize| (route, Err(format!("route {route}")));
+        assert_eq!(
+            in_route_order(vec![(2, Ok('c')), (0, Ok('a')), (1, Ok('b'))]),
+            Ok(vec!['a', 'b', 'c'])
+        );
+        assert_eq!(
+            in_route_order(vec![fail(3), (0, Ok('a')), fail(1), (2, Ok('c'))]),
             Err("route 1".into())
-        });
-        assert_eq!(result, Err("route 0".into()));
+        );
     }
 
     /// A failure stops the remaining routes from being checked.
