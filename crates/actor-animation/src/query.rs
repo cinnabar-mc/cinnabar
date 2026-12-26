@@ -381,7 +381,15 @@ fn number(
             _ => 0.0,
         },
         Q::TextureFrameIndex => texture_frame_index(actor),
-        // Client-derived from the Hurt event; streamed metadata is not authoritative.
+        Q::OverlayAlpha if actor.entity_fact().is_wither() => {
+            let death_ticks = actor.death_ticks();
+            if death_ticks > 0 || actor.is_dead() {
+                wither_death_overlay_alpha(death_ticks)
+            } else {
+                let age = actor.age_ticks().map_or(evaluator.life_tick, u64::from);
+                wither_spawn_overlay_alpha(actor, age)
+            }
+        }
         Q::OverlayAlpha => actor.overlay_alpha(),
         Q::HurtTime => f32::from(actor.hurt_time()),
         // 26.50 returns the signed actor shake counter as float.
@@ -423,11 +431,12 @@ fn number(
             .unwrap_or_else(|| actor.creeper_swell_amount(frame.alpha)),
         Q::SwellAmount => metadata_number(actor, ActorDataKey::Swell.wire_value())
             .map_or(0.0, |swell| (swell / actor.swell_full_ticks()).max(0.0)),
-        // Wither armor shows below half health.
         Q::IsShieldPowered => truth(
-            actor
-                .health()
-                .is_some_and(|health| health.max > 0.0 && health.current <= health.max * 0.5),
+            actor.entity_fact().is_wither()
+                && !matches!(
+                    actor.metadata().get(&ActorDataKey::AerialAttack.wire_value()),
+                    Some(ActorMetadataValue::Short(value)) if *value != 0
+                ),
         ),
         Q::SwimAmount => input.swim_amount,
         // Unsmoothed 0/1 stand-in for the pose blend.
@@ -786,6 +795,18 @@ fn carries_block(actor: &dyn AnimatedActor, context: &ActorTickContext) -> bool 
     context
         .air_block_network_id
         .is_some_and(|air| *runtime_id as u32 != air)
+}
+
+/// Samples the white spawn fade for a living Wither at its completed actor age.
+#[must_use]
+pub fn wither_spawn_overlay_alpha(actor: &dyn AnimatedActor, age_ticks: u64) -> f32 {
+    if metadata_number(actor, ActorDataKey::InvulnerableTicks.wire_value())
+        .is_some_and(|ticks| ticks > 0.0)
+    {
+        (1.0 - age_ticks as f32 * 0.0075).max(0.0)
+    } else {
+        0.0
+    }
 }
 
 fn metadata_number(actor: &dyn AnimatedActor, key: u32) -> Option<f32> {

@@ -638,6 +638,30 @@ summary = "Player death visibility has no acceptance on the original Zeqa scenar
 closes_when = "That scenario passes."
 
 [[gap]]
+id = "actors-wither-death-overlay"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/hurt.rs", "crates/actor-animation/src/query.rs", "crates/client-presentation/src/presentation/combat.rs"]
+summary = "The Wither death overlay curve lacks a version-matched retail capture."
+closes_when = "Matched frames confirm the full death overlay sequence."
+
+[[gap]]
+id = "actors-wither-pack-spawn-overlay"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-presentation/src/presentation/combat.rs"]
+summary = "The Wither spawn fade on a pack body controller without an authored overlay lacks a version-matched retail capture."
+closes_when = "Matched frames confirm the white fade using the same replacement body controller."
+
+[[gap]]
+id = "actors-wither-smoke"
+kind = "defect"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/lifecycle.rs"]
+summary = "The wither lacks the dark smoke visible around its heads in the retail client."
+closes_when = "The particle origins and emission rates match retail before and after the shield activates."
+
+[[gap]]
 id = "actors-potion-swirls"
 kind = "defect"
 gate = "P4.4-LIVE-ACTOR"
@@ -925,8 +949,16 @@ id = "actors-depth-ties"
 kind = "unverified"
 gate = "P4.3-RIGS"
 paths = ["crates/render/src/actor_render.rs"]
-summary = "The first of two layers at one depth stays, which drops a shielded wither's blue layer; flat planes are unverified, and in the first-person hand the later layer wins."
+summary = "Flat planes and equal-depth layer order remain unverified for actors (first layer wins) and first-person hands (last layer wins)."
 closes_when = "A native side-by-side settles each."
+
+[[gap]]
+id = "actors-wither-armor-overlap"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/data/entity-material-states.json"]
+summary = "Equal-depth additive Wither armor passes lack a matched retail capture of their overlapping pixels."
+closes_when = "A matched grounded Wither capture confirms both armor passes where they overlap."
 
 [[gap]]
 id = "actors-bone-selectors"

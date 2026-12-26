@@ -101,11 +101,11 @@ pub struct ActorStatus {
     pub hurt_direction: Option<f32>,
     /// Ticks elapsed since death, saturating at [`DEATH_DURATION_TICKS`].
     pub death_time: u8,
-    /// Signed death ticks for native camera effects, independent of body animation progress.
-    pub(crate) native_death_ticks: i16,
+    /// Full duration since death, including time before the native class was known.
+    pub(super) elapsed_death_ticks: u32,
     /// Whether this death has completed its one-time player visibility transition.
     pub(super) player_death_completed: bool,
-    pub(crate) dragon_death_time: u16,
+    pub(crate) boss_death_time: u16,
     pub(crate) cloud_start_tick: Option<u32>,
     pub(crate) cloud_particles_expired: bool,
     pub dead: bool,
@@ -138,14 +138,14 @@ impl ActorStatus {
     /// Returns the signed death counter sampled by native camera effects.
     #[must_use]
     pub fn native_death_ticks(&self) -> i16 {
-        self.native_death_ticks
+        self.elapsed_death_ticks as i16
     }
 
-    /// Death ticks presented to animations, including the dragon's longer sequence.
+    /// Death ticks presented to animations, including the longer boss sequences.
     #[must_use]
     pub fn death_ticks(&self) -> u16 {
-        if self.dragon_death_time != 0 {
-            self.dragon_death_time
+        if self.boss_death_time != 0 {
+            self.boss_death_time
         } else {
             u16::from(self.death_time)
         }
@@ -182,7 +182,7 @@ impl ActorStatus {
             self.shake_time -= 1;
         }
         if self.dead {
-            self.native_death_ticks = self.native_death_ticks.wrapping_add(1);
+            self.elapsed_death_ticks = self.elapsed_death_ticks.saturating_add(1);
             self.death_time = self.death_time.saturating_add(1).min(DEATH_DURATION_TICKS);
         }
     }
@@ -206,13 +206,28 @@ impl ActorStatus {
         self.hurt_time = 0;
         self.hurt_direction = None;
         self.death_time = 0;
-        self.native_death_ticks = 0;
-        self.dragon_death_time = 0;
+        self.elapsed_death_ticks = 0;
+        self.boss_death_time = 0;
         self.dead = false;
     }
 }
 
 impl ActorSnapshot {
+    /// Advances the ordinary actor clocks and the Wither's longer death animation.
+    pub(super) fn tick_status(&mut self) {
+        self.status.tick();
+        self.sync_wither_death();
+    }
+
+    pub(super) fn sync_wither_death(&mut self) {
+        if self.status.dead && self.entity_fact.is_wither() {
+            self.status.boss_death_time =
+                self.status
+                    .elapsed_death_ticks
+                    .min(u32::from(actor_animation::WITHER_DEATH_TICKS)) as u16;
+        }
+    }
+
     /// Restores depleted health on an alive notice without resetting a living actor's clocks.
     fn apply_spawn_alive(&mut self) {
         if let Some(health) = self.attributes.get_mut(Attribute::Health.wire_name()) {
@@ -324,7 +339,7 @@ impl ActorStore {
                 }
                 if actor.entity_fact.native_class == NativeEntityClass::EnderDragon {
                     actor.status.dead = true;
-                    actor.status.dragon_death_time = 1;
+                    actor.status.boss_death_time = 1;
                 } else if !actor.status.dead {
                     actor.status.die();
                 }
@@ -525,6 +540,9 @@ mod tests {
         }
         assert_eq!(status.native_death_ticks(), 125);
         assert_eq!(status.death_time, DEATH_DURATION_TICKS);
+        status.elapsed_death_ticks = i16::MAX as u32;
+        status.tick();
+        assert_eq!(status.native_death_ticks(), i16::MIN);
         status.revive();
         assert_eq!(status.native_death_ticks(), 0);
         status.die();
