@@ -9,6 +9,7 @@ use assets::EntityRenderMaterial;
 use bevy::prelude::Mut;
 use render_api::{SkinRgba8, render_state::RenderState};
 use render_model::{ActorMaterial, ActorRigGeometrySpan, ActorRigVertexSegments, ResidentSkin};
+use std::mem::size_of_val;
 
 const SIDE: usize = 64;
 const CHART: usize = 8;
@@ -91,12 +92,61 @@ fn players(generation: u64, skins: &[SkinRgba8], model: Vec<ActorRigVertex>) -> 
             ..Default::default()
         })
         .collect();
+    set_model(&mut frame, model);
+    frame
+}
+
+/// Replaces the single shared mesh and its published span.
+fn set_model(frame: &mut ActorRenderFrame, model: Vec<ActorRigVertex>) {
     frame.rig.geometry_spans = Arc::from([ActorRigGeometrySpan {
         first_vertex: 0,
         vertex_count: model.len() as u32,
     }]);
     frame.rig.maximum_vertex_count = model.len() as u32;
     frame.rig.geometry_vertices = ActorRigVertexSegments::from_vertices(model);
+}
+
+/// One native worn mesh per layer of a single rectangular equipment page.
+fn armor(layers: &[[u8; 3]]) -> ActorRenderFrame {
+    let rasters: Vec<_> = layers
+        .iter()
+        .map(|&alphas| {
+            let mut pixels = vec![255; SIDE * SIDE / 2 * 4];
+            for (chart, alpha) in alphas.into_iter().enumerate() {
+                pixels[(chart * CHART + 1) * 4 + 3] = alpha;
+            }
+            render_model::EquipmentRaster {
+                width: SIDE as u16,
+                height: (SIDE / 2) as u16,
+                rgba8: pixels.into(),
+            }
+        })
+        .collect();
+    let (pages, locations) =
+        render_model::ActorArtworkPages::default().with_equipment_rasters(&rasters);
+    let mut frame = publication(1, &vec![0; layers.len()], 1);
+    frame.artwork = Arc::new(pages);
+    frame.instance_pages = locations
+        .iter()
+        .map(|location| location.unwrap().page)
+        .collect();
+    let material = ActorMaterial::default().legacy_worn(false);
+    frame.rig.rasters = Arc::from([material.raster()]);
+    for entry in Arc::make_mut(&mut frame.rig.manifest) {
+        entry.rig = render_model::equipment_rig_id(0);
+    }
+    frame.rig.instances = locations
+        .into_iter()
+        .map(|location| ActorGpuInstance {
+            texture_layer: location.unwrap().layer,
+            material: material.gpu_word(),
+            glint: material.glint.parameters(),
+            uv_anim: render_model::IDENTITY_UV_ANIM,
+            multitexture_layers: [u32::MAX; 2],
+            ..Default::default()
+        })
+        .collect();
+    set_model(&mut frame, quads(1));
     frame
 }
 
@@ -132,7 +182,7 @@ impl Fixture {
         let span = ActorDrawSpan {
             material: instances[0].material,
             raster: frame.rig.rasters[0],
-            page: 0,
+            page: frame.instance_pages[0],
             first: 0,
             count: instances.len() as u32,
             vertex_count: frame.rig.maximum_vertex_count,
@@ -159,6 +209,114 @@ fn opaque_faces_skip_the_alpha_test_and_empty_faces_are_not_drawn() {
     assert!(cutout.is_empty(), "nothing is left for the alpha test");
 }
 
+/// A single hole or partial alpha on every chart keeps a chainmail-like layer alpha tested.
+#[test]
+fn plain_armor_splits_only_fully_opaque_faces_of_the_selected_layer() {
+    let frame = armor(&[[255; 3], [0; 3], [254; 3], [255, 0, 128]]);
+    let mut fixture = Fixture::new();
+    let [solid, cutout] = fixture.prepare(&frame);
+    assert_eq!(solid, [(Some(0..18), 0..1), (Some(18..24), 3..4)]);
+    assert_eq!(cutout, [(None, 1..3), (Some(24..36), 3..4)]);
+    let mut hurt = next(&frame);
+    for instance in Arc::make_mut(&mut hurt.rig.instances) {
+        instance.overlay_rgba8 = render_model::pack_overlay_rgba8([1.0, 0.0, 0.0, 0.4]);
+    }
+    assert_eq!(fixture.prepare(&hurt), [solid, cutout]);
+    assert_eq!(fixture.faces.used, 36, "a flash reuses the same indices");
+}
+
+#[test]
+fn armor_effects_and_custom_materials_keep_their_original_draws() {
+    let frame = armor(&[[255; 3]]);
+    let mut fixture = Fixture::new();
+    let mut splits = |material: ActorMaterial, edit: fn(&mut ActorGpuInstance)| {
+        let mut frame = frame.clone();
+        frame.rig.rasters = Arc::from([material.raster()]);
+        let instance = &mut Arc::make_mut(&mut frame.rig.instances)[0];
+        instance.material = material.gpu_word();
+        instance.glint = material.glint.parameters();
+        edit(instance);
+        fixture.prepare(&frame);
+        fixture.split() == 1
+    };
+    let plain = ActorMaterial::default().legacy_worn(false);
+    assert!(splits(plain, |_| {}));
+    assert!(!splits(plain.legacy_worn(true), |_| {}));
+    assert!(!splits(
+        ActorMaterial {
+            color_mask: true,
+            ..plain
+        },
+        |_| {}
+    ));
+    assert!(!splits(plain, |instance| instance.tint = u32::MAX));
+    assert!(!splits(plain, |instance| instance.glint[5] = 1.0));
+    assert!(!splits(plain, |instance| instance.mask_layers[0] = 0));
+    assert!(!splits(plain, |instance| instance.multitexture_layers[0] = 0));
+    assert!(!splits(plain, |instance| instance.uv_anim[1] = 0.5));
+    for additive in [false, true] {
+        let blend = TestMaterial {
+            alpha_test: true,
+            blend: true,
+            additive,
+            ..Default::default()
+        }
+        .material(EntityRenderMaterial::Default);
+        assert!(super::super::phase::sorted(
+            blend.gpu_word(),
+            &blend.raster()
+        ));
+        assert!(!splits(blend, |_| {}));
+    }
+    for flag in [
+        assets::EntityRenderMaterialState::GLINT,
+        assets::EntityRenderMaterialState::EMISSIVE,
+    ] {
+        let mut changed = frame.clone();
+        Arc::make_mut(&mut changed.rig.instances)[0].material |= flag;
+        assert!(fixture.prepare(&changed)[0].is_empty());
+    }
+    let mut pack = frame.clone();
+    Arc::make_mut(&mut pack.rig.manifest)[0].rig = render_model::pack_equipment_rig_id(0);
+    assert!(fixture.prepare(&pack)[0].is_empty());
+}
+
+/// Source pages may change under the same page, layer and geometry IDs.
+#[test]
+fn armor_indices_require_the_current_full_size_gpu_page() {
+    let mut fixture = Fixture::new();
+    let mut gpu = GpuArtwork::default();
+    let chain = armor(&[[0; 3]]);
+    assert!(gpu.prepare(&chain.artwork, &fixture.device, &fixture.queue));
+    assert!(fixture.prepare(&chain)[0].is_empty());
+    let mut plain = next(&chain);
+    plain.artwork = armor(&[[255; 3]]).artwork;
+    let span = ActorDrawSpan {
+        material: plain.rig.instances[0].material,
+        raster: plain.rig.rasters[0],
+        page: plain.instance_pages[0],
+        first: 0,
+        count: 1,
+        vertex_count: plain.rig.maximum_vertex_count,
+    };
+    assert_eq!(fixture.prepare(&plain)[0], [(Some(0..18), 0..1)]);
+    assert!(
+        !fixture.faces.splits(&span, &gpu),
+        "still drawing chainmail"
+    );
+    assert!(gpu.prepare(&plain.artwork, &fixture.device, &fixture.queue));
+    assert!(fixture.faces.splits(&span, &gpu));
+    let mut reduced = GpuArtwork::default();
+    let _shrink =
+        gpu_allocation::inject(|label, bytes| label == "immutable actor page" && bytes > 4);
+    assert!(reduced.prepare(&plain.artwork, &fixture.device, &fixture.queue));
+    assert!(!fixture.faces.splits(&span, &reduced));
+    assert!(
+        fixture.prepare(&chain)[0].is_empty(),
+        "replacing the opaque layer restores holes"
+    );
+}
+
 #[test]
 fn players_sharing_a_skin_share_its_draws() {
     let (shared, other) = (skin(DRESSED, 0), skin([255, 255, 128], 1));
@@ -166,6 +324,44 @@ fn players_sharing_a_skin_share_its_draws() {
     let [solid, cutout] = Fixture::new().prepare(&frame);
     assert_eq!(solid, [(Some(0..6), 0..2), (Some(12..24), 2..3)]);
     assert_eq!(cutout, [(Some(6..12), 0..2), (Some(24..30), 2..3)]);
+}
+
+/// The index stream must reproduce every vertex byte and the same per-triangle chart bounds.
+#[test]
+fn compact_indices_share_quad_corners_without_changing_vertex_inputs() {
+    let model = quads(1);
+    let sorted = SkinFaces::sort(&model, skin(DRESSED, 0).pixels()).unwrap();
+    let packed = pack_indices(&model, &sorted);
+    let original: Vec<_> = sorted.solid.iter().chain(&sorted.cutout).copied().collect();
+    let bytes = |index: usize| bytemuck::bytes_of(&model[index]);
+    assert_eq!(
+        size_of_val(packed.as_slice()) * 2,
+        size_of_val(original.as_slice())
+    );
+    assert_eq!(packed.iter().collect::<HashSet<_>>().len(), 8);
+    for (&before, &after) in original.iter().zip(&packed) {
+        assert_eq!(bytes(before as usize), bytes(usize::from(after)));
+    }
+    let mut different = model.clone();
+    different[4].back_uv[0] = 0.75;
+    let packed = pack_indices(&different, &sorted);
+    assert_eq!(&packed[..6], &[0, 1, 2, 3, 4, 5], "different back charts");
+    let mut signed = model.clone();
+    signed[3].position[0] = -0.0;
+    let packed = pack_indices(&signed, &sorted);
+    assert_eq!(packed[3], 3, "equal positions can have different bits");
+}
+
+/// An unpaired triangle pads only the upload, never the draw or its neighbor.
+#[test]
+fn odd_triangle_counts_keep_the_next_upload_aligned() {
+    let model = quads(1)[..3].to_vec();
+    let frame = players(1, &[skin([255; 3], 1), skin([255; 3], 2)], model);
+    let mut fixture = Fixture::new();
+    let [solid, cutout] = fixture.prepare(&frame);
+    assert!(cutout.is_empty());
+    assert_eq!(solid, [(Some(0..3), 0..1), (Some(4..7), 1..2)]);
+    assert_eq!(fixture.faces.used, 8);
 }
 
 /// A skin with nothing to gain keeps its instances in the ordinary batch.
@@ -370,7 +566,7 @@ fn only_plain_alpha_tested_skins_are_split() {
     }
 }
 
-/// The pipelines a player's draws use, compiled as loading would have compiled them.
+/// Compiles both prewarmed pipelines for this material.
 fn compile(app: &mut App, material: ActorMaterial) {
     let (word, raster) = (material.gpu_word(), material.raster());
     let world = app.sub_app_mut(RenderApp).world_mut();
@@ -389,6 +585,12 @@ fn compile(app: &mut App, material: ActorMaterial) {
     }
 }
 
+/// Draws recorded by the production render command since the previous call.
+fn drawn(app: &App) -> Vec<(bool, FaceDraw)> {
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    std::mem::take(&mut *gpu.skin_faces.drawn.lock().unwrap())
+}
+
 /// Every opaque face of the span draws before any face that needs the alpha test.
 #[test]
 fn queued_draws_put_opaque_faces_before_cutout_ones() {
@@ -397,10 +599,6 @@ fn queued_draws_put_opaque_faces_before_cutout_ones() {
     let frame = players(1, &skins, quads(1));
     draw_frame(&mut app, &frame);
     compile(&mut app, player_material());
-    let drawn = |app: &App| {
-        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
-        std::mem::take(&mut *gpu.skin_faces.drawn.lock().unwrap())
-    };
     drawn(&app);
     let spans = draw_frame(&mut app, &next(&frame));
     assert_eq!(spans.len(), 1);
@@ -413,6 +611,27 @@ fn queued_draws_put_opaque_faces_before_cutout_ones() {
             (true, (Some(24..30), 2..3)),
             (false, (Some(6..12), 0..1)),
             (false, (Some(30..36), 2..3)),
+        ]
+    );
+}
+
+/// A later piece's solid faces cannot jump ahead of earlier chainmail at the same depth.
+#[test]
+fn queued_worn_armor_draws_opaque_then_cutout_charts() {
+    let mut app = fixture();
+    let frame = armor(&[[0; 3], [255, 0, 254]]);
+    draw_frame(&mut app, &frame);
+    compile(&mut app, ActorMaterial::default().legacy_worn(false));
+    drawn(&app);
+    let spans = draw_frame(&mut app, &next(&frame));
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].page, frame.instance_pages[0]);
+    assert_eq!(
+        drawn(&app),
+        [
+            (false, (None, 0..1)),
+            (true, (Some(0..6), 1..2)),
+            (false, (Some(6..18), 1..2)),
         ]
     );
 }

@@ -318,7 +318,7 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
                 pass.set_bind_group(2, artwork, &[]);
                 bound_page = Some(span.page);
             }
-            let solid = (!SORTED && gpu.skin_faces.splits(span))
+            let solid = (!SORTED && gpu.skin_faces.splits(span, &gpu.artwork))
                 .then(|| crate::actor::material::solid_faces(span.material, &span.raster))
                 .flatten()
                 .and_then(|word| pipeline.draw_variant(*view.2, view.4.hdr, word, span.raster))
