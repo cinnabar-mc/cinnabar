@@ -75,6 +75,18 @@ fn menu_focus_target(region: &HitRegion, hits: &[HitRegion], viewport: Rect) -> 
             })
 }
 
+pub(super) fn hovered_target<'a>(
+    view: &ViewState,
+    hits: &'a [HitRegion],
+    viewport: Rect,
+    action_menu: bool,
+) -> Option<&'a HitRegion> {
+    view.hovered
+        .as_deref()
+        .and_then(|key| hits.iter().find(|region| region.key == key))
+        .filter(|region| !action_menu || menu_focus_target(region, hits, viewport))
+}
+
 /// Follows pointer focus and uses retained focus for the highlight off interactive controls.
 pub(super) fn follow_hover(
     view: &mut ViewState,
@@ -83,11 +95,7 @@ pub(super) fn follow_hover(
     follow_pointer: bool,
     action_menu: bool,
 ) -> bool {
-    let hovered_control = view
-        .hovered
-        .as_deref()
-        .and_then(|key| hits.iter().find(|region| region.key == key))
-        .filter(|region| !action_menu || menu_focus_target(region, hits, viewport));
+    let hovered_control = hovered_target(view, hits, viewport, action_menu);
     let use_focus = view.hovered.is_none()
         || (action_menu
             && !hovered_control

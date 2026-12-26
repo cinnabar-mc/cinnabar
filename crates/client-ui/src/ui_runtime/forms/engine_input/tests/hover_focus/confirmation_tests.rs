@@ -83,6 +83,15 @@ fn restyled_backdrop_presentation(
 
 #[test]
 fn action_menu_confirms_cancel_after_tabbing_to_it() {
+    confirm_cancel_at(UiPoint::new(1.0, 1.0).unwrap());
+}
+
+#[test]
+fn action_menu_keeps_cancel_when_the_pointer_moves_over_blank_space() {
+    confirm_cancel_at(UiPoint::new(27.0, 1.0).unwrap());
+}
+
+fn confirm_cancel_at(confirm_cursor: UiPoint) {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
     let identity = runtime.server_forms().active().unwrap().identity;
@@ -115,6 +124,47 @@ fn action_menu_confirms_cancel_after_tabbing_to_it() {
             .any(|text| text == "Cancel")
     );
     let frame = presentation.form_engine_frame(identity).unwrap();
+    assert!(hit_test(&frame.hits, frame.to_virtual(confirm_cursor)).is_none());
+    assert_eq!(
+        respond(
+            &mut runtime,
+            frame,
+            confirm_cursor,
+            vec![],
+            Some(KeyboardKey::Enter),
+            0.2
+        ),
+        [protocol::modal_form_cancel_response(identity.form_id)]
+    );
+}
+
+#[test]
+fn action_menu_can_return_to_the_same_button_after_moving_over_blank_space() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let mut presentation = backdrop_presentation(["90%", "90%"], "button.menu_exit");
+    pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    let frame = presentation.form_engine_frame(identity).unwrap();
+    let first = frame.hits.iter().find(|hit| hit.name == "first").unwrap();
+    let cursor = UiPoint::new(
+        frame.origin[0] + (first.rect.x + first.rect.w / 2.0) as f32 * frame.scale,
+        frame.origin[1] + (first.rect.y + first.rect.h / 2.0) as f32 * frame.scale,
+    )
+    .unwrap();
+    assert!(
+        respond(
+            &mut runtime,
+            frame,
+            cursor,
+            vec![],
+            Some(KeyboardKey::Tab),
+            0.0
+        )
+        .is_empty()
+    );
+    let outside = UiPoint::new(1.0, 1.0).unwrap();
+    assert!(respond(&mut runtime, frame, outside, vec![], None, 0.1).is_empty());
     assert_eq!(
         respond(
             &mut runtime,
@@ -124,7 +174,10 @@ fn action_menu_confirms_cancel_after_tabbing_to_it() {
             Some(KeyboardKey::Enter),
             0.2
         ),
-        [protocol::modal_form_cancel_response(identity.form_id)]
+        [protocol::modal_form_submit_response(
+            identity.form_id,
+            protocol::ModalFormResponseSelection::ButtonIndex(0)
+        )]
     );
 }
 

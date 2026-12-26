@@ -221,15 +221,13 @@ fn dispatch_frame(
     let mut changed = engine.dispatcher.tick(&frame.hits, &mut engine.view, delta);
     let pointer_acted = primary_active || !input.wheel.is_empty();
     changed |= pointer_acted || !input.typed.is_empty();
-    if let Some(rested) = engine.keyboard_hover
-        && (pointer_acted || pointer_moved(rested, point))
-    {
-        engine.keyboard_hover = None;
-    }
+    let follow_pointer = engine
+        .keyboard_hover
+        .is_none_or(|rested| pointer_acted || pointer_moved(rested, point));
     engine.pointer_at = point;
     let pointer = PointerInput {
         // A pointer resting where it was when the keyboard took focus hovers nothing.
-        point: point.filter(|_| engine.keyboard_hover.is_none()),
+        point: point.filter(|_| follow_pointer),
         held: input.pointer.held,
         mode: if input.touch {
             InputMode::Touch
@@ -242,6 +240,13 @@ fn dispatch_frame(
     let pointed = engine
         .dispatcher
         .pointer(&frame.hits, &mut engine.view, pointer);
+    if engine.keyboard_hover.is_some() && follow_pointer {
+        let keep_focus = action_focus
+            && !pointer_acted
+            && !engine_focus::hovered_target(&engine.view, &frame.hits, viewport, true)
+                .is_some_and(|region| region.takes_focus() || region.widget.hover_without_focus);
+        engine.keyboard_hover = keep_focus.then_some(None);
+    }
     changed |= pointed.pointer_changed;
     events.extend(pointed.events);
     if menu_mode == Some(InputMode::Touch) {
