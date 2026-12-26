@@ -53,7 +53,7 @@ fn take_effects(store: &mut ActorStore) -> Vec<SpawnParticleEffectEvent> {
             let ParticleEvent::Spawn(effect) = event.event else {
                 unreachable!()
             };
-            assert_eq!(i64::from(effect.dimension), i64::from(dimension));
+            assert_eq!(effect.dimension, dimension);
             assert_eq!(effect.actor_unique_id, None);
             assert!(effect.position.iter().all(|value| value.is_finite()));
             effect
@@ -272,13 +272,13 @@ fn wither_particles_follow_the_advertised_base_even_after_spawn() {
         }
         let particles = tick(&mut store);
         assert_eq!(particles.len(), 6, "late registration = {late}");
-        for pair in particles.chunks_exact(2) {
+        for [smoke, swirl] in particles.as_chunks::<2>().0 {
             assert_eq!(
-                pair[0].effect.as_ref(),
+                smoke.effect.as_ref(),
                 ParticleEffect::BasicSmokeParticle.identifier()
             );
             assert_eq!(
-                pair[1].effect.as_ref(),
+                swirl.effect.as_ref(),
                 ParticleEffect::WitherBossInvulnerable.identifier()
             );
         }
