@@ -310,6 +310,21 @@ fn custom_blended_full_blocks_keep_ground_ao_only_for_non_emitters() {
         )
         .unwrap();
         assert_eq!(direct[east], gradient_mesh.model_lighting()[east]);
+        let by_contributor = meshing::bake_template_lighting_for_contributor(
+            &classifier,
+            &runtime,
+            mode,
+            &neighbourhood,
+            &gradient,
+            meshing::TemplateContributor::Block {
+                block: [8, 8, 8],
+                network_value: id,
+                rotation: 0,
+            },
+            template,
+        )
+        .unwrap();
+        assert_eq!(by_contributor[east], gradient_mesh.model_lighting()[east]);
         direct[east].samples()
     });
     let block_light = ordinary.map(|sample| sample & 0xf);

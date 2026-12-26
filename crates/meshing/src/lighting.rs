@@ -94,9 +94,10 @@ pub fn bake_quad_lighting(
 }
 
 /// Bakes one face sidecar from solved block/sky light and geometric AO.
-/// A position array uses authored corner shading, including at coordinates shared with a cube.
-/// Pass [`QuadGeometry::Stored`] to skip corner AO on a stored emitting cube face that has no
-/// coincident stored model face. Both use the primary surface's emission coefficient.
+/// A position array resolves a stored face. An unambiguous stored cube face skips corner AO
+/// when emitting, and a coincident stored model keeps corner AO. Both use the primary surface's
+/// emission coefficient. Pass [`QuadGeometry::Authored`] for faces supplied outside block
+/// storage, where the corners can be identical to a stored cube face.
 /// Use [`bake_template_lighting_for_contributor`] for a specific model or overlay and
 /// [`bake_cube_face_lighting_with_sampler`] for a cube sharing a face with a model.
 #[must_use]

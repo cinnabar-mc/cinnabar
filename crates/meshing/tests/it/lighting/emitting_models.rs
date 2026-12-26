@@ -189,8 +189,11 @@ fn external_cell_overlay_keeps_corner_ao_over_an_emitting_cube() {
                 side.positions,
             ),
         ),
-        (default, sampled),
-        "legacy position arrays preserve the authored face's corner AO"
+        (
+            PackedQuadLighting::new([0x08f0; 4]),
+            PackedQuadLighting::new([0x0849; 4]),
+        ),
+        "the same corners resolve to the stored cube without an authored source"
     );
 }
 
