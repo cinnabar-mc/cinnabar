@@ -732,3 +732,29 @@ fn a_swim_restarts_in_shallow_water_while_the_head_is_still_low() {
         sim::MovementMode::Swimming
     );
 }
+
+/// Sneaking stops slowing the player on the very tick that starts in water, and slows again on
+/// the first one that starts dry, as recorded from a retail client while a pool fills and drains.
+#[test]
+fn a_sneaking_player_is_slowed_only_on_ticks_that_start_dry() {
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, 2.620_01, 6.0], 100, true);
+    let input = MovementInput {
+        forward: 1.0,
+        sneaking: true,
+        movement_speed: Some(0.1),
+        ..MovementInput::default()
+    };
+    let mut forward = |wet: bool| {
+        let tick = Duration::from_millis(50);
+        let frame = if wet {
+            physics.advance(tick, input, &Shelf)
+        } else {
+            physics.advance(tick, input, &VersionedFloor(1))
+        };
+        assert!(frame.blocked.is_none(), "blocked: {:?}", frame.blocked);
+        frame.samples[0].move_vector[1]
+    };
+    let vectors = [false, false, true, true, false, false].map(&mut forward);
+    assert_eq!(vectors, [0.3, 0.3, 1.0, 1.0, 0.3, 0.3]);
+}

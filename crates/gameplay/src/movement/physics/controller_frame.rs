@@ -191,10 +191,11 @@ impl ControllerFrame {
         input.liquid_flow_enabled = Some(modes.mode() != sim::MovementMode::Flying);
         input.sprinting = modes.replay_sprint_request(self.sprinting_live, self.requested_sprint);
         let previous_modes = *modes;
-        input.pose_speed_factor = Some(modes.pose_speed_factor(
-            self.sneak_override.unwrap_or(self.requested_sneak),
-            environment.in_water,
-        ));
+        input.pose_speed_factor = Some(
+            modes.pose_speed_factor(self.sneak_override.unwrap_or(self.requested_sneak), || {
+                super::advance::starts_in_water(world, state, input, environment.in_water)
+            }),
+        );
         let [move_sideways, move_forward] = input
             .processed_controls()
             .move_vector

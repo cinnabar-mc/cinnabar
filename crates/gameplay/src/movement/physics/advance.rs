@@ -195,10 +195,9 @@ impl LocalPhysicsController {
             let previous_modes = self.modes;
             let previous_speed = movement_speed;
             let mut live_input = None;
-            input.pose_speed_factor = Some(
-                self.modes
-                    .pose_speed_factor(sneak_request, self.last_environment.in_water),
-            );
+            input.pose_speed_factor = Some(self.modes.pose_speed_factor(sneak_request, || {
+                starts_in_water(world, state, &input, self.last_environment.in_water)
+            }));
             let [move_sideways, move_forward] = input
                 .processed_controls()
                 .move_vector
@@ -630,4 +629,17 @@ fn turn(input: &mut MovementInput, context: &mut PhysicsSampleContext, [yaw, pit
     let (yaw_sin, yaw_cos) = yaw.to_radians().sin_cos();
     let (pitch_sin, pitch_cos) = pitch.to_radians().sin_cos();
     context.camera_orientation = [-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos];
+}
+
+/// Whether the body touches water as a tick starts, before it moves or changes its pose.
+/// Unreadable terrain keeps what the previous tick measured.
+pub(super) fn starts_in_water(
+    world: &(impl CollisionWorld + ?Sized),
+    state: &PlayerState,
+    input: &MovementInput,
+    previous: bool,
+) -> bool {
+    let height = input.liquid_contact_height.unwrap_or(sim::PLAYER_HEIGHT);
+    let body = sim::Aabb::player_with_height_at(state.position, height);
+    sim::sample_actor_liquids(world, body).map_or(previous, |(water, _)| water)
 }

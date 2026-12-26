@@ -302,12 +302,16 @@ impl ModeTracker {
     /// Move vector factor for the coming tick, which must be read before `select`.
     ///
     /// Vanilla slows the vector before it updates the pose, so the held control counts at once
-    /// but a finished crouch or crawl still slows one more tick.
-    pub(super) fn pose_speed_factor(&self, sneak_control: bool, in_water: bool) -> f32 {
-        let exempt = matches!(self.mode, MovementMode::Flying | MovementMode::Riding)
-            || self.poses.swimming
-            || in_water;
-        if !exempt && (sneak_control || self.sneaking || self.poses.crawling) {
+    /// but a finished crouch or crawl still slows one more tick. Water exempts from the tick
+    /// that starts in it, so `in_water` is asked only where a pose would slow the player.
+    pub(super) fn pose_speed_factor(
+        &self,
+        sneak_control: bool,
+        in_water: impl FnOnce() -> bool,
+    ) -> f32 {
+        let exempt =
+            matches!(self.mode, MovementMode::Flying | MovementMode::Riding) || self.poses.swimming;
+        if !exempt && (sneak_control || self.sneaking || self.poses.crawling) && !in_water() {
             sim::sneak_factor(self.pose_swift_sneak)
         } else {
             1.0
