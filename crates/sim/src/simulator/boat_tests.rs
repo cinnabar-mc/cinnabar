@@ -395,3 +395,21 @@ fn a_boat_keeps_the_rounding_of_the_box_it_moves() {
     }
     assert!(state.position[0] > 1.0);
 }
+
+/// Vanilla's inputs for a boat dropped into a pool and then rowed. Its wave quickens with speed,
+/// so the bobbing shows any rounding of the wave clock.
+#[test]
+fn a_rowed_boat_bobs_as_vanilla_reported() {
+    let world = Pool {
+        floor_y: 199,
+        surface_y: 203,
+        ..Pool::water()
+    };
+    let mut state = BoatState::at_rest(OAK, [0.5, 203.985_78, 3.5], 0.0);
+    state.velocity[1] = -0.003_592_530_7;
+    state.wave_timer = f64::from(0.05_f32);
+    state = run(&world, state, [0.0; 2], 17);
+    state = run(&world, state, FORWARD, 6);
+    assert_eq!(state.position, [1.620_304_8, 203.934_3, 3.5]);
+    assert_eq!(state.velocity[..2], [0.271_934_63, 0.002_264_654]);
+}

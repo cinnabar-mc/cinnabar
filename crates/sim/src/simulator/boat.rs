@@ -68,7 +68,7 @@ const BASE_BUOYANCY: f32 = 1.0;
 /// Wave height and timer.
 const WAVE_AMPLITUDE: f32 = 0.035;
 const WAVE_SPEED_SCALE: f64 = 30.0;
-const WAVE_TIMER_STEP: f64 = 0.05;
+const WAVE_TIMER_STEP: f64 = 0.05_f32 as f64;
 const BIG_WAVE_PROBABILITY: f32 = 0.03;
 const BIG_WAVE_SPEED: f32 = 10.0;
 
