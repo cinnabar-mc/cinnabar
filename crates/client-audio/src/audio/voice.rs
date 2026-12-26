@@ -5,7 +5,7 @@ use rodio::Source;
 use std::{
     cell::RefCell,
     sync::{
-        Arc, OnceLock, Weak,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
@@ -32,15 +32,16 @@ impl Pcm {
 
 /// The mixer that received the source. Recording ownership ends even if a caller keeps its mixer.
 #[derive(Debug)]
-enum VoiceSink {
-    Hardware(Weak<()>),
-    Capture(Weak<()>),
+struct VoiceSink {
+    slot: Weak<()>,
+    capture: Option<Weak<()>>,
 }
 
 /// Engine-to-mixer control block for one voice.
 #[derive(Debug)]
 pub struct VoiceShared {
-    sink: OnceLock<VoiceSink>,
+    sinks: Mutex<Vec<VoiceSink>>,
+    playback: OnceLock<Weak<Playback>>,
     replacement: OnceLock<Weak<()>>,
     stop: OnceLock<Arc<StopSignal>>,
     cancel: AtomicBool,
@@ -53,7 +54,8 @@ pub struct VoiceShared {
 impl VoiceShared {
     pub fn new(gain: f32, pan: f32, pitch: f32) -> Arc<Self> {
         Arc::new(Self {
-            sink: OnceLock::new(),
+            sinks: Mutex::default(),
+            playback: OnceLock::new(),
             replacement: OnceLock::new(),
             stop: OnceLock::new(),
             cancel: AtomicBool::new(false),
@@ -80,9 +82,26 @@ impl VoiceShared {
         self.done.load(Ordering::Acquire) || (self.cancelled() && !self.on_hardware())
     }
 
-    /// Whether the source belongs to a recording that stopped receiving new sounds.
+    /// A cloned cursor may still be playing elsewhere or waiting for submission.
     pub(super) fn detached_capture(&self) -> bool {
-        matches!(self.sink.get(), Some(VoiceSink::Capture(owner)) if owner.strong_count() == 0)
+        let sinks = self.sinks.lock().unwrap();
+        if sinks.is_empty() {
+            return false;
+        }
+        let mut routed = 0;
+        for sink in sinks.iter().filter(|sink| sink.slot.strong_count() != 0) {
+            if sink
+                .capture
+                .as_ref()
+                .is_none_or(|owner| owner.strong_count() != 0)
+            {
+                return false;
+            }
+            routed += 1;
+        }
+        self.playback
+            .get()
+            .is_none_or(|p| p.strong_count() <= routed)
     }
 
     /// Whether the source still plays on hardware or in the current capture.
@@ -90,26 +109,28 @@ impl VoiceShared {
         !self.cancelled() && !self.finished() && !self.detached_capture()
     }
 
-    /// Associates the submitted source with the destination that consumes it.
+    /// Associates each submitted cursor with its own mixer slot.
     pub(crate) fn submit(&self, capture: Option<&Arc<()>>, slot: &Arc<()>) {
-        let sink = capture.map_or_else(
-            || VoiceSink::Hardware(Arc::downgrade(slot)),
-            |owner| VoiceSink::Capture(Arc::downgrade(owner)),
-        );
-        self.sink.set(sink).expect("a voice is submitted once");
+        let mut sinks = self.sinks.lock().unwrap();
+        sinks.retain(|sink| sink.slot.strong_count() != 0);
+        sinks.push(VoiceSink {
+            slot: Arc::downgrade(slot),
+            capture: capture.map(Arc::downgrade),
+        });
     }
 
-    /// A staged or recorded source never occupies a hardware slot.
     pub(super) fn on_hardware(&self) -> bool {
-        matches!(self.sink.get(), Some(VoiceSink::Hardware(_)))
+        self.hardware_slot().is_some()
     }
 
-    /// Identifies the submitted hardware slot this voice can take over when played directly.
-    pub(super) fn hardware_slot(&self) -> Option<&Weak<()>> {
-        match self.sink.get() {
-            Some(VoiceSink::Hardware(slot)) => Some(slot),
-            _ => self.replacement(),
-        }
+    /// Identifies a submitted hardware slot this voice can take over when played directly.
+    pub(super) fn hardware_slot(&self) -> Option<Weak<()>> {
+        self.sinks
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|sink| sink.capture.is_none() && sink.slot.strong_count() != 0)
+            .map(|sink| sink.slot.clone())
     }
 
     pub(super) fn replace(&self, slot: Weak<()>) {
@@ -153,7 +174,6 @@ pub struct VoiceSource {
     looping: bool,
     gain: f32,
     pending_right: Option<f32>,
-    buffered: bool,
 }
 
 impl VoiceSource {
@@ -171,16 +191,33 @@ impl VoiceSource {
             looping,
             gain,
             pending_right: None,
-            buffered: false,
         }
     }
 
     /// Retains the route and stop controls even when Rodio caches the entire voice.
-    pub fn buffered(mut self) -> BufferedVoice {
-        self.buffered = true;
-        let playback = Arc::new(BufferedPlayback(Arc::clone(&self.shared)));
-        BufferedVoice {
-            samples: Source::buffered(self),
+    pub fn buffered(self) -> BufferedVoice {
+        self.controlled(Source::buffered)
+    }
+
+    /// Keep a short, fully cached loop under engine control.
+    pub fn repeat_infinite(self) -> ControlledSource<rodio::source::Repeat<Self>> {
+        self.controlled(Source::repeat_infinite)
+    }
+
+    /// Place the control outside adapters that can outlive the input samples.
+    pub(crate) fn controlled<S>(self, adapt: impl FnOnce(Self) -> S) -> ControlledSource<S> {
+        let playback = Arc::new(Playback {
+            shared: Arc::clone(&self.shared),
+            outermost: self.shared.playback.get().is_none(),
+        });
+        if playback.outermost {
+            self.shared
+                .playback
+                .set(Arc::downgrade(&playback))
+                .expect("one outer cursor per voice");
+        }
+        ControlledSource {
+            samples: adapt(self),
             playback: Some(playback),
         }
     }
@@ -241,7 +278,7 @@ impl VoiceSource {
 
     /// A buffer can read to EOF before playback begins. Its last cursor reports completion.
     fn finish(&self) {
-        if !self.buffered {
+        if self.shared.playback.get().is_none() {
             self.shared.done.store(true, Ordering::Release);
         }
     }
@@ -306,7 +343,7 @@ pub(crate) fn observe_voices(source: &impl Source<Item = f32>) -> Vec<Arc<VoiceS
 }
 
 fn report_voice(shared: &Arc<VoiceShared>) {
-    if !VOICE_QUERY.is_set() || shared.sink.get().is_some() {
+    if !VOICE_QUERY.is_set() {
         return;
     }
     VOICE_QUERY.with(|voices| {
@@ -317,35 +354,43 @@ fn report_voice(shared: &Arc<VoiceShared>) {
     });
 }
 
-struct BufferedPlayback(Arc<VoiceShared>);
+#[derive(Debug)]
+struct Playback {
+    shared: Arc<VoiceShared>,
+    outermost: bool,
+}
 
-impl Drop for BufferedPlayback {
+impl Drop for Playback {
     fn drop(&mut self) {
-        self.0.done.store(true, Ordering::Release);
-    }
-}
-
-/// A cloneable cursor over Rodio's cached samples with the original voice controls.
-#[derive(Clone)]
-pub struct BufferedVoice {
-    samples: rodio::source::Buffered<VoiceSource>,
-    playback: Option<Arc<BufferedPlayback>>,
-}
-
-impl BufferedVoice {
-    fn report(&self) {
-        if let Some(playback) = &self.playback {
-            report_voice(&playback.0);
+        if self.outermost {
+            self.shared.done.store(true, Ordering::Release);
         }
     }
 }
 
-impl Iterator for BufferedVoice {
+pub type BufferedVoice = ControlledSource<rodio::source::Buffered<VoiceSource>>;
+
+/// A cursor whose route and stop controls outlive any input read ahead by the adapter.
+#[derive(Clone)]
+pub struct ControlledSource<S> {
+    samples: S,
+    playback: Option<Arc<Playback>>,
+}
+
+impl<S> ControlledSource<S> {
+    fn report(&self) {
+        if let Some(playback) = &self.playback {
+            report_voice(&playback.shared);
+        }
+    }
+}
+
+impl<S: Iterator<Item = f32>> Iterator for ControlledSource<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
         let playback = self.playback.as_ref()?;
-        if !playback.0.cancelled()
+        if !playback.shared.cancelled()
             && let Some(sample) = self.samples.next()
         {
             return Some(sample);
@@ -356,11 +401,15 @@ impl Iterator for BufferedVoice {
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.report();
-        self.samples.size_hint()
+        if self.playback.as_ref().is_none_or(|p| p.shared.cancelled()) {
+            (0, Some(0))
+        } else {
+            (0, self.samples.size_hint().1)
+        }
     }
 }
 
-impl Source for BufferedVoice {
+impl<S: Source<Item = f32>> Source for ControlledSource<S> {
     fn current_frame_len(&self) -> Option<usize> {
         self.report();
         self.samples.current_frame_len()

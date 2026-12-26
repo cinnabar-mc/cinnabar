@@ -703,7 +703,10 @@ impl AudioEngine {
             let slot = if victim.shared.cancelled() {
                 None
             } else {
-                victim.shared.hardware_slot().cloned()
+                victim
+                    .shared
+                    .hardware_slot()
+                    .or_else(|| victim.shared.replacement().cloned())
             };
             victim.shared.cancel();
             if reserves_hardware || !victim.shared.on_hardware() {

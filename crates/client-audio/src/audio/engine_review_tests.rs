@@ -645,14 +645,21 @@ fn buffered_loops_release_capture_budget() {
     }
     let sources = engine.pump(None, 0.0, &settings);
     assert_eq!(sources.len(), MAX_VOICES);
-    for source in sources {
-        assert!(device.play_source(source.buffered()));
+    for (i, source) in sources.into_iter().enumerate() {
+        if i % 2 == 0 {
+            assert!(device.play_source(source.buffered()));
+        } else {
+            assert!(device.play_adapted_voice(source, |voice| voice.buffered()));
+        }
     }
     device.stop_capture();
     let _current = device.start_capture();
     engine.enqueue(SoundRequest::new("cue"));
     assert!(previous.next().is_some_and(|v| v > 0.0));
-    assert_eq!(engine.pump(None, 0.0, &settings).len(), 1);
+    for _ in 1..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("cue"));
+    }
+    assert_eq!(engine.pump(None, 0.0, &settings).len(), MAX_VOICES);
 }
 
 #[test]
@@ -807,4 +814,82 @@ fn finished_music_releases_its_category_while_the_mix_continues() {
     assert_eq!(hardware.by_ref().take(20_000).count(), 20_000);
     assert!(!engine.is_playing_category(AudioCategory::Music));
     assert_eq!(hardware.next(), Some(0.0));
+}
+
+#[test]
+fn a_buffered_loop_stays_live_when_a_clone_switches_to_hardware() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
+    let (mut device, mut hardware) = AudioDevice::memory_mixer();
+    let settings = AudioSettings::default();
+    let _previous = device.start_capture();
+    let mut request = SoundRequest::new("high");
+    request.looping = true;
+    engine.enqueue(request);
+    let cursor = engine.pump(None, 0.0, &settings).pop().unwrap().buffered();
+    assert!(device.play_source(cursor.clone()));
+    device.stop_capture();
+    engine.pump(None, 0.0, &settings);
+    assert!(device.play_source(cursor));
+    assert!(hardware.next().is_some_and(|v| v > 0.0));
+    for _ in 1..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("high"));
+    }
+    for source in engine.pump(None, 0.0, &settings) {
+        assert!(device.play_source(source));
+    }
+    let _current = device.start_capture();
+    engine.enqueue(SoundRequest::new("low"));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+}
+
+#[test]
+fn two_delayed_victims_do_not_block_the_last_winner() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("low", "ambient"), ("mid", "player"), ("high", "ui")]);
+    let mut device = AudioDevice::disabled();
+    let mut capture = device.start_capture();
+    let settings = AudioSettings::default();
+    for _ in 1..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("high"));
+    }
+    for source in engine.pump(None, 0.0, &settings) {
+        assert!(device.play_source(source));
+    }
+    for name in ["low", "mid"] {
+        engine.enqueue(SoundRequest::new(name));
+        let source = engine.pump(None, 0.0, &settings).pop().unwrap();
+        assert!(device.play_source(source.delay(std::time::Duration::from_secs(1))));
+    }
+    engine.enqueue(SoundRequest::new("high"));
+    let winner = engine.pump(None, 0.0, &settings).pop().unwrap();
+    assert!(device.play_source(winner));
+    assert!(capture.next().is_some_and(|v| v > 0.0));
+}
+
+#[test]
+fn repeating_adapters_obey_stop_after_the_short_input_ends() {
+    for explicit in [false, true] {
+        use crate::named_audio::AudioDevice;
+
+        let mut engine = engine(&[("cue", "ui")]);
+        let mut device = AudioDevice::disabled();
+        let mut capture = device.start_capture();
+        let settings = AudioSettings::default();
+        engine.enqueue(SoundRequest::new("cue"));
+        let source = engine.pump(None, 0.0, &settings).pop().unwrap();
+        if explicit {
+            assert!(device.play_adapted_voice(source, Source::repeat_infinite));
+        } else {
+            assert!(device.play_source(source.repeat_infinite()));
+        }
+        assert!(capture.next().is_some_and(|v| v > 0.0));
+        assert!(capture.next().is_some_and(|v| v > 0.0));
+        engine.pump(None, 0.0, &settings);
+        assert!(engine.is_playing_category(AudioCategory::Ui));
+        engine.stop_all();
+        assert_eq!(capture.next(), None);
+    }
 }
