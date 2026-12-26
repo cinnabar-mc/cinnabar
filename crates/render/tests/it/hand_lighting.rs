@@ -46,6 +46,7 @@ fn native_hand_samples_preserve_unorm_source_bytes() {
         dimension: wgpu::TextureDimension::D2,
         format: hand_artwork_format(&HandRigLight::default()),
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
     });
     let pixels: Vec<u8> = (0..=255_u16)
@@ -120,6 +121,7 @@ fn translucent_hand_blends_in_gamma_over_existing_scene_bytes() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     gpu.queue.write_texture(
@@ -311,6 +313,7 @@ fn bedrock_and_java_hand_light_normals_and_compose_texture_in_gamma() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
     });
     gpu.queue.write_texture(

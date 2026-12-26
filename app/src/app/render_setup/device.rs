@@ -86,9 +86,6 @@ fn device_requirements(
         }
     }
     use_adapter_texture_limits(&mut limits, &adapter.limits());
-    limits.max_storage_buffers_per_shader_stage = limits
-        .max_storage_buffers_per_shader_stage
-        .min(adapter.limits().max_storage_buffers_per_shader_stage);
     if let Some(disabled) = settings.disabled_features {
         features.remove(disabled);
     }
@@ -96,7 +93,13 @@ fn device_requirements(
     if let Some(constrained) = &settings.constrained_limits {
         limits = limits.or_worse_values_from(constrained);
     }
-    (features, limits)
+    let count = limits
+        .max_storage_buffers_per_shader_stage
+        .min(adapter.limits().max_storage_buffers_per_shader_stage);
+    (
+        features,
+        render::device_settings::with_storage_buffer_limit(limits, count),
+    )
 }
 
 /// Window-sized targets follow the window, which can span monitors beyond the 8192 default, so
@@ -198,6 +201,7 @@ pub(super) async fn request_device(
             label: settings.device_label.as_deref(),
             required_features: features,
             required_limits: limits,
+            default_queue: Default::default(),
             // SAFETY: These are the same experimental features enabled by Bevy's renderer.
             experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
             memory_hints: settings.memory_hints.clone(),

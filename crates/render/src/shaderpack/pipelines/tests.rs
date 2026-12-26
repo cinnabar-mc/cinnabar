@@ -47,7 +47,7 @@ fn every_pack_format_maps_to_a_renderable_format_of_the_same_kind() {
                     "{name} must stay filterable without float32 filtering"
                 );
             }
-            assert!(!mapped.is_srgb(), "pack buffers hold raw values");
+            assert!(!mapped.has_srgb_suffix(), "pack buffers hold raw values");
         }
     }
 }

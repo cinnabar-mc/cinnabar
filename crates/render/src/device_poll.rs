@@ -54,8 +54,12 @@ impl FramesInFlight {
     pub(crate) fn finish_frame(
         &self,
         device: &wgpu::Device,
-        submission: wgpu::SubmissionIndex,
+        submission: Option<wgpu::SubmissionIndex>,
     ) -> Result<wgpu::PollStatus, wgpu::PollError> {
+        // WebGPU can submit work without returning a waitable index.
+        let Some(submission) = submission else {
+            return device.poll(PollType::Poll);
+        };
         let poll = {
             let mut frames = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             frames.push_back(submission);
@@ -247,27 +251,13 @@ pub(crate) fn on_frame_complete(queue: &RenderQueue, callback: impl FnOnce() + S
 /// Reads a reserved queue index with an empty submit; callback registration may reserve one too.
 #[cfg(test)]
 pub(crate) fn submission_marker(queue: &RenderQueue) -> u64 {
-    let index = format!("{:?}", queue.submit([]));
+    let index = format!("{:?}", queue.submit([]).expect("native submission index"));
     index
         .chars()
         .filter(char::is_ascii_digit)
         .collect::<String>()
         .parse()
         .expect("submission index")
-}
-
-/// The index that bounds this frame: its last submission of pending command buffers, which
-/// carries every write staged before it. A frame without one submits an empty batch instead,
-/// which sends the writes staged since the previous submission. An empty submission is a full
-/// driver submission on RADV, so frames that submitted skip it; writes staged after their
-/// submission go out with the next frame's.
-fn frame_submission(
-    queue: &RenderQueue,
-    pending: Option<&mut PendingCommandBuffers>,
-) -> wgpu::SubmissionIndex {
-    pending
-        .and_then(PendingCommandBuffers::take_submission)
-        .unwrap_or_else(|| queue.submit([]))
 }
 
 /// Takes the frame's submission index here, where every submission of the frame is known, and
@@ -287,30 +277,25 @@ pub(crate) fn poll_device(
     submitted_hooks: Res<FrameSubmitted>,
 ) {
     let tail = tail.filter(|_| on_render_thread.is_some());
-    let mut pending = pending.map(ResMut::into_inner);
     // A graph submitted in the frame tail reports its index there, before this poll runs.
     let submitted = pending
-        .as_deref_mut()
+        .map(ResMut::into_inner)
         .and_then(PendingCommandBuffers::take_submission);
-    let tail_submission = tail_submission
-        .filter(|_| tail.is_some() && submitted.is_none())
-        .map(|submission| submission.clone());
-    let submission = match (submitted, &tail_submission) {
-        (Some(index), _) => Some(index),
-        (None, Some(_)) => None,
-        (None, None) => Some(frame_submission(&queue, pending)),
+    // Flush staged writes once if the graph supplied no index. Defer the flush with the graph.
+    let deferred = tail_submission.filter(|_| tail.is_some() && submitted.is_none());
+    let (submission, deferred) = match deferred {
+        Some(state) => (None, Some((state.clone(), queue.clone()))),
+        None => (submitted.or_else(|| queue.submit([])), None),
     };
-    let queue = queue.clone();
     let (device, frames, polls) = (device.wgpu_device().clone(), frames.clone(), polls.clone());
     let submitted_hooks = submitted_hooks.clone();
     let poll = move || {
         #[cfg(feature = "tracy")]
         let _span = bevy::log::info_span!("render.device_poll").entered();
-        let submission = submission.unwrap_or_else(|| {
-            tail_submission
-                .and_then(|submission| submission.take_index())
-                .unwrap_or_else(|| queue.submit([]))
-        });
+        let submission = match deferred {
+            Some((state, queue)) => state.take_index().or_else(|| queue.submit([])),
+            None => submission,
+        };
         submitted_hooks.notify();
         if let Err(error) = frames.finish_frame(&device, submission) {
             warn!(?error, "could not poll the render device");

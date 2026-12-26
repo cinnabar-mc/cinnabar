@@ -190,6 +190,7 @@ fn reconstruct_coverage(
         dimension: TextureDimension::D2,
         format,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let view = resolved.create_view(&default());
@@ -437,6 +438,7 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Bgra8UnormSrgb,
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let target: NormalizedRenderTarget =
@@ -470,6 +472,7 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
                 sorted_camera_index_for_target: 0,
                 exposure: 1.0,
                 hdr: false,
+                tonemap_in_shader: false,
             },
             ExtractedView {
                 retained_view_entity: RetainedViewEntity::new(Entity::PLACEHOLDER.into(), None, 1),
@@ -497,6 +500,68 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
     (owned, view, schedule, RenderAdapter::new(adapter))
 }
 
+/// Only HDR targets can run a separate tonemapping pass.
+#[test]
+fn scene_format_changes_keep_the_tonemapping_path_compatible() {
+    use bevy::render::view::Tonemapping;
+    let (mut world, view, mut schedule) = msaa_view_fixture();
+    for (hdr, method, in_shader) in [
+        (false, Tonemapping::Linear, true),
+        (true, Tonemapping::Linear, false),
+        (false, Tonemapping::None, false),
+    ] {
+        world.get_mut::<ExtractedCamera>(view).unwrap().hdr = hdr;
+        world.entity_mut(view).insert(method);
+        schedule.run(&mut world);
+        assert_eq!(
+            world
+                .get::<ExtractedCamera>(view)
+                .unwrap()
+                .tonemap_in_shader,
+            in_shader
+        );
+    }
+}
+
+/// Deferred acquisition still publishes the current window's negotiated channel order.
+#[test]
+fn native_sdr_scenes_follow_their_window_format() {
+    use bevy::render::view::window::ExtractedWindow;
+    use render_scene::{SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
+
+    let (mut world, view, mut schedule) = msaa_view_fixture();
+    crate::swap_chain::tests::surface::open_window(
+        &mut world,
+        Entity::PLACEHOLDER,
+        [32, 32],
+        || {},
+    );
+    let mut windows = world.query::<&mut ExtractedWindow>();
+    for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Dx12] {
+        world.insert_resource(BgraSceneSamples {
+            backend,
+            flags: wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4,
+        });
+        for (format, hdr, expected) in [
+            (SCENE_BGRA_FORMAT, false, SCENE_BGRA_FORMAT),
+            (SCENE_BGRA_FORMAT, true, SCENE_HDR_FORMAT),
+            (SCENE_COLOR_FORMAT, false, SCENE_COLOR_FORMAT),
+        ] {
+            windows
+                .single_mut(&mut world)
+                .unwrap()
+                .swap_chain_texture_view_format = Some(format);
+            world.get_mut::<ExtractedCamera>(view).unwrap().hdr = hdr;
+            schedule.run(&mut world);
+            assert_eq!(world.get::<SceneTarget>(view).unwrap().format(), expected);
+            assert_eq!(
+                world.get::<ViewTarget>(view).unwrap().main_texture_format(),
+                expected
+            );
+        }
+    }
+}
+
 #[test]
 fn metal_sdr_windows_keep_bgra_across_fifo_and_mailbox_switches() {
     use bevy::render::{texture::OutputColorAttachment, view::ViewTargetAttachments};
@@ -512,9 +577,10 @@ fn metal_sdr_windows_keep_bgra_across_fifo_and_mailbox_switches() {
     let fifo = world.resource::<ViewTargetAttachments>()[&window].clone();
     let pool = SceneTarget::new(world.resource(), size(), SCENE_BGRA_FORMAT, 1).unwrap();
     let mailbox = OutputColorAttachment::new(pool.linear, SCENE_BGRA_FORMAT);
-    world.insert_resource(MetalSceneSamples(
-        wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4,
-    ));
+    world.insert_resource(BgraSceneSamples {
+        backend: wgpu::Backend::Metal,
+        flags: wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4,
+    });
     let mut check = |output: &OutputColorAttachment, msaa: Msaa, hdr, format: TextureFormat| {
         world
             .resource_mut::<ViewTargetAttachments>()
@@ -557,7 +623,7 @@ fn metal_sdr_windows_keep_bgra_across_fifo_and_mailbox_switches() {
     assert!(!check(&mailbox, Msaa::Sample4, true, SCENE_HDR_FORMAT).1);
     assert!(!check(&fifo, Msaa::Sample4, false, SCENE_BGRA_FORMAT).1);
 
-    world.insert_resource(MetalSceneSamples(wgpu::TextureFormatFeatureFlags::empty()));
+    world.resource_mut::<BgraSceneSamples>().flags = wgpu::TextureFormatFeatureFlags::empty();
     schedule.run(&mut world);
     assert_eq!(
         world.get::<SceneTarget>(view).unwrap().format(),
@@ -834,6 +900,7 @@ fn only_plain_sdr_views_with_a_resolve_table_and_ui_output_resolve_lazily() {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
         .create_view(&Default::default());

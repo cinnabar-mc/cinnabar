@@ -53,6 +53,7 @@ fn target(
         dimension: wgpu::TextureDimension::D2,
         format,
         usage,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
@@ -251,6 +252,7 @@ impl ViewTargets {
                         } else {
                             TextureUsages::empty()
                         },
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 });
                 let view = texture.create_view(&Default::default());
@@ -270,6 +272,7 @@ impl ViewTargets {
                         dimension: image.dimension(),
                         format: image.format(),
                         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                        texture_binding_view_dimension: None,
                         view_formats: &[],
                     });
                     let view = texture.create_view(&Default::default());

@@ -50,6 +50,7 @@ fn minified_item_raster(gpu: &Gpu, samples: u32, tint_alpha: f32) -> Vec<u8> {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
         wgpu::util::TextureDataOrder::LayerMajor,
@@ -78,6 +79,7 @@ fn minified_item_raster(gpu: &Gpu, samples: u32, tint_alpha: f32) -> Vec<u8> {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
         .create_view(&Default::default());

@@ -130,17 +130,7 @@ fn unused_artwork_replacements_prewarm_while_late_demand_is_immediate() {
 
 #[test]
 fn replacing_multiple_artwork_pages_keeps_only_one_temporary_texture() {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::NOOP,
-        backend_options: wgpu::BackendOptions {
-            noop: wgpu::NoopBackendOptions::enabled(),
-            ..Default::default()
-        },
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = bevy::tasks::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) =
-        bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
+    let (device, queue) = wgpu::Device::noop(&Default::default());
     let device = RenderDevice::from(device);
     let queue = RenderQueue::new(queue);
     let pages = |marker| {
@@ -153,39 +143,28 @@ fn replacing_multiple_artwork_pages_keeps_only_one_temporary_texture() {
     assert!(gpu.prepare(&pages(1), &device, &queue));
     queue.submit([]);
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    let resident = instance
-        .generate_report()
-        .unwrap()
-        .hub
-        .textures
-        .num_allocated;
-    assert_eq!(resident, 6, "four artwork pages and two glints");
-    let peak = Rc::new(Cell::new(resident));
-    let observed = peak.clone();
+    let next = pages(2);
+    let old = (0..next.pages.len())
+        .map(|index| Arc::downgrade(&gpu.page(index).unwrap()._texture.as_core().unwrap()))
+        .collect::<Vec<_>>();
+    assert!(gpu.glint.texture.is_some() && gpu.item_glint.texture.is_some());
     let attempts = Rc::new(Cell::new(0));
     let counted = attempts.clone();
     let fault = gpu_allocation::inject(move |label, _| {
         if label != "immutable actor page" {
             return false;
         }
+        // Each replacement must release its old texture before the next allocation.
+        let retired = old
+            .iter()
+            .filter(|texture| texture.strong_count() == 0)
+            .count();
+        assert_eq!(retired, counted.get());
         counted.set(counted.get() + 1);
-        let live = instance
-            .generate_report()
-            .unwrap()
-            .hub
-            .textures
-            .num_allocated;
-        observed.set(observed.get().max(live));
-        live > resident + 1
+        false
     });
-    let next = pages(2);
     assert!(gpu.prepare(&next, &device, &queue));
     drop(fault);
-    assert_eq!(
-        peak.get(),
-        resident + 1,
-        "each successful replacement retires its old allocation"
-    );
     assert_eq!(attempts.get(), next.pages.len());
     for (index, source) in next.pages.iter().enumerate() {
         assert!(gpu.page(index).unwrap().source.shares_pixels_with(source));

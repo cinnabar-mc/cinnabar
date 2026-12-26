@@ -63,6 +63,7 @@ impl ResolvedDepth {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING
                         | wgpu::TextureUsages::COPY_SRC,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })?;

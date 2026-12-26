@@ -353,10 +353,13 @@ fn walk(block: &naga::Block, callees: &[Cost], total: &mut Cost) -> Result<(), S
             | Statement::ControlBarrier(_)
             | Statement::MemoryBarrier(_)
             | Statement::WorkGroupUniformLoad { .. }
+            | Statement::DebugPrintf { .. }
+            | Statement::HitObject { .. }
             | Statement::RayQuery { .. }
             | Statement::RayPipelineFunction(_)
             | Statement::CooperativeStore { .. }
             | Statement::SubgroupBallot { .. }
+            | Statement::SubgroupBallotFindBit { .. }
             | Statement::SubgroupGather { .. }
             | Statement::SubgroupCollectiveOperation { .. } => {
                 return Err("shaders may only compute a colour".into());

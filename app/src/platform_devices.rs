@@ -10,7 +10,8 @@ use bevy::{
         keyboard::KeyCode,
         touch::{TouchInput, TouchPhase},
     },
-    prelude::{DetectChanges, IntoScheduleConfigs, Local, PreUpdate, Ref, Res},
+    prelude::{DetectChanges, IntoScheduleConfigs, PreUpdate, Ref, Res},
+    window::Window,
 };
 use bevy::{
     ecs::entity::Entity,
@@ -19,8 +20,8 @@ use bevy::{
         mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel},
     },
     math::Vec2,
-    prelude::{DetectChangesMut, MessageReader, Messages, Query, ResMut, Resource, With},
-    window::{CursorMoved, PrimaryWindow, Window, WindowEvent},
+    prelude::{Local, MessageReader, MessageWriter, Query, ResMut, Resource, With},
+    window::{PrimaryWindow, RawCursorMoved, WindowEvent},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use client_shell::{
@@ -42,7 +43,8 @@ pub(crate) fn configure_android_devices(app: &mut App) {
         .init_resource::<PlatformButtonModifiers>()
         .add_systems(
             PreUpdate,
-            (sync_connected_physical_devices, drain_platform_mouse_events).before(InputSystems),
+            (sync_connected_physical_devices, drain_platform_mouse_events)
+                .before(bevy::window::WindowEventSystems),
         );
 }
 
@@ -253,29 +255,20 @@ pub fn sync_connected_physical_devices(mut devices: ResMut<ConnectedPhysicalDevi
     }
 }
 
-/// Drains platform-queued mouse motion, clicks and scroll wheel events into Bevy input messages.
-///
-/// Runs before `InputSystems`, which rebuild `AccumulatedMouseMotion`, `ButtonInput<MouseButton>`
-/// and `AccumulatedMouseScroll` from those messages each frame.
-#[allow(clippy::too_many_arguments)]
+/// Bevy splits ordered events into typed messages before updating device state.
 pub fn drain_platform_mouse_events(
-    mut motion_messages: ResMut<Messages<MouseMotion>>,
-    mut button_messages: ResMut<Messages<MouseButtonInput>>,
-    mut window_messages: Option<ResMut<Messages<WindowEvent>>>,
-    mut wheel_messages: ResMut<Messages<MouseWheel>>,
-    mut cursor_messages: Option<ResMut<Messages<CursorMoved>>>,
-    mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
+    mut motion_messages: MessageWriter<MouseMotion>,
+    mut ordered: MessageWriter<WindowEvent>,
+    windows: Query<Entity, With<PrimaryWindow>>,
     mut button_modifiers: Option<ResMut<PlatformButtonModifiers>>,
 ) {
     if let Some(button_modifiers) = button_modifiers.as_mut() {
         button_modifiers.0.clear();
     }
-    let mut primary = windows.single_mut().ok();
-    let window = primary
-        .as_ref()
-        .map_or(Entity::PLACEHOLDER, |(entity, _)| *entity);
+    let primary = windows.single().ok();
+    let window = primary.unwrap_or(Entity::PLACEHOLDER);
 
-    // 1. Drain relative mouse motion:
+    // Relative motion has no corresponding cursor position.
     let (dx, dy) = ingress::take_platform_mouse_motion();
     if dx != 0.0 || dy != 0.0 {
         motion_messages.write(MouseMotion {
@@ -283,33 +276,14 @@ pub fn drain_platform_mouse_events(
         });
     }
 
-    // 2. Drain cursor positions, buttons and wheel steps in arrival order, into both the per-kind
-    // messages and the ordered window events that UI and gameplay actions read.
     for event in ingress::take_platform_mouse_events() {
         match event {
             ingress::PlatformMouseEvent::Cursor { x, y } => {
-                let Some((_, window_state)) = primary.as_mut() else {
-                    continue;
-                };
-                let position = Vec2::new(x, y) / window_state.scale_factor();
-                let delta = window_state
-                    .cursor_position()
-                    .map(|previous| position - previous);
-                // Bypassed so the window backend is not asked to warp the platform's own cursor.
-                window_state
-                    .bypass_change_detection()
-                    .set_cursor_position(Some(position));
-                let moved = CursorMoved {
+                let Some(window) = primary else { continue };
+                ordered.write(WindowEvent::CursorMoved(RawCursorMoved {
                     window,
-                    position,
-                    delta,
-                };
-                if let Some(cursor_events) = cursor_messages.as_mut() {
-                    cursor_events.write(moved.clone());
-                }
-                if let Some(window_events) = window_messages.as_mut() {
-                    window_events.write(WindowEvent::CursorMoved(moved));
-                }
+                    physical_position: Vec2::new(x, y).as_dvec2(),
+                }));
             }
             ingress::PlatformMouseEvent::Button(event) => {
                 let Some(button) = ingress::android_button_to_mouse_button(event.button_mask)
@@ -325,15 +299,12 @@ pub fn drain_platform_mouse_events(
                     },
                     window,
                 };
-                button_messages.write(input_event);
-                if let Some(window_events) = window_messages.as_mut() {
-                    window_events.write(WindowEvent::MouseButtonInput(input_event));
-                    if let Some(button_modifiers) = button_modifiers.as_mut() {
-                        button_modifiers.0.push((
-                            input_event,
-                            ingress::android_meta_modifiers(event.meta_state),
-                        ));
-                    }
+                ordered.write(WindowEvent::MouseButtonInput(input_event));
+                if let Some(button_modifiers) = button_modifiers.as_mut() {
+                    button_modifiers.0.push((
+                        input_event,
+                        ingress::android_meta_modifiers(event.meta_state),
+                    ));
                 }
             }
             ingress::PlatformMouseEvent::Wheel(event) => {
@@ -344,10 +315,7 @@ pub fn drain_platform_mouse_events(
                     window,
                     phase: bevy::input::touch::TouchPhase::Moved,
                 };
-                wheel_messages.write(wheel);
-                if let Some(window_events) = window_messages.as_mut() {
-                    window_events.write(WindowEvent::MouseWheel(wheel));
-                }
+                ordered.write(WindowEvent::MouseWheel(wheel));
             }
         }
     }
@@ -365,13 +333,14 @@ pub fn detect_physical_mouse_activity(
     mut window_events: MessageReader<WindowEvent>,
     mut motion: MessageReader<MouseMotion>,
     mut activity: ResMut<PlatformMouseActivity>,
+    mut mouse: Local<client_shell::input_activity::PhysicalMouse>,
 ) {
     let moved = motion
         .read()
         .fold(false, |moved, event| moved | (event.delta != Vec2::ZERO));
-    let window = window_events.read().fold(false, |active, event| {
-        active | client_shell::input_activity::physical_mouse_used(event)
-    });
+    let window = window_events
+        .read()
+        .fold(false, |active, event| active | mouse.used(event));
     activity.0 = moved || window;
 }
 

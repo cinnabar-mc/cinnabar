@@ -230,6 +230,7 @@ fn raster(
             TextureFormat::Rgba8Unorm
         },
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let levels = mips.map_or_else(
@@ -379,6 +380,7 @@ fn font_upload_burst_measurement() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let mut atlas = FontAtlasFrame::default();

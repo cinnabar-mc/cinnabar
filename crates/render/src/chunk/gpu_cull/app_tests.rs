@@ -66,7 +66,8 @@ pub(super) fn render_plugin_with_storage_limit(
         adapter.limits()
     };
     if let Some(storage) = storage_limit {
-        required_limits.max_storage_buffers_per_shader_stage = storage;
+        required_limits =
+            crate::device_settings::with_storage_buffer_limit(required_limits, storage);
     }
     let descriptor = wgpu::DeviceDescriptor {
         required_features,

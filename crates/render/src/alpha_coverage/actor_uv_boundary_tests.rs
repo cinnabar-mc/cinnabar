@@ -365,6 +365,7 @@ fn contour_comparison(gpu: &gpu_snapshot::Gpu) -> Vec<[u8; 4]> {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,

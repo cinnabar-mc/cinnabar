@@ -152,10 +152,10 @@ fn four_buffer_devices_never_prepare_optional_layouts() {
             world.remove_resource::<LoadedShaderPack>();
         }
         let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
-            required_limits: wgpu::Limits {
-                max_storage_buffers_per_shader_stage: 4,
-                ..default()
-            },
+            required_limits: crate::device_settings::with_storage_buffer_limit(
+                Default::default(),
+                4,
+            ),
             ..default()
         });
         world.insert_resource(RenderDevice::from(device));
@@ -203,10 +203,7 @@ fn four_buffer_pack_request_reports_failure_and_keeps_native_rendering() {
     });
     let adapter = bevy::tasks::block_on(instance.request_adapter(&default())).unwrap();
     let (device, queue) = bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 4,
-            ..default()
-        },
+        required_limits: crate::device_settings::with_storage_buffer_limit(Default::default(), 4),
         ..default()
     }))
     .unwrap();

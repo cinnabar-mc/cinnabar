@@ -156,7 +156,7 @@ jobs:
         with:
           # The merge commit's first parent is the base it is compared against.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: rustfmt
       - name: Check formatting
@@ -188,7 +188,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/wgpu_fork_pin.py Cargo.toml
-      - name: Check the Bevy fork pin is on its release branch
+      - name: Check the Bevy fork pin is on its expected branch
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -210,7 +210,7 @@ jobs:
       AFFECTED: ${{ needs.preflight.outputs.names }}
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy
       - name: Restore Rust build cache
@@ -273,7 +273,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: wasm32-unknown-unknown
       - uses: actions/setup-node@v6
@@ -309,7 +309,7 @@ jobs:
           - os: windows-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy
       - name: Restore Rust build cache
@@ -434,7 +434,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy
       - name: Restore Rust build cache
@@ -503,7 +503,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       # Some tests build Rust guests and Go programs.
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@v2
@@ -559,7 +559,7 @@ jobs:
         with:
           # The merge commit's first parent is the base it is compared against.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
       - name: Restore Rust build cache
         id: rust-cache
         uses: ./.github/actions/build-cache
@@ -669,7 +669,7 @@ jobs:
         with:
           language: go
       # The registry and Experience tests build and run these Rust programs.
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         if: runner.os == 'Linux'
         with:
           targets: wasm32-unknown-unknown
@@ -813,7 +813,7 @@ jobs:
         | test(=world_seams::far_from_origin_floors_of_cubes_slabs_and_water_leave_no_seam_pixels)
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy
       - name: Restore Rust build cache

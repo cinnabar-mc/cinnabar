@@ -254,6 +254,7 @@ fn empty_crosshair_hud_and_overlay_composites_match_unmasked_pixels() {
                     dimension: wgpu::TextureDimension::D2,
                     format,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 },
                 wgpu::util::TextureDataOrder::LayerMajor,

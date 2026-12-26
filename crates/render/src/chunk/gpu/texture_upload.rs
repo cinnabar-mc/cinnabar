@@ -284,6 +284,7 @@ pub(in crate::chunk) fn upload_texture_page(
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8UnormSrgb,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[TextureFormat::Rgba8Unorm],
     });
     let queue_upload_bytes = write_texture_mips(texture_array, upload_plans, |plan, bytes| {

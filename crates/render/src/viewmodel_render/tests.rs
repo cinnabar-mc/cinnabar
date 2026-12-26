@@ -654,6 +654,7 @@ fn same_hand_token_reallocates_only_private_depth_when_internal_resolution_chang
         dimension: TextureDimension::D2,
         format: render_scene::SCENE_COLOR_FORMAT,
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let target = RenderTarget::Window(bevy::window::WindowRef::Entity(token.owner))

@@ -96,6 +96,7 @@ mod tests {
             sorted_camera_index_for_target: 0,
             exposure: 1.0,
             hdr: false,
+            tonemap_in_shader: false,
         }
     }
 
@@ -173,6 +174,7 @@ mod tests {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         let output = TextureView::from(texture.create_view(&Default::default()));

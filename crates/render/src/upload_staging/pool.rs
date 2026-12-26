@@ -425,7 +425,10 @@ impl Pool {
                 continue;
             }
             // Unmapping a destroyed buffer raises a validation error, so check it first.
-            let mapped = slot.buffer.slice(..wgpu::MAP_ALIGNMENT).get_mapped_range();
+            let mapped = slot
+                .buffer
+                .slice(..wgpu::MAP_ALIGNMENT)
+                .get_mapped_range_mut();
             if let Some(error) = mapped.err() {
                 self.retire(index, &error);
                 continue;

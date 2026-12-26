@@ -329,7 +329,6 @@ fn menu_first_frame_queues_only_menu_variants_then_warms_the_world() {
             "retained UI damage clear",
             "shared retained UI overlay pipeline",
             "shared retained UI overlay pipeline",
-            "tonemapping pipeline",
         ]
     );
     let before = labels.len();

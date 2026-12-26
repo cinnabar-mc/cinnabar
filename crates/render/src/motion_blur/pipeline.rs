@@ -60,6 +60,7 @@ impl BlurPipeline {
                     dimension: TextureDimension::D2,
                     format: crate::actor_render::motion::MOTION_FORMAT,
                     usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 });
                 let view = texture.create_view(&Default::default());

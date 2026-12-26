@@ -7,7 +7,7 @@ fn erase_keeps_the_draws_vertex_stage_and_rasterization_but_only_writes_depth() 
         for (format, encoded) in render_scene::SCENE_FORMATS.into_iter().flat_map(|format| {
             [(format, false), (format, true)]
                 .into_iter()
-                .filter(|(f, encoded)| !encoded || f.is_srgb())
+                .filter(|(f, encoded)| !encoded || f.has_srgb_suffix())
         }) {
             let draw = specialized_pipeline(hand_rig_layout(), samples, format, encoded);
             let erase = erase_pipeline(draw.clone());
@@ -167,6 +167,7 @@ fn erased_hand_depth_loads_like_a_cleared_attachment() {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     };

@@ -26,6 +26,7 @@ fn custom_label_colour_matches_each_attachment_colour_space() {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
         wgpu::util::TextureDataOrder::LayerMajor,
@@ -115,6 +116,7 @@ fn coplanar_sneaking_shadow_never_rejects_the_following_glyph() {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8Unorm,
         usage: TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let atlas = texture.create_view(&default());

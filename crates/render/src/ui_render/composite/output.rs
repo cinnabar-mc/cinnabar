@@ -135,7 +135,7 @@ pub(crate) fn ui_present(
     // Native composition and the output blit read the resolved scene.
     crate::scene_target::ensure_resolved(world, entity, &mut context);
     if let Some(native) = native {
-        native.present(world, &mut context, output);
+        native.present(world, &mut context, entity, output);
     }
 }
 
@@ -145,6 +145,7 @@ type UiOutputQuery = (
     Option<&'static ExtractedCamera>,
     Option<&'static UiLayerTexture>,
     Option<&'static bevy::render::view::ResolvedCompositingSpace>,
+    Option<&'static bevy::render::view::ViewDisplayTarget>,
     Option<&'static NativeUiTarget>,
 );
 
@@ -159,7 +160,7 @@ fn observe_ui_output(
         >,
     >,
 ) {
-    let (target, _, camera, layer, space, native) = view.into_inner();
+    let (target, _, camera, layer, space, display, native) = view.into_inner();
     let Some(layer) = layer else {
         return;
     };
@@ -199,6 +200,12 @@ fn observe_ui_output(
             blend_state,
             samples: 1,
             source_space: bevy::render::view::ResolvedCompositingSpace::space(space),
+            display_color_space: Some(
+                display
+                    .map(|target| target.0)
+                    .unwrap_or_default()
+                    .color_space,
+            ),
         },
     );
     layer.content_presented.store(

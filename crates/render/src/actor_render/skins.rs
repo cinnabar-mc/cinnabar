@@ -61,6 +61,7 @@ fn skin_array(
                 usage: TextureUsages::TEXTURE_BINDING
                     | TextureUsages::COPY_DST
                     | TextureUsages::COPY_SRC,
+                texture_binding_view_dimension: None,
                 view_formats: raw_views.view_formats(),
             })
         },

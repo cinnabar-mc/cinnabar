@@ -59,7 +59,8 @@ impl HandRigAtlas {
                 dimension: TextureDimension::D2,
                 format,
                 usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                view_formats: if format.is_srgb() {
+                texture_binding_view_dimension: None,
+                view_formats: if format.has_srgb_suffix() {
                     raw_views.view_formats()
                 } else {
                     &[]
@@ -305,7 +306,7 @@ pub(super) fn prepare(
     upload_uniforms(&mut gpu, &uploads, projection, frame.light);
     build_bind_group(&mut gpu, &uploads.device, &cache);
     let gpu = &mut *gpu;
-    let encoded = bindings::hand_uses_encoded_color(&frame.light, !format.is_srgb());
+    let encoded = bindings::hand_uses_encoded_color(&frame.light, !format.has_srgb_suffix());
     let pipelines = |gpu: &mut HandRigGpu, encoded| {
         let layout = &gpu.layout;
         let draw = || specialized_pipeline(layout.clone(), samples, format, encoded);
@@ -440,7 +441,8 @@ pub(super) fn upload_skin(
             dimension: TextureDimension::D2,
             format,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-            view_formats: if format.is_srgb() {
+            texture_binding_view_dimension: None,
+            view_formats: if format.has_srgb_suffix() {
                 gpu.raw_views.view_formats()
             } else {
                 &[]
@@ -554,6 +556,7 @@ pub(super) fn upload_glint(
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8UnormSrgb,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
             view_formats: gpu.raw_views.view_formats(),
         },
         TextureDataOrder::LayerMajor,
@@ -604,6 +607,7 @@ pub(super) fn ensure_depth(
                     dimension: TextureDimension::D2,
                     format: CORE_3D_DEPTH_FORMAT,
                     usage: TextureUsages::RENDER_ATTACHMENT,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })
@@ -933,7 +937,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for HandRigGpu {
         let samples = view.msaa.samples();
         for encoded in [false, true]
             .into_iter()
-            .filter(|encoded| !encoded || view.format.is_srgb())
+            .filter(|encoded| !encoded || view.format.has_srgb_suffix())
         {
             let id = memoized_pipeline(
                 &mut self.pipeline_variants,

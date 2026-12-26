@@ -14,12 +14,12 @@ fork_pin = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(fork_pin)
 
 
-def fixture() -> tuple[dict, dict]:
+def fixture(version: str = "0.20.0") -> tuple[dict, dict]:
     """Return a small consistent manifest and lockfile with two version-matched Bevy crates."""
     rev = "a" * 40
     patches = {name: {"git": fork_pin.FORK_URL, "rev": rev} for name in ("bevy", "bevy_render")}
-    manifest = {"workspace": {"dependencies": {"bevy": {"version": "=0.20.0"}}}, "patch": {"crates-io": patches}}
-    lock = {"package": [{"name": name, "version": "0.20.0", "source": f"git+{fork_pin.FORK_URL}?rev={rev}#{rev}"} for name in patches]}
+    manifest = {"workspace": {"dependencies": {"bevy": {"version": f"={version}"}}}, "patch": {"crates-io": patches}}
+    lock = {"package": [{"name": name, "version": version, "source": f"git+{fork_pin.FORK_URL}?rev={rev}#{rev}"} for name in patches]}
     return manifest, lock
 
 
@@ -28,6 +28,14 @@ class BevyForkPinTests(unittest.TestCase):
         manifest, lock = fixture()
         self.assertEqual(fork_pin.pin(manifest), ("cinnabar-mc/bevy", "a" * 40, "cinnabar-v0.20"))
         fork_pin.check_lock(manifest, lock, "a" * 40)
+
+    def test_development_pin_tracks_main_and_rejects_a_locked_release(self):
+        manifest, lock = fixture("0.20.0-dev")
+        self.assertEqual(fork_pin.pin(manifest), ("cinnabar-mc/bevy", "a" * 40, "cinnabar-main"))
+        fork_pin.check_lock(manifest, lock, "a" * 40)
+        lock["package"][1]["version"] = "0.20.0"
+        with self.assertRaises(ValueError):
+            fork_pin.check_lock(manifest, lock, "a" * 40)
 
     def test_split_revisions_and_short_revisions_are_rejected(self):
         for revision in ("b" * 40, "abc123"):

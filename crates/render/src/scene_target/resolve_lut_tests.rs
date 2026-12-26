@@ -44,6 +44,7 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue, format: TextureFormat) -> Scen
         dimension: wgpu::TextureDimension::D2,
         format: format.remove_srgb_suffix(),
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[format],
     });
     let resolved = gpu.create_texture(&wgpu::TextureDescriptor {
@@ -54,6 +55,7 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue, format: TextureFormat) -> Scen
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let module = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -189,6 +191,7 @@ fn composite(
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let view = output.create_view(&Default::default());
@@ -234,7 +237,7 @@ fn two_sample_fixture(name: &str, format: TextureFormat) -> Option<crate::gpu_sn
 fn fused_composite_matches_resolving_then_compositing() {
     for format in render_scene::SCENE_FORMATS
         .into_iter()
-        .filter(TextureFormat::is_srgb)
+        .filter(TextureFormat::has_srgb_suffix)
     {
         compare_resolve(format);
     }
@@ -271,6 +274,7 @@ fn compare_resolve(format: TextureFormat) {
                 dimension: wgpu::TextureDimension::D2,
                 format: crate::ui_render::composite::UI_LAYER_FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,

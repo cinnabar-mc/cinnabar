@@ -449,7 +449,7 @@ fn publication_invalidation_clears_feedback_view_and_context() {
     assert!(feedback.select(Some(view), Some(measured_context())));
 }
 
-/// Supplies completed decision bytes without an asynchronous GPU map or clock wait.
+/// Supplies read-mapped decisions on the noop device.
 fn mapped_sample(
     device: &RenderDevice,
     view: Entity,
@@ -468,6 +468,11 @@ fn mapped_sample(
         .get_mapped_range_mut()
         .unwrap()
         .copy_from_slice(bytemuck::cast_slice(decisions));
+    buffer.unmap();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, Result::unwrap);
+    device.poll(wgpu::PollType::Poll).unwrap();
     let (context, weights) = work.unzip();
     Sample {
         buffer,

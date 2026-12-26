@@ -45,7 +45,7 @@ pub(crate) fn permits_direct(world: &World, samples: u32, format: wgpu::TextureF
     };
     let ready = |id| cache.get_render_pipeline(id).is_some();
     let encoded = frame.is_some_and(|frame| {
-        super::bindings::hand_uses_encoded_color(&frame.light, !format.is_srgb())
+        super::bindings::hand_uses_encoded_color(&frame.light, !format.has_srgb_suffix())
     });
     frame.is_some_and(|frame| gpu.publication == Some(frame.publication))
         && gpu.pair(samples, format, encoded).0.is_some_and(ready)
@@ -146,7 +146,10 @@ fn draw_rig(
     let resolve_output = msaa == Msaa::Sample2 && scene_target.direct_output().is_some();
     let encoded = !resolve_output
         && gpu.uniforms.as_ref().is_some_and(|(_, light)| {
-            super::bindings::hand_uses_encoded_color(light, !scene_target.format().is_srgb())
+            super::bindings::hand_uses_encoded_color(
+                light,
+                !scene_target.format().has_srgb_suffix(),
+            )
         });
     let (pipeline, erase) = gpu.pair(msaa.samples(), scene_target.format(), encoded);
     let Some(pipeline) = pipeline.and_then(|id| cache.get_render_pipeline(id)) else {

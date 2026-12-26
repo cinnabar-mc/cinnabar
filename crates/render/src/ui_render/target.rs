@@ -8,13 +8,15 @@ use crate::{
     render_scale::{RenderScaleOutput, RenderScaleReserve, RenderScaleUpscaling},
 };
 use bevy::{
-    core_pipeline::blit::{BlitPipeline, BlitPipelineKey},
+    core_pipeline::blit::{BlitPipeline, BlitPipelineKey, DisplayTargetUniform},
     prelude::*,
     render::{
+        extract_component::{ComponentUniforms, DynamicUniformIndex},
         render_resource::*,
         renderer::{RenderContext, RenderDevice},
-        view::{PostProcessWrite, ViewTarget},
+        view::{PostProcessWrite, ViewDisplayTarget, ViewTarget},
     },
+    window::SurfaceColorSpace,
 };
 use render_api::UpscalingMode;
 use std::sync::{
@@ -33,6 +35,8 @@ pub(crate) struct NativeUiTarget {
     available: AtomicBool,
     presented: AtomicBool,
     output_format: TextureFormat,
+    display_color_space: SurfaceColorSpace,
+    display_binding: Mutex<Option<(BufferId, BindGroup)>>,
     sampler: Sampler,
     seed_pipelines: UpscalePipelines,
     present_pipeline: CachedRenderPipelineId,
@@ -46,12 +50,12 @@ impl NativeUiTarget {
     fn new(
         device: &RenderDevice,
         extent: [u32; 2],
-        formats: [TextureFormat; 2],
+        formats: (TextureFormat, TextureFormat, SurfaceColorSpace),
         pipelines: (UpscalePipelines, CachedRenderPipelineId),
         blit: &BlitPipeline,
         cache: &PipelineCache,
     ) -> Option<Self> {
-        let [scene_format, output_format] = formats;
+        let (scene_format, output_format, display_color_space) = formats;
         let bytes = u64::from(extent[0])
             * u64::from(extent[1])
             * u64::from(scene_format.block_copy_size(None)?);
@@ -69,6 +73,7 @@ impl NativeUiTarget {
                     dimension: TextureDimension::D2,
                     format: scene_format,
                     usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })
@@ -89,6 +94,8 @@ impl NativeUiTarget {
             available: AtomicBool::new(false),
             presented: AtomicBool::new(false),
             output_format,
+            display_color_space,
+            display_binding: Mutex::default(),
             sampler: device.create_sampler(&SamplerDescriptor {
                 label: Some("bilinear world upscale"),
                 mag_filter: FilterMode::Linear,
@@ -227,6 +234,7 @@ impl NativeUiTarget {
             &self.views[usize::from(sharpen)],
             self.seed_pipelines.get(cache, first).unwrap(),
             &source_binding,
+            None,
             first.label(),
         );
         if let Some(rcas_binding) = rcas_binding {
@@ -237,6 +245,7 @@ impl NativeUiTarget {
                 &self.views[0],
                 self.seed_pipelines.get(cache, rcas).unwrap(),
                 &rcas_binding,
+                None,
                 rcas.label(),
             );
         }
@@ -244,11 +253,40 @@ impl NativeUiTarget {
         true
     }
 
+    /// Reuse Bevy's gamut and paper-white buffer, including this frame's dynamic offset.
+    fn hdr_binding(&self, world: &World, entity: Entity) -> Option<(BindGroup, u32)> {
+        let uniforms = world.get_resource::<ComponentUniforms<DisplayTargetUniform>>()?;
+        let index = world
+            .get::<DynamicUniformIndex<DisplayTargetUniform>>(entity)?
+            .index();
+        let id = uniforms.buffer()?.id();
+        let mut cached = self
+            .display_binding
+            .lock()
+            .expect("native UI display binding");
+        if let Some((previous, binding)) = &*cached
+            && *previous == id
+        {
+            return Some((binding.clone(), index));
+        }
+        let layout = &world.get_resource::<BlitPipeline>()?.display_target_layout;
+        let binding = world.resource::<RenderDevice>().create_bind_group(
+            "native UI display",
+            &world
+                .resource::<PipelineCache>()
+                .get_bind_group_layout(layout),
+            &BindGroupEntries::single(uniforms.binding()?),
+        );
+        *cached = Some((id, binding.clone()));
+        Some((binding, index))
+    }
+
     /// Presents even when no final alpha layer exists, including empty and invert-only HUDs.
     pub(crate) fn present(
         &self,
         world: &World,
         context: &mut RenderContext,
+        entity: Entity,
         target: &ViewTarget,
     ) -> bool {
         if !self.is_ready()
@@ -266,6 +304,14 @@ impl NativeUiTarget {
         else {
             return false;
         };
+        let display = if self.display_color_space.is_hdr() {
+            let Some(binding) = self.hdr_binding(world, entity) else {
+                return false;
+            };
+            Some(binding)
+        } else {
+            None
+        };
         // Obtaining the attachment also records usage for Bevy's surface presentation gate.
         let Some(output) = target.out_texture_color_attachment(None) else {
             return false;
@@ -277,6 +323,7 @@ impl NativeUiTarget {
             output.view,
             pipeline,
             &self.present_bindings[index],
+            display.as_ref(),
             "native UI output",
         );
         self.mark_presented();
@@ -308,6 +355,7 @@ fn encode_blit(
     destination: &wgpu::TextureView,
     pipeline: &RenderPipeline,
     binding: &BindGroup,
+    display: Option<&(BindGroup, u32)>,
     label: &'static str,
 ) {
     let attachments = [Some(RenderPassColorAttachment {
@@ -332,6 +380,9 @@ fn encode_blit(
     });
     pass.set_render_pipeline(pipeline);
     pass.set_bind_group(0, binding, &[]);
+    if let Some((group, offset)) = display {
+        pass.set_bind_group(1, group, &[*offset]);
+    }
     pass.draw(0..3, 0..1);
 }
 
@@ -343,7 +394,8 @@ type NativeUiView = (
     &'static ViewTarget,
     Option<&'static RenderScaleOutput>,
     Option<&'static RenderScaleReserve>,
-    Option<&'static NativeUiTarget>,
+    Option<&'static ViewDisplayTarget>,
+    Option<&'static mut NativeUiTarget>,
 );
 
 /// Allocates only for an admitted scaled or reserved view whose real output still matches its
@@ -358,19 +410,19 @@ pub(crate) fn prepare_native_ui_targets(
     mut upscale: Option<ResMut<UpscalePipeline>>,
     mut failed: Local<FailedRequests<NativeUiRequest>>,
     upscaling: Option<Res<RenderScaleUpscaling>>,
-    views: Query<NativeUiView>,
+    mut views: Query<NativeUiView>,
     removed: Query<Entity, (With<NativeUiTarget>, Without<ViewTarget>)>,
 ) {
     let mode = upscaling_mode(upscaling.as_deref());
     failed.retain(|entity| {
         views
             .get(entity)
-            .is_ok_and(|(_, _, scaled, reserve, _)| scaled.is_some() || reserve.is_some())
+            .is_ok_and(|(_, _, scaled, reserve, ..)| scaled.is_some() || reserve.is_some())
     });
     for entity in &removed {
         commands.entity(entity).remove::<NativeUiTarget>();
     }
-    for (entity, target, scaled, reserve, previous) in &views {
+    for (entity, target, scaled, reserve, display, previous) in &mut views {
         let reserved = scaled.is_none();
         let extent = scaled
             .map(|output| output.0)
@@ -393,8 +445,13 @@ pub(crate) fn prepare_native_ui_targets(
             }
             continue;
         };
-        if let Some(previous) =
-            previous.filter(|previous| previous.matches(&device, target, extent))
+        let display_color_space = display.copied().unwrap_or_default().color_space;
+        let reusable = previous
+            .as_ref()
+            .is_some_and(|native| native.matches(&device, target, extent));
+        if reusable
+            && let Some(previous) = previous.as_ref()
+            && previous.display_color_space == display_color_space
         {
             previous.begin_frame(&cache, mode, reserved);
             continue;
@@ -411,7 +468,6 @@ pub(crate) fn prepare_native_ui_targets(
             continue;
         };
         let scene_format = target.main_texture_format();
-        let seeds = upscale.stages(&cache, scene_format);
         let present = pipelines.specialize(
             &cache,
             blit,
@@ -420,8 +476,16 @@ pub(crate) fn prepare_native_ui_targets(
                 blend_state: None,
                 samples: 1,
                 source_space: None,
+                display_color_space: Some(display_color_space),
             },
         );
+        if reusable && let Some(mut native) = previous {
+            native.present_pipeline = present;
+            native.display_color_space = display_color_space;
+            native.begin_frame(&cache, mode, reserved);
+            continue;
+        }
+        let seeds = upscale.stages(&cache, scene_format);
         let request = (
             device.wgpu_device().clone(),
             extent,
@@ -432,7 +496,7 @@ pub(crate) fn prepare_native_ui_targets(
             NativeUiTarget::new(
                 &device,
                 extent,
-                [scene_format, output_format],
+                (scene_format, output_format, display_color_space),
                 (seeds, present),
                 blit,
                 &cache,

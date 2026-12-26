@@ -215,6 +215,7 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8UnormSrgb,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let atlas_view = atlas_texture.create_view(&TextureViewDescriptor {
@@ -609,7 +610,10 @@ impl crate::pipeline_warmup::PrewarmPipelines for NametagPipeline {
         let ordinary = (
             view.msaa,
             view.format,
-            crate::chunk::transparent::gamma_pass::admitted(!view.format.is_srgb(), view.msaa),
+            crate::chunk::transparent::gamma_pass::admitted(
+                !view.format.has_srgb_suffix(),
+                view.msaa,
+            ),
         );
         let overlay_mode = (view.msaa, render_scene::SCENE_COLOR_FORMAT, true);
         let warm_overlay = view.shader_pack && ordinary != overlay_mode;
@@ -693,8 +697,10 @@ mod tests {
     fn encoded_blending_selects_the_matching_attachment_and_shader() {
         for format in render_scene::SCENE_FORMATS {
             for msaa in [Msaa::Off, Msaa::Sample4] {
-                let gamma_blend =
-                    crate::chunk::transparent::gamma_pass::admitted(!format.is_srgb(), msaa);
+                let gamma_blend = crate::chunk::transparent::gamma_pass::admitted(
+                    !format.has_srgb_suffix(),
+                    msaa,
+                );
                 for depth in NametagDepth::ALL {
                     let mut descriptor = RenderPipelineDescriptor {
                         fragment: Some(FragmentState {

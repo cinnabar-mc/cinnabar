@@ -147,14 +147,15 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
                     || fragment.shader == MODEL_SHADER_HANDLE)
         });
         crate::alpha_coverage::apply(descriptor, cutout);
-        let native_gamma =
-            super::super::transparent::gamma_pass::admitted(!key.format.is_srgb(), key.msaa)
-                && descriptor
-                    .fragment
-                    .as_ref()
-                    .unwrap()
-                    .shader_defs
-                    .contains(&"NATIVE_GAMMA_BLEND".into());
+        let native_gamma = super::super::transparent::gamma_pass::admitted(
+            !key.format.has_srgb_suffix(),
+            key.msaa,
+        ) && descriptor
+            .fragment
+            .as_ref()
+            .unwrap()
+            .shader_defs
+            .contains(&"NATIVE_GAMMA_BLEND".into());
         if !native_gamma {
             descriptor
                 .fragment

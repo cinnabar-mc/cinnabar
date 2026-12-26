@@ -180,6 +180,7 @@ impl MaskTarget {
                 dimension: TextureDimension::D2,
                 format: FORMAT,
                 usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
         };
@@ -196,6 +197,7 @@ impl MaskTarget {
                         dimension: TextureDimension::D2,
                         format: CORE_3D_DEPTH_FORMAT,
                         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                        texture_binding_view_dimension: None,
                         view_formats: &[],
                     }),
                 )

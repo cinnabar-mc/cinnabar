@@ -211,6 +211,7 @@ pub(super) fn fixture_sized(radius: i32, shore_period: i32) -> Fixture {
             sorted_camera_index_for_target: 0,
             exposure: 1.0,
             hdr: false,
+            tonemap_in_shader: false,
         },
         RenderVisibleEntities::default(),
     ));

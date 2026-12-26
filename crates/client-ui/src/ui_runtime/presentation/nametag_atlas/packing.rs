@@ -215,10 +215,10 @@ impl NametagAtlas {
             + self.shelves[candidate.shelves.end - 1].height;
         self.shelves[shelf].height = end_y - self.shelves[shelf].y;
         self.shelves[shelf].free = candidate.free;
-        for index in shelf + 1..candidate.shelves.end {
-            self.shelves[index].y = end_y;
-            self.shelves[index].height = 0;
-            self.shelves[index].free.clear();
+        for unused in &mut self.shelves[shelf + 1..candidate.shelves.end] {
+            unused.y = end_y;
+            unused.height = 0;
+            unused.free.clear();
         }
         self.reclamation = None;
         self.exhausted = false;

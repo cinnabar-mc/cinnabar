@@ -347,6 +347,7 @@ type LayerView = (
     Option<&'static NativeUiTarget>,
     Option<&'static MainPassResolutionOverride>,
     Option<&'static crate::render_scale::RenderScaleOutput>,
+    Option<&'static bevy::render::view::ViewDisplayTarget>,
 );
 
 /// Prepares a bounded independent raster set for each current view and accepted overlay topology.
@@ -373,7 +374,7 @@ pub(crate) fn prepare_ui_layers(
             .upgrade()
             .filter(|input| Some(input.revision) == gpu.accepted_revision)
     });
-    for (entity, target, camera, native, resolution, scaled) in &views {
+    for (entity, target, camera, native, resolution, scaled, display) in &views {
         let target = UiTarget::new(target, native);
         let size = target.main_texture().size();
         let size = Extent3d {
@@ -419,7 +420,8 @@ pub(crate) fn prepare_ui_layers(
         }
         // The output texture may only be acquired after preparation, so views sharing it are
         // found by their camera's target.
-        let direct_output = target.out_texture_size() == Some(UVec2::new(size.width, size.height))
+        let direct_output = !display.is_some_and(|display| display.is_hdr())
+            && target.out_texture_size() == Some(UVec2::new(size.width, size.height))
             && camera.is_some_and(|camera| {
                 matches!(
                     camera.output_mode,
@@ -598,6 +600,7 @@ fn retained_layer(device: &RenderDevice, size: Extent3d) -> Option<RetainedLayer
                 dimension: TextureDimension::D2,
                 format: UI_LAYER_FORMAT,
                 usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             });
             let tiles = device.create_buffer(&BufferDescriptor {

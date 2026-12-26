@@ -13,9 +13,8 @@ use bevy::{
         mouse::MouseButton,
         touch::{TouchPhase, Touches},
     },
-    math::Vec2,
     prelude::{Local, Query, Res, With},
-    window::{PrimaryWindow, Window, WindowEvent},
+    window::{PrimaryWindow, RawCursorMoved, Window, WindowEvent},
 };
 use client_state::{ConnectedPhysicalDevices, EffectiveGameplayInputMode, ScreenFocus};
 use semantic_input::InputMode;
@@ -83,6 +82,7 @@ pub struct UsedDevice<'w, 's> {
     physical: Option<Res<'w, ConnectedPhysicalDevices>>,
     events: Option<Res<'w, Messages<WindowEvent>>>,
     read: Local<'s, MessageCursor<WindowEvent>>,
+    mouse: Local<'s, PhysicalMouse>,
     gamepads: Query<'w, 's, &'static Gamepad>,
     window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     /// A screen owned input last frame.
@@ -140,7 +140,9 @@ impl UsedDevice<'_, '_> {
         let window = self.events.as_deref().and_then(|events| {
             self.read
                 .read(events)
-                .filter_map(|event| window_device(event, keyboard, typed_backspace))
+                .filter_map(|event| {
+                    window_device(event, keyboard, typed_backspace, &mut self.mouse)
+                })
                 .last()
         });
         let deflected = self
@@ -166,7 +168,12 @@ pub fn physical_key(key: KeyCode, typed_backspace: bool) -> bool {
 }
 
 /// The device behind a window event that shows the player using it.
-fn window_device(event: &WindowEvent, keyboard: bool, typed_backspace: bool) -> Option<InputMode> {
+fn window_device(
+    event: &WindowEvent,
+    keyboard: bool,
+    typed_backspace: bool,
+    mouse: &mut PhysicalMouse,
+) -> Option<InputMode> {
     match event {
         WindowEvent::TouchInput(touch) if touch.phase == TouchPhase::Started => {
             Some(InputMode::Touch)
@@ -179,19 +186,35 @@ fn window_device(event: &WindowEvent, keyboard: bool, typed_backspace: bool) -> 
         {
             Some(InputMode::KeyboardMouse)
         }
-        event if physical_mouse_used(event) => Some(InputMode::KeyboardMouse),
+        event if mouse.used(event) => Some(InputMode::KeyboardMouse),
         _ => None,
     }
 }
 
-/// Whether a window event is a physical mouse moving, pressing or scrolling. winit repeats the
-/// unchanged cursor position with each uncaptured button change, so only a real move counts.
-pub fn physical_mouse_used(event: &WindowEvent) -> bool {
-    match event {
-        WindowEvent::CursorMoved(moved) => moved.delta.is_none_or(|delta| delta != Vec2::ZERO),
-        WindowEvent::MouseWheel(_) => true,
-        WindowEvent::MouseButtonInput(input) => input.state == ButtonState::Pressed,
-        _ => false,
+/// Winit repeats the last cursor position with uncaptured button changes.
+#[derive(Default)]
+pub struct PhysicalMouse(Option<RawCursorMoved>);
+
+impl PhysicalMouse {
+    /// Tracks ordered events and counts only motion, presses and scrolling as mouse use.
+    pub fn used(&mut self, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::CursorMoved(moved) => {
+                self.0.replace(moved.clone()).as_ref() != Some(moved)
+            }
+            WindowEvent::CursorLeft(left)
+                if self
+                    .0
+                    .as_ref()
+                    .is_some_and(|last| last.window == left.window) =>
+            {
+                self.0 = None;
+                false
+            }
+            WindowEvent::MouseWheel(_) => true,
+            WindowEvent::MouseButtonInput(input) => input.state == ButtonState::Pressed,
+            _ => false,
+        }
     }
 }
 

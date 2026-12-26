@@ -271,6 +271,7 @@ fn render_emission(packed: bool, cpu_indices: bool) {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {

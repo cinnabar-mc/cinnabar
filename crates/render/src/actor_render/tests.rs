@@ -668,10 +668,7 @@ fn compact_actor_layout_preserves_both_endpoints_with_four_storage_buffers() {
     let Some(gpu) = crate::gpu_snapshot::Gpu::for_fixture_with_limits(
         "compact actor endpoints",
         wgpu::Features::empty(),
-        wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 4,
-            ..Default::default()
-        },
+        crate::device_settings::with_storage_buffer_limit(Default::default(), 4),
     ) else {
         return;
     };

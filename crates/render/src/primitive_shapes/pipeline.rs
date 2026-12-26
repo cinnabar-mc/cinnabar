@@ -383,8 +383,10 @@ impl crate::pipeline_warmup::PrewarmPipelines for ShapePipeline {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), BevyError> {
-        let gamma =
-            crate::chunk::transparent::gamma_pass::admitted(!view.format.is_srgb(), view.msaa);
+        let gamma = crate::chunk::transparent::gamma_pass::admitted(
+            !view.format.has_srgb_suffix(),
+            view.msaa,
+        );
         // Mesh batches draw mode 0; text batches draw modes 1 through 4.
         for mode in 0..5 {
             ids.push(self.variants.specialize(
