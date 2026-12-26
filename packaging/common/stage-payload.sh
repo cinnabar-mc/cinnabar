@@ -86,9 +86,13 @@ stage_shared_resources() {
     for file in "${protocol_notices[@]}"; do
         install -m 0644 "$repo_root/crates/protocol/vendor/$codec/$file" "$resources/licenses/$codec/$file"
     done
-    local font
+    local font license
     font="$(ui_font_path)"
     require_file "$font" 'restore the bundled Cinnangles Sans source'
+    license="$(sed -n 's/^[[:space:]]*"license_file"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$repo_root/assets/cinnangles-sans-source.json")"
+    if [[ -n "$license" ]]; then
+        require_file "$resources/licenses/$license" 'restore the bundled font license'
+    fi
     install -d "$resources/fonts"
     install -m 0644 "$font" "$resources/fonts/${font##*/}"
 }

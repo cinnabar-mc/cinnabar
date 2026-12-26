@@ -3,12 +3,12 @@
   "family": "Cinnangles Seven",
   "style": "Regular",
   "font_file": "CinnanglesSeven.ttf",
-  "font_size_bytes": 310404,
-  "font_sha256": "4a6bd1d7cbbd67c6cc01a6c62af51001b0bd23a61ef8a29c541dd261e3ee32e8",
+  "font_size_bytes": 302564,
+  "font_sha256": "e5e344970478c342183c90260e63113dd56ca5e2de0271b1ade0cf6628cfd1c1",
   "glyph_source": {
     "family": "Cinnangles Sans",
     "font_file": "CinnanglesSans.ttf",
-    "font_sha256": "348391b6c4eeabc28e36717f6bcc149ad655efa98b9854155d9d60a48d452f0a"
+    "font_sha256": "56f0ad01dcef159f3861c79dc1cbec982f00da7e7760c9014ada269bd2baca3f"
   },
   "drawing_source": "tools/fonts/face_designs/seven.json",
   "fallback_drawing_source": "tools/fonts/face_art.py",

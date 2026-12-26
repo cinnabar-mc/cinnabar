@@ -3,12 +3,12 @@
   "family": "Cinnangles Five",
   "style": "Bold",
   "font_file": "CinnanglesFive-Bold.ttf",
-  "font_size_bytes": 233860,
-  "font_sha256": "e6155aa01ea4ec580c4e8bd3bfaa65e063db3fa990d43f6102370a08aaa71bea",
+  "font_size_bytes": 246108,
+  "font_sha256": "7fa2d1179e457fa6d36f7333c02574b8ce8d2e7a5c4cceccfa73e8b47cbbd7cd",
   "glyph_source": {
     "family": "Cinnangles Sans",
     "font_file": "CinnanglesSans.ttf",
-    "font_sha256": "348391b6c4eeabc28e36717f6bcc149ad655efa98b9854155d9d60a48d452f0a"
+    "font_sha256": "56f0ad01dcef159f3861c79dc1cbec982f00da7e7760c9014ada269bd2baca3f"
   },
   "drawing_source": "tools/fonts/face_designs/five-bold.json",
   "fallback_drawing_source": "tools/fonts/face_art.py",

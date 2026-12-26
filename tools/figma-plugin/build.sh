@@ -21,4 +21,7 @@ cd "$here"
 npm ci --no-audit --no-fund
 npm run typecheck
 npm run build
+if [[ -d "$scratch/site/licenses" ]]; then
+    cp -R "$scratch/site/licenses" "$here/dist/"
+fi
 printf 'Built %s; import %s in Figma\n' "$here/dist" "$here/manifest.json"

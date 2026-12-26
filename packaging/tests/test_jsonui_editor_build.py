@@ -26,6 +26,9 @@ class EditorBuildTests(unittest.TestCase):
             cargo = binary / "cargo"
             cargo.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys
+if "--out" in sys.argv:
+    pathlib.Path(sys.argv[sys.argv.index("--out") + 1]).write_bytes(b"compiled font")
+    sys.exit(0)
 pathlib.Path(os.environ["EDITOR_CARGO_LOG"]).write_text(json.dumps({
     "args": sys.argv[1:],
     "split": os.environ.get("CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO"),
@@ -55,3 +58,18 @@ else:
             self.assertEqual(invocation["args"][invocation["args"].index("--target") + 1],
                              "wasm32-unknown-unknown")
             self.assertEqual(invocation["split"], "off")
+
+            site = root / "site"
+            self.assertFalse((site / "licenses").exists())
+            font = SOURCE / "assets/fonts/CinnanglesSans.ttf"
+            result = subprocess.run(["bash", str(BUILD), str(site), str(font)], env=env,
+                                    text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((site / "cinnangles-sans.mcbefont").read_bytes(), b"compiled font")
+            license_file = SOURCE / "assets/licenses/Unifont-OFL-1.1.txt"
+            for path in [license_file, SOURCE / "THIRD_PARTY_NOTICES.md"]:
+                self.assertEqual((site / "licenses" / path.name).read_bytes(), path.read_bytes())
+            (site / "licenses" / license_file.name).unlink()
+            result = subprocess.run(["bash", str(BUILD.with_name("check-site.sh")), str(site)],
+                                    text=True, capture_output=True, check=False)
+            self.assertNotEqual(result.returncode, 0)

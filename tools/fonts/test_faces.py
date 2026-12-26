@@ -1,10 +1,14 @@
 """Check shipped faces against their committed pixel designs and spacing."""
+import hashlib
+import json
+import tempfile
 import unittest
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
 import build_faces as build
+import build_sans
 import design_faces as design
 import native_subset
 
@@ -27,6 +31,56 @@ class FaceTests(unittest.TestCase):
         cls.source.close()
         for font in cls.faces.values():
             font.close()
+
+    def test_unpinned_input_cannot_create_a_font(self):
+        """A substituted download must fail before writing either output."""
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            with self.assertRaisesRegex(ValueError, build_sans.UNIFONT_SHA256):
+                build_sans.build(ROOT / "assets/fonts/CinnanglesSans.ttf", out, out)
+            self.assertEqual(list(out.iterdir()), [])
+
+    def test_shipped_sources_and_notices(self):
+        """The carrier manifests and both name encodings identify the shipped fonts."""
+        assets = ROOT / "assets"
+        sans = json.loads((assets / "cinnangles-sans-source.json").read_text())
+        self.assertEqual(sans["glyph_source"], dict(url=build_sans.UNIFONT_URL,
+                                                    sha256=build_sans.UNIFONT_SHA256))
+        license_file = assets / "licenses" / sans["license_file"]
+        self.assertEqual(hashlib.sha256(license_file.read_bytes()).hexdigest(),
+                         "869692af094c57fb7258c57fe26820c759319603321d0ffeb278de3651763ded")
+        for face, font in {"sans": self.source, **self.faces}.items():
+            doc = json.loads((assets / f"cinnangles-{face}-source.json").read_text())
+            data = (assets / "fonts" / doc["font_file"]).read_bytes()
+            with self.subTest(face=face):
+                self.assertEqual(doc["font_size_bytes"], len(data))
+                self.assertEqual(doc["font_sha256"], hashlib.sha256(data).hexdigest())
+                if face != "sans":
+                    self.assertEqual(doc["glyph_source"]["font_sha256"], sans["font_sha256"])
+                self.assertEqual(font["OS/2"].fsType, 0)
+                for platform in [(1, 0, 0), (3, 1, 0x409)]:
+                    for key, expected in [(0, build.COPYRIGHT), (1, doc["family"]),
+                                          (2, doc["style"]), (13, build.LICENSE)]:
+                        self.assertEqual(font["name"].getName(key, *platform).toUnicode(), expected)
+
+    def test_sans_drawings_and_atlas_metrics(self):
+        """Sans uses the authored Latin grids and the character advances the atlas expects."""
+        font = self.source
+        cmap = font.getBestCmap()
+        self.assertEqual(font["head"].unitsPerEm, 1152)
+        hhea = font["hhea"]
+        self.assertEqual((hhea.ascent, hhea.descent, hhea.lineGap), (896, -128, 128))
+        for ch, texels in [("W", 12), ("i", 4), (" ", 8)]:
+            self.assertEqual(font["hmtx"][cmap[ord(ch)]][0], texels * build.T)
+        for ch in "世한אش\u00a0\u2002\ufffd":
+            self.assertGreater(font["glyf"][cmap[ord(ch)]].numberOfContours, 0)
+        for cp in [*range(33, 127), *range(161, 384), 0x206, 0x207]:
+            with self.subTest(ch=chr(cp)):
+                glyph, advance = build_sans.original(chr(cp))
+                actual = font["glyf"][cmap[cp]]
+                self.assertEqual(actual.coordinates, glyph.coordinates)
+                self.assertEqual(actual.endPtsOfContours, glyph.endPtsOfContours)
+                self.assertEqual(font["hmtx"][cmap[cp]], (advance, glyph.xMin))
 
     def test_face_and_sans_cover_every_scalar(self):
         """Each face maps exactly the Sans scalars in its native ranges; Sans draws the rest."""

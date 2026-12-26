@@ -43,6 +43,9 @@ foreach ($file in "LICENSE-MIT", "NOTICE") {
     Copy-Item -LiteralPath (Join-Path $root "crates/protocol/vendor/$codec/$file") $codecLicenses
 }
 $fontSource = Get-Content -Raw (Join-Path $root "assets/cinnangles-sans-source.json") | ConvertFrom-Json
+if ($fontSource.license_file -and -not (Test-Path -LiteralPath (Join-Path $resources "licenses/$($fontSource.license_file)") -PathType Leaf)) {
+    throw "missing bundled font license: $($fontSource.license_file)"
+}
 $font = Join-Path $root "assets/fonts/$($fontSource.font_file)"
 if (-not (Test-Path $font)) { throw "missing $font" }
 Copy-Item $font (Join-Path $resources "fonts")
