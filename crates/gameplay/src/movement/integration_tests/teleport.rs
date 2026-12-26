@@ -72,6 +72,33 @@ fn snapped_teleport_skips_only_the_first_air_travel_tick() {
     assert_eq!(ack.pos_delta, [0.0; 3]);
 }
 
+/// Sprints four ticks, teleports `offset` away from where the last tick started and returns
+/// whether each of the next three ticks sprints.
+fn sprint_after_teleport(offset: [f32; 3]) -> Vec<bool> {
+    let world = VersionedFloor(1);
+    let (mut physics, mut ticker) = walked_physics(1);
+    let input = MovementInput {
+        sprinting: true,
+        ..forward_physics_input()
+    };
+    let run = physics.advance(Duration::from_millis(200), input, &world);
+    assert!(run.samples.iter().all(|sample| sample.sprinting));
+    let before_last = run.samples[run.samples.len() - 2].position;
+    let target = std::array::from_fn(|axis| before_last[axis] + offset[axis]);
+    super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 0, true, &world)
+        .unwrap();
+    let frame = physics.advance(Duration::from_millis(150), input, &world);
+    frame.samples.iter().map(|sample| sample.sprinting).collect()
+}
+
+/// A tick that skips travel leaves the last motion and position a sprint is judged by, so a
+/// teleport back to the last tick's start blocks the sprint until the player travels again.
+#[test]
+fn a_teleport_tick_keeps_what_the_next_sprint_is_judged_by() {
+    assert_eq!(sprint_after_teleport([0.0, 1.0, 0.0]), [false, false, true]);
+    assert_eq!(sprint_after_teleport([0.0, 1.0, 3.0]), [true, true, true]);
+}
+
 /// Water contact survives the stationary tick and selects the next liquid travel.
 #[test]
 fn snapped_teleport_samples_water_before_travel_resumes() {

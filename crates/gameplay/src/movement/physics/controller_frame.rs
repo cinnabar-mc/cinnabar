@@ -243,6 +243,9 @@ impl ControllerFrame {
             }
             Err(error) => return Err(error.into()),
         };
+        if input.skip_travel {
+            modes.keep_sprint_origin(&previous_modes);
+        }
         self.refused_sprint = choice.refused_sprint;
         self.start_sprinting = choice.start_sprinting;
         input.mode = self.mode_override.unwrap_or(choice.mode);

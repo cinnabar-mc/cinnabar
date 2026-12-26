@@ -47,6 +47,7 @@ pub(super) fn glide_ascent(velocity: Vec3) -> Vec3 {
 }
 
 /// Completes a stationary tick while retaining independent motion and block contacts.
+/// `requested_movement` keeps the last tick that travelled.
 pub(super) fn tick_without_travel(
     mut next: PlayerState,
     state: &mut PlayerState,
@@ -65,7 +66,6 @@ pub(super) fn tick_without_travel(
         controls
     };
     next.movement = Vec3::ZERO;
-    next.requested_movement = Vec3::ZERO;
     let mut identity = sampled.take_identity();
     let height = next.hitbox_height(input);
     super::inside::after_move(

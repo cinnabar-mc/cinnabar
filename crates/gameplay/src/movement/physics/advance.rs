@@ -251,6 +251,9 @@ impl LocalPhysicsController {
                 }
                 Err(error) => mode_error = Some(error),
             }
+            if input.skip_travel {
+                self.modes.keep_sprint_origin(&previous_modes);
+            }
             input.horizontal_pose = self.modes.pose_flags().horizontal();
             input.swim_flag = self.modes.pose_flags().swimming;
             input.swim_pose_active = Some(self.modes.pose_flags().swim_pose());

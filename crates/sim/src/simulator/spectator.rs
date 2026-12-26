@@ -19,7 +19,6 @@ pub(super) fn tick(
         ..input
     });
     if input.skip_travel {
-        next.requested_movement = crate::Vec3::ZERO;
         next.movement = crate::Vec3::ZERO;
     } else {
         apply_relative_movement(
