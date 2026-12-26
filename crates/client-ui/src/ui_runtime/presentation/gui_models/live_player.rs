@@ -105,7 +105,6 @@ pub(super) struct LivePlayer {
     /// Which body bones follow the head.
     pub(super) head_bones: Vec<bool>,
     pub(super) overlay_color: [f32; 4],
-    pub(super) hurt: bool,
     pub(super) fire: super::fire::FirePlayback,
     /// What the last capture of the pose and controller layers read; a capture with the same
     /// key repeats its output.
@@ -370,7 +369,6 @@ impl UiPresentationRuntime {
         live.fresh = false;
         live.fire_size = None;
         live.overlay_color = [0.0; 4];
-        live.hurt = false;
         let Some(local) = local else {
             live.fire = Default::default();
             return;
@@ -383,14 +381,7 @@ impl UiPresentationRuntime {
                 actor.is_on_fire(),
                 fire_frames,
             );
-            live.hurt = actor.status.overlay_active();
-            live.overlay_color = if live.hurt {
-                [1.0, 0.0, 0.0, 0.25]
-            } else {
-                actor.status.on_fire_time().map_or([0.0; 4], |ticks| {
-                    actor_animation::default_on_fire_color(actor.is_on_fire(), ticks)
-                })
-            };
+            live.overlay_color = super::fire::native_player_overlay(actor);
             if !actor.is_on_fire() {
                 return None;
             }
@@ -598,7 +589,8 @@ impl UiPresentationRuntime {
         live.hat_pose
             .retain(|item, _| self.preview.menu_preview_model.cosmetics.contains(item));
         for &hat in &self.preview.menu_preview_model.cosmetics {
-            if render_model::hats::rig(hat).is_ground_effect() {
+            let hat_rig = render_model::hats::rig(hat);
+            if hat_rig.is_ground_effect() {
                 continue;
             }
             let cache = live.hat_pose.entry(hat).or_default();
@@ -623,19 +615,18 @@ impl UiPresentationRuntime {
                     translation[row],
                 ]
             });
-            for index in 0..render_model::hats::rig(hat).emitters().len() {
-                if let Some(transform) =
-                    render_model::hats::rig(hat).emitter_transform(index, &pose, &pose, world, 1.0)
+            for index in 0..hat_rig.emitters().len() {
+                if let Some(transform) = hat_rig.emitter_transform(index, &pose, &pose, world, 1.0)
                 {
                     live.emitters.push((hat, index, transform));
                 }
             }
             let model = live.hats.entry(hat).or_insert_with(|| ModelGeometry {
                 texture_key: Some(hat.texture_key()),
-                is_pet: render_model::hats::rig(hat).is_pet,
+                is_pet: hat_rig.is_pet,
                 ..Default::default()
             });
-            model.capture(&render_model::hats::rig(hat).geometry, &pose, frame);
+            model.capture(&hat_rig.geometry, &pose, frame);
             model.follows_head = live.head_bones.get(index).copied().unwrap_or(false);
         }
         if draw_cape && let Some(cape) = &self.gui_models.sources.cape {

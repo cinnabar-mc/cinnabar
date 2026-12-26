@@ -122,7 +122,7 @@ impl UiPresentationRuntime {
                     }),
                 icon,
                 icon.color_mask,
-                if model.is_pet && live.hurt {
+                if model.is_pet {
                     [0.0; 4]
                 } else {
                     layer.map_or(live.overlay_color, |layer| layer.overlay)

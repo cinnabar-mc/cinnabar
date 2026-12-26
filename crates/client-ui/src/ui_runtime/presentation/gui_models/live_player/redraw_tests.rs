@@ -632,11 +632,10 @@ fn resident_player_renderers_resolve_trimmed_base_and_pack_armor() {
 
 #[test]
 fn hud_pet_skips_owner_hit_overlay() {
-    use crate::ui_runtime::presentation::menu_artwork::{ArtworkSet, cosmetic_requests};
-
     let (mut presentation, mut stream) = fixture();
     let pet = hats::fixture::shoulder_parrot();
-    presentation.preview.menu_preview_model.cosmetics = vec![pet];
+    presentation.set_preview_cosmetics(&[pet]);
+    presentation.finish_menu_artwork();
     stream
         .submit(
             2,
@@ -648,32 +647,25 @@ fn hud_pet_skips_owner_hit_overlay() {
         )
         .unwrap();
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
-    presentation.menu.menu_artwork_loader.request(ArtworkSet {
-        cosmetics: cosmetic_requests::requested(
-            &presentation.preview.menu_preview_model.cosmetics,
-            &[],
-            false,
-        ),
-        ..Default::default()
-    });
-    let texture_key = pet.texture_key();
-    assert!(presentation.menu_artwork_icon(&texture_key).is_none());
-    presentation.finish_menu_artwork();
-    assert!(presentation.menu_artwork_icon(&texture_key).is_some());
-    let mesh = presentation
-        .hud_player_mesh([None, None], |_, _, _, _| true)
-        .unwrap();
-    let vertices = presentation
-        .gui_models
-        .hud_model
-        .lock()
-        .unwrap()
-        .reference_vertices(&mesh);
-    let live = &presentation.gui_models.live_player;
-    let (body, parrot) = vertices.split_at(live.vertices.len());
-    assert!(!body.is_empty() && body.iter().all(|v| v.overlay_color[3] > 0.0));
-    assert_eq!(parrot.len(), live.hat_vertices[&pet].len());
-    assert!(!parrot.is_empty() && parrot.iter().all(|v| v.overlay_color == [0.0; 4]));
+    let hurt = presentation.gui_models.live_player.overlay_color;
+    assert!(hurt[3] > 0.0);
+    for overlay in [hurt, [0.8, 0.3, 0.0, 0.7]] {
+        presentation.gui_models.live_player.overlay_color = overlay;
+        let mesh = presentation
+            .hud_player_mesh([None, None], |_, _, _, _| true)
+            .unwrap();
+        let vertices = presentation
+            .gui_models
+            .hud_model
+            .lock()
+            .unwrap()
+            .reference_vertices(&mesh);
+        let live = &presentation.gui_models.live_player;
+        let (body, parrot) = vertices.split_at(live.vertices.len());
+        assert!(!body.is_empty() && body.iter().all(|v| v.overlay_color == overlay));
+        assert_eq!(parrot.len(), live.hat_vertices[&pet].len());
+        assert!(!parrot.is_empty() && parrot.iter().all(|v| v.overlay_color == [0.0; 4]));
+    }
 }
 
 /// Hurt and fire overlays affect the actor while held-item materials keep their own colors.
