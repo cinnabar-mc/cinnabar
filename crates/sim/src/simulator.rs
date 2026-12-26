@@ -11,6 +11,7 @@ mod geyser;
 mod immobile;
 mod input;
 mod inside;
+mod met_shapes;
 mod mode;
 mod mount;
 mod move_limits;
@@ -34,9 +35,11 @@ use crate::{
 };
 use collision::{guard_sneak_edge, resolve_motion};
 use environment::sample;
+use met_shapes::{KeptShapes, MoveShapes};
 
 pub use boat::{
-    BoatBody, BoatBuoyancy, BoatPaddles, BoatState, BoatTick, boat_paddle_power, tick_boat,
+    BoatBody, BoatBuoyancy, BoatPaddles, BoatRecord, BoatState, BoatTick, boat_paddle_power,
+    tick_boat,
 };
 pub use buoyancy::FloatDecision;
 pub use controls::{ControlledTickResult, ProcessedControls, sneak_factor};
@@ -216,6 +219,9 @@ impl Simulator {
     ) -> Result<ControlledTickResult, SimulationError> {
         state::validate(state)?;
         input::validate(input)?;
+        if state.replayed_terrain.is_none() {
+            state.kept_shapes = KeptShapes::NONE;
+        }
         let controls = controls::process(input);
         if input.terrain_wait {
             return immobile::wait_for_terrain(state, controls, world.registry_identity());
@@ -479,9 +485,11 @@ impl Simulator {
         // The move, its auto-step and the sneak edge share one mover context.
         let view = scaffolding::ScaffoldingView::new(world, collision_box, sampled.descend_through)
             .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
+        let step_height = next.step_height(sampled.honey_jump);
+        let shapes = MoveShapes::of_player(&view, &mut next, collision_box, step_height);
         if input.sneak_control() && !input.no_clip && grounded_at_start {
             guard_sneak_edge(
-                &view,
+                &shapes,
                 &mut next,
                 &mut retained_velocity,
                 height,
@@ -494,11 +502,11 @@ impl Simulator {
         let impact = retained_velocity.unwrap_or(pre_collision_velocity);
         let reflected = |axis| input.vertical_physics.reflected(axis, input.sneaking);
         let motion = resolve_motion(
-            &view,
+            &shapes,
             collision_box,
             next.velocity,
             input.can_step(grounded_at_start || next.climbs_from_liquid),
-            next.step_height(sampled.honey_jump),
+            step_height,
             input.no_clip,
             next.depenetration.player_limit(),
         )?;

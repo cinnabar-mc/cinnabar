@@ -371,15 +371,15 @@ mod tests {
         panic!("the boat never reached the unloaded terrain");
     }
 
-    /// A boat teleported by the server restarts its prediction at the new pose, and its rider
-    /// renders there at once rather than easing across the jump.
+    /// A rider who changes boats renders on the new one at once rather than easing across, while
+    /// a server move of the same boat carries its rider a third of the way.
     #[test]
-    fn a_teleported_boat_s_rider_renders_at_the_new_seat() {
+    fn another_boat_s_rider_renders_at_the_new_seat() {
         let mut physics = super::super::LocalPhysicsController::default();
         physics.reanchor_network_position([0.5, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
-        let boat = |x: f32, pose: u64| SteeredVehicle {
+        let boat = |x: f32, unique_id: i64, pose: u64| SteeredVehicle {
             runtime_id: 7,
-            unique_id: -7,
+            unique_id,
             body: sim::BoatBody {
                 width: 1.4,
                 height: 0.455,
@@ -392,7 +392,7 @@ mod tests {
             seat: [0.0, 0.0, 0.0],
             revision: client_world::VehicleRevision { pose, motion: 0 },
         };
-        for vehicle in [boat(0.5, 0), boat(0.5, 0), boat(20.5, 1)] {
+        let mut advance = |vehicle| {
             let ride = crate::movement::PhysicsSampleContext {
                 mode_intent: ModeIntent {
                     ride: Some(crate::movement::RideKind::Boat),
@@ -408,10 +408,16 @@ mod tests {
                 &Ground,
             );
             assert_eq!(frame.completed_ticks, 1);
-        }
-        assert_eq!(physics.tick_alpha(), 0.0);
-        let feet = physics.render_feet_position().unwrap();
-        assert!((feet[0] - 20.5).abs() < 0.1, "{feet:?}");
+            assert_eq!(physics.tick_alpha(), 0.0);
+            let seat = physics.state().unwrap().position.x;
+            (seat, physics.render_feet_position().unwrap()[0])
+        };
+        advance(boat(0.5, -7, 0));
+        advance(boat(0.5, -7, 0));
+        let (seat, _) = advance(boat(6.5, -7, 1));
+        assert!((seat - 2.5).abs() < 0.1, "{seat}");
+        let (_, drawn) = advance(boat(20.5, -8, 1));
+        assert!((drawn - 20.5).abs() < 0.1, "{drawn}");
     }
 
     /// [`Ground`] whose terrain beyond x = 100 loads once `loaded` is set.
@@ -436,18 +442,18 @@ mod tests {
         }
     }
 
-    /// A boat teleported into terrain that is still loading restarts at the new pose once its
-    /// tick runs, and its rider renders there rather than easing from the old pose.
+    /// Boarding another boat in terrain that is still loading starts there once its tick runs, and
+    /// the rider renders there rather than easing from the old boat.
     #[test]
-    fn a_teleport_into_loading_terrain_still_restarts_the_rider_at_the_new_seat() {
+    fn a_boat_in_loading_terrain_still_starts_its_rider_at_the_new_seat() {
         let world = LoadingGround {
             loaded: std::cell::Cell::new(false),
         };
         let mut physics = super::super::LocalPhysicsController::default();
         physics.reanchor_network_position([0.5, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
-        let boat = |x: f32, pose: u64| SteeredVehicle {
+        let boat = |x: f32, unique_id: i64, pose: u64| SteeredVehicle {
             runtime_id: 7,
-            unique_id: -7,
+            unique_id,
             body: sim::BoatBody {
                 width: 1.4,
                 height: 0.455,
@@ -477,11 +483,11 @@ mod tests {
             )
         };
         for _ in 0..2 {
-            assert_eq!(advance(&mut physics, boat(0.5, 0)).completed_ticks, 1);
+            assert_eq!(advance(&mut physics, boat(0.5, -7, 0)).completed_ticks, 1);
         }
-        assert!(advance(&mut physics, boat(150.5, 1)).blocked.is_some());
+        assert!(advance(&mut physics, boat(150.5, -8, 0)).blocked.is_some());
         world.loaded.set(true);
-        assert_eq!(advance(&mut physics, boat(150.5, 1)).completed_ticks, 1);
+        assert_eq!(advance(&mut physics, boat(150.5, -8, 0)).completed_ticks, 1);
         assert_eq!(physics.tick_alpha(), 0.0);
         let feet = physics.render_feet_position().unwrap();
         assert!((feet[0] - 150.5).abs() < 0.1, "{feet:?}");

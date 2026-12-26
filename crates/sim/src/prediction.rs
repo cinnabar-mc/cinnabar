@@ -208,9 +208,9 @@ impl PredictionHistory {
     /// Replaces the retained post-tick state at the correction tick and
     /// deterministically replays every later retained input.
     ///
-    /// Every replayed tick reads `world` as it is now, as vanilla does, so blocks that changed
-    /// since the live tick count. Only the damping of the block stood on and the lift of a
-    /// replaced floor repeat what the tick first met. Packet-specific eye/feet and delta
+    /// As in vanilla, a replayed tick moves among the block shapes it first met and also repeats
+    /// the damping of the block stood on and the lift of a replaced floor. It reads everything
+    /// else, and shapes outside the first move's reach, from `world` as it is now. Packet-specific eye/feet and delta
     /// interpretation belongs at the protocol boundary.
     pub fn rewind_and_replay(
         &mut self,
@@ -339,7 +339,7 @@ impl PredictionHistory {
             }
             let mut input = frame.input;
             prepare(&mut replayed_state, &mut input, world, ticks.last())?;
-            replayed_state.replayed_terrain = Some(frame.state.terrain);
+            replayed_state.repeat_terrain(&frame.state);
             let tick = simulator.tick_as_shown(&mut replayed_state, input, world)?;
             replayed_state.replayed_terrain = None;
             replayed.push((input, replayed_state.clone()));

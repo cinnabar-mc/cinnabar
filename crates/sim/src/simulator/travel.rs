@@ -13,6 +13,7 @@ use super::{
     collision::{guard_sneak_edge, resolve_motion},
     controls, effects,
     environment::SampledEnvironment,
+    met_shapes::MoveShapes,
     scaffolding::ScaffoldingView,
 };
 
@@ -214,9 +215,11 @@ pub(super) fn tick_mode(
     let stuck = super::inside::stuck_multiplier(next.stuck.unwrap_or(sampled.stuck), &input);
     let mut retained_velocity =
         super::move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
+    let step_height = next.step_height(sampled.honey_jump);
+    let shapes = MoveShapes::of_player(&view, &mut next, collision_box, step_height);
     if input.sneak_control() && !input.no_clip && grounded_at_start {
         guard_sneak_edge(
-            &view,
+            &shapes,
             &mut next,
             &mut retained_velocity,
             height,
@@ -225,11 +228,11 @@ pub(super) fn tick_mode(
     }
     next.requested_movement = next.velocity;
     let motion = resolve_motion(
-        &view,
+        &shapes,
         collision_box,
         next.velocity,
         input.can_step(grounded_at_start),
-        next.step_height(sampled.honey_jump),
+        step_height,
         input.no_clip,
         next.depenetration.player_limit(),
     )?;

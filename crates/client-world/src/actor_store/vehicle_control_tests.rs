@@ -223,6 +223,34 @@ fn a_predicted_vehicle_takes_revision_only_when_teleported() {
     );
 }
 
+/// A forced move keeps what it leaves out from the latest streamed pose, refused moves included.
+#[test]
+fn a_forced_move_completes_itself_from_refused_moves() {
+    let (mut store, mut sequence) = harbour(Vec::new());
+    board(&mut store, &mut sequence, &[(PLAYER, ActorLinkType::Rider)]);
+    let feed = LocalVehicleFeed {
+        runtime_id: BOAT as u64,
+        revision: crate::VehicleRevision { pose: 0, motion: 0 },
+        position: [12.0, 5.0, 10.0],
+        yaw: 30.0,
+        velocity: [0.0; 3],
+        render_position: [12.0, 5.0, 10.0],
+        render_yaw: 30.0,
+    };
+    store.sync_local_vehicle(Some(feed));
+    store.apply(1, sequence + 1, boat_move(11.0, false));
+    store.sync_local_vehicle(Some(feed));
+    let ActorEvent::Move(mut forced) = boat_move(0.0, false) else {
+        unreachable!()
+    };
+    (forced.position, forced.yaw) = ([None, None, Some(40.0)], None);
+    forced.force_local_move = true;
+    store.apply(1, sequence + 2, ActorEvent::Move(forced));
+    let received = store.snapshot_by_unique(BOAT).unwrap().last_received_pose();
+    assert_eq!(received.position, [11.0, 5.0, 40.0]);
+    assert_eq!(received.yaw, 45.0);
+}
+
 /// Server moves accepted while the player does not steer restart its prediction when it
 /// steers again, even with no prediction tick in between.
 #[test]

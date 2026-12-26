@@ -64,8 +64,13 @@ impl ActorStore {
         }
         self.unique_to_runtime.insert(unique_id, runtime_id);
         self.add_appeared_passenger(unique_id);
-        // A respawned boat restarts its prediction from the new spawn.
+        // The prediction of a respawned boat follows its new spawn.
         self.note_local_vehicle_pose(runtime_id);
+        if let Some(actor) = self.actors.get(&runtime_id) {
+            self.riding
+                .local_vehicle
+                .note_streamed_pose(runtime_id, actor.last_received_pose());
+        }
         self.adopt_spawned_unique_id(runtime_id);
         self.prune_unlisted_players();
         if let Some(actor) = self.actors.get(&runtime_id) {

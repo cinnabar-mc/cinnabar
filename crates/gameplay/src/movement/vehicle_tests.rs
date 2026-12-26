@@ -75,6 +75,37 @@ fn rowing_moves_the_boat_and_seats_the_rider_on_it() {
     assert!((feed.position[1] - (after.position[1] - OAK.height_offset)).abs() < 1.0e-6);
 }
 
+/// A replay repeats the server move a tick took, from wherever the correction puts the vehicle.
+#[test]
+fn a_replay_repeats_a_server_move() {
+    let mut prediction = VehiclePrediction::default();
+    let before = drive(&mut prediction, boat(), 1, 20);
+    let moved = SteeredVehicle {
+        position: [3.5, 62.6, 3.5],
+        yaw: 326.25,
+        revision: client_world::VehicleRevision { pose: 1, motion: 0 },
+        ..boat()
+    };
+    let first = drive(&mut prediction, moved, 21, 1);
+    let correction = VehicleCorrection {
+        runtime_id: 7,
+        revision: moved.revision,
+        tick: 20,
+        position: [before.position[0], before.position[1], 3.5],
+        velocity: before.velocity,
+        rotation: before.rotation,
+        angular_velocity: None,
+        on_ground: false,
+    };
+    prediction.correct(&correction, &Lake).unwrap();
+    let state = &prediction.session.as_ref().unwrap().state;
+    assert_eq!(state.position()[0], first.position[0]);
+    assert!((state.position()[2] - 3.5).abs() < 0.05);
+    assert_eq!(state.velocity()[0], first.velocity[0]);
+    assert_eq!(state.yaw(), first.rotation[1]);
+    assert!((state.yaw() + 11.25).abs() < 1.0e-4);
+}
+
 /// Getting off reads the last tick's travel, which a blocked frame's render reset keeps and a
 /// replayed correction replaces.
 #[test]
@@ -107,19 +138,28 @@ fn the_last_tick_s_travel_outlives_a_blocked_frame() {
     );
 }
 
+/// A server move of the steered boat takes it a third of the way there and round, at rest. The
+/// correction the server sends next brings it the rest.
 #[test]
-fn a_server_teleport_restarts_prediction_from_the_new_pose() {
+fn a_server_move_nudges_a_steered_boat() {
     let mut prediction = VehiclePrediction::default();
-    drive(&mut prediction, boat(), 1, 20);
+    let before = drive(&mut prediction, boat(), 1, 20);
     let teleported = SteeredVehicle {
         position: [40.5, 62.6, 40.5],
         yaw: 90.0,
         revision: client_world::VehicleRevision { pose: 1, motion: 0 },
         ..boat()
     };
-    let sample = drive(&mut prediction, teleported, 21, 1);
-    assert!((sample.position[0] - 40.5).abs() < 0.1);
-    assert!(sample.rotation[1] >= 90.0);
+    let nudged = drive(&mut prediction, teleported, 21, 1);
+    let third = |axis: usize| {
+        before.position[axis] + (teleported.position[axis] - before.position[axis]) / 3.0
+    };
+    assert!((nudged.position[2] - third(2)).abs() < 0.1, "{nudged:?}");
+    assert!((nudged.rotation[1] - 30.0).abs() < 1.0e-3, "{nudged:?}");
+    let gained = nudged.position[0] - third(0);
+    assert!(gained > 0.0 && gained < before.velocity[0], "{nudged:?}");
+    let next = drive(&mut prediction, teleported, 22, 1);
+    assert!((next.position[2] - third(2)).abs() < 0.2, "{next:?}");
 }
 
 #[test]
@@ -450,12 +490,12 @@ fn overlapping_corrections_rewind_to_the_replayed_state() {
 fn a_new_session_does_not_replay_the_old_sessions_inputs() {
     let mut predicted = VehiclePrediction::default();
     drive_turning(&mut predicted, 1, 6);
-    let teleported = SteeredVehicle {
+    let boarded = SteeredVehicle {
+        unique_id: -8,
         position: [40.5, 62.6, 0.5],
-        revision: client_world::VehicleRevision { pose: 1, motion: 0 },
         ..boat()
     };
-    drive(&mut predicted, teleported, 7, 1);
+    drive(&mut predicted, boarded, 7, 1);
     assert_eq!(predicted.history.len(), 1);
 }
 
@@ -606,7 +646,7 @@ fn server_motion_after_a_correction_keeps_the_corrected_pose() {
     assert!(next.position[0] > 2.0 && next.position[0] < 2.5, "{next:?}");
 }
 
-/// A new session, on boarding or after a server teleport, renders the boat at its first
+/// A new session renders the boat at its first
 /// stepped pose, where the rider is seated, instead of easing from the pose before it.
 #[test]
 fn a_new_session_renders_where_its_rider_is_seated() {
@@ -625,16 +665,16 @@ fn a_new_session_renders_where_its_rider_is_seated() {
     assert_eq!(boarded.render_yaw, boarded.yaw);
 
     drive(&mut prediction, pushed, 2, 5);
-    let teleported = SteeredVehicle {
+    let other = SteeredVehicle {
+        unique_id: -8,
         position: [40.5, 62.6, 40.5],
-        revision: client_world::VehicleRevision { pose: 1, motion: 0 },
         ..pushed
     };
-    drive(&mut prediction, teleported, 7, 1);
+    drive(&mut prediction, other, 7, 1);
     let restarted = prediction.feed(0.0).unwrap();
     assert_eq!(restarted.render_position, restarted.position);
     // A continued session still eases from its last tick.
-    drive(&mut prediction, teleported, 8, 1);
+    drive(&mut prediction, other, 8, 1);
     let continued = prediction.feed(0.0).unwrap();
     assert_ne!(continued.render_position, continued.position);
 }

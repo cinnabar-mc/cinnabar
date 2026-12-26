@@ -179,14 +179,6 @@ summary = "Water currents ignore a custom block's minecraft:liquid_detection and
 closes_when = "Both follow their native property."
 
 [[gap]]
-id = "movement-piston-replay-block"
-kind = "defect"
-gate = "P3-MOVEMENT"
-paths = ["crates/sim/src/world/pistons.rs"]
-summary = "A replay meets a piston's moving block that arrived in the same tick as the correction, while retail falls through it."
-closes_when = "The replay follows the shapes retail records for each tick."
-
-[[gap]]
 id = "movement-refused-sprint-speed"
 kind = "unverified"
 gate = "P3-MOVEMENT"

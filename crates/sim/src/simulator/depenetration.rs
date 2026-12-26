@@ -110,7 +110,7 @@ pub(super) fn finish_tick(
     Ok(())
 }
 
-fn encloses(outer: Aabb, inner: Aabb) -> bool {
+pub(super) fn encloses(outer: Aabb, inner: Aabb) -> bool {
     (0..3).all(|axis| outer.min[axis] <= inner.min[axis] && inner.max[axis] <= outer.max[axis])
 }
 

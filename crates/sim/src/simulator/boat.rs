@@ -6,13 +6,15 @@
 //! boat's own state is single precision.
 
 use crate::{
-    Aabb, BlockPhysicsFlags, CollisionWorld, Vec3, WorldCollisionIdentity, WorldQueryError,
+    Aabb, ActorMover, BlockPhysicsFlags, CollisionWorld, Vec3, WorldCollisionIdentity,
+    WorldQueryError,
 };
 
 use super::{
     buoyancy::{self, FloatDecision, Wave},
     collision::resolve_boat_motion,
     depenetration::Depenetration,
+    met_shapes::{KeptShapes, Move, MoveShapes},
 };
 
 /// A boat's collision box and position origin, from its actor facts.
@@ -193,20 +195,27 @@ pub fn boat_paddle_power(move_vector: [f32; 2]) -> [f32; 2] {
 }
 
 /// Where a tick's buoyancy decision comes from.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BoatBuoyancy {
     /// A live tick: test the liquid and advance the wave with this uniform draw in `[0, 1)`.
     Live { wave_draw: f32 },
-    /// A replayed tick reuses the recorded float decision and leaves the wave alone.
-    Replay(FloatDecision),
+    /// A replayed tick reuses what its first run recorded and leaves the wave alone.
+    Replay(BoatRecord),
+}
+
+/// What a replay of a tick repeats of its first run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoatRecord {
+    float: FloatDecision,
+    shapes: KeptShapes,
 }
 
 /// One completed boat tick.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoatTick {
     pub state: BoatState,
-    /// The float decision this tick used, for replay.
-    pub float: FloatDecision,
+    /// The float decision and block shapes this tick met, for replay.
+    pub record: BoatRecord,
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
     pub identity: WorldCollisionIdentity,
@@ -239,14 +248,30 @@ pub fn tick_boat(
     }
 
     let request = super::move_limits::shorten(state.velocity);
-    let motion = resolve_boat_motion(
-        world,
-        state.collision_box(),
-        Vec3::new(
-            f64::from(request[0]),
-            f64::from(request[1]),
-            f64::from(request[2]),
+    let start = state.collision_box();
+    let [dx, dy, dz] = request.map(f64::from);
+    let [x, y, z] = state.position.map(f64::from);
+    let request_move = Move {
+        mover: ActorMover::Boat,
+        origin: Vec3::new(x, y, z),
+        start,
+        velocity: Vec3::new(dx, dy, dz),
+        step_height: 0.0,
+    };
+    let (met, kept) = match &buoyancy {
+        BoatBuoyancy::Live { .. } => {
+            let mut kept = KeptShapes::NONE;
+            (MoveShapes::first(world, request_move, &mut kept), kept)
+        }
+        BoatBuoyancy::Replay(record) => (
+            MoveShapes::again(world, request_move, &record.shapes),
+            record.shapes.clone(),
         ),
+    };
+    let motion = resolve_boat_motion(
+        &met,
+        start,
+        request_move.velocity,
         state.depenetration.boat_limit(),
     )?;
     state.depenetration = state.depenetration.after_move(motion.overlapped, false);
@@ -275,7 +300,7 @@ pub fn tick_boat(
             identity = identity.merge(&tested.identity)?;
             tested.value
         }
-        BoatBuoyancy::Replay(float) => float,
+        BoatBuoyancy::Replay(record) => record.float,
     };
     state.velocity[1] = (state.velocity[1] - GRAVITY) * VERTICAL_DRAG;
     let wave = Wave::Rolling.height(state.wave_timer);
@@ -283,7 +308,10 @@ pub fn tick_boat(
 
     Ok(BoatTick {
         state,
-        float,
+        record: BoatRecord {
+            float,
+            shapes: kept,
+        },
         horizontal_collision: collided[0] || collided[2],
         vertical_collision: collided[1],
         identity,

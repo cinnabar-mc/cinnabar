@@ -48,7 +48,7 @@ fn collision_flags_use_the_native_float_epsilon_boundary() {
         (2.0e-6, true),
     ] {
         let motion = super::collision::resolve_motion(
-            &Wall,
+            &super::met_shapes::MoveShapes::unread(&Wall),
             Aabb::player_at(Vec3::new(0.0, 1.0, 0.0)),
             Vec3::new(f64::from(speed), 0.0, 0.0),
             false,
@@ -219,7 +219,7 @@ fn ejected_boxes_move_and_step_as_vanilla_does() {
         meets_shapes_beyond_the_swept_path,
     ] {
         let motion = super::collision::resolve_motion(
-            &Shapes(shapes.into_iter().map(aabb).collect()),
+            &super::met_shapes::MoveShapes::unread(&Shapes(shapes.into_iter().map(aabb).collect())),
             aabb(start),
             vec3(request),
             grounded,

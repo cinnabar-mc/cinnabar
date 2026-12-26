@@ -50,6 +50,9 @@ pub(super) struct LocalVehicle {
     /// The vehicle the latest feed predicted. Its changes count even while the local player
     /// does not steer it, so a prediction resumed after regaining control restarts from them.
     predicted: Option<u64>,
+    /// The pose the server's moves of the predicted vehicle add up to, refused ones included. A
+    /// move that names only some axes keeps the others from here.
+    streamed: Option<ActorPose>,
     /// The accepted feed's render pose, which holds the vehicle's displayed pose through actor
     /// ticks.
     render: Option<(u64, ActorPose)>,
@@ -65,6 +68,19 @@ pub(super) struct LocalVehicle {
     /// inside the vehicle's box would otherwise be pushed out of it. The caller releases it
     /// once the player's box no longer overlaps the vehicle.
     pub(super) passed_through: Option<(i64, i64)>,
+}
+
+impl LocalVehicle {
+    /// The streamed pose of `runtime_id` while the client predicts it.
+    pub(super) fn streamed_pose(&self, runtime_id: u64) -> Option<ActorPose> {
+        self.streamed.filter(|_| self.predicted == Some(runtime_id))
+    }
+
+    pub(super) fn note_streamed_pose(&mut self, runtime_id: u64, pose: ActorPose) {
+        if self.predicted == Some(runtime_id) {
+            self.streamed = Some(pose);
+        }
+    }
 }
 
 impl ActorStore {
@@ -156,9 +172,16 @@ impl ActorStore {
                 .all(|value| value.is_finite())
         }) else {
             self.riding.local_vehicle.predicted = None;
+            self.riding.local_vehicle.streamed = None;
             return;
         };
-        self.riding.local_vehicle.predicted = Some(feed.runtime_id);
+        if self.riding.local_vehicle.predicted != Some(feed.runtime_id) {
+            self.riding.local_vehicle.predicted = Some(feed.runtime_id);
+            self.riding.local_vehicle.streamed = self
+                .actors
+                .get(&feed.runtime_id)
+                .map(ActorSnapshot::last_received_pose);
+        }
         if self.local_steered_vehicle() != Some(feed.runtime_id)
             || feed.revision != self.riding.local_vehicle.revision
         {

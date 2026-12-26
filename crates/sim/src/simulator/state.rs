@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::{depenetration::Depenetration, raising_floor::RaisingFloor};
+use super::{depenetration::Depenetration, met_shapes::KeptShapes, raising_floor::RaisingFloor};
 use crate::{Aabb, SurfaceResponse, Vec3, WorldCollisionIdentity, WorldQueryError};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,6 +77,9 @@ pub struct PlayerState {
     /// Terrain effects the latest tick met when it first ran.
     #[serde(default, skip_serializing_if = "TickTerrain::is_default")]
     pub(crate) terrain: TickTerrain,
+    /// Block shapes the latest tick's move met when it first ran.
+    #[serde(skip)]
+    pub(crate) kept_shapes: KeptShapes,
     /// Terrain effects the coming tick repeats, set only while it is replayed.
     #[serde(skip)]
     pub(crate) replayed_terrain: Option<TickTerrain>,
@@ -115,6 +118,12 @@ pub(super) struct CollisionShape {
 }
 
 impl PlayerState {
+    /// Makes the coming tick a replay of the one that left `first`.
+    pub(crate) fn repeat_terrain(&mut self, first: &Self) {
+        self.replayed_terrain = Some(first.terrain);
+        self.kept_shapes = first.kept_shapes.clone();
+    }
+
     /// Uses the compact collision pose throughout a spin attack.
     pub(super) fn hitbox_height(&self, input: super::MovementInput) -> f64 {
         if let Some(mount) = self.mount {
@@ -158,6 +167,7 @@ impl PlayerState {
             stuck: None,
             raising_floor: RaisingFloor::NONE,
             terrain: TickTerrain::NONE,
+            kept_shapes: KeptShapes::NONE,
             replayed_terrain: None,
         }
     }

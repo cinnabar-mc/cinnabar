@@ -216,6 +216,11 @@ impl HorseState {
         self.float_timer
     }
 
+    /// Makes the coming tick a replay of the one that left `first`.
+    pub fn repeat_terrain(&mut self, first: &Self) {
+        self.body.repeat_terrain(&first.body);
+    }
+
     /// Replaces the collision body, which a server resize changes.
     pub fn set_mount_body(&mut self, mount: MountBody) {
         self.body.mount = Some(mount);
@@ -283,6 +288,7 @@ pub fn tick_horse(
             SimulationError::World(error) => error,
             _ => WorldQueryError::InvalidBounds,
         })?;
+    next.body.replayed_terrain = None;
     next.speed = attributes.speed;
     if leapt {
         next.pending_leap = None;

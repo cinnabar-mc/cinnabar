@@ -4,9 +4,9 @@ use sim::{
 };
 use world::{BlockUpdate, ChunkStore, SubChunkKey};
 
-/// A block that appeared since a tick ran live stops that tick's replay.
-#[test]
-fn replay_reads_blocks_changed_since_the_live_tick() {
+/// Walks four ticks south from Z 8.5, sets `placed` to a full block and replays the last three
+/// from `offset` away.
+fn replay_after_block_change(placed: [u8; 3], offset: Vec3) -> PlayerState {
     let mut registry = CollisionRegistry::new();
     registry.register(0, []).unwrap();
     registry
@@ -33,15 +33,34 @@ fn replay_reads_blocks_changed_since_the_live_tick() {
         })
         .collect();
     assert!(state.position.z > 9.0);
+    let [x, y, z] = placed;
     store
-        .update_block(key, BlockUpdate::new(8, 8, 9, 0, 1), 0)
+        .update_block(key, BlockUpdate::new(x, y, z, 0, 1), 0)
         .unwrap();
     let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let mut corrected = ticks[0].clone();
+    corrected.position += offset;
     history
-        .rewind_and_replay(&mut state, ticks[0].clone(), &simulator, &world)
+        .rewind_and_replay(&mut state, corrected, &simulator, &world)
         .unwrap();
-    assert!(state.collisions.z);
-    assert!(state.position.z < 8.8, "{:?}", state.position);
+    state
+}
+
+/// A replayed tick meets the blocks its live tick met, so one that appeared since does not stop
+/// it, unless the replay moves two blocks or more away or leaves the reach of the first move.
+#[test]
+fn a_replay_meets_the_blocks_its_live_ticks_met() {
+    let replayed = replay_after_block_change([8, 8, 9], Vec3::ZERO);
+    assert!(!replayed.collisions.z);
+    assert!(replayed.position.z > 9.0, "{:?}", replayed.position);
+
+    let far = replay_after_block_change([11, 8, 9], Vec3::new(3.0, 0.0, 0.0));
+    assert!(far.collisions.z);
+    assert!(far.position.z < 8.8, "{:?}", far.position);
+
+    let outside = replay_after_block_change([9, 8, 9], Vec3::new(1.2, 0.0, 0.0));
+    assert!(outside.collisions.z);
+    assert!(outside.position.z < 8.8, "{:?}", outside.position);
 }
 
 /// Snapshots keep block geometry, provenance and collision revisions immutable.

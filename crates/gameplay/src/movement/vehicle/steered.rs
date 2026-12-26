@@ -1,13 +1,13 @@
 //! The kinds of vehicle a rider steers and one tick of each.
 
 use sim::{
-    BoatBody, BoatBuoyancy, BoatState, CollisionWorld, FloatDecision, HorseAttributes,
+    BoatBody, BoatBuoyancy, BoatRecord, BoatState, CollisionWorld, FloatDecision, HorseAttributes,
     HorseBuoyancy, HorseInput, HorseState, MountBody, Vec3, WorldQueryError,
 };
 
 use super::vec3;
 
-/// Share of the way a placed horse covers in the first tick, one of the three an ordinary
+/// Share of the way a placed vehicle covers in the first tick, one of the three an ordinary
 /// actor eases a move over.
 const PLACEMENT_SHARE: f32 = 1.0 / 3.0;
 
@@ -84,11 +84,11 @@ impl RiderControls {
 }
 
 /// What one tick consumed besides the preceding state.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) enum SteerInput {
     Boat {
         paddle_power: [f32; 2],
-        float: FloatDecision,
+        record: BoatRecord,
     },
     Horse {
         input: HorseInput,
@@ -181,25 +181,24 @@ impl VehicleState {
         }
     }
 
-    /// Moves a horse the server placed somewhere else a third of the way there, at rest. The
+    /// Moves a vehicle the server placed somewhere else a third of the way there, at rest. The
     /// correction that follows the placement brings it the rest.
     pub(super) fn nudge(&mut self, placed: Placement) {
-        let Self::Horse(state) = self else { return };
-        let from = floats(state.body.position);
+        let from = self.position();
         let position = std::array::from_fn(|axis| {
             from[axis] + (placed.position[axis] - from[axis]) * PLACEMENT_SHARE
         });
-        state.body.set_position(vec3(position));
-        state.body.velocity = Vec3::ZERO;
-        self.nudge_turn(placed.yaw);
-    }
-
-    /// The turn of [`Self::nudge`] alone, which a replayed tick repeats.
-    pub(super) fn nudge_turn(&mut self, yaw: f32) {
-        if let Self::Horse(state) = self {
-            let turn = (yaw - state.yaw + 180.0).rem_euclid(360.0) - 180.0;
-            state.yaw += turn * PLACEMENT_SHARE;
+        match self {
+            Self::Boat(state) => state.position = position,
+            Self::Horse(state) => state.body.set_position(vec3(position)),
         }
+        self.set_velocity([0.0; 3]);
+        let own = match self {
+            Self::Boat(state) => &mut state.yaw,
+            Self::Horse(state) => &mut state.yaw,
+        };
+        let wrap = |degrees: f32| (degrees + 180.0).rem_euclid(360.0) - 180.0;
+        *own = wrap(*own + wrap(wrap(placed.yaw) - *own) * PLACEMENT_SHARE);
     }
 
     /// Takes the pose and motion a server correction names.
@@ -240,7 +239,7 @@ impl VehicleState {
                 *state = tick.state;
                 Ok(SteerInput::Boat {
                     paddle_power,
-                    float: tick.float,
+                    record: tick.record,
                 })
             }
             Self::Horse(state) => {
@@ -284,13 +283,13 @@ impl VehicleState {
                 Self::Boat(state),
                 SteerInput::Boat {
                     paddle_power,
-                    float,
+                    record,
                 },
                 Self::Boat(recorded),
             ) => {
                 state.wave_timer = recorded.wave_timer;
-                *state = sim::tick_boat(world, state, *paddle_power, BoatBuoyancy::Replay(*float))?
-                    .state;
+                let record = BoatBuoyancy::Replay(record.clone());
+                *state = sim::tick_boat(world, state, *paddle_power, record)?.state;
             }
             (
                 Self::Horse(state),
@@ -305,6 +304,7 @@ impl VehicleState {
                     float,
                     float_timer: recorded.float_timer(),
                 });
+                state.repeat_terrain(recorded);
                 **state = sim::tick_horse(world, state, input, attributes, source)?.state;
             }
             _ => {}

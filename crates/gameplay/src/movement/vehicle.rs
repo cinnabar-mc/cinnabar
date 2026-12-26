@@ -119,14 +119,27 @@ struct Session {
     visual_correction: VisualCorrection,
 }
 
+impl SteeredVehicle {
+    /// Where the server last put the vehicle.
+    const fn placed(&self) -> Placement {
+        match self.body {
+            SteeredBody::Horse { placed, .. } => placed,
+            SteeredBody::Boat(_) => Placement {
+                position: self.position,
+                yaw: self.yaw,
+            },
+        }
+    }
+}
+
 /// What one tick consumed besides the preceding state.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct TickInput {
     steer: SteerInput,
     /// Server motion that replaced the vehicle's velocity before the tick.
     motion: Option<[f32; 3]>,
-    /// The facing a server placement nudged the vehicle toward before the tick.
-    nudged_yaw: Option<f32>,
+    /// The server placement that nudged the vehicle before the tick.
+    placed: Option<Placement>,
 }
 
 /// A committed tick, kept so a correction can rewind to it.
@@ -181,18 +194,17 @@ impl VehiclePrediction {
             .session
             .as_ref()
             .is_some_and(|session| session.owner == owner && session.state.is_kind(vehicle.body));
-        // The server's own moves restart a boat, but only nudge a horse.
-        let placed = match (vehicle.body, &self.session) {
-            (SteeredBody::Horse { placed, .. }, Some(session))
-                if session.state.is_kind(vehicle.body)
+        // The server's own moves only nudge the vehicle being steered.
+        let placed = self
+            .session
+            .as_ref()
+            .filter(|session| {
+                session.state.is_kind(vehicle.body)
                     && (session.owner.runtime_id, session.owner.unique_id)
                         == (owner.runtime_id, owner.unique_id)
-                    && session.placed_revision != owner.pose_revision =>
-            {
-                Some(placed)
-            }
-            _ => None,
-        };
+                    && session.placed_revision != owner.pose_revision
+            })
+            .map(|_| vehicle.placed());
         let continued = continued || placed.is_some();
         let mut motion = None;
         let mut session = match &self.session {
@@ -249,7 +261,7 @@ impl VehiclePrediction {
             TickInput {
                 steer,
                 motion,
-                nudged_yaw: placed.map(|placed| placed.yaw),
+                placed,
             },
         ));
         Ok(Some(seat))
@@ -488,8 +500,8 @@ fn replay(
         if let Some(motion) = record.input.motion {
             state.set_velocity(motion);
         }
-        if let Some(yaw) = record.input.nudged_yaw {
-            state.nudge_turn(yaw);
+        if let Some(placed) = record.input.placed {
+            state.nudge(placed);
         }
         state.replay(&record.input.steer, &record.state, world)?;
         record.state = state.clone();

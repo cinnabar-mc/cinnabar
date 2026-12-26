@@ -215,7 +215,7 @@ fn a_floating_boat_settles_in_the_surface_block() {
     for _ in 0..400 {
         let tick = tick_boat(&world, &state, [0.0; 2], CALM).unwrap();
         state = tick.state;
-        float = tick.float;
+        float = tick.record.float;
     }
     assert!(float.can_float);
     assert!((62.0..63.0).contains(&state.position[1]), "{state:?}");
@@ -320,12 +320,41 @@ fn a_replayed_tick_keeps_the_recorded_float_and_wave() {
         &world,
         &state,
         boat_paddle_power(FORWARD),
-        BoatBuoyancy::Replay(live.float),
+        BoatBuoyancy::Replay(live.record.clone()),
     )
     .unwrap();
-    assert_eq!(replayed.float, live.float);
+    assert_eq!(replayed.record.float, live.record.float);
     assert_eq!(replayed.state.wave_timer, state.wave_timer);
     assert_eq!(replayed.state.position, live.state.position);
+}
+
+/// A wall that appeared since a tick first ran does not stop its replay, but one it could not
+/// have met does.
+#[test]
+fn a_replayed_tick_meets_the_shapes_its_first_run_met() {
+    let open = Pool::water();
+    let state = BoatState {
+        velocity: [0.3, 0.0, 0.0],
+        ..BoatState::at_rest(OAK, [0.5, 62.6, 0.5], 0.0)
+    };
+    let live = tick_boat(&open, &state, [0.0; 2], CALM).unwrap();
+    let walled = |x| Pool {
+        wall_x: Some(x),
+        ..Pool::water()
+    };
+    let replay = |from: f32, wall| {
+        let state = BoatState {
+            position: [0.5 + from, 62.6, 0.5],
+            ..state
+        };
+        let record = BoatBuoyancy::Replay(live.record.clone());
+        tick_boat(&walled(wall), &state, [0.0; 2], record).unwrap()
+    };
+    let same = replay(0.0, 1);
+    assert_eq!(same.state.position, live.state.position);
+    assert!(!same.horizontal_collision);
+    assert!(replay(1.0, 2).horizontal_collision);
+    assert!(replay(4.0, 5).horizontal_collision);
 }
 
 #[test]
