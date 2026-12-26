@@ -810,11 +810,6 @@ fn cosmetics_persist_independently_of_the_selected_skin_and_can_be_removed() {
 
 /// The two skins have identical base pixels. Only the second carries a clip and face texture.
 fn animated_pack(texture: &[u8]) -> Vec<u8> {
-    use std::io::Write;
-    let mut png = Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(64, 64, image::Rgba([20, 160, 230, 255]))
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
     let model = SkinModel::Classic.geometry();
     let catalog = serde_json::json!({"skins":[
         {"localization_name":"Static","texture":"skin.png","geometry":model,"type":"free"},
@@ -827,6 +822,16 @@ fn animated_pack(texture: &[u8]) -> Vec<u8> {
         "bones":[{"name":"head","cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]}]
     }]})
     .to_string();
+    animation_archive(&catalog, &geometry, Some(texture))
+}
+
+/// Packages a base skin and optional face strip with the supplied metadata.
+fn animation_archive(catalog: &str, geometry: &str, face: Option<&[u8]>) -> Vec<u8> {
+    use std::io::Write;
+    let mut png = Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([20, 160, 230, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
     let manifest =
         br#"{"modules":[{"type":"skin_pack"}],"header":{"min_engine_version":[1,21,1]}}"#;
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -835,8 +840,10 @@ fn animated_pack(texture: &[u8]) -> Vec<u8> {
         ("skins.json", catalog.as_bytes()),
         ("geometry.json", geometry.as_bytes()),
         ("skin.png", png.get_ref().as_slice()),
-        ("eyes.png", texture),
-    ] {
+    ]
+    .into_iter()
+    .chain(face.map(|texture| ("eyes.png", texture)))
+    {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
         zip.write_all(bytes).unwrap();
@@ -844,12 +851,61 @@ fn animated_pack(texture: &[u8]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+/// Saves one animated entry as if an earlier importer had prepared it.
+fn save_animation(
+    layout: &InstallLayout,
+    local: &LocalPlayerSkin,
+    input: launcher::skin_import::SkinPackEntry,
+) -> (DressingRoomView, PathBuf) {
+    assert!(input.animated_pack.is_some());
+    let view = load(layout, local);
+    let prepared = custom::prepare_entry(input, |model| geometry(layout, model)).unwrap();
+    let path = layout.dressing_room_dir().join(&prepared.entry.path);
+    fs::create_dir_all(layout.dressing_room_dir()).unwrap();
+    fs::write(&path, prepared.file).unwrap();
+    let mut library = custom::Additions::new(&view);
+    library.push(prepared.entry);
+    let saved = library.finish(&view);
+    save(layout, &saved).unwrap();
+    (saved, path)
+}
+
+#[test]
+fn saved_legacy_animation_keeps_its_id_when_the_resource_patch_changes() {
+    let layout = layout();
+    let local = LocalPlayerSkin::generated_default("fixture");
+    let catalog = r#"{"skins":[{"localization_name":"Legacy","texture":"skin.png",
+        "geometry":"geometry.legacy","type":"free"}]}"#;
+    let model = r#"{"geometry.legacy":{"animationArmsOutFront":true,
+        "bones":[{"name":"body","cubes":[{"origin":[0,0,0],"size":[8,8,8],"uv":[0,0]}]}]}}"#;
+    let bytes = animation_archive(catalog, model, None);
+    let mut input = launcher::skin_import::parse_skin_pack(&bytes)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(input.model, SkinModel::Custom);
+    let source = Arc::make_mut(input.geometry.as_mut().unwrap());
+    let patch = source.resource_patch.clone();
+    source.resource_patch = format!(" {patch}").into();
+    let (saved, path) = save_animation(&layout, &local, input);
+
+    let mut restored = load_equipped(&layout, &local);
+    let selected = restored.selected_skin().unwrap();
+    assert_eq!(selected.id, saved.selected_skin().unwrap().id);
+    assert_eq!(
+        selected.skin.geometry.as_ref().unwrap().resource_patch,
+        patch
+    );
+    let count = restored.skins.len();
+    import(&layout, &mut restored, &path).unwrap();
+    assert_eq!(restored.skins.len(), count);
+}
+
 #[test]
 fn saved_animation_identity_uses_the_original_zip_framing() {
     let layout = layout();
     native_fixture(&layout);
     let local = LocalPlayerSkin::generated_default("fixture");
-    let view = load(&layout, &local);
     let mut atlas = Cursor::new(Vec::new());
     image::RgbaImage::new(32, 64)
         .write_to(&mut atlas, image::ImageFormat::Png)
@@ -862,14 +918,7 @@ fn saved_animation_identity_uses_the_original_zip_framing() {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(original.clone())).unwrap();
     zip.set_comment("earlier writer");
     input.animated_pack = Some(zip.finish().unwrap().into_inner());
-    let prepared = custom::prepare_entry(input, |model| geometry(&layout, model)).unwrap();
-    let path = layout.dressing_room_dir().join(&prepared.entry.path);
-    fs::create_dir_all(layout.dressing_room_dir()).unwrap();
-    fs::write(&path, prepared.file).unwrap();
-    let mut library = custom::Additions::new(&view);
-    library.push(prepared.entry);
-    let saved = library.finish(&view);
-    save(&layout, &saved).unwrap();
+    let (saved, path) = save_animation(&layout, &local, input);
 
     let restored = load_equipped(&layout, &local);
     assert_eq!(

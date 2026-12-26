@@ -331,13 +331,15 @@ pub(super) fn decode_entry(
         None => geometry(input.model)?,
     };
     let mut hash = Sha256::new();
+    // Each archive contains its model and manifest. The importer rebuilds the patch on load.
+    let hash_geometry = input.model == SkinModel::Custom && input.animated_pack.is_none();
     let (file, extension) = if let Some(pack) = input.animated_pack {
         (pack, "mcpack")
     } else {
         (input.png, "png")
     };
     hash.update(&file);
-    if input.model == SkinModel::Custom {
+    if hash_geometry {
         let geometry = skin
             .geometry
             .as_ref()
