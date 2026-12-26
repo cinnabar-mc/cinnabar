@@ -530,9 +530,8 @@ fn vehicle_control_does_not_promote_a_later_player_after_removal() {
     assert!(store.rider_controls_vehicle(5));
 }
 
-/// Vanilla's 26.30 `ActorLinkSystem::_tick` applies queued links in arrival order once per
-/// tick, skipping and dropping any whose actor is missing then. A player that spawns in its link's tick keeps
-/// its place ahead of a later player; one that spawns after a tick boards behind.
+/// In 26.30, a player spawning in the same tick as the link keeps that link's place in
+/// arrival order. A player spawning later boards behind the others.
 #[test]
 fn vehicle_control_resolves_an_earlier_unknown_player() {
     for (kind, ticked) in [ActorLinkType::Rider, ActorLinkType::Passenger]
@@ -585,9 +584,7 @@ fn vehicle_control_resolves_an_earlier_unknown_nonplayer() {
     assert!(!store.rider_controls_vehicle(5));
 }
 
-/// An unresolved earlier rider never holds back a later one: vanilla's 26.30
-/// `ActorLinkSystem::_tick` skips a link whose actor is missing and applies the rest. Removing or moving that rider leaves
-/// the known player in control.
+/// Removing or moving an unknown rider leaves the next player in control.
 #[test]
 fn vehicle_control_releases_a_cancelled_unknown_rider() {
     for cancellation in 0..3 {

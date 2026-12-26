@@ -53,7 +53,7 @@ pub struct Dispatcher {
     last: HashMap<(String, usize), bool>,
     /// Controls pressed by the current touch gesture, grouped by input button.
     touch_down: HashMap<String, HashSet<(String, usize)>>,
-    /// Press count, time and position per (control key, button): `PressStats`.
+    /// Press count, time and position for each control and button pair.
     presses: HashMap<(String, String), (u32, f64, [f64; 2])>,
     /// Controls the pointer hovers, top first.
     hovered: Vec<String>,
@@ -303,7 +303,7 @@ impl Dispatcher {
         Dispatch::default()
     }
 
-    /// A controller direction (`ControllerDirectionEventData`) for the focused control.
+    /// Routes stick movement to the focused control if it is reachable and enabled.
     pub fn direction(
         &mut self,
         regions: &[HitRegion],

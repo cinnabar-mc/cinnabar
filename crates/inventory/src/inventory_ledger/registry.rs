@@ -504,8 +504,7 @@ mod tests {
         assert_eq!(entry_capacity(&legacy), Some(1));
     }
 
-    // A server block's own item is the BlockItem its block registers: not component based, no
-    // item version, and it keeps Item's default stack size whatever data rides along.
+    // Unversioned server block items keep the default stack size regardless of extra data.
     #[test]
     fn server_block_items_stack_to_the_item_default() {
         let block_item = |declared| ItemRegistryEntry {

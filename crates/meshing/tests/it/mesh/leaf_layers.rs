@@ -227,7 +227,7 @@ fn deep_leaves_above_exception_is_top_snow_only_and_primary_layer_only() {
     let origin = [8, 8, 8];
     let classifier = BlockClassifier::new(0);
     for (face, neighbour_id, deep) in [
-        (Face::PositiveY, 4, true), // All native TopSnow heights carry property0x8.
+        (Face::PositiveY, 4, true), // Snow above the leaves counts at any height.
         (Face::NegativeY, 4, false),
         (Face::PositiveX, 4, false),
         (Face::PositiveY, 8, false), // Diagnostic cannot prove solid rendering.

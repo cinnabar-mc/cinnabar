@@ -88,10 +88,8 @@ impl WorldStream {
         Some((f32::from(sky) + added).min(FULL_AMBIENT_LIGHT) / FULL_AMBIENT_LIGHT)
     }
 
-    /// Light that shades a rope. A lead takes the light of the actor it holds, as the base
-    /// game's `ActorRenderer::renderLeash` draws it with that actor's
-    /// `ActorShaderManager::setupShaderParameters`; light not yet solved leaves it unlit like
-    /// the actor's body. A fishing line stays fully lit.
+    /// A lead shares the held actor's light and stays unlit until that light is known.
+    /// Fishing lines stay fully lit.
     #[must_use]
     pub fn rope_light(&self, rope: &client_world::RopeView) -> (u8, u8) {
         rope.leashed

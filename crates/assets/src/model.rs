@@ -8,11 +8,10 @@ pub const MAX_ANIMATIONS: usize = 65_536;
 pub const MAX_ANIMATION_FRAMES: usize = 1_048_576;
 pub const NO_MODEL_TEMPLATE: u32 = u32::MAX;
 pub const NO_ANIMATION: u32 = u32::MAX;
-/// Native TopSnow has this many equal-height visual layers per full block.
+/// Number of equal snow layers in a full block.
 pub const TOP_SNOW_LAYER_COUNT: u8 = 8;
-/// Semantic TopSnow identity, including the full-height cube fast path. This
-/// high bit is not part of the packed model transform and preserves the native
-/// snow/covered-vegetation pairing without inferring identity from its texture.
+/// Marks layered snow even on the full-cube fast path, so meshing can pair it with covered
+/// plants without checking the texture. This bit sits outside the packed transform.
 pub const BLOCK_VISUAL_VARIANT_TOP_SNOW: u32 = 1 << 31;
 /// Full snow and powder snow also select the snowy side of grass below them.
 pub const BLOCK_VISUAL_VARIANT_SNOW_COVER: u32 = 1 << 30;

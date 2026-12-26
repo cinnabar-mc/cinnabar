@@ -95,8 +95,7 @@ const ARMS: [Arm; 4] = [
     },
 ];
 
-/// Bamboo slats are nine pixels long, reaching one pixel past the post centre as native
-/// `tessellateFenceInWorld` slat shapes do.
+/// Nine-pixel bamboo slats extend one pixel past the post centre.
 const BAMBOO_ARMS: [Arm; 4] = [
     Arm {
         bit: 1,
@@ -153,13 +152,11 @@ fn connected_arm_quads(
     quads
 }
 
-/// Native `_setBambooFencePostTexture` regions: the top reads u 0.25–0.499 and v 0–0.25,
-/// every side u 0–0.249 over the full height. The bottom flips the top vertically, which
-/// lands on the same orientation as the top in this carrier's down-face convention.
+/// The bamboo post uses the full texture height on its sides. The down-face convention
+/// already accounts for the vertical flip, so both ends use the same orientation.
 const BAMBOO_POST_TOP: UvRect = [1024, 2044, 0, 1024];
 const BAMBOO_POST_SIDE: UvRect = [0, 1020, 0, 4096];
-/// Native `_tessellateBambooFenceSlatsInWorld` regions: tops u 0.8125–0.9365 and v
-/// 0.4375–1, sides u 0.25–0.8115 and v 0.25–0.4375.
+/// Bamboo slats use a narrow vertical strip on top and a horizontal strip on the sides.
 const BAMBOO_SLAT_TOP: UvRect = [3328, 3836, 1792, 4096];
 const BAMBOO_SLAT_SIDE: UvRect = [1024, 3324, 1024, 1792];
 

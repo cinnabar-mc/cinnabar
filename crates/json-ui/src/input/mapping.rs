@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::tree::ResolvedControl;
 use crate::widgets::bound_bool;
 
-/// When a mapping fires (`ButtonMappingType`).
+/// When a button mapping fires.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MappingType {
     /// While the control is in the tree, wherever the pointer is.
@@ -18,7 +18,7 @@ pub enum MappingType {
     Focused,
 }
 
-/// Who receives the mapped event (`ScreenEventScope`, plus the `global` scope string).
+/// Who receives the mapped event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MappingScope {
     #[default]

@@ -6,13 +6,8 @@ use super::{
 };
 use crate::{Aabb, CollisionWorld, Vec3, WorldCollisionIdentity};
 
-/// Carries the player along with the moved blocks it stands on and moves it clear of each
-/// piston arm and moved block that advances on the update of `next.tick`. Returns the identity
-/// of the terrain read. A rider moves with its vehicle instead.
-///
-/// The world still shows the preceding tick, as native
-/// `PistonBlockActor::moveEntityLastProgress` restores the arm's last progress while it moves
-/// the pushed actor with `Actor::move`, so the player is not embedded in the arm it leaves.
+/// Returns the terrain identity used to move the player. Riders move with their vehicle.
+/// The new arm position determines the push, but collision still uses the previous position.
 pub(super) fn push(
     world: &impl CollisionWorld,
     next: &mut PlayerState,

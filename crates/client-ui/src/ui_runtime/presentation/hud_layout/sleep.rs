@@ -3,8 +3,7 @@
 use super::{super::frame_clock::FrameClock, HudFrame, HudLayout, UiPresentationError};
 use crate::ui_runtime::gameplay_authority::MILLIS_PER_SERVER_TICK;
 
-/// 26.30's `PlayerSleepFadeEffectSystemUtil` fade: 5 s in, 0.5 s out, to
-/// RGB (16, 16, 32).
+/// In 26.30, sleep fades to RGB (16, 16, 32) over 5 s and back over 0.5 s.
 const FADE_IN_MILLIS: u64 = 5_000;
 const FADE_OUT_MILLIS: u64 = 500;
 const TINT: [u8; 3] = [16, 16, 32];

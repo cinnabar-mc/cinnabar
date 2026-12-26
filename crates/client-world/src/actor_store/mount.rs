@@ -119,10 +119,8 @@ impl super::ActorStore {
             .map(|actor| matches!(actor.kind, ActorKind::Player { .. }))
     }
 
-    /// Adds a linked rider to its vehicle's passenger list as vanilla's `Actor::addPassenger`
-    /// does: a player added behind a front rider that is not a known player takes the front
-    /// seat; any other rider goes to the back. A rider still unknown goes to the back until
-    /// its actor appears.
+    /// A known player takes the front seat unless another known player holds it.
+    /// All other riders, including those awaiting spawn, join at the back.
     fn add_passenger(&mut self, rider: i64, vehicle: i64) {
         let front = self
             .riding

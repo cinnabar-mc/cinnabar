@@ -1,6 +1,5 @@
-//! Radio tabs a server pack draws on a storage screen. No screen controller answers them, so
-//! the host keeps each group's selected index across rebinds, as vanilla's `ToggleComponent`
-//! keeps its own checked state.
+//! Storage screens retain each radio group's selection across rebinds when the server
+//! pack supplies tabs without a controller to answer them.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};

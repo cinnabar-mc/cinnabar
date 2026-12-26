@@ -364,8 +364,7 @@ fn ride(
         .collect()
 }
 
-/// An extending upward arm lifts a player standing on its piston half a block per tick, as
-/// native `PistonBlockActor::_moveCollidedEntities` pushes actors out of the arm's cube.
+/// An extending upward arm lifts a player standing on the piston half a block per tick.
 #[test]
 fn an_extending_arm_lifts_the_player_standing_on_it() {
     let registry = registry();

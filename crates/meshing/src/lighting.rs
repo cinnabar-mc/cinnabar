@@ -868,8 +868,7 @@ fn sample_solid_render(
                     return false;
                 }
                 let visual = assets.resolve(network_id_mode, network_value);
-                // TopSnow's constructor clears solid-render for
-                // every height. Its height-7 face coverage still culls geometry.
+                // Layered snow never casts solid shade, even when its full face culls geometry.
                 visual.variant() != assets::BLOCK_VISUAL_VARIANT_TOP_SNOW
                     && visual
                         .flags()

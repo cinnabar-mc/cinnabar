@@ -1,9 +1,7 @@
 //! Piston arms and the blocks they move, pushing movers.
 //!
-//! Each tick that a native client piston actor's progress changes (`PistonBlockActor::tick`),
-//! its attached blocks move the actors around them, the farthest along the motion first. Then
-//! `_moveCollidedEntities` pushes the actors inside the one-block cube at the arm's new
-//! progress: the piston's position moved `progress` blocks along its facing.
+//! When an arm moves, its attached blocks push actors first, starting with the block
+//! farthest along the motion. The arm then pushes actors clear of its new one-block cube.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,10 +42,8 @@ impl PistonPush {
         })
     }
 
-    /// The move that takes `mover` clear of the cube, as native
-    /// `_moveCollidedEntitiesHelper` computes it in `f32`: the first nonzero facing axis
-    /// carries the mover's trailing face to the cube's leading face. `None` when the mover
-    /// does not overlap the cube.
+    /// Returns the push needed to clear an overlapping cube, measured in `f32` from the
+    /// mover's trailing face to the cube's leading face along the first nonzero axis.
     #[must_use]
     pub fn delta(&self, mover: Aabb) -> Option<Vec3> {
         if !self.cube.intersects(mover) {

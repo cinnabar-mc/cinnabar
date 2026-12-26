@@ -232,8 +232,7 @@ impl Simulator {
             next.velocity = Vec3::ZERO;
         }
 
-        // Native `_moveCollidedEntitiesHelper` stops at an actor whose
-        // `canInteractWithOtherEntitiesInGame` is false, which for a player means a spectator.
+        // Pistons skip spectators because they cannot interact with other actors.
         let pushed = if input.spectator {
             None
         } else {

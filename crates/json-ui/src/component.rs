@@ -177,7 +177,7 @@ pub(crate) fn write_properties(
 pub enum ScreenEvent {
     /// A mapped button event: `id` is the `to_button_id`.
     Button(ButtonEvent),
-    /// A toggle changed (`ToggleChangeEventData`).
+    /// A toggle changed its checked state.
     Toggle {
         name: String,
         key: String,

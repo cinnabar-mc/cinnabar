@@ -24,7 +24,7 @@ pub(super) enum Condition {
     VisibilityChanged,
 }
 
-/// Which control a view reads (`NameResolutionScope`).
+/// Which control supplies a view binding's value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ViewScope {
     /// First match breadth-first from the root.

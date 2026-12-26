@@ -608,8 +608,8 @@ fn state_axis(canonical_state: &str) -> AxisState {
     }
 }
 
-/// Maps a world face to its pillar texture and packed UV rotation.
-/// Top and bottom textures take opposite quarter turns on the x-axis and half turns on the z-axis.
+/// Maps a world face to its pillar texture and UV rotation. The up and down faces show
+/// side textures with opposite quarter turns on the X axis and half turns on the Z axis.
 fn orient_face(face: BlockFace, axis: Axis) -> (BlockFace, u32) {
     use assets::{
         MATERIAL_FLAG_ROTATE_UV as QUARTER, MATERIAL_FLAG_UV_ROTATE_180 as HALF,

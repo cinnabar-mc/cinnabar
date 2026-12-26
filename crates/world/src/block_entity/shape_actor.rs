@@ -37,8 +37,7 @@ impl ShapeActor {
             return Self::None;
         };
         if nbt.id() == Some("PistonArm") {
-            // A client reads only the state (`PistonBlockActor::load`); a missing or mistyped
-            // byte loads as retracted.
+            // Only the state byte matters. Missing or mistyped values mean retracted.
             let state = match root.get("State") {
                 Some(NbtValue::Byte(value)) => value.to_le_bytes()[0],
                 _ => 0,

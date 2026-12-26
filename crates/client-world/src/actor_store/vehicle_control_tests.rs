@@ -802,11 +802,7 @@ enum Ride {
     Tick,
 }
 
-/// Seat order across every ordering the riding reviews raised: links that arrive before
-/// their actors, a ride restored on join, a mob linked earlier that appears later, a player
-/// boarding behind a mob, and the driver leaving. Vanilla's 26.30 `ActorLinkSystem::_tick`
-/// applies a tick's links in arrival order, so a rider spawning in its link's tick keeps its
-/// place.
+/// A rider spawning in the same tick as its link keeps its place in the boarding order.
 #[test]
 fn seat_order_follows_vanilla_through_every_boarding_order() {
     use ActorLinkType::{Passenger, Rider};

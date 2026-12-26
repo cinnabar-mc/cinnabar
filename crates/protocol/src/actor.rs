@@ -54,9 +54,8 @@ pub const MAX_ACTOR_METADATA_NBT_BYTES: usize = 1_048_576;
 pub const MAX_PLAYER_LIST_RECORDS: usize = 4_096;
 pub const MAX_PLAYER_LIST_SKIN_BYTES: usize = 64 * 1024 * 1024;
 
-/// Native ItemActor origin above collision-box feet. Current ctor sets
-/// collision height to .25 and this offset to half that height. AddItemActor and
-/// both absolute/delta movement carry the native origin, not collision feet.
+/// Item spawn and movement packets report the origin half a collision height above the feet.
+/// The collision box is 0.25 blocks tall.
 pub const ITEM_ACTOR_NETWORK_OFFSET: f32 = 0.125;
 
 const ACTOR_DATA_ID_FLAGS: u32 = protocol_ids::ActorDataKey::Flags.wire_value();

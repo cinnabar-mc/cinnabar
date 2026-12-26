@@ -35,7 +35,7 @@ fn sampled_overlay(store: &mut ActorAnimationStore, actor: &TestActor) -> [f32; 
         .overlay
 }
 
-/// Native `RenderController::getOverlayColor` only reads `is_hurt_color` while the actor is hurt.
+/// The overlay reads `is_hurt_color` only while the actor is hurt.
 #[test]
 fn a_constant_hurt_color_tints_the_actor_only_while_it_is_hurt() {
     let identifier = "custom:hurt_color";

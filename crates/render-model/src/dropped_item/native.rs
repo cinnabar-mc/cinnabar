@@ -85,8 +85,7 @@ impl DroppedItemSpawnPose {
     }
 }
 
-/// `T(origin) Ry(yaw) S(group) T(copy/group) S(actor) defaultItem`. Copy jitter
-/// rotates with yaw, but neither actor nor default-item scale stretches the spread.
+/// Stack offsets rotate with yaw and keep their spacing when the actor or item is scaled.
 #[must_use]
 pub fn native_dropped_item_transform(
     origin: [f32; 3],
