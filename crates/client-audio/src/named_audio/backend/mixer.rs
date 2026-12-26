@@ -2,7 +2,10 @@ use crate::audio::{
     engine::MAX_VOICES,
     voice::{BufferedVoice, VoiceShared, VoiceSource},
 };
-use rodio::{Source, source::UniformSourceIterator};
+use rodio::{
+    Source,
+    source::{Delay, UniformSourceIterator},
+};
 use std::{
     any::Any,
     iter::Peekable,
@@ -16,6 +19,14 @@ use std::{
 type Samples = Box<dyn Source<Item = f32> + Send>;
 type Playback = Peekable<UniformSourceIterator<Samples, f32>>;
 
+/// A delay before a single voice can add silence, but never a second audio track.
+fn voice_only(source: &dyn Any) -> bool {
+    source.is::<VoiceSource>()
+        || source.is::<BufferedVoice>()
+        || source.is::<Delay<VoiceSource>>()
+        || source.is::<Delay<BufferedVoice>>()
+}
+
 enum Queued {
     Waiting(Samples),
     Started(Box<Playback>),
@@ -25,10 +36,12 @@ impl Queued {
     /// An adapter can still emit independent audio after all observed voices stop.
     /// A nonzero lower bound guarantees a tail without pulling any samples.
     fn tail(self, input: &MixerInput) -> Option<Self> {
-        if let Self::Waiting(source) = &self
-            && source.size_hint().0 > 0
-        {
-            return Some(self);
+        if let Self::Waiting(source) = &self {
+            match source.size_hint() {
+                (_, Some(0)) => return None,
+                (1.., _) => return Some(self),
+                _ => {}
+            }
         }
         let mut source = self.start(input);
         source.peek()?;
@@ -49,6 +62,7 @@ impl Queued {
 struct Entry<S> {
     slot: Arc<()>,
     source: S,
+    voice_only: bool,
 }
 
 struct Slot {
@@ -101,7 +115,9 @@ impl Pending {
                 .queued
                 .iter()
                 .rposition(|entry| slot.id.as_ptr() == Arc::as_ptr(&entry.slot));
-            if queued.is_none() && (slot.id.strong_count() != 1 || voices.is_empty()) {
+            if queued.is_none()
+                && (voices.is_empty() || (!slot.voice_only && slot.id.strong_count() != 1))
+            {
                 return None;
             }
             Some((index, queued))
@@ -203,7 +219,7 @@ impl MixerInput {
             }
             pending.slots[index].voices.clear();
             drop(pending);
-            let Entry { slot, source } = entry;
+            let Entry { slot, source, .. } = entry;
             let tail = source.tail(self);
             pending = self.pending.lock().unwrap();
             if let Some(source) = tail {
@@ -213,6 +229,7 @@ impl MixerInput {
                 pending.queued.push(Entry {
                     slot: Arc::clone(&slot),
                     source,
+                    voice_only: false,
                 });
                 self.ready.store(true, Ordering::Release);
                 if !allow_successor {
@@ -225,16 +242,17 @@ impl MixerInput {
         for voice in voices {
             voice.submit(capture, &slot);
         }
+        let voice_only = voice_only(&source);
         pending.slots.push(Slot {
             id: Arc::downgrade(&slot),
             voices: voices.iter().map(Arc::downgrade).collect(),
             media,
-            voice_only: (&source as &dyn Any).is::<VoiceSource>()
-                || (&source as &dyn Any).is::<BufferedVoice>(),
+            voice_only,
         });
         pending.queued.push(Entry {
             slot,
             source: Queued::Waiting(Box::new(source)),
+            voice_only,
         });
         self.ready.store(true, Ordering::Release);
         drop(pending);
@@ -256,9 +274,22 @@ impl CaptureMixer {
             std::mem::swap(&mut self.incoming, &mut pending.queued);
             self.input.ready.store(false, Ordering::Relaxed);
         }
-        for Entry { slot, source } in self.incoming.drain(..) {
+        for Entry {
+            slot,
+            source,
+            voice_only,
+        } in self.incoming.drain(..)
+        {
+            if Arc::strong_count(&slot) > 1 {
+                self.active
+                    .retain(|old| !old.voice_only || !Arc::ptr_eq(&old.slot, &slot));
+            }
             let source = source.start(&self.input);
-            self.active.push(Entry { slot, source });
+            self.active.push(Entry {
+                slot,
+                source,
+                voice_only,
+            });
         }
     }
 }
