@@ -64,7 +64,7 @@ pub(in crate::chunk) fn prepare_units(
                         .as_ref()
                         .is_some_and(|state| state.skips(entity, section))
                 };
-                if stream < 2
+                if stream <= 2
                     && let Some(eye) = view.camera
                 {
                     // Nearer depth first lets early depth testing reject hidden fragments.

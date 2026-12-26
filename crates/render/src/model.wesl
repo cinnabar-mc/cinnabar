@@ -697,8 +697,9 @@ fn fragment(
     // Derivatives come first: after a non-uniform discard, browsers reject them.
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
-    if (in.visibility.x == 0u) { discard; }
-    if (!front_facing && (in.visibility.x & MODEL_TWO_SIDED) == 0u) { discard; }
+    // Metal's discard_fragment() suppresses writes but does not stop shading.
+    if (in.visibility.x == 0u) { discard; return vec4(0.0); }
+    if (!front_facing && (in.visibility.x & MODEL_TWO_SIDED) == 0u) { discard; return vec4(0.0); }
     // Both views already hold the working colour space, so frames blend before the alpha test.
     var sampled = sample_model_ref(in, in.textures.x, dx, dy);
     if (in.frame_blend > 0.0) {
@@ -706,7 +707,7 @@ fn fragment(
     }
     let alpha_cutout = (in.material_flags & MATERIAL_ALPHA_CUTOUT_FLAG) != 0u;
     @if(!ALPHA_TO_COVERAGE)
-    if (alpha_cutout && sampled.a < MODEL_ALPHA_THRESHOLD) { discard; }
+    if (alpha_cutout && sampled.a < MODEL_ALPHA_THRESHOLD) { discard; return vec4(0.0); }
     @if(ALPHA_TO_COVERAGE)
     if (alpha_cutout) {
         var cutout = model_cutout(in, in.textures.x, dx, dy, sampled);
@@ -719,6 +720,8 @@ fn fragment(
     let output_alpha = select(1.0, sampled.a, alpha_cutout);
     @if(OPAQUE_OVERDRAW)
     return vec4(1.0);
+    @if(!OPAQUE_OVERDRAW && ALPHA_TO_COVERAGE)
+    if (output_alpha <= 0.0) { return vec4(0.0); }
     @if(!OPAQUE_OVERDRAW)
     let colour = ordinary_world_model_colour(in, sampled, dx, dy);
     @if(!OPAQUE_OVERDRAW)
@@ -736,8 +739,8 @@ fn fragment_blend(
 // Blended transparent model colour; `dx`/`dy` are the UV derivatives, taken by the caller in
 // uniform control flow.
 fn shade_blend(in: VertexOutput, front_facing: bool, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
-    if (in.visibility.x == 0u) { discard; }
-    if (!front_facing && (in.visibility.x & MODEL_TWO_SIDED) == 0u) { discard; }
+    if (in.visibility.x == 0u) { discard; return vec4(0.0); }
+    if (!front_facing && (in.visibility.x & MODEL_TWO_SIDED) == 0u) { discard; return vec4(0.0); }
     var sampled = sample_model_ref(in, in.textures.x, dx, dy);
     if (in.frame_blend > 0.0) {
         sampled = mix(sampled, sample_model_ref(in, in.textures.y, dx, dy), in.frame_blend);

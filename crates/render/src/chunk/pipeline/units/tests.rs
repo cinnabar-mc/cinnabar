@@ -485,6 +485,24 @@ fn sections_are_ordered_nearest_first_from_the_eye() {
 }
 
 #[test]
+fn equidistant_sections_keep_entity_order_when_the_visible_list_changes() {
+    let mut world = World::new();
+    let mut sections = [0, 1].map(|x| {
+        sources::SectionUnits::fixture_at(
+            world.spawn_empty().id(),
+            SubChunkKey::new(0, x, 0, 0),
+            Vec::new(),
+        )
+    });
+    let mut expected = sections.each_ref().map(|section| section.entity);
+    expected.sort_unstable();
+    let eye = [16.0, 8.0, 8.0];
+    assert_eq!(sources::near_first(&sections, eye), expected);
+    sections.reverse();
+    assert_eq!(sources::near_first(&sections, eye), expected);
+}
+
+#[test]
 fn prepared_solid_sections_are_submitted_nearest_first() {
     let (mut app, _) = chunk_app(
         noop_render_plugin(WgpuFeatures::empty()),
