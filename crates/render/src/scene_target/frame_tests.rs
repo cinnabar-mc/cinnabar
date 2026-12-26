@@ -132,6 +132,7 @@ fn metal_mailbox_requires_a_live_pool_and_matching_bgra_views() {
             dimension: TextureDimension::D2,
             format: color,
             usage: TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         world.insert_resource(resolve_lut::ResolveLut(vec![
@@ -158,6 +159,7 @@ fn plain_sdr_requires_one_sample_or_supported_linear_two_sample_resolve() {
         dimension: TextureDimension::D2,
         format: SCENE_COLOR_FORMAT,
         usage: TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     world.insert_resource(resolve_lut::ResolveLut(vec![

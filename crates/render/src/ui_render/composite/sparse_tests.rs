@@ -52,11 +52,13 @@ fn empty_hud_reuses_the_acquired_texture_without_a_pipeline() {
         .into_iter()
         .filter(TextureFormat::has_srgb_suffix)
     {
-        check_empty_hud(format);
+        let raw = format.remove_srgb_suffix();
+        check_empty_hud(raw, format);
+        check_empty_hud(format, raw);
     }
 }
 
-fn check_empty_hud(format: TextureFormat) {
+fn check_empty_hud(format: TextureFormat, alternate: TextureFormat) {
     let mut world = super::super::super::ordered_command_tests::binding_world();
     let device = world.resource::<RenderDevice>();
     let size = Extent3d {
@@ -71,13 +73,13 @@ fn check_empty_hud(format: TextureFormat) {
         mip_level_count: 1,
         sample_count: 1,
         dimension: TextureDimension::D2,
-        format: format.remove_srgb_suffix(),
+        format,
         usage: TextureUsages::RENDER_ATTACHMENT,
         texture_binding_view_dimension: None,
-        view_formats: &[format],
+        view_formats: &[alternate],
     });
     let view = output.create_view(&TextureViewDescriptor {
-        format: Some(format),
+        format: Some(format.add_srgb_suffix()),
         ..default()
     });
     let entity = world.spawn(frame_layer(&retained, true)).id();
