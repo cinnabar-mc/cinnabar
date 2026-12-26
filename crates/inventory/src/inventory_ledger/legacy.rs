@@ -4,7 +4,8 @@ use protocol::{
     normal_inventory_transaction_packet,
 };
 
-use super::cells::Held;
+use super::cells::{Cells, Held};
+use super::crafting::CraftingGrid;
 use super::gesture::Submission;
 use super::overlay::DeltaGroup;
 use super::queue::RollbackAuthority;
@@ -50,11 +51,21 @@ impl PlayerInventoryLedger {
         submission: &Submission,
     ) -> Result<(), InventoryGestureError> {
         let created = creative_creation(&submission.actions, &submission.groups);
+        let crafts = self.crafts_items(&submission.actions);
         let supported = submission.actions.iter().all(|action| match action {
             StackRequestAction::Take { .. }
             | StackRequestAction::Place { .. }
             | StackRequestAction::Swap { .. }
             | StackRequestAction::Drop { .. } => true,
+            StackRequestAction::CraftRecipe { .. }
+            | StackRequestAction::AutoCraft { .. }
+            | StackRequestAction::CraftResultsDeprecated { .. }
+            | StackRequestAction::Consume { .. }
+            | StackRequestAction::Create { .. }
+                if crafts =>
+            {
+                true
+            }
             // The client balances a transaction from the catalog only in Creative.
             StackRequestAction::Destroy { .. } => self.permissions.creative,
             StackRequestAction::CraftCreative { .. }
@@ -66,12 +77,17 @@ impl PlayerInventoryLedger {
         if !supported {
             return Err(InventoryGestureError::LegacyActionUnavailable);
         }
-        verified(created)?;
+        for group in &submission.groups {
+            if let DeltaGroup::Set { held, .. } = group {
+                verified(Some(held))?;
+            }
+        }
+        let creates = crafts || created.is_some();
         for cell in submission
             .groups
             .iter()
             .flat_map(DeltaGroup::touched)
-            .filter(|cell| created.is_none() || *cell != Cell::CreatedOutput)
+            .filter(|cell| !creates || *cell != Cell::CreatedOutput)
         {
             self.legacy_cell_address(cell)?;
             verified(self.view().get(cell))?;
@@ -88,9 +104,159 @@ impl PlayerInventoryLedger {
         if self.personal_request_waits_for_open(request) {
             return Ok(None);
         }
-        normal_inventory_transaction_packet(self.legacy_changes(request, None)?)
-            .map(Some)
-            .map_err(|_| InventoryGestureError::InvalidRequest)
+        Ok(self.legacy_packets(request)?.into_iter().next())
+    }
+
+    /// The packets `request` leaves as: one transaction, or several for a craft.
+    fn legacy_packets(
+        &self,
+        request: &PendingRequest,
+    ) -> Result<Vec<Packet>, InventoryGestureError> {
+        let transactions = if self.crafts_items(&request.actions) {
+            self.craft_transactions(request)?
+        } else {
+            vec![self.legacy_changes(request, None)?]
+        };
+        transactions
+            .into_iter()
+            .map(|changes| {
+                normal_inventory_transaction_packet(changes)
+                    .map_err(|_| InventoryGestureError::InvalidRequest)
+            })
+            .collect()
+    }
+
+    /// Whether `actions` craft from the grid or the recipe book. Station results and trades
+    /// share the craft actions but consume other inputs.
+    fn crafts_items(&self, actions: &[StackRequestAction]) -> bool {
+        match actions.first() {
+            Some(StackRequestAction::AutoCraft { .. }) => true,
+            Some(StackRequestAction::CraftRecipe { .. }) => {
+                actions.iter().all(|action| match action {
+                    StackRequestAction::Consume { source, .. } => {
+                        self.request_cell(*source).and_then(grid_index).is_some()
+                    }
+                    _ => true,
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// The transactions a craft leaves as. The native client sends each step as soon as it
+    /// balances: one per consumed stack in grid order, one for the main result, then one for each
+    /// place an extra result goes. A recipe-book craft names no grid cell and sends each result
+    /// whole.
+    fn craft_transactions(
+        &self,
+        request: &PendingRequest,
+    ) -> Result<Vec<Vec<NormalInventoryChange>>, InventoryGestureError> {
+        let from_book = matches!(
+            request.actions.first(),
+            Some(StackRequestAction::AutoCraft { .. })
+        );
+        let mut cells = self.confirmed.clone();
+        for prediction in &request.predicted {
+            cells.set(prediction.cell, prediction.before.clone());
+        }
+        let creates = |group: &DeltaGroup| matches!(group, DeltaGroup::Set { .. });
+        let first_result = request.groups.iter().position(creates);
+        let (consumed, results) = request
+            .groups
+            .split_at(first_result.ok_or(InventoryGestureError::InvalidRequest)?);
+        let mut consumed: Vec<_> = consumed.iter().collect();
+        if !from_book {
+            consumed.sort_by_key(|group| group.touched().next().and_then(grid_index));
+        }
+        let mut transactions = Vec::new();
+        for group in consumed {
+            let DeltaGroup::Shrink { source, amount, .. } = group else {
+                return Err(InventoryGestureError::InvalidRequest);
+            };
+            let mut used = cells.get(*source).cloned();
+            if let Some(used) = &mut used {
+                used.stack.count = *amount;
+            }
+            let slot = if from_book { None } else { grid_index(*source) };
+            transactions.push(vec![
+                leg(
+                    NormalInventorySource::CraftingIngredient,
+                    slot.unwrap_or(0),
+                    None,
+                    used.as_ref(),
+                )?,
+                self.apply_craft_step(group, &mut cells)?,
+            ]);
+        }
+        let results: Vec<_> = results.chunk_by(|_, next| !creates(next)).collect();
+        // The recipe book creates the main result last, a manual craft first.
+        let main = if from_book { results.len() - 1 } else { 0 };
+        for (index, result) in results.into_iter().enumerate() {
+            let (created, placements) = result.split_first().expect("chunks are never empty");
+            created.apply(&mut cells);
+            let whole = from_book || index == main;
+            for step in placements.chunk_by(|left, right| {
+                whole || extra_destination(left) == extra_destination(right)
+            }) {
+                let from = cells.get(Cell::CreatedOutput).cloned();
+                let mut changes = step
+                    .iter()
+                    .map(|group| self.apply_craft_step(group, &mut cells))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let source = if index == main {
+                    NormalInventorySource::CraftingResult
+                } else {
+                    NormalInventorySource::CraftingIngredient
+                };
+                let slot = if whole {
+                    None
+                } else {
+                    grid_index(extra_destination(&step[0]))
+                };
+                changes.insert(
+                    0,
+                    leg(
+                        source,
+                        slot.unwrap_or(0),
+                        from.as_ref(),
+                        cells.get(Cell::CreatedOutput),
+                    )?,
+                );
+                transactions.push(changes);
+            }
+        }
+        Ok(transactions)
+    }
+
+    /// Applies one consume or placement to `cells` and returns the leg of the slot it changes,
+    /// or the world leg of a dropped result.
+    fn apply_craft_step(
+        &self,
+        group: &DeltaGroup,
+        cells: &mut Cells,
+    ) -> Result<NormalInventoryChange, InventoryGestureError> {
+        let changed = match group {
+            DeltaGroup::Shrink { source, .. } => *source,
+            DeltaGroup::Transfer { destination, .. } => *destination,
+            DeltaGroup::Swap { .. } | DeltaGroup::Set { .. } => {
+                return Err(InventoryGestureError::InvalidRequest);
+            }
+        };
+        let mut before = cells.get(changed).cloned();
+        if !group.apply(cells) {
+            return Err(InventoryGestureError::InvalidRequest);
+        }
+        let after = cells.get(changed);
+        if changed == Cell::CreatedOutput {
+            if let Some(dropped) = &mut before {
+                dropped.stack.count -= after.map_or(0, |held| held.stack.count);
+            }
+            let world = NormalInventorySource::World { randomly: false };
+            return leg(world, 0, None, before.as_ref());
+        }
+        let (window_id, slot) = self.legacy_cell_address(changed)?;
+        let source = NormalInventorySource::Container(window_id as i8);
+        leg(source, slot, before.as_ref(), after)
     }
 
     /// A drop key press as the native client sends it even to a server that owns the
@@ -317,6 +483,13 @@ impl PlayerInventoryLedger {
         }) else {
             return false;
         };
+        if self.crafts_items(&self.queue[index].actions) {
+            // A started craft finishes, whatever the server sends before its last transaction.
+            let packets = self
+                .legacy_packets(&self.queue[index])
+                .expect("the ledger retains only validated protocol requests");
+            self.craft_outbox.extend(packets.into_iter().skip(1));
+        }
         let request: PendingRequest = self.queue.remove(index).expect("index observed");
         if self.request_is_current(&request) {
             self.accept_trade_purchase(&request);
@@ -337,6 +510,42 @@ impl PlayerInventoryLedger {
         self.reconcile_personal();
         true
     }
+}
+
+/// `cell`'s row-major index in its crafting grid; `None` outside both grids.
+fn grid_index(cell: Cell) -> Option<u32> {
+    match cell {
+        Cell::Craft(slot) => CraftingGrid::cell_index(slot).map(|index| index as u32),
+        _ => None,
+    }
+}
+
+/// Where one placement of an extra result goes: its own grid cell, the inventory as a whole
+/// under its first slot, or the created output itself for a drop.
+fn extra_destination(group: &DeltaGroup) -> Cell {
+    match group {
+        DeltaGroup::Transfer {
+            destination: destination @ Cell::Craft(_),
+            ..
+        } => *destination,
+        DeltaGroup::Transfer { .. } => Cell::Inventory(0),
+        _ => Cell::CreatedOutput,
+    }
+}
+
+/// One transaction leg whose stacks keep their own ids.
+fn leg(
+    source: NormalInventorySource,
+    slot: u32,
+    from: Option<&Held>,
+    to: Option<&Held>,
+) -> Result<NormalInventoryChange, InventoryGestureError> {
+    Ok(NormalInventoryChange {
+        source,
+        slot,
+        from: descriptor(from, None)?,
+        to: descriptor(to, None)?,
+    })
 }
 
 /// The stack a creative take creates; `None` for a request that takes nothing from the catalog.

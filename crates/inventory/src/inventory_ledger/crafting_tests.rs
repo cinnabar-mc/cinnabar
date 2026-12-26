@@ -17,6 +17,7 @@ mod action_scopes;
 mod auto_allocation;
 mod book_output;
 mod book_placement;
+mod client_authority;
 #[path = "crafting_tests/creative.rs"]
 mod creative;
 mod extra_results;
@@ -235,9 +236,13 @@ fn craft_slot(slot: u16, stack: NetworkItemStack) -> InventoryEvent {
 }
 
 fn ledger(window_type: i8) -> PlayerInventoryLedger {
+    ledger_under(InventoryAuthority::Server, window_type)
+}
+
+fn ledger_under(authority: InventoryAuthority, window_type: i8) -> PlayerInventoryLedger {
     let mut ledger = PlayerInventoryLedger::default();
     ledger.begin_session(1);
-    ledger.apply(&InventoryEvent::Authority(InventoryAuthority::Server));
+    ledger.apply(&InventoryEvent::Authority(authority));
     ledger.apply_registry(&registry());
     ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
         container: ContainerIdentity::window(0),

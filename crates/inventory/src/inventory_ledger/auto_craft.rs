@@ -197,8 +197,8 @@ impl PlayerInventoryLedger {
             .auto_craft_sources(recipe, crafts)
             .ok_or(InventoryGestureError::InvalidRequest)?;
         let total = output.count * crafts;
-        let request_id = self.peek_request_id()?;
-        let created = created_stack(&output, u16::from(total), request_id);
+        let created_id = self.created_stack_id()?;
+        let created = created_stack(&output, u16::from(total), created_id);
         // Each ingredient is listed once with count 1 and empty grid cells are skipped;
         // the sources above still consume every ingredient's full count per craft.
         let ingredients: Arc<[AutoCraftIngredient]> = recipe
@@ -256,7 +256,7 @@ impl PlayerInventoryLedger {
             registry_bound_merge = self.push_extra_outputs(
                 recipe,
                 crafts,
-                request_id,
+                created_id,
                 ExtraDestination::Inventory,
                 &mut planner,
                 &mut actions,
@@ -274,7 +274,7 @@ impl PlayerInventoryLedger {
         {
             return Err(InventoryGestureError::InvalidRequest);
         }
-        let output_slot = request_slot(Cell::CreatedOutput, request_id, None)?;
+        let output_slot = request_slot(Cell::CreatedOutput, created_id, None)?;
         groups.push(DeltaGroup::Set {
             cell: Cell::CreatedOutput,
             held: Held {
@@ -299,7 +299,7 @@ impl PlayerInventoryLedger {
                 source: Cell::CreatedOutput,
                 destination: cell,
                 amount,
-                source_id: request_id,
+                source_id: created_id,
                 destination_id: into.map(|(id, _)| id),
                 capacity: into.map(|_| u16::from(capacity)),
             });
@@ -315,7 +315,7 @@ impl PlayerInventoryLedger {
                 source: Cell::CreatedOutput,
                 destination: Cell::Cursor,
                 amount: remainder,
-                source_id: request_id,
+                source_id: created_id,
                 destination_id: None,
                 capacity: None,
             });
