@@ -476,6 +476,30 @@ fn turning_keeps_section_order_and_the_descriptors_that_stay_in_view() {
     }
 }
 
+#[test]
+fn walking_inside_a_near_cell_reuses_the_prepared_order() {
+    let mut terrain = Terrain::new(4, 3);
+    terrain.look();
+    let view = terrain.view;
+    let mut orders = Vec::new();
+    // Hold membership fixed to isolate camera motion from sections entering the view.
+    for x in [8.25, 10.75, 12.0] {
+        terrain
+            .world()
+            .get_mut::<ExtractedView>(view)
+            .unwrap()
+            .world_from_view = Transform::from_xyz(x, 40.0, 8.0).into();
+        terrain_bookkeeping_frame(terrain.world());
+        terrain.finish_frame();
+        let batches = terrain.world().resource::<TerrainUnitBatches>();
+        let stream = &batches.views[&view].streams[0];
+        assert!(!stream.near.is_empty());
+        orders.push((stream.near_eye, stream.near.clone()));
+    }
+    assert_eq!(orders[0], orders[1]);
+    assert_ne!(orders[1].0, orders[2].0);
+}
+
 /// The systems that own terrain draw bookkeeping, in schedule order.
 #[inline(never)]
 fn terrain_bookkeeping_frame(world: &mut World) {

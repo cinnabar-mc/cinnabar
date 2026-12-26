@@ -118,9 +118,7 @@ fn unit_descriptor(source: &RenderPipelineDescriptor) -> RenderPipelineDescripto
 pub(in crate::chunk) struct ChunkPipelineKey {
     pub(in crate::chunk) msaa: Msaa,
     pub(in crate::chunk) format: wgpu::TextureFormat,
-    /// Whether this frame binds a complete per-quad tint cache (see
-    /// [`crate::chunk::gpu::tint_cache::TintCacheState::covers`]). Only cube and model programs
-    /// carry the cache definition; callers pass false for every other program.
+    /// Cube and model vertices can read baked entries and blend individual misses.
     pub(in crate::chunk) tint_cache: bool,
 }
 
@@ -132,7 +130,6 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
         key: Self::Key,
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Self::Key>, BevyError> {
-        // Until all entries are baked, the original vertex programs compute the blend.
         if !key.tint_cache {
             let cache_def = crate::chunk::gpu::tint_cache::SHADER_DEF.into();
             descriptor

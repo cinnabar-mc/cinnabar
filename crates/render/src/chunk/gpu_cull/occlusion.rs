@@ -81,6 +81,13 @@ impl OcclusionHistory {
 
     /// `slot` received a new record on `frame`.
     pub fn assign(&mut self, slot: u32, frame: u64) {
+        self.reset_slot(slot, frame);
+        self.assigned_at = frame;
+        self.settled = 0;
+    }
+
+    /// Rejects old bits for a reused slot without disturbing a view it cannot affect.
+    pub(super) fn reset_slot(&mut self, slot: u32, frame: u64) {
         let slot = slot as usize;
         if self.runs.len() <= slot {
             self.runs.resize(slot + 1, 0);
@@ -88,8 +95,6 @@ impl OcclusionHistory {
         }
         self.runs[slot] = 0;
         self.since[slot] = frame;
-        self.assigned_at = frame;
-        self.settled = 0;
     }
 
     /// Folds one readback in; a new basis restarts every run.
@@ -127,8 +132,15 @@ impl OcclusionHistory {
         self.current(basis) && self.settled >= REQUIRED_OCCLUDED_READBACKS
     }
 
+    /// Late readbacks from a previous world cannot authorize skips.
+    pub(super) fn active_basis(&self) -> Option<&OcclusionBasis> {
+        self.basis
+            .as_ref()
+            .filter(|basis| basis.world == self.world)
+    }
+
     fn current(&self, basis: &OcclusionBasis) -> bool {
-        self.basis == Some(*basis) && basis.world == self.world
+        self.active_basis() == Some(basis)
     }
 }
 

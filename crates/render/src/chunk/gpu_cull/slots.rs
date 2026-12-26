@@ -51,6 +51,13 @@ impl CullSlots {
         self.slots.contains_key(&entity)
     }
 
+    /// Returns the old bounds only if another update has not already reused the slot.
+    pub(super) fn record(&self, entity: Entity) -> Option<&CullRecord> {
+        let slot = *self.slots.get(&entity)? as usize;
+        let owner = self.owners.get(slot)?.as_ref()?;
+        (owner.entity == entity).then(|| &self.records[slot])
+    }
+
     /// Frees `entity`'s slot after its allocation component is gone.
     pub(in crate::chunk) fn remove(&mut self, entity: Entity) {
         if let Some(slot) = self.slots.remove(&entity) {

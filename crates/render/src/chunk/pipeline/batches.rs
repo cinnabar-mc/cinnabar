@@ -130,6 +130,7 @@ impl RetainedTerrainBatches {
         // Changes are seen once, so units left unbuilt since they last staled may miss some.
         if !reuse || lists.units_stale {
             lists.units = None;
+            lists.contacts = default();
         }
         if !same_source {
             lists.source.clear();
@@ -221,6 +222,7 @@ pub(in crate::chunk) struct ViewTerrainLists {
     cube_view: Option<Mat4>,
     units: Option<Arc<super::units::sources::UnitSources>>,
     units_stale: bool,
+    contacts: super::units::contacts::ModelContacts,
 }
 
 impl ViewTerrainLists {
@@ -245,6 +247,7 @@ impl ViewTerrainLists {
                 allocations,
                 self.units.as_deref(),
                 changes,
+                &mut self.contacts,
             )));
             self.units_stale = false;
         }

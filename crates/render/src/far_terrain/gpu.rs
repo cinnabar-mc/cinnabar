@@ -439,11 +439,19 @@ impl FarTerrainGpu {
             }
             self.free_slots.push(slot);
         }
+        self.scratch.ranges.clone_from(&self.ranges);
+        let replacing = self.resident.contains_key(&mesh.key);
+        if replacing && let Some(quads) = self.try_reclaim(device, queue, mesh.key, count) {
+            let old = self.resident.remove(&mesh.key).expect("replacement");
+            self.tile_handoffs.remove(&mesh.key);
+            return Some((old.slot, quads));
+        }
+
         let mut candidates = std::mem::take(&mut self.scratch.candidates);
         candidates.clear();
         candidates.extend(self.resident.keys().copied().filter(|key| {
-            *key == mesh.key
-                || match self.scratch.priority.get(key) {
+            *key != mesh.key
+                && match self.scratch.priority.get(key) {
                     Some(other) => {
                         *other > rank
                             && !self.protects(*key)
@@ -452,46 +460,56 @@ impl FarTerrainGpu {
                                     && fallback.overlaps(*key)
                             })
                     }
-                    None => {
-                        // A completed fallback can free space anywhere in the batch,
-                        // including when this upload does not overlap its replacements.
-                        self.reclaimable(*key, tiles, mesh.key)
-                    }
+                    None => self.reclaimable(*key, tiles, mesh.key),
                 }
         }));
         candidates.sort_unstable_by_key(|key| {
             (
-                u8::from(*key != mesh.key),
                 self.scratch.priority.contains_key(key),
                 std::cmp::Reverse(self.scratch.priority.get(key).copied()),
             )
         });
-        let mut ranges = std::mem::take(&mut self.scratch.ranges);
-        ranges.clone_from(&self.ranges);
         let mut allocated = None;
-        let max_quads = self.ceiling(device).quads;
-        for (index, key) in candidates.iter().enumerate() {
-            ranges.release(self.resident[key].quads.clone());
-            let quads = ranges.allocate(count);
-            // Grow before retiring anything, so a failed growth leaves every resident drawn.
-            if quads.end > max_quads
-                || !self.grow_quads(device, queue, quads.end, self.quad_requirement(count))
-            {
-                ranges.release(quads);
+        for (index, &key) in candidates.iter().enumerate() {
+            let Some(quads) = self.try_reclaim(device, queue, key, count) else {
                 continue;
-            }
-            for key in &candidates[..=index] {
+            };
+            for key in replacing
+                .then_some(&mesh.key)
+                .into_iter()
+                .chain(&candidates[..=index])
+            {
                 let old = self.resident.remove(key).expect("planned resident");
                 self.tile_handoffs.remove(key);
                 self.free_slots.push(old.slot);
             }
-            std::mem::swap(&mut self.ranges, &mut ranges);
             allocated = Some((self.free_slots.pop().expect("retired slot"), quads));
             break;
         }
         self.scratch.candidates = candidates;
-        self.scratch.ranges = ranges;
         allocated
+    }
+
+    /// Accumulates releases in scratch. Only a fitting reservation commits the free list.
+    fn try_reclaim(
+        &mut self,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        key: TileKey,
+        count: u32,
+    ) -> Option<Range<u32>> {
+        self.scratch
+            .ranges
+            .release(self.resident[&key].quads.clone());
+        let quads = self.scratch.ranges.allocate(count);
+        if quads.end > self.ceiling(device).quads
+            || !self.grow_quads(device, queue, quads.end, self.quad_requirement(count))
+        {
+            self.scratch.ranges.release(quads);
+            return None;
+        }
+        std::mem::swap(&mut self.ranges, &mut self.scratch.ranges);
+        Some(quads)
     }
 
     /// Whether the requested revision has an uploaded range, even if a fallback still hides it.

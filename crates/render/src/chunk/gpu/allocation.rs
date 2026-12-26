@@ -163,7 +163,7 @@ impl ChunkGpuArena {
             limits,
             free_quads: FreeRanges::default(),
             free_geometry_stream_words: FreeRanges::default(),
-            free_origins: Vec::new(),
+            free_origins: default(),
             free_biomes: FreeRanges::default(),
             shared_biome_ranges: SharedBiomeRanges::default(),
             allocations: ResidentAllocations::default(),
