@@ -14,7 +14,7 @@ fn review_replacing_a_loop_discards_its_pending_start() {
     );
     engine.pending.push(PendingStart {
         request: SoundRequest::new("loop.a"),
-        managed: Some(("water", 1.0)),
+        managed: Some("water"),
         roll: [0.0; START_ROLLS],
         path: "sounds/loop.a".into(),
         category: AudioCategory::Ambient,

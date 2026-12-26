@@ -92,6 +92,13 @@ summary = "Footstep and swim distances and landing speed are unmeasured."
 closes_when = "Native values replace them."
 
 [[gap]]
+id = "audio-elytra-wind-comparison"
+kind = "unverified"
+paths = ["app/src/audio/systems.rs", "crates/client-audio/src/audio/engine.rs"]
+summary = "Elytra wind gain and stop timing lack a matched retail listening test."
+closes_when = "A glide, boost, landing and dimension transfer sound the same on both clients."
+
+[[gap]]
 id = "audio-feed-events"
 kind = "defect"
 paths = ["crates/client-audio/src/audio/predicted.rs", "crates/protocol/src/actor/status.rs"]
