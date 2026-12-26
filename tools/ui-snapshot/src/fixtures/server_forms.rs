@@ -3,6 +3,12 @@ use super::*;
 
 /// Server forms admitted through production form handling.
 pub(super) const STATES: &[State] = &[
+    State {
+        name: "server_form_parity",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::ServerFormParity,
+    },
     #[cfg(feature = "test-support")]
     State {
         name: "form-answer-immediate",

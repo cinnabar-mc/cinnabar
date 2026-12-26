@@ -22,6 +22,8 @@ mod menu_keyboard;
 #[cfg(feature = "test-support")]
 mod npc_dialogue;
 mod panorama;
+mod parity;
+pub(crate) use parity::Capture;
 #[cfg(feature = "test-support")]
 mod settings_draft;
 mod tiled_image;
@@ -88,7 +90,7 @@ impl RemoteSource for Offline {
 /// Paints a named state at fixed times and encodes deterministic RGBA PNG bytes.
 #[cfg(test)]
 pub fn png(state: &State, dir: &Path) -> Result<Vec<u8>, Error> {
-    png_at(state, dir, CAPTURE_SECONDS, None)
+    png_at(state, dir, CAPTURE_SECONDS, None, &mut Capture::default())
 }
 
 /// Samples caller-owned UI and cosmetic animation time without reading the clock.
@@ -97,8 +99,16 @@ pub fn png_at(
     dir: &Path,
     seconds: f64,
     resource_pack: Option<&Path>,
+    capture: &mut Capture,
 ) -> Result<Vec<u8>, Error> {
-    png_fixture(state, (state.fixture)(), dir, seconds, resource_pack)
+    png_fixture(
+        state,
+        (state.fixture)(),
+        dir,
+        seconds,
+        resource_pack,
+        capture,
+    )
 }
 
 /// Renders an authored panel at an explicit animation sample without creating a window.
@@ -109,6 +119,7 @@ pub fn panel_png(
     seconds: f64,
     dir: &Path,
     resource_pack: Option<&Path>,
+    capture: &mut Capture,
 ) -> Result<Vec<u8>, Error> {
     panel.validate()?;
     let state = State {
@@ -123,6 +134,7 @@ pub fn panel_png(
         dir,
         seconds,
         resource_pack,
+        capture,
     )
 }
 
@@ -133,7 +145,9 @@ fn png_fixture(
     dir: &Path,
     seconds: f64,
     resource_pack: Option<&Path>,
+    capture: &mut Capture,
 ) -> Result<Vec<u8>, Error> {
+    capture.validate(&fixture)?;
     #[cfg(feature = "test-support")]
     if let Fixture::ArmorTrims { trimmed } = &fixture {
         return trims::png(state.size, dir, resource_pack, *trimmed);
@@ -142,7 +156,7 @@ fn png_fixture(
         return crosshair_coverage::png(state.size, *fixed, resource_pack);
     }
     if let Fixture::TiledImage { scale } = &fixture {
-        return tiled_image::png(state.size, *scale);
+        return tiled_image::png(state.size, *scale, capture);
     }
     #[cfg(feature = "test-support")]
     if matches!(&fixture, Fixture::ControlLocked) {
@@ -199,7 +213,8 @@ fn png_fixture(
         Fixture::Menu(view) => view.out_of_game(),
         Fixture::Loading(stage) => stage.is_world_entry(),
         Fixture::ResourcePackLoading => false,
-        Fixture::Chat { .. }
+        Fixture::ServerFormParity
+        | Fixture::Chat { .. }
         | Fixture::TabList(..)
         | Fixture::EditSelection
         | Fixture::ReplayEditor(_)
@@ -226,7 +241,14 @@ fn png_fixture(
         | Fixture::CosmeticParticles { .. }
         | Fixture::ArmorTrims { .. } => false,
     };
-    let mut carriers = carriers::load(dir, menu || matches!(&fixture, Fixture::BackupFont))?;
+    let parity_form = matches!(&fixture, Fixture::ServerFormParity);
+    let mut carriers = if parity_form {
+        parity::assets(capture.calibration_font)?
+    } else if capture.calibration_font {
+        carriers::load_with_font(dir, parity::font(true)?)?
+    } else {
+        carriers::load(dir, menu || matches!(&fixture, Fixture::BackupFont))?
+    };
     #[cfg(feature = "test-support")]
     let craft_icons = matches!(
         &fixture,
@@ -259,14 +281,18 @@ fn png_fixture(
         renderers: &mut [],
     };
     match fixture {
+        Fixture::ServerFormParity => {
+            frame.now = seconds;
+            parity::paint(&carriers, &mut frame, capture)?;
+        }
         Fixture::CreativeCatalogDelete => {
             let mut engine = json_engine(&carriers)?;
-            creative_delete::paint(&engine, &mut frame)?;
+            creative_delete::paint(&engine, &mut frame, capture)?;
             add_server_pages(&mut engine, &mut carriers.pages);
         }
         Fixture::BackupFont => {
             let engine = json_engine(&carriers)?;
-            backup_font::paint(&engine, &mut frame)?;
+            backup_font::paint(&engine, &mut frame, capture)?;
         }
         Fixture::CrosshairCoverage { .. } | Fixture::TiledImage { .. } => {
             unreachable!("asset-free capture returned above")
@@ -322,13 +348,10 @@ fn png_fixture(
                 slide: 1.0,
             };
             frame.now = seconds;
-            ui_screens::toast_screen::paint(
-                &mut ui_engine::cached_screen::CachedScreen::default(),
-                &engine,
-                &shown,
-                &mut frame,
-            )
-            .map_err(|error| error.to_string())?;
+            let mut screen = ui_engine::cached_screen::CachedScreen::default();
+            ui_screens::toast_screen::paint(&mut screen, &engine, &shown, &mut frame)
+                .map_err(|error| error.to_string())?;
+            capture.record(screen.shown_nodes());
             add_server_pages(&mut engine, &mut carriers.pages);
         }
         #[cfg(feature = "test-support")]
@@ -697,6 +720,7 @@ fn png_fixture(
                     );
                 }
             }
+            capture.record(screen.nodes());
             if screen.nodes().is_empty() {
                 return Err(Error::Invalid("native chat screen did not resolve".into()));
             }
@@ -730,7 +754,7 @@ fn png_fixture(
     if show_panorama {
         panorama::composite(&mut pixels, state.size, &carriers.ui)?;
     }
-    if !menu {
+    if !menu && !parity_form {
         // An anonymous backdrop makes transparent in-world UI visible in an ordinary image viewer.
         for pixel in pixels.as_chunks_mut::<4>().0 {
             let alpha = f32::from(pixel[3]) / 255.0;

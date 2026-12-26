@@ -1,0 +1,32 @@
+{
+  "scenarios": [
+    {
+      "name": "analog_half_walk",
+      "description": "Apply partial forward and strafe inputs.",
+      "world": [{"from": [-8, 99, -8], "to": [8, 99, 40], "block": {"name": "minecraft:stone"}}],
+      "start": {"feet": [0.5, 100, 0.5]},
+      "inputs": [{"ticks": 5}, {"ticks": 7, "forward": 0.5, "strafe": 0.3}]
+    },
+    {
+      "name": "flat_walk_back",
+      "description": "Start walking backwards on stone.",
+      "world": [{"from": [-8, 99, -8], "to": [8, 99, 40], "block": {"name": "minecraft:stone"}}],
+      "start": {"feet": [0.5, 100, 0.5]},
+      "inputs": [{"ticks": 5}, {"ticks": 7, "forward": -1}]
+    },
+    {
+      "name": "jump_in_place",
+      "description": "Jump from rest and land on stone.",
+      "world": [{"from": [-8, 99, -8], "to": [8, 99, 40], "block": {"name": "minecraft:stone"}}],
+      "start": {"feet": [0.5, 100, 0.5]},
+      "inputs": [{"ticks": 5}, {"ticks": 1, "jump": true}, {"ticks": 12}]
+    },
+    {
+      "name": "fall_short",
+      "description": "Drop onto stone from five blocks above.",
+      "world": [{"from": [-8, 99, -8], "to": [8, 99, 40], "block": {"name": "minecraft:stone"}}],
+      "start": {"feet": [0.5, 105, 0.5]},
+      "inputs": [{"ticks": 14}]
+    }
+  ]
+}

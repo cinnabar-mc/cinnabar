@@ -7,7 +7,11 @@ use ui_screens::containers::presses::{HeldStackPress, engine_held_stack_press};
 use crate::carriers::Error;
 
 /// Paints the result of clicking an empty catalog viewport with an original held-stack icon.
-pub(super) fn paint(engine: &FormEngine, frame: &mut PaintFrame<'_>) -> Result<(), Error> {
+pub(super) fn paint(
+    engine: &FormEngine,
+    frame: &mut PaintFrame<'_>,
+    capture: &mut super::Capture,
+) -> Result<(), Error> {
     let mut catalog = engine.catalog().as_ref().clone();
     catalog.overlay_text(
         "ui/creative_delete.json",
@@ -34,20 +38,18 @@ pub(super) fn paint(engine: &FormEngine, frame: &mut PaintFrame<'_>) -> Result<(
             context: &context,
         },
     );
-    let draw = |art: ScreenArt<'_>, frame: &mut PaintFrame<'_>| {
+    let draw = |art: ScreenArt<'_>, frame: &mut PaintFrame<'_>, capture: &mut super::Capture| {
         engine
             .draw(art, frame, |env, size| {
-                Some(json_ui::render_bound(
-                    root.clone(),
-                    size,
-                    env,
-                    &ViewState::default(),
-                ))
+                let render = json_ui::render_bound(root.clone(), size, env, &ViewState::default());
+                capture.record(&render.nodes);
+                capture.record(art.overlay);
+                Some(render)
             })
             .map_err(|error| error.to_string())?
             .ok_or_else(|| Error::Invalid("creative catalog did not paint".into()))
     };
-    let ready = draw(ScreenArt::default(), frame)?;
+    let ready = draw(ScreenArt::default(), frame, &mut super::Capture::default())?;
     let viewport = ready
         .report
         .scrolls
@@ -108,6 +110,7 @@ pub(super) fn paint(engine: &FormEngine, frame: &mut PaintFrame<'_>) -> Result<(
             ..Default::default()
         },
         frame,
+        capture,
     )?;
     Ok(())
 }

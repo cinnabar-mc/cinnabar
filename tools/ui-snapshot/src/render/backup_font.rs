@@ -6,7 +6,11 @@ use ui_engine::engine::{FormEngine, ScreenArt, screen::PaintFrame};
 use crate::carriers::Error;
 
 /// Measures and paints the authored backup through the production label paths.
-pub(super) fn paint(engine: &FormEngine, frame: &mut PaintFrame<'_>) -> Result<(), Error> {
+pub(super) fn paint(
+    engine: &FormEngine,
+    frame: &mut PaintFrame<'_>,
+    capture: &mut super::Capture,
+) -> Result<(), Error> {
     let alias = assets::carriers::FONT_TEN
         .font_face
         .unwrap()
@@ -39,7 +43,9 @@ pub(super) fn paint(engine: &FormEngine, frame: &mut PaintFrame<'_>) -> Result<(
         .ok_or_else(|| Error::Invalid("backup label did not resolve".into()))?;
     engine
         .draw(ScreenArt::default(), frame, |env, size| {
-            Some(render_bound(root, size, env, &ViewState::default()))
+            let render = render_bound(root, size, env, &ViewState::default());
+            capture.record(&render.nodes);
+            Some(render)
         })
         .map_err(|error| error.to_string())?
         .ok_or_else(|| Error::Invalid("backup label did not paint".into()))?;
