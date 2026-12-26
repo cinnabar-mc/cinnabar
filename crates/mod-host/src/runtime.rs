@@ -137,6 +137,7 @@ pub(crate) struct State {
     inventory: inventory::InventoryRequests,
     events: player_mod::EventContext,
     touch: touch::TouchState,
+    imports_clock: bool,
     clock: Option<cinnabar::extension::clock::LocalTime>,
     packet_link: crate::packet_mod::FrameEnd,
 }
@@ -191,6 +192,7 @@ impl State {
             inventory: Default::default(),
             events: Default::default(),
             touch: Default::default(),
+            imports_clock: false,
             clock: None,
             packet_link: Default::default(),
         }
@@ -250,19 +252,22 @@ impl cinnabar::extension::hud::Host for State {
     }
 }
 
+/// Captures the timestamp and its corresponding local offset together.
+fn local_time() -> cinnabar::extension::clock::LocalTime {
+    let now = chrono::Local::now();
+    cinnabar::extension::clock::LocalTime {
+        unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0),
+        utc_offset_seconds: now.offset().local_minus_utc(),
+    }
+}
+
 impl cinnabar::extension::clock::Host for State {
     /// Reads the operating system's local clock at the host boundary.
     fn read_local_time(&mut self) -> Result<Result<cinnabar::extension::clock::LocalTime, String>> {
         if !self.grants.clock {
             return Ok(Err("clock capability denied".into()));
         }
-        let time = self.clock.get_or_insert_with(|| {
-            let now = chrono::Local::now();
-            cinnabar::extension::clock::LocalTime {
-                unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0),
-                utc_offset_seconds: now.offset().local_minus_utc(),
-            }
-        });
+        let time = self.clock.get_or_insert_with(local_time);
         Ok(Ok(*time))
     }
 }
@@ -280,7 +285,7 @@ enum InstanceStatus {
 }
 
 pub(super) struct Instance {
-    store: Store<State>,
+    store: suspension::InstanceStore,
     pre: wasmtime::component::InstancePre<State>,
     exports: exports::Exports,
     status: InstanceStatus,
@@ -499,18 +504,19 @@ impl Instance {
             self.world_entry.consume();
         }
         let timing = self.callback_timing();
-        self.store.data_mut().begin_callback();
+        let guest = self.store.guest_mut();
+        guest.data_mut().begin_callback();
         if fuel == FRAME_FUEL && !self.exports.requires_synchronous_frames() {
             let epoch_yields = self
                 .callback_budget
                 .as_ref()
                 .is_none_or(|budget| budget.time.epoch_yields());
-            crate::execution::arm_resumable(&mut self.store, allowance, epoch_yields)?;
+            crate::execution::arm_resumable(guest, allowance, epoch_yields)?;
         } else {
-            crate::execution::arm(&mut self.store, allowance, fuel == LOAD_FUEL)?;
+            crate::execution::arm(guest, allowance, fuel == LOAD_FUEL)?;
         }
-        let called = call(&self.exports, &mut self.store);
-        self.last_fuel = allowance - self.store.get_fuel().unwrap_or(0).min(allowance);
+        let called = call(&self.exports, guest);
+        self.last_fuel = allowance - guest.get_fuel().unwrap_or(0).min(allowance);
         if fuel <= FRAME_FUEL
             && let Some(budget) = &self.callback_budget
         {
@@ -525,7 +531,7 @@ impl Instance {
             }
             return Err(self.callback_failure(fuel, error));
         }
-        publish(&mut self.store);
+        publish(guest);
         self.charge_callback_time(timing);
         if fuel == FRAME_FUEL {
             if let Some(budget) = &self.callback_budget {

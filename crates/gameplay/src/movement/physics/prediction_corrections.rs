@@ -36,9 +36,10 @@ impl DeferredPredictionCorrections {
 
     /// Replay can clear the dirty flag and remove at most one deferred placement.
     pub(super) fn replay_rollback(&self, tick: u64) -> impl FnOnce(&mut Self) + use<> {
-        let dirty = self.dirty;
-        let len = self.frames.len();
-        let boundary = self.boundary(tick).map(|i| (i, self.frames[i]));
+        let Self { frames, dirty } = self;
+        let dirty = *dirty;
+        let len = frames.len();
+        let boundary = self.boundary(tick).map(|i| (i, frames[i]));
         move |corrections| {
             corrections.dirty = dirty;
             if corrections.frames.len() < len

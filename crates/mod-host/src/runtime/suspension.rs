@@ -10,6 +10,67 @@ use std::{
 
 type FrameFuture = Pin<Box<dyn Future<Output = (Store<State>, Result<()>, u64)> + Send>>;
 
+/// The continuation owns the guest while the host keeps updating its committed state.
+pub(super) struct InstanceStore {
+    guest: Option<Store<State>>,
+    parked: Box<Option<State>>,
+}
+
+impl InstanceStore {
+    /// Allocates the native slot once per instance, outside the frame loop.
+    pub(super) fn new(store: Store<State>) -> Self {
+        Self {
+            guest: Some(store),
+            parked: Box::default(),
+        }
+    }
+
+    /// Native reads stay available during suspension and after cancellation.
+    pub(super) fn data(&self) -> &State {
+        match &self.guest {
+            Some(store) => store.data(),
+            None => self.parked.as_ref().as_ref().expect("parked native state"),
+        }
+    }
+
+    /// Updates the live host state independently of the frozen guest transaction.
+    pub(super) fn data_mut(&mut self) -> &mut State {
+        match &mut self.guest {
+            Some(store) => store.data_mut(),
+            None => self.parked.as_mut().as_mut().expect("parked native state"),
+        }
+    }
+
+    /// Synchronous exports can run only while the guest is resident.
+    pub(super) fn guest_mut(&mut self) -> &mut Store<State> {
+        self.guest.as_mut().expect("resident guest")
+    }
+
+    /// Transfers the existing store to an invocation with its own frozen reads.
+    fn suspend(&mut self, transaction: State) -> Store<State> {
+        let mut store = self.guest.take().expect("resident guest");
+        *self.parked = Some(std::mem::replace(store.data_mut(), transaction));
+        store
+    }
+
+    /// Restores native owners before publishing or discarding the finished transaction.
+    fn restore(&mut self, mut store: Store<State>) -> State {
+        let native = self.parked.take().expect("parked native state");
+        let transaction = std::mem::replace(store.data_mut(), native);
+        self.guest = Some(store);
+        transaction
+    }
+
+    /// A trapped guest still holds native state, while a cancelled one has already dropped.
+    pub(super) fn restart(&mut self, engine: &wasmtime::Engine) {
+        let state = match self.guest.take() {
+            Some(store) => store.into_data(),
+            None => self.parked.take().expect("parked native state"),
+        };
+        self.guest = Some(Store::new(engine, state));
+    }
+}
+
 /// Reads exact fuel after the borrowed call is dropped, including cancellation while pending.
 struct InvocationStore {
     store: Option<Store<State>>,
@@ -157,8 +218,7 @@ impl Instance {
             }
             // Keep committed owners in native state; imports receive frozen reads and deltas.
             let transaction = self.store.data().frame_transaction();
-            let native = std::mem::replace(self.store.data_mut(), transaction);
-            let store = std::mem::replace(&mut self.store, Store::new(self.pre.engine(), native));
+            let store = self.store.suspend(transaction);
             let mut invocation = InvocationStore {
                 store: Some(store),
                 reservation: reservation.clone(),
@@ -166,7 +226,14 @@ impl Instance {
             };
             let store = invocation.store.as_mut().expect("invocation store");
             store.data_mut().begin_callback();
-            crate::execution::arm_resumable(store, allowance, budget.time.epoch_yields())?;
+            if let Err(error) =
+                crate::execution::arm_resumable(store, allowance, budget.time.epoch_yields())
+            {
+                reservation.settle(allowance - store.get_fuel().unwrap_or(0).min(allowance));
+                self.store
+                    .restore(invocation.store.take().expect("invocation store"));
+                return Err(error);
+            }
             let exports = self.exports.clone();
             let state = store.data();
             let refused_before = state.exclusive.refused;
@@ -222,8 +289,7 @@ impl Instance {
                     .expect("completed frame invocation");
                 let current_frame = call.origin_frame == slice.frame;
                 let same_ui = call.ui_generation == self.ui_generation;
-                let native = std::mem::replace(&mut self.store, store).into_data();
-                let transaction = std::mem::replace(self.store.data_mut(), native);
+                let transaction = self.store.restore(store);
                 self.last_fuel = used;
                 if let Err(error) = result {
                     slice
@@ -238,7 +304,7 @@ impl Instance {
                     same_ui,
                     call.refused_before,
                 );
-                commit_frame_outputs(&mut self.store, true);
+                commit_frame_outputs(self.store.guest_mut(), true);
                 self.consecutive_frame_overruns = 0;
                 CallbackOutcome::Executed
             }

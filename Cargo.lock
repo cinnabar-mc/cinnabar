@@ -11577,6 +11577,7 @@ version = "0.4.1"
 name = "world"
 version = "0.4.1"
 dependencies = [
+ "arc-swap",
  "block-transform",
  "criterion",
  "hashbrown 0.16.1",
@@ -11587,6 +11588,7 @@ dependencies = [
  "sha2",
  "test-alloc",
  "thiserror 2.0.18",
+ "xxhash-rust",
 ]
 
 [[package]]

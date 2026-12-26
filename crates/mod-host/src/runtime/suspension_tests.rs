@@ -118,6 +118,27 @@ fn epoch_ticks_never_add_clock_reads_under_a_caller_owned_clock() {
 }
 
 #[test]
+fn moving_the_guest_out_and_back_reuses_its_store_without_allocating() {
+    let (mut instance, _ticker, _) = scheduled(&resumable_source(), 0);
+    let slot = &mut instance.store;
+    let original = std::ptr::from_ref(slot.data());
+    let mut transaction = slot.data().frame_transaction();
+    let (_, allocations) = test_alloc::count(|| {
+        for _ in 0..8 {
+            let guest = slot.suspend(transaction);
+            assert!(slot.guest.is_none());
+            assert_eq!(std::ptr::from_ref(guest.data()), original);
+            slot.data_mut().pressed = true;
+            transaction = slot.restore(guest);
+            assert!(slot.data().pressed);
+            assert_eq!(std::ptr::from_ref(slot.data()), original);
+        }
+        transaction
+    });
+    assert_eq!(allocations, 0);
+}
+
+#[test]
 fn guest_state_input_and_fuel_survive_different_yield_schedules() {
     let source = resumable_source();
     let mut fuel = Vec::new();
@@ -510,6 +531,15 @@ fn clock_and_import_counters_are_invocation_scoped() {
         Declared::default(),
     );
     state.begin_callback();
+    assert!(state.clock.is_none());
+    state.imports_clock = true;
+    state.grants.clock = false;
+    state.begin_callback();
+    assert!(state.read_local_time().unwrap().is_err());
+    assert!(state.clock.is_none());
+    state.grants.clock = true;
+    state.begin_callback();
+    assert!(state.clock.is_some());
     let clock = state.read_local_time().unwrap().unwrap();
     let mut transaction = state.frame_transaction();
     state.clock.as_mut().unwrap().unix_ms += 1;
@@ -655,7 +685,8 @@ fn completing_an_old_frame_keeps_new_native_edits_for_the_next_invocation() {
     );
     let received = Arc::new(AtomicU64::new(0));
     let observed = received.clone();
-    host.instance.store.call_hook(move |store, hook| {
+    let guest = host.instance.store.guest_mut();
+    guest.call_hook(move |store, hook| {
         if matches!(hook, wasmtime::CallHook::CallingWasm) {
             let controls = &store.data().controls;
             if controls

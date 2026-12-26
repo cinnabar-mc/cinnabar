@@ -154,8 +154,8 @@ impl SubChunk {
                     .zip(other.storages.iter())
                     .all(|(a, b)| {
                         (0..16).all(|x| {
-                            (0..16).all(|y| {
-                                (0..16).all(|z| a.runtime_id(x, y, z) == b.runtime_id(x, y, z))
+                            (0..16).all(|z| {
+                                (0..16).all(|y| a.runtime_id(x, y, z) == b.runtime_id(x, y, z))
                             })
                         })
                     }))
@@ -299,13 +299,9 @@ fn read_block_storage(reader: &mut Reader<'_>, ids: &dyn BlockIds) -> PalettedSt
     let persistent = header & 1 == 0;
     let entry = |reader: &mut Reader<'_>| {
         if persistent {
-            let input = reader.remaining();
-            let consumed = crate::block_entity::lenient_nbt_len(input);
+            let (entry, consumed) = crate::NbtCompound::read_root_prefix(reader.remaining());
             reader.read_exact(consumed);
-            match crate::BlockEntityNbt::decode_prefix(&input[..consumed])
-                .ok()
-                .and_then(|(nbt, _)| nbt.parse())
-            {
+            match entry {
                 Some(entry) => ids.resolve_persistent(&entry),
                 None => {
                     // A truncated NBT boundary may move when a later payload appends bytes.
@@ -428,6 +424,80 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::word_count;
+
+    use super::{BlockIds, PalettedStorage, RawBlockIds, SubChunk};
+    use crate::{NbtCompound, NbtValue};
+
+    #[test]
+    fn blocks_match_compares_every_xzy_cell_across_different_packings() {
+        let words: Vec<u32> = (0..word_count(1))
+            .map(|i| (i as u32).wrapping_mul(0x0102_0408))
+            .collect();
+        let mut a = SubChunk::for_block_updates(0);
+        a.storages = Box::new([PalettedStorage::new(1, words.clone(), vec![13, 27])]);
+        let mut b = a.clone();
+        let reverse: Vec<_> = words.iter().map(|word| !word).collect();
+        b.storages[0] = PalettedStorage::new(1, reverse.clone(), vec![27, 13]);
+        assert_ne!(a, b);
+        assert!(a.blocks_match(&b));
+        for index in [0, 1, 15, 16, 255, 256, 4095] {
+            let mut changed = reverse.clone();
+            changed[index / 32] ^= 1 << (index % 32);
+            b.storages[0] = PalettedStorage::new(1, changed, vec![27, 13]);
+            assert!(!a.blocks_match(&b), "linear index {index}");
+        }
+        assert!(!a.blocks_match(&SubChunk::for_block_updates(0)));
+    }
+
+    #[test]
+    fn persistent_palette_round_trips_without_consuming_the_next_layer_or_tail() {
+        struct Registry(NbtCompound);
+        impl BlockIds for Registry {
+            fn air(&self) -> u32 {
+                0
+            }
+            fn resolve(&self, id: u32) -> u32 {
+                id
+            }
+            fn resolve_persistent(&self, entry: &NbtCompound) -> u32 {
+                assert_eq!(entry, &self.0);
+                42
+            }
+        }
+        let mut entry = NbtCompound::default();
+        entry.insert("name", NbtValue::String("test:block".into()));
+        let mut states = NbtCompound::default();
+        states.insert("facing", NbtValue::Int(-3));
+        states.insert("bits", NbtValue::LongArray(vec![i64::MIN, i64::MAX]));
+        entry.insert("states", NbtValue::Compound(states));
+        let mut bytes = vec![9, 2, 5, 0];
+        bytes.extend(entry.encode_root().unwrap());
+        bytes.extend([1, 14, 0xaa]);
+        let (section, used) = SubChunk::decode_prefix(&bytes, &Registry(entry));
+        assert_eq!(section.runtime_id(0, 1, 2, 3), Some(42));
+        assert_eq!(section.runtime_id(1, 1, 2, 3), Some(7));
+        assert_eq!(&bytes[used..], &[0xaa]);
+    }
+
+    #[test]
+    fn invalid_palette_roots_preserve_lenient_boundaries() {
+        let ids = RawBlockIds { air: 7 };
+        for root in [
+            &[1][..],
+            &[10, 0, 3, 1, b'x', 2, 0],
+            &[10, 0, 1, 2, b'i', b'd', 1, 0],
+        ] {
+            let mut bytes = vec![8, 2, 0];
+            bytes.extend_from_slice(root);
+            bytes.extend([1, 6, 99]);
+            let (section, used) = SubChunk::decode_prefix(&bytes, &ids);
+            assert_eq!(section.runtime_id(0, 0, 0, 0), Some(7));
+            assert_eq!(section.runtime_id(1, 0, 0, 0), Some(3));
+            assert_eq!(used, bytes.len() - 1);
+        }
+        let malformed = [8, 1, 0, 10, 0, 3, 0, 0xff, 0xff, 0xff, 0xff, 0x10, 0, 99];
+        assert_eq!(SubChunk::decode_prefix(&malformed, &ids).1, malformed.len());
+    }
 
     #[test]
     fn bedrock_word_counts_include_per_word_padding() {

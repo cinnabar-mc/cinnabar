@@ -30,6 +30,11 @@ impl ContentHash {
         }
     }
 
+    /// Never starts a whole-archive hash for a dependency comparison.
+    pub(crate) fn cached(&self) -> Option<[u8; 32]> {
+        self.digest.get().copied()
+    }
+
     /// Hashes an archive once; concurrent readers share the completed digest.
     pub(crate) fn get(&self, bytes: &[u8]) -> [u8; 32] {
         *self.digest.get_or_init(|| {

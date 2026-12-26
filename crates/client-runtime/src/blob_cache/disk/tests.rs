@@ -169,7 +169,7 @@ fn blob_cache_disk_cap_evicts_least_recently_used() {
     assert!(!store.index.contains_key(&hashes[1]));
     assert!(store.index.contains_key(&hashes[2]));
     assert!(store.bytes <= cap / 4);
-    store.compact().unwrap();
+    store.db.compact().unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() <= cap);
     drop(store);
     let reopened = Store::open(&path, cap).unwrap();
@@ -274,8 +274,8 @@ fn blob_cache_writer_queue_is_bounded_and_nonblocking() {
         disk.persist(hash, body.clone());
     }
     let mailbox = shared.mailbox.lock().unwrap();
-    assert!(mailbox.queued_bytes <= MAX_QUEUED_BYTES);
-    assert!(mailbox.writes.len() <= WRITE_BATCH_ENTRIES);
+    assert_eq!(mailbox.queued_bytes, MAX_QUEUED_BYTES);
+    assert_eq!(mailbox.writes.len(), MAX_QUEUED_BYTES / body.len());
     let before = mailbox.writes.len();
     disk.persist(u64::MAX, body);
     assert_eq!(mailbox.writes.len(), before);
@@ -415,9 +415,10 @@ fn blob_cache_store_workload_cost() {
     let cache = ClientBlobCache::default();
     let weak = cache.downgrade();
     let start = std::time::Instant::now();
+    let snapshot = store.read_batch().unwrap();
     for hash in hashes {
         assert!(
-            weak.admit(hash, store.read(hash).unwrap().unwrap())
+            weak.admit(hash, store.read_in(&snapshot, hash).unwrap().unwrap())
                 .unwrap()
         );
     }
@@ -491,6 +492,60 @@ fn blob_cache_crash_mid_transaction_preserves_committed_body() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn blob_cache_trims_below_pressure_and_requires_growth_after_compaction() {
+    let temp = tempfile::tempdir().unwrap();
+    let cap = 32 * 1024 * 1024;
+    let mut store = Store::open(&temp.path().join("blobs.redb"), cap).unwrap();
+    let mut writes = HashMap::new();
+    for i in 0..16 {
+        writes.extend(batch(&vec![i; 512 * 1024], u64::from(i)));
+    }
+    let victims = store.flush(writes, HashMap::new()).unwrap();
+    assert!(victims.len() > 1);
+    assert!(store.bytes <= cap / 4 - cap / 32);
+    assert!(
+        store
+            .flush(batch(b"later", 17), HashMap::new())
+            .unwrap()
+            .is_empty()
+    );
+
+    let large = cap / 2 + 100;
+    let next = database::next_compaction(cap, large);
+    assert!(next > large + 1 && next < cap);
+    assert_eq!(database::next_compaction(cap, cap / 4), cap / 2);
+}
+
+#[test]
+fn blob_cache_queues_bursts_and_keeps_later_touches_across_batches() {
+    let disk = DiskCache {
+        shared: Arc::default(),
+        worker: Mutex::new(None),
+    };
+    let body: Arc<[u8]> = Arc::from([7]);
+    for hash in 0..=MAX_QUEUED_ENTRIES {
+        disk.persist(hash as u64, body.clone());
+    }
+    let last = (MAX_QUEUED_ENTRIES - 1) as u64;
+    disk.touch(&[last]);
+    let mut mailbox = disk.shared.mailbox.lock().unwrap();
+    assert_eq!(mailbox.writes.len(), MAX_QUEUED_ENTRIES);
+    let first = mailbox.take_writes();
+    assert_eq!(first.len(), WRITE_BATCH_ENTRIES);
+    assert!(first.contains_key(&0));
+    assert_eq!(
+        mailbox.queued_bytes,
+        MAX_QUEUED_ENTRIES - WRITE_BATCH_ENTRIES
+    );
+    assert_eq!(mailbox.writes[&last].1, mailbox.clock);
+    while !mailbox.writes.is_empty() {
+        assert!(!mailbox.take_writes().is_empty());
+    }
+    assert!(mailbox.write_order.is_empty());
+    assert_eq!(mailbox.queued_bytes, 0);
 }
 
 /// A valid maximum-sized reconstructed body can enter an otherwise empty writer queue.

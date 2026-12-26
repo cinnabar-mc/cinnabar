@@ -59,6 +59,7 @@ impl State {
                 elapsed: self.events.elapsed,
             },
             touch: self.touch.transaction(),
+            imports_clock: self.imports_clock,
             clock: self.clock,
             packet_link: self.packet_link.clone(),
         }
@@ -84,11 +85,8 @@ impl State {
         state.presentation.begin();
         state.facts.begin();
         state.files.begin();
-        let now = chrono::Local::now();
-        state.clock = Some(cinnabar::extension::clock::LocalTime {
-            unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0),
-            utc_offset_seconds: now.offset().local_minus_utc(),
-        });
+        // A first read after a yield still observes the invocation's start time.
+        state.clock = (state.grants.clock && state.imports_clock).then(local_time);
         state.events.elapsed = Some(state.events.started.elapsed().as_secs_f64());
     }
 
@@ -142,6 +140,7 @@ impl State {
             inventory,
             events: _,
             touch,
+            imports_clock: _,
             clock: _,
             packet_link,
         } = transaction;

@@ -25,27 +25,102 @@ impl LocalPhysicsController {
         tick: u64,
         release: Option<u64>,
     ) -> impl FnOnce(&mut Self) + use<> {
-        let deferred = self.corrections.deferred_corrections.replay_rollback(tick);
+        // Live inputs and clocks survive rollback. Every new field must choose a lifetime.
+        let Self {
+            simulator: _,
+            retained:
+                RetainedTicks {
+                    history,
+                    last_world_identity,
+                    sample_history,
+                    controller_history,
+                    rewind_pending,
+                    history_capacity: _,
+                },
+            state,
+            view:
+                view @ ViewOffsets {
+                    previous_position: _,
+                    eye_offset: _,
+                    visual_correction: _,
+                },
+            clock:
+                FrameClock {
+                    accumulated_seconds: _,
+                    discard_next_elapsed: _,
+                    dropped_tick_count: _,
+                },
+            skip_travel_pending: _,
+            jump:
+                JumpState {
+                    previous_jump_held: _,
+                    jump_edge_pending: _,
+                    jump_pulse_pending: _,
+                    jump_pulse_held: _,
+                    jump_pulse_scope: _,
+                    processed_jump_arc_active,
+                },
+            input_edges: _,
+            knockback_sequence: _,
+            replayed_speed,
+            posture:
+                posture @ PostureState {
+                    live_climber: _,
+                    pending_climber: _,
+                    server_control_flags: _,
+                    live_posture: _,
+                    server_flags: _,
+                    sync_state: _,
+                    sync_pending: _,
+                },
+            motion:
+                motion @ MotionLog {
+                    motion_ticks: _,
+                    motion_anchor: _,
+                },
+            server_motions: _,
+            corrections:
+                PendingCorrections {
+                    actor_position_pending: _,
+                    current_correction: _,
+                    server_ground_pending: _,
+                    deferred_corrections,
+                },
+            easing:
+                easing @ MoveEasing {
+                    movement_lerp: _,
+                    network_height: _,
+                    eased_rotation: _,
+                },
+            riptide_pending,
+            boosts: _,
+            modes,
+            last_environment,
+            dimension_waiting: _,
+            held_controls,
+            prediction_sync,
+            vehicle: _,
+        } = self;
+        let deferred = deferred_corrections.replay_rollback(tick);
         let tick = self.rewind_before(tick).unwrap_or(tick);
         let start = release.map_or(tick, |release| tick.min(release));
-        let history = self.retained.history.replay_rollback(start);
-        let samples = suffix_rollback(&self.retained.sample_history, start, |sample| sample.tick);
-        let controllers =
-            suffix_rollback(&self.retained.controller_history, start, |frame| frame.tick);
-        let identity = self.retained.last_world_identity.clone();
-        let pending = self.retained.rewind_pending;
-        let state = self.state.clone();
-        let view = self.view.clone();
-        let jump = self.jump.processed_jump_arc_active;
-        let posture = self.posture.clone();
-        let motion = self.motion.clone();
-        let easing = self.easing.clone();
-        let speed = self.replayed_speed;
-        let riptide = self.riptide_pending;
-        let modes = self.modes;
-        let environment = self.last_environment;
-        let held = self.held_controls.clone();
-        let sync = self.prediction_sync.clone();
+        let history = history.replay_rollback(start);
+        let samples = suffix_rollback(sample_history, start, |sample| sample.tick);
+        let controllers = suffix_rollback(controller_history, start, |frame| frame.tick);
+        let identity = last_world_identity.clone();
+        let pending = *rewind_pending;
+        let state = state.clone();
+        let view = view.clone();
+        let jump = *processed_jump_arc_active;
+        let posture = posture.clone();
+        let motion = motion.clone();
+        let easing = easing.clone();
+        let speed = *replayed_speed;
+        let riptide = *riptide_pending;
+        let modes = *modes;
+        let environment = *last_environment;
+        let held = held_controls.clone();
+        let sync = prediction_sync.clone();
         move |physics| {
             history(&mut physics.retained.history);
             samples(&mut physics.retained.sample_history);
@@ -793,136 +868,4 @@ fn checked_block_coordinate(value: f64) -> Result<i32, sim::WorldQueryError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::movement::{
-        MovementSource, MovementTicker, PhysicsAuthorityFault, integration_tests::VersionedFloor,
-        reconcile_timeline_rewind,
-    };
-
-    /// Leaves the last four ticks on the unsent queue.
-    fn predict(
-        ticks: u64,
-        motion: Option<(u64, [f32; 3])>,
-    ) -> (LocalPhysicsController, MovementTicker) {
-        let mut physics = LocalPhysicsController::default();
-        physics.set_rewind_history_size(i32::from(MAX_REWIND_HISTORY_SIZE));
-        physics.reanchor_network_position([0.0, 2.620_01, 0.0], 0, true);
-        let mut ticker = MovementTicker::default();
-        for tick in 1..=ticks {
-            let input = MovementInput {
-                strafe: if tick % 20 < 10 { 0.5 } else { -0.5 },
-                ..Default::default()
-            };
-            let frame = physics.advance(simulation_clock::TICK_DURATION, input, &VersionedFloor(1));
-            assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
-            if let Some((stamp, velocity)) = motion
-                && stamp == tick
-            {
-                assert_eq!(physics.queue_server_motion(velocity, stamp), None);
-            }
-            if tick == ticks - 4 {
-                ticker.reset(1, tick, frame.samples[0].position);
-                ticker.set_source(MovementSource::Physics);
-            } else if tick > ticks - 4 {
-                ticker
-                    .enqueue_completed_physics(frame.samples[0].clone())
-                    .unwrap();
-            }
-        }
-        (physics, ticker)
-    }
-
-    #[test]
-    fn full_window_replay_matches_on_time_states_and_unsent_packet_bytes() {
-        let ticks = u64::from(MAX_REWIND_HISTORY_SIZE) + 7;
-        let (mut late, mut ticker) = predict(ticks, None);
-        let anchor = late.retained.history.oldest_tick().unwrap();
-        let motion = [0.45, 0.0, -0.35];
-        let (expected, on_time) = predict(ticks, Some((anchor, motion)));
-        assert_eq!(late.queue_server_motion(motion, anchor), Some(anchor));
-        let outcome =
-            reconcile_timeline_rewind(&mut ticker, &mut late, anchor, &VersionedFloor(1)).unwrap();
-        assert_eq!(
-            outcome,
-            PhysicsCorrectionOutcome::Replayed {
-                corrected_tick: anchor,
-                replayed_ticks: usize::from(MAX_REWIND_HISTORY_SIZE) - 1,
-            }
-        );
-        for tick in anchor..=ticks {
-            assert_eq!(
-                late.retained_state(tick),
-                expected.retained_state(tick),
-                "tick {tick}"
-            );
-        }
-        assert_eq!(late.state(), expected.state());
-        let packets = |ticker: &MovementTicker| {
-            ticker
-                .pending_snapshots()
-                .into_iter()
-                .map(|snapshot| {
-                    protocol::encode(&protocol::player_auth_input(snapshot).unwrap()).unwrap()
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(ticker.pending_count(), 4);
-        assert_eq!(packets(&ticker), packets(&on_time));
-    }
-
-    #[test]
-    fn queue_rejection_restores_the_suffix_and_leaves_the_edit_due() {
-        let (mut physics, mut ticker) = predict(12, None);
-        let wrong = VersionedFloor(2).registry_identity();
-        ticker
-            .queues
-            .outbox
-            .back_mut()
-            .unwrap()
-            .world_identity
-            .registry = wrong;
-        let queued = ticker.pending_snapshots();
-        let tick = physics.queue_server_motion([0.4, 0.2, 0.0], 9).unwrap();
-        let before = physics.clone();
-        assert_eq!(
-            reconcile_timeline_rewind(&mut ticker, &mut physics, tick, &VersionedFloor(1)),
-            Err(PhysicsAuthorityFault::PendingWorldIdentityMismatch { tick: 12 })
-        );
-        assert_eq!(ticker.pending_snapshots(), queued);
-        assert_eq!(physics.state(), before.state());
-        assert_eq!(physics.retained.history, before.retained.history);
-        assert_eq!(
-            physics.retained.sample_history,
-            before.retained.sample_history
-        );
-        for (actual, original) in physics
-            .retained
-            .controller_history
-            .iter()
-            .zip(&before.retained.controller_history)
-        {
-            assert_eq!(actual.position_before_tick, original.position_before_tick);
-            assert_eq!(actual.entry_velocity, original.entry_velocity);
-            assert_eq!(actual.input, original.input);
-        }
-        assert_eq!(physics.rewind_before(11), Some(tick));
-        ticker
-            .queues
-            .outbox
-            .back_mut()
-            .unwrap()
-            .world_identity
-            .registry = VersionedFloor(1).registry_identity();
-        let outcome =
-            reconcile_timeline_rewind(&mut ticker, &mut physics, 11, &VersionedFloor(1)).unwrap();
-        assert_eq!(
-            outcome,
-            PhysicsCorrectionOutcome::Replayed {
-                corrected_tick: tick,
-                replayed_ticks: 3
-            }
-        );
-        assert_ne!(physics.network_position(), before.network_position());
-    }
-}
+mod tests;

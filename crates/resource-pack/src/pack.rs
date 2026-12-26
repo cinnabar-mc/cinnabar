@@ -143,6 +143,18 @@ impl ValidatedPack {
         self.read_file_with_limit(path, u64::MAX)
     }
 
+    /// Proves identical reads from shared or already verified bytes and the admitted index.
+    /// A cold digest falls back to checking only the subscriber's dependencies.
+    pub fn known_same_reads(&self, other: &Self) -> bool {
+        (Arc::ptr_eq(&self.content_hash, &other.content_hash)
+            || self
+                .content_hash
+                .cached()
+                .zip(other.content_hash.cached())
+                .is_some_and(|(a, b)| a == b))
+            && self.same_index(other)
+    }
+
     /// Compares pack identity, logical index and file keys without reading archive bytes.
     /// Together with the archive digest, this preserves reads, inflation and decryption.
     fn same_index(&self, other: &Self) -> bool {
@@ -491,17 +503,17 @@ impl ValidatedPackStack {
         })
     }
 
-    /// Compares archive digests, layered reads and dropped packs without scanning archive bytes.
+    /// Rejects mismatched indexes before computing any missing archive digests.
     #[must_use]
     pub fn same_contents(&self, other: &Self) -> bool {
         self.rejections == other.rejections
-            && self.fingerprint() == other.fingerprint()
             && self.packs.len() == other.packs.len()
             && self
                 .packs
                 .iter()
                 .zip(other.packs.iter())
                 .all(|(ours, theirs)| ours.same_index(theirs))
+            && self.fingerprint() == other.fingerprint()
     }
 
     #[must_use]

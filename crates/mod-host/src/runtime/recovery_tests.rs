@@ -145,7 +145,7 @@ fn fuel_recovery_keeps_screen_revision_epochs_and_discards_failed_screen_writes(
         .focus_text("edit".into())
         .unwrap()
         .unwrap();
-    commit(&mut instance.store);
+    commit(instance.store.guest_mut());
     let applied = instance.screens().data.revision;
     instance
         .run(FRAME_FUEL, commit, |_, store| {
@@ -170,7 +170,7 @@ fn fuel_recovery_keeps_screen_revision_epochs_and_discards_failed_screen_writes(
         .focus_text("edit".into())
         .unwrap()
         .unwrap();
-    commit(&mut instance.store);
+    commit(instance.store.guest_mut());
     assert!(instance.screens().data.texts["edit"].0 > applied);
     assert!(instance.screens().focus.as_ref().unwrap().0 > applied);
 }
@@ -227,7 +227,7 @@ fn fuel_recovery_cancels_old_taps_and_keeps_trusted_drawing_observations() {
     render.masks.publish_targets(&[(target, 36)]);
     let old_target = render.masks.entity(target.runtime_id).unwrap();
     let old_mask = render.masks.create(MaskDepth::Test).unwrap();
-    commit(&mut instance.store);
+    commit(instance.store.guest_mut());
     let owner = instance.touch_owner();
     instance.store.data_mut().controls.frame.keys_pressed = vec!["KeyQ".into()];
     instance.store.data_mut().controls.frame.keys_held = vec!["KeyQ".into()];
@@ -289,7 +289,7 @@ fn fuel_recovery_keeps_presentation_and_discards_failed_parameter_writes() {
         }])
         .unwrap()
         .unwrap();
-    commit(&mut instance.store);
+    commit(instance.store.guest_mut());
     let (published, revision) = instance.store.data().presentation.output();
     let published = published.clone();
     instance
@@ -367,7 +367,7 @@ fn fuel_recovery_seeds_the_initial_panel_before_sparse_init() {
         .update_content(r#"{"surface":"other"}"#.into())
         .unwrap()
         .unwrap();
-    commit(&mut instance.store);
+    commit(instance.store.guest_mut());
     assert_eq!(instance.panel().unwrap().controls[0].id(), "other");
     instance.store.data_mut().pressed = true;
     instance.frame(CallbackOutcome::Executed).unwrap_err();
