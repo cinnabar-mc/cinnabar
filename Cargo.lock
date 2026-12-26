@@ -406,6 +406,7 @@ version = "0.4.1"
 dependencies = [
  "cfg-expr",
  "clap",
+ "parity",
  "proc-macro2",
  "serde",
  "serde_json",
@@ -7099,6 +7100,33 @@ checksum = "30d5b2194ed13191c1999ae0704b7839fb18384fa22e49b57eeaa97d79ce40da"
 dependencies = [
  "libc",
  "winapi",
+]
+
+[[package]]
+name = "parity"
+version = "0.4.1"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "json-ui",
+ "protocol",
+ "serde",
+ "sha2",
+ "simulation-clock",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "parity-cli"
+version = "0.4.1"
+dependencies = [
+ "anyhow",
+ "architecture",
+ "clap",
+ "image",
+ "parity",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]

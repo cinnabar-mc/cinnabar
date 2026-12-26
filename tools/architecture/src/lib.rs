@@ -4,7 +4,7 @@ use std::{
 };
 
 mod artifacts;
-mod completion_plan;
+pub mod completion_plan;
 mod conditions;
 mod contracts;
 mod debt;
@@ -55,6 +55,15 @@ pub enum ArchitectureError {
 /// One check, which appends the violations it finds.
 type Check<'a> = &'a (dyn Fn(&mut Vec<String>) -> Result<(), ArchitectureError> + Sync);
 
+/// Loads the repository's configured paths and checks.
+fn read_policy(policy_path: &Path) -> Result<Policy, ArchitectureError> {
+    let policy_text = read(policy_path)?;
+    toml::from_str::<Policy>(&policy_text).map_err(|source| ArchitectureError::Policy {
+        path: policy_path.to_path_buf(),
+        source,
+    })
+}
+
 /// Returns every policy violation in the working tree, sorted.
 pub fn check_repository(root: &Path, policy_path: &Path) -> Result<Vec<String>, ArchitectureError> {
     check_repository_since(root, policy_path, None)
@@ -67,12 +76,7 @@ pub fn check_repository_since(
     policy_path: &Path,
     base: Option<&str>,
 ) -> Result<Vec<String>, ArchitectureError> {
-    let policy_text = read(policy_path)?;
-    let policy =
-        toml::from_str::<Policy>(&policy_text).map_err(|source| ArchitectureError::Policy {
-            path: policy_path.to_path_buf(),
-            source,
-        })?;
+    let policy = read_policy(policy_path)?;
     let mut files = match git_visible_files(root) {
         Some(files) => files
             .into_iter()

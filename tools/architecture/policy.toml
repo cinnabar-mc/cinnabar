@@ -768,7 +768,17 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "architecture"
 path = "tools/architecture"
-allowed_dependencies = ["workspace-declarations"]
+allowed_dependencies = ["parity", "workspace-declarations"]
+
+[[crates]]
+name = "parity"
+path = "crates/parity"
+allowed_dependencies = ["json-ui", "protocol", "simulation-clock"]
+
+[[crates]]
+name = "parity-cli"
+path = "tools/parity"
+allowed_dependencies = ["architecture", "parity"]
 
 [[crates]]
 name = "devtool"
@@ -1171,6 +1181,7 @@ clock_free_crates = [
     "crates/java-resource-pack",
     "crates/json-ui",
     "crates/pack-json",
+    "crates/parity",
     "crates/meshing",
     "crates/player-state",
     "crates/render-api",
