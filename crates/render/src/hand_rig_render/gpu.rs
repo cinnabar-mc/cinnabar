@@ -311,19 +311,26 @@ pub(super) fn prepare(
     upload_uniforms(&mut gpu, &uploads, projection, frame.light);
     build_bind_group(&mut gpu, &uploads.device, &cache);
     let gpu = &mut *gpu;
-    let layout = gpu.layout.clone();
     let encoded = bindings::hand_uses_encoded_color(&frame.light, hdr);
-    gpu.pipeline = memoized_pipeline(&mut gpu.pipeline_variants, samples, hdr, encoded, || {
-        cache.queue_render_pipeline(specialized_pipeline(layout.clone(), samples, hdr, encoded))
-    });
-    gpu.erase_pipeline = if gpu.erase_admitted {
-        memoized_pipeline(&mut gpu.erase_variants, samples, hdr, encoded, || {
-            let draw = specialized_pipeline(layout.clone(), samples, hdr, encoded);
-            cache.queue_render_pipeline(super::erase::erase_pipeline(draw))
-        })
-    } else {
-        None
+    let pipelines = |gpu: &mut HandRigGpu, encoded| {
+        let layout = &gpu.layout;
+        let draw = || specialized_pipeline(layout.clone(), samples, hdr, encoded);
+        let pipeline = memoized_pipeline(&mut gpu.pipeline_variants, samples, hdr, encoded, || {
+            cache.queue_render_pipeline(draw())
+        });
+        let erase = if gpu.erase_admitted {
+            memoized_pipeline(&mut gpu.erase_variants, samples, hdr, encoded, || {
+                cache.queue_render_pipeline(super::erase::erase_pipeline(draw()))
+            })
+        } else {
+            None
+        };
+        (pipeline, erase)
     };
+    (gpu.pipeline, gpu.erase_pipeline) = pipelines(gpu, encoded);
+    if encoded && samples == 2 && super::node::opaque(&frame.rig.instances) {
+        let _ = pipelines(gpu, false);
+    }
     if gpu.bind_group.is_none() || gpu.pipeline.is_none() {
         gpu.maximum_vertex_count = 0;
     }
@@ -705,6 +712,12 @@ pub(super) fn memoized_pipeline<T: Copy>(
     encoded: bool,
     create: impl FnOnce() -> T,
 ) -> Option<T> {
+    let slot = pipeline_slot(samples, hdr, encoded)?;
+    Some(*entries[slot].get_or_insert_with(create))
+}
+
+/// Draw and erase pipelines use the same variant index.
+fn pipeline_slot(samples: u32, hdr: bool, encoded: bool) -> Option<usize> {
     let sample = match samples {
         1 => 0,
         2 => 1,
@@ -712,10 +725,24 @@ pub(super) fn memoized_pipeline<T: Copy>(
         8 => 3,
         _ => return None,
     };
-    let entry = &mut entries[sample
-        + usize::from(hdr) * PIPELINE_SAMPLE_VARIANTS
-        + usize::from(encoded) * PIPELINE_SAMPLE_VARIANTS * 2];
-    Some(*entry.get_or_insert_with(create))
+    Some(
+        sample
+            + usize::from(hdr) * PIPELINE_SAMPLE_VARIANTS
+            + usize::from(encoded) * PIPELINE_SAMPLE_VARIANTS * 2,
+    )
+}
+
+impl HandRigGpu {
+    /// The pair targeting the sRGB view, including the optional matching depth erase.
+    pub(super) fn linear_pair(
+        &self,
+    ) -> (
+        Option<CachedRenderPipelineId>,
+        Option<CachedRenderPipelineId>,
+    ) {
+        let slot = pipeline_slot(2, false, false).unwrap();
+        (self.pipeline_variants[slot], self.erase_variants[slot])
+    }
 }
 
 /// Matches rig drawing to the camera colour format and sample count.

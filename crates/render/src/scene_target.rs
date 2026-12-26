@@ -2,6 +2,8 @@
 
 #[path = "scene_target/clear.rs"]
 pub(crate) mod clear;
+#[path = "scene_target/frame.rs"]
+mod frame;
 #[path = "scene_target/nodes.rs"]
 pub(crate) mod nodes;
 #[path = "scene_target/resolve_lut.rs"]
@@ -39,6 +41,7 @@ pub(crate) struct SceneTarget {
     format: TextureFormat,
     /// Bevy's main textures when the scene draws into them; `None` when it owns `texture`.
     main: Option<[reuse::MainColour; 2]>,
+    frame: frame::Frame,
     resolved: AtomicBool,
     /// The last opaque pass began without clearing colour; see `clear`.
     skipped_clear: AtomicBool,
@@ -92,6 +95,7 @@ impl SceneTarget {
             linear,
             format,
             main: None,
+            frame: default(),
             resolved: AtomicBool::new(false),
             skipped_clear: AtomicBool::new(false),
             pending: AtomicBool::new(false),
@@ -113,6 +117,15 @@ impl SceneTarget {
 
     /// Selects the material's blend colour space without changing the underlying samples.
     pub(crate) fn color_view(&self, encoded: bool) -> &TextureView {
+        if let Some(output) = &self.frame.output
+            && self.texture.sample_count() == 1
+        {
+            return if encoded {
+                &output.encoded
+            } else {
+                &output.linear
+            };
+        }
         if encoded { &self.encoded } else { &self.linear }
     }
 
@@ -212,7 +225,11 @@ impl SceneTarget {
         target: &ViewTarget,
         lazy: bool,
     ) {
-        if lazy && !self.resolved.load(Ordering::Relaxed) && self.texture.sample_count() == 2 {
+        if lazy
+            && self.frame.output.is_none()
+            && !self.resolved.load(Ordering::Relaxed)
+            && self.texture.sample_count() == 2
+        {
             self.pending.store(true, Ordering::Relaxed);
             return;
         }
@@ -245,11 +262,15 @@ impl SceneTarget {
             return;
         }
         if self.texture.sample_count() == 1 {
-            self.copy_to_main(context, target);
+            if self.frame.output.is_none() {
+                self.copy_to_main(context, target);
+            }
             self.resolved.store(true, Ordering::Relaxed);
             return;
         }
-        let attachments = [Some(self.final_attachment(target.main_texture_view()))];
+        let attachments = [Some(
+            self.final_attachment(self.resolve_destination(target)),
+        )];
         context
             .command_encoder()
             .begin_render_pass(&RenderPassDescriptor {
@@ -268,9 +289,26 @@ impl SceneTarget {
 
 /// Registers the retained main attachment before any consumer prepares its view resources.
 pub(crate) fn install(app: &mut App) {
+    use bevy::render::{
+        renderer::{RenderGraph, RenderGraphSystems},
+        view::window::{create_surfaces, prepare_windows},
+    };
     app.add_systems(Last, admit_copy_destination);
     install_formats(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
+        .add_systems(
+            Render,
+            frame::configure_surface
+                .after(create_surfaces)
+                .before(prepare_windows),
+        )
+        .add_systems(
+            RenderGraph,
+            (
+                frame::plan.in_set(RenderGraphSystems::Begin),
+                frame::release.in_set(RenderGraphSystems::Finish),
+            ),
+        )
         .init_resource::<WithheldSamples>()
         .init_resource::<MultisampleFallback>()
         .add_systems(Render, render_systems())
@@ -503,6 +541,17 @@ pub(crate) fn prepare_scene_targets(
             }
         }
     }
+}
+
+/// Only the last pass using an attachment may discard its contents.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WorldPass {
+    Intermediate,
+    Opaque,
+    LateCull,
+    Far,
+    Transparent,
+    WorldUi,
 }
 
 /// Boundaries that share multisampled scene colour in the main camera schedule.

@@ -28,6 +28,11 @@ pub(crate) fn ui_present(
         layer.presented.store(false, Ordering::Relaxed);
         layer.content_presented.store(false, Ordering::Relaxed);
         layer.composited.store(false, Ordering::Relaxed);
+        if let Some(direct) = scene.and_then(|scene| scene.direct_output()) {
+            direct.present(world, &mut context, output, layer);
+            layer.presented.store(true, Ordering::Relaxed);
+            return;
+        }
     }
     let native = native.filter(|native| native.is_ready());
     let target = UiTarget::new(output, native);

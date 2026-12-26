@@ -908,3 +908,45 @@ fn bedrock_sdr_hands_use_gamma_blending_independently_of_java_and_hdr() {
     }
     assert_eq!(created, 2);
 }
+
+#[test]
+fn only_opaque_or_cutout_hands_admit_a_linear_final_resolve() {
+    let mut world = World::new();
+    assert!(node::permits_direct(&world, 2));
+    let mut foil = ActorGpuInstance::default();
+    foil.glint[5] = 1.;
+    for (instance, allowed) in [
+        (ActorGpuInstance::default(), true),
+        (
+            ActorGpuInstance {
+                texture_layer: HAND_ITEM_LAYER_FLAG | HAND_CUTOUT_LAYER_FLAG,
+                ..default()
+            },
+            true,
+        ),
+        (
+            ActorGpuInstance {
+                texture_layer: HAND_ITEM_LAYER_FLAG | HAND_BLEND_LAYER_FLAG,
+                ..default()
+            },
+            false,
+        ),
+        (
+            ActorGpuInstance {
+                material: assets::EntityRenderMaterial::Glint as u32,
+                ..default()
+            },
+            false,
+        ),
+        (foil, false),
+    ] {
+        let mut rig = single_instance_frame();
+        rig.instances = Arc::from([ActorGpuInstance::default(), instance]);
+        let mut scene = HandRigScene::default();
+        assert!(scene.publish(rig, skin(), light(), 1.2, 1));
+        world.insert_resource(scene);
+        for samples in [1, 2] {
+            assert_eq!(node::permits_direct(&world, samples), allowed);
+        }
+    }
+}

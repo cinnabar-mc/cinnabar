@@ -143,7 +143,11 @@ pub(crate) fn draw_ui_view(
                     view: depth.attachment.depth_stencil_views().attachment_view(),
                     depth_ops: write.then_some(Operations {
                         load: LoadOp::Load,
-                        store: StoreOp::Store,
+                        store: if share_depth {
+                            scene_target.depth_store(crate::scene_target::WorldPass::WorldUi)
+                        } else {
+                            StoreOp::Store
+                        },
                     }),
                     stencil_ops: None,
                 })

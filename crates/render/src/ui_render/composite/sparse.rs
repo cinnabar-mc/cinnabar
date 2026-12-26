@@ -1,0 +1,203 @@
+//! An acquired sRGB output that can also blend the last HUD layer as encoded bytes.
+use super::*;
+use bevy::render::render_resource::PrimitiveTopology;
+
+/// Kept only from swap-chain acquisition to the end of this render.
+pub(crate) struct DirectOutput {
+    pub(crate) linear: TextureView,
+    pub(crate) encoded: TextureView,
+    hud: Option<TileDraw>,
+}
+
+struct TileDraw {
+    pipeline: RenderPipeline,
+    binding: BindGroup,
+    instances: u32,
+}
+
+/// The screen and projected parts of one accepted immutable batch list.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BatchUse {
+    layer: Option<bool>,
+    pub(crate) projected: bool,
+    pub(crate) needs_depth: bool,
+}
+
+impl BatchUse {
+    /// Projected draws without a depth attachment still need unresolved colour.
+    pub(super) fn new(batches: &[UiRenderBatch]) -> Self {
+        let mut usage = Self {
+            layer: screen_layer(batches),
+            ..default()
+        };
+        for batch in batches.iter().filter(|batch| batch.world_projection != 0) {
+            usage.projected = true;
+            if batch.depth_test != 0 || batch.depth_write != 0 {
+                usage.needs_depth = true;
+                break;
+            }
+        }
+        usage
+    }
+
+    /// Uses the retained plan only while it still describes the GPU's batches.
+    pub(crate) fn current(world: &World) -> Self {
+        let Some(gpu) = world.get_resource::<UiGpu>() else {
+            return default();
+        };
+        if let Some(store) = world.get_resource::<UiLayerStore>()
+            && store.planned.matches(&gpu.batches)
+        {
+            return store.planned.usage;
+        }
+        Self::new(&gpu.batches)
+    }
+}
+
+/// Only leading inverts and one final alpha layer can draw without an intermediate scene.
+fn screen_layer(batches: &[UiRenderBatch]) -> Option<bool> {
+    let mut layered = false;
+    for batch in batches.iter().filter(|batch| batch.world_projection == 0) {
+        if super::super::backdrop::is_backdrop(batch)
+            || batch.filter_group.is_some()
+            || super::super::filter::is_filter_composite(batch)
+        {
+            return None;
+        }
+        if batch.blend_mode == UI_BLEND_INVERT {
+            if layered {
+                return None;
+            }
+        } else {
+            layered = true;
+        }
+    }
+    Some(layered)
+}
+
+/// The hardware blend reads and writes premultiplied gamma values through UNORM.
+fn tile_pipeline(layout: BindGroupLayoutDescriptor) -> RenderPipelineDescriptor {
+    let mut descriptor = composite_pipeline_descriptor(layout);
+    descriptor.label = Some("occupied HUD tiles".into());
+    descriptor.primitive.topology = PrimitiveTopology::TriangleStrip;
+    descriptor.vertex.entry_point = Some("tile_vertex".into());
+    let fragment = descriptor.fragment.as_mut().unwrap();
+    fragment.entry_point = Some("tile_fragment".into());
+    let target = fragment.targets[0].as_mut().unwrap();
+    target.format = render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix();
+    target.blend = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+    descriptor
+}
+
+impl DirectOutput {
+    /// Admits a direct scene only when the entire remaining HUD can be presented.
+    pub(crate) fn prepare(
+        world: &World,
+        entity: Entity,
+        output: &TextureView,
+        ui: BatchUse,
+    ) -> Option<Self> {
+        let layer = world.get::<UiLayerTexture>(entity)?;
+        if !layer.direct_output
+            || layer.texture.size() != output.texture().size()
+            || world
+                .get::<NativeUiTarget>(entity)
+                .is_some_and(NativeUiTarget::is_available)
+        {
+            return None;
+        }
+        let tiles = if ui.layer? {
+            let retained = world
+                .get_resource::<UiLayerStore>()?
+                .views
+                .get(&entity)?
+                .last()?;
+            if !layer.shares(retained)
+                || !layer
+                    .texture
+                    .usage()
+                    .contains(TextureUsages::TEXTURE_BINDING)
+            {
+                return None;
+            }
+            retained.uploaded
+        } else {
+            UiTiles::EMPTY
+        };
+        let instances = tiles.sparse_instances(crate::render_bounds::extent(output))?;
+        let hud = if instances == 0 {
+            None
+        } else {
+            let cache = world.get_resource::<PipelineCache>()?;
+            let composite = world.get_resource::<UiCompositePipeline>()?;
+            let layout = &composite.sparse_layout;
+            let id = *composite
+                .sparse
+                .get_or_init(|| cache.queue_render_pipeline(tile_pipeline(layout.clone())));
+            let pipeline = cache.get_render_pipeline(id)?.clone();
+            let binding = layer
+                .bindings
+                .lock()
+                .expect("UI composite bindings lock")
+                .sparse(
+                    world.resource::<RenderDevice>(),
+                    &cache.get_bind_group_layout(layout),
+                    &layer.view,
+                );
+            Some(TileDraw {
+                pipeline,
+                binding,
+                instances,
+            })
+        };
+        Some(Self {
+            linear: output.clone(),
+            // This is the acquired texture's native format. The sRGB view already exists.
+            encoded: output
+                .texture()
+                .create_view(&TextureViewDescriptor {
+                    usage: Some(TextureUsages::RENDER_ATTACHMENT),
+                    ..default()
+                })
+                .into(),
+            hud,
+        })
+    }
+
+    /// Marks the scene for presentation even when no HUD pass is needed.
+    pub(super) fn present(
+        &self,
+        world: &World,
+        context: &mut RenderContext,
+        output: &ViewTarget,
+        layer: &UiLayerTexture,
+    ) {
+        let Some(mut attachment) = output.out_texture_color_attachment(None) else {
+            return;
+        };
+        let Some(draw) = self.hud.as_ref().filter(|_| layer.present_deferred()) else {
+            return;
+        };
+        attachment.view = &self.encoded;
+        if let Some(profile) = world.get_resource::<super::super::profile::UiProfile>() {
+            profile.record_pass(render_scene::RuntimeStage::GpuUiComposite);
+            profile.record_draw(render_scene::RuntimeStage::GpuUiComposite, 0);
+        }
+        let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("occupied HUD tiles"),
+            color_attachments: &[Some(attachment)],
+            timestamp_writes: crate::gpu_timing::ui_pass_timestamps(
+                world,
+                render_scene::RuntimeStage::GpuUiComposite,
+            ),
+            ..default()
+        });
+        pass.set_render_pipeline(&draw.pipeline);
+        pass.set_bind_group(0, &draw.binding, &[]);
+        pass.draw(0..4, 0..draw.instances);
+    }
+}
+
+#[cfg(test)]
+#[path = "sparse_tests.rs"]
+mod tests;

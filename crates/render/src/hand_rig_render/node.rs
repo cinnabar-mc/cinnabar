@@ -10,6 +10,45 @@ use bevy::{
     },
 };
 
+/// Matches the blend and foil selectors in the hand shader.
+pub(super) fn opaque(instances: &[render_model::ActorGpuInstance]) -> bool {
+    instances.iter().all(|instance| {
+        instance.texture_layer & super::HAND_BLEND_LAYER_FLAG == 0
+            && instance.material & assets::EntityRenderMaterialState::KIND_MASK
+                != assets::EntityRenderMaterial::Glint as u32
+            && instance.glint[5] == 0.0
+    })
+}
+
+/// Only fully replacing draws can change the attachment colour space for a final resolve.
+pub(crate) fn permits_direct(world: &World, samples: u32) -> bool {
+    if world
+        .get_resource::<HandLayers>()
+        .is_some_and(|layers| !layers.is_empty())
+    {
+        return false;
+    }
+    let frame = world
+        .get_resource::<render_scene::HandRigScene>()
+        .and_then(|scene| scene.frame());
+    if frame.is_some_and(|frame| !opaque(&frame.rig.instances)) {
+        return false;
+    }
+    let Some(gpu) = world
+        .get_resource::<HandRigGpu>()
+        .filter(|gpu| gpu.maximum_vertex_count != 0)
+    else {
+        return true;
+    };
+    let Some(cache) = world.get_resource::<PipelineCache>() else {
+        return false;
+    };
+    let ready = |id| cache.get_render_pipeline(id).is_some();
+    frame.is_some_and(|frame| gpu.publication == Some(frame.publication))
+        && gpu.pipeline.is_some_and(ready)
+        && (samples == 1 || gpu.linear_pair().0.is_some_and(ready))
+}
+
 type HandRigViewQuery = (
     &'static ViewTarget,
     &'static crate::scene_target::SceneTarget,
@@ -101,23 +140,29 @@ fn draw_rig(
     ) else {
         return false;
     };
-    let Some(pipeline) = gpu.pipeline.and_then(|id| cache.get_render_pipeline(id)) else {
+    let resolve_output = msaa == Msaa::Sample2 && scene_target.direct_output().is_some();
+    let (pipeline, erase) = if resolve_output {
+        gpu.linear_pair()
+    } else {
+        (gpu.pipeline, gpu.erase_pipeline)
+    };
+    let Some(pipeline) = pipeline.and_then(|id| cache.get_render_pipeline(id)) else {
         return false;
     };
     if gpu.maximum_vertex_count == 0 {
         return false;
     }
-    let encoded = gpu.uniforms.as_ref().is_some_and(|(_, light)| {
-        super::bindings::hand_uses_encoded_color(light, !scene_target.format().is_srgb())
-    });
+    let encoded = !resolve_output
+        && gpu.uniforms.as_ref().is_some_and(|(_, light)| {
+            super::bindings::hand_uses_encoded_color(light, !scene_target.format().is_srgb())
+        });
     let final_world_draw = !layered && !encoded && msaa.samples() > 1;
     // While the erase pipeline compiles, the attachment is cleared and discarded as before.
-    let erase = gpu
-        .erase_pipeline
+    let erase = erase
         .filter(|_| !layered)
         .and_then(|id| cache.get_render_pipeline(id));
     let attachments = [Some(if final_world_draw {
-        scene_target.final_attachment(target.main_texture_view())
+        scene_target.final_attachment(scene_target.resolve_destination(target))
     } else {
         scene_target.color_attachment(target, encoded)
     })];
