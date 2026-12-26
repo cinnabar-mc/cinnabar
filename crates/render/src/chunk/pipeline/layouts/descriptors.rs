@@ -103,6 +103,12 @@ pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelin
         .expect("depth-writing liquid fragment");
     depth_fragment.shader = LIQUID_SHADER_HANDLE;
     depth_fragment.entry_point = Some("fragment_depth".into());
+    for defs in [
+        &mut depth_liquid_descriptor.vertex.shader_defs,
+        &mut depth_fragment.shader_defs,
+    ] {
+        defs.push("DEPTH_WRITING_LIQUID".into());
+    }
     depth_liquid_descriptor.primitive.cull_mode = None;
     depth_liquid_descriptor.primitive.front_face = LIQUID_FRONT_FACE;
     if tint_cache {
