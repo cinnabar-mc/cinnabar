@@ -107,10 +107,7 @@ impl Lobby {
 
     fn paced(&self, index: u64, alpha: f32) -> ActorRenderFrame<'_> {
         self.frame(
-            Some(AnimationLod {
-                frame: index,
-                crowd: self.actors.len(),
-            }),
+            Some(AnimationLod::at_fps(index, self.actors.len(), 60)),
             alpha,
         )
     }
@@ -126,20 +123,28 @@ impl Lobby {
     }
 }
 
+/// Whether this 60 Hz frame crosses the actor's next sample boundary.
+fn due_at_sixty(tier: AnimationTier, id: u64, frame: u64) -> bool {
+    let slot = |index| tier.slot(id, &AnimationLod::at_fps(index, 1, 60));
+    slot(frame) != slot(frame - 1)
+}
+
 #[test]
 fn changing_player_animation_mode_wakes_a_paced_player_in_both_directions() {
+    for fps in [60, 900] {
+        check_mode_changes(fps);
+    }
+}
+
+/// Switches modes twice before the same low-tier sample expires.
+fn check_mode_changes(fps: u32) {
     let lobby = Lobby::new(1, |_| 50.0);
     let tier = AnimationTier::LowFrequency;
-    let start = (0..tier.stride())
-        .find(|&frame| tier.due(1, frame))
-        .unwrap();
+    let start = (1..=5).find(|&frame| due_at_sixty(tier, 1, frame)).unwrap();
     let frame = |offset, alpha| {
         let mut frame =
             ActorRenderFrame::new(&lobby.store, &lobby.actors, [0.0; 2], lobby.camera, alpha);
-        frame.set_animation_lod(AnimationLod {
-            frame: start + offset,
-            crowd: 1,
-        });
+        frame.set_animation_lod(AnimationLod::at_fps(start + offset, 1, fps));
         frame
     };
     let mut first = frame(0, 0.1);
@@ -207,8 +212,8 @@ fn spent(frame: &ActorRenderFrame<'_>) -> usize {
 fn tiers_follow_distance_view_urgency_and_budgets() {
     use AnimationTier::{High, LowFrequency, Medium};
     let crowded = AnimationLod {
-        frame: 0,
         crowd: CROWD + 1,
+        ..Default::default()
     };
     let sparse = AnimationLod {
         crowd: CROWD,
@@ -257,19 +262,37 @@ fn tiers_follow_distance_view_urgency_and_budgets() {
     );
 }
 
+/// Frame times at the refresh ceiling round alternately up and down to whole nanoseconds.
+#[test]
+fn high_tier_never_skips_a_refresh_at_the_phase_boundary() {
+    for hz in [240, 360] {
+        for frame in 0..=u64::from(hz) {
+            let lod = AnimationLod {
+                refresh: FrameRate::from_hz(hz),
+                ..AnimationLod::at_fps(frame, 1, hz)
+            };
+            assert_eq!(AnimationTier::High.slot(0, &lod), frame);
+        }
+    }
+}
+
 /// Servers may number actors with gaps, which plain `id % stride` would pile onto one frame.
 #[test]
 fn stepped_ids_sample_once_per_stride_and_spread_over_its_frames() {
-    for tier in [AnimationTier::Medium, AnimationTier::LowFrequency] {
-        let stride = tier.stride();
+    for (tier, stride) in [(AnimationTier::Medium, 2), (AnimationTier::LowFrequency, 5)] {
         for step in 1..=4 {
             let ids: Vec<u64> = (1..=100).map(|id| id * step).collect();
             for &id in &ids {
-                let samples = (0..stride).filter(|&frame| tier.due(id, frame)).count();
+                let samples = (1..=stride)
+                    .filter(|&frame| due_at_sixty(tier, id, frame))
+                    .count();
                 assert_eq!(samples, 1, "id {id}");
             }
-            for frame in 0..stride {
-                let due = ids.iter().filter(|&&id| tier.due(id, frame)).count();
+            for frame in 1..=stride {
+                let due = ids
+                    .iter()
+                    .filter(|&&id| due_at_sixty(tier, id, frame))
+                    .count();
                 assert!(
                     due.abs_diff(100 / stride as usize) <= 3,
                     "{tier:?}, id step {step}, frame {frame}: {due} due"
@@ -495,22 +518,40 @@ fn a_held_actor_samples_at_once_when_its_state_changes_or_it_comes_near() {
             l.actors.get_mut(&1).unwrap().position[0] = 0.0;
         }),
     ];
-    assert!((3..=6).all(|frame| !AnimationTier::LowFrequency.due(1, frame)));
-    for (name, wakes, change) in changes {
-        let mut lobby = Lobby::new(1, |_| 60.0);
-        assert_eq!(lobby.paced(3, 0.1).animation_work().held, 0);
-        assert_eq!(lobby.paced(4, 0.2).animation_work().held, 1);
-        change(&mut lobby);
-        assert_eq!(
-            lobby.paced(5, 0.5).animation_work().held == 0,
-            wakes,
-            "{name}"
-        );
+    assert!((3..=6).all(|frame| !due_at_sixty(AnimationTier::LowFrequency, 1, frame)));
+    for fps in [60, 900] {
+        let held = |lobby: &Lobby, index, alpha| {
+            lobby
+                .frame(Some(AnimationLod::at_fps(index, 1, fps)), alpha)
+                .animation_work()
+                .held
+        };
+        for (name, wakes, change) in changes {
+            let mut lobby = Lobby::new(1, |_| 60.0);
+            assert_eq!(held(&lobby, 3, 0.1), 0);
+            assert_eq!(held(&lobby, 4, 0.2), 1);
+            change(&mut lobby);
+            assert_eq!(held(&lobby, 5, 0.5) == 0, wakes, "{name} at {fps} FPS");
+        }
     }
     let lobby = Lobby::new(1, |_| 60.0);
     lobby.paced(3, 0.1);
     let returning = lobby.paced(5, 0.3).animation_work();
     assert_eq!(returning.held, 0, "an actor back in view samples at once");
+}
+
+#[test]
+fn a_high_tier_tick_wakes_even_within_one_sample_interval() {
+    let mut lobby = Lobby::new(1, |_| 10.0);
+    let sample = |lobby: &Lobby, index, alpha| {
+        lobby
+            .frame(Some(AnimationLod::at_fps(index, 1, 900)), alpha)
+            .animation_work()
+    };
+    assert_eq!(sample(&lobby, 2, 0.96).high, 1);
+    assert_eq!(sample(&lobby, 3, 0.98).held, 1);
+    lobby.tick();
+    assert_eq!(sample(&lobby, 4, 0.01).held, 0);
 }
 
 #[test]

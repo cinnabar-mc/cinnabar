@@ -168,7 +168,6 @@ pub struct ActorFramePublication<'w, 's> {
     world_clock: Option<Res<'w, crate::environment::WorldClock>>,
     actor_style: Option<Res<'w, ActorPresentationStyle>>,
     state: ResMut<'w, ActorFrameState>,
-    /// Paces remote pose samples; counts rendered frames, not time.
     animation_lod: Local<'s, actor_animation::AnimationLod>,
     coverage: Option<Res<'w, render_scene::mod_scene::ActorCoverageRequests>>,
     scene: ResMut<'w, ActorRenderScene>,
@@ -189,6 +188,13 @@ pub struct ActorFramePublication<'w, 's> {
 }
 
 impl ActorFramePublication<'_, '_> {
+    /// Uses the primary display's refresh ceiling when pacing remote poses.
+    #[must_use]
+    pub fn with_display_refresh(mut self, refresh: Option<render_model::FrameRate>) -> Self {
+        self.animation_lod.refresh = refresh;
+        self
+    }
+
     /// Whether the camera shows the local player's own first-person hand. A spectating camera is
     /// only final after the actor tick, so its hand waits for final preparation.
     pub fn shows_local_hand(&self) -> bool {
@@ -294,6 +300,7 @@ pub fn prepare_actor_render_frame(
         })
         .map_or(&[][..], |requests| requests.runtime_ids.as_slice());
     params.animation_lod.frame = params.animation_lod.frame.wrapping_add(1);
+    params.animation_lod.now = params.time.elapsed();
     let sampling = time(RuntimeStage::ActorBodySampling);
     let mut bodies = bodies::sample(
         stream,

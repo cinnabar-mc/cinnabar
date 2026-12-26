@@ -437,6 +437,7 @@ pub(crate) struct ActorFinalObservations<'w> {
 pub(crate) fn prepare_actor_render_frame(
     observations: ActorFinalObservations,
     params: client_presentation::actor_publication::ActorFramePublication,
+    display: Option<Res<crate::present_mode::DisplayRefresh>>,
 ) {
     let ActorFinalObservations {
         mut world,
@@ -513,7 +514,7 @@ pub(crate) fn prepare_actor_render_frame(
             })
         },
         icons.as_deref().map(|icons| &*icons.0),
-        params,
+        params.with_display_refresh(display.and_then(|display| display.0.refresh)),
     );
     bevy::log::trace!(
         probes =
