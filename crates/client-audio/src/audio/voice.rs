@@ -11,6 +11,7 @@ use std::{
 
 /// Fixed voice output rate; rodio's mixer converts to the device rate.
 pub const OUTPUT_RATE: u32 = 48_000;
+const BLOCK_FRAMES: usize = 64;
 const GAIN_SLEW: f32 = 0.002;
 
 /// Decoded PCM16 shared between the cache and every voice playing it.
@@ -34,7 +35,7 @@ pub struct VoiceShared {
     done: AtomicBool,
     gain: AtomicU32,
     pan: AtomicU32,
-    pitch: AtomicU32,
+    pitch: f32,
 }
 
 impl VoiceShared {
@@ -44,7 +45,7 @@ impl VoiceShared {
             done: AtomicBool::new(false),
             gain: AtomicU32::new(finite_or(gain, 0.0).to_bits()),
             pan: AtomicU32::new(finite_or(pan, 0.0).to_bits()),
-            pitch: AtomicU32::new(finite_or(pitch, 1.0).to_bits()),
+            pitch: finite_or(pitch, 1.0),
         })
     }
 
@@ -83,6 +84,10 @@ pub struct VoiceSource {
     pcm: Arc<Pcm>,
     shared: Arc<VoiceShared>,
     position: f64,
+    step: f64,
+    block: [[f32; 2]; BLOCK_FRAMES],
+    cursor: usize,
+    filled: usize,
     looping: bool,
     gain: f32,
     pending_right: Option<f32>,
@@ -91,10 +96,15 @@ pub struct VoiceSource {
 impl VoiceSource {
     pub fn new(pcm: Arc<Pcm>, shared: Arc<VoiceShared>, looping: bool) -> Self {
         let gain = load(&shared.gain);
+        let step = f64::from(pcm.rate) * f64::from(shared.pitch.max(0.01)) / f64::from(OUTPUT_RATE);
         Self {
             pcm,
             shared,
             position: 0.0,
+            step,
+            block: [[0.0; 2]; BLOCK_FRAMES],
+            cursor: 0,
+            filled: 0,
             looping,
             gain,
             pending_right: None,
@@ -109,18 +119,45 @@ impl VoiceSource {
     /// The pitch consumed by the resampler, exposed only for playback regressions.
     #[cfg(test)]
     pub(super) fn pitch(&self) -> f32 {
-        load(&self.shared.pitch)
+        self.shared.pitch
     }
 
-    fn sample(&self, frame: usize, channel: usize) -> f32 {
-        let channels = usize::from(self.pcm.channels);
+    /// Interpolates immutable PCM ahead of playback. Live controls apply when each frame is read.
+    fn refill(&mut self) {
         let frames = self.pcm.frames();
-        let frame = if frame >= frames {
-            frames.saturating_sub(1)
-        } else {
-            frame
-        };
-        f32::from(self.pcm.samples[frame * channels + channel.min(channels - 1)]) / 32768.0
+        let channels = usize::from(self.pcm.channels);
+        self.cursor = 0;
+        self.filled = 0;
+        if frames == 0 {
+            return;
+        }
+        let samples = &self.pcm.samples;
+        for frame in &mut self.block {
+            if self.position >= frames as f64 {
+                if !self.looping {
+                    break;
+                }
+                self.position %= frames as f64;
+            }
+            let base = self.position as usize;
+            let fraction = (self.position - base as f64) as f32;
+            let next = if base + 1 < frames {
+                base + 1
+            } else if self.looping {
+                0
+            } else {
+                base
+            };
+            let mix = |channel: usize| {
+                let a = f32::from(samples[base * channels + channel]) / 32768.0;
+                let b = f32::from(samples[next * channels + channel]) / 32768.0;
+                a + (b - a) * fraction
+            };
+            let left = mix(0);
+            *frame = [left, if channels >= 2 { mix(1) } else { left }];
+            self.position += self.step;
+            self.filled += 1;
+        }
     }
 
     fn finish(&self) {
@@ -145,42 +182,21 @@ impl Iterator for VoiceSource {
             self.finish();
             return None;
         }
-        let frames = self.pcm.frames();
-        if frames == 0 {
-            self.finish();
-            return None;
-        }
-        let mut index = self.position.floor();
-        if index >= frames as f64 {
-            if !self.looping {
+        if self.cursor == self.filled {
+            self.refill();
+            if self.filled == 0 {
                 self.finish();
                 return None;
             }
-            self.position %= frames as f64;
-            index = self.position.floor();
         }
         self.gain += (load(&self.shared.gain) - self.gain) * GAIN_SLEW;
-        let base = index as usize;
-        let fraction = (self.position - index) as f32;
-        let next = if base + 1 >= frames && self.looping {
-            0
-        } else {
-            base + 1
-        };
-        let mix = |channel: usize| {
-            let a = self.sample(base, channel);
-            a + (self.sample(next, channel) - a) * fraction
-        };
-        let pan = load(&self.shared.pan).clamp(-1.0, 1.0);
-        let (left, right) = if self.pcm.channels >= 2 {
-            (mix(0), mix(1))
-        } else {
-            let mono = mix(0);
-            (mono * (1.0 - pan.max(0.0)), mono * (1.0 + pan.min(0.0)))
-        };
-        let step = f64::from(self.pcm.rate) * f64::from(load(&self.shared.pitch).max(0.01))
-            / f64::from(OUTPUT_RATE);
-        self.position += step;
+        let [mut left, mut right] = self.block[self.cursor];
+        self.cursor += 1;
+        if self.pcm.channels < 2 {
+            let pan = load(&self.shared.pan).clamp(-1.0, 1.0);
+            left *= 1.0 - pan.max(0.0);
+            right *= 1.0 + pan.min(0.0);
+        }
         self.pending_right = Some(right * self.gain);
         Some(left * self.gain)
     }
@@ -370,5 +386,61 @@ mod tests {
         let shared = VoiceShared::new(1.0, 0.0, 2.0);
         let source = VoiceSource::new(pcm(vec![1000; 8], 1, OUTPUT_RATE), shared, false);
         assert_eq!(source.count(), 8);
+    }
+
+    #[test]
+    fn buffered_interpolation_tracks_fractional_loops_and_live_controls_bit_for_bit() {
+        for channels in [1, 2] {
+            let pcm = pcm(vec![31000, -7000, 500, 0, -30000, 11000], channels, 44_100);
+            let pitch = 1.37;
+            let shared = VoiceShared::new(1.0, 0.0, pitch);
+            let mut source = VoiceSource::new(Arc::clone(&pcm), Arc::clone(&shared), true);
+            let mut phase = 0.0_f64;
+            let mut gain = 1.0_f32;
+            for i in 0..BLOCK_FRAMES * 3 + 7 {
+                let (target, pan) = if i % 17 < 8 { (0.25, -0.7) } else { (0.9, 0.2) };
+                shared.set(target, pan);
+                phase %= pcm.frames() as f64;
+                let index = phase.floor() as usize;
+                let fraction = (phase - phase.floor()) as f32;
+                gain += (target - gain) * GAIN_SLEW;
+                for channel in 0_usize..2 {
+                    let sample = |frame: usize| {
+                        let stride = usize::from(channels);
+                        let offset = frame % pcm.frames() * stride + channel.min(stride - 1);
+                        f32::from(pcm.samples[offset]) / 32768.0
+                    };
+                    let a = sample(index);
+                    let value = a + (sample(index + 1) - a) * fraction;
+                    let factor = if channels == 2 {
+                        1.0
+                    } else {
+                        [1.0 - pan.max(0.0), 1.0 + pan.min(0.0)][channel]
+                    };
+                    assert_eq!(source.next(), Some(value * factor * gain));
+                }
+                phase += f64::from(pcm.rate) * f64::from(pitch) / f64::from(OUTPUT_RATE);
+            }
+            assert!(source.next().is_some());
+            shared.cancel();
+            assert!(source.next().is_some());
+            assert_eq!(source.next(), None);
+        }
+    }
+
+    #[test]
+    fn one_shot_retires_only_after_its_partial_final_block() {
+        let shared = VoiceShared::new(1.0, 0.0, 0.5);
+        let mut source = VoiceSource::new(
+            pcm(vec![16384; BLOCK_FRAMES + 1], 1, OUTPUT_RATE),
+            Arc::clone(&shared),
+            false,
+        );
+        for _ in 0..(BLOCK_FRAMES + 1) * 4 {
+            assert_eq!(source.next(), Some(0.5));
+            assert!(!shared.finished());
+        }
+        assert_eq!(source.next(), None);
+        assert!(shared.finished());
     }
 }

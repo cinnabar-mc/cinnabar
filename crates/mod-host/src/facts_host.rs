@@ -30,11 +30,7 @@ impl FactsState {
 
     /// Keeps lazy catalog results only when the native catalog is still the frozen one.
     pub(super) fn accept_reads(&mut self, transaction: Self) {
-        if match (&self.food, &transaction.food) {
-            (Some(current), Some(frozen)) => Arc::ptr_eq(current, frozen),
-            (None, None) => true,
-            _ => false,
-        } {
+        if self.same_catalog(transaction.food.as_ref()) {
             self.foods = transaction.foods;
         }
     }
@@ -54,14 +50,25 @@ impl FactsState {
     }
 
     /// Replaces the installation's food table; none leaves every item without food facts.
-    pub fn set_food(&mut self, food: Option<Arc<assets::RuntimeEquipmentCatalog>>) {
-        self.food = food;
-        self.foods = None;
+    pub fn set_food(&mut self, food: Option<&Arc<assets::RuntimeEquipmentCatalog>>) {
+        if !self.same_catalog(food) {
+            self.food = food.cloned();
+            self.foods = None;
+        }
+    }
+
+    /// A replacement catalog invalidates any list prepared against the old one.
+    fn same_catalog(&self, food: Option<&Arc<assets::RuntimeEquipmentCatalog>>) -> bool {
+        match (self.food.as_ref(), food) {
+            (Some(current), Some(next)) => Arc::ptr_eq(current, next),
+            (None, None) => true,
+            _ => false,
+        }
     }
 
     /// The installation's food table, which a reloaded instance inherits.
-    pub fn food(&self) -> Option<Arc<assets::RuntimeEquipmentCatalog>> {
-        self.food.clone()
+    pub fn food(&self) -> Option<&Arc<assets::RuntimeEquipmentCatalog>> {
+        self.food.as_ref()
     }
 
     /// Replaces the effects `read-invisible-effects` reports, keeping an equal list. `effects` may

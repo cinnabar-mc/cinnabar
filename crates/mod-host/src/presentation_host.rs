@@ -42,8 +42,8 @@ const _: () = assert!(
 /// One mod's committed presentation, its callback's staged copy and its write allowance.
 #[derive(Default)]
 pub(super) struct PresentationState {
-    committed: ModPresentation,
-    pending: Option<ModPresentation>,
+    committed: Arc<ModPresentation>,
+    pending: Option<Arc<ModPresentation>>,
     revision: u64,
     writes: u32,
     /// Kept from one completed frame callback to the next. It is local UI, not world presentation.
@@ -74,7 +74,7 @@ impl PresentationState {
     /// Reset through normal publication so consumers observe a fresh revision immediately.
     /// The GUI scale also covers the menus outside a world, so it stays.
     pub fn clear_world(&mut self) {
-        self.pending = Some(ModPresentation::default());
+        self.pending = Some(Arc::default());
         self.commit();
     }
 
@@ -114,18 +114,22 @@ impl PresentationState {
         (&self.committed, self.revision)
     }
 
-    /// The callback's working copy, starting from the committed parameters.
+    /// Clones retained parameters only on the first changed field.
     fn stage(&mut self) -> &mut ModPresentation {
-        self.pending.get_or_insert_with(|| self.committed.clone())
+        Arc::make_mut(
+            self.pending
+                .get_or_insert_with(|| Arc::clone(&self.committed)),
+        )
     }
+}
 
-    /// Compares only the imported field at admission, leaving publication a revision change.
-    fn replace<T: PartialEq>(&mut self, field: fn(&mut ModPresentation) -> &mut T, value: T) {
-        let current = self.pending.as_mut().unwrap_or(&mut self.committed);
-        if *field(current) != value {
-            *field(self.stage()) = value;
+/// Compare before detaching so repeated identical writes keep the revision.
+macro_rules! replace {
+    ($state:expr, $field:ident, $value:ident) => {
+        if $state.pending.as_ref().unwrap_or(&$state.committed).$field != $value {
+            $state.stage().$field = $value;
         }
-    }
+    };
 }
 
 /// Charges one presentation write, then checks hud authority and, when `actor_rows` is set,
@@ -315,8 +319,7 @@ impl wit::Host for State {
         }
         match style.map(nametag_style).transpose() {
             Ok(style) => {
-                self.presentation
-                    .replace(|output| &mut output.nametag_style, style);
+                replace!(self.presentation, nametag_style, style);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -329,8 +332,7 @@ impl wit::Host for State {
         }
         match annotations(rows) {
             Ok(rows) => {
-                self.presentation
-                    .replace(|output| &mut output.annotations, rows);
+                replace!(self.presentation, annotations, rows);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -344,8 +346,7 @@ impl wit::Host for State {
         }
         match nametag_rules(rules) {
             Ok(rules) => {
-                self.presentation
-                    .replace(|output| &mut output.nametag_rules, rules);
+                replace!(self.presentation, nametag_rules, rules);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -359,8 +360,7 @@ impl wit::Host for State {
         }
         match tint_rules(rows) {
             Ok(rules) => {
-                self.presentation
-                    .replace(|output| &mut output.tint_rules, rules);
+                replace!(self.presentation, tint_rules, rules);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -386,8 +386,7 @@ impl wit::Host for State {
         if let Err(error) = lines.iter().try_for_each(TooltipLine::validate) {
             return Ok(Err(error));
         }
-        self.presentation
-            .replace(|output| &mut output.tooltip_lines, lines);
+        replace!(self.presentation, tooltip_lines, lines);
         Ok(Ok(()))
     }
 
@@ -397,8 +396,7 @@ impl wit::Host for State {
         }
         match item_scales(rows) {
             Ok(scales) => {
-                self.presentation
-                    .replace(|output| &mut output.item_scales, scales);
+                replace!(self.presentation, item_scales, scales);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -434,8 +432,7 @@ impl wit::Host for State {
         if let Err(error) = actions.iter().try_for_each(ChatAction::validate) {
             return Ok(Err(error));
         }
-        self.presentation
-            .replace(|output| &mut output.chat_actions, actions);
+        replace!(self.presentation, chat_actions, actions);
         Ok(Ok(()))
     }
 }

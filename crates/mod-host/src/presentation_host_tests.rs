@@ -437,6 +437,10 @@ fn world_teardown_clears_item_scales_but_not_the_gui_scale() {
 fn only_frame_callbacks_publish_the_gui_scale() {
     let mut state = hud(false, false);
     let mut transaction = state.frame_transaction();
+    assert!(Arc::ptr_eq(
+        &transaction.presentation.committed,
+        &state.presentation.committed
+    ));
     transaction.set_gui_scale(Some(2.5)).unwrap().unwrap();
     state.accept_frame(transaction, false, true, 0);
     state.presentation.commit_frame();

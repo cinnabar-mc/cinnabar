@@ -565,7 +565,7 @@ impl BundleHost {
             owner,
             capabilities,
             epoch,
-            assets,
+            Arc::new(assets),
             &drawing,
         )?;
         let mut host = Self {
@@ -591,7 +591,7 @@ impl BundleHost {
         owner: Principal,
         capabilities: Capabilities,
         epoch: u64,
-        assets: std::collections::BTreeMap<String, Vec<u8>>,
+        assets: Arc<std::collections::BTreeMap<String, Vec<u8>>>,
         drawing: &crate::presentation::Context,
     ) -> Result<(Store<State>, Exports)> {
         drawing.check(epoch)?;

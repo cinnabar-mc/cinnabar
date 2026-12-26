@@ -887,7 +887,7 @@ fn client_part_drawing_and_sky_commit_together_and_revoke() {
 fn signed_asset_reads_deny_foreign_files_and_charge_the_callback() {
     use crate::runtime::cinnabar::world_draw::assets::Host as _;
     let mut state = state();
-    state.presentation.asset_files.insert(
+    Arc::make_mut(&mut state.presentation.asset_files).insert(
         "models/planet.json".into(),
         vec![1; mod_api::MAX_DRAW_MUTATION_BYTES],
     );
@@ -931,7 +931,7 @@ fn signed_asset_reads_deny_foreign_files_and_charge_the_callback() {
             .is_ok()
     );
     state.presentation.begin_presentation();
-    state.presentation.asset_files.insert(
+    Arc::make_mut(&mut state.presentation.asset_files).insert(
         "models/stream.bin".into(),
         vec![7; mod_api::MAX_DRAW_MUTATION_BYTES + 8],
     );
