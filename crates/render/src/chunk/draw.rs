@@ -68,9 +68,7 @@ pub(in crate::chunk) fn queue_chunks(
         .profiler
         .as_deref()
         .map(|profiler| profiler.time(RuntimeStage::OpaqueDiagnostics));
-    let resident_models =
-        retained.resident_models(&changes, || summarize_model_workload(allocations.iter()));
-    model_workload.begin_frame(resident_models);
+    model_workload.begin_frame(retained.resident_models());
     drop(diagnostic_timer);
     let draw_mode = select_chunk_draw_mode(
         render_adapter.get_downlevel_capabilities().flags,
@@ -154,11 +152,7 @@ pub(in crate::chunk) fn queue_chunks(
                 }),
             arena.allocations.iter().map(|(&entity, allocation)| {
                 (
-                    FrameAllocationIdentity {
-                        entity,
-                        key: allocation.gpu.key,
-                        generation: allocation.gpu.generation,
-                    },
+                    allocation.gpu.frame_identity(entity),
                     allocation.expected_streams(),
                 )
             }),
@@ -244,7 +238,7 @@ pub(in crate::chunk) fn queue_chunks(
             continue;
         };
 
-        let lists = retained.refresh_view(
+        let (lists, models) = retained.refresh_view(
             view_entity,
             visible_entities.get::<ChunkRenderInstance>(),
             &changes,
@@ -254,19 +248,11 @@ pub(in crate::chunk) fn queue_chunks(
             .profiler
             .as_deref()
             .map(|profiler| profiler.time(RuntimeStage::OpaqueDiagnostics));
-        let visible_models = lists.visible_models(|source| {
-            summarize_model_workload(source.iter().filter_map(|(render_entity, _)| {
-                let allocation = allocations.get(*render_entity).ok()?;
-                drawable_allocation_identity(
-                    frame_probe,
-                    *render_entity,
-                    allocation,
-                    biome_tints.table_identity(),
-                )?;
-                Some(allocation)
-            }))
-        });
-        model_workload.record_visible(visible_models);
+        model_workload.record_visible(lists.visible_models(
+            models,
+            frame_probe,
+            biome_tints.table_identity(),
+        ));
         drop(diagnostic_timer);
         let admit = |entity: Entity, main: MainEntity| {
             let allocation = allocations.get(entity).ok()?;
@@ -284,7 +270,7 @@ pub(in crate::chunk) fn queue_chunks(
         if gpu_cull_view == Some(view_entity) {
             let raster = gpu_culling.raster_enabled();
             if raster {
-                lists.drawable(admit);
+                lists.drawable(&changes, admit);
                 let sorted =
                     refresh_indirect_batches(lists, &mut indirect_batch_sets, view_entity, view);
                 gpu_culling.set_raster_orders(lists.cull_orders(), &allocations);
@@ -354,7 +340,7 @@ pub(in crate::chunk) fn queue_chunks(
                 .profiler
                 .as_deref()
                 .map(|profiler| profiler.time(RuntimeStage::OpaqueBatchPlanning));
-            if lists.drawable(admit).is_empty() {
+            if lists.drawable(&changes, admit).is_empty() {
                 continue;
             }
             let sorted =
@@ -430,7 +416,7 @@ pub(in crate::chunk) fn queue_chunks(
 
         let use_units = !probing && !units.disabled && pipeline.unit_supported;
         if use_units {
-            lists.drawable(admit);
+            lists.drawable(&changes, admit);
             let sources = lists.units(&allocations, &changes);
             let draws =
                 [
@@ -471,7 +457,7 @@ pub(in crate::chunk) fn queue_chunks(
             if terrain_pass.is_some()
                 && let Some(frame) = gpu_culling.direct_frame()
             {
-                for terrain in lists.drawable(admit) {
+                for terrain in lists.drawable(&changes, admit) {
                     frame.push(terrain.entity, terrain.solid);
                 }
             }
@@ -515,7 +501,7 @@ pub(in crate::chunk) fn queue_chunks(
         } else {
             None
         };
-        for terrain in lists.drawable(admit) {
+        for terrain in lists.drawable(&changes, admit) {
             let (render_entity, main_entity) = (terrain.entity, terrain.main);
             if terrain_pass.is_some()
                 && let Some(frame) = gpu_culling.direct_frame()
@@ -600,19 +586,23 @@ fn refresh_indirect_batches(
     if let Some(visible) = update.visible {
         sets.p1()
             .0
-            .insert(view_entity, ChunkIndirectBatch::new(visible.clone()));
-        sets.p2()
-            .0
-            .insert(view_entity, ChunkIndirectBatch::new(visible));
+            .entry(view_entity)
+            .or_default()
+            .queue(Arc::clone(&visible));
+        sets.p2().0.entry(view_entity).or_default().queue(visible);
     }
     if let Some(cubes) = update.cubes {
         sets.p0()
             .0
-            .insert(view_entity, ChunkIndirectBatch::new(cubes.clone()));
-        sets.p3().0.insert(
-            view_entity,
-            pipeline::solid::ChunkSolidIndirectBatch::new(cubes),
-        );
+            .entry(view_entity)
+            .or_default()
+            .queue(Arc::clone(&cubes));
+        sets.p3()
+            .0
+            .entry(view_entity)
+            .or_default()
+            .cubes
+            .queue(cubes);
     }
     if let Some(solid) = sets.p3().0.get_mut(&view_entity) {
         solid.camera = pipeline::solid::solid_cull_camera(view);

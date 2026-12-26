@@ -19,13 +19,10 @@ pub(in crate::chunk) struct TerrainBatchChanges {
     changed: EntityHashMap<Option<MainEntity>>,
     /// Every view rebuilds from scratch: the tint table changed or too many entities did.
     all: bool,
-    /// Some allocation changed, so the resident model summary is stale.
-    any: bool,
 }
 
 impl TerrainBatchChanges {
     pub(in crate::chunk) fn record(&mut self, entity: Entity, main: Option<MainEntity>) {
-        self.any = true;
         if self.changed.len() >= MAX_TRACKED_CHANGES {
             self.invalidate_all();
         }
@@ -43,7 +40,6 @@ impl TerrainBatchChanges {
     }
 
     fn invalidate_all(&mut self) {
-        self.any = true;
         self.all = true;
         self.changed.clear();
     }
@@ -68,7 +64,8 @@ pub(in crate::chunk) struct RetainedTerrainBatches {
     views: HashMap<Entity, ViewTerrainLists>,
     changes: TerrainBatchChanges,
     tint: Option<ChunkBiomeTintIdentity>,
-    resident_models: Option<ModelWorkloadCount>,
+    models: ModelWorkloads,
+    indirect: IndirectInputs,
     /// Queue runs so far; a view not refreshed in the latest run is forgotten.
     frame: u64,
     /// The queue dropped a view's indirect batches, so the remaining offsets must be laid out again.
@@ -89,16 +86,9 @@ impl RetainedTerrainBatches {
         std::mem::take(&mut self.changes)
     }
 
-    /// Model workload of every resident allocation, summarised again only after one changed.
-    pub(in crate::chunk) fn resident_models(
-        &mut self,
-        changes: &TerrainBatchChanges,
-        summarize: impl FnOnce() -> ModelWorkloadCount,
-    ) -> ModelWorkloadCount {
-        if changes.any || self.resident_models.is_none() {
-            self.resident_models = Some(summarize());
-        }
-        self.resident_models.unwrap_or_default()
+    /// Includes all resident models, even those outside the current view or tint table.
+    pub(in crate::chunk) fn resident_models(&self) -> ModelWorkloadCount {
+        self.models.total
     }
 
     /// The view's lists, stale when its visible set, a visible allocation or the tint table
@@ -109,7 +99,7 @@ impl RetainedTerrainBatches {
         visible: Option<&RenderVisibleEntitiesClass>,
         changes: &TerrainBatchChanges,
         reusable: bool,
-    ) -> &mut ViewTerrainLists {
+    ) -> (&mut ViewTerrainLists, &ModelWorkloads) {
         let current = || {
             visible
                 .into_iter()
@@ -136,16 +126,14 @@ impl RetainedTerrainBatches {
             lists.source.clear();
             lists.source.extend(current());
         }
+        // A GPU-only frame may have consumed changes without rebuilding the CPU list.
+        lists.retained_drawable.clear();
+        if !reuse || !lists.drawable_built {
+            lists.cube_cell = None;
+        }
         if stale {
-            lists.retained_drawable.clear();
             if reuse && lists.drawable_built {
-                let unchanged = |terrain: &&DrawableTerrain| changes.unchanged(terrain.entity);
-                let ViewTerrainLists {
-                    drawable,
-                    retained_drawable,
-                    ..
-                } = &mut *lists;
-                retained_drawable.extend(drawable.iter().filter(unchanged));
+                std::mem::swap(&mut lists.drawable, &mut lists.retained_drawable);
             }
             lists.invalidate();
             self.stats.lists_rebuilt += 1;
@@ -153,7 +141,7 @@ impl RetainedTerrainBatches {
             self.stats.lists_retained += 1;
         }
         lists.reusable = reusable;
-        lists
+        (lists, &self.models)
     }
 }
 
@@ -193,9 +181,9 @@ impl DrawableTerrain {
 /// Indirect lists to queue for a view this frame; `None` where the queued batch still holds.
 pub(in crate::chunk) struct IndirectListUpdate {
     /// Drawable entities by entity order, for the model and depth-liquid passes.
-    pub(in crate::chunk) visible: Option<Vec<Entity>>,
+    pub(in crate::chunk) visible: Option<Arc<[Entity]>>,
     /// Drawable entities front to back, for the solid and cutout passes.
-    pub(in crate::chunk) cubes: Option<Vec<Entity>>,
+    pub(in crate::chunk) cubes: Option<Arc<[Entity]>>,
     /// Whether the cube order was sorted again.
     pub(in crate::chunk) sorted: bool,
 }
@@ -211,12 +199,12 @@ pub(in crate::chunk) struct ViewTerrainLists {
     visible_models: Option<ModelWorkloadCount>,
     drawable: Vec<DrawableTerrain>,
     drawable_built: bool,
-    /// Entries of the preceding `drawable` whose allocations still hold, in its order.
+    /// Previous drawable order, for the next merge against the visible set.
     retained_drawable: Vec<DrawableTerrain>,
     /// Indirect views: drawable entities and keys by entity, and the queued cube order.
     by_entity: Vec<(Entity, SubChunkKey)>,
-    cubes: Vec<Entity>,
-    other_order: Vec<Entity>,
+    cubes: Arc<[Entity]>,
+    other_order: Arc<[Entity]>,
     indirect_built: bool,
     cube_cell: Option<[i32; 3]>,
     units: Option<Arc<super::units::sources::UnitSources>>,
@@ -230,7 +218,6 @@ impl ViewTerrainLists {
         self.visible_models = None;
         self.drawable_built = false;
         self.indirect_built = false;
-        self.cube_cell = None;
     }
 
     /// Shares allocation descriptors until the same tracker that owns the drawable lists stales.
@@ -253,23 +240,23 @@ impl ViewTerrainLists {
         Arc::clone(self.units.as_ref().unwrap())
     }
 
-    /// The visible model workload, summarised from the visible set only after the lists staled.
+    /// Recounts only when the visible set or its allocation eligibility changes.
     pub(in crate::chunk) fn visible_models(
         &mut self,
-        summarize: impl FnOnce(&[(Entity, MainEntity)]) -> ModelWorkloadCount,
+        models: &ModelWorkloads,
+        probe: &FrameProbeScope<'_>,
+        tint: ChunkBiomeTintIdentity,
     ) -> ModelWorkloadCount {
-        let Self {
-            source,
-            visible_models,
-            ..
-        } = self;
-        *visible_models.get_or_insert_with(|| summarize(source))
+        *self
+            .visible_models
+            .get_or_insert_with(|| models.visible(&self.source, probe, tint))
     }
 
     /// The drawable visible terrain in Bevy's order. After the lists staled, only terrain that
     /// entered the view or changed is admitted again.
     pub(in crate::chunk) fn drawable(
         &mut self,
+        changes: &TerrainBatchChanges,
         mut admit: impl FnMut(Entity, MainEntity) -> Option<DrawableTerrain>,
     ) -> &[DrawableTerrain] {
         if !self.drawable_built {
@@ -288,9 +275,20 @@ impl ViewTerrainLists {
                 while retained.next_if(|terrain| terrain.main < main).is_some() {}
                 retained
                     .next_if(|terrain| (terrain.entity, terrain.main) == (entity, main))
+                    .filter(|_| changes.unchanged(entity))
                     .copied()
                     .or_else(|| admit(entity, main))
             }));
+            // Replacing geometry need not reorder either stream, but it still changes commands.
+            let key = |terrain: &DrawableTerrain| (terrain.entity, terrain.key);
+            if self.cube_cell.is_some()
+                && !drawable
+                    .iter()
+                    .map(key)
+                    .eq(retained_drawable.iter().map(key))
+            {
+                self.cube_cell = None;
+            }
             self.drawable_built = true;
         }
         &self.drawable
@@ -309,16 +307,16 @@ impl ViewTerrainLists {
     ) -> IndirectListUpdate {
         let cell = gpu_cull::order::eye_sub_chunk(eye);
         let rebuilt = !self.indirect_built;
-        if rebuilt {
+        if self.cube_cell.is_none() {
             self.by_entity = sorted_visible_entities(
                 self.drawable
                     .iter()
                     .map(|terrain| (terrain.entity, terrain.key)),
             );
             self.other_order = self.by_entity.iter().map(|(entity, _)| *entity).collect();
-            self.indirect_built = true;
         }
-        let sorted = rebuilt || self.cube_cell != Some(cell);
+        self.indirect_built = true;
+        let sorted = self.cube_cell != Some(cell);
         let mut changed = rebuilt || requeue;
         if sorted {
             #[cfg(feature = "tracy")]
@@ -326,16 +324,118 @@ impl ViewTerrainLists {
                 bevy::log::info_span!("terrain.cube_order", cubes = self.by_entity.len()).entered();
             self.cube_cell = Some(cell);
             let order = front_to_back_cube_entities(self.by_entity.iter().copied(), cell);
-            if order != self.cubes {
-                self.cubes = order;
+            if order.as_slice() != self.cubes.as_ref() {
+                self.cubes = order.into();
                 changed = true;
             }
         }
         IndirectListUpdate {
-            visible: (rebuilt || requeue).then(|| self.other_order.clone()),
-            cubes: changed.then(|| self.cubes.clone()),
+            visible: (rebuilt || requeue).then(|| Arc::clone(&self.other_order)),
+            cubes: changed.then(|| Arc::clone(&self.cubes)),
             sorted,
         }
+    }
+}
+
+/// Only model-bearing sections contribute to diagnostics.
+#[derive(Default)]
+pub(in crate::chunk) struct ModelWorkloads {
+    sections: EntityHashMap<ModelSection>,
+    total: ModelWorkloadCount,
+}
+
+struct ModelSection {
+    identity: FrameAllocationIdentity,
+    tint: ChunkBiomeTintIdentity,
+    count: ModelWorkloadCount,
+}
+
+impl ModelWorkloads {
+    /// Subtracts the previous contribution before a replacement or removal.
+    fn remove(&mut self, entity: Entity) {
+        if let Some(previous) = self.sections.remove(&entity) {
+            self.total.model_ref_count -= previous.count.model_ref_count;
+            self.total.model_draw_ref_count -= previous.count.model_draw_ref_count;
+        }
+    }
+
+    /// Counts both opaque and transparent model references using the same stream validation.
+    fn update(&mut self, entity: Entity, allocation: &GpuChunkAllocation) {
+        self.remove(entity);
+        let count = summarize_model_workload([allocation]);
+        if count != ModelWorkloadCount::default() {
+            self.total.model_ref_count += count.model_ref_count;
+            self.total.model_draw_ref_count += count.model_draw_ref_count;
+            self.sections.insert(
+                entity,
+                ModelSection {
+                    identity: allocation.frame_identity(entity),
+                    tint: allocation.tint_identity,
+                    count,
+                },
+            );
+        }
+    }
+
+    /// An active frame probe may exclude an otherwise current allocation.
+    fn visible(
+        &self,
+        source: &[(Entity, MainEntity)],
+        probe: &FrameProbeScope<'_>,
+        tint: ChunkBiomeTintIdentity,
+    ) -> ModelWorkloadCount {
+        let mut total = ModelWorkloadCount::default();
+        if !self.sections.is_empty() {
+            for (entity, _) in source {
+                if let Some(section) = self.sections.get(entity)
+                    && chunk_tint_identity_is_active(section.tint, tint)
+                    && probe.accepts(*entity, section.identity)
+                {
+                    total.model_ref_count += section.count.model_ref_count;
+                    total.model_draw_ref_count += section.count.model_draw_ref_count;
+                }
+            }
+        }
+        total
+    }
+}
+
+/// Validated addresses are independent of the view, its probe and the current tint table.
+struct IndirectSection {
+    identity: FrameAllocationIdentity,
+    tint: ChunkBiomeTintIdentity,
+    cubes: Option<gpu::types::CubeDraws>,
+    model: Option<DrawIndexedIndirectArgs>,
+    liquid: Option<DrawIndexedIndirectArgs>,
+}
+
+/// Populated only by CPU-planned views. Changes evict individual entries even on a full list rebuild.
+#[derive(Default)]
+struct IndirectInputs {
+    sections: EntityHashMap<IndirectSection>,
+}
+
+impl IndirectInputs {
+    /// Validates a section once per allocation, even when several views or streams draw it.
+    fn section<'a>(
+        &mut self,
+        entity: Entity,
+        allocation: impl FnOnce() -> Option<&'a GpuChunkAllocation>,
+    ) -> Option<&IndirectSection> {
+        use bevy::platform::collections::hash_map::Entry;
+        Some(match self.sections.entry(entity) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let allocation = allocation()?;
+                entry.insert(IndirectSection {
+                    identity: allocation.frame_identity(entity),
+                    tint: allocation.tint_identity,
+                    cubes: gpu::types::CubeDraws::new(allocation),
+                    model: model_mdi_draw_command(allocation),
+                    liquid: depth_liquid_mdi_draw_command(allocation),
+                })
+            }
+        })
     }
 }
 
@@ -343,7 +443,7 @@ impl ViewTerrainLists {
 /// every frame.
 pub(in crate::chunk) fn track_terrain_batch_changes(
     mut retained: ResMut<RetainedTerrainBatches>,
-    changed: Query<(Entity, Option<&MainEntity>), Changed<GpuChunkAllocation>>,
+    changed: Query<(Entity, Option<&MainEntity>, &GpuChunkAllocation), Changed<GpuChunkAllocation>>,
     mut removed: RemovedComponents<GpuChunkAllocation>,
     mains: Query<&MainEntity>,
     biome_tints: Res<ChunkBiomeTints>,
@@ -353,13 +453,18 @@ pub(in crate::chunk) fn track_terrain_batch_changes(
     if retained.tint.replace(tint).is_some_and(|old| old != tint) {
         retained.changes.invalidate_all();
     }
-    for (entity, main) in &changed {
-        retained.changes.record(entity, main.copied());
-    }
+    // A removal and reinsertion can arrive together. The current component wins.
     for entity in removed.read() {
+        retained.indirect.sections.remove(&entity);
+        retained.models.remove(entity);
         retained
             .changes
             .record(entity, mains.get(entity).ok().copied());
+    }
+    for (entity, main, allocation) in &changed {
+        retained.indirect.sections.remove(&entity);
+        retained.models.update(entity, allocation);
+        retained.changes.record(entity, main.copied());
     }
 }
 
@@ -441,45 +546,24 @@ pub(in crate::chunk) fn prepare_chunk_indirect_batches(
     .entered();
 
     let frame_probe = frame_probe.scope();
-    let tint_identity = biome_tints.table_identity();
-    for batch in solid_batches.0.values_mut() {
-        if batch.cubes.stale {
-            let draws = super::solid::prepare_solid_indirect_batch_draws(
-                resident(&batch.cubes.visible_entities, &allocations),
-                batch.camera,
-                &frame_probe,
-                tint_identity,
-            );
-            store(&mut batch.cubes, draws, probing);
-        }
+    let tint = biome_tints.table_identity();
+    let mut inputs = BatchInputs {
+        cache: &mut retained.indirect,
+        allocation: |entity| allocations.get(entity).ok(),
+        probe: &frame_probe,
+        tint,
+        probing,
+    };
+    for (view, solid) in &mut solid_batches.0 {
+        let cutout = batches.0.get_mut(view).expect("paired cube batches");
+        inputs.cubes(&mut solid.cubes, cutout, solid.camera);
     }
-    for batch in batches.0.values_mut().filter(|batch| batch.stale) {
-        let draws = prepare_indirect_batch_draws(
-            resident(&batch.visible_entities, &allocations),
-            &frame_probe,
-            tint_identity,
-        );
-        store(batch, draws, probing);
-    }
-    for batch in model_batches.0.values_mut().filter(|batch| batch.stale) {
-        let draws = prepare_model_indirect_batch_draws(
-            resident(&batch.visible_entities, &allocations),
-            &frame_probe,
-            tint_identity,
-        );
-        store(batch, draws, probing);
-    }
-    for batch in depth_liquid_batches
-        .0
-        .values_mut()
-        .filter(|batch| batch.stale)
-    {
-        let draws = prepare_depth_liquid_indirect_batch_draws(
-            resident(&batch.visible_entities, &allocations),
-            &frame_probe,
-            tint_identity,
-        );
-        store(batch, draws, probing);
+    for (view, model) in &mut model_batches.0 {
+        let liquid = depth_liquid_batches
+            .0
+            .get_mut(view)
+            .expect("paired entity batches");
+        inputs.models_and_liquids(model, liquid);
     }
 
     // Solid runs go first so the alpha-tested cutout draws meet a filled depth buffer.
@@ -512,27 +596,92 @@ pub(in crate::chunk) fn prepare_chunk_indirect_batches(
     retained.commands = all_commands;
 }
 
-fn resident<'a>(
-    entities: &'a [Entity],
-    allocations: &'a Query<&GpuChunkAllocation>,
-) -> impl Iterator<Item = (Entity, &'a GpuChunkAllocation)> {
-    entities
-        .iter()
-        .filter_map(|&entity| allocations.get(entity).ok().map(|item| (entity, item)))
+/// Each pair shares one order, so a stale pair visits each section only once.
+struct BatchInputs<'a, 'p, F> {
+    cache: &'a mut IndirectInputs,
+    allocation: F,
+    probe: &'a FrameProbeScope<'p>,
+    tint: ChunkBiomeTintIdentity,
+    probing: bool,
 }
 
-/// Keeps freshly built commands; a probe's stay stale so the next frame builds them again.
-fn store(
-    batch: &mut ChunkIndirectBatch,
-    (commands, drawn): (
-        Vec<DrawIndexedIndirectArgs>,
-        Vec<(Entity, FrameAllocationIdentity)>,
-    ),
-    probing: bool,
-) {
-    batch.commands = commands;
-    batch.drawn_allocations = drawn;
-    batch.stale = probing;
+impl<'a, F: FnMut(Entity) -> Option<&'a GpuChunkAllocation>> BatchInputs<'_, '_, F> {
+    /// Probe and tint eligibility must be checked again even on cache hits.
+    fn admitted(&mut self, entity: Entity) -> Option<&IndirectSection> {
+        let section = self.cache.section(entity, || (self.allocation)(entity))?;
+        (chunk_tint_identity_is_active(section.tint, self.tint)
+            && self.probe.accepts(entity, section.identity))
+        .then_some(section)
+    }
+
+    /// A face-plane crossing rebuilds only solid runs, keeping the cutout suffixes.
+    fn cubes(
+        &mut self,
+        solid: &mut ChunkIndirectBatch,
+        cutout: &mut ChunkIndirectBatch,
+        camera: Option<[f64; 3]>,
+    ) {
+        if !solid.stale && !cutout.stale {
+            return;
+        }
+        let order = Arc::clone(&solid.visible_entities);
+        debug_assert!(Arc::ptr_eq(&order, &cutout.visible_entities));
+        solid.clear_stale();
+        cutout.clear_stale();
+        for &entity in &*order {
+            let Some(section) = self.admitted(entity) else {
+                continue;
+            };
+            let Some(cubes) = &section.cubes else {
+                continue;
+            };
+            if solid.stale {
+                solid
+                    .commands
+                    .extend(cubes.solid(section.identity.key, camera));
+                solid.drawn_allocations.push((entity, section.identity));
+            }
+            if cutout.stale
+                && let Some(command) = cubes.cutout()
+            {
+                cutout.push(section.identity, command);
+            }
+        }
+        solid.stale = self.probing;
+        cutout.stale = self.probing;
+    }
+
+    /// Models and depth liquids both draw in render entity order.
+    fn models_and_liquids(
+        &mut self,
+        models: &mut ChunkIndirectBatch,
+        liquids: &mut ChunkIndirectBatch,
+    ) {
+        if !models.stale && !liquids.stale {
+            return;
+        }
+        let order = Arc::clone(&models.visible_entities);
+        debug_assert!(Arc::ptr_eq(&order, &liquids.visible_entities));
+        models.clear_stale();
+        liquids.clear_stale();
+        for &entity in &*order {
+            let Some(section) = self.admitted(entity) else {
+                continue;
+            };
+            if models.stale
+                && let Some(command) = section.model
+            {
+                models.push(section.identity, command);
+            }
+            if liquids.stale
+                && let Some(command) = section.liquid
+            {
+                liquids.push(section.identity, command);
+            }
+        }
+        models.stale = self.probing;
+        liquids.stale = self.probing;
+    }
 }
 
 fn append_indirect_batch(
