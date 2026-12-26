@@ -218,3 +218,72 @@ fn turning_through_physics_ticks_repeats_the_survival_hud() {
     assert!(moved, "the needles must actually advance");
     assert_hud_drawn(&world);
 }
+
+/// Hide HUD keeps the doll timer and enabled day counter current without invalidating a frame.
+#[test]
+fn hidden_hud_repeats_when_the_doll_expires_and_days_roll_over() {
+    use crate::ui_runtime::presentation::{prepare_ui_runtime, publish_ui_runtime};
+    use client_presentation::environment::WorldClock;
+    use launcher::menu::settings_options::SettingId;
+    use render_model::UiPublication;
+
+    let mut world = fixture_world();
+    show_survival_hud(&mut world);
+    {
+        let mut menu = world.resource_mut::<MenuRuntime>();
+        menu.set_session_option(SettingId::HidePaperdoll, Some(0));
+        menu.set_session_option(SettingId::HideHud, Some(1));
+    }
+    world
+        .resource_mut::<UiRuntimeResource>()
+        .apply_hud_rules(protocol::HudRules {
+            show_days_played: Some(true),
+            ..Default::default()
+        });
+
+    let frame = |world: &mut World| {
+        world.run_system_cached(prepare_ui_runtime).unwrap();
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        world.increment_change_tick();
+        world
+            .resource::<UiPresentationResource>()
+            .last_publication()
+            .unwrap()
+    };
+    test_time::eventually("the hidden HUD settles", || {
+        frame(&mut world) == UiPublication::Repeated
+    });
+    let ticks = super::fight_input::ui_input_ticks(&world);
+    let hud = world.resource::<UiPresentationResource>().hud_frame();
+    assert!(hud.paper_doll_visible);
+    assert_eq!(hud.days_played, Some(0.0));
+
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::from_secs(4));
+    assert_eq!(frame(&mut world), UiPublication::Repeated, "doll expiry");
+    assert_eq!(super::fight_input::ui_input_ticks(&world), ticks);
+    assert!(
+        !world
+            .resource::<UiPresentationResource>()
+            .hud_frame()
+            .paper_doll_visible
+    );
+
+    world.insert_resource(WorldClock::default().with_visual_time(world::TICKS_PER_DAY));
+    assert_eq!(frame(&mut world), UiPublication::Repeated, "day rollover");
+    assert_eq!(super::fight_input::ui_input_ticks(&world), ticks);
+    assert_eq!(
+        world
+            .resource::<UiPresentationResource>()
+            .hud_frame()
+            .days_played,
+        Some(1.0)
+    );
+
+    world
+        .resource_mut::<MenuRuntime>()
+        .set_session_option(SettingId::HideHud, Some(0));
+    assert!(matches!(frame(&mut world), UiPublication::Built(_)));
+    assert_hud_drawn(&world);
+}

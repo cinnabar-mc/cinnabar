@@ -301,6 +301,7 @@ pub(crate) fn prepare_ui_runtime(
         )
     };
     let settings = Arc::clone(&settings_snapshot.0);
+    let hide_hud = settings.value(SettingId::HideHud) != 0;
     let show_custom_item_models = settings.value(SettingId::ShowCustomItemModels) != 0;
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_preview_equipment_assets(
@@ -381,14 +382,12 @@ pub(crate) fn prepare_ui_runtime(
         .bypass_change_detection()
         .observe_paper_doll(now_millis, doll_state);
     let requested = doll_requested(&presentation);
-    if requested != was_requested {
+    if !hide_hud && requested != was_requested {
         presentation.set_changed();
     }
     // The HUD doll keeps animating under an open screen, beside that screen's own doll.
-    let hud_doll = requested
-        && settings.value(SettingId::HideHud) == 0
-        && presentation.loading_stage().is_none()
-        && !menu_visible;
+    let hud_doll =
+        requested && !hide_hud && presentation.loading_stage().is_none() && !menu_visible;
     let emote_preview = runtime
         .emotes()
         .playback()
@@ -439,7 +438,7 @@ pub(crate) fn prepare_ui_runtime(
         );
     }
     let overlays = client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
-        settings.value(SettingId::HideHud) != 0,
+        hide_hud,
         settings.value(SettingId::HideHand) != 0,
         player_runtime.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator),
     );
@@ -605,8 +604,9 @@ pub(crate) fn prepare_ui_runtime(
             menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death),
         );
         changed |= store(&mut frame.dimension, dimension);
-        changed |=
-            store(&mut frame.days_played, days_played) && runtime.gameplay_hud().show_days_played();
+        changed |= store(&mut frame.days_played, days_played)
+            && !hide_hud
+            && runtime.gameplay_hud().show_days_played();
         changed | store(&mut frame.hand_rig_active, hand_rig.hand_is_active())
     });
     if hand_rig.hand_is_active() {
