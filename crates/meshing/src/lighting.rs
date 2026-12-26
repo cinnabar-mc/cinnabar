@@ -69,7 +69,8 @@ impl MeshLightSampler for FullBrightLightSampler {
     }
 }
 
-/// Bakes one face-specific four-vertex lighting sidecar.
+/// Bakes a stored face as in [`bake_quad_lighting_with_sampler`], with full-bright light.
+/// For a [`crate::CellOverlay`], use [`bake_template_lighting_for_contributor`].
 #[must_use]
 pub fn bake_quad_lighting(
     classifier: &BlockClassifier,
@@ -93,8 +94,11 @@ pub fn bake_quad_lighting(
 }
 
 /// Bakes one face sidecar from solved block/sky light and geometric AO.
-/// Full faces of emitting cubes skip corner AO. When a model shares the face, this
-/// bakes the model. Use [`bake_cube_face_lighting_with_sampler`] for the cube.
+/// An unambiguous stored cube face skips corner AO when emitting. A coincident stored
+/// model keeps corner AO. Both use the primary surface's emission coefficient.
+/// Coordinates cannot identify a [`crate::CellOverlay`] supplied outside block storage.
+/// Use [`bake_template_lighting_for_contributor`] for a specific model or overlay and
+/// [`bake_cube_face_lighting_with_sampler`] for a cube sharing a face with a model.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -248,26 +252,6 @@ impl<S: MeshLightSampler + ?Sized> DirectInputs<'_, '_, S> {
         self.contributors(block)
             .primary_network_value()
             .is_some_and(|id| self.emits(id))
-    }
-
-    /// Suppresses cube AO only when every matching contributor emits and at least one matches.
-    fn template_emits(&self, block: [i32; 3], template_id: u32) -> bool {
-        let templates = self.assets.model_templates();
-        let mut candidates = self
-            .contributors(block)
-            .model_entries()
-            .into_iter()
-            .flatten()
-            .filter(|entry| {
-                let first = entry.model_template;
-                template_id.checked_sub(first).is_some_and(|offset| {
-                    assets::model_template_span(templates, first).is_some_and(|span| offset < span)
-                })
-            });
-        candidates
-            .next()
-            .is_some_and(|entry| self.emits(entry.network_value))
-            && candidates.all(|entry| self.emits(entry.network_value))
     }
 
     /// Whether the storage-zero block is a leaf, which darkens shade whatever its solidity.
@@ -583,7 +567,8 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
 }
 
 /// Bakes exactly one sidecar for every quad in a template's immutable order; `rotation` is the
-/// model turn the shader applies (see [`crate::MODEL_TURN_X_SHIFT`]).
+/// model turn the shader applies (see [`crate::MODEL_TURN_X_SHIFT`]). As with
+/// [`bake_template_lighting_with_sampler`], ambiguous cube emission returns `None`.
 #[must_use]
 pub fn bake_template_lighting(
     classifier: &BlockClassifier,
@@ -607,8 +592,10 @@ pub fn bake_template_lighting(
 }
 
 /// Bakes one sampler-driven sidecar for every immutable template quad.
-/// Generated cube geometry keeps AO when the template has no matching contributor
-/// or its contributors disagree on whether they emit.
+/// Generated cubes without a matching stored contributor keep AO. If matching cube
+/// contributors disagree on emission, returns `None`. Other templates use the primary
+/// surface's emission. Use [`bake_template_lighting_for_contributor`] for a specific
+/// contributor or an overlay supplied separately from storage.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -636,23 +623,22 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         .iter()
         .any(|quad| quad.flags & assets::MODEL_QUAD_FLAG_CUBE_LIGHTING != 0)
     {
-        inputs.template_emits(block, template_id)
+        let mut emissions = inputs
+            .template_contributors(block, template_id)
+            .map(|id| inputs.emits(id));
+        let emitting = emissions.next().unwrap_or(false);
+        if emissions.any(|other| other != emitting) {
+            return None;
+        }
+        emitting
     } else {
         inputs.surface_emits(block)
     };
-    let mut lighting = Vec::new();
-    bake_template(
-        &inputs,
-        assets,
-        block,
-        template_id,
-        rotation,
-        u32::MAX,
-        emitting,
-        &mut lighting,
-    )
-    .then_some(lighting)
+    inputs.bake_part(block, template_id, rotation, u32::MAX, emitting)
 }
+
+mod contributor;
+pub use contributor::{TemplateContributor, bake_template_lighting_for_contributor};
 
 /// Resolves a template and its complete quad span.
 fn template_geometry(

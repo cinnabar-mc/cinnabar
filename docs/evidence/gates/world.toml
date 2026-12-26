@@ -567,9 +567,9 @@ closes_when = "A native frame comparison passes and each gate is identified."
 [[gap]]
 id = "world-emitting-cube-ground-shade"
 kind = "unverified"
-paths = ["crates/meshing/src/lighting.rs", "crates/block-overlay/src/compiler/bindings.rs"]
-summary = "The final emitting-cube shading paths lack rendered-frame checks for grounded cubes with blended bindings and coincident authored faces."
-closes_when = "Matched grounded-cube frames and a client capture with a blended binding and coincident model pass."
+paths = ["crates/meshing/src/lighting.rs", "crates/block-overlay/src/compiler.rs", "crates/block-overlay/src/compiler/bindings.rs"]
+summary = "Grounded emitting cubes lack rendered-frame checks with blended bindings, custom blended full blocks and coincident authored faces."
+closes_when = "Matched grounded-cube frames and client captures with both blended cube paths and a coincident model pass."
 
 [[gap]]
 id = "world-detail-quad-shading"

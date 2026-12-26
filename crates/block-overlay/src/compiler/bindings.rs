@@ -342,7 +342,7 @@ impl Builder<'_> {
             flags: 0,
         });
         for (quad, _) in geometry.cubes[0].quads() {
-            let mut model_quad = super::quantize(
+            let model_quad = super::quantize(
                 &quad,
                 &geometry,
                 &CustomVisualComponents::default(),
@@ -350,7 +350,6 @@ impl Builder<'_> {
                 method.two_sided(),
             )
             .expect("unit cube fits model coordinates");
-            model_quad.flags |= assets::MODEL_QUAD_FLAG_CUBE_LIGHTING;
             self.overlay.model_quads.push(model_quad);
         }
         self.overlay.template_overrides.push((visual, template));

@@ -216,6 +216,167 @@ fn blended_vanilla_cube_faces_keep_ground_ao_only_for_non_emitters() {
 }
 
 #[test]
+fn custom_blended_full_blocks_keep_ground_ao_only_for_non_emitters() {
+    let base = base();
+    let mut instances = materials("lucky").unwrap();
+    instances[0].render_method = protocol_ids::BlockRenderMethod::Blend;
+    let blocks = CustomBlocks {
+        blocks: [
+            ("test:unlit", 0, "minecraft:geometry.full_block"),
+            ("test:lamp", 9, "minecraft:geometry.full_block"),
+            ("test:authored", 9, "geometry.gen"),
+        ]
+        .map(|(name, emission, geometry)| {
+            block(
+                name,
+                1,
+                CustomBlockVisuals {
+                    base: CustomVisualComponents {
+                        geometry: Some(geometry.into()),
+                        materials: Some(instances.clone()),
+                        light_emission: Some(emission),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+        })
+        .into(),
+        ..Default::default()
+    };
+    let mut compiled = compile_block_overlay(&view(), &blocks, false, None).unwrap();
+    compiled.overlay.hashes.clear();
+    let runtime = base.with_block_overlay(2, &compiled.overlay).unwrap();
+    let mode = NetworkIdMode::Sequential;
+    let classifier = meshing::BlockClassifier::new(5);
+    for id in [2, 3, 4] {
+        let section = world::SubChunk::from_runtime_layers(&[grounded_blocks(5, id)]);
+        let neighbourhood = world::MeshNeighbourhood::new(&section);
+        let mesh =
+            meshing::mesh_sub_chunk_in_neighbourhood(&classifier, &runtime, mode, &neighbourhood);
+        let template = runtime.resolve(mode, id).model_template().unwrap();
+        let east = BlockFace::East as usize;
+        let positions = template_quads(&runtime, template)[east].positions;
+        let shade = mesh.model_lighting()[east].samples().map(|s| s >> 8);
+        let baked = meshing::bake_template_lighting(
+            &classifier,
+            &runtime,
+            mode,
+            &neighbourhood,
+            [8, 8, 8],
+            template,
+            0,
+        )
+        .unwrap();
+        assert_eq!(baked[east], mesh.model_lighting()[east]);
+        assert!(
+            mesh.transparent_model_draw_refs()
+                .iter()
+                .any(|draw| draw.quad_index() as usize == east)
+        );
+        if id != 3 {
+            assert!(
+                shade
+                    .into_iter()
+                    .zip(positions)
+                    .any(|(shade, [_, y, _])| shade > 0 && y == 0)
+            );
+        } else {
+            assert_eq!(
+                shade, [0; 4],
+                "emitting component face keeps all corners lit"
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_cube_template_requires_the_emission_of_each_contributor() {
+    let base = base_with_emissions([9, 0]);
+    let pack = model_binding(json!({"material":{"states":["Blending"]}}));
+    let mut compiled = compile(&pack, &base, &keys());
+    let (_, template) = compiled.overlay.template_overrides[0];
+    let first_quad = compiled.overlay.model_templates[template as usize].quad_start as usize;
+    let mut other = super::super::super::diagnostic_visual();
+    other.kind = VisualKind::Model;
+    other.support = VisualSupport::VanillaFallback;
+    other.faces = [compiled.overlay.model_quads[first_quad].material; 6];
+    other.model_template = template;
+    compiled.overlay.visuals.push(other);
+    compiled
+        .overlay
+        .light_properties
+        .push(assets::LightProperties::default());
+    let runtime = base.with_block_overlay(2, &compiled.overlay).unwrap();
+    let mode = NetworkIdMode::Sequential;
+    let classifier = meshing::BlockClassifier::new(3);
+    let template = runtime.resolve(mode, 0).model_template().unwrap();
+    assert_eq!(runtime.resolve(mode, 2).model_template(), Some(template));
+    let block = [8, 8, 8];
+    let mut extra = [3; world::BLOCKS_PER_SUB_CHUNK];
+    extra[(8 * world::SUB_CHUNK_SIDE + 8) * world::SUB_CHUNK_SIDE + 8] = 2;
+    let section = world::SubChunk::from_runtime_layers(&[grounded_blocks(3, 0), extra]);
+    let neighbourhood = world::MeshNeighbourhood::new(&section);
+    let mesh =
+        meshing::mesh_sub_chunk_in_neighbourhood(&classifier, &runtime, mode, &neighbourhood);
+    let east = BlockFace::East as usize;
+    let [emitting, ordinary] = [0, 1].map(|index| {
+        let reference = mesh.model_refs()[index];
+        mesh.model_lighting()[reference.words()[2] as usize + east]
+    });
+    assert_eq!(emitting.samples(), [0x08f0; 4]);
+    let positions = template_quads(&runtime, template)[east].positions;
+    assert_eq!(
+        ordinary.samples(),
+        positions.map(|[_, y, _]| if y == 0 { 0x02f0 } else { 0x00f0 })
+    );
+    assert!(
+        meshing::bake_template_lighting(
+            &classifier,
+            &runtime,
+            mode,
+            &neighbourhood,
+            block,
+            template,
+            0,
+        )
+        .is_none(),
+        "template ID alone is ambiguous"
+    );
+    let bake = |network_value| {
+        meshing::bake_template_lighting_for_contributor(
+            &classifier,
+            &runtime,
+            mode,
+            &neighbourhood,
+            &meshing::FullBrightLightSampler,
+            meshing::TemplateContributor::Block {
+                block,
+                network_value,
+                rotation: 0,
+            },
+            template,
+        )
+    };
+    assert_eq!(bake(0).unwrap()[east], emitting);
+    assert_eq!(bake(2).unwrap()[east], ordinary);
+    assert!(bake(1).is_none());
+}
+
+/// Places the test block above an opaque three-by-three pad.
+fn grounded_blocks(air: u32, block: u32) -> [u32; world::BLOCKS_PER_SUB_CHUNK] {
+    let index = |x, y, z| (x * world::SUB_CHUNK_SIDE + z) * world::SUB_CHUNK_SIDE + y;
+    let mut layer = [air; world::BLOCKS_PER_SUB_CHUNK];
+    layer[index(8, 8, 8)] = block;
+    for x in 7..=9 {
+        for z in 7..=9 {
+            layer[index(x, 7, z)] = 1;
+        }
+    }
+    layer
+}
+
+#[test]
 fn a_promoted_cube_rejects_a_template_with_changed_geometry() {
     let base = base();
     let mut compiled = compile(

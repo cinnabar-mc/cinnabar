@@ -60,6 +60,36 @@ pub const fn turn_model_position(mut position: [i16; 3], turn: u32) -> [i16; 3] 
     }
 }
 
+/// The turned model shared by the overlay mesh and standalone lighting.
+pub(crate) struct OverlayModel<'a> {
+    pub(crate) turn: u32,
+    pub(crate) template_id: u32,
+    pub(crate) parts: &'a [ModelTemplate],
+    pub(crate) emitting: bool,
+}
+
+impl CellOverlay {
+    /// Resolves an overlay's drawable parts independently of the cell's stored blocks.
+    pub(crate) fn resolve(
+        self,
+        visuals: &RuntimeAssets,
+        mode: NetworkIdMode,
+    ) -> Option<OverlayModel<'_>> {
+        let turn = overlay_model_turn(self.face)?;
+        let block = visuals.resolve(mode, self.network_value);
+        let template_id = block.model_template()?;
+        if !matches!(block.kind(), VisualKind::Model | VisualKind::Cross) {
+            return None;
+        }
+        Some(OverlayModel {
+            turn,
+            template_id,
+            parts: assets::model_template_parts(visuals.model_templates(), template_id)?,
+            emitting: block.light_properties().emission() > 0,
+        })
+    }
+}
+
 /// Where the overlay pass writes: the mesh's model references, their lighting, and the opaque
 /// and blended quads to draw.
 pub(crate) struct ModelOutput<'a> {
@@ -80,21 +110,15 @@ pub(crate) fn mesh_overlays<I: LightingInputs + ?Sized>(
     output: &mut ModelOutput<'_>,
 ) {
     for overlay in overlays {
-        let Some(turn) = overlay_model_turn(overlay.face) else {
-            continue;
-        };
-        let block = visuals.resolve(network_id_mode, overlay.network_value);
-        let Some(template_id) = block.model_template() else {
-            continue;
-        };
-        if !matches!(block.kind(), VisualKind::Model | VisualKind::Cross) {
-            continue;
-        }
-        let Some(parts) = assets::model_template_parts(visuals.model_templates(), template_id)
+        let Some(OverlayModel {
+            turn,
+            template_id,
+            parts,
+            emitting,
+        }) = overlay.resolve(visuals, network_id_mode)
         else {
             continue;
         };
-        let emitting = block.light_properties().emission() > 0;
         let local = overlay.local.map(i32::from);
         for (part, template) in parts.iter().enumerate() {
             let part_template = template_id + part as u32;
@@ -155,7 +179,7 @@ pub(crate) fn mesh_overlays<I: LightingInputs + ?Sized>(
 
 /// The quads an overlay draws: every one, except that a vine has no neighbour to continue into
 /// and so shows only its tip.
-fn overlay_quad_mask(template: &ModelTemplate) -> u32 {
+pub(crate) fn overlay_quad_mask(template: &ModelTemplate) -> u32 {
     if template.flags
         & (assets::MODEL_TEMPLATE_FLAG_WEEPING_VINE | assets::MODEL_TEMPLATE_FLAG_TWISTING_VINE)
         != 0
