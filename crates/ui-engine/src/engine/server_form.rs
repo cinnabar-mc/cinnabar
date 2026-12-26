@@ -57,7 +57,7 @@ pub(super) struct GeometryForm {
     pub(super) layout: GeometryLayout,
 }
 
-type InitialView<'a> = &'a dyn Fn(&[HitRegion], &mut ViewState);
+type InitialView<'a> = &'a dyn Fn(&[HitRegion], &mut ViewState, [f64; 2]);
 
 impl FormCache {
     /// Updates the retained layout for this view and samples its current geometry.
@@ -329,9 +329,10 @@ impl FormEngine {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
                 .sample_hits(&geometry.hits, now, env.textures);
+            let viewport = geometry.report.viewport;
             drop(geometry);
             let mut initial = view.clone();
-            initialize(&hits, &mut initial);
+            initialize(&hits, &mut initial, viewport);
             let render = layout(env, root, &initial);
             initial_view = Some(initial);
             render

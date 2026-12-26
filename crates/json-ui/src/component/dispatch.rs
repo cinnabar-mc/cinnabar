@@ -77,25 +77,16 @@ impl Dispatcher {
         view: &mut ViewState,
         input: ButtonInput<'_>,
     ) -> Dispatch {
-        self.dispatch_button(regions, view, input, false)
+        self.button_with_focus_filter(regions, view, input, |_| true)
     }
 
-    /// Deliver focused mappings only to the highlighted control when one is highlighted.
-    pub fn button_with_hover_focus(
+    /// Deliver one edge, limiting focused mappings to controls accepted by `eligible_focus`.
+    pub fn button_with_focus_filter(
         &mut self,
         regions: &[HitRegion],
         view: &mut ViewState,
         input: ButtonInput<'_>,
-    ) -> Dispatch {
-        self.dispatch_button(regions, view, input, true)
-    }
-
-    fn dispatch_button(
-        &mut self,
-        regions: &[HitRegion],
-        view: &mut ViewState,
-        input: ButtonInput<'_>,
-        hover_focus: bool,
+        eligible_focus: impl Fn(&HitRegion) -> bool,
     ) -> Dispatch {
         if input.mode == InputMode::Touch && input.down {
             self.finish_touch(input.id);
@@ -117,9 +108,7 @@ impl Dispatcher {
                 .filter(|(_, mapping)| mapping.from == input.id)
                 .filter(|(_, mapping)| double == (mapping.kind == MappingType::DoublePressed))
                 .filter(|(_, mapping)| {
-                    !hover_focus
-                        || mapping.kind != MappingType::Focused
-                        || view.hovered.as_deref().is_none_or(|key| key == region.key)
+                    mapping.kind != MappingType::Focused || eligible_focus(region)
                 })
                 .find(|(index, mapping)| self.eligible(region, *index, mapping, view, &input))
             else {

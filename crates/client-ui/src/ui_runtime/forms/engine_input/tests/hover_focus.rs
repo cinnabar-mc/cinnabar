@@ -3,6 +3,8 @@
 use super::*;
 use serde_json::{Value, json};
 
+mod confirmation_tests;
+
 fn highlight_presentation() -> UiPresentationRuntime {
     restyled_highlight_presentation(|_| {})
 }
@@ -592,18 +594,22 @@ fn action_menu_replaces_a_clipped_default_with_a_visible_button() {
     let identity = runtime.server_forms().active().unwrap().identity;
     let mut presentation = highlight_presentation();
     pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
-    let mut hits = presentation
-        .form_engine_frame(identity)
-        .unwrap()
-        .hits
-        .to_vec();
+    let frame = presentation.form_engine_frame(identity).unwrap();
+    let mut hits = frame.hits.to_vec();
     let mut view = ViewState::default();
-    initial_menu_view(&mut view, &hits, None, 0.0);
+    initial_menu_view(&mut view, &hits, frame.report.viewport, None, 0.0);
     let first = hits.iter_mut().find(|hit| hit.name == "first").unwrap();
     assert_eq!(view.focused.as_ref(), Some(&first.key));
     first.rect.x = first.clip.x - first.rect.w;
     view.hovered = None;
-    assert!(engine_focus::follow_hover(&mut view, &hits, true, true));
+    let [width, height] = frame.report.viewport;
+    assert!(engine_focus::follow_hover(
+        &mut view,
+        &hits,
+        Rect::new(0.0, 0.0, width, height),
+        true,
+        true,
+    ));
     let second = hits.iter().find(|hit| hit.name == "second").unwrap();
     assert_eq!(view.focused.as_ref(), Some(&second.key));
     assert_eq!(view.hovered.as_ref(), Some(&second.key));

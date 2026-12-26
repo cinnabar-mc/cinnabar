@@ -5,8 +5,8 @@
 //! turning the resulting screen events into form values and answers.
 
 use json_ui::{
-    ButtonEvent, ButtonInput as EngineButton, Dispatch, HitKind, HitRegion, InputMode,
-    PointerInput, ScreenEvent, ViewState, hit_test,
+    ButtonEvent, ButtonInput as EngineButton, HitKind, HitRegion, InputMode, PointerInput, Rect,
+    ScreenEvent, ViewState, hit_test,
 };
 use protocol::{CustomFormElement, MenuElement, ServerFormModel};
 use semantic_input::{KeyboardKey, ScrollUnit};
@@ -26,9 +26,10 @@ const MAX_UTF8_BYTES_PER_CHAR: usize = 4;
 /// Animation end events one input frame relays at most.
 const MAX_END_EVENTS: usize = 64;
 /// The input button a primary pointer press is.
-const SELECT: &str = "button.menu_select";
+pub(super) const SELECT: &str = "button.menu_select";
 const OK: &str = "button.menu_ok";
 pub(super) const FORM_BUTTON_CLICK: &str = "button.form_button_click";
+pub(super) const FORM_DISMISS: &str = "button.menu_exit";
 
 #[cfg(test)]
 mod idle_tests;
@@ -200,7 +201,13 @@ fn dispatch_frame(
     mut input: EngineInput<'_>,
     menu_mode: Option<InputMode>,
 ) -> DispatchedInput {
-    let point = input.cursor.map(|cursor| frame.to_virtual(cursor));
+    let [width, height] = frame.report.viewport;
+    let viewport = Rect::new(0.0, 0.0, width, height);
+    let action_focus = menu_mode.is_some_and(|mode| mode != InputMode::Touch);
+    let point = input
+        .cursor
+        .map(|cursor| frame.to_virtual(cursor))
+        .filter(|&point| !action_focus || point_in_viewport(point, frame.report.viewport));
     let control = is_chat_edit_shortcut(input.keys);
     let mut events = Vec::new();
     let delta = (input.now - engine.clock).max(0.0);
@@ -242,6 +249,7 @@ fn dispatch_frame(
         changed |= engine_focus::follow_hover(
             &mut engine.view,
             &frame.hits,
+            viewport,
             engine.keyboard_hover.is_none(),
             menu_mode.is_some(),
         );
@@ -276,14 +284,26 @@ fn dispatch_frame(
     }
     // Each release answers only for the control its press went down on.
     let mut releases = Vec::new();
+    let route_pointer = |engine: &mut FormEngineState, down| {
+        engine.dispatcher.button_with_focus_filter(
+            &frame.hits,
+            &mut engine.view,
+            EngineButton {
+                id: SELECT,
+                down,
+                point,
+                now: input.now,
+                mode: pointer.mode,
+            },
+            |region| !action_focus || point.is_some_and(|point| region.contains(point)),
+        )
+    };
     for down in edges {
         if down {
             if let Some(point) = point {
                 let region = hit_test(&frame.hits, point);
                 engine_scroll::press(engine, frame, region, point);
-                events.extend(
-                    pointer_button(engine, frame, true, Some(point), input.now, input.touch).events,
-                );
+                events.extend(route_pointer(engine, true).events);
             }
         } else {
             engine.drag = None;
@@ -294,7 +314,7 @@ fn dispatch_frame(
                 continue;
             }
             let pressed = engine.view.pressed.clone().filter(|_| tapped);
-            let up = pointer_button(engine, frame, false, point, input.now, input.touch).events;
+            let up = route_pointer(engine, false).events;
             releases.push((events.len()..events.len() + up.len(), pressed));
             events.extend(up);
         }
@@ -318,7 +338,7 @@ fn dispatch_frame(
             key,
             text.as_deref(),
             control,
-            menu_mode.is_some_and(|mode| mode != InputMode::Touch),
+            action_focus,
             &mut PlatformClipboard,
         ));
     }
@@ -336,6 +356,7 @@ fn dispatch_frame(
 pub(crate) fn initial_menu_view(
     view: &mut ViewState,
     hits: &[HitRegion],
+    viewport: [f64; 2],
     point: Option<[f64; 2]>,
     now: f64,
 ) {
@@ -344,14 +365,20 @@ pub(crate) fn initial_menu_view(
         hits,
         &mut hovered,
         PointerInput {
-            point,
+            point: point.filter(|&point| point_in_viewport(point, viewport)),
             held: false,
             mode: InputMode::Mouse,
             now,
         },
     );
     view.hovered = hovered.hovered;
-    engine_focus::follow_hover(view, hits, true, true);
+    let [width, height] = viewport;
+    engine_focus::follow_hover(view, hits, Rect::new(0.0, 0.0, width, height), true, true);
+}
+
+/// A pointer hits the viewport before it can hit a control inside it.
+fn point_in_viewport([x, y]: [f64; 2], [width, height]: [f64; 2]) -> bool {
+    x >= 0.0 && x < width && y >= 0.0 && y < height
 }
 
 /// Fire each button event into the animator; its `end_event`s come back as
@@ -394,32 +421,6 @@ fn append_animation_ends(
             }));
         }
     }
-}
-
-/// Dispatches a pointer edge with its original device, so touch controls activate on release.
-fn pointer_button(
-    engine: &mut FormEngineState,
-    frame: &EngineFrame,
-    down: bool,
-    point: Option<[f64; 2]>,
-    now: f64,
-    touch: bool,
-) -> Dispatch {
-    engine.dispatcher.button(
-        &frame.hits,
-        &mut engine.view,
-        EngineButton {
-            id: SELECT,
-            down,
-            point,
-            now,
-            mode: if touch {
-                InputMode::Touch
-            } else {
-                InputMode::Mouse
-            },
-        },
-    )
 }
 
 /// The key a press raises: the Menu Cancel key acts as Escape unless a selected edit box owns
@@ -509,19 +510,20 @@ fn keyboard<C: ChatClipboard>(
             mode: InputMode::Mouse,
             now: engine.clock,
         };
-        if action_menu
-            && id == OK
-            && engine.view.hovered.is_some()
-            && engine.view.hovered != engine.view.focused
-        {
-            engine
+        if !action_menu || id != OK {
+            return engine
                 .dispatcher
-                .button_with_hover_focus(&frame.hits, &mut engine.view, input)
-        } else {
-            engine
-                .dispatcher
-                .button(&frame.hits, &mut engine.view, input)
+                .button(&frame.hits, &mut engine.view, input);
         }
+        let highlighted = engine.view.hovered.clone();
+        let [width, height] = frame.report.viewport;
+        let viewport = Rect::new(0.0, 0.0, width, height);
+        engine
+            .dispatcher
+            .button_with_focus_filter(&frame.hits, &mut engine.view, input, |region| {
+                highlighted.as_deref() == Some(region.key.as_str())
+                    && engine_focus::visible(region, viewport)
+            })
     };
     let down = button(engine, true);
     let consumed = down.consumed;
@@ -748,7 +750,7 @@ fn mapped_action(model: &ServerFormModel, button: &ButtonEvent) -> Option<LocalF
         "button.student_button" => Some(LocalFormAction::SubmitButton(index? as u32)),
         "popup_dialog.left_button" => Some(LocalFormAction::SubmitButton(0)),
         "popup_dialog.rightcancel_button" => Some(LocalFormAction::SubmitButton(1)),
-        "button.menu_exit" | "popup_dialog.escape" | "button.exit_student" => {
+        FORM_DISMISS | "popup_dialog.escape" | "button.exit_student" => {
             Some(LocalFormAction::Dismiss)
         }
         _ => None,

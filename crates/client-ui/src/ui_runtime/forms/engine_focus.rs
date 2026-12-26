@@ -1,12 +1,12 @@
 //! Keyboard and gamepad focus movement for an engine-drawn form, through the
 //! engine's vanilla focus navigation.
 
-use json_ui::{FocusDirection, FocusMove, HitKind, HitRegion, RectOut, ViewState};
+use json_ui::{FocusDirection, FocusMove, HitKind, HitRegion, Rect, RectOut, ViewState};
 
 use protocol::ServerFormModel;
 use semantic_input::KeyboardKey;
 
-use super::engine_input::FORM_BUTTON_CLICK;
+use super::engine_input::{FORM_BUTTON_CLICK, FORM_DISMISS, SELECT};
 use super::values::FormEngineState;
 use ui_engine::frame::EngineFrame;
 
@@ -19,43 +19,67 @@ pub(crate) fn is_action_menu(model: &ServerFormModel) -> bool {
 }
 
 /// A partially visible button can take focus while its entrance is playing.
-fn visible(region: &HitRegion) -> bool {
-    let area = clipped_area(region);
+pub(super) fn visible(region: &HitRegion, viewport: Rect) -> bool {
+    let area = clipped_area(region, viewport);
     area.w > 0.0 && area.h > 0.0
 }
 
-/// The part of a hit region inside its layout clip.
-fn clipped_area(region: &HitRegion) -> json_ui::Rect {
+/// The part of a hit region inside both its painted clip and the viewport.
+fn clipped_area(region: &HitRegion, viewport: Rect) -> Rect {
     let clip = region.clip;
-    json_ui::region_rect(region).intersect(json_ui::Rect::new(clip.x, clip.y, clip.w, clip.h))
+    json_ui::region_rect(region)
+        .intersect(Rect::new(clip.x, clip.y, clip.w, clip.h))
+        .intersect(viewport)
 }
 
-/// A full-screen button or panel routes backdrop input unless it submits a menu choice.
-fn menu_focus_target(region: &HitRegion, viewport: impl FnOnce() -> RectOut) -> bool {
-    if !matches!(
-        region.kind,
-        HitKind::Button | HitKind::Panel | HitKind::Modal
-    ) {
-        return true;
-    }
-    if region.collection_index.is_some()
+/// An indexed control that routes an input to a server menu choice.
+fn menu_choice(region: &HitRegion) -> bool {
+    region.collection_index.is_some()
         && region
             .input
             .mappings
             .iter()
             .any(|mapping| mapping.to == FORM_BUTTON_CLICK)
+}
+
+/// Backdrops catch clicks while the menu's visible controls hold focus.
+fn menu_focus_target(region: &HitRegion, hits: &[HitRegion], viewport: Rect) -> bool {
+    let area = clipped_area(region, viewport);
+    if area.w <= 0.0 || area.h <= 0.0 {
+        return false;
+    }
+    if !matches!(
+        region.kind,
+        HitKind::Button | HitKind::Panel | HitKind::Modal
+    ) || menu_choice(region)
     {
         return true;
     }
-    let bounds = viewport();
-    let viewport = json_ui::Rect::new(bounds.x, bounds.y, bounds.w, bounds.h);
-    clipped_area(region).intersect(viewport) != viewport
+    if area == viewport {
+        return false;
+    }
+    let dismisses = region
+        .input
+        .mappings
+        .iter()
+        .any(|mapping| mapping.from == SELECT && mapping.to == FORM_DISMISS);
+    !dismisses
+        || !hits
+            .iter()
+            .rev()
+            .take_while(|hit| hit.key != region.key)
+            .filter(|hit| menu_choice(hit))
+            .any(|hit| {
+                let choice = clipped_area(hit, viewport);
+                choice.w > 0.0 && choice.h > 0.0 && choice.intersect(area) == choice
+            })
 }
 
 /// Follows pointer focus and uses retained focus for the highlight off interactive controls.
 pub(super) fn follow_hover(
     view: &mut ViewState,
     hits: &[HitRegion],
+    viewport: Rect,
     follow_pointer: bool,
     action_menu: bool,
 ) -> bool {
@@ -63,7 +87,7 @@ pub(super) fn follow_hover(
         .hovered
         .as_deref()
         .and_then(|key| hits.iter().find(|region| region.key == key))
-        .filter(|region| !action_menu || menu_focus_target(region, || screen(hits)));
+        .filter(|region| !action_menu || menu_focus_target(region, hits, viewport));
     let use_focus = view.hovered.is_none()
         || (action_menu
             && !hovered_control
@@ -73,16 +97,15 @@ pub(super) fn follow_hover(
         && focused.is_none_or(|key| {
             !hits
                 .iter()
-                .any(|r| r.key == key && r.takes_focus() && visible(r))
+                .any(|r| r.key == key && r.takes_focus() && visible(r, viewport))
         });
     let target = if let Some(region) =
         hovered_control.filter(|region| follow_pointer && region.takes_focus())
     {
         Some(region.key.as_str())
     } else if needs_default {
-        let viewport = screen(hits);
         json_ui::default_focus_where(hits, viewport.w, |region| {
-            visible(region) && menu_focus_target(region, || viewport)
+            menu_focus_target(region, hits, viewport)
         })
         .map(|region| region.key.as_str())
     } else {

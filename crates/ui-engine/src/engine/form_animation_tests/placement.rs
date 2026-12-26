@@ -30,7 +30,7 @@ fn initial_highlight_matches_hits_when_artwork_changes_intrinsic_size() {
             .local_image_completion(ART, image.into_inner().into()),
     ));
     let pointer = [10.0, 65.0];
-    let select = |hits: &[json_ui::HitRegion], view: &mut ViewState| {
+    let select = |hits: &[json_ui::HitRegion], view: &mut ViewState, _| {
         let target = json_ui::hit_test(hits, pointer)
             .or_else(|| hits.iter().find(|hit| hit.name == "first"))
             .unwrap();
@@ -119,7 +119,7 @@ fn initial_view_uses_hit_positions_after_inline_artwork_loads() {
                 &model(),
                 &ViewState::default(),
                 frame,
-                Some(&|hits, view| {
+                Some(&|hits, view, _| {
                     view.hovered = json_ui::hit_test(hits, pointer)
                         .or_else(|| hits.iter().find(|hit| hit.name == "first"))
                         .map(|hit| hit.key.clone());

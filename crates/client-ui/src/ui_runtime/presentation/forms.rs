@@ -796,10 +796,17 @@ impl UiPresentationRuntime {
                                 f64::from((point.y() - self.safe_area.top()) / scale),
                             ]
                         });
-                        let initialize =
-                            |hits: &[json_ui::HitRegion], view: &mut json_ui::ViewState| {
-                                engine_input::initial_menu_view(view, hits, point, time.seconds());
-                            };
+                        let initialize = |hits: &[json_ui::HitRegion],
+                                          view: &mut json_ui::ViewState,
+                                          viewport| {
+                            engine_input::initial_menu_view(
+                                view,
+                                hits,
+                                viewport,
+                                point,
+                                time.seconds(),
+                            );
+                        };
                         let needs_focus = mode != json_ui::InputMode::Touch
                             && state.view.focused.is_none()
                             && state.view.hovered.is_none()
