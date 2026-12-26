@@ -269,10 +269,7 @@ fn distant_players_reuse_animation_layers_between_frames() {
     assert!(sample(0.95, 5.0, false) > 0);
     for index in 0..2 {
         let mut frame = ActorRenderFrame::new(&store, &actors, [0.0, 10.0], [0.0; 3], 0.95);
-        frame.set_animation_lod(AnimationLod {
-            frame: index,
-            crowd: ids.len(),
-        });
+        frame.set_animation_lod(AnimationLod::at_fps(index, ids.len(), 60));
         frame.sample_remote_players(&ids);
         assert_eq!(frame.animation_work().low_frequency, ids.len());
         assert_eq!(frame.animation_work().held > 0, index > 0);

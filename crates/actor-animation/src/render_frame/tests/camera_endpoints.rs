@@ -182,10 +182,7 @@ fn assert_camera_endpoints(on_ground: [bool; 3], [previous, current]: [bool; 2])
     let snapshots = Snapshots(&actors, 1);
     let draw = |index, pitch| {
         let mut frame = ActorRenderFrame::new(&store, &snapshots, [pitch, 0.0], [0.0; 3], 0.25);
-        frame.set_animation_lod(AnimationLod {
-            frame: index,
-            crowd: 1,
-        });
+        frame.set_animation_lod(AnimationLod::at_fps(index, 1, 60));
         frame.sample_remote_players(&[1]);
         (frame.layers_with_skin(1).unwrap(), frame.animation_work())
     };

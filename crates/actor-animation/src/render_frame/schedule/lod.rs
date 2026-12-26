@@ -3,9 +3,13 @@
 //! A skipped frame draws the tick's last sample or its completed pose pair, which the renderer
 //! still blends every frame. Ticks, placement, hit boxes and picks never read a tier.
 use super::*;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use render_model::FrameRate;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    time::Duration,
+};
 
-/// Actors this close keep full rate wherever the camera looks and however many there are.
+/// Actors this close keep the high tier regardless of view and crowd size.
 const CLOSE_BLOCKS: f32 = 8.0;
 const HIGH_BLOCKS: f32 = 16.0;
 const MEDIUM_BLOCKS: f32 = 36.0;
@@ -32,28 +36,28 @@ enum AnimationTier {
 }
 
 impl AnimationTier {
-    /// Frames per sample. The low stride shares no factor with 60 FPS's three frames per tick,
-    /// so its samples do not keep landing on one tick fraction.
-    const fn stride(self) -> u64 {
-        match self {
-            Self::High => 1,
-            Self::Medium => 2,
-            Self::LowFrequency => 5,
-        }
-    }
-
-    /// Whether `id` samples on `frame`; ids spread evenly over the stride's frames.
-    fn due(self, id: u64, frame: u64) -> bool {
-        let stride = self.stride();
-        let phase = ((id.wrapping_mul(ID_SPREAD) >> 32) * stride) >> 32;
-        frame.wrapping_add(phase).is_multiple_of(stride)
+    /// Absolute slots avoid drift from late frames. Each id keeps its phase across ticks.
+    fn slot(self, id: u64, lod: &AnimationLod) -> u64 {
+        let hz = match self {
+            Self::High => {
+                f64::from(lod.refresh.map_or(0, FrameRate::millihertz).max(240_000)) / 1_000.0
+            }
+            Self::Medium => 30.0,
+            Self::LowFrequency => 12.0,
+        };
+        // Centre each phase away from slot edges so rounding frame times to ns cannot skip a draw.
+        let phase = ((id.wrapping_mul(ID_SPREAD) >> 48) as f64 + 0.5) / 65_536.0;
+        (lod.now.as_secs_f64() * hz + phase) as u64
     }
 }
 
-/// The caller's frame index and the actors its previous frame sampled.
+/// Monotonic presentation time and the previous frame's crowd size.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AnimationLod {
+    /// Consecutive draws distinguish a held pose from an actor returning to view.
     pub frame: u64,
+    pub now: Duration,
+    pub refresh: Option<FrameRate>,
     pub crowd: usize,
 }
 
@@ -84,6 +88,18 @@ struct Subject {
 }
 
 impl AnimationLod {
+    /// Fixed-rate presentation time for deterministic frame sequences.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn at_fps(frame: u64, crowd: usize, fps: u32) -> Self {
+        Self {
+            frame,
+            crowd,
+            now: Duration::from_secs_f64(frame as f64 / f64::from(fps)),
+            refresh: None,
+        }
+    }
+
     /// Picks a tier given the actors already assigned, which the caller orders nearest first.
     fn tier(self, subject: Subject, work: &AnimationWork) -> AnimationTier {
         let distance = subject.distance_squared;
@@ -119,6 +135,8 @@ pub(in super::super) struct Pacing {
 #[derive(Clone, Copy, Debug)]
 pub(in super::super) struct Paced {
     frame: u64,
+    slot: u64,
+    tier: AnimationTier,
     state: u64,
     java: bool,
 }
@@ -188,17 +206,6 @@ impl ActorRenderFrame<'_> {
                 layers::Request::Layers
             };
         }
-        let drawn = Paced {
-            java: request == layers::Request::Java,
-            frame: pacing.lod.frame,
-            state: pose_state(actor, state, context),
-        };
-        let last = frame.cache.lock().unwrap().paced.replace(drawn);
-        let woken = last.is_none_or(|last| {
-            last.java != drawn.java
-                || last.state != drawn.state
-                || last.frame.wrapping_add(1) < drawn.frame
-        });
         let subject = subject(actor, state, context, self.camera_position, pacing.forward);
         let tier = pacing.lod.tier(subject, &pacing.work);
         match tier {
@@ -206,7 +213,27 @@ impl ActorRenderFrame<'_> {
             AnimationTier::Medium => pacing.work.medium += 1,
             AnimationTier::LowFrequency => pacing.work.low_frequency += 1,
         }
-        if !woken && !tier.due(id, drawn.frame) {
+        if subject.urgent {
+            return match request {
+                layers::Request::Remote(_) => layers::Request::Layers,
+                request => request,
+            };
+        }
+        let drawn = Paced {
+            java: request == layers::Request::Java,
+            frame: pacing.lod.frame,
+            slot: tier.slot(id, &pacing.lod),
+            tier,
+            state: pose_state(actor, state, context, tier, request),
+        };
+        let last = frame.cache.lock().unwrap().paced.replace(drawn);
+        if last.is_some_and(|last| {
+            last.frame.wrapping_add(1) == drawn.frame
+                && last.java == drawn.java
+                && last.state == drawn.state
+                && last.tier == drawn.tier
+                && last.slot == drawn.slot
+        }) {
             pacing.work.held += 1;
             return if drawn.java {
                 layers::Request::HeldJava
@@ -214,10 +241,11 @@ impl ActorRenderFrame<'_> {
                 layers::Request::Held
             };
         }
-        match request {
-            layers::Request::Remote(_) if subject.urgent => layers::Request::Layers,
-            layers::Request::Layers if tier != AnimationTier::High => layers::Request::Paced,
-            request => request,
+        // A due sample must not be delayed again by the remote player's alpha reuse window.
+        if drawn.java {
+            layers::Request::Java
+        } else {
+            layers::Request::Paced
         }
     }
 }
@@ -268,8 +296,21 @@ fn subject(
 
 /// Digests the discrete state that changes a pose at once: actor flags such as sneaking,
 /// swimming and gliding, sleep, resets, and held and worn items.
-fn pose_state(actor: &dyn AnimatedActor, state: &ActorRigState, context: &ActorTickContext) -> u64 {
+fn pose_state(
+    actor: &dyn AnimatedActor,
+    state: &ActorRigState,
+    context: &ActorTickContext,
+    tier: AnimationTier,
+    request: layers::Request,
+) -> u64 {
     let mut hasher = DefaultHasher::new();
+    // High always samples new ticks and snapshots. Other tiers can draw the new tick's pose pair.
+    if tier == AnimationTier::High {
+        state.completed_tick.hash(&mut hasher);
+        if let layers::Request::Remote(revision) = request {
+            revision.hash(&mut hasher);
+        }
+    }
     // Summed, since the metadata map has no fixed order.
     actor
         .metadata()
