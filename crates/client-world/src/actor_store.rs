@@ -755,7 +755,7 @@ struct ActorNotices {
     /// Status events awaiting a particle or sound consumer.
     status_notices: Vec<ActorStatusNotice>,
     pickup_visuals: Vec<dropped::PickupVisual>,
-    particle_effects: std::collections::VecDeque<crate::CommittedParticleEvent>,
+    particle_effects: crate::ParticleQueue,
     synchronized_audio: synchronized_audio::SynchronizedAudio,
 }
 

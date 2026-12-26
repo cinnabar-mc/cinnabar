@@ -9,7 +9,7 @@ use bevy::prelude::{
     Update, With, resource_exists,
 };
 use chunk_pipeline::WorldStream;
-use client_world::{ActorStatusNotice, CommittedParticleEvent};
+use client_world::{ActorStatusNotice, ParticleQueue};
 use particles::{
     Fluid, ITEM_ICON_PARTICLES, LevelParticle, ParticleSystem, ParticleWorld, SpawnRequest,
     block_break_request, block_crack_request, burst_requests, classify_level_event,
@@ -85,7 +85,7 @@ pub(crate) struct ParticleInbox {
     actor_commands: Vec<ActorParticleCommand>,
     /// Sounds and particles actor animations passed since the last drive.
     clip_effects: Vec<ActorClipEffects>,
-    events: Vec<CommittedParticleEvent>,
+    events: ParticleQueue,
     notices: Vec<ActorStatusNotice>,
     /// Level events `(id, position, data)` the audio runtime drains; separate so particles can consume theirs.
     level_audio: Vec<(i32, [f32; 3], i32)>,
@@ -110,7 +110,7 @@ impl ParticleInbox {
         self.actor_commands.clear();
         self.clip_effects
             .retain(|span| (span.actor.session_id, span.actor.dimension) == identity);
-        self.events.retain(|event| event.dimension == identity.1);
+        self.events.retain_dimension(identity.1);
     }
 
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
@@ -144,8 +144,8 @@ pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut Pa
     inbox.clip_effects.extend(stream.take_actor_clip_effects());
     let clip_excess = inbox.clip_effects.len().saturating_sub(MAX_QUEUED_INBOX);
     inbox.clip_effects.drain(..clip_excess);
-    let committed = stream.take_committed_particles();
-    for committed in &committed {
+    let committed = stream.take_committed_particle_queue();
+    for committed in committed.bounded_events() {
         if let ParticleEvent::Level(level) = &committed.event
             && inbox.level_audio.len() < MAX_QUEUED_INBOX
         {
@@ -154,15 +154,13 @@ pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut Pa
                 .push((level.event_id, level.position, level.data));
         }
     }
-    inbox.events.extend(committed);
+    inbox.events.append(committed);
     let notices = stream.take_actor_status_notices();
     let room = MAX_QUEUED_INBOX.saturating_sub(inbox.status_audio.len());
     inbox
         .status_audio
         .extend(notices.iter().take(room).cloned());
     inbox.notices.extend(notices);
-    let events_excess = inbox.events.len().saturating_sub(MAX_QUEUED_INBOX);
-    inbox.events.drain(..events_excess);
     let notices_excess = inbox.notices.len().saturating_sub(MAX_QUEUED_INBOX);
     inbox.notices.drain(..notices_excess);
 }
@@ -743,6 +741,7 @@ fn drive_particles(
     };
     drain_committed_particles(stream, &mut inbox);
     let Ok((transform, camera_remainder, projection)) = cameras.single() else {
+        inbox.events.discard_actor_ticks();
         return;
     };
     let identity = (
@@ -807,7 +806,7 @@ fn drive_particles(
     for stroke in brush_strokes.read() {
         brush_dust::spawn_brush_dust(&mut system, &routing, stroke);
     }
-    for committed in inbox.events.drain(..) {
+    for committed in inbox.events.drain() {
         match &committed.event {
             ParticleEvent::Level(level) => {
                 route_level_event(

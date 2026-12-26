@@ -677,10 +677,7 @@ impl WorldAuthority {
     }
     /// Particle triggers are visual-only: under backpressure the oldest is dropped.
     pub fn push_committed_particle(&mut self, event: CommittedParticleEvent) {
-        if self.committed.committed_particles.len() >= COMMITTED_PARTICLE_CAPACITY {
-            self.committed.committed_particles.pop_front();
-        }
-        self.committed.committed_particles.push_back(event);
+        self.committed.committed_particles.push(event);
     }
     /// Retains a committed camera event within its admission-backed queue bound.
     pub fn push_committed_camera(&mut self, event: CommittedCameraEvent) {

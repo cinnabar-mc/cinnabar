@@ -298,7 +298,11 @@ impl WorldAuthority {
     }
     /// Drains committed particle events in their original order.
     pub fn take_committed_particles(&mut self) -> Vec<CommittedParticleEvent> {
-        self.committed.committed_particles.drain(..).collect()
+        self.committed.committed_particles.drain().collect()
+    }
+    /// Transfers committed particle events with their queue admission information.
+    pub fn take_committed_particle_queue(&mut self) -> crate::ParticleQueue {
+        std::mem::take(&mut self.committed.committed_particles)
     }
     /// Drains the mods that snapshots committed since the last call disabled, including those a
     /// newer snapshot already allows again.

@@ -16,9 +16,13 @@ fn wither(flying: i16, invulnerable: i32) -> ActorStore {
 }
 
 fn spawn_wither(store: &mut ActorStore, flying: i16, invulnerable: i32) {
+    store.apply(1, 1, wither_spawn(7, store.dimension, flying, invulnerable));
+}
+
+fn wither_spawn(runtime: u64, dimension: i32, flying: i16, invulnerable: i32) -> ActorEvent {
     let ActorEvent::Spawn(mut spawn) = entity_spawn(
-        7,
-        17,
+        runtime,
+        runtime as i64 + 10,
         "minecraft:wither",
         [
             ActorMetadata {
@@ -34,8 +38,8 @@ fn spawn_wither(store: &mut ActorStore, flying: i16, invulnerable: i32) {
     ) else {
         unreachable!()
     };
-    spawn.dimension = store.dimension;
-    store.apply(1, 1, ActorEvent::Spawn(spawn));
+    spawn.dimension = dimension;
+    ActorEvent::Spawn(spawn)
 }
 
 fn tick(store: &mut ActorStore) -> Vec<SpawnParticleEffectEvent> {
@@ -103,11 +107,11 @@ fn smoke_tracks_fixed_ticks_and_stops_when_the_runtime_id_is_reused() {
 #[test]
 fn side_heads_rotate_around_the_body_below_the_center_head() {
     let at = [0.0, 64.0, 0.0];
-    let [center, first, second] = super::heads(at, 0.0);
+    let [center, first, second] = super::heads(at, 0.0, 1.0);
     assert_eq!(center, [0.0, 67.0, 0.0]);
     assert_eq!(first, [1.3, 66.2, 0.0]);
     assert_eq!(second, [-1.3, 66.2, 0.0]);
-    let [rotated, first, second] = super::heads(at, 90.0);
+    let [rotated, first, second] = super::heads(at, 90.0, 1.0);
     assert_eq!(rotated, center);
     assert!(first[0].abs() < 1e-6 && second[0].abs() < 1e-6);
     assert_eq!([first[2], second[2]], [1.3, -1.3]);
@@ -166,6 +170,113 @@ fn smoke_follows_the_body_through_interpolated_movement() {
         batched.advance_interpolation_frame(4);
         assert_eq!(take_effects(&mut batched), stepped);
     }
+}
+
+#[test]
+fn wither_smoke_and_swirls_follow_metadata_scale_about_the_feet() {
+    for (scale, expected) in [(2.0, 2.0), (0.5, 0.5), (0.0, 0.0), (f32::NAN, 1.0)] {
+        let mut scaled = wither(0, 10);
+        let mut unscaled = wither(0, 10);
+        assert_eq!(tick(&mut scaled), tick(&mut unscaled));
+        scaled.apply(
+            1,
+            2,
+            ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 7,
+                metadata: [ActorMetadata {
+                    key: ActorDataKey::Scale.wire_value(),
+                    value: ActorMetadataValue::Float(scale),
+                }]
+                .into(),
+                properties: [].into(),
+                tick: 2,
+            }),
+        );
+        let scaled = tick(&mut scaled);
+        let unscaled = tick(&mut unscaled);
+        assert_eq!(scaled.len(), 9);
+        let head_offsets = [[0.0, 3.0, 0.0], [1.3, 2.2, 0.0], [-1.3, 2.2, 0.0]];
+        for (index, (scaled, unscaled)) in scaled.iter().zip(&unscaled).enumerate() {
+            assert_eq!(scaled.effect, unscaled.effect);
+            for (axis, offset) in head_offsets[index / 3].into_iter().enumerate() {
+                let actual = scaled.position[axis] - unscaled.position[axis];
+                assert!(
+                    (actual - (expected - 1.0) * offset).abs() < 1e-5,
+                    "scale={scale}, effect={index}, axis={axis}, actual={actual}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn wither_wave_publishes_every_smoke_and_swirl_from_both_ticks() {
+    let wave = || {
+        let mut authority = crate::WorldAuthority::new(
+            protocol::WorldBootstrap {
+                dimension: 0,
+                local_player_runtime_id: 1,
+                local_player_unique_id: 1,
+                player_position: [0.0; 3],
+                world_spawn_position: [0; 3],
+                air_network_id: 0,
+                block_network_ids_are_hashes: true,
+            },
+            std::sync::Arc::new(assets::RuntimeAssets::diagnostic()),
+            None,
+            [0.0; 3],
+            None,
+        );
+        for runtime in 7..37 {
+            authority
+                .apply_ordered_event(
+                    protocol::WorldEvent::Actor(wither_spawn(runtime, 0, 0, 10)),
+                    Some(runtime),
+                )
+                .unwrap();
+        }
+        authority
+    };
+    let mut stepped = wave();
+    let mut expected = Vec::new();
+    for _ in 0..2 {
+        stepped.advance_actor_interpolation_ticks(1);
+        let effects = stepped.take_committed_particles();
+        assert_eq!(effects.len(), 30 * 9);
+        expected.extend(effects);
+    }
+    let mut batched = wave();
+    batched.advance_actor_interpolation_frame(2);
+    let effects = batched.take_committed_particles();
+    assert_eq!(effects.len(), expected.len());
+    assert_eq!(effects, expected);
+    let mut explicit = wave();
+    explicit.advance_actor_interpolation_ticks(2);
+    assert_eq!(explicit.take_committed_particles(), expected);
+
+    let mut inbox = crate::ParticleQueue::default();
+    let mut mixed = wave();
+    let packet = |sequence| crate::CommittedParticleEvent {
+        sequence,
+        dimension: 0,
+        event: ParticleEvent::ActorCritical {
+            actor_runtime_id: 7,
+            magic: false,
+            particle_count: 1.0,
+        },
+    };
+    mixed.push_committed_particle(packet(36));
+    mixed.advance_actor_interpolation_frame(2);
+    inbox.append(mixed.take_committed_particle_queue());
+    let last = 36 + crate::COMMITTED_PARTICLE_CAPACITY as u64;
+    for sequence in 37..=last {
+        mixed.push_committed_particle(packet(sequence));
+    }
+    inbox.append(mixed.take_committed_particle_queue());
+    let mut effects = inbox.drain();
+    assert!(effects.by_ref().take(expected.len()).eq(expected));
+    assert!(effects.map(|event| event.sequence).eq(37..=last));
 }
 
 #[test]

@@ -174,7 +174,7 @@ struct CommittedQueues {
     committed_camera: VecDeque<CommittedCameraEvent>,
     committed_primitive_shapes: VecDeque<PrimitiveShapesEvent>,
     committed_item_cooldowns: VecDeque<protocol::ItemCooldownEvent>,
-    committed_particles: VecDeque<CommittedParticleEvent>,
+    committed_particles: crate::ParticleQueue,
 }
 
 /// The one session owner of packed terrain, actors, identities and committed consumer queues.
@@ -323,7 +323,7 @@ impl WorldAuthority {
                 committed_camera: VecDeque::new(),
                 committed_primitive_shapes: VecDeque::new(),
                 committed_item_cooldowns: VecDeque::new(),
-                committed_particles: VecDeque::new(),
+                committed_particles: crate::ParticleQueue::default(),
             },
         }
     }
