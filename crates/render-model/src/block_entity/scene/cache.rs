@@ -65,26 +65,30 @@ impl PreviousFragments {
     }
 }
 
+pub(super) const LAYER_COUNT: usize = 6;
+
 #[derive(Debug)]
 pub(super) struct CachedSubmission {
     pub(super) submission: BlockEntitySubmission,
-    start: [usize; 5],
+    start: [usize; LAYER_COUNT],
     solid: Vec<BlockEntityVertex>,
     overlay: Vec<BlockEntityVertex>,
     crack: Vec<BlockEntityVertex>,
     portal: Vec<BlockEntityVertex>,
     additive: Vec<BlockEntityVertex>,
+    decal: Vec<BlockEntityVertex>,
     rejected_quads: u64,
 }
 
 /// Counts the vertices already accepted in each draw layer before a submission.
-pub(super) fn vertex_counts(builder: &MeshBuilder) -> [usize; 5] {
+pub(super) fn vertex_counts(builder: &MeshBuilder) -> [usize; LAYER_COUNT] {
     [
         builder.solid.len(),
         builder.overlay.len(),
         builder.crack.len(),
         builder.portal.len(),
         builder.additive.len(),
+        builder.decal.len(),
     ]
 }
 
@@ -92,7 +96,7 @@ impl CachedSubmission {
     /// Copies only the vertices and rejected quads produced by this submission.
     pub(super) fn capture(
         submission: &BlockEntitySubmission,
-        start: [usize; 5],
+        start: [usize; LAYER_COUNT],
         rejected_before: u64,
         builder: &MeshBuilder,
     ) -> Self {
@@ -104,6 +108,7 @@ impl CachedSubmission {
             crack: builder.crack[start[2]..].to_vec(),
             portal: builder.portal[start[3]..].to_vec(),
             additive: builder.additive[start[4]..].to_vec(),
+            decal: builder.decal[start[5]..].to_vec(),
             rejected_quads: builder.rejected_quads.saturating_sub(rejected_before),
         }
     }
@@ -120,13 +125,14 @@ impl CachedSubmission {
                     .all(|(count, length)| count + length <= MAX_BLOCK_ENTITY_VERTICES))
     }
 
-    fn lengths(&self) -> [usize; 5] {
+    fn lengths(&self) -> [usize; LAYER_COUNT] {
         [
             self.solid.len(),
             self.overlay.len(),
             self.crack.len(),
             self.portal.len(),
             self.additive.len(),
+            self.decal.len(),
         ]
     }
 
@@ -137,6 +143,7 @@ impl CachedSubmission {
         builder.crack.extend_from_slice(&self.crack);
         builder.portal.extend_from_slice(&self.portal);
         builder.additive.extend_from_slice(&self.additive);
+        builder.decal.extend_from_slice(&self.decal);
         builder.rejected_quads = builder.rejected_quads.saturating_add(self.rejected_quads);
     }
 }

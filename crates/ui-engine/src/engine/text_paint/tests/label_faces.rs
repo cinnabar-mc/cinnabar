@@ -304,3 +304,135 @@ fn a_measured_label_fitting_its_paint_rect_shapes_once() {
     assert_eq!(painted.glyphs(), cold.glyphs());
     assert_eq!(painted.size_64(), cold.size_64());
 }
+
+#[test]
+fn japanese_labels_fit_the_measured_rows_without_hyphens_or_lost_glyphs() {
+    let text = "あカ漢字かな";
+    let font = drawing(&fixture_font(), text);
+    for dpi in [1.0, 1.5] {
+        let metrics = TextMetrics::for_gui_scale(DpiScale::new(dpi).unwrap(), 2.0);
+        let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+        for columns in [1, 2, 3] {
+            let mut layouts = TextLayoutCache::new(4, 1 << 20);
+            let width = 6.0 * columns as f64;
+            let measured = Measure {
+                layouts: &RefCell::new(&mut layouts),
+                font: &font,
+                metrics,
+                px,
+                translate: &|_| None,
+            }
+            .wrapped(text, width);
+            let rows = text.chars().count() / columns;
+            assert_eq!(measured[1], rows as f64 * f64::from(TEXT_PITCH));
+            let dest = [0., 0., width as f32 * px, measured[1] as f32 * px];
+            let request = painted_label_request(
+                metrics,
+                text,
+                dest,
+                &font,
+                1.,
+                &TextOptions::default(),
+                TextAlign::Left,
+                px,
+            );
+            let painted = layouts.layout(request).unwrap();
+            assert!(!painted.ellipsized());
+            assert_eq!(painted.glyphs().len(), text.chars().count());
+            assert_eq!(painted.size_64()[0], request.width_64);
+            for (index, (glyph, ch)) in painted.glyphs().iter().zip(text.chars()).enumerate() {
+                assert_eq!(glyph.resolved_codepoint, ch);
+                assert_eq!(usize::from(glyph.line), index / columns);
+                assert_eq!(glyph.pen_64, [glyph.bounds_64[0], glyph.bounds_64[2]]);
+                assert!(glyph.pen_64[1] <= request.width_64 as i32);
+            }
+        }
+    }
+}
+
+#[test]
+fn japanese_pair_spacing_uses_the_fallback_scale_only_inside_that_face() {
+    let base = drawing(&fixture_font(), "あカ");
+    let sans = assets::carriers::FONT.font_face.unwrap();
+    let fallback = base
+        .clone()
+        .with_line_metrics(sans.line_metrics())
+        .unwrap()
+        .with_kerning([(('0', 'あ'), -64), (('あ', 'カ'), 64)].into())
+        .unwrap();
+    let primary = native_font((2 * sans.raster_em_pixels()) as u16);
+    let font = base
+        .with_named_face(
+            "body",
+            &primary,
+            &Default::default(),
+            Some(&Arc::new(fallback)),
+        )
+        .unwrap();
+    let metrics = TextMetrics::for_gui_scale(DpiScale::new(1.).unwrap(), 2.);
+    let request = metrics.request("0あカ", 200 * 64, font.font_named("body"));
+    let mut layouts = TextLayoutCache::new(0, 0);
+    let layout = layouts.layout(request).unwrap();
+    let [latin, hiragana, katakana] = layout.glyphs() else {
+        panic!("three glyphs")
+    };
+    assert_eq!(hiragana.pen_64[0], latin.pen_64[1]);
+    assert_eq!(katakana.pen_64[0] - hiragana.pen_64[1], 2 * 64);
+    let wrapped = layouts
+        .layout(ui::TextLayoutRequest {
+            width_64: layout.size_64()[0] - 1,
+            ..request
+        })
+        .unwrap();
+    assert_eq!(wrapped.glyphs()[2].line, 1);
+    assert_eq!(wrapped.glyphs()[2].pen_64[0], 0);
+}
+
+#[test]
+fn japanese_fallback_ink_fits_the_label_even_with_a_short_primary_descent() {
+    let text = "あカ日、。！？「」";
+    let base = drawing(&fixture_font(), text);
+    let sans = assets::carriers::FONT.font_face.unwrap();
+    let fallback = Arc::new(base.clone().with_line_metrics(sans.line_metrics()).unwrap());
+    let seven = assets::carriers::FONT_SEVEN.font_face.unwrap();
+    let font = base
+        .with_named_face(
+            seven.name,
+            &descender_font(40),
+            &Default::default(),
+            Some(&fallback),
+        )
+        .unwrap();
+    let options = TextOptions {
+        font_type: Some(seven.name.into()),
+        ..Default::default()
+    };
+    for dpi in [1., 1.5] {
+        let metrics = TextMetrics::for_gui_scale(DpiScale::new(dpi).unwrap(), 2.);
+        let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+        let dest = [0., 0., 200. * px, OUTLINE_LABEL_HEIGHT_GUI * px];
+        let request = painted_label_request(
+            metrics,
+            text,
+            dest,
+            &font,
+            1.,
+            &options,
+            TextAlign::Left,
+            px,
+        );
+        let layout = TextLayoutCache::new(0, 0).layout(request).unwrap();
+        let [_, top] = label_origin(dest, &font, &options, px);
+        assert_eq!(layout.glyphs().len(), text.chars().count());
+        for glyph in layout.glyphs() {
+            let [left, y0, right, y1] = glyph.bounds_64;
+            assert_eq!([left, right], glyph.pen_64);
+            assert!(top + y0 as f32 / 64. >= dest[1]);
+            assert!(top + y1 as f32 / 64. <= dest[3] + 1. / 64.);
+        }
+        assert_eq!(
+            layout.glyphs().last().unwrap().pen_64[1] as u32,
+            layout.size_64()[0]
+        );
+    }
+}

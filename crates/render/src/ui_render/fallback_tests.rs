@@ -3,6 +3,78 @@
 use super::*;
 use bevy::render::{Render, RenderSystems};
 
+/// A steady reduced view keeps its world attachments while the HUD uses the acquired image.
+#[test]
+fn scaled_output_requires_a_ready_native_target() {
+    use crate::{
+        scene_target::{MultisampleFallback, SceneTarget, prepare_scene_targets},
+        ui_render::{
+            composite::{
+                UiLayerStore, prepare_ui_layers,
+                sparse::{BatchUse, DirectOutput},
+            },
+            resources::init_ui_gpu,
+        },
+    };
+    use bevy::{
+        core_pipeline::core_3d::prepare_core_3d_depth_textures,
+        render::view::ViewDepthStencilTexture,
+    };
+    let mut app = fixture(noop_renderer());
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    world.init_resource::<UiLayerStore>();
+    world.init_resource::<MultisampleFallback>();
+    world.run_system_once(init_ui_gpu).unwrap();
+    let raw = render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix();
+    let size = [1025, 576];
+    let entity = view_with_formats(world, [1366, 768], size, &[raw]);
+    world.entity_mut(entity).insert((
+        Camera3d::default(),
+        CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
+    ));
+    world.run_system_once(prepare_native_ui_targets).unwrap();
+    ready_pipelines(world);
+    let mut previous = None;
+    for _ in 0..3 {
+        world.resource_mut::<TextureCache>().update();
+        prepare(world);
+        world
+            .run_system_once(prepare_core_3d_depth_textures)
+            .unwrap();
+        world.run_system_once(prepare_scene_targets).unwrap();
+        world.run_system_once(prepare_ui_layers).unwrap();
+        let target = world.get::<ViewTarget>(entity).unwrap();
+        let scene = world.get::<SceneTarget>(entity).unwrap();
+        let depth = world
+            .get::<ViewDepthStencilTexture>(entity)
+            .unwrap()
+            .texture();
+        assert!(scene.is_main_texture(target));
+        assert_eq!(scene.format(), render_scene::SCENE_COLOR_FORMAT);
+        assert_eq!(scene.texture.size(), depth.size());
+        for encoded in [false, true] {
+            assert_eq!(
+                crate::render_bounds::extent(scene.color_view(encoded)),
+                size
+            );
+        }
+        let output = target.out_texture().unwrap();
+        let direct = DirectOutput::prepare(world, entity, output, BatchUse::current(world))
+            .expect("a sparse HUD can follow the upscale on the output");
+        assert_eq!(direct.linear.id(), output.id());
+        assert_ne!(direct.linear.id(), target.main_texture_view().id());
+        let ids = (scene.texture.id(), scene.color_view(true).id(), depth.id());
+        assert_eq!(*previous.get_or_insert(ids), ids);
+    }
+    world.entity_mut(entity).remove::<NativeUiTarget>();
+    let output = world
+        .get::<ViewTarget>(entity)
+        .unwrap()
+        .out_texture()
+        .unwrap();
+    assert!(DirectOutput::prepare(world, entity, output, BatchUse::current(world)).is_none());
+}
+
 #[test]
 fn native_views_do_not_compile_upscale_pipelines_during_loading() {
     let mut app = fixture(noop_renderer());
@@ -58,7 +130,7 @@ fn bilinear_keeps_native_ui_available_while_either_fsr_stage_is_pending() {
             let target = world.get::<ViewTarget>(entity).unwrap();
             let native = world.get::<NativeUiTarget>(entity).unwrap();
             assert!(
-                native.seed(world, context, target),
+                native.seed(world, context, target, None),
                 "bilinear must cover pending FSR"
             );
             assert!(native.present(world, context, entity, target));

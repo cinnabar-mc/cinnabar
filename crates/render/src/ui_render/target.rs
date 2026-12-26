@@ -133,7 +133,7 @@ impl NativeUiTarget {
         [self.textures[0].width(), self.textures[0].height()]
     }
 
-    /// Whether this frame's world has been copied into the native UI scene.
+    /// Whether this frame's world was upscaled for the native HUD.
     pub(crate) fn is_ready(&self) -> bool {
         self.ready.load(Ordering::Relaxed)
     }
@@ -158,12 +158,13 @@ impl NativeUiTarget {
             && target.out_texture_view_format() == Some(self.output_format)
     }
 
-    /// Upscales the completed world once, before any native HUD or menu batches are encoded.
+    /// Only the last stage may write the window. Sharpening still reads the EASU intermediate.
     pub(crate) fn seed(
         &self,
         world: &World,
         context: &mut RenderContext,
         target: &ViewTarget,
+        direct: Option<&TextureView>,
     ) -> bool {
         if !self.matches(context.render_device(), target, self.extent())
             || target
@@ -226,12 +227,12 @@ impl NativeUiTarget {
             sharpen.then(|| binding(&self.views[1], self.extent(), Some(RCAS_SHARPNESS_STOPS)));
         drop(bindings);
         self.current.store(0, Ordering::Relaxed);
-        // Every mode ends in the first view, so sharpening reads EASU's result from the second.
+        let destination = direct.unwrap_or(&self.views[0]);
         let first = stages[0];
         encode_blit(
             world,
             context,
-            &self.views[usize::from(sharpen)],
+            if sharpen { &self.views[1] } else { destination },
             self.seed_pipelines.get(cache, first).unwrap(),
             &source_binding,
             None,
@@ -242,7 +243,7 @@ impl NativeUiTarget {
             encode_blit(
                 world,
                 context,
-                &self.views[0],
+                destination,
                 self.seed_pipelines.get(cache, rcas).unwrap(),
                 &rcas_binding,
                 None,

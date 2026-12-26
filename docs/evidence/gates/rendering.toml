@@ -110,6 +110,14 @@ built = "Adapters rank by power preference, device type, backend order and block
 
 # Lighting, sky, fog and weather
 [[gap]]
+id = "rendering-resource-pack-fog"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/client-packs/src/reload_environment/fog.rs"]
+summary = "Resource pack fog overrides and startup defaults for omitted media lack live comparisons, including the vanilla biome table used for base game versions before 1.21.40."
+closes_when = "Paired captures match for partial fog overrides with and without the legacy vanilla table."
+
+[[gap]]
 id = "rendering-encoded-fog"
 kind = "unmeasured"
 gate = "P2.7-ATMOSPHERE"
@@ -228,6 +236,14 @@ gate = "P2.7-ATMOSPHERE"
 paths = ["crates/pack-runtime/src/pack_skybox.rs"]
 summary = "HDR and KTX skyboxes are not supported."
 closes_when = "Packs with either format draw their skybox."
+
+[[gap]]
+id = "rendering-large-skybox-faces"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/pack-runtime/src/pack_skybox.rs"]
+summary = "Large skybox faces lack matched retail captures, and files beyond the pack read or decoder budget can still leave holes."
+closes_when = "Matched captures confirm face coverage and filtering across the file, decode and device limits."
 
 # Terrain visibility and draws
 [[gap]]
@@ -574,6 +590,13 @@ summary = "Android startup, resume and terrain rendering on physical devices are
 closes_when = "Physical devices start, resume and draw water."
 
 [[gap]]
+id = "rendering-android-world-entry"
+kind = "unverified"
+paths = ["crates/render/src/actor_render/pipeline.rs", "app/src/ui_runtime/presentation/publish/loading.rs"]
+summary = "World entry after actor shader failure remains unverified on the Huawei JNY-LX1 with Android 10 and Mali graphics."
+closes_when = "A device trace identifies the stalled gate and a paired retail join confirms terrain presentation and loading completion timing."
+
+[[gap]]
 id = "rendering-gles-robustness"
 kind = "defect"
 paths = ["crates/render/src/device_settings.rs"]
@@ -621,6 +644,13 @@ kind = "unverified"
 paths = ["docs/android.md", "crates/render/src/shader_safety.rs"]
 summary = "Proprietary Adreno 619, 735 and 740 drivers still stop shortly after the first menu frame; neither the device lock nor SPIR-V 1.3 without OpCopyLogical is confirmed on a phone."
 closes_when = "An affected phone starts, or a reduced failing shader is filed."
+
+[[gap]]
+id = "rendering-adreno-biome-buffer"
+kind = "unverified"
+paths = ["crates/render/src/biome_tint.wesl", "crates/render/src/shader_safety/spirv_tests.rs"]
+summary = "Direct SPIR-V biome word access remains unverified against Vulkan pipeline creation faults on Adreno 710 and 725."
+closes_when = "Both Android devices finish menu warmup and enter a world on Vulkan with cold and warm pipeline caches."
 
 [[gap]]
 id = "rendering-lost-device-buffer-panics"

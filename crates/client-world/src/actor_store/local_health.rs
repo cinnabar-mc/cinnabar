@@ -31,7 +31,7 @@ impl ActorStore {
         if let Some(actor) = self.actors.get_mut(&runtime_id) {
             actor.status.hurt_time = 0;
             actor.status.death_time = 0;
-            actor.status.native_death_ticks = 0;
+            actor.status.elapsed_death_ticks = 0;
         }
     }
 

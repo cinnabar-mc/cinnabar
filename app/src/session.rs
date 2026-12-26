@@ -40,6 +40,14 @@ pub(crate) type JoinStage = client_session::connection::JoinStage<SessionDirecto
 
 use client_state::{JoinIntent, SessionStatus};
 
+/// World preparation runs once per launch. No join can complete after it fails.
+#[derive(Resource, Default)]
+pub(crate) struct WorldUnavailable {
+    notice_shown: bool,
+}
+
+impl session_scope::ProcessScoped for WorldUnavailable {}
+
 #[derive(Debug, Resource)]
 pub(crate) struct SessionController {
     core: CoreProcessGuard, // declared first: the core stops before the slot's directory goes
@@ -209,6 +217,7 @@ pub(crate) struct SessionResources<'w, 's> {
     state: crate::game_session::SessionWorld<'w, 's>,
     network: ResMut<'w, NetworkHandle<PackApplication>>,
     collisions: Option<Res<'w, client_interaction::movement::PhysicsCollisionRegistries>>,
+    world_unavailable: Option<ResMut<'w, WorldUnavailable>>,
     launcher: Option<Res<'w, LauncherCoreSlot>>,
     actor_artwork: Option<ResMut<'w, render_scene::ActorArtworkResource>>,
     #[cfg(test)]
@@ -385,6 +394,29 @@ fn drive_intents(
             menu.show_after_disconnect();
         }
         leave.menu_ready();
+        return;
+    }
+    if let Some(unavailable) = &mut session.world_unavailable {
+        const NOTICE: &str = "Could not load world data. Check client.log for details. \
+            Reinstall with matching assets to join servers.";
+        if session.state.fatal_error.0.is_some() {
+            return;
+        }
+        if menu.is_connecting() {
+            bridge::join_profile::JoinProfile::current().finish("failed");
+            menu.cancel_join();
+            unavailable.notice_shown = false;
+        }
+        if !unavailable.notice_shown && menu.is_visible() && !menu.dialog_open() {
+            menu.show_notice(NOTICE);
+            unavailable.notice_shown = true;
+        }
+        if session.controller.status().connecting {
+            session.end(EndCause::Failed {
+                failure: NOTICE.into(),
+                remote_close: false,
+            });
+        }
         return;
     }
     if menu.is_connecting() && session.state.client_world.session.is_some() {

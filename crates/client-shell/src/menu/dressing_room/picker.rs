@@ -10,7 +10,7 @@ const MAX_SKIN_BYTES: u64 = larger(
 );
 
 const SKINS: Filter = Filter {
-    title: "Import skin PNG, geometry JSON, or skin pack",
+    title: "Import a .mcpack or a skin PNG with optional matching JSON",
     name: "Skins",
     extensions: &["png", "json", "mcpack"],
     unavailable_hint: "",
@@ -30,7 +30,12 @@ const fn larger(a: u64, b: u64) -> u64 {
     if a > b { a } else { b }
 }
 
-/// Returns one chosen skin or cape file, `None` on cancellation, or a visible picker error.
-pub(super) fn pick(cape: bool) -> Result<Option<picker::PickedFile>, String> {
-    picker::pick(if cape { &CAPES } else { &SKINS })
+/// A loose model can be picked alongside its texture even on document providers.
+pub(super) fn skins() -> Result<Vec<picker::PickedFile>, String> {
+    picker::pick_group(&SKINS, launcher::skin_import::picked::MAX_PICKED_FILES)
+}
+
+/// Capes accept one PNG per import.
+pub(super) fn cape() -> Result<Option<picker::PickedFile>, String> {
+    picker::pick(&CAPES)
 }

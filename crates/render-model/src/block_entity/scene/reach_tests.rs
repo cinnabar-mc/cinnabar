@@ -37,6 +37,7 @@ fn scene() -> BlockEntityScene {
 fn positions(frame: &BlockEntityFrame) -> Vec<[f32; 3]> {
     [
         &frame.solid,
+        &frame.decal,
         &frame.overlay,
         &frame.crack,
         &frame.portal,

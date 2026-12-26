@@ -101,7 +101,7 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) value: f32 
 @vertex fn vertex(@builtin(vertex_index) index: u32) -> Output {
     var out: Output;
     out.position = vec4(vec2(f32((index << 1u) & 2u), f32(index & 2u)) * 2.0 - vec2(1.0), 0.5, 1.0);
-    let total = u32(chunk_origins(0u).value.x) + materials(0u).texture + materials(1u).ao_exponent + tint_grass(0u) + animations(0u).frame_start + animation_frames(0u) + model_templates(0u) + transparent_refs(0u).liquid_record_index + cube_quads[0] + geometry_streams[0] + biome_records[0];
+    let total = u32(chunk_origins(0u).value.x) + materials(0u).texture + materials(1u).ao_exponent + tint_grass(0u) + animations(0u).frame_start + animation_frames(0u) + model_templates(0u) + transparent_refs(0u).liquid_record_index + cube_quads[0] + geometry_streams[0] + biome_records.words[0];
     out.value = f32(total) / 255.0;
     return out;
 }

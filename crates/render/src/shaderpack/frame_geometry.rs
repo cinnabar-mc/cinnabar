@@ -674,6 +674,7 @@ pub(crate) fn record_opaque<'w>(
         DrawKind::SpiderEyes,
         DrawKind::ArmorGlint,
         DrawKind::Block,
+        DrawKind::BlockDecal,
     ] {
         super::actors::record(&mut passes, state, kind, scene_alt, Some((&view, size)));
     }

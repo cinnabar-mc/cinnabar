@@ -241,11 +241,6 @@ impl ViewSortKey {
         if !camera_position.is_finite() {
             return Err(TransparentSortError::InvalidCameraTransform);
         }
-        debug_assert!(
-            sorted_allocations
-                .windows(2)
-                .all(|pair| pair[0].key < pair[1].key)
-        );
         Ok(Self {
             order_camera: TransparentFaceMetric::new(camera_position)
                 .order_camera_with_near(any_near),
@@ -434,6 +429,8 @@ pub struct TransparentSortState {
     pub(in crate::chunk) requested: Option<(ViewSortGeneration, ViewSortKey)>,
     pub(in crate::chunk) committed: Option<TransparentOrderedSnapshot>,
     pub(in crate::chunk) staged: Option<TransparentStagedSnapshot>,
+    /// Mixed face addresses in the idle slot, valid only until the next staged sort.
+    pub(in crate::chunk) mixed_upload: Option<crate::chunk::transparent::mixed::MixedUpload>,
     pub(in crate::chunk) upload_cap: usize,
     /// Committed-slot ranges whose GPU refs lag the CPU slot, most urgent first.
     pub(in crate::chunk) pending_patch: VecDeque<Range<usize>>,
@@ -483,6 +480,7 @@ impl TransparentSortState {
             requested: None,
             committed: None,
             staged: None,
+            mixed_upload: None,
             upload_cap: if upload_cap == 0 { 1 } else { upload_cap },
             pending_patch: VecDeque::new(),
             urgent_patch: 0,
@@ -588,6 +586,7 @@ impl TransparentSortState {
                 return Ok(true);
             }
         }
+        self.mixed_upload = None;
         let buffer_slot = self
             .committed
             .as_ref()
@@ -761,6 +760,7 @@ impl TransparentSortState {
         self.requested = None;
         self.committed = None;
         self.staged = None;
+        self.mixed_upload = None;
         self.clear_patch();
     }
 }

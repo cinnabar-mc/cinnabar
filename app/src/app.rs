@@ -4,7 +4,7 @@ use crate::ui_runtime::outbound::flush_chat_network;
 #[cfg(feature = "acceptance")]
 use crate::{acceptance::world_ready::emit_world_ready, runtime::shutdown::finish_acceptance_run};
 use anyhow::{Context, Result, bail};
-use assets::carriers::startup::select_asset_path_from_environment;
+use assets::carriers::startup::{AssetPathSource, select_asset_path_from_environment};
 use bevy::{
     anti_alias::AntiAliasPlugin,
     app::TerminalCtrlCHandlerPlugin,
@@ -316,13 +316,24 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     let mut core_process = CoreProcessGuard::default();
     let selected_assets =
         select_asset_path_from_environment(args.assets.as_deref(), &layout.world_assets());
+    let menu_context = if cfg!(target_os = "ios")
+        && selected_assets.source == AssetPathSource::Default
+    {
+        concat!(
+            "load required menu assets (run `make assets` and packaging/ios/add-assets.py at this ",
+            "build's commit, then install the -assets.ipa or copy its assets to Documents/data ",
+            "as described in docs/ios.md)"
+        )
+    } else {
+        "load required menu assets"
+    };
     let world_assets = selected_assets.path.clone();
     let carriers = startup::begin(
         selected_assets,
         &layout.physics_registry,
         connection_requested,
     )?;
-    let menu_assets = carriers.assets.context("load required menu assets")?;
+    let menu_assets = carriers.assets.context(menu_context)?;
     if feedback.cancelled() {
         return Ok(());
     }

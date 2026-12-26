@@ -16,7 +16,9 @@ SCRIPT = ROOT / "packaging/ios/add-assets.py"
 CACHE = json.loads((ROOT / "assets/vanilla-source.json").read_text())["cache_dir"]
 PACK = f"{CACHE.removeprefix('.local/')}/resource_pack"
 APP = "Payload/Cinnabar.app/"
-RESOURCES = APP + json.loads((ROOT / "packaging/ios/runtime.json").read_text())["resource_dir"] + "/"
+RUNTIME = json.loads((ROOT / "packaging/ios/runtime.json").read_text())
+RESOURCES = APP + RUNTIME["resource_dir"] + "/"
+CARRIERS = ["assets/compiled/" + name for name in RUNTIME["required_carriers"]]
 
 
 def entry(name, mode):
@@ -43,6 +45,11 @@ class AddAssetsTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
 
+    def write_carriers(self):
+        """Stage just the required set, without optional audio or fonts."""
+        for relative in CARRIERS:
+            self.write_local(relative, b"carrier")
+
     def run_script(self, *args):
         return subprocess.run(
             [sys.executable, str(SCRIPT), str(self.ipa), "--local", str(self.local), *args],
@@ -51,6 +58,7 @@ class AddAssetsTests(unittest.TestCase):
         )
 
     def test_carriers_and_pack_join_the_app_resources_beside_the_original_entries(self):
+        self.write_carriers()
         self.write_local("assets/compiled/terrain/atlas.bin", b"atlas")
         self.write_local(f"{PACK}/ui/_global_variables.json", b"{}")
         self.write_local("assets/unrelated.txt", b"not injected")
@@ -67,6 +75,7 @@ class AddAssetsTests(unittest.TestCase):
                     APP,
                     APP + "Cinnabar",
                     RESOURCES + "fonts/ui.ttf",
+                    *(RESOURCES + relative for relative in CARRIERS),
                     RESOURCES + "assets/compiled/terrain/atlas.bin",
                     RESOURCES + f"{PACK}/ui/_global_variables.json",
                 ]),
@@ -76,7 +85,7 @@ class AddAssetsTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(ipa.getinfo(APP + "Cinnabar").external_attr >> 16), 0o755)
 
     def test_missing_pack_names_the_directory_and_make_assets(self):
-        self.write_local("assets/compiled/terrain/atlas.bin", b"atlas")
+        self.write_carriers()
 
         result = self.run_script()
 
@@ -85,8 +94,33 @@ class AddAssetsTests(unittest.TestCase):
         self.assertIn("make assets", result.stderr)
         self.assertFalse((self.temp / "Cinnabar-1.0.0-assets.ipa").exists())
 
-    def test_an_existing_output_is_kept_unless_forced(self):
+    def test_unrelated_files_cannot_stand_in_for_startup_carriers(self):
         self.write_local("assets/compiled/terrain/atlas.bin", b"atlas")
+        self.write_local(f"{PACK}/manifest.json", b"{}")
+
+        result = self.run_script()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("make assets", result.stderr)
+        for relative in CARRIERS:
+            self.assertIn(Path(relative).name, result.stderr)
+        self.assertFalse((self.temp / "Cinnabar-1.0.0-assets.ipa").exists())
+
+    def test_one_empty_carrier_cannot_replace_an_existing_ipa(self):
+        self.write_carriers()
+        self.write_local(f"{PACK}/manifest.json", b"{}")
+        out = self.temp / "out.ipa"
+        out.write_bytes(b"keep")
+        self.write_local(CARRIERS[-1], b"")
+
+        result = self.run_script("--out", str(out), "--force")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(Path(CARRIERS[-1])), result.stderr)
+        self.assertEqual(out.read_bytes(), b"keep")
+
+    def test_an_existing_output_is_kept_unless_forced(self):
+        self.write_carriers()
         self.write_local(f"{PACK}/manifest.json", b"{}")
         out = self.temp / "out.ipa"
         out.write_bytes(b"keep")

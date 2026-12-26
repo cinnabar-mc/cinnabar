@@ -58,11 +58,7 @@ pub(super) const fn gesture_target(hit: InventoryCellHit) -> Option<InventoryTar
     })
 }
 
-/// What the engine-drawn recipe book lists on the current tab: the creative
-/// catalog in creative (a group of several items with a name and a known icon
-/// folds into its head until expanded; search lists flat), else the craftable
-/// recipes whose output the catalog files under that tab (every one without a
-/// catalog), or matching the search.
+/// Lists the current tab's creative items or survival recipes in display and hit order.
 pub fn recipe_book_entries<'a>(
     player_runtime: &'a player_state::PlayerState,
     runtime: &UiRuntime,
@@ -843,11 +839,12 @@ impl UiRuntime {
                         options.filtering = !options.filtering
                     });
                 }
-                self.inventory_ledger_mut(player_runtime)
-                    .clear_recipe_selection();
                 self.change_inventory_options(player_runtime, true, |controller| {
                     controller.options.filtering = !controller.options.filtering
-                })
+                })?;
+                self.inventory_ledger_mut(player_runtime)
+                    .clear_recipe_selection();
+                Ok(0)
             }
             Widget::InventoryRightTab(tab) => self.select_inventory_right_tab(player_runtime, tab),
             Widget::StorageRadio { group, index } => {

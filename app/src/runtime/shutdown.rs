@@ -112,6 +112,26 @@ pub(crate) fn window_close_exit(requested: bool) -> Option<AppExit> {
     requested.then_some(AppExit::Success)
 }
 
+/// On iOS, AppExit removes the menu window but cannot return from UIKit to report the failure.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn world_startup_failed(
+    world: &mut bevy::prelude::World,
+    error: anyhow::Error,
+    ios: bool,
+) {
+    let message = format!("World startup failed: {error:#}");
+    if ios
+        && world
+            .get_resource::<client_shell::menu::MenuRuntime>()
+            .is_some_and(|menu| menu.is_launcher())
+    {
+        bevy::log::error!("{message}");
+        world.init_resource::<crate::session::WorldUnavailable>();
+    } else {
+        session_world::record_fatal_error(&mut world.resource_mut::<FatalError>().0, message);
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn exit_on_window_close_requested(
     mut close_requests: MessageReader<WindowCloseRequested>,

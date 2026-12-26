@@ -48,7 +48,10 @@ impl SemanticInputRouter {
             .collect()
     }
     /// Filters desktop quarantine and derives modifiers from its current physical held keys.
-    pub(super) fn admitted_desktop_frame(&self, frame: &DeviceFrame) -> DeviceFrame {
+    pub(super) fn admitted_desktop_frame<'a>(
+        &self,
+        frame: &'a DeviceFrame,
+    ) -> Cow<'a, DeviceFrame> {
         let mut filtered = without_quarantined_controls(
             frame,
             &self.quarantined_controls,
@@ -56,15 +59,58 @@ impl SemanticInputRouter {
             &[],
             &self.settings,
         );
-        let Some(keyboard) = filtered.keyboard_mouse.as_mut() else {
+        let Some(keyboard) = filtered.keyboard_mouse.as_ref() else {
             return filtered;
         };
-        keyboard.modifiers = ModifierChord {
+        let modifiers = ModifierChord {
             control: keyboard.keys.contains(&0xe0) || keyboard.keys.contains(&0xe4),
             shift: keyboard.keys.contains(&0xe1) || keyboard.keys.contains(&0xe5),
             alt: keyboard.keys.contains(&0xe2) || keyboard.keys.contains(&0xe6),
             super_key: keyboard.keys.contains(&0xe3) || keyboard.keys.contains(&0xe7),
         };
+        if keyboard.modifiers != modifiers {
+            filtered
+                .to_mut()
+                .keyboard_mouse
+                .as_mut()
+                .expect("desktop sample")
+                .modifiers = modifiers;
+        }
         filtered
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::KeyboardMouseFrame;
+
+    /// Unfiltered holds borrow the batch while a consumed modifier must leave the source intact.
+    #[test]
+    fn admission_borrows_unchanged_desktop_state() {
+        let mut router = SemanticInputRouter::default();
+        let frame = DeviceFrame {
+            keyboard_mouse: Some(KeyboardMouseFrame {
+                keys: vec![0xe1, 0x1a],
+                modifiers: ModifierChord {
+                    shift: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(matches!(
+            router.admitted_desktop_frame(&frame),
+            Cow::Borrowed(_)
+        ));
+        router.consume_control(PhysicalControl::KeyboardUsage(0xe1));
+        let filtered = router.admitted_desktop_frame(&frame);
+        let keyboard = filtered.keyboard_mouse.as_ref().unwrap();
+        assert_eq!(keyboard.keys, [0x1a]);
+        assert!(!keyboard.modifiers.shift);
+        let original = frame.keyboard_mouse.as_ref().unwrap();
+        assert_eq!(original.keys, [0xe1, 0x1a]);
+        assert!(original.modifiers.shift);
     }
 }

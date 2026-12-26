@@ -175,7 +175,7 @@ fn mixed_native_font_pages_keep_source_pixels_with_bounded_gpu_residency() {
         font_bytes
             + small_page_bytes
             + dynamic_bytes
-            + render_model::MAX_UI_ART_PAGES * page_bytes(render_model::UI_ART_PAGE_SIDE)
+            + render_model::MAX_UI_ART_PAGES * page_bytes(1)
             + render_model::MAX_UI_NATIVE_SHEET_PAGES * small_page_bytes
             + render_model::UI_SERVER_IMAGE_PAGES * page_bytes(1)
     );

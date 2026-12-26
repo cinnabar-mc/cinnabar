@@ -310,6 +310,35 @@ fn plain_sdr_requires_one_sample_or_supported_linear_two_sample_resolve() {
 }
 
 #[test]
+fn only_the_matching_single_sample_sdr_upscale_can_write_the_window() {
+    let mut world = World::new();
+    world.insert_resource(UiPresentInstalled);
+    let output = [1366, 768];
+    let scale = RenderScaleOutput(UVec2::from_array(output));
+    let view = world.spawn((camera(false), scale)).id();
+    assert!(direct_upscale(&world, view, 1, output));
+    assert!(!direct_view(&world, view, 1, SCENE_BGRA_FORMAT));
+    assert!(!direct_upscale(&world, view, 1, [1365, 768]));
+    for samples in [2, 4, 8] {
+        assert!(!direct_upscale(&world, view, samples, output));
+    }
+    for other in [
+        world.spawn(camera(false)).id(),
+        world.spawn((camera(true), scale)).id(),
+        world.spawn((camera(false), scale, Fxaa::default())).id(),
+        world.spawn((camera(false), scale, Smaa::default())).id(),
+        world
+            .spawn((camera(false), scale, ShaderPackRendering))
+            .id(),
+        world
+            .spawn((camera(false), scale, MainPassResolutionOverride(UVec2::ONE)))
+            .id(),
+    ] {
+        assert!(!direct_upscale(&world, other, 1, output));
+    }
+}
+
+#[test]
 fn overlays_and_scene_reading_passes_keep_the_offscreen_scene() {
     use render_scene::{ScreenOverlayKind, ScreenOverlayLayer, ScreenOverlayScene};
     let mut world = World::new();

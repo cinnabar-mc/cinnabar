@@ -7714,7 +7714,8 @@
     "VanillaEntity": {
       "Boat": "minecraft:boat",
       "ChestBoat": "minecraft:chest_boat",
-      "Player": "minecraft:player"
+      "Player": "minecraft:player",
+      "Wither": "minecraft:wither"
     }
   },
   "presentation": {

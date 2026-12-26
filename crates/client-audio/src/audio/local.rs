@@ -1,4 +1,4 @@
-//! Client-predicted local-player motion cues: footsteps, jump, land, swim and splash.
+//! Client-predicted local-player motion sounds.
 
 /// Blocks walked between footsteps; needs native measurement.
 const STEP_STRIDE: f64 = 1.6;
@@ -7,6 +7,22 @@ const SWIM_STRIDE: f64 = 2.0;
 /// Downward speed (blocks/tick) that makes a landing audible; needs native measurement.
 const LAND_MIN_SPEED: f64 = 0.15;
 const TELEPORT_BLOCKS: f64 = 8.0;
+
+/// The player's latest tick positions drive the wind, independent of camera interpolation.
+#[derive(Clone, Copy, Debug)]
+pub struct ElytraMotion {
+    pub position: [f32; 3],
+    pub displacement: [f32; 3],
+}
+
+impl ElytraMotion {
+    /// The loop smooths squared distance once per audio update, including between ticks.
+    pub(super) fn volume(self, previous: f32) -> f32 {
+        let [x, y, z] = self.displacement;
+        let target = ((z * z + y * y + x * x) * 0.25).clamp(0.0, 1.0);
+        0.05 * target + 0.95 * previous
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LocalCue {

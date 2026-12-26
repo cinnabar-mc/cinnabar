@@ -162,9 +162,10 @@ fn crack(block: [i32; 3]) -> CrackInstance {
     }
 }
 
-fn layers(frame: &BlockEntityFrame) -> [&Arc<[BlockEntityVertex]>; 5] {
+fn layers(frame: &BlockEntityFrame) -> [&Arc<[BlockEntityVertex]>; cache::LAYER_COUNT] {
     [
         &frame.solid,
+        &frame.decal,
         &frame.overlay,
         &frame.crack,
         &frame.portal,
@@ -177,7 +178,7 @@ fn layers(frame: &BlockEntityFrame) -> [&Arc<[BlockEntityVertex]>; 5] {
 struct Checked {
     scene: BlockEntityScene,
     ticks: f64,
-    held: VecDeque<(BlockEntityFrame, [Vec<u8>; 5])>,
+    held: VecDeque<(BlockEntityFrame, [Vec<u8>; cache::LAYER_COUNT])>,
 }
 
 impl Checked {
@@ -257,7 +258,7 @@ fn moving_models_re_emit_alone_and_match_a_full_rebuild() {
         assert_eq!(checked.emitted_solid(), complete - chests);
     }
     assert_eq!(checked.scene.static_rebuilds, 6);
-    for layer in &layers(&checked.scene.frame)[..4] {
+    for layer in &layers(&checked.scene.frame)[..5] {
         assert!(!layer.is_empty());
     }
 }
@@ -363,7 +364,7 @@ fn canvas_and_artwork_changes_rebuild_beside_moving_models() {
     assert_ne!(before, checked.scene.frame.solid);
 }
 
-/// The layer holds 3640 chests and a plain banner, with room for four of a pattern's six quads.
+/// After 3640 chests and a wall banner, only four of a standing pole's six quads fit.
 #[test]
 fn a_moving_model_reaching_the_vertex_limit_rejects_the_same_quads() {
     let mut checked = Checked::new(animated_scene());
@@ -372,7 +373,12 @@ fn a_moving_model_reaching_the_vertex_limit_rejects_the_same_quads() {
     submissions.insert(30, beacon(2, 1));
     checked.frames(2, &[], &mut submissions);
     assert_eq!(checked.scene.rejected_quads(), 0);
-    submissions[20] = banner(1, 1);
+    let BlockEntityKind::Banner(model) = &mut submissions[20].kind else {
+        unreachable!()
+    };
+    model.mount = BannerMount::Standing {
+        rotation_degrees: 0.0,
+    };
     checked.frames(2, &[], &mut submissions);
     assert_eq!(checked.scene.rejected_quads(), 2);
     assert_eq!(checked.scene.frame.solid.len(), MAX_BLOCK_ENTITY_VERTICES);

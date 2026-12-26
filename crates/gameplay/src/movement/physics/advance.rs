@@ -108,11 +108,16 @@ impl LocalPhysicsController {
                 .state_at(state.tick)
                 .filter(|captured| captured.fall_distance() != state.fall_distance())
                 .map(|_| state.fall_distance());
-            let mut context = context.for_next_tick(state.tick);
+            let mut context = context;
             input.item_use_movement_modifier = context
                 .release_use_modifier
+                .filter(|(through_tick, _)| state.tick < *through_tick)
                 .map(|(_, modifier)| item_use_factor(modifier))
                 .or(item_use_modifier);
+            // Even an item that speeds up movement blocks new sprints.
+            if let Some(factor) = input.item_use_movement_modifier {
+                context.mode_intent.sprint_start_blocked = factor != 1.0;
+            }
             input.riptide = self
                 .riptide_pending
                 .filter(|request| state.tick >= request.after_tick)

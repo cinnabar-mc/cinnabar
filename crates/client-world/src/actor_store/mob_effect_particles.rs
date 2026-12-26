@@ -114,7 +114,7 @@ fn ticks_as_mob(actor: &ActorSnapshot) -> bool {
     }
     match actor.entity_fact.native_class {
         Unresolved | Ordinary | Player | Horse | Creeper | EnderDragon | Wolf | Sheep
-        | Tropicalfish | Shulker | HappyGhast => true,
+        | Tropicalfish | Shulker | HappyGhast | Wither => true,
         Arrow | Boat | Minecart | EnderCrystal | FallingBlock | Tnt | Painting | FishingHook
         | LightningBolt | Item | XpOrb | SplashPotion | LingeringPotion | DragonFireball
         | FireworksRocket | AreaEffectCloud | ThrownTrident => false,

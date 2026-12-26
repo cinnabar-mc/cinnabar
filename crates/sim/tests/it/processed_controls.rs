@@ -83,6 +83,7 @@ fn explicit_item_modifier_overrides_flags_once_then_composes_pose() {
         (0.0, [0.0, 0.0]),
         (0.5, [0.125, -0.25]),
         (1.0, [0.25, -0.5]),
+        (1.44, [0.36, -0.72]),
     ] {
         let actual = controls(MovementInput {
             item_use_movement_modifier: Some(modifier),
@@ -111,7 +112,7 @@ fn invalid_item_modifier_rejects_before_world_queries_or_mutation() {
             panic!("invalid input sampled world")
         }
     }
-    for modifier in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+    for modifier in [-0.1, f64::NAN, f64::INFINITY] {
         let mut state = PlayerState::new(Vec3::ZERO);
         let before = state.clone();
         assert_eq!(

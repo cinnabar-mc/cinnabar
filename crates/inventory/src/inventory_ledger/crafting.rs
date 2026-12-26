@@ -22,7 +22,7 @@ pub use shield::SpecialCraft;
 mod placement;
 pub(super) use placement::{OutputPlanner, action_amounts};
 mod recipe_fill;
-pub(crate) use recipe_fill::RecipePlacement;
+pub(super) use recipe_fill::RecipeBookState;
 
 /// Which crafting grid the open screen offers.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -253,6 +253,7 @@ impl PlayerInventoryLedger {
             }
         }
         let first = first.ok_or(InventoryGestureError::InvalidRequest)?;
+        planned.record_book_result(Some(recipe));
         *self = planned;
         Ok(first)
     }

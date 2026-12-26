@@ -42,9 +42,20 @@ python packaging/ios/add-assets.py path/to/Cinnabar-<version>-unsigned.ipa
 This writes `Cinnabar-<version>-assets.ipa` beside the input (`--out` picks another path,
 `--local` another `.local` directory). The assets stay on your machine and device.
 
-Run both from a checkout of the IPA's own commit, which starts the app's `client.log`. Assets from
-another commit can fail the startup checks, and the app then closes just after the menu appears;
-the log's `fatal runtime error` line names the file to rebuild.
+Run both from the IPA's own commit, listed at the start of `client.log`. If world data fails to
+load after the menu opens, the menu stays available but joins are blocked. Check the
+`World startup failed` line, rebuild the assets and sideload the corrected IPA.
+
+### Recover a missing carrier
+
+If `client.log` reports a missing atmosphere carrier, install the `-assets.ipa` made above.
+The unsigned download alone has no game assets and iOS cannot build them on first launch.
+
+To keep an existing installation, extract your `-assets.ipa` as a zip and copy
+`Payload/Cinnabar.app/local/assets` into the app's `Documents/data` folder. In LiveContainer,
+open the **data folder** of the selected Cinnabar container. Check that
+`Documents/data/assets/compiled` contains the carriers, then relaunch. A complete bundle
+takes priority. The app reads the carriers and vanilla pack from one location.
 
 ## Sideload from Windows
 
@@ -65,6 +76,9 @@ the App ID, later installs keep it; `isideload`'s `install_app` turns it on when
 `increased_memory_limit` argument is true.
 
 ## Logs and configuration
+
+For frame drops, open **Settings > General** and scroll to **Advanced**. Tap **Copy** beside
+**Copy performance report**, then paste the result into your bug report.
 
 The app's `Documents` folder appears in the Files app under **On My iPhone > Cinnabar**. Logs are
 in `data/logs`, settings and `servers.json` in `config`. Include the newest log when reporting a
@@ -96,6 +110,6 @@ code with the keyboard, then tap **Preview** and **Apply**.
 ## Not supported
 
 - Local worlds, mods and anything that needs JIT or a second process.
-- Preparing assets on the device: inject them with `add-assets.py` before sideloading.
+- Compiling assets on the device. [Add your assets](#add-your-assets) from a computer.
 - The crash monitor and native crash dumps; Rust panics still write crash folders.
-- Clipboard.
+- Clipboard access in text fields.

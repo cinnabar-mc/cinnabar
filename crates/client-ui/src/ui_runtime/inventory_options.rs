@@ -108,12 +108,13 @@ impl UiRuntime {
             }
             return Ok(0);
         }
-        // A tab change ends the recipe the book laid into the grid.
-        player.inventory.ledger_mut().clear_recipe_selection();
         let result = self.change_inventory_options(player, true, |controller| {
             controller.options.left_tab = selected
         });
         if result.is_ok() {
+            let ledger = player.inventory.ledger_mut();
+            ledger.clear_recipe_selection();
+            ledger.clear_last_crafted_output();
             self.session.screen.select_tab(tab);
         }
         result

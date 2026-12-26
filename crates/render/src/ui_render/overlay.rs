@@ -519,12 +519,15 @@ pub(crate) fn ui_overlay(
         context,
         world,
     );
+    let scene = world.get::<crate::scene_target::SceneTarget>(view_entity);
+    let upscale = scene.and_then(|scene| scene.upscale_output());
     if native.is_some_and(NativeUiTarget::is_available) {
         crate::scene_target::ensure_resolved(world, view_entity, context);
     }
     // Keep screen UI reachable in the reduced view if native composition is unavailable.
     let native = native.filter(|native| {
-        UiTarget::new(target, Some(native)).is_native() && native.seed(world, context, target)
+        native.is_available()
+            && native.seed(world, context, target, upscale.map(|output| &output.linear))
     });
     let target = UiTarget::new(target, native);
     let output_extent = if target.is_native() {
@@ -615,9 +618,7 @@ pub(crate) fn ui_overlay(
         .filter(|input| Some(input.revision) == gpu.accepted_revision);
     let profile = world.get_resource::<super::profile::UiProfile>();
     // Leading inverts can draw in order on the acquired scene without an intermediate layer.
-    let direct = world
-        .get::<crate::scene_target::SceneTarget>(view_entity)
-        .and_then(|scene| scene.direct_output());
+    let direct = scene.and_then(|scene| scene.hud_output(native.is_some()));
     let postponed = if direct.is_some() {
         None
     } else {

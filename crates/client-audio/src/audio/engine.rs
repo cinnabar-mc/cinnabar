@@ -9,6 +9,7 @@ use bevy::prelude::Resource;
 use super::{
     bank::{PcmLookup, SoundBank},
     echo::{EchoLedger, EchoOrigin, EchoSubject},
+    local::ElytraMotion,
     settings::AudioSettings,
     voice::{Rolloff, VoiceShared, VoiceSource, pan_for},
 };
@@ -20,8 +21,9 @@ const MAX_QUEUED: usize = 256;
 const MAX_PENDING: usize = 64;
 /// Radius within which a world sound at unit volume may start; louder requests scale it.
 const START_RADIUS: f32 = 16.0;
-/// Seconds a managed loop takes to fade in or out; needs native measurement.
+/// Seconds an ambience loop takes to fade in or out; needs native measurement.
 const LOOP_FADE_SECONDS: f32 = 1.5;
+const ELYTRA: &str = "elytra.loop";
 /// A one-shot still decoding after this long is dropped rather than played late.
 const MAX_DECODE_WAIT_SECONDS: f64 = 1.0;
 
@@ -109,6 +111,13 @@ pub struct LoopSpec {
     pub volume: f32,
 }
 
+#[derive(Clone)]
+struct ManagedLoop {
+    sound: LoopSpec,
+    /// Moving sources supply their own envelope instead of the ambience fade.
+    follow: Option<[f32; 3]>,
+}
+
 #[derive(Debug, Default)]
 pub struct EngineStats {
     pub started: u64,
@@ -149,7 +158,7 @@ const START_ROLLS: usize = 5;
 /// A start waiting for its PCM; replayed with the same rolls so it resolves identically.
 struct PendingStart {
     request: SoundRequest,
-    managed: Option<(&'static str, f32)>,
+    managed: Option<&'static str>,
     roll: [f32; START_ROLLS],
     path: Box<str>,
     category: AudioCategory,
@@ -173,7 +182,7 @@ pub struct AudioEngine {
     voices: Vec<Voice>,
     output: device::VoiceOutput,
     queue: Vec<SoundRequest>,
-    loops: HashMap<&'static str, LoopSpec>,
+    loops: HashMap<&'static str, ManagedLoop>,
     rng: u64,
     pub stats: EngineStats,
     server_seen: u64,
@@ -265,9 +274,14 @@ impl AudioEngine {
     }
 
     /// Applies the same stop request to live voices and recordings still being drained.
-    fn stop_voices(&self, matches: impl Fn(&str, AudioCategory, Option<[i32; 3]>) -> bool) {
+    fn stop_voices(&self, matches: impl Fn(&str, AudioCategory, Option<[i32; 3]>, bool) -> bool) {
         for voice in &self.voices {
-            if matches(&voice.name, voice.category, voice.jukebox) {
+            if matches(
+                &voice.name,
+                voice.category,
+                voice.jukebox,
+                voice.key.is_some(),
+            ) {
                 voice.shared.cancel();
             }
         }
@@ -276,14 +290,14 @@ impl AudioEngine {
 
     /// Cancels every voice playing `name`, and starts of it requested earlier but not yet begun.
     pub fn stop_named(&mut self, name: &str) {
-        self.stop_voices(|sound, _, _| sound == name);
+        self.stop_voices(|sound, _, _, _| sound == name);
         self.queue.retain(|request| &*request.name != name);
         self.pending.retain(|start| &*start.request.name != name);
     }
 
     /// Cancels the record owned by the jukebox at `cell`, playing or not yet started.
     pub fn stop_jukebox(&mut self, cell: [i32; 3]) {
-        self.stop_voices(|_, _, jukebox| jukebox == Some(cell));
+        self.stop_voices(|_, _, jukebox, _| jukebox == Some(cell));
         self.queue.retain(|request| request.jukebox != Some(cell));
         self.pending
             .retain(|start| start.request.jukebox != Some(cell));
@@ -301,7 +315,7 @@ impl AudioEngine {
 
     /// Cancels every voice and not-yet-started sound of `category`.
     pub fn stop_category(&mut self, category: AudioCategory) {
-        self.stop_voices(|_, bucket, _| bucket == category);
+        self.stop_voices(|_, bucket, _, _| bucket == category);
         self.pending.retain(|start| start.category != category);
         if let Some(bank) = self.bank.as_ref() {
             self.queue.retain(|request| {
@@ -317,7 +331,7 @@ impl AudioEngine {
         self.pending.clear();
         self.loops.clear();
         self.echoes.clear();
-        self.stop_voices(|_, _, _| true);
+        self.stop_voices(|_, _, _, _| true);
     }
 
     /// Ends everything a world binding owned. Interface sounds keep playing, so the click of
@@ -334,16 +348,17 @@ impl AudioEngine {
             }),
             None => self.queue.clear(),
         }
-        self.pending.retain(|start| interface(start.category));
+        self.pending
+            .retain(|start| start.managed.is_none() && interface(start.category));
         self.loops.clear();
         self.echoes.clear();
-        self.stop_voices(|_, category, _| !interface(category));
+        self.stop_voices(|_, category, _, managed| managed || !interface(category));
     }
 
-    /// Declares (or clears) the looping ambience on `key`; reconciled on the next pump.
+    /// Declares or clears the loop on `key` for the next pump.
     pub fn set_loop(&mut self, key: &'static str, spec: Option<LoopSpec>) {
         self.pending.retain(|start| {
-            start.managed.is_none_or(|(pending_key, _)| {
+            start.managed.is_none_or(|pending_key| {
                 pending_key != key
                     || spec
                         .as_ref()
@@ -351,13 +366,38 @@ impl AudioEngine {
             })
         });
         match spec {
-            Some(spec) => {
-                self.loops.insert(key, spec);
+            Some(sound) => {
+                self.loops.insert(
+                    key,
+                    ManagedLoop {
+                        sound,
+                        follow: None,
+                    },
+                );
             }
             None => {
                 self.loops.remove(key);
             }
         }
+    }
+
+    /// Tracks one glide, dropping its gain and any pending decode on exit.
+    pub fn update_elytra(&mut self, flight: Option<ElytraMotion>) {
+        let Some(flight) = flight else {
+            if self.loops.contains_key(ELYTRA) {
+                self.set_loop(ELYTRA, None);
+            }
+            return;
+        };
+        let wind = self.loops.entry(ELYTRA).or_insert_with(|| ManagedLoop {
+            sound: LoopSpec {
+                name: ELYTRA.into(),
+                volume: 0.0,
+            },
+            follow: None,
+        });
+        wind.follow = Some(flight.position);
+        wind.sound.volume = flight.volume(wind.sound.volume);
     }
 
     pub fn install_server(&mut self, pack: Option<Arc<super::server::ServerSoundPack>>) {
@@ -428,6 +468,7 @@ impl AudioEngine {
                     Arc::clone(&voice.name),
                     voice.category,
                     voice.jukebox,
+                    voice.key.is_some(),
                 );
                 voice.shared.detach(stop);
                 return false;
@@ -445,8 +486,8 @@ impl AudioEngine {
                 .iter()
                 .map(SoundEvent::from)
                 .chain(missing.iter().map(|(_, spec)| SoundEvent {
-                    name: spec.name.clone(),
-                    position: None,
+                    name: spec.sound.name.clone(),
+                    position: spec.follow,
                     looping: true,
                 }))
                 .collect();
@@ -521,7 +562,7 @@ impl AudioEngine {
     }
 
     /// Snapshots loop starts before asking for decisions, so none bypass the filter.
-    fn missing_loops(&self) -> Vec<(&'static str, LoopSpec)> {
+    fn missing_loops(&self) -> Vec<(&'static str, ManagedLoop)> {
         self.loops
             .iter()
             .filter(|(key, _)| {
@@ -532,7 +573,7 @@ impl AudioEngine {
                     && !self
                         .pending
                         .iter()
-                        .any(|start| start.managed.is_some_and(|(pending, _)| pending == **key))
+                        .any(|start| start.managed == Some(**key))
             })
             .map(|(key, spec)| (*key, spec.clone()))
             .collect()
@@ -540,17 +581,17 @@ impl AudioEngine {
 
     /// Updates existing loop fades before deciding which replacement starts are missing.
     fn update_loop_targets(&mut self) {
-        let fade = 1.0 / LOOP_FADE_SECONDS;
         for voice in &mut self.voices {
             let Some(key) = voice.key else { continue };
             match self.loops.get(key) {
-                Some(spec) if spec.name == voice.name => {
-                    voice.target_level = spec.volume;
-                    voice.fade_per_second = fade;
+                Some(spec) if spec.sound.name == voice.name => {
+                    voice.target_level = spec.sound.volume;
+                    if voice.position.is_some() {
+                        voice.position = spec.follow;
+                    }
                 }
                 _ => {
                     voice.target_level = 0.0;
-                    voice.fade_per_second = fade;
                     voice.key = None;
                 }
             }
@@ -562,13 +603,12 @@ impl AudioEngine {
         started: &mut Vec<VoiceSource>,
         listener: Option<Listener>,
         settings: &AudioSettings,
-        missing: Vec<(&'static str, LoopSpec)>,
+        missing: Vec<(&'static str, ManagedLoop)>,
     ) {
         for (key, spec) in missing {
-            let mut request = SoundRequest::new(Arc::clone(&spec.name));
+            let mut request = SoundRequest::new(spec.sound.name);
             request.looping = true;
-            if let Some(source) = self.start(&request, listener, settings, Some((key, spec.volume)))
-            {
+            if let Some(source) = self.start(&request, listener, settings, Some(key)) {
                 started.push(source);
             }
         }
@@ -613,7 +653,7 @@ impl AudioEngine {
         request: &SoundRequest,
         listener: Option<Listener>,
         settings: &AudioSettings,
-        managed: Option<(&'static str, f32)>,
+        managed: Option<&'static str>,
     ) -> Option<VoiceSource> {
         if self.bank.is_none() {
             self.stats.no_bank += 1;
@@ -663,7 +703,7 @@ impl AudioEngine {
         request: &SoundRequest,
         listener: Option<Listener>,
         settings: &AudioSettings,
-        managed: Option<(&'static str, f32)>,
+        managed: Option<&'static str>,
         roll: [f32; START_ROLLS],
     ) -> Option<VoiceSource> {
         let bank = self.bank.as_mut()?;
@@ -709,13 +749,15 @@ impl AudioEngine {
             * chosen.pitch.unwrap_or(1.0)
             * request.pitch.sample(roll[3], roll[4]))
         .clamp(0.05, 8.0);
+        // A pending decode can finish several updates after the initial request.
+        let spec = managed.and_then(|key| self.loops.get(key));
+        let position = spec.and_then(|spec| spec.follow).or(request.position);
         let flat = matches!(category, AudioCategory::Music | AudioCategory::Ui);
-        let positional = request.position.is_some() && chosen.is_3d != Some(false) && !flat;
+        let position = position.filter(|_| chosen.is_3d != Some(false) && !flat);
         let rolloff = Rolloff::from_definition(definition.min_distance, definition.max_distance);
         let stream = chosen.stream == Some(true);
         let path = chosen.name.clone();
         let identifier = definition.identifier.clone();
-        let position = positional.then_some(request.position).flatten();
         let mut distance_gain = 1.0;
         if let Some(position) = position {
             let Some(listener) = listener else {
@@ -762,17 +804,23 @@ impl AudioEngine {
                 return None;
             }
         };
+        let (level, target_level, fade_per_second) = match spec {
+            Some(spec) if spec.follow.is_some() => (spec.sound.volume, spec.sound.volume, 0.0),
+            Some(spec) => (0.0, spec.sound.volume, 1.0 / LOOP_FADE_SECONDS),
+            None => (1.0, 1.0, 0.0),
+        };
         let new_priority = priority(category);
         let new_gain = settings.effective(category) * volume * distance_gain;
-        if self.voices.len() >= MAX_VOICES && !self.reserve_voice(new_priority, new_gain) {
+        let admission_gain = if fade_per_second > 0.0 {
+            new_gain
+        } else {
+            new_gain * level
+        };
+        if self.voices.len() >= MAX_VOICES && !self.reserve_voice(new_priority, admission_gain) {
             self.stats.voice_limit += 1;
             return None;
         }
-        let (level, target_level, key) = match managed {
-            Some((key, target)) => (0.0, target, Some(key)),
-            None => (1.0, 1.0, None),
-        };
-        let shared = VoiceShared::new(if managed.is_some() { 0.0 } else { new_gain }, 0.0, pitch);
+        let shared = VoiceShared::new(new_gain * level, 0.0, pitch);
         let source = VoiceSource::new(Arc::clone(&pcm), Arc::clone(&shared), request.looping);
         self.voices.push(Voice {
             shared,
@@ -781,17 +829,13 @@ impl AudioEngine {
             base: volume,
             level,
             target_level,
-            fade_per_second: if managed.is_some() {
-                1.0 / LOOP_FADE_SECONDS
-            } else {
-                0.0
-            },
+            fade_per_second,
             position,
             rolloff,
-            key,
+            key: managed,
             jukebox: request.jukebox,
             priority: new_priority,
-            gain: new_gain,
+            gain: admission_gain,
         });
         self.stats.started += 1;
         bevy::log::trace!(sound = %request.name, audio_seconds = self.clock, "audio voice ready");

@@ -125,7 +125,7 @@
   "water_hole": {"alpha_test":false,"cull":true,"blend":false,"depth_write":true,"disable_color_write":true},
   "witch": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "wither_boss": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
-  "wither_boss_armor": {"alpha_test":true,"cull":false,"blend":true,"depth_write":true,"disable_overlay":true,"additive":true},
+  "wither_boss_armor": {"alpha_test":true,"cull":false,"blend":true,"depth_write":true,"disable_overlay":true,"additive":true,"depth_less_equal":true},
   "wither_skull": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "wolf": {"alpha_test":false,"cull":false,"blend":false,"depth_write":true},
   "xp_bottle": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},

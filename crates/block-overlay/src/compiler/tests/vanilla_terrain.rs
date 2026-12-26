@@ -355,6 +355,49 @@ fn an_untinted_state_does_not_inherit_the_other_states_tint() {
     assert_eq!(material_color(&runtime, 2), pixel);
 }
 
+// A fixed terrain tint reached placed blocks but suppressed both carried rasters.
+#[test]
+fn cube_icons_and_held_faces_inherit_their_terrain_variants_baked_tint() {
+    let base = base();
+    let keys = keys();
+    let pixel = [200, 100, 50, 255];
+    let path = "textures/blocks/wool_colored_white";
+    let view = stack(&[(
+        json!({"texture_data":{"state":{"textures":[
+            {"path":path,"tint_color":"#80ffff"}, path
+        ]}}}),
+        json!({}),
+        vec![(path, pixel)],
+    )]);
+    let compiled = compile(&view, &base, &keys);
+    let world = base.with_block_overlay(2, &compiled.overlay).unwrap();
+    assert!(compiled.overlay.face_overrides.is_empty());
+    for (visual, expected) in [(0, [100, 100, 50, 255]), (1, pixel)] {
+        assert_eq!(material_color(&world, visual + 1), expected);
+        let faces = compiled
+            .vanilla_carried
+            .iter()
+            .find(|route| route.visual == visual)
+            .expect("both variants have carried art")
+            .faces;
+        let sheet =
+            render_model::equipment::blocks::overlay_face_sheet(&compiled.overlay, faces, None)
+                .unwrap();
+        assert!(
+            sheet
+                .rgba8
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|texel| *texel == expected)
+        );
+        let icon = pack_entity_compiler::overlay_cube_icon(&compiled.overlay, faces, None).unwrap();
+        let placed =
+            pack_entity_compiler::world_block_icon(&world, assets::BlockVisualId(visual)).unwrap();
+        assert_eq!(icon, placed);
+    }
+}
+
 #[test]
 fn carried_only_keys_trigger_item_preparation_for_catalog_and_raster_changes() {
     let base = base();

@@ -184,6 +184,7 @@ pub struct BlockEntityFrame {
     /// Maps and texts drawn in the atlas rows below the static ones.
     pub canvases: Arc<[DynamicCanvas]>,
     pub solid: Arc<[BlockEntityVertex]>,
+    pub decal: Arc<[BlockEntityVertex]>,
     pub overlay: Arc<[BlockEntityVertex]>,
     pub crack: Arc<[BlockEntityVertex]>,
     pub portal: Arc<[BlockEntityVertex]>,
@@ -486,6 +487,7 @@ impl BlockEntityScene {
                 Arc::clone(&self.frame.canvases)
             },
             solid: shared_layer(&self.frame.solid, &builder.solid, &mut self.buffers),
+            decal: shared_layer(&self.frame.decal, &builder.decal, &mut self.buffers),
             overlay: shared_layer(&self.frame.overlay, &builder.overlay, &mut self.buffers),
             crack: shared_layer(&self.frame.crack, &builder.crack, &mut self.buffers),
             portal: shared_layer(&self.frame.portal, &builder.portal, &mut self.buffers),
@@ -604,10 +606,164 @@ fn emit_submission(
 mod tests {
     use super::*;
     use crate::block_entity::{
-        MIN_DYNAMIC_ATLAS_WIDTH,
+        BannerLayer, BannerMount, BellAttachment, HeldBlockEntity, MIN_DYNAMIC_ATLAS_WIDTH,
         chest::{ChestModel, ChestPair, ChestVariant},
         mesh::Facing,
     };
+
+    /// Packs single-pixel tiles between transparent gutters, away from the atlas origin.
+    fn colored_scene(tiles: &[(&str, [u8; 4])]) -> BlockEntityScene {
+        let width = MIN_DYNAMIC_ATLAS_WIDTH;
+        let mut pixels = vec![0; width as usize * 2 * 4];
+        let mut placements = Vec::new();
+        for (index, &(name, color)) in tiles.iter().enumerate() {
+            let x = index as u32 * 2 + 1;
+            let start = ((width + x) * 4) as usize;
+            pixels[start..start + 4].copy_from_slice(&color);
+            placements.push(assets::BlockEntityPlacement {
+                name: name.into(),
+                x,
+                y: 1,
+                width: 1,
+                height: 1,
+            });
+        }
+        placements.sort_by(|a, b| a.name.cmp(&b.name));
+        let bytes =
+            assets::encode_block_entity_catalog(b"{}", width, 2, &pixels, &placements).unwrap();
+        let mut scene = BlockEntityScene::default();
+        scene.install_assets(&assets::RuntimeBlockEntityAssets::decode(&bytes).unwrap());
+        scene
+    }
+
+    /// Samples inside a face, away from tile boundaries.
+    fn face_pixel(uvs: impl Iterator<Item = [f32; 2]>, size: [u32; 2], pixels: &[u8]) -> [u8; 4] {
+        let center = uvs.map(glam::Vec2::from).sum::<glam::Vec2>() / 6.0;
+        let [x, y] = (center * glam::Vec2::from(size.map(|v| v as f32)))
+            .as_uvec2()
+            .to_array();
+        let at = ((y * size[0] + x) * 4) as usize;
+        pixels[at..at + 4].try_into().unwrap()
+    }
+
+    /// Checks the material inputs before the lightmap shades the model.
+    fn check_artwork(
+        frame: &BlockEntityFrame,
+        vertices: &[BlockEntityVertex],
+        pixel: [u8; 4],
+        tint: [f32; 3],
+    ) {
+        let atlas = frame.atlas.as_ref().unwrap();
+        assert!(!vertices.is_empty());
+        for face in vertices.chunks(6) {
+            let uvs = face.iter().map(|v| v.uv);
+            assert_eq!(face_pixel(uvs, atlas.size, &atlas.static_rgba8), pixel);
+            for v in face {
+                assert_eq!(v.actor_light, crate::pack_actor_light(0, 0));
+                assert_eq!(v.color[..3], tint);
+                assert!(glam::Vec3::from(v.normal).is_normalized());
+            }
+        }
+    }
+
+    /// Zero light levels still use the environment lightmap and preserve the material tint.
+    fn dark(kind: BlockEntityKind) -> BlockEntitySubmission {
+        BlockEntitySubmission {
+            block: [0; 3],
+            light: BlockEntityLight::Actor { block: 0, sky: 0 },
+            kind,
+        }
+    }
+
+    #[test]
+    fn pale_shulkers_and_bell_keep_their_own_artwork_in_darkness() {
+        use assets::block_entity_geometry::{self as geometry, textures::AtlasTexture};
+        let white = [240, 240, 240, 255];
+        let silver = [150, 150, 140, 255];
+        let gold = [255, 210, 60, 255];
+        let mut scene = colored_scene(&[
+            (&geometry::shulker_texture("white"), white),
+            (&geometry::shulker_texture("silver"), silver),
+            (AtlasTexture::EntityBellBell.path(), gold),
+        ]);
+        for (identifier, pixel) in [
+            ("minecraft:white_shulker_box", white),
+            ("minecraft:light_gray_shulker_box", silver),
+        ] {
+            let color = geometry::shulker_color_from_block_name(identifier).unwrap();
+            let model = ShulkerModel {
+                color,
+                facing: 1,
+                open: 0.0,
+            };
+            let frame = scene.update(
+                SceneClock::default(),
+                &[],
+                &[dark(BlockEntityKind::Shulker(model))],
+            );
+            check_artwork(frame, &frame.solid, pixel, [1.0; 3]);
+            let held = HeldBlockEntity::from_item(identifier).unwrap();
+            let prepared = scene.held_models().unwrap();
+            let (_, model) = prepared
+                .models()
+                .iter()
+                .find(|(kind, _)| *kind == held)
+                .unwrap();
+            let raster = prepared.raster().unwrap();
+            let size = [raster.width, raster.height].map(u32::from);
+            assert!(!model.geometry.vertices.is_empty());
+            for face in model.geometry.vertices.chunks(6) {
+                let uvs = face.iter().map(|v| v.uv);
+                assert_eq!(face_pixel(uvs, size, &raster.rgba8), pixel);
+            }
+        }
+        let bell = BellModel {
+            attachment: BellAttachment::Hanging,
+            ring_direction: 0,
+            seconds_since_ring: f32::INFINITY,
+        };
+        let frame = scene.update(
+            SceneClock::default(),
+            &[],
+            &[dark(BlockEntityKind::Bell(bell))],
+        );
+        check_artwork(frame, &frame.solid, gold, [1.0; 3]);
+    }
+
+    #[test]
+    fn banner_dyes_stay_in_order_on_the_cloth_before_translucent_terrain() {
+        let border = assets::banner::pattern_by_code("bo").unwrap();
+        let flow = assets::banner::pattern_by_code("flw").unwrap();
+        let mut scene = colored_scene(&[
+            (
+                assets::block_entity_geometry::BANNER_TEXTURE.0,
+                [220, 210, 200, 255],
+            ),
+            (border.path, [255, 255, 255, 175]),
+            (flow.path, [128, 128, 128, 255]),
+        ]);
+        let layers = [(border, 1), (flow, 4)].map(|(pattern, dye)| BannerLayer {
+            pattern: pattern.texture,
+            color: assets::banner::color_unit(dye),
+        });
+        let banner = BannerModel {
+            mount: BannerMount::Wall(Facing::North),
+            base: assets::banner::color_unit(15),
+            layers: layers.clone().into(),
+        };
+        let frame = scene.update(
+            SceneClock::default(),
+            &[],
+            &[dark(BlockEntityKind::Banner(banner))],
+        );
+        assert!(
+            frame.overlay.is_empty(),
+            "patterns must precede translucent terrain"
+        );
+        let (first, second) = frame.decal.split_at(frame.decal.len() / 2);
+        check_artwork(frame, first, [220, 210, 200, 175], layers[0].color);
+        check_artwork(frame, second, [220, 210, 200, 128], layers[1].color);
+    }
 
     fn scene_with_chest_and_crack_textures() -> BlockEntityScene {
         let placement =
@@ -743,6 +899,7 @@ mod tests {
         assert_eq!(frame.revision, 0);
         assert!(
             frame.solid.is_empty()
+                && frame.decal.is_empty()
                 && frame.overlay.is_empty()
                 && frame.crack.is_empty()
                 && frame.portal.is_empty()

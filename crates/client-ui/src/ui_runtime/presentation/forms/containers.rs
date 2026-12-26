@@ -409,6 +409,7 @@ impl UiPresentationRuntime {
             size,
             true,
         );
+        self.projections.preparing_inventory = self.engine_inventory_preparation_pending();
     }
 
     /// Requests closed-screen artwork only when its retained preparation sources changed.

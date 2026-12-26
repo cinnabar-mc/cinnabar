@@ -15,7 +15,7 @@ fn review_replacing_a_loop_discards_its_pending_start() {
     );
     engine.pending.push(PendingStart {
         request: SoundRequest::new("loop.a"),
-        managed: Some(("water", 1.0)),
+        managed: Some("water"),
         roll: [0.0; START_ROLLS],
         path: "sounds/loop.a".into(),
         category: AudioCategory::Ambient,
@@ -305,4 +305,35 @@ fn adapted_recording_retains_unread_audio() {
     assert!(previous.next().is_some_and(|v| v > 0.0));
     engine.stop_named("low");
     assert!(previous.by_ref().take(3).count() < 3);
+}
+
+#[test]
+fn world_exit_stops_only_managed_recordings_of_the_same_ui_sound() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("wind", "ui")]);
+    let (mut device, _hardware) = AudioDevice::memory_mixer();
+    let settings = AudioSettings::default();
+    let mut click = device.start_capture();
+    engine.enqueue(SoundRequest::new("wind"));
+    let sources = engine.pump(None, 0.0, &settings);
+    engine.submit_sources(sources, Some(&mut device));
+    let mut world = device.start_capture();
+    engine.set_loop(
+        "wind",
+        Some(LoopSpec {
+            name: "wind".into(),
+            volume: 1.0,
+        }),
+    );
+    let sources = engine.pump(None, 0.1, &settings);
+    assert_eq!(sources.len(), 1);
+    engine.submit_sources(sources, Some(&mut device));
+    device.stop_capture();
+    engine.set_loop("wind", None);
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    assert!(engine.voices.is_empty());
+    engine.stop_world_sounds();
+    assert!(world.next().is_none());
+    assert!(click.next().is_some_and(|sample| sample > 0.0));
 }

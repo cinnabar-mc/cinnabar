@@ -54,6 +54,31 @@ fn pack_preserves_named_geometry_and_engine_version_in_a_wrapped_root() {
 }
 
 #[test]
+fn custom_pack_resolves_mixed_case_members_and_keeps_shared_animation_images_on_reload() {
+    let name = "geometry.import.fixture";
+    let mut skins: Value = serde_json::from_slice(&catalog(name, "textures/body.png")).unwrap();
+    skins["skins"][0]["animations"] = serde_json::json!([
+        {"type":1,"image":"Face.png","frames":2},
+        {"type":2,"image":"face.png","frames":2}
+    ]);
+    let png = strip(64, 1);
+    let bytes = archive(&[
+        ("Pack/Manifest.json", &manifest()),
+        ("Pack/Skins.json", skins.to_string().as_bytes()),
+        ("Pack/Geometry.json", &geometry(name)),
+        ("Pack/Textures/Body.PNG", &png),
+        ("Pack/FACE.PNG", &strip(32, 2)),
+    ]);
+    let entry = parse_skin_pack(&bytes).unwrap().pop().unwrap();
+    assert_eq!(entry.model, SkinModel::Custom);
+    assert_eq!(entry.png, png);
+    let saved = entry.animated_pack.unwrap();
+    let restored = parse_skin_pack(&saved).unwrap().pop().unwrap();
+    assert_eq!(restored.geometry, entry.geometry);
+    assert_eq!(restored.png, png);
+}
+
+#[test]
 fn legacy_geometry_resolves_inheritance_without_changing_its_source() {
     let data = serde_json::json!({"format_version":"1.8.0","geometry.base":{"texturewidth":64,"textureheight":64,"bones":[{"name":"body","cubes":[{"origin":[0,0,0],"size":[8,8,8],"uv":[0,0]}]}]},"geometry.fixture:geometry.base":{"bones":[{"name":"body","cubes":[{"origin":[8,0,0],"size":[8,8,8],"uv":[0,0]}]}]}}).to_string();
     let source = parse_skin_geometry(data.as_bytes(), Some("geometry.fixture")).unwrap();

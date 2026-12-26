@@ -842,8 +842,8 @@ fn changed_diagnostic_rows_warm_both_buffers_before_the_next_unchanged_tick() {
     }
 }
 
-#[test]
-fn touch_menu_and_desktop_binding_toggle_the_same_overlay() {
+/// Runs the overlay without a window or GPU.
+fn overlay_app() -> App {
     let mut app = App::new();
     app.init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Time<Real>>()
@@ -854,6 +854,49 @@ fn touch_menu_and_desktop_binding_toggle_the_same_overlay() {
             client_ui::test_support::mini_engine_presentation(),
         )));
     configure(&mut app);
+    app
+}
+
+/// GL publishes its version in driver_info and the renderer substitutes missing fields.
+#[test]
+fn driver_line_prefers_the_name_then_the_version() {
+    for (driver, info, expected) in [
+        ("Mesa", "4.6", "Mesa"),
+        ("unavailable", "OpenGL ES 3.2", "OpenGL ES 3.2"),
+        ("", "OpenGL 4.6", "OpenGL 4.6"),
+        ("unavailable", "unavailable", "unavailable"),
+        ("", "", "unavailable"),
+    ] {
+        let mut app = overlay_app();
+        let graphics = VisibilityDiagnostics::default();
+        graphics.publish_graphics_adapter(render_model::GraphicsAdapterMetadata {
+            driver: driver.into(),
+            driver_info: info.into(),
+            ..Default::default()
+        });
+        app.insert_resource(graphics);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::F3);
+        app.update();
+        let lines = app
+            .world()
+            .resource::<UiPresentationResource>()
+            .debug_lines()
+            .unwrap();
+        assert_eq!(
+            lines
+                .right
+                .iter()
+                .find_map(|line| line.strip_prefix("Driver: ")),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn touch_menu_and_desktop_binding_toggle_the_same_overlay() {
+    let mut app = overlay_app();
     app.world_mut()
         .resource_mut::<UiPresentationResource>()
         .request_touch_debug_toggle();

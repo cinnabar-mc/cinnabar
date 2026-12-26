@@ -10,9 +10,11 @@ use crate::ui::{
     MAX_UI_TEXTURE_SIDE, UiRenderRejectReason,
 };
 
+mod budget;
 mod glyph_sheets;
 mod mipmaps;
 mod server_images;
+use budget::{fixed_budget_bytes, menu_art_budget};
 use mipmaps::{UiMip, storage_bytes};
 pub use server_images::{
     UI_SERVER_IMAGE_BYTES, UI_SERVER_IMAGE_GROUPS, UI_SERVER_IMAGE_PAGES, UI_SERVER_IMAGE_SIDE,
@@ -88,6 +90,7 @@ pub const MAX_UI_ART_PAGES: usize = 2;
 pub const UI_ART_PAGE_SIDE: u32 = 1024;
 /// Original-resolution UI images occupy independent, bounded logical slots.
 pub const UI_NATIVE_SHEET_PAGE_OFFSET: usize = MAX_UI_DYNAMIC_PAGES + MAX_UI_ART_PAGES;
+const UI_ART_SLOTS: std::ops::Range<usize> = MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET;
 pub const MAX_UI_NATIVE_SHEET_PAGES: usize = 8;
 /// Dedicated slots for server images the shared server pages cannot hold.
 pub const UI_SERVER_IMAGE_PAGE_OFFSET: usize =
@@ -546,6 +549,7 @@ pub struct UiTextureCatalog {
     plan: UiTexturePlan,
     /// `plan` with blank trailing pages sharing a layer: what the GPU allocates.
     resident: UiTexturePlan,
+    menu_art_reservation: usize, // Largest full-size allowance admitted for these slots.
     dynamic_start: usize,
     identity: [u8; 32],
     static_identity: [u8; 32],
@@ -557,6 +561,7 @@ impl PartialEq for UiTextureCatalog {
         self.identity == other.identity
             && self.static_identity == other.static_identity
             && self.plan == other.plan
+            && self.menu_art_reservation == other.menu_art_reservation
             && self.dynamic_start == other.dynamic_start
     }
 }
@@ -577,6 +582,16 @@ impl UiTextureCatalog {
         dynamic_start: usize,
         source_identity: [u8; 32],
     ) -> Result<Self, UiRenderRejectReason> {
+        Self::with_menu_art_reservation(pages, dynamic_start, source_identity, 0)
+    }
+
+    /// Admits a catalog while preserving capacity for previously admitted menu art.
+    fn with_menu_art_reservation(
+        pages: Vec<UiTexturePage>,
+        dynamic_start: usize,
+        source_identity: [u8; 32],
+        previous_reservation: usize,
+    ) -> Result<Self, UiRenderRejectReason> {
         if dynamic_start > pages.len()
             || pages.is_empty()
             || pages.len() > MAX_UI_TEXTURE_PAGES as usize
@@ -584,20 +599,9 @@ impl UiTextureCatalog {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
         let dynamic = &pages[dynamic_start..];
-        let art = dynamic
+        if pages[..dynamic_start]
             .iter()
-            .enumerate()
-            .filter(|(offset, page)| {
-                (MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET).contains(offset)
-                    && page.dimensions == [UI_ART_PAGE_SIDE; 2]
-            })
-            .count();
-        let small = dynamic.len().min(UI_NATIVE_SHEET_PAGE_OFFSET) - art;
-        if small > MAX_UI_DYNAMIC_PAGES
-            || art > MAX_UI_ART_PAGES
-            || pages[..dynamic_start]
-                .iter()
-                .any(UiTexturePage::is_glyph_sheet)
+            .any(UiTexturePage::is_glyph_sheet)
             || dynamic
                 .iter()
                 .enumerate()
@@ -639,12 +643,27 @@ impl UiTextureCatalog {
             })
             .collect::<Vec<_>>();
         let plan = UiTexturePlan::with_levels(&planned)?;
-        let fixed_bytes = fixed_budget_bytes(&pages, dynamic_start);
-        if fixed_bytes > MAX_UI_FIXED_TEXTURE_BYTES {
-            return Err(UiRenderRejectReason::TextureByteLimitExceeded {
-                actual: fixed_bytes,
-                limit: MAX_UI_FIXED_TEXTURE_BYTES,
-            });
+        let mut menu_art_bytes = 0;
+        let mut full_menu_art_bytes = 0;
+        let through_menu = dynamic.iter().take(UI_ART_SLOTS.end);
+        for page in through_menu.skip(UI_ART_SLOTS.start) {
+            menu_art_bytes += page.byte_len();
+            full_menu_art_bytes += menu_art_budget(page);
+        }
+        let menu_art_reservation = full_menu_art_bytes.max(previous_reservation);
+        for (actual, limit) in [
+            (
+                fixed_budget_bytes(&pages, dynamic_start, menu_art_reservation),
+                MAX_UI_FIXED_TEXTURE_BYTES,
+            ),
+            (
+                plan.bytes() - menu_art_bytes + menu_art_reservation,
+                MAX_UI_TEXTURE_BYTES,
+            ),
+        ] {
+            if actual > limit {
+                return Err(UiRenderRejectReason::TextureByteLimitExceeded { actual, limit });
+            }
         }
         let mut all = Sha256::new();
         let mut static_pages = Sha256::new();
@@ -677,11 +696,28 @@ impl UiTextureCatalog {
             pages: pages.into(),
             plan,
             resident,
+            menu_art_reservation,
             dynamic_start,
             identity: all.finalize().into(),
             static_identity: static_pages.finalize().into(),
             source_identity,
         })
+    }
+
+    /// Replaces the static prefix while keeping the dynamic pages and their menu allowance.
+    pub fn replace_static(
+        &self,
+        mut pages: Vec<UiTexturePage>,
+        source_identity: [u8; 32],
+    ) -> Result<Self, UiRenderRejectReason> {
+        let dynamic_start = pages.len();
+        pages.extend_from_slice(&self.pages[self.dynamic_start..]);
+        Self::with_menu_art_reservation(
+            pages,
+            dynamic_start,
+            source_identity,
+            self.menu_art_reservation,
+        )
     }
 
     pub fn replace_dynamic(
@@ -701,7 +737,12 @@ impl UiTextureCatalog {
         }
         let mut pages = self.pages[..self.dynamic_start].to_vec();
         pages.extend(replacement);
-        Self::with_source_identity(pages, self.dynamic_start, self.source_identity)
+        Self::with_menu_art_reservation(
+            pages,
+            self.dynamic_start,
+            self.source_identity,
+            self.menu_art_reservation,
+        )
     }
     pub fn pages(&self) -> &[UiTexturePage] {
         &self.pages
@@ -714,10 +755,9 @@ impl UiTextureCatalog {
     pub fn resident_plan(&self) -> &UiTexturePlan {
         &self.resident
     }
-    /// Native slots are charged at their blank extent; only their growth uses reserved capacity.
-    /// Server image slots are all growth, so they never take room from static artwork.
+    /// Fixed storage includes the largest full-size menu allowance admitted for these slots.
     pub fn fixed_budget_bytes(&self) -> usize {
-        fixed_budget_bytes(&self.pages, self.dynamic_start)
+        fixed_budget_bytes(&self.pages, self.dynamic_start, self.menu_art_reservation)
     }
     pub const fn identity(&self) -> [u8; 32] {
         self.identity
@@ -730,26 +770,9 @@ impl UiTextureCatalog {
     }
 }
 
-fn fixed_budget_bytes(pages: &[UiTexturePage], dynamic_start: usize) -> usize {
-    let blank = UI_DYNAMIC_PAGE_SIDE as usize
-        * UI_DYNAMIC_PAGE_SIDE as usize
-        * UiTextureFormat::Rgba8.bytes_per_texel();
-    pages
-        .iter()
-        .enumerate()
-        .map(|(index, page)| match index.checked_sub(dynamic_start) {
-            Some(offset) if UI_SERVER_IMAGE_SLOTS.contains(&offset) => 0,
-            Some(offset) if offset != UI_LOCAL_FONT_PAGE_OFFSET && is_resizable_slot(offset) => {
-                blank
-            }
-            _ => page.byte_len(),
-        })
-        .sum()
-}
-
 /// Original sources can resize within reserved capacity without changing logical slots.
 fn is_resizable_slot(offset: usize) -> bool {
-    offset >= UI_NATIVE_SHEET_PAGE_OFFSET
+    offset >= MAX_UI_DYNAMIC_PAGES
         || offset == UI_LOCAL_FONT_PAGE_OFFSET
         || UI_SESSION_MODEL_PAGES.contains(&offset)
         || offset == UI_PARTICLE_PAGE_OFFSET
@@ -763,6 +786,10 @@ fn valid_dynamic_dimensions(
     [width, height]: [u32; 2],
     format: UiTextureFormat,
 ) -> bool {
+    if UI_ART_SLOTS.contains(&offset) {
+        return [width, height] == [server_images::EMPTY_SIDE; 2]
+            || (width == UI_ART_PAGE_SIDE && (1..=UI_ART_PAGE_SIDE).contains(&height));
+    }
     if UI_SERVER_IMAGE_SLOTS.contains(&offset) {
         return format == UiTextureFormat::Rgba8
             && server_images::valid_dimensions(
