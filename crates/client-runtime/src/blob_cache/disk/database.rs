@@ -1,7 +1,7 @@
 use super::*;
 use anyhow::{Context, Result};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 pub(super) const BLOBS: TableDefinition<u64, &[u8]> = TableDefinition::new("blobs-v1");
 // Length and a persisted logical access timestamp; survives wall-clock changes and restarts.
@@ -18,6 +18,7 @@ pub(super) struct Entry {
 pub(super) struct Store {
     pub(super) db: Database,
     pub(super) index: HashMap<u64, Entry>,
+    pub(super) ages: BTreeSet<(u64, u64)>, // Access stamp, then hash for ties.
     cap: u64,
     pub(super) bytes: u64,
 }
@@ -37,6 +38,7 @@ impl Store {
         let mut store = Self {
             db,
             index: HashMap::new(),
+            ages: BTreeSet::new(),
             cap,
             bytes: 0,
         };
@@ -53,14 +55,23 @@ impl Store {
                 bytes <= protocol::MAX_CLIENT_BLOB_RECONSTRUCTED_BYTES as u64,
                 "blob cache entry exceeds its body limit"
             );
-            store.bytes = store.bytes.saturating_add(bytes + RECORD_BYTES);
-            store.index.insert(hash.value(), Entry { bytes, stamp });
+            store.record(hash.value(), Entry { bytes, stamp });
         }
         drop(access);
         drop(read);
         // Reapply current limits when opening a store written under a different configuration.
         store.flush(HashMap::new(), HashMap::new())?;
         Ok(store)
+    }
+
+    /// Replaces the previous age and charge together, including on a rewrite.
+    fn record(&mut self, hash: u64, entry: Entry) {
+        if let Some(old) = self.index.insert(hash, entry) {
+            self.ages.remove(&(old.stamp, hash));
+            self.bytes -= old.bytes + RECORD_BYTES;
+        }
+        self.ages.insert((entry.stamp, hash));
+        self.bytes += entry.bytes + RECORD_BYTES;
     }
 
     /// Reads one bounded body; hash validation and memory admission happen outside the database.
@@ -86,7 +97,8 @@ impl Store {
         write.open_table(ACCESS)?.remove(hash)?;
         write.commit()?;
         if let Some(entry) = self.index.remove(&hash) {
-            self.bytes = self.bytes.saturating_sub(entry.bytes + RECORD_BYTES);
+            self.ages.remove(&(entry.stamp, hash));
+            self.bytes -= entry.bytes + RECORD_BYTES;
         }
         Ok(())
     }
@@ -106,41 +118,31 @@ impl Store {
                 if payload.len() as u64 + RECORD_BYTES > self.cap / 4 {
                     continue;
                 }
-                if let Some(entry) = self.index.remove(&hash) {
-                    self.bytes -= entry.bytes + RECORD_BYTES;
-                }
                 let entry = Entry {
                     bytes: payload.len() as u64,
                     stamp,
                 };
                 blobs.insert(hash, payload.as_ref())?;
                 access.insert(hash, (entry.bytes, entry.stamp))?;
-                self.bytes += entry.bytes + RECORD_BYTES;
-                self.index.insert(hash, entry);
+                self.record(hash, entry);
             }
             for (hash, stamp) in touches {
-                if let Some(entry) = self.index.get_mut(&hash) {
-                    entry.stamp = entry.stamp.max(stamp);
-                    access.insert(hash, (entry.bytes, entry.stamp))?;
+                if let Some(entry) = self.index.get_mut(&hash)
+                    && stamp > entry.stamp
+                {
+                    access.insert(hash, (entry.bytes, stamp))?;
+                    self.ages.remove(&(entry.stamp, hash));
+                    self.ages.insert((stamp, hash));
+                    entry.stamp = stamp;
                 }
             }
-            if self.bytes > self.cap / 4 || self.index.len() > MAX_DISK_ENTRIES {
-                let mut victims = self
-                    .index
-                    .iter()
-                    .map(|(&hash, entry)| (entry.stamp, hash))
-                    .collect::<Vec<_>>();
-                victims.sort_unstable();
-                for (_, hash) in victims {
-                    if self.bytes <= self.cap / 4 && self.index.len() <= MAX_DISK_ENTRIES {
-                        break;
-                    }
-                    let entry = self.index.remove(&hash).expect("selected victim");
-                    self.bytes -= entry.bytes + RECORD_BYTES;
-                    blobs.remove(hash)?;
-                    access.remove(hash)?;
-                    evicted.push(hash);
-                }
+            while self.bytes > self.cap / 4 || self.index.len() > MAX_DISK_ENTRIES {
+                let (_, hash) = self.ages.pop_first().expect("nonempty blob cache");
+                let entry = self.index.remove(&hash).expect("selected victim");
+                self.bytes -= entry.bytes + RECORD_BYTES;
+                blobs.remove(hash)?;
+                access.remove(hash)?;
+                evicted.push(hash);
             }
         }
         write.commit()?;

@@ -33,15 +33,9 @@ fn service(
     shared: &Shared,
 ) -> Result<()> {
     let mut store = Store::open(path, cap)?;
-    let mut warm = store
-        .index
-        .iter()
-        .map(|(&hash, entry)| (entry.stamp, hash, entry.bytes))
-        .collect::<Vec<_>>();
-    warm.sort_unstable();
     {
         let mut mailbox = shared.mailbox.lock().unwrap_or_else(|e| e.into_inner());
-        let previous = warm.last().map_or(0, |entry| entry.0);
+        let previous = store.ages.last().map_or(0, |entry| entry.0);
         mailbox.clock = mailbox.clock.saturating_add(previous);
         for (_, stamp) in mailbox.writes.values_mut() {
             *stamp = stamp.saturating_add(previous)
@@ -54,19 +48,20 @@ fn service(
     }
     let mut warm_bytes = 0u64;
     let mut selected = Vec::new();
-    for entry in warm.into_iter().rev() {
+    for &(_, hash) in store.ages.iter().rev() {
         if selected.len() >= protocol::MAX_CLIENT_BLOB_CACHE_ENTRIES / 2 {
             break;
         }
-        if warm_bytes.saturating_add(entry.2) <= limits.trim_floor_bytes as u64 {
-            warm_bytes += entry.2;
-            selected.push(entry);
+        let bytes = store.index[&hash].bytes;
+        if warm_bytes.saturating_add(bytes) <= limits.trim_floor_bytes as u64 {
+            warm_bytes += bytes;
+            selected.push(hash);
         }
     }
     let mut last_flush = Instant::now();
     // Admit older selected bodies first, so the memory LRU retains the newest bodies longest.
     // Once a join starts demand reads, stop warming to avoid evicting its requested working set.
-    while let Some((_, hash, _)) = selected.pop() {
+    while let Some(hash) = selected.pop() {
         if service_reads(&mut store, cache, shared)? {
             break;
         }
