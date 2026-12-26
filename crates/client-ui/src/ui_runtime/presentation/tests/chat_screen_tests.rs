@@ -342,9 +342,15 @@ fn open_chat_draws_the_java_line_with_history_and_the_hud() {
 /// move, and an empty draft still shows one.
 #[test]
 fn the_chat_caret_crosses_arabic_without_moving_the_draft() {
-    let Some(mut presentation) =
-        engine_presentation_with(super::super::forms::pack_harness::font())
-    else {
+    let font = super::super::forms::pack_harness::font();
+    // Without its carrier the harness falls back to a fixture font that has no letters.
+    if font.glyph_source('H').is_none() {
+        eprintln!(
+            "skipping the_chat_caret_crosses_arabic_without_moving_the_draft: missing local font carrier; make assets"
+        );
+        return;
+    }
+    let Some(mut presentation) = engine_presentation_with(font) else {
         eprintln!(
             "skipping the_chat_caret_crosses_arabic_without_moving_the_draft: missing local UI carrier; make assets"
         );

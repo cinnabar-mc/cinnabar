@@ -203,9 +203,10 @@ pub(super) fn shape_characters(
         }
         // Lam-alef is a mandatory ligature: it replaces the pair before the
         // lam's own contextual form is considered. It never forms across a
-        // style change (the ligature has one color) or when the alef variant
-        // joins onward — U+0649 is dual-joining, so ل + ى + letter stays
-        // cursive instead of ligating.
+        // style change (the ligature has one color), around anything but marks
+        // drawn over the lam (one glyph cannot surround another's cell), or
+        // when the alef variant joins onward — U+0649 is dual-joining, so
+        // ل + ى + letter stays cursive instead of ligating.
         if characters[index] == '\u{0644}'
             && context.joins_next(index)
             && let Some((follow, forms)) = context.lam_alef_follow(index)
@@ -213,6 +214,9 @@ pub(super) fn shape_characters(
             && styles[index..=follow]
                 .iter()
                 .all(|&style| style == styles[index])
+            && characters[index + 1..follow]
+                .iter()
+                .all(|&mark| is_arabic_mark(mark) && font.glyph_source(mark).is_some())
         {
             let slot = usize::from(context.joins_prev(index));
             if let Some(ligature) = resolvable(font, forms[slot]) {

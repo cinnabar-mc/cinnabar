@@ -360,7 +360,7 @@ impl ChatScreen {
         self.hover_hits.clear();
         let model = json_ui::FormModel::Modal(json_ui::ModalForm {
             title: "Open link?".to_owned(),
-            body: url.clone(),
+            body: literal_label(url),
             button1: "Open".to_owned(),
             button2: "Cancel".to_owned(),
         });
@@ -754,6 +754,11 @@ fn suggestion_row_text(
     }
     row.push_str("§r");
     row
+}
+
+/// `text` escaped so a localized label draws it exactly: localizing drops a lone `%`.
+fn literal_label(text: &str) -> String {
+    text.replace('%', "%%")
 }
 
 fn chat_hit(region: &HitRegion) -> Option<ChatHit> {

@@ -393,6 +393,44 @@ fn a_lam_alef_ligature_keeps_the_boundary_between_its_letters() {
     assert_eq!([boxed[0], boxed[2]], [0, CELL / 2]);
 }
 
+/// A mark in a cell of its own keeps lam and alef two glyphs, so the alef is not lost behind it.
+#[test]
+fn only_marks_over_the_lam_leave_a_lam_alef_ligature_whole() {
+    let font = font(&format!("{LETTERS}{FORMS}"));
+    let text = "ل\u{301}ا";
+    let layout = label(text, &font, 80);
+    assert_eq!(resolved(&layout), ['\u{fe8e}', '\u{301}', '\u{fedf}']);
+    assert_eq!(columns(&layout, text, &[0, 2, 4, 6]), [3, 2, 1, 0]);
+    assert_eq!(walk(text, 0, true, Some(&layout)), [0, 2, 4, 6]);
+    assert_eq!(spans(&layout, text, 4..6), [[0, 1]]);
+    let text = "ل\u{64e}ا";
+    let layout = label(text, &font, 80);
+    assert_eq!(resolved(&layout), ['\u{64e}', '\u{fefb}']);
+    let carets = layout.carets(text);
+    assert_eq!(
+        [0, 4, 6].map(|byte| carets.stop(byte).x_64),
+        [CELL, CELL / 2, 0]
+    );
+}
+
+/// An invisible left-to-right mark draws nothing, but the Arabic words around it stay in the
+/// order a Latin line reads them, each with all of its caret places.
+#[test]
+fn an_invisible_mark_still_parts_the_runs_around_it() {
+    let text = "x اب\u{200e}تم";
+    let layout = letters(text);
+    let left_to_right = ['x', ' ', 'ب', 'ا', 'م', 'ت'];
+    assert_eq!(resolved(&layout), left_to_right);
+    let visited = walk(text, 0, false, Some(&layout));
+    assert_eq!(visited, [0, 1, 6, 4, 2, 13, 11, 9]);
+    // Bytes 2 and 13, the end, meet between the two words.
+    assert_eq!(columns(&layout, text, &visited), [0, 1, 2, 3, 4, 4, 5, 6]);
+    assert_eq!(visited, walk(text, 0, false, None));
+    assert_eq!(spans(&layout, text, 4..11), [[2, 3], [5, 6]]);
+    assert_eq!(spans(&layout, text, 2..13), [[2, 6]]);
+    assert!(spans(&layout, text, 6..9).is_empty());
+}
+
 /// Brackets around Arabic open on the right and close on the left.
 #[test]
 fn right_to_left_runs_mirror_their_brackets() {

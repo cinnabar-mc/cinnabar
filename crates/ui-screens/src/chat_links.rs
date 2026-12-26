@@ -78,6 +78,12 @@ fn targets(text: &str) -> Vec<Target> {
         {
             continue;
         }
+        // The confirmation shows the address the launcher opens, so nothing in it may reorder.
+        let url = if ui::may_be_bidirectional(&url) {
+            String::from(parsed)
+        } else {
+            url
+        };
         found.push(Target {
             chars: plain[..start].chars().count()..plain[..start + candidate.len()].chars().count(),
             url,
@@ -226,6 +232,31 @@ mod tests {
         );
         assert!(targets("https://user:password@example.com http:/// https://").is_empty());
     }
+
+    /// A direction control or right-to-left letter would show another address than the one opened.
+    #[test]
+    fn web_targets_encode_text_that_could_reorder() {
+        for (link, url) in [
+            (
+                "https://example.com/\u{202e}gpj.exe",
+                "https://example.com/%E2%80%AEgpj.exe",
+            ),
+            (
+                "example.com/\u{627}/1?\u{2067}2",
+                "https://example.com/%D8%A7/1?%E2%81%A72",
+            ),
+            (
+                "https://example.com/caf\u{e9}",
+                "https://example.com/caf\u{e9}",
+            ),
+        ] {
+            let found = targets(link);
+            assert_eq!(found.len(), 1, "{link:?}");
+            assert_eq!(found[0].url, url);
+            assert_eq!(found[0].chars, 0..link.chars().count());
+        }
+    }
+
     #[test]
     fn multiple_links_hit_their_own_glyphs_and_wrapped_links_keep_one_target() {
         let font = ui_engine::test_support::fixture_font();

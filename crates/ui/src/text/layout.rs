@@ -573,9 +573,12 @@ impl Lines<'_> {
             return Ok(());
         };
         let start = self.line_start;
-        let Some(order) = bidi::visual_order(&item_levels(levels, &self.marks[start..])) else {
+        let items = line_items(levels, &self.marks[start..]);
+        let line: Vec<unicode_bidi::Level> = items.iter().map(|&(level, _)| level).collect();
+        let Some(order) = bidi::visual_order(&line) else {
             return Ok(());
         };
+        let order: Vec<usize> = order.into_iter().filter_map(|at| items[at].1).collect();
         if order.is_sorted() {
             return Ok(());
         }
@@ -708,10 +711,14 @@ impl Lines<'_> {
     }
 }
 
-/// The resolved BiDi level of each glyph on a line. Generated glyphs take the level of the one
-/// before them, so a trailing `...` lands at the visual end of an RTL line, and attached marks
-/// take their letter's, so reordering never parts them.
-fn item_levels(levels: &[unicode_bidi::Level], marks: &[Mark]) -> Vec<unicode_bidi::Level> {
+/// The resolved BiDi level and index of each glyph on a line. Generated glyphs take the level of
+/// the one before them, so a trailing `...` lands at the visual end of an RTL line, and attached
+/// marks take their letter's, so reordering never parts them. Characters skipped before a glyph
+/// add the lowest of their levels without an index: they draw nothing but still part two runs.
+fn line_items(
+    levels: &[unicode_bidi::Level],
+    marks: &[Mark],
+) -> Vec<(unicode_bidi::Level, Option<usize>)> {
     let own = |mark: &Mark| {
         (!mark.attached)
             .then(|| levels.get(mark.source).copied())
@@ -721,13 +728,19 @@ fn item_levels(levels: &[unicode_bidi::Level], marks: &[Mark]) -> Vec<unicode_bi
         .iter()
         .find_map(own)
         .unwrap_or_else(unicode_bidi::Level::ltr);
-    marks
-        .iter()
-        .map(|mark| {
-            carried = own(mark).unwrap_or(carried);
-            carried
-        })
-        .collect()
+    let mut items = Vec::with_capacity(marks.len());
+    // The character after the last glyph's; none is skipped before the line's first.
+    let mut next = usize::MAX;
+    for (index, mark) in marks.iter().enumerate() {
+        let skipped = levels.get(next..mark.source).filter(|_| !mark.attached);
+        if let Some(&lowest) = skipped.and_then(|skipped| skipped.iter().min()) {
+            items.push((lowest, None));
+        }
+        carried = own(mark).unwrap_or(carried);
+        items.push((carried, Some(index)));
+        next = mark.source.saturating_add(1);
+    }
+    items
 }
 
 /// How far right a mark's ink moves to centre on `base`'s, or on its pen cell when it has none.

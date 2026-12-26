@@ -1,9 +1,10 @@
 //! The one map between logical caret boundaries and visual positions.
 //!
-//! A line is a row of cells: a character with the marks drawn over it, or half of a lam-alef
-//! ligature. Its text's embedding levels order the cells, and a boundary between two cells takes
-//! the edge of the one at the higher level, so every visual gap holds exactly one boundary.
-//! Caret painting, stepping, hit-testing and selection boxes all read these rows.
+//! A line is a row of cells: a character with the marks drawn over it, half of a lam-alef
+//! ligature, or invisible characters that part the runs around them. Its text's embedding levels
+//! order the cells, and a boundary between two cells takes the edge of the one at the higher
+//! level, so every visual gap holds exactly one boundary. Caret painting, stepping, hit-testing
+//! and selection boxes all read these rows.
 
 use std::{cmp::Reverse, ops::Range};
 
@@ -20,7 +21,8 @@ struct Cell {
     /// Source bytes from its first character's start to its last one's end.
     bytes: [usize; 2],
     level: Level,
-    /// Left and right edges in output 1/64 pixels; zero before a layout places them.
+    /// Left and right edges in output 1/64 pixels; zero before a layout places them, and for
+    /// invisible characters, whose neighbours' edges place every caret.
     edges_64: [i32; 2],
 }
 
@@ -118,6 +120,8 @@ fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
     let mut current = row(0, 0, false);
     // Whether the last cell is a ligature whose alef has not come up yet.
     let mut ligature = false;
+    // The invisible characters since the last cell, at the lowest of their levels.
+    let mut unseen: Option<Cell> = None;
     for (index, &character) in characters.iter().enumerate() {
         let start = index.checked_sub(1).map_or(0, |before| ends[before]);
         let end = ends[index];
@@ -128,14 +132,24 @@ fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
             ligature = false;
             continue;
         }
+        let bytes = [end - character.len_utf8(), end];
+        let level = levels
+            .as_ref()
+            .map_or_else(Level::ltr, |levels| levels[index]);
         if invisible::is_invisible(character) {
+            let cell = unseen.get_or_insert(Cell {
+                bytes,
+                level,
+                edges_64: [0; 2],
+            });
+            cell.bytes[1] = end;
+            cell.level = cell.level.min(level);
             continue;
         }
         if hidden && !current.hidden {
             let next = row(current.line + 1, start, hidden);
             rows.push(std::mem::replace(&mut current, next));
         }
-        let bytes = [end - character.len_utf8(), end];
         let mut attached = shaping::is_arabic_mark(character);
         let mut edges_64 = [0; 2];
         let mut joins_alef = false;
@@ -158,14 +172,19 @@ fn rows(text: &str, layout: Option<&TextLayout>) -> Vec<Row> {
         }
         if let Some(base) = current.cells.last_mut().filter(|_| attached) {
             base.bytes[1] = end;
+            unseen = None;
             continue;
         }
+        // Below both neighbours, invisible characters keep two runs from reordering as one.
+        let separator = unseen.take().filter(|unseen| {
+            let before = current.cells.last();
+            before.is_some_and(|before| unseen.level < before.level.min(level))
+        });
+        current.cells.extend(separator);
         ligature = joins_alef;
         current.cells.push(Cell {
             bytes,
-            level: levels
-                .as_ref()
-                .map_or_else(Level::ltr, |levels| levels[index]),
+            level,
             edges_64,
         });
     }
@@ -257,8 +276,8 @@ impl CaretMap {
         (row, stop.gap)
     }
 
-    /// The caret at `byte`. Bytes inside a formatting code, after an invisible character or
-    /// between a letter and its marks keep the stop before them.
+    /// The caret at `byte`. Bytes inside a formatting code, between a letter and its marks or
+    /// after an invisible character that parts no runs keep the stop before them.
     pub fn stop(&self, byte: usize) -> CaretStop {
         let after = self.stops.partition_point(|stop| stop.byte <= byte);
         self.stops[after.saturating_sub(1)]
@@ -330,6 +349,10 @@ impl TextLayout {
                     edges_64: [left, right],
                     ..
                 } = row.cells[cell];
+                // Invisible characters cover nothing and leave the box around them whole.
+                if left == right {
+                    continue;
+                }
                 if start < bytes.end && end > bytes.start {
                     run = Some(
                         run.map_or([left, right], |[from, to]| [from.min(left), to.max(right)]),
