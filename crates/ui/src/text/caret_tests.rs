@@ -242,17 +242,29 @@ fn steps_stay_on_the_painted_line_of_a_wrapped_run() {
 }
 
 #[test]
-fn japanese_wraps_keep_punctuation_and_source_boundaries() {
+fn japanese_words_that_fit_move_whole_to_the_next_line() {
+    for (first, second, cells) in [("レベル", "日本語", 5), ("Hello", "世界です", 8)] {
+        let text = format!("{first} {second}");
+        let layout = label(&text, &font(&text), cells);
+        assert_eq!(layout.line_count(), 2, "{text}");
+        let mut lines = [String::new(), String::new()];
+        for glyph in layout.glyphs() {
+            lines[usize::from(glyph.line)].push(glyph.codepoint);
+        }
+        assert_eq!(lines, [first, second], "{text}");
+        let after = layout.carets(&text).stop(first.len() + 1);
+        assert_eq!((after.line, after.x_64), (1, 0), "{text}");
+    }
+}
+
+#[test]
+fn overlong_japanese_words_use_every_cell_and_keep_source_boundaries() {
     for (first, second) in [
         ("あイカ", "かな"),
-        ("あイ", "字、"),
-        ("カナ", "字。"),
-        ("日本", "語！"),
-        ("かな", "カ？"),
-        ("あイ", "「字」"),
-        ("あイ", "abc"),
-        ("あイ", "キャ"),
-        ("あイ", "カ\u{3099}"),
+        ("あイ字", "、。"),
+        ("日本語", "！？"),
+        ("かな「", "字」"),
+        ("あイキ", "ャク"),
     ] {
         let text = format!("{first}{second}");
         let layout = label(&text, &font(&text), 3);

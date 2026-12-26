@@ -373,9 +373,13 @@ mod tests {
         let width = line_width_design_pixels(text, &font, &mut layouts).unwrap();
         let canvas = rasterize(&spec(text), &font, &mut layouts);
         let rows: Vec<_> = canvas
-            .chunks_exact(TEXT_CELL[0] as usize * 4)
+            .as_chunks::<{ TEXT_CELL[0] as usize * 4 }>()
+            .0
+            .iter()
             .map(|row| {
-                row.chunks_exact(4)
+                row.as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|p| if p[3] == 0 { ' ' } else { '#' })
                     .collect::<String>()
             })

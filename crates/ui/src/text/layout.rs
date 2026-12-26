@@ -80,24 +80,17 @@ pub(super) fn build_layout(
     unreachable!()
 }
 
-/// Keep this many glyphs and resume at this character, skipping a breaking space.
+/// Where a line may break: the space's glyph index and the character after it.
 struct WrapPoint {
     glyphs: usize,
     resume: usize,
 }
 
-/// Kana, ideographs and East Asian punctuation can delimit words without a space.
+/// Kana, ideographs and East Asian punctuation need no hyphen at a forced break.
 fn is_cjk(ch: char) -> bool {
     matches!(ch as u32,
         0x3000..=0x30ff | 0x31f0..=0x31ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff
         | 0xf900..=0xfaff | 0xff01..=0xff9f | 0x20000..=0x2fa1f | 0x30000..=0x3347f)
-}
-
-/// Keep opening brackets with what follows and closing marks and small kana with their base.
-fn japanese_break(left: char, right: char) -> bool {
-    !"「『（［｛〈《【〔｢".contains(left)
-        && !"、。，．！？：；」』）］｝〉》】〕・ー々ゝゞヽヾぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ｡｣､･ｧｨｩｪｫｯｰﾞﾟ".contains(right)
-        && !matches!(right, '\u{3099}' | '\u{309a}' | '\u{31f0}'..='\u{31ff}')
 }
 
 /// A glyph's line extent and pen after it, plus the character it came from.
@@ -520,7 +513,7 @@ impl<'a> Lines<'a> {
                 && index == characters.len()
                 && sources.last() == Some(&request.text.len())
         };
-        let mut last_break: Option<WrapPoint> = None;
+        let mut space: Option<WrapPoint> = None;
         let mut index = 0usize;
         while let Some(&(codepoint, style)) = characters.get(index) {
             let source = index;
@@ -529,7 +522,7 @@ impl<'a> Lines<'a> {
                 if ends_label(index) || !self.break_line(source)? {
                     break;
                 }
-                last_break = None;
+                space = None;
                 continue;
             }
             if invisible::is_invisible(codepoint) {
@@ -552,23 +545,10 @@ impl<'a> Lines<'a> {
                 self.push_mark(glyph, style, base, source)?;
                 continue;
             }
-            let previous = self.glyphs[self.line_start..]
-                .last()
-                .map_or(' ', |g| g.codepoint);
-            let cjk_pair =
-                previous != ' ' && codepoint != ' ' && (is_cjk(previous) || is_cjk(codepoint));
-            if cjk_pair && japanese_break(previous, codepoint) {
-                last_break = Some(WrapPoint {
-                    glyphs: self.glyphs.len(),
-                    resume: source,
-                });
-            }
             let mut candidate = self.candidate(&glyph)?;
             if self.glyphs.len() > self.line_start && self.overflows(&candidate)? {
-                let point = last_break
-                    .take()
-                    .filter(|point| point.glyphs > self.line_start);
-                if codepoint == ' ' && (label || is_cjk(previous)) {
+                let point = space.take().filter(|point| point.glyphs > self.line_start);
+                if label && codepoint == ' ' {
                     // The space goes with the line it overflows, as do a space it doubles and a newline
                     // right behind it in the source, with no formatting code between them.
                     if let Some(point) = point.filter(|point| point.resume == source) {
@@ -583,7 +563,7 @@ impl<'a> Lines<'a> {
                     continue;
                 }
                 if let Some(point) = point {
-                    // Replay any partial word on the next line.
+                    // Drop the space and the partial word; the word restarts the next line.
                     self.truncate(point.glyphs);
                     index = point.resume;
                     if !self.break_line(index)? {
@@ -591,7 +571,9 @@ impl<'a> Lines<'a> {
                     }
                     continue;
                 }
-                if label && !cjk_pair {
+                let cjk_break =
+                    is_cjk(codepoint) || self.glyphs.last().is_some_and(|g| is_cjk(g.codepoint));
+                if label && !cjk_break {
                     let resume = self.chop(source)?;
                     breaks.push(resume);
                     index = resume;
@@ -618,7 +600,7 @@ impl<'a> Lines<'a> {
                 });
             }
             if codepoint == ' ' {
-                last_break = Some(WrapPoint {
+                space = Some(WrapPoint {
                     glyphs: self.glyphs.len(),
                     resume: index,
                 });
