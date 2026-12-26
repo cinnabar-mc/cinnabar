@@ -20,6 +20,7 @@ pub(super) fn hud_model(
     let mode = player_runtime.facts.player_game_mode();
     let mode_allows_hotbar = mode.is_none_or(|mode| mode.shows_hotbar());
     let selected = player_runtime.selected_hotbar_slot();
+    let hide_centered = runtime.server_forms().active().is_some();
     let survival = player_runtime.facts.survival_stats_visible();
     let facts = player_runtime.inventory.ledger().item_facts();
     let mut slot = |stack: Option<&protocol::NetworkItemStack>,
@@ -86,7 +87,7 @@ pub(super) fn hud_model(
         .selected_item_changed_millis()
         .filter(|changed| now.saturating_sub(*changed) < ITEM_NAME_MILLIS)
         .zip(frame.selected_item_name.as_ref())
-        .filter(|_| mode_allows_hotbar && selected.is_some())
+        .filter(|_| mode_allows_hotbar && !hide_centered && selected.is_some())
         .map(|(changed, name)| Timed {
             text: bounded_visible_text(name).to_owned(),
             born: seconds(changed),
@@ -128,7 +129,8 @@ pub(super) fn hud_model(
             .hud()
             .armor()
             .is_some_and(|armor| armor.current() > 0),
-        hotbar_visible: mode_allows_hotbar && selected.is_some(),
+        hide_centered,
+        hotbar_visible: mode_allows_hotbar && !hide_centered && selected.is_some(),
         touch_inventory: false,
         xp_bar: survival && experience.is_some() && frame.mount_jump.is_none() && !locator,
         locator_bar: locator,

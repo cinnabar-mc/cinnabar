@@ -165,6 +165,10 @@ impl SemanticHud {
                 .air()
                 .is_some_and(|air| air.current() < air.maximum());
         let mut changed = replace(&mut model.survival_ui, survival);
+        changed |= replace(
+            &mut model.hide_centered,
+            runtime.server_forms().active().is_some(),
+        );
         let locator = hotbar
             && frame.mount_jump.is_none()
             && frame.locator_view.is_some()
@@ -179,7 +183,7 @@ impl SemanticHud {
         );
         changed |= replace(
             &mut model.hotbar_visible,
-            hotbar && player.selected_hotbar_slot().is_some(),
+            hotbar && !model.hide_centered && player.selected_hotbar_slot().is_some(),
         );
         changed |= replace(
             &mut model.xp_bar,

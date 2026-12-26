@@ -245,6 +245,7 @@ fn submit(presentation: &UiPresentationRuntime, runtime: &mut UiRuntime) {
 fn indexed_scoreboard_pack_survives_apply_switch_remove_at_two_gui_scales() {
     for scale in [1, 2] {
         let mut player = player_state::PlayerState::new(1);
+        player.inventory.set_local_selected_slot(0);
         let mut runtime = session(&mut player);
         let mut presentation = presentation();
         presentation.set_gui_scale_preference(Some(scale));
@@ -274,6 +275,9 @@ fn indexed_scoreboard_pack_survives_apply_switch_remove_at_two_gui_scales() {
                     _ => None,
                 })
                 .collect();
+            for hidden in ["Hotbar row", "Centered row"] {
+                assert!(!labels.contains(&hidden), "form open: {labels:?}");
+            }
             for expected in ["Standings", "Amber", "Birch", "Next round"] {
                 assert!(
                     labels.contains(&expected),
@@ -312,6 +316,16 @@ fn indexed_scoreboard_pack_survives_apply_switch_remove_at_two_gui_scales() {
                 region(&pixels, scale, [150, 10], BACKDROP);
             }
             submit(&presentation, &mut runtime);
+            assert!(runtime.server_forms_mut().advance_form_handoff(1_000));
+            render(&mut presentation, &player, &runtime);
+            for restored in ["Hotbar row", "Centered row"] {
+                assert!(
+                    presentation.hud_draw_nodes().iter().any(
+                        |node| matches!(&node.draw, Draw::Text { text, .. } if text == restored)
+                    ),
+                    "missing {restored} after dismissal at stage {stage}, scale {scale}"
+                );
+            }
         }
     }
 }

@@ -17,6 +17,7 @@ use crate::predicate::Scalar;
 pub struct HudModel {
     pub survival_ui: bool,
     pub armor_visible: bool,
+    pub hide_centered: bool,
     pub hotbar_visible: bool,
     /// Shows inventory access beside the classic hotbar on touch-capable hosts.
     pub touch_inventory: bool,
@@ -339,8 +340,8 @@ fn status_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
     };
     for (name, value) in [
         ("#hud_visible", true),
-        ("#hud_visible_centered", true),
-        ("#hud_visible_centered_gui_elements", true),
+        ("#hud_visible_centered", !model.hide_centered),
+        ("#hud_visible_centered_gui_elements", !model.hide_centered),
         ("#show_survival_ui", model.survival_ui),
         // Older pack HUDs gate both their status rows and hotbar on these names.
         ("#is_not_creative_mode", model.survival_ui),

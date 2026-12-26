@@ -93,6 +93,12 @@ impl Drop for SourceReads {
 }
 
 impl SourceReads {
+    #[cfg(test)]
+    pub(super) fn completion(&self, key: String, source: Source) -> impl FnOnce() + use<> {
+        let sender = self.state.borrow().sender.clone();
+        move || sender.try_send((key, Some(source))).unwrap()
+    }
+
     /// Starts one large entry without reading or decompressing it on the requesting thread.
     pub(super) fn request(
         &self,
