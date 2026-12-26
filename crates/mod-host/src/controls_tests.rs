@@ -867,7 +867,7 @@ fn native_field_input_coalesces_and_retains_modifiers() {
         live,
         navigation_keys,
         ..
-    } = &mut state.controls.panel.as_mut().unwrap().controls[0]
+    } = &mut Arc::make_mut(state.controls.panel.as_mut().unwrap()).controls[0]
     {
         *live = true;
         *navigation_keys = true;
@@ -931,7 +931,7 @@ fn native_field_input_validation_is_transactional() {
     };
     assert!(super::queue_field_events(&mut state, vec![change("a")]).is_err());
     if let ui::mod_panel::Control::Text { live, .. } =
-        &mut state.controls.panel.as_mut().unwrap().controls[0]
+        &mut Arc::make_mut(state.controls.panel.as_mut().unwrap()).controls[0]
     {
         *live = true;
     }
@@ -972,7 +972,9 @@ fn native_field_input_deferred_submits_preserve_retained_values() {
         ..Default::default()
     });
     text_panel(&mut state);
-    if let Control::Text { live, .. } = &mut state.controls.panel.as_mut().unwrap().controls[0] {
+    if let Control::Text { live, .. } =
+        &mut Arc::make_mut(state.controls.panel.as_mut().unwrap()).controls[0]
+    {
         *live = true;
     }
     let text = |value: &str| TextEvent {
@@ -1112,3 +1114,40 @@ fn native_editing_is_granted_and_reports_the_supplied_frame_state() {
 
 #[path = "controls_tests/panel_visibility.rs"]
 mod panel_visibility;
+
+#[test]
+fn frozen_panel_shares_until_an_edit_and_cannot_overwrite_new_input() {
+    let mut native = state(ModGrants {
+        controls: true,
+        ..Default::default()
+    });
+    let (_, baseline) = test_alloc::count(|| native.controls.transaction());
+    text_panel(&mut native);
+    let (retained, allocations) = test_alloc::count(|| native.controls.transaction());
+    assert_eq!(allocations, baseline);
+    drop(retained);
+    let mut guest = native.frame_transaction();
+    assert!(Arc::ptr_eq(
+        native.controls.panel.as_ref().unwrap(),
+        guest.controls.panel.as_ref().unwrap()
+    ));
+    queue_text_events(
+        &mut native,
+        vec![ui::mod_panel::TextEvent {
+            id: "name".into(),
+            value: "Edited".into(),
+        }],
+    )
+    .unwrap();
+    assert!(
+        matches!(&guest.controls.panel.as_ref().unwrap().controls[0],
+        ui::mod_panel::Control::Text { value, .. } if value == "Main")
+    );
+    guest.set_content(panel()).unwrap().unwrap();
+    drop(guest);
+    native.controls.commit();
+    assert!(
+        matches!(&native.controls.panel.as_ref().unwrap().controls[0],
+        ui::mod_panel::Control::Text { value, .. } if value == "Edited")
+    );
+}

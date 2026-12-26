@@ -410,6 +410,26 @@ fn hud() -> ModGrants {
     }
 }
 
+#[test]
+fn observations_require_an_active_reader_for_each_grant() {
+    for enabled in [false, true] {
+        let app = app(
+            &label_guest(""),
+            ModGrants {
+                player_state: enabled,
+                entities: enabled,
+                terrain: enabled,
+                ..hud()
+            },
+        );
+        let runtime = app.world().resource::<ModRuntime>();
+        let readers = super::presentation_facts::Readers::active(&runtime.hosts);
+        assert_eq!(readers.player, enabled);
+        assert_eq!(readers.actors, enabled);
+        assert_eq!(readers.terrain, enabled);
+    }
+}
+
 /// A mod whose label stays the same lets the UI repeat while it keeps running.
 #[test]
 fn an_idle_mod_leaves_the_presentation_unchanged() {

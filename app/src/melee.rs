@@ -19,7 +19,6 @@ pub(crate) mod hover;
 pub(crate) mod ordered;
 mod requested_breaks;
 pub(crate) mod server_swings;
-use crosshair::resolve_crosshair;
 
 use crate::interaction_override::ModInteraction;
 use client_shell::ui_resources::UiRuntimeResource;
@@ -140,13 +139,9 @@ pub(crate) fn prepare_melee(
     }
     target.attack = None;
     target.hover = None;
-    target
-        .frames
-        .publish(&context, movement.position_authority_identity().1);
-    let picked = resolve_crosshair(
+    let picked = target.frames.prepare(
         &player_runtime,
         &context,
-        &target.frames,
         movement.position_authority_identity().1,
     );
     target.prepared = picked.and(identity);

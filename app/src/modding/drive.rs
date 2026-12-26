@@ -21,6 +21,7 @@ pub(super) struct ModObservation<'w, 's> {
         With<client_presentation::camera::FlyCamera>,
     >,
     frame_rate: Local<'s, presentation_facts::FrameRate>,
+    snapshots: Local<'s, presentation_facts::Snapshots>,
     module_observer: Local<'s, module_observations::ModuleObserver>,
     terrain: Local<'s, terrain::TerrainSampling>,
     actor_style: Option<ResMut<'w, client_presentation::actor_publication::ActorPresentationStyle>>,
@@ -67,6 +68,7 @@ pub(super) fn drive_mod(
         mut drawing,
         cameras,
         mut frame_rate,
+        mut snapshots,
         mut module_observer,
         mut terrain,
         mut actor_style,
@@ -231,6 +233,13 @@ pub(super) fn drive_mod(
             host.observe_scroll(mod_host::empty_scroll());
         }
     }
+    // Observe the installed font before any writes in this system share a change tick.
+    let readers = presentation_facts::Readers::active(&extension.hosts);
+    let invisible = if readers.player {
+        Some(snapshots.invisible(&ui, &presentation))
+    } else {
+        None
+    };
     // Taps completed this frame reach their owners before frame callbacks read them.
     let mut taps = Vec::new();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
@@ -263,8 +272,9 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
-    let invisible_effects: Vec<_> = ui.invisible_effects(&presentation).collect();
-    extension.hosts.set_invisible_effects(&invisible_effects);
+    if let Some(invisible) = invisible {
+        extension.hosts.set_invisible_effects(invisible);
+    }
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
             &mut extension,
@@ -291,45 +301,23 @@ pub(super) fn drive_mod(
         .iter()
         .map(|metadata| metadata.registration.clone())
         .collect();
-    let player_state = gameplay.player_state(
-        (0..extension.hosts.host_count()).any(|index| {
-            let host = extension.hosts.host(index);
-            host.is_active() && host.grants().player_state
-        }),
-        &player_runtime,
-        &ui,
-    );
+    let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
     let world_observation = gameplay.world_observation(&ui);
-    let actor_reads = (0..extension.hosts.host_count()).any(|index| {
-        let host = extension.hosts.host(index);
-        host.is_active() && (host.grants().players || host.grants().entities)
-    });
-    let modules = module_observer.capture(
+    let (modules, block_pick) = module_observer.capture(
         &gameplay,
         &ui,
         world_observation.as_ref(),
         &player_runtime,
         Some(&interaction),
-        actor_reads,
+        readers.actors,
     );
-    let chat = if world_observation.is_some() {
-        presentation_facts::chat_snapshot(&ui)
-    } else {
-        Vec::new()
-    };
+    let (chat, sidebar) = snapshots.hud(
+        &ui,
+        &mut presentation,
+        readers.player && world_observation.is_some(),
+    );
     let fps = frame_rate.sample(std::time::Instant::now());
-    // Taking the snapshot writes only the sidebar projection's cache, which a build refreshes too.
-    let sidebar = world_observation
-        .as_ref()
-        .and_then(|_| presentation.bypass_change_detection().sidebar_snapshot(&ui))
-        .map(|(title, rows)| mod_host::SidebarSnapshot {
-            title,
-            rows: rows
-                .into_iter()
-                .map(|(label, score)| mod_host::SidebarRow { label, score })
-                .collect(),
-        });
     terrain.refresh(&mut extension.hosts, &gameplay, world_observation.as_ref());
     let (hud_viewport, hud_elements) = presentation.hud_elements();
     let label_metrics = presentation.label_metrics();
@@ -393,11 +381,12 @@ pub(super) fn drive_mod(
             world_observation: world_observation.as_ref(),
             fps,
             modules: Some(&modules),
-            sidebar: sidebar.as_ref(),
-            chat: &chat,
+            sidebar,
+            chat,
             chat_events: &chat_events,
             gameplay_facts: gameplay.facts(
                 captured && !absorbed,
+                readers.terrain.then_some(block_pick),
                 cameras.single().ok().map(|(camera, _)| camera),
                 world_observation
                     .as_ref()

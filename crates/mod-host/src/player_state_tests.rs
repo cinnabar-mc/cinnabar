@@ -19,6 +19,19 @@ fn split_observations_isolate_timers_and_fence_disconnects() {
         .set_snapshot(Some(input.clone()))
         .unwrap();
     let first = state.read_revisions().unwrap().unwrap().unwrap();
+    let frozen = state.player_state.transaction();
+    assert!(Arc::ptr_eq(
+        frozen.snapshot.as_ref().unwrap(),
+        state.player_state.snapshot.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        frozen.split.equipment.as_ref().unwrap(),
+        state.player_state.split.equipment.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        frozen.split.effects.as_ref().unwrap(),
+        state.player_state.split.effects.as_ref().unwrap()
+    ));
     assert_eq!(
         state.read_equipment().unwrap().unwrap().unwrap().inventory,
         input.inventory

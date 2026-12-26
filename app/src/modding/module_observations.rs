@@ -1,12 +1,11 @@
 //! Session-fenced read-only native facts. Combat records retain evidence, never inferred damage.
-use super::gameplay::GameplayContext;
+use super::gameplay::{BlockPick, GameplayContext, current_target};
 use client_ui::ui_runtime::UiRuntime;
 use mod_host::{
     ActorObservation, ActorObservationBounds, CombatKind, CombatObservation, MotionObservation,
     ObservedActor, VitalsObservation, WorldObservation,
     module_observations::{ModuleObservations, RecordedCombatObservation},
 };
-use simulation_clock::identity::SessionGeneration;
 use std::{
     collections::{BinaryHeap, VecDeque},
     path::{Path, PathBuf},
@@ -23,8 +22,7 @@ pub(super) struct ModuleObserver {
     sequence: u64,
     history: VecDeque<RecordedCombatObservation>,
     ping: PingPoll,
-    /// Every admitted actor's life, reused between frames once mods release it.
-    lives: std::sync::Arc<Vec<mod_host::module_observations::ActorLifeObservation>>,
+    lives: super::actor_lives::Lives,
 }
 
 /// Converts a HUD stat's retained counters back to attribute points, as mods read them.
@@ -46,95 +44,6 @@ fn bounded_text(text: &str) -> String {
         .chars()
         .filter(|character| !character.is_control())
         .collect()
-}
-
-/// Current native ray target, including admitted range and loaded-world line of sight.
-/// Unknown input/ray/block authority stays unknown instead of becoming a target guess.
-pub(super) fn current_target(
-    context: &GameplayContext<'_>,
-    ui: &UiRuntime,
-    interaction: Option<&super::interaction::ModInteraction>,
-) -> Option<Option<u64>> {
-    let origin = context.origin.as_deref()?;
-    let ray = origin.outbound_ray()?;
-    let world = context.world.as_deref()?;
-    let stream = world.stream()?;
-    let movement = context.movement.as_deref()?;
-    let input = context.input.as_deref()?.snapshot()?;
-    let player = context.player.as_deref()?;
-    if !movement.accepts_block_interactions()
-        || !session_world::interaction_authority::ray_is_current(
-            ray,
-            SessionGeneration::new(ui.session_id()),
-            stream,
-        )
-    {
-        return None;
-    }
-    let mode = gameplay::mining::protocol_input_mode(input.input_mode);
-    let caps = player.facts.game_mode_capabilities();
-    let reach = if caps.is_some_and(|caps| caps.creative_reach) {
-        gameplay::mining::creative_reach(mode)
-    } else {
-        gameplay::mining::survival_reach(mode)
-    };
-    let actor_reach = super::interaction::effective_reach(reach, interaction);
-    let attack_reach = super::interaction::effective_reach(
-        caps.map_or(
-            client_world::game_mode_capabilities::SURVIVAL_ATTACK_REACH,
-            |caps| caps.attack_reach,
-        ),
-        interaction,
-    );
-    let selection = gameplay::mining::hand_interaction_selection(player)?;
-    let observed = session_world::interaction_authority::observe_block_ray(
-        origin,
-        ui,
-        world,
-        context.collisions.as_deref()?,
-        selection,
-        player.facts.player_game_mode(),
-        (
-            mode,
-            super::interaction::block_pick_reach(reach, actor_reach),
-            (input.authority_generation, input.frame_sequence),
-            movement.position_authority_identity().1,
-        ),
-    )
-    .ok()?;
-    let ray_origin = ray.origin().to_array();
-    let block_distance = observed.map(|block| block.hit_distance());
-    let aim = context.aim.as_deref()?;
-    let authority = stream.authority();
-    let hit = gameplay::melee::pick_actor_by(
-        authority
-            .pick_candidates()
-            .filter(|actor| match aim.target.map(|target| target.kind) {
-                Some(client_presentation::aim_assist::TargetKind::Actor(lifetime)) => {
-                    actor.runtime_id == lifetime.runtime_id
-                }
-                Some(client_presentation::aim_assist::TargetKind::Block { .. }) => false,
-                None => true,
-            }),
-        |actor| authority.pick_hit_boxes(actor),
-        ray_origin,
-        ray.direction().to_array(),
-        actor_reach,
-    );
-    Some(
-        match gameplay::melee::classify(
-            hit,
-            block_distance,
-            gameplay::melee::TargetRange::new(
-                actor_reach,
-                attack_reach,
-                caps.is_some_and(|caps| caps.creative_reach),
-            ),
-        ) {
-            gameplay::melee::Crosshair::Actor(hit) => Some(hit.runtime_id),
-            _ => None,
-        },
-    )
 }
 
 /// Player origin comes from retained wire pose; other actors use their authored head pivot.
@@ -559,12 +468,12 @@ impl ModuleObserver {
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
         actor_reads: bool,
-    ) -> ModuleObservations {
+    ) -> (ModuleObservations, BlockPick) {
         let Some(world) = world else {
             self.scope = None;
             self.history.clear();
             self.ping.sample(0, 0, None, Instant::now());
-            return ModuleObservations::default();
+            return (ModuleObservations::default(), BlockPick::Fresh);
         };
         let Some(authority) = gameplay
             .world
@@ -572,7 +481,7 @@ impl ModuleObserver {
             .and_then(|world| world.stream())
             .map(|stream| stream.authority())
         else {
-            return ModuleObservations::default();
+            return (ModuleObservations::default(), BlockPick::Fresh);
         };
         let scope = (world.session, world.dimension);
         self.bind_scope(
@@ -625,8 +534,9 @@ impl ModuleObserver {
                 }),
         });
         let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
+        let mut block_pick = BlockPick::Fresh;
         let actors = capture_actors(actor_reads, authority, world, partial, || {
-            current_target(gameplay, ui, interaction)
+            current_target(gameplay, ui, interaction, &mut block_pick)
         });
         if let Some(attack) = gameplay
             .melee
@@ -663,7 +573,7 @@ impl ModuleObserver {
             gameplay.core_socket_directory(),
             Instant::now(),
         );
-        ModuleObservations {
+        let modules = ModuleObservations {
             world_time: gameplay.world_time(world),
             motion,
             vitals,
@@ -671,11 +581,12 @@ impl ModuleObserver {
             actors,
             combat: self.history.iter().cloned().collect(),
             actor_lives: if actor_reads {
-                super::actor_lives::publish(&mut self.lives, Some(authority))
+                self.lives.publish(Some(authority))
             } else {
                 Default::default()
             },
-        }
+        };
+        (modules, block_pick)
     }
 }
 #[cfg(test)]

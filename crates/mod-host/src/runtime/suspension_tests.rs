@@ -373,10 +373,7 @@ fn scheduled_host(
 #[test]
 fn events_coalesce_with_a_bound_independent_of_suspension_duration() {
     let (_directory, mut host, _) = suspended_host();
-    host.instance
-        .store
-        .data_mut()
-        .declared
+    Arc::make_mut(&mut host.instance.store.data_mut().declared)
         .actions
         .insert("edit".into());
     for index in 0..1024 {
@@ -736,10 +733,7 @@ fn screen_text_edits_fence_stale_publication_even_behind_a_lifecycle_event() {
             ..Default::default()
         },
     );
-    host.instance
-        .store
-        .data_mut()
-        .declared
+    Arc::make_mut(&mut host.instance.store.data_mut().declared)
         .actions
         .insert("demo.edit".into());
     host.frame(false).unwrap();
@@ -782,3 +776,18 @@ fn a_suspended_frame_holds_the_gui_scale_until_it_completes() {
 
 #[path = "suspension_tests/drawing.rs"]
 mod drawing;
+
+#[test]
+fn frame_shares_package_and_screen_data_without_restoring_native_changes() {
+    let mut native = State::new(Default::default(), String::new(), Declared::default());
+    Arc::make_mut(&mut native.asset_files).insert("texture".into(), vec![1; 1024]);
+    Arc::make_mut(&mut native.screens).view = Some("initial".into());
+    let guest = native.frame_transaction();
+    assert!(Arc::ptr_eq(&native.asset_files, &guest.asset_files));
+    assert!(Arc::ptr_eq(&native.declared, &guest.declared));
+    assert!(Arc::ptr_eq(&native.screens, &guest.screens));
+    Arc::make_mut(&mut native.screens).view = None;
+    assert_eq!(guest.screens.view.as_deref(), Some("initial"));
+    native.accept_frame(guest, false, false, 0);
+    assert!(native.screens.view.is_none());
+}

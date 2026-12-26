@@ -61,6 +61,7 @@ struct Frame {
     pick_position: Option<[f32; 3]>,
     action_rotation: Option<Quat>,
     position_authority: PositionAuthorityGeneration,
+    completed: bool,
     actors: Vec<FrameActor>,
     index: HashMap<u64, usize, RandomState>,
     boxes: Vec<Observed<([f32; 3], [f32; 3])>>,
@@ -69,8 +70,13 @@ struct Frame {
 }
 
 impl Frame {
-    /// Refreshes a reusable geometry buffer from one coherent published action boundary.
-    fn publish(&mut self, context: &MeleeContext, position_authority: PositionAuthorityGeneration) {
+    /// Retains the action ray independently of the remote actor step.
+    fn publish_ray(
+        &mut self,
+        context: &MeleeContext,
+        position_authority: PositionAuthorityGeneration,
+    ) {
+        self.completed = false;
         self.origin.clone_from(&context.origin);
         self.pick_position = context
             .physics
@@ -85,8 +91,12 @@ impl Frame {
             pick_frame: capture_identity(context),
             ..Default::default()
         });
+    }
+
+    /// Supplies immediate geometry when a pick cannot use a completed frame.
+    fn publish_current_actors(&mut self, context: &MeleeContext) {
         if let Some(stream) = context.client_world.stream() {
-            self.publish_actors(stream, trace);
+            self.publish_actors(stream, context.network.pick_trace().map(AsRef::as_ref));
         } else {
             self.actors.clear();
             self.index.clear();
@@ -162,7 +172,9 @@ impl FrameInputs {
         stream: &chunk_pipeline::WorldStream,
         trace: Option<&protocol::capture::PickTrace>,
     ) {
-        Arc::make_mut(&mut self.current).publish_actors(stream, trace);
+        let current = Arc::make_mut(&mut self.current);
+        current.publish_actors(stream, trace);
+        current.completed = true;
     }
 
     /// Identifies a complete published frame without advancing the two frame buffers.
@@ -170,19 +182,34 @@ impl FrameInputs {
         self.current.position_authority == position && self.current.origin.outbound_ray().is_some()
     }
 
-    /// Publishes the current ray and frame-positioned actor boxes together, reusing storage.
-    pub(super) fn publish(
+    /// A pick using completed geometry needs the new boxes only after remote motion.
+    /// Tracing also consumes packet diagnostics at the early boundary.
+    pub(super) fn prepare(
         &mut self,
+        player: &client_state::PlayerRuntime,
         context: &MeleeContext,
         position_authority: PositionAuthorityGeneration,
-    ) {
+    ) -> Option<ResolvedTarget> {
+        let defer = self.current.completed
+            && self.has_current(position_authority)
+            && context.network.pick_trace().is_none();
         std::mem::swap(&mut self.previous, &mut self.current);
         if Arc::get_mut(&mut self.current).is_none() {
             self.current = Arc::default();
         }
-        Arc::get_mut(&mut self.current)
-            .expect("unshared publication buffer")
-            .publish(context, position_authority);
+        let current = Arc::get_mut(&mut self.current).expect("unshared publication buffer");
+        current.publish_ray(context, position_authority);
+        if !defer {
+            current.publish_current_actors(context);
+        }
+        let picked = resolve_crosshair(player, context, self, position_authority);
+        // A deferred hand can still dispatch ordered input against the current ray.
+        if defer && picked.is_none() {
+            Arc::get_mut(&mut self.current)
+                .expect("unshared publication buffer")
+                .publish_current_actors(context);
+        }
+        picked
     }
 
     /// Captures late actions without advancing the regular two-frame publication history.
@@ -191,7 +218,9 @@ impl FrameInputs {
         context: &MeleeContext,
         position_authority: PositionAuthorityGeneration,
     ) -> CapturedInputs {
-        Arc::make_mut(&mut self.late).publish(context, position_authority);
+        let frame = Arc::make_mut(&mut self.late);
+        frame.publish_ray(context, position_authority);
+        frame.publish_current_actors(context);
         CapturedInputs(Arc::clone(&self.late))
     }
 

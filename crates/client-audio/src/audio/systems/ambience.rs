@@ -2,6 +2,7 @@
 
 use bevy::prelude::{Local, Res, ResMut, Time};
 use sim::PaletteWorld;
+use std::sync::Arc;
 
 use super::super::{
     ambient::{
@@ -18,6 +19,7 @@ pub struct AmbientState {
     mood: IntervalTimer,
     additions: IntervalTimer,
     music: MusicScheduler,
+    ambience: Option<Ambience>,
     /// The biome at the eye's block, re-read only when that block or its terrain changes.
     biome: chunk_pipeline::TerrainSampleCache<[u32; 3], Option<u32>>,
 }
@@ -29,34 +31,57 @@ impl Default for AmbientState {
             mood: IntervalTimer::new(MOOD_INTERVAL),
             additions: IntervalTimer::new(ADDITIONS_INTERVAL),
             music: MusicScheduler::default(),
+            ambience: None,
             biome: Default::default(),
         }
     }
 }
 
-/// Ambience definition prefix for the eye's biome: the biome's own set when the pack defines it.
-fn ambience_prefix(
-    stream: &chunk_pipeline::WorldStream,
+/// Sound names depend on both the world's biome registry and the active sound pack.
+struct Ambience {
     dimension: i32,
     biome: Option<u32>,
-    engine: &AudioEngine,
-) -> Option<String> {
+    definitions: Arc<[protocol::BiomeDefinitionEvent]>,
+    bank: Arc<()>,
+    looping: Arc<str>,
+    mood: Arc<str>,
+    additions: Arc<str>,
+}
+
+/// Keeps one selection, including fallback hits for missing biomes and sounds.
+fn ambience<'a>(
+    cached: &'a mut Option<Ambience>,
+    definitions: &Arc<[protocol::BiomeDefinitionEvent]>,
+    dimension: i32,
+    biome: Option<u32>,
+    bank: &super::super::bank::SoundBank,
+) -> Option<&'a Ambience> {
     let fallback = dimension_ambience(dimension)?;
-    let biome = biome.and_then(|id| {
-        stream
-            .biome_definitions_snapshot()
-            .iter()
-            .find(|definition| u32::from(definition.biome_id.unwrap_or(u16::MAX)) == id)
-            .map(|definition| definition.name.to_string())
-    });
-    let own = biome
-        .map(|name| format!("ambient.{name}"))
-        .filter(|prefix| {
-            engine
-                .bank()
-                .is_some_and(|bank| bank.definition(&format!("{prefix}.loop")).is_some())
+    if cached.as_ref().is_none_or(|last| {
+        last.dimension != dimension
+            || last.biome != biome
+            || !Arc::ptr_eq(&last.definitions, definitions)
+            || !Arc::ptr_eq(&last.bank, bank.definition_generation())
+    }) {
+        let own = biome.and_then(|id| {
+            definitions
+                .iter()
+                .find(|definition| u32::from(definition.biome_id.unwrap_or(u16::MAX)) == id)
+                .map(|definition| format!("ambient.{}", definition.name))
+                .filter(|prefix| bank.definition(&format!("{prefix}.loop")).is_some())
         });
-    Some(own.unwrap_or_else(|| fallback.to_owned()))
+        let prefix = own.as_deref().unwrap_or(fallback);
+        *cached = Some(Ambience {
+            dimension,
+            biome,
+            definitions: Arc::clone(definitions),
+            bank: Arc::clone(bank.definition_generation()),
+            looping: format!("{prefix}.loop").into(),
+            mood: format!("{prefix}.mood").into(),
+            additions: format!("{prefix}.additions").into(),
+        });
+    }
+    cached.as_ref()
 }
 
 /// Whether the eye's block holds water, alone or around seagrass, kelp or another waterlogged
@@ -100,7 +125,9 @@ pub fn drive_ambience(
     mut engine: ResMut<AudioEngine>,
     mut state: Local<AmbientState>,
 ) {
+    let state = &mut *state;
     if !engine.has_bank() {
+        state.ambience = None;
         return;
     }
     let dt = time.delta_secs();
@@ -144,13 +171,24 @@ pub fn drive_ambience(
                 stream.camera_biome_id(block)
             })
     });
-    let prefix: Option<String> =
-        stream.and_then(|stream| ambience_prefix(stream, dimension, biome, &engine));
+    if dimension_ambience(dimension).is_none() {
+        state.ambience = None;
+    }
+    let names = stream.and_then(|stream| {
+        ambience(
+            &mut state.ambience,
+            stream.authority().biome_definitions(),
+            dimension,
+            biome,
+            engine.bank()?,
+        )
+    });
     engine.set_loop(
         "dimension",
-        prefix
-            .as_deref()
-            .and_then(|prefix| loop_spec(&format!("{prefix}.loop"))),
+        names.map(|names| LoopSpec {
+            name: Arc::clone(&names.looping),
+            volume: 1.0,
+        }),
     );
 
     // Unloaded chunks read as unlit, so mood waits for the eye's chunk to be present.
@@ -160,16 +198,17 @@ pub fn drive_ambience(
     });
     let unit = engine.unit();
     if state.mood.tick(dark && !underwater, dt, unit) {
-        let name = prefix
-            .as_deref()
-            .map_or_else(|| "ambient.cave".to_owned(), |p| format!("{p}.mood"));
+        let name = names.map_or_else(
+            || Arc::from("ambient.cave"),
+            |names| Arc::clone(&names.mood),
+        );
         engine.enqueue(SoundRequest::new(name));
     }
     let unit = engine.unit();
-    if let Some(prefix) = prefix.as_deref()
+    if let Some(names) = names
         && state.additions.tick(true, dt, unit)
     {
-        engine.enqueue(SoundRequest::new(format!("{prefix}.additions")));
+        engine.enqueue(SoundRequest::new(Arc::clone(&names.additions)));
     }
 
     let key = music_key(stream.is_some(), dimension, creative, credits_active);
@@ -250,5 +289,47 @@ mod tests {
             !super::eye_in_water(&world, &registry, Vec3::new(40.5, 4.5, 0.5)),
             "unloaded"
         );
+    }
+
+    #[test]
+    fn nether_ambience_reuses_names_until_the_biome_or_pack_changes() {
+        use std::sync::Arc;
+        let mut engine = crate::audio::engine::tests::engine(&[("ambient.forest.loop", "ambient")]);
+        let definitions: Arc<[_]> = Arc::from([protocol::BiomeDefinitionEvent {
+            biome_id: Some(7),
+            name: "forest".into(),
+            temperature: 0.0,
+            downfall: 0.0,
+            snow_foliage: 0.0,
+            max_snow_accumulation: None,
+            map_water_color: 0,
+        }]);
+        let mut cached = None;
+        let mut select = |defs: &Arc<[protocol::BiomeDefinitionEvent]>,
+                          id,
+                          bank: &crate::audio::bank::SoundBank| {
+            Arc::clone(
+                &super::ambience(&mut cached, defs, 1, id, bank)
+                    .unwrap()
+                    .looping,
+            )
+        };
+        let bank = engine.bank().unwrap();
+        let first = select(&definitions, Some(7), bank);
+        assert_eq!(&*first, "ambient.forest.loop");
+        assert!(Arc::ptr_eq(&first, &select(&definitions, Some(7), bank)));
+        assert_eq!(
+            &*select(&Arc::default(), Some(7), bank),
+            "ambient.nether_wastes.loop"
+        );
+        assert_eq!(
+            &*select(&definitions, None, bank),
+            "ambient.nether_wastes.loop"
+        );
+        let before = select(&definitions, Some(7), bank);
+        engine.install_server(Some(Arc::default()));
+        let after = select(&definitions, Some(7), engine.bank().unwrap());
+        assert_eq!(before, after);
+        assert!(!Arc::ptr_eq(&before, &after));
     }
 }
