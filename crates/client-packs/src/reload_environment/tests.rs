@@ -243,6 +243,85 @@ fn skybox_png(width: u32, height: u32, colour: [u8; 4]) -> Vec<u8> {
 }
 
 #[test]
+fn large_numbered_faces_replace_only_their_slots_and_reload_with_the_pack() {
+    use assets::SkyboxDimension::Overworld;
+    use image::ImageEncoder;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
+    let paths: [_; assets::SKYBOX_FACE_COUNT] =
+        std::array::from_fn(|index| format!("{}{index}.png", Overworld.texture_prefix()));
+    let originals: [_; assets::SKYBOX_FACE_COUNT] =
+        std::array::from_fn(|index| skybox_png(1, 1, [index as u8, 20, 30, 255]));
+    let lower: Vec<_> = paths
+        .iter()
+        .zip(&originals)
+        .map(|(path, png)| (path.as_str(), png.as_slice()))
+        .collect();
+    let large = skybox_png(2048, 2048, [11, 22, 33, 128]);
+    let mut uncompressed = Vec::new();
+    PngEncoder::new_with_quality(
+        &mut uncompressed,
+        CompressionType::Uncompressed,
+        FilterType::NoFilter,
+    )
+    .write_image(
+        &[44, 55, 66, 255].repeat(1024 * 1024),
+        1024,
+        1024,
+        image::ExtendedColorType::Rgba8,
+    )
+    .unwrap();
+    assert!(large.len() < resource_pack::MAX_PACK_TEXTURE_BYTES as usize);
+    assert!(uncompressed.len() > resource_pack::MAX_PACK_TEXTURE_BYTES as usize);
+    let packs = stack(&[&lower, &[(&paths[1], &large), (&paths[4], &uncompressed)]]);
+    let packs = LayeredPackView::tracked(packs.shared_stack());
+    let base = atmosphere_base();
+    let prepared = prepare_atmosphere(&packs, &base);
+    let cube = prepared.skybox(Overworld).unwrap();
+    for (index, face) in cube.faces.iter().enumerate() {
+        let face = face
+            .as_ref()
+            .unwrap_or_else(|| panic!("missing face {index}"));
+        let (size, colour) = match index {
+            1 => (2048, [11, 22, 33, 128]),
+            4 => (1024, [44, 55, 66, 255]),
+            _ => (1, [index as u8, 20, 30, 255]),
+        };
+        assert_eq!((face.width, face.height), (size, size));
+        assert_eq!(&face.rgba8[..4], &colour);
+    }
+    assert!(packs.dependencies().unwrap().snapshot().iter().any(
+        |input| matches!(input, resource_pack::PackDependency::File { path, limit }
+            if path == &paths[4] && *limit >= uncompressed.len() as u64)
+    ));
+    let removed = prepare_atmosphere(&view(&lower), &base);
+    assert_ne!(removed.identity(), prepared.identity());
+    let restored = removed.skybox(Overworld).unwrap();
+    assert_eq!(restored.faces[1].as_ref().unwrap().width, 1);
+}
+
+#[test]
+fn skybox_faces_larger_than_the_device_fit_without_losing_their_edges() {
+    use assets::SkyboxDimension::Overworld;
+    let width = assets::texture::policy::MAX_TEXTURE_SIDE + 1;
+    let mut image = image::RgbaImage::from_pixel(width, 1, image::Rgba([10, 20, 30, 255]));
+    for x in width / 2..width {
+        image.put_pixel(x, 0, image::Rgba([40, 50, 60, 128]));
+    }
+    let mut png = Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let path = format!("{}5.png", Overworld.texture_prefix());
+    let prepared = prepare_atmosphere(&view(&[(&path, png.get_ref())]), &atmosphere_base());
+    let face = prepared.skybox(Overworld).unwrap().faces[5]
+        .as_ref()
+        .unwrap();
+    assert!(face.width <= assets::texture::policy::device_policy().max_side());
+    assert_eq!(face.height, 1);
+    assert_eq!(&face.rgba8[..4], &[10, 20, 30, 255]);
+    assert_eq!(&face.rgba8[face.rgba8.len() - 4..], &[40, 50, 60, 128]);
+}
+
+#[test]
 fn skybox_faces_follow_pack_priority_and_dimension_namespaces_independently() {
     use assets::SkyboxDimension as Dimension;
     let low = skybox_png(1, 1, [10, 20, 30, 255]);
