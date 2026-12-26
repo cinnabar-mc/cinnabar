@@ -185,11 +185,11 @@ pub(super) fn sample<'a>(
                 let rigged = rigs.len();
                 // Runtime ids make every key unique, so an unstable sort is deterministic.
                 rigs.sort_unstable_by_key(|(order, ..)| *order);
-                let queues = !java_mode && remote_players > 0;
-                let mut pending = Vec::with_capacity(if queues { rigged } else { 0 });
+                let java_players = if java_mode { remote_players } else { 0 };
+                let native = rigged - java_players;
+                let mut pending = Vec::with_capacity(native);
                 if let Some(frame) = render_frame.as_mut() {
-                    let java_players = if java_mode { remote_players } else { 0 };
-                    frame.reserve_layers(rigged - java_players);
+                    frame.reserve_layers(native);
                     frame.reserve_java_layers(java_players);
                 }
                 let mut skins = SkinReservations::default();

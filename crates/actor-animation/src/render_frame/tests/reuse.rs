@@ -237,9 +237,8 @@ fn moving_fixture_with(
     (store, HashMap::from([(1, actor)]))
 }
 
-/// A parameterized call must hit the whole-frame cache and invalidate on a live name change.
-#[test]
-fn retained_literal_queries_match_uncached_pose_bits() {
+/// A walking player tinted by a literal name query and the frame fraction.
+fn literal_query_fixture() -> (ActorAnimationStore, HashMap<u64, TestActor>) {
     let (mut store, mut actors) = moving_fixture_with("query.frame_alpha", |compiled| {
         compiled.molang_symbols[2].identifier = "query.is_name_any".into();
         let mut symbols = compiled.molang_symbols.to_vec();
@@ -274,6 +273,79 @@ fn retained_literal_queries_match_uncached_pose_bits() {
         actor.position[0] += 0.2;
         store.advance_tick(&actors, None, None, true, step == 0, |_| Default::default());
     }
+    (store, actors)
+}
+
+#[test]
+fn a_changed_key_skips_validation_and_discards_the_previous_query_values() {
+    let (store, actors) = literal_query_fixture();
+    let state = store.rigs.values().next().unwrap();
+    let frame = state.render_frame.as_ref().unwrap();
+    let evaluator = Evaluator {
+        assets: store.assets.as_deref().unwrap(),
+        pack: false,
+        layout: &store.layout,
+        program: None,
+        actor: &actors[&1],
+        input: &frame.motion.input,
+        context: &frame.motion.context,
+        anim_tick: frame.motion.anim_tick,
+        anim_time: None,
+        swell_amount: None,
+        presentation_alpha: None,
+        query_history: None,
+        life_tick: frame.motion.life_tick,
+        finished: (false, false),
+        state_time: 0.0,
+        rest_pivots: None,
+        bones: &[],
+        bone_names: &[],
+        camera_read: None,
+    };
+    let mut sample = retained::Sample::new(&evaluator, state, frame);
+    let mut probe = |skin, work_left| {
+        let key = retained::Key::new(&evaluator, state, true, None, skin, false, None);
+        let mut budget = EvalBudget {
+            actor_left: 0,
+            world_left: &mut 0,
+            work_left,
+            used: 0,
+            stack: Default::default(),
+            static_draw: None,
+        };
+        evaluation::take_query_work();
+        let hit = sample
+            .get(key, &evaluator, &frame.motion.variables, &mut budget)
+            .is_some();
+        if !hit {
+            sample.store(
+                ActorRenderLayers {
+                    render: Cow::Borrowed(&[]),
+                    visibility: state.visibility,
+                    skin: Cow::Borrowed(&[]),
+                    held_item_scale: None,
+                    head_rotation: None,
+                },
+                false,
+            );
+        }
+        (hit, evaluation::take_query_work(), budget.work_left)
+    };
+    // A change to skin sampling leaves all three query results identical.
+    assert_eq!(probe(true, 8), (false, 3, 4));
+    assert_eq!(probe(true, 8), (true, 3, 4));
+    assert_eq!(probe(false, 8), (false, 0, 8));
+    assert_eq!(probe(false, 8), (false, 3, 4));
+    assert_eq!(probe(false, 8), (true, 3, 4));
+    // The alpha read is still charged when the literal would crowd out the walk read.
+    assert_eq!(probe(false, 3), (false, 1, 2));
+    assert_eq!(probe(false, 8), (false, 3, 4));
+}
+
+/// A parameterized call must hit the whole-frame cache and invalidate on a live name change.
+#[test]
+fn retained_literal_queries_match_uncached_pose_bits() {
+    let (store, mut actors) = literal_query_fixture();
     for (name, red) in [("other", 0.0), ("selected", 1.0), ("other", 0.0)] {
         actors.get_mut(&1).unwrap().metadata.insert(
             protocol_ids::ActorDataKey::Name.wire_value(),

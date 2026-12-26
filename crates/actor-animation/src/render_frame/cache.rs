@@ -257,6 +257,11 @@ impl Inputs {
         self.pure
     }
 
+    /// Keep the allocation but require a fresh baseline before accepting a match.
+    pub(super) fn invalidate(&mut self) {
+        self.valid = false;
+    }
+
     /// Shares a program's read identities while starting an independent occurrence key.
     pub(crate) fn fresh(&self) -> Self {
         Self {
@@ -288,7 +293,6 @@ impl Inputs {
         }
         let mut unchanged =
             std::mem::replace(&mut self.valid, false) && self.values.len() == self.symbols.len();
-        let mut left = budget.work_left - self.symbols.len();
         for (
             index,
             &Read {
@@ -305,10 +309,10 @@ impl Inputs {
                     }
                     assets::MolangSymbolKind::Query => {
                         let count = usize::from(arguments);
-                        if count > left {
+                        // Leave one unit for each outstanding read, including this call.
+                        if self.symbols.len() - index + count > budget.work_left {
                             return false;
                         }
-                        left -= count;
                         let stack = &mut budget.stack.0;
                         stack.clear();
                         for op in &evaluator.assets.molang_ops()[first as usize..][..count] {
@@ -322,6 +326,7 @@ impl Inputs {
                                 }
                                 _ => return false,
                             });
+                            budget.work_left -= 1;
                         }
                         let result = evaluator.query(symbol, stack);
                         stack.clear();
@@ -330,6 +335,7 @@ impl Inputs {
                     _ => evaluator.layout.input_variable(variables, symbol),
                 },
             );
+            budget.work_left -= 1;
             if let Some(previous) = self.values.get_mut(index) {
                 unchanged &= *previous == value;
                 *previous = value;

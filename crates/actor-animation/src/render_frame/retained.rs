@@ -192,8 +192,12 @@ impl Sample {
                 .is_some_and(|(previous, output)| {
                     key.accepts(previous, output.camera_read, evaluator)
                 })
+        } else if self.key.is_some_and(|previous| previous != key) {
+            self.inputs.invalidate();
+            false
         } else {
-            self.inputs.update(evaluator, variables, budget) && self.key.as_ref() == Some(&key)
+            // Seed the first sample so its first repeat can hit.
+            self.inputs.update(evaluator, variables, budget)
         };
         if unchanged
             && self.valid

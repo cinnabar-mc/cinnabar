@@ -340,7 +340,7 @@ fn geometry_bounds(
     })
 }
 
-/// A rigid layer with no visibility box stays inside its rest-pose bone spheres.
+/// The cull box stays upright while yaw and death tilt rotate the mesh about the model origin.
 fn static_geometry_bounds(
     assets: &RuntimeEntityAssets,
     geometry: usize,
@@ -353,13 +353,18 @@ fn static_geometry_bounds(
     if pose.len() != radii.len() {
         return None;
     }
-    pose.iter()
+    let reach = pose
+        .iter()
         .zip(radii)
-        .map(|(bone, radius)| assets::SkinGeometryBounds {
-            center: std::array::from_fn(|axis| bone.translation_scale[axis] / 16.0),
-            half_extents: [radius; 3],
+        .map(|(bone, radius)| {
+            let [x, y, z, _] = bone.translation_scale;
+            glam::Vec3::new(x, y, z).length() / 16.0 + radius
         })
-        .reduce(assets::SkinGeometryBounds::union)
+        .reduce(f32::max)?;
+    reach.is_finite().then_some(assets::SkinGeometryBounds {
+        center: [0.0; 3],
+        half_extents: [reach; 3],
+    })
 }
 
 impl RigPlan {
