@@ -190,6 +190,7 @@ fn model_mdi_batch_emits_one_command_per_eligible_allocation() {
         (
             entity,
             GpuChunkAllocation {
+                model_layout: None,
                 cube_layout: CubeQuadLayout::default(),
                 key: SubChunkKey::new(0, start as i32, 0, 0),
                 generation: 1,
@@ -306,6 +307,7 @@ fn transparent_refs_require_exact_instance_identity_and_aligned_stream_ranges() 
         origin: [16, 32, 48],
     };
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key,
         generation: 6,
@@ -383,6 +385,7 @@ fn transparent_model_refs_require_the_exact_gpu_generation_and_stream_ranges() {
         origin: [16, 32, 48],
     };
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key,
         generation: 6,

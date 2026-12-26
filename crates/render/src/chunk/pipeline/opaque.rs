@@ -28,7 +28,9 @@ struct StreamDraws {
 }
 
 /// The single registry that both timing classification and layer-probe admission read.
-fn terrain_draws(functions: &DrawFunctionsInternal<Opaque3d>) -> [StreamDraws; 4] {
+fn terrain_draws(
+    functions: &DrawFunctionsInternal<Opaque3d>,
+) -> [StreamDraws; super::units::STREAM_COUNT] {
     use super::units::commands::DrawTerrainUnits;
     use crate::chunk::gpu_cull::DrawGpuCulledCommands;
     [
@@ -79,6 +81,15 @@ fn terrain_draws(functions: &DrawFunctionsInternal<Opaque3d>) -> [StreamDraws; 4
                 functions.get_id::<DrawGpuCulledCommands<3, false>>(),
                 functions.get_id::<DrawGpuCulledCommands<3, true>>(),
             ],
+        },
+        StreamDraws {
+            stage: STREAM_STAGES[super::units::MODEL_CUTOUT],
+            in_pass: [
+                None,
+                None,
+                functions.get_id::<DrawTerrainUnits<{ super::units::MODEL_SOLID }>>(),
+            ],
+            gpu_culled: [None; 2],
         },
     ]
 }
@@ -178,6 +189,14 @@ mod timing_tests {
                 );
             }
         }
+        let model_solid = register::<
+            super::super::units::commands::DrawTerrainUnits<{ super::super::units::MODEL_SOLID }>,
+        >(&mut functions);
+        assert_eq!(
+            timing_category(&functions, model_solid),
+            RuntimeStage::GpuTerrainModel
+        );
+        assert!(supports_layer_probe(&functions, model_solid));
         let other = register::<NoDraw>(&mut functions);
         assert_eq!(
             timing_category(&functions, other),

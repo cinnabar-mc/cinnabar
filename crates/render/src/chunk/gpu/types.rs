@@ -10,6 +10,7 @@ pub(in crate::chunk) struct GpuChunkAllocation {
     pub(in crate::chunk) generation: u64,
     pub(in crate::chunk) tint_identity: ChunkBiomeTintIdentity,
     pub(in crate::chunk) quad_range: Range<u32>,
+    pub(in crate::chunk) model_layout: Option<Arc<super::model_layout::ModelLayout>>,
     pub(in crate::chunk) cube_layout: CubeQuadLayout, // validated against the GPU material table
     pub(in crate::chunk) cube_lighting_range: Option<Range<u32>>,
     pub(in crate::chunk) model_range: Option<Range<u32>>,

@@ -1,5 +1,5 @@
 //! Moving block-constant model tint work must preserve every ordinary terrain pixel.
-use crate::{chunk_constants, gpu_snapshot, shader_source};
+use crate::{chunk_constants, cube_tint_raster, gpu_snapshot, material_shader, shader_source};
 use bevy::math::{Mat4, Vec3};
 use gpu_snapshot::{Draw, Gpu};
 use meshing::{PackedBiomeRecord, PackedModelDrawRef, PackedModelRef};
@@ -10,6 +10,7 @@ const COLUMNS: usize = 6;
 const ROWS: usize = 3;
 const CASE_COUNT: usize = COLUMNS * ROWS;
 const TEXTURE_SIDE: u32 = 4;
+const LIGHTMAP: u32 = material_shader::TERRAIN_TINT_CACHE_BINDING + 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -218,7 +219,10 @@ fn atlas(gpu: &Gpu) -> wgpu::TextureView {
 /// Calls the production vertex decoder with the renderer's actual indexed quad order.
 fn fixture_source(definitions: &[&str], reference: bool) -> String {
     let mut source = shader_source::standalone(include_str!("../../src/model.wesl"), definitions)
-        .replace("@group(1) @binding(0)", "@group(0) @binding(27)");
+        .replace(
+            "@group(1) @binding(0)",
+            &format!("@group(0) @binding({LIGHTMAP})"),
+        );
     if reference {
         let start = source
             .find("fn ordinary_world_model_gamma_colour(")
@@ -279,7 +283,7 @@ fn ordinary_models_compute_flat_biome_tint_only_in_vertices() {
         let source = shader_source::standalone(include_str!("../../src/model.wesl"), definitions);
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
-        for name in ["fragment", "fragment_blend"] {
+        for name in ["fragment", "fragment_solid", "fragment_blend"] {
             let entry = module
                 .entry_points
                 .iter()
@@ -336,6 +340,19 @@ fn model_tint_pixels_match_fragment_biome_reference() {
     let Some(gpu) = Gpu::for_fixture("model tint raster") else {
         return;
     };
+    render_models(gpu, false);
+}
+
+#[test]
+fn baked_model_tints_match_uncached_pixels_exactly() {
+    let Some(gpu) = cube_tint_raster::tint_gpu("model tint cache") else {
+        return;
+    };
+    render_models(gpu, true);
+}
+
+/// Compares both tint paths over identical animation and biome inputs.
+fn render_models(gpu: Gpu, cached: bool) {
     let storage = wgpu::BufferUsages::STORAGE;
     let uniform = wgpu::BufferUsages::UNIFORM;
     let records = biome_records();
@@ -437,12 +454,42 @@ fn model_tint_pixels_match_fragment_biome_reference() {
             crate::material_shader::BIOME_QUERY_TABLES_BINDING,
             query_tables.as_entire_binding(),
         ),
-        (27, lightmap.as_entire_binding()),
+        (LIGHTMAP, lightmap.as_entire_binding()),
     ]
     .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+    let cache = gpu.words(&[0; CASE_COUNT * 4], storage | wgpu::BufferUsages::COPY_SRC);
+    let mut cached_bindings = bindings.to_vec();
+    if cached {
+        let cubes = gpu.words(&[0, 0], storage);
+        let mut sources = bindings.to_vec();
+        sources.push(wgpu::BindGroupEntry {
+            binding: 1,
+            resource: cubes.as_entire_binding(),
+        });
+        let jobs = (0..CASE_COUNT as u32)
+            .map(|index| [index, 1, index, 1])
+            .collect();
+        cube_tint_raster::bake(&gpu, &cache, sources, jobs);
+        assert_blend_bits(&gpu, &cache, &bindings);
+        // The cached vertex has no biome lookup, so its inferred layout omits the tables.
+        cached_bindings.retain(|entry| {
+            !matches!(
+                entry.binding,
+                7 | 8 | material_shader::BIOME_QUERY_TABLES_BINDING
+            )
+        });
+        cached_bindings.push(wgpu::BindGroupEntry {
+            binding: material_shader::TERRAIN_TINT_CACHE_BINDING,
+            resource: cache.as_entire_binding(),
+        });
+    }
     for definitions in [&[][..], &["NATIVE_GAMMA_BLEND"][..]] {
-        let reference = fixture_source(definitions, true);
-        let candidate = fixture_source(definitions, false);
+        let reference = fixture_source(definitions, !cached);
+        let mut flags = definitions.to_vec();
+        if cached {
+            flags.push("TERRAIN_TINT_CACHE");
+        }
+        let candidate = fixture_source(&flags, false);
         for clock_words in [[1, 0.25_f32.to_bits(), 0, 0], [2, 0, 0, 0]] {
             gpu.queue
                 .write_buffer(&clock, 0, bytemuck::cast_slice(&clock_words));
@@ -463,7 +510,14 @@ fn model_tint_pixels_match_fragment_biome_reference() {
                     Gpu::render_srgb
                 };
                 let expected = raster(&gpu, &reference, "raster_model_vertex", &draws);
+                let mut draws = draws;
+                if cached {
+                    draws[0].bindings = &cached_bindings;
+                }
                 let actual = raster(&gpu, &candidate, "raster_model_vertex", &draws);
+                if cached {
+                    assert_eq!(actual, expected, "cached {fragment} at {clock_words:?}");
+                }
                 // The flat vertex tint and the per-fragment reference may round one unit apart.
                 let mismatch = expected
                     .as_chunks::<4>()
@@ -514,6 +568,41 @@ fn model_tint_pixels_match_fragment_biome_reference() {
             }
         }
     }
+}
+
+/// Compare gamma bits before conversion to eight-bit display pixels.
+fn assert_blend_bits(gpu: &Gpu, cache: &wgpu::Buffer, bindings: &[wgpu::BindGroupEntry<'_>]) {
+    let mut source = shader_source::standalone(include_str!("../../src/model.wesl"), &[]);
+    source.push_str(
+        r#"
+@group(0) @binding(0) var<storage, read_write> model_results: array<vec4<u32>>;
+@compute @workgroup_size(1)
+fn witness(@builtin(global_invocation_id) id: vec3<u32>) {
+    let quad = model_quad(id.x, id.x);
+    let flags = materials(quad.selected_material_id).flags;
+    if ((flags & 0x30u) != 0u) {
+        let colour = blended_biome_tint_gamma(flags & 0x30u, flags, u32(quad.chunk_origin.w),
+            quad.block_position, vec3<f32>(quad.chunk_origin.xyz)).rgb;
+        model_results[id.x] = vec4(bitcast<vec3<u32>>(colour), 1u);
+    }
+}
+"#,
+    );
+    let inputs = bindings
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.binding,
+                2 | 3 | 7 | 8 | 12 | 13 | material_shader::BIOME_QUERY_TABLES_BINDING
+            )
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let expected = gpu.compute_readback(&source, &inputs, 0, CASE_COUNT, CASE_COUNT as u32);
+    assert_eq!(
+        cube_tint_raster::read_words(gpu, cache),
+        expected.as_flattened()
+    );
 }
 
 const RASTER_VERTEX: &str = r#"

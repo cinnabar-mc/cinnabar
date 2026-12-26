@@ -317,7 +317,11 @@ fn every_shader_parses_and_validates() {
             standalone(&motion_blur_shader::source(&raw, false))
         } else if name == "terrain_tint_bake.wesl" {
             // The production constructor substitutes the bake workgroup size.
-            standalone(&tint_bake_plan::shader_source(&raw))
+            shader_source::composed_prepared_with(
+                &tint_bake_plan::shader_source(&raw),
+                &[],
+                Vec::new(),
+            )
         } else if name == "transparent_terrain.wesl" {
             // Composes the liquid and model modules, whose shared names only the composer resolves.
             shader_source::composed(&raw, &[])

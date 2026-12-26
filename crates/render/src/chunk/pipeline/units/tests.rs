@@ -274,6 +274,7 @@ fn mixed_allocation() -> GpuChunkAllocation {
         generation: 17,
         tint_identity: ChunkBiomeTintIdentity::default(),
         quad_range: 100..290,
+        model_layout: None,
         cube_layout: CubeQuadLayout::from_solid_counts([10, 30, 0, 1, 65, 0]),
         cube_lighting_range: Some(600..980),
         model_range: Some(1000..1040),
@@ -308,7 +309,7 @@ fn descriptors_preserve_every_validated_stream_and_facing_class() {
                 .collect(),
         ];
         for (stream, commands) in expected.into_iter().enumerate() {
-            let descriptors = sources::allocation_units(&allocation, stream);
+            let descriptors = sources::allocation_units(&allocation, stream, true);
             assert!(
                 descriptors
                     .iter()
@@ -596,4 +597,81 @@ fn nearest_first_order_includes_sections_published_while_it_was_unused() {
     published.sort();
     selected.sort();
     assert_eq!(selected, published);
+}
+
+/// Five units with one solid prefix and disjoint cutout units.
+fn split_allocation() -> GpuChunkAllocation {
+    let mut allocation = mixed_allocation();
+    allocation.model_layout = Some(Arc::new(gpu::model_layout::ModelLayout {
+        solid: QUADS_PER_UNIT,
+        bounds: [vec![[[0; 3], [1; 3]]], vec![[[3; 3], [4; 3]]; 4]],
+    }));
+    allocation
+}
+
+#[test]
+fn model_runs_follow_cutout_cubes_and_precede_liquid_without_losing_a_tail() {
+    let mut world = World::new();
+    let allocation = split_allocation();
+    let command = model_direct_draw_command(&allocation).unwrap();
+    let entity = world.spawn(allocation).id();
+    let sources = source_snapshot(&mut world, &[entity], None, &[]);
+    assert_eq!(sources.order, [0, 1, MODEL_SOLID, MODEL_CUTOUT, LIQUID]);
+    let draws = [MODEL_SOLID, MODEL_CUTOUT]
+        .into_iter()
+        .flat_map(|stream| {
+            sources
+                .section(stream, entity)
+                .unwrap()
+                .units
+                .iter()
+                .flat_map(|unit| unit.stream_start..unit.stream_start + unit.quad_count)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        draws,
+        (command.first_instance..command.first_instance + command.instance_count)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(sources.section(MODEL_SOLID, entity).unwrap().units.len(), 1);
+}
+
+#[test]
+fn touching_sections_rejoin_the_cutout_pass_until_the_neighbour_leaves() {
+    let mut world = World::new();
+    let mut other = split_allocation();
+    other.key = SubChunkKey::new(0, -1, 0, 0);
+    let layout = Arc::get_mut(other.model_layout.as_mut().unwrap()).unwrap();
+    layout.bounds[1][0] = [[15, 0, 0], [16, 1, 1]];
+    let a = world.spawn(split_allocation()).id();
+    let b = world.spawn(other).id();
+    let single = source_snapshot(&mut world, &[a], None, &[]);
+    let both = source_snapshot(&mut world, &[a, b], Some(&single), &[]);
+    assert!(both.section(MODEL_SOLID, a).is_none());
+    assert_eq!(both.section(MODEL_CUTOUT, a).unwrap().units.len(), 5);
+    assert_eq!(both.section(MODEL_SOLID, b).unwrap().units.len(), 1);
+    let again = source_snapshot(&mut world, &[a], Some(&both), &[]);
+    assert_eq!(again.order, single.order);
+    assert_eq!(again.section(MODEL_CUTOUT, a).unwrap().units.len(), 4);
+}
+
+#[test]
+fn only_a_cutout_can_start_a_chain_of_boundary_ties() {
+    let mut world = World::new();
+    let sections = [-1, 0, 1].map(|x| {
+        let mut allocation = split_allocation();
+        allocation.key = SubChunkKey::new(0, x, 0, 0);
+        let layout = Arc::get_mut(allocation.model_layout.as_mut().unwrap()).unwrap();
+        if x == -1 {
+            layout.bounds[1][0] = [[15, 0, 0], [16, 1, 1]];
+        } else {
+            layout.bounds[0][0] = [[0, 0, 0], [16, 1, 1]];
+        }
+        world.spawn(allocation).id()
+    });
+    let pair = source_snapshot(&mut world, &sections[1..], None, &[]);
+    assert_eq!(pair.streams[MODEL_SOLID].len(), 2);
+    let all = source_snapshot(&mut world, &sections, Some(&pair), &[]);
+    assert_eq!(all.streams[MODEL_SOLID].len(), 1);
+    assert!(all.section(MODEL_SOLID, sections[0]).is_some());
 }

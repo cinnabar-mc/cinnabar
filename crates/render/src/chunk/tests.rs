@@ -151,6 +151,7 @@ pub(in crate::chunk) fn retirement_test_allocation() -> ArenaAllocation {
         biome_capacity: 4,
         biome_record: None,
         gpu: GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key: SubChunkKey::new(0, 0, 0, 0),
             generation: 7,

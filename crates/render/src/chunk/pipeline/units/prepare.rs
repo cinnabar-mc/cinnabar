@@ -34,6 +34,7 @@ pub(in crate::chunk) fn prepare_units(
     );
     let mut stats = batches.stats;
     for (&entity, view) in &mut batches.views {
+        let octant_cell = super::descriptors::octant_cell(view.camera);
         let facing = view.camera.and_then(meshing::facing_cell);
         let eye_block = view.camera.map(|eye| eye.map(|value| value.floor() as i64));
         for (stream, batch) in view.streams.iter_mut().enumerate() {
@@ -64,7 +65,7 @@ pub(in crate::chunk) fn prepare_units(
                         .as_ref()
                         .is_some_and(|state| state.skips(entity, section))
                 };
-                if stream <= 2
+                if stream != super::LIQUID
                     && let Some(eye) = view.camera
                 {
                     // Nearer depth first lets early depth testing reject hidden fragments.
@@ -93,6 +94,8 @@ pub(in crate::chunk) fn prepare_units(
             if view.stale
                 || batch.selected != batch.scratch
                 || (stream == 0 && view.facing != facing)
+                || (matches!(stream, super::MODEL_SOLID | super::MODEL_CUTOUT)
+                    && view.octant_cell != octant_cell)
             {
                 #[cfg(feature = "tracy")]
                 let _span = bevy::log::info_span!(
@@ -115,12 +118,9 @@ pub(in crate::chunk) fn prepare_units(
                         let Some(section) = view.sources.section(stream, *entity) else {
                             continue;
                         };
-                        let mask = super::descriptors::facing(section.key, view.camera);
-                        TerrainUnit::compact(
-                            &section.units,
-                            |unit| super::descriptors::faces(unit, mask),
-                            &mut batch.fallback,
-                        );
+                        section.visit(view.camera, |_, unit| {
+                            batch.fallback.push(unit.descriptor())
+                        });
                     }
                     batch.padded_quads = batch
                         .fallback
@@ -180,6 +180,7 @@ pub(in crate::chunk) fn prepare_units(
         }
         view.stale = false;
         view.facing = facing;
+        view.octant_cell = octant_cell;
     }
     batches.stats = stats;
     #[cfg(feature = "tracy")]

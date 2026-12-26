@@ -1,8 +1,9 @@
-// Bakes the per-quad tint cache that cube vertex programs read (`chunk/gpu/tint_cache.rs`).
+// Cube lighting records and opaque model draws occupy disjoint two-word geometry slots.
 import render::chunk::tint_cache_entry;
+import render::model::model_tint_entry;
+import render::chunk_records::chunk_origins;
 
-// The job count in `x` of the first element, then per job: first packed quad, quad count,
-// origin slot and padding. The buffer persists, so entries past the count are stale.
+// Job count, then per job: first geometry slot, count, origin slot and model flag.
 @group(1) @binding(0) var<storage, read> bake_jobs: array<vec4<u32>>;
 @group(1) @binding(1) var<storage, read_write> baked_tints: array<vec4<u32>>;
 
@@ -20,5 +21,10 @@ fn bake(
     if (local >= job.y) { return; }
     let quad = job.x + local;
     if (quad >= arrayLength(&baked_tints)) { return; }
-    baked_tints[quad] = tint_cache_entry(quad, job.z);
+    if (job.w != 0u) {
+        baked_tints[quad] = model_tint_entry(quad, job.z);
+    } else {
+        let bases = chunk_origins(job.z).stream_bases;
+        baked_tints[quad] = tint_cache_entry(bases.x + (quad - bases.y), job.z);
+    }
 }

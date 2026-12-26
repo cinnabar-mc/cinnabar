@@ -51,7 +51,11 @@ impl<P: PhaseItem, const STREAM: usize, const OCCLUDERS: bool> RenderCommand<P>
         // Same per-stream span the legacy commands record, so batched terrain stays attributable.
         crate::gpu_timing::time_draw(
             timestamps.map(|timestamps| timestamps.into_inner()),
-            super::super::opaque::STREAM_STAGES[STREAM],
+            super::super::opaque::STREAM_STAGES[if STREAM == super::MODEL_SOLID {
+                super::MODEL_CUTOUT
+            } else {
+                STREAM
+            }],
             pass,
             move |pass| {
                 pass.set_bind_group(0, group, &[offset.offset]);

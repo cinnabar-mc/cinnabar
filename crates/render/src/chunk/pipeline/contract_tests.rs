@@ -368,10 +368,9 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
     }
 }
 
-/// The tint-cache bit keeps the cached cube program only while a complete cache is bound;
-/// programs that never read the cache never gain its definition.
+/// The cached cube and model programs require a complete cache.
 #[test]
-fn tint_cache_key_selects_the_cached_cube_program_only_when_bound() {
+fn tint_cache_key_selects_cached_terrain_only_when_bound() {
     let (mut app, _) = crate::queue_review_support::app();
     let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
     let def = crate::chunk::gpu::tint_cache::SHADER_DEF;
@@ -381,25 +380,25 @@ fn tint_cache_key_selects_the_cached_cube_program_only_when_bound() {
         tint_cache,
     };
     let cached_descriptors = descriptors::build(false, true);
-    for index in [0, 1] {
+    for index in [0, 1, 2] {
         let mut variants =
             Variants::new(ChunkPipelineSpecializer, cached_descriptors[index].clone());
         let cached = variants.specialize(&cache, key(true)).unwrap();
         let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, cached);
         assert!(
             descriptor.vertex.shader_defs.contains(&def.into()),
-            "a bound cache keeps the cached cube program"
+            "a bound cache keeps the cached terrain program"
         );
         let uncached = variants.specialize(&cache, key(false)).unwrap();
         let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, uncached);
         assert!(
             !descriptor.vertex.shader_defs.contains(&def.into()),
-            "without a complete cache the cube program computes the blend"
+            "without a complete cache the terrain program computes the blend"
         );
     }
-    let mut model = Variants::new(ChunkPipelineSpecializer, cached_descriptors[2].clone());
+    let mut liquid = Variants::new(ChunkPipelineSpecializer, cached_descriptors[4].clone());
     for bound in [true, false] {
-        let id = model.specialize(&cache, key(bound)).unwrap();
+        let id = liquid.specialize(&cache, key(bound)).unwrap();
         let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, id);
         assert!(
             !descriptor.vertex.shader_defs.contains(&def.into()),
@@ -732,5 +731,54 @@ fn page_filling_cube_textures_sample_like_explicitly_sized_ones() {
             actual.abs_diff(*expected) <= 1,
             "byte {index}: {actual} instead of {expected}"
         );
+    }
+}
+
+#[test]
+fn solid_model_units_keep_cube_winding_and_omit_discard_and_alpha_coverage() {
+    use crate::chunk::pipeline::units::{MODEL_CUTOUT, MODEL_SOLID};
+    let (mut app, _) = crate::queue_review_support::app();
+    let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
+    let mut pipelines = ChunkPipeline::from_world(&mut World::new());
+    for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
+        let key = ChunkPipelineKey {
+            msaa,
+            hdr: false,
+            tint_cache: false,
+        };
+        let mut descriptor = |i: usize| {
+            let id = pipelines.unit_variants[i].specialize(&cache, key).unwrap();
+            crate::queue_review_support::queued_descriptor(&mut cache, id).clone()
+        };
+        let solid = descriptor(MODEL_SOLID);
+        let cutout = descriptor(MODEL_CUTOUT);
+        assert_eq!(solid.primitive, descriptor(0).primitive);
+        assert_eq!(
+            solid.primitive.cull_mode,
+            Some(bevy::render::render_resource::Face::Back)
+        );
+        assert_eq!(cutout.primitive.cull_mode, None);
+        assert!(!solid.multisample.alpha_to_coverage_enabled);
+        assert_eq!(
+            cutout.multisample.alpha_to_coverage_enabled,
+            msaa.samples() > 1
+        );
+        assert_eq!(solid.depth_stencil, cutout.depth_stencil);
+        assert_eq!(
+            solid.fragment.unwrap().entry_point.as_deref(),
+            Some("fragment_solid")
+        );
+    }
+    let source =
+        crate::shader_source::standalone(include_str!("../../model.wesl"), &["TERRAIN_UNITS"]);
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    for (entry, expected) in [("fragment_solid", false), ("fragment", true)] {
+        let function = &module
+            .entry_points
+            .iter()
+            .find(|item| item.name == entry)
+            .unwrap()
+            .function;
+        assert_eq!(discards(&module, &function.body), expected);
     }
 }

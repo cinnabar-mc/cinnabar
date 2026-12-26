@@ -390,10 +390,10 @@ fn tint_cache_entry(quad_index: u32, metadata_index: u32) -> vec4<u32> {
 }
 
 /// Pending bakes use the uncached program for the entire frame.
-fn one_block_tint_gamma(quad_index: u32, material_flags: u32, record: u32, local_origin: vec3<f32>, chunk_origin: vec3<i32>) -> vec3<f32> {
+fn one_block_tint_gamma(lighting_record_index: u32, material_flags: u32, record: u32, local_origin: vec3<f32>, chunk_origin: vec3<i32>) -> vec3<f32> {
     @if(TERRAIN_TINT_CACHE) {
-        if (quad_index < arrayLength(&tint_cache)) {
-            let entry = tint_cache[quad_index];
+        if (lighting_record_index < arrayLength(&tint_cache)) {
+            let entry = tint_cache[lighting_record_index];
             if (entry.w == 1u) { return bitcast<vec3<f32>>(entry.xyz); }
         }
         return vec3(1.0);
@@ -446,7 +446,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     @if(!OPAQUE_OVERDRAW)
     if (takes_one_block_blend(out.uniform_tint_gamma, material.flags, width, height)) {
         out.uniform_tint_gamma = vec4(one_block_tint_gamma(
-            instance_index,
+            cube.lighting_record_index,
             material.flags,
             out.biome_record,
             local_origin,

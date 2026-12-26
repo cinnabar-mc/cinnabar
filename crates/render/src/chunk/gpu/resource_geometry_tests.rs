@@ -507,6 +507,7 @@ fn model_sort_app() -> (App, Entity, TransparentModelSortKey) {
     instance.transparent_model_draw_refs = Arc::from([PackedModelDrawRef::new(0, 0)]);
     let entity = app.world_mut().spawn(instance.clone()).id();
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key: instance.key,
         generation: instance.generation,
@@ -785,6 +786,7 @@ fn model_groups_app(
             .collect();
         let identity_range = base + 4..base + 4 + 2 * refs;
         let gpu = GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key,
             generation: instance.generation,
