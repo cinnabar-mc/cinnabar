@@ -20,12 +20,17 @@ pub struct Filter {
 
 /// Returns one selected filename, cancellation, or a visible picker error.
 pub fn pick(filter: &Filter) -> Result<Option<PickedFile>, String> {
-    choose(filter, false).map(|paths| paths.into_iter().next())
+    choose(filter, false, None).map(|paths| paths.into_iter().next())
 }
 
 /// Returns all selected files, an empty list on cancellation, or a visible picker error.
 pub fn pick_files(filter: &Filter) -> Result<Vec<PickedFile>, String> {
-    choose(filter, true)
+    choose(filter, true, None)
+}
+
+/// Returns the whole selection or rejects it if any file is unsupported or the count exceeds `max_files`.
+pub fn pick_group(filter: &Filter, max_files: usize) -> Result<Vec<PickedFile>, String> {
+    choose(filter, true, Some(max_files))
 }
 
 /// Returns where to save a file first named `default_name`, or `None` on cancellation. The path
@@ -86,12 +91,21 @@ fn save_dialog(filter: &Filter, default_name: &str) -> Result<Option<PathBuf>, S
 }
 
 /// Shares filters and fallback tools while preserving each caller's selection mode.
-// Windows, Android and macOS compile only their own branch, so its early return is the tail.
-#[cfg_attr(
-    any(windows, target_os = "android", target_os = "macos"),
-    allow(clippy::needless_return)
-)]
-fn choose(filter: &Filter, multiple: bool) -> Result<Vec<PickedFile>, String> {
+#[cfg_attr(target_os = "android", allow(clippy::needless_return))]
+fn choose(
+    filter: &Filter,
+    multiple: bool,
+    group_limit: Option<usize>,
+) -> Result<Vec<PickedFile>, String> {
+    #[cfg(any(windows, target_os = "linux"))]
+    let from_dialog = |paths: Vec<PathBuf>| {
+        let files = paths.into_iter().map(PickedFile::from).collect();
+        if group_limit.is_some() {
+            selected(filter, files, group_limit)
+        } else {
+            Ok(files)
+        }
+    };
     #[cfg(windows)]
     {
         let result = if multiple {
@@ -101,13 +115,13 @@ fn choose(filter: &Filter, multiple: bool) -> Result<Vec<PickedFile>, String> {
                 .map(|path| path.into_iter().collect())
         };
         result
-            .map(|paths| paths.into_iter().map(PickedFile::from).collect())
             .map_err(|code| {
                 format!(
                     "File picker failed (error {code:#x}). {}",
                     filter.unavailable_hint
                 )
             })
+            .and_then(from_dialog)
     }
     #[cfg(target_os = "linux")]
     {
@@ -118,7 +132,7 @@ fn choose(filter: &Filter, multiple: bool) -> Result<Vec<PickedFile>, String> {
                 .map(|path| path.into_iter().collect())
         };
         match result {
-            Ok(paths) => return Ok(paths.into_iter().map(PickedFile::from).collect()),
+            Ok(paths) => return from_dialog(paths),
             Err(error) => {
                 tracing::debug!("portal file chooser unavailable ({error}); trying dialog tools")
             }
@@ -126,19 +140,26 @@ fn choose(filter: &Filter, multiple: bool) -> Result<Vec<PickedFile>, String> {
     }
     // Android has no picker tools; the Storage Access Framework copies picks into app storage.
     #[cfg(target_os = "android")]
-    return super::android::pick_documents(multiple, filter.max_bytes)
-        .map_err(|error| format!("{error}."))?
-        .ok_or_else(|| unavailable("no document picker is available", filter))
-        .and_then(|paths| selected(filter, paths.into_iter().map(PickedFile::copied).collect()));
-    #[cfg(target_os = "macos")]
-    return selected(filter, super::macos::pick_files(filter.title, multiple))
-        .map(|paths| paths.into_iter().map(PickedFile::from).collect());
-    #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-    selected(
-        filter,
-        output_paths(&run_tools(tool_commands(filter, multiple), filter)?),
+    return super::android::pick_documents(
+        if multiple { group_limit } else { Some(1) },
+        filter.max_bytes,
     )
-    .map(|paths| paths.into_iter().map(PickedFile::from).collect())
+    .map_err(|error| format!("{error}."))?
+    .ok_or_else(|| unavailable("no document picker is available", filter))
+    .and_then(|paths| {
+        selected(
+            filter,
+            paths.into_iter().map(PickedFile::copied).collect(),
+            group_limit,
+        )
+    });
+    #[cfg(target_os = "macos")]
+    let paths = super::macos::pick_files(filter.title, multiple);
+    #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
+    let paths = output_paths(&run_tools(tool_commands(filter, multiple), filter)?);
+    #[cfg(not(any(windows, target_os = "android")))]
+    selected(filter, paths, group_limit)
+        .map(|paths| paths.into_iter().map(PickedFile::from).collect())
 }
 
 /// Whether `path` has one of the filter's extensions, in any case.
@@ -153,15 +174,20 @@ fn accepts(filter: &Filter, path: &Path) -> bool {
         })
 }
 
-/// Keeps picked files with an accepted extension; picking only other files is a visible error.
-#[cfg(any(not(windows), test))]
-fn selected<T: AsRef<Path>>(filter: &Filter, paths: Vec<T>) -> Result<Vec<T>, String> {
-    let picked = !paths.is_empty();
-    let accepted: Vec<T> = paths
-        .into_iter()
-        .filter(|path| accepts(filter, path.as_ref()))
-        .collect();
-    if picked && accepted.is_empty() {
+/// A bounded selection is one import. Dropping a companion would change its meaning.
+fn selected<T: AsRef<Path>>(
+    filter: &Filter,
+    mut paths: Vec<T>,
+    group_limit: Option<usize>,
+) -> Result<Vec<T>, String> {
+    let picked = paths.len();
+    if let Some(limit) = group_limit
+        && picked > limit
+    {
+        return Err(format!("Choose at most {limit} files."));
+    }
+    paths.retain(|path| accepts(filter, path.as_ref()));
+    if paths.len() != picked && (paths.is_empty() || group_limit.is_some()) {
         let kinds = filter
             .extensions
             .iter()
@@ -170,7 +196,7 @@ fn selected<T: AsRef<Path>>(filter: &Filter, paths: Vec<T>) -> Result<Vec<T>, St
             .join(", ");
         return Err(format!("Choose a {kinds} file."));
     }
-    Ok(accepted)
+    Ok(paths)
 }
 
 /// Derives the Windows and Linux filters from the selected import extensions.
@@ -332,18 +358,41 @@ mod tests {
             PathBuf::from("/packs/bundle.zip"),
         ];
         assert_eq!(
-            selected(&PACKS, picked).unwrap(),
+            selected(&PACKS, picked, None).unwrap(),
             [
                 PathBuf::from("/packs/Faithful.MCPACK"),
                 PathBuf::from("/packs/bundle.zip")
             ]
         );
         assert!(
-            selected(&PACKS, Vec::<PathBuf>::new()).unwrap().is_empty(),
+            selected(&PACKS, Vec::<PathBuf>::new(), None)
+                .unwrap()
+                .is_empty(),
             "cancelling is not an error"
         );
-        let error = selected(&PACKS, vec![PathBuf::from("/mods/mod.wasm")]).unwrap_err();
+        let error = selected(&PACKS, vec![PathBuf::from("/mods/mod.wasm")], None).unwrap_err();
         assert!(error.contains(".mcpack"), "{error}");
+    }
+
+    #[test]
+    fn a_group_cannot_lose_an_unsupported_companion_or_exceed_its_limit() {
+        let skins = Filter {
+            extensions: &["png", "json"],
+            ..PACKS
+        };
+        let limit = Some(launcher::skin_import::picked::MAX_PICKED_FILES);
+        let pair = vec![PathBuf::from("robot.png"), PathBuf::from("robot.geo.JSON")];
+        assert_eq!(selected(&skins, pair.clone(), limit).unwrap(), pair);
+        let mut extra = pair;
+        extra.push(PathBuf::from("other.png"));
+        assert!(selected(&skins, extra, limit).is_err());
+        let mixed = vec![PathBuf::from("robot.png"), PathBuf::from("robot.txt")];
+        assert!(selected(&skins, mixed, limit).is_err());
+        assert!(
+            selected(&skins, Vec::<PathBuf>::new(), limit)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -352,7 +401,7 @@ mod tests {
         let path = root.path().join("selection/0/wrong.wasm");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"copied document").unwrap();
-        assert!(selected(&PACKS, vec![PickedFile::copied(path.clone())]).is_err());
+        assert!(selected(&PACKS, vec![PickedFile::copied(path.clone())], None).is_err());
         assert!(!path.exists());
         assert!(!root.path().join("selection").exists());
     }
@@ -366,12 +415,13 @@ mod tests {
         assert_eq!(
             selected(
                 &zip,
-                vec![PathBuf::from("Dusk.ZIP"), PathBuf::from("notes.txt")]
+                vec![PathBuf::from("Dusk.ZIP"), PathBuf::from("notes.txt")],
+                None
             )
             .unwrap(),
             [PathBuf::from("Dusk.ZIP")]
         );
-        assert!(selected(&zip, vec![PathBuf::from("notes.txt")]).is_err());
+        assert!(selected(&zip, vec![PathBuf::from("notes.txt")], None).is_err());
     }
 
     #[test]
