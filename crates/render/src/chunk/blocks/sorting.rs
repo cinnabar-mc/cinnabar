@@ -1,7 +1,8 @@
 //! Uses ordinary terrain's face metric and reconstruction for one batched transparent stream.
 use super::*;
-use crate::chunk::transparent::mixed::plan::{MixedFace, MixedStream, sort_faces};
-use meshing::liquid::{TRANSPARENT_WATER_DRAW_FLAG, TRANSPARENT_WATER_RECORD_FLAG};
+use crate::chunk::transparent::mixed::plan::{
+    MixedFace, MixedStream, model_reference, sort_faces, water_reference,
+};
 
 pub(super) struct Face {
     pub key: SubChunkKey,
@@ -45,7 +46,7 @@ pub(super) fn faces(
                     centroid,
                     stream: MixedStream::Model,
                     stable: draw.words(),
-                    reference: [draws.start / 2 + index as u32, gpu.metadata_index * 4],
+                    reference: model_reference(draws.start / 2 + index as u32, gpu.metadata_index),
                 });
             }
         }
@@ -61,12 +62,7 @@ pub(super) fn faces(
                     centroid: Vec3::from_array(liquid_quad_centroid(instance.origin, *quad)),
                     stream: MixedStream::Water,
                     stable: [index as u32, 0],
-                    reference: [
-                        (liquids.start / 4 + index as u32)
-                            | TRANSPARENT_WATER_DRAW_FLAG
-                            | TRANSPARENT_WATER_RECORD_FLAG,
-                        0,
-                    ],
+                    reference: water_reference(liquids.start / 4 + index as u32),
                 });
             }
         }

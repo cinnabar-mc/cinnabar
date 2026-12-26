@@ -40,6 +40,7 @@ fn cutout_cube_offset_does_not_move_adjacent_opaque_models_or_liquids() {
                 (&mut pipelines.model_variants, false),
                 (&mut pipelines.depth_liquid_variants, false),
                 (&mut pipelines.transparent_variants, false),
+                (&mut pipelines.mixed_variants, false),
             ]
             .into_iter()
             .chain(
@@ -99,6 +100,12 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                     true,
                 ),
                 (
+                    &mut pipelines.mixed_variants,
+                    TRANSPARENT_SHADER_HANDLE,
+                    include_str!("../../transparent_terrain.wesl"),
+                    true,
+                ),
+                (
                     &mut pipelines.depth_liquid_variants,
                     LIQUID_SHADER_HANDLE,
                     include_str!("../../liquid.wesl"),
@@ -127,7 +134,16 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                 // The transparent shader composes the liquid and model modules; only the
                 // composer can resolve their shared names.
                 let module = if shader == TRANSPARENT_SHADER_HANDLE {
-                    crate::shader_source::composed(source, &[])
+                    let def = descriptors::ORDERED_FACES_DEF;
+                    let ordered = descriptor.vertex.shader_defs.contains(&def.into());
+                    crate::shader_source::composed(
+                        source,
+                        if ordered {
+                            std::slice::from_ref(&def)
+                        } else {
+                            &[]
+                        },
+                    )
                 } else {
                     crate::shader_source::standalone(source, &[])
                 };

@@ -646,12 +646,17 @@ pub(in crate::chunk) fn queue_transparent_chunks(
     ),
     views: Query<ChunkViewQuery>,
     allocations: Query<&GpuChunkAllocation>,
-    runtime: Res<TransparentSortRuntime>,
+    mut runtime: ResMut<TransparentSortRuntime>,
     instances: Query<&ChunkRenderInstance>,
     model_runtime: Res<TransparentModelSortRuntime>,
     texture_assets: Res<ChunkTextureAssets>,
     visible: Res<VisibleTransparentChunks>,
-    mut mixed: ResMut<crate::chunk::transparent::mixed::MixedTerrainRuntime>,
+    (mut mixed, render_queue, mut budget, metrics): (
+        ResMut<crate::chunk::transparent::mixed::MixedTerrainRuntime>,
+        Res<RenderQueue>,
+        ResMut<TransparentUploadBudget>,
+        Res<render_scene::TransparentSortMetrics>,
+    ),
     (arena, mut unsorted, mut merged, pack): (
         Res<ChunkGpuArena>,
         Local<UnsortedWaterDiagnostics>,
@@ -766,7 +771,6 @@ pub(in crate::chunk) fn queue_transparent_chunks(
                     &texture_assets,
                     committed,
                     group,
-                    pipeline_id,
                 )
             {
                 merged[model_index] = true;
@@ -832,6 +836,20 @@ pub(in crate::chunk) fn queue_transparent_chunks(
                     extra_index: PhaseItemExtraIndex::None,
                     indexed: true,
                 },
+            );
+        }
+        if mixed.has_fragmented_draws()
+            && let Ok(id) = pipeline.mixed_variants.specialize(&pipeline_cache, key)
+            && pipeline_cache.get_render_pipeline(id).is_some()
+        {
+            mixed.batch(
+                &mut runtime.state,
+                &arena,
+                id,
+                &mut budget,
+                &metrics,
+                &render_device,
+                &render_queue,
             );
         }
     }

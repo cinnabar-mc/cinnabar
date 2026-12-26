@@ -1,5 +1,6 @@
 use super::plan::{MixedFace, MixedStream};
 use super::*;
+use meshing::liquid::{TRANSPARENT_WATER_DRAW_FLAG, TRANSPARENT_WATER_RECORD_FLAG};
 
 fn face(stream: MixedStream, index: u32, z: f32) -> MixedFace {
     MixedFace {
@@ -134,6 +135,230 @@ fn ordinary_ice_water_overlap_never_hits_the_former_independent_segment_cap() {
     )
     .expect("all admitted references retain their interleaved order");
     assert_eq!(segments, expected);
+
+    let (plan, mut state) = batch_fixture(segments);
+    let mut mixed = frame(&state, &plan);
+    let pipeline = CachedRenderPipelineId::new(1);
+    let mut budget = TransparentUploadBudget::default();
+    let slot = count as usize;
+    mixed.prepare_batch(
+        &mut state,
+        slot,
+        BufferId::new(),
+        pipeline,
+        &mut budget,
+        |offset, refs| {
+            assert_eq!(offset, transparent_ref_offset(1, slot, 0));
+            assert_eq!(refs.len(), slot);
+            for (i, pair) in refs.chunks_exact(2).enumerate() {
+                assert_eq!(pair[0], [30 + i as u32, 28]);
+                assert_eq!(
+                    pair[1],
+                    [
+                        TRANSPARENT_WATER_DRAW_FLAG
+                            | TRANSPARENT_WATER_RECORD_FLAG
+                            | (100 + count / 2 - 1 - i as u32),
+                        0,
+                    ]
+                );
+            }
+            true
+        },
+    );
+    assert_eq!(mixed.frame[0].batch, Some((pipeline, count..2 * count)));
+    assert_eq!(mixed.stats.draws_saved, expected.len() - 1);
+}
+
+/// Uses nonzero model addresses and a water order opposite to record order.
+fn batch_fixture(
+    segments: Vec<MixedTerrainSegment>,
+) -> (Arc<CachedMixedPlan>, TransparentSortState) {
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let count = |stream| {
+        segments
+            .iter()
+            .filter(|s| s.stream == stream)
+            .map(|s| s.range.len() as u32)
+            .sum::<u32>()
+    };
+    let water_count = count(MixedStream::Water);
+    let model_count = count(MixedStream::Model);
+    let water = TransparentAllocationIdentity::new(key, 1, 400..400 + water_count * 4, 24..32, 7);
+    let asset_identity = ChunkTextureAssetIdentity::new(1, 1);
+    let tint_identity = ChunkBiomeTintIdentity::new(2, 2);
+    let view =
+        ViewSortKey::try_new([0.0; 3], vec![water.clone()], asset_identity, tint_identity).unwrap();
+    let mut state =
+        TransparentSortState::with_upload_cap(DEFAULT_TRANSPARENT_UPLOAD_REFS_PER_FRAME);
+    let generation = state.request(&view);
+    let water_refs: Vec<_> = (100..100 + water_count)
+        .rev()
+        .map(|index| PackedTransparentDrawRef::new(index, 7))
+        .collect();
+    state
+        .complete(TransparentSortResult::new(generation, view, water_refs.clone()).unwrap())
+        .unwrap();
+    assert!(state.acknowledge_upload());
+    let plan = CachedMixedPlan {
+        identity: MixedPlanIdentity {
+            asset_identity,
+            tint_identity,
+            model: TransparentModelAllocationIdentity {
+                entity: Entity::PLACEHOLDER,
+                key,
+                generation: 1,
+                model_range: 40..44,
+                draw_range: 60..60 + 2 * model_count,
+            },
+            model_revision: 1,
+            water,
+            class: TransparentFaceMetric::new(Vec3::ZERO).class(key),
+        },
+        water_refs: water_refs.into(),
+        segments,
+    };
+    (Arc::new(plan), state)
+}
+
+/// Queues the cached section against this frame's committed water slot.
+fn frame(state: &TransparentSortState, plan: &Arc<CachedMixedPlan>) -> MixedTerrainRuntime {
+    let snapshot = state.committed().unwrap();
+    let draw = MixedTerrainDraw {
+        plan: Arc::clone(plan),
+        view_entity: Entity::PLACEHOLDER,
+        water_generation: snapshot.generation(),
+        water_slot: snapshot.buffer_slot(),
+        water_range: 0..plan.water_refs.len() as u32,
+        batch: None,
+    };
+    MixedTerrainRuntime {
+        frame: vec![draw],
+        ..default()
+    }
+}
+
+#[test]
+fn mixed_upload_is_reused_only_until_staging_reclaims_the_slot() {
+    let segments = merge_faces(
+        SubChunkKey::new(0, 0, 0, 0),
+        Vec3::ZERO,
+        ice_and_water(Vec3::ZERO, 0),
+        usize::MAX,
+    )
+    .unwrap();
+    let (plan, mut state) = batch_fixture(segments);
+    let buffer = BufferId::new();
+    let pipeline = CachedRenderPipelineId::new(1);
+    let mut budget = TransparentUploadBudget::default();
+    let mut first = frame(&state, &plan);
+    first.prepare_batch(&mut state, 128, buffer, pipeline, &mut budget, |_, refs| {
+        let expected: Vec<_> = plan
+            .segments
+            .iter()
+            .flat_map(|segment| {
+                segment.range.clone().map(|i| match segment.stream {
+                    MixedStream::Model => [30 + i, 28],
+                    MixedStream::Water => [
+                        TRANSPARENT_WATER_DRAW_FLAG | TRANSPARENT_WATER_RECORD_FLAG | (131 - i),
+                        0,
+                    ],
+                })
+            })
+            .collect();
+        assert_eq!(refs, expected);
+        true
+    });
+    assert_eq!(first.frame[0].batch, Some((pipeline, 128..224)));
+    let remaining = budget.remaining();
+    let mut same = frame(&state, &plan);
+    same.prepare_batch(&mut state, 128, buffer, pipeline, &mut budget, |_, _| {
+        panic!("unchanged upload")
+    });
+    assert_eq!(same.frame[0].batch, first.frame[0].batch);
+    assert_eq!(budget.remaining(), remaining);
+
+    let mut grown = frame(&state, &plan);
+    grown.prepare_batch(
+        &mut state,
+        256,
+        BufferId::new(),
+        pipeline,
+        &mut budget,
+        |_, _| true,
+    );
+    assert_eq!(grown.frame[0].batch, Some((pipeline, 256..352)));
+    assert_eq!(remaining - budget.remaining(), 96);
+
+    let mut key = state.committed().unwrap().key.clone();
+    key.order_camera =
+        TransparentFaceMetric::new(Vec3::X * 32.0).order_camera([plan.identity.water.key]);
+    let generation = state.request(&key);
+    state.upload_cap = 1;
+    let mut refs = plan.water_refs.to_vec();
+    refs.reverse();
+    state
+        .complete(TransparentSortResult::new(generation, key, refs).unwrap())
+        .unwrap();
+    assert!(!state.acknowledge_upload());
+    assert!(state.mixed_upload.is_none());
+    let mut staged = frame(&state, &plan);
+    staged.prepare_batch(&mut state, 128, buffer, pipeline, &mut budget, |_, _| {
+        panic!("overwrote staged order")
+    });
+    assert!(staged.frame[0].batch.is_none());
+    state.upload_cap = plan.water_refs.len();
+    assert!(state.acknowledge_upload());
+    let changed = Arc::new(CachedMixedPlan {
+        identity: plan.identity.clone(),
+        water_refs: state.committed().unwrap().refs().into(),
+        segments: plan.segments.clone(),
+    });
+    let mut flipped = frame(&state, &changed);
+    flipped.prepare_batch(
+        &mut state,
+        128,
+        buffer,
+        pipeline,
+        &mut budget,
+        |offset, _| {
+            assert_eq!(offset, 0);
+            true
+        },
+    );
+    assert_eq!(flipped.frame[0].batch, Some((pipeline, 0..96)));
+}
+
+#[test]
+fn unavailable_mixed_batches_keep_every_original_segment() {
+    let segments = merge_faces(
+        SubChunkKey::new(0, 0, 0, 0),
+        Vec3::ZERO,
+        ice_and_water(Vec3::ZERO, 0),
+        usize::MAX,
+    )
+    .unwrap();
+    let (plan, mut state) = batch_fixture(segments.clone());
+    for (capacity, remaining_refs, attempted) in [(95, 96, false), (96, 95, false), (96, 96, true)]
+    {
+        let mut mixed = frame(&state, &plan);
+        let mut budget = TransparentUploadBudget { remaining_refs };
+        let mut uploaded = false;
+        mixed.prepare_batch(
+            &mut state,
+            capacity,
+            BufferId::new(),
+            CachedRenderPipelineId::new(1),
+            &mut budget,
+            |_, _| {
+                uploaded = true;
+                false
+            },
+        );
+        assert_eq!(uploaded, attempted);
+        assert!(mixed.frame[0].batch.is_none());
+        assert_eq!(mixed.frame[0].plan.segments, segments);
+        assert_eq!(mixed.stats.draws_saved, 0);
+    }
 }
 
 #[test]
