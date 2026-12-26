@@ -48,6 +48,7 @@ mod fog;
 mod fuel_recovery;
 mod fullbright;
 mod gameplay;
+mod gui_scale;
 mod handlers;
 mod hud_surface;
 mod item_use;

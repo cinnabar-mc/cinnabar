@@ -20,6 +20,7 @@ The `camera` interface is opt-in policy that expires unless renewed. All of it n
 | `read_perspective` | The player's own perspective, the one their perspective control cycles, before any mod's `set_perspective`, freelook, rig, scripted or death view. None without a streaming world or during a dimension transfer; readable while a menu owns input. A mod that overrides the perspective can watch it to notice the player cycling underneath |
 | `read_damage_shake` | The native damage shake of the last presented view at full strength, in the same degrees, before the player's damage-shake setting or any mod tilt — so a suppressing tilt can redraw it at another intensity |
 | `set_view_scale` | Current-frame FOV and look multipliers, bounded to 0.1..1 and 0.05..1 (`MIN_VIEW_FOV_SCALE`, `MIN_VIEW_LOOK_SCALE`). Renew only during focused, input-owned gameplay; omission restores both without touching saved settings |
+| `set_hand_motion` | Scales the first-person hand's look sway and its walking bob with the airborne tilt, each 0..1, and multiplies the player's own arm swing speed, in first and third person, by `MIN_HAND_SWING_SPEED` (0.25) to `MAX_HAND_SWING_SPEED` (4). Unset fields stay native or take a later mod's value. Drawing only: attacks, swings sent to the server and the camera's own bob are unchanged. Current frame only, including while a menu owns input |
 
 To keep or replace the view's rotation when the server moves the player, implement `handle-teleport`; see [event handlers](presentation.md#teleports).
 

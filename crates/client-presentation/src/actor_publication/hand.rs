@@ -725,7 +725,7 @@ pub(super) fn item_atlas(
 fn hand_effects(motion: &crate::camera::FirstPersonHandMotion) -> Mat4 {
     motion
         .legacy_effect
-        .unwrap_or_else(|| motion.hurt * motion.bob.matrix())
+        .unwrap_or_else(|| motion.hurt * motion.bob.scaled(motion.bob_scale).matrix())
         * Mat4::from_rotation_x(motion.fall_pitch_radians)
 }
 

@@ -60,3 +60,30 @@ fn legacy_sample_replaces_separate_bob_and_hurt_before_fall_tilt_and_hand_sway()
         !hand_motion_matrix(&motion).abs_diff_eq(effect * motion.hurt * motion.bob.matrix(), 1e-3)
     );
 }
+
+/// The hand draws only its share of the bob it borrows from the camera.
+#[test]
+fn hand_shows_its_share_of_the_view_bob() {
+    let mut motion = crate::camera::FirstPersonHandMotion {
+        hurt: Mat4::from_rotation_z(0.2),
+        bob: crate::camera::ViewEffect {
+            translation: Vec3::new(0.2, -0.1, 0.0),
+            roll_radians: 0.1,
+            pitch_radians: 0.05,
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        hand_motion_matrix(&motion),
+        motion.hurt * motion.bob.matrix()
+    );
+    motion.bob_scale = 0.5;
+    let half = crate::camera::ViewEffect {
+        translation: Vec3::new(0.1, -0.05, 0.0),
+        roll_radians: 0.05,
+        pitch_radians: 0.025,
+    };
+    assert!(hand_motion_matrix(&motion).abs_diff_eq(motion.hurt * half.matrix(), 1e-6));
+    motion.bob_scale = 0.0;
+    assert_eq!(hand_motion_matrix(&motion), motion.hurt);
+}

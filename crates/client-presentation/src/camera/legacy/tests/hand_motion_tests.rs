@@ -1,4 +1,4 @@
-//! First-person hand sway and airborne tilt of each animation profile.
+//! First-person hand sway, bob and airborne tilt of each animation profile.
 use super::*;
 use render_api::CombatVisuals::{self, Legacy112, Modern};
 
@@ -171,5 +171,108 @@ fn airborne_tilt_survives_a_landing_in_the_same_frame() {
             "{profile:?}: {batched} != {expected}"
         );
         assert_eq!(batched, landed(true), "{profile:?}");
+    }
+}
+
+/// Renders one frame with a mod scaling the hand's bob, returning the hand and the world camera.
+fn scaled_bob(app: &mut App, camera: Entity, bob: f32) -> (FirstPersonHandMotion, Mat4) {
+    app.world_mut()
+        .resource_mut::<CameraSettingsAuthority>()
+        .set_hand_motion(Some(crate::camera::HandMotion {
+            bob,
+            ..Default::default()
+        }));
+    app.world_mut().run_system_cached(sample).unwrap();
+    *app.world_mut().get_mut::<Transform>(camera).unwrap() = Transform::IDENTITY;
+    app.world_mut().run_system_cached(apply).unwrap();
+    (
+        *app.world().resource::<FirstPersonHandMotion>(),
+        app.world().get::<Transform>(camera).unwrap().to_matrix(),
+    )
+}
+
+/// A mod's bob scale reaches the hand's bob and airborne tilt in every profile, while the camera
+/// keeps its whole bob and both keep the damage shake.
+#[test]
+fn mod_bob_scales_only_the_hand() {
+    for (profile, _) in TILT_PROFILES {
+        let mut app = camera_app();
+        configure(&mut app, 1, profile, ui::ViewBobbing::Full);
+        let mut walked = WalkBobState::default();
+        walked.advance(Vec3::ZERO, true, true, 0.05);
+        walked.advance(Vec3::new(0.2, 0.0, 0.0), true, true, 0.05);
+        app.insert_resource(walked)
+            .insert_resource(LocalViewPose::new(Vec3::new(0.2, 0.0, 0.0), Quat::IDENTITY));
+        walk(&mut app);
+        airborne_tick(&mut app, 4, -0.5);
+        event(
+            &mut app.world_mut().resource_mut::<TestWorld>().0,
+            2,
+            ActorStatusKind::Hurt,
+        );
+        app.world_mut()
+            .resource_mut::<TestWorld>()
+            .0
+            .advance_actor_interpolation_frame(5);
+        let camera = app
+            .world_mut()
+            .spawn((FlyCamera::default(), Transform::IDENTITY))
+            .id();
+        let (native, native_camera) = scaled_bob(&mut app, camera, 1.0);
+        for scale in [0.5, 0.0] {
+            let (hand, rendered) = scaled_bob(&mut app, camera, scale);
+            assert_eq!(rendered, native_camera, "{profile:?} at {scale}");
+            assert_eq!(hand.fall_pitch_radians, native.fall_pitch_radians * scale);
+            assert_eq!((hand.bob, hand.bob_scale), (native.bob, scale));
+            assert_eq!(hand.hurt, native.hurt);
+            if profile == (false, Modern) {
+                assert_ne!(hand.bob, crate::camera::ViewEffect::NONE);
+                continue;
+            }
+            // The shake leaves the origin in place, so an offset there is the bob's alone.
+            let offset = |effect: Option<Mat4>| {
+                (profile_hurt(profile.0).inverse() * effect.unwrap())
+                    .w_axis
+                    .truncate()
+            };
+            let whole = offset(native.legacy_effect);
+            assert!(whole.length() > 1e-3, "{profile:?} must bob");
+            assert!(offset(hand.legacy_effect).abs_diff_eq(whole * scale, 1e-5));
+        }
+        if profile != (false, Modern) {
+            let (still, _) = scaled_bob(&mut app, camera, 0.0);
+            let effect = still.legacy_effect.unwrap();
+            assert!(effect.abs_diff_eq(profile_hurt(profile.0), 3e-6));
+        }
+        assert_ne!(native.fall_pitch_radians, 0.0);
+    }
+}
+
+/// A mod's sway scale applies to Java's and Bedrock's own sway, and clearing it restores both.
+#[test]
+fn mod_sway_scales_each_profiles_sway() {
+    for (profile, _) in TILT_PROFILES {
+        let sway = |scale: Option<f32>| {
+            let mut app = camera_app();
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(1.0 / 60.0));
+            configure(&mut app, 1, profile, ui::ViewBobbing::Full);
+            app.world_mut()
+                .resource_mut::<CameraSettingsAuthority>()
+                .set_hand_motion(scale.map(|sway| crate::camera::HandMotion {
+                    sway,
+                    ..Default::default()
+                }));
+            tick(&mut app, 1);
+            look(&mut app, 0.0, 0.0);
+            let motion = look(&mut app, 5.0, 10.0);
+            [motion.sway_pitch_radians, motion.sway_yaw_radians]
+        };
+        let native = sway(None);
+        assert!(native.iter().all(|radians| *radians != 0.0), "{profile:?}");
+        assert_eq!(sway(Some(0.5)), native.map(|radians| radians * 0.5));
+        assert_eq!(sway(Some(0.0)), [0.0; 2]);
+        assert_eq!(sway(Some(f32::NAN)), native, "invalid motion is native");
     }
 }

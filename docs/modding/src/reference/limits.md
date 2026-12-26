@@ -77,6 +77,11 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::presentation::MAX_TOOLTIP_LINES` | 256 | Retained tooltip lines. |
 | `mod_api::presentation::MAX_ITEM_TOOLTIP_LINES` | 8 | Extra tooltip lines shown for one item. |
 | `mod_api::presentation::MAX_TOOLTIP_LINE_BYTES` | 96 | Bytes per tooltip line. |
+| `mod_api::presentation::MAX_ITEM_SCALES` | 64 | Scaled dropped-item identifiers. |
+| `mod_api::presentation::MIN_ITEM_SCALE` | 0.1 | Minimum dropped-item size factor. |
+| `mod_api::presentation::MAX_ITEM_SCALE` | 8 | Maximum dropped-item size factor. |
+| `mod_api::presentation::MIN_GUI_SCALE` | 0.5 | Minimum GUI scale, in physical pixels per GUI unit. |
+| `mod_api::presentation::MAX_GUI_SCALE` | 8 | Maximum GUI scale before the window lowers it. |
 | `mod_api::presentation::MAX_CHAT_ACTIONS` | 32 | Retained chat actions. |
 | `mod_api::presentation::MAX_CHAT_ACTION_TEXT_BYTES` | 96 | Bytes per chat span. |
 | `mod_api::presentation::MAX_CHAT_ACTION_ID_BYTES` | 48 | Bytes per chat action ID. |
@@ -161,6 +166,8 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_RIG_ROLL_RADIANS` | 0.6 | Absolute rig roll in radians. |
 | `mod_api::MAX_RIG_FOV_DELTA_DEGREES` | 30 | Absolute rig FOV delta in degrees. |
 | `mod_api::MAX_VIEW_TILT_DEGREES` | 90 | Absolute view tilt per axis in degrees. |
+| `mod_api::MIN_HAND_SWING_SPEED` | 0.25 | Minimum local arm swing speed multiplier. |
+| `mod_api::MAX_HAND_SWING_SPEED` | 4 | Maximum local arm swing speed multiplier. |
 | `mod_api::MIN_VIEW_FOV_SCALE` | 0.1 | Minimum current-frame FOV multiplier. |
 | `mod_api::MIN_VIEW_LOOK_SCALE` | 0.05 | Minimum routed look multiplier. |
 | `mod_api::MAX_COMMAND_GRANTS` | 8 | Granted command names. |

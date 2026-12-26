@@ -18,6 +18,7 @@ reads = [
     "crates/mod-host/src/tests/sound.wat",
     "crates/mod-host/src/tests/teleport.wat",
     "crates/mod-host/src/tests/gameplay.wat",
+    "crates/mod-host/src/tests/gui_scale.wat",
     "crates/mod-host/src/tests/hud_surface.wat",
     "crates/mod-host/src/tests/fog.wat",
 ]

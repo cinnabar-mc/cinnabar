@@ -310,6 +310,11 @@ impl ModHosts {
         })
     }
 
+    /// The GUI scale of the earliest active mod setting one; none keeps the player's.
+    pub fn gui_scale(&self) -> Option<f32> {
+        self.hosts.iter().find_map(ModHost::gui_scale)
+    }
+
     /// Consumes a collection containing exactly one host when its runtime is removed.
     pub fn into_single(mut self) -> ModHost {
         assert_eq!(
@@ -811,6 +816,7 @@ pub struct Merged {
     pub perspective: Option<mod_api::native_camera::Perspective>,
     pub view_scale: Option<[f32; 2]>,
     pub view_tilt: Option<mod_api::native_camera::ViewTilt>,
+    pub hand_motion: Option<mod_api::native_camera::HandMotion>,
     pub delta: Option<CameraDelta>,
     pub time_override: Option<u32>,
     pub weather_override: Option<[f32; 2]>,
@@ -876,6 +882,10 @@ impl Merged {
         self.perspective = self.perspective.or(host.camera_perspective());
         self.view_scale = self.view_scale.or(host.camera_view_scale());
         self.view_tilt = self.view_tilt.or(host.camera_view_tilt());
+        self.hand_motion = match (self.hand_motion, host.camera_hand_motion()) {
+            (Some(earlier), Some(later)) => Some(earlier.or(later)),
+            (earlier, later) => earlier.or(later),
+        };
         self.time_override = self.time_override.or(host.time_override());
         self.weather_override = self.weather_override.or(host.weather_override());
         self.fog_suppression = self.fog_suppression.union(host.fog_suppression());

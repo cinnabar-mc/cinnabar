@@ -86,6 +86,8 @@ fn presentation_requires_hud_and_actor_grants() {
     assert!(denied.set_nametag_rules(hide_players()).unwrap().is_err());
     assert!(denied.set_tooltip_lines(Vec::new()).unwrap().is_err());
     assert!(denied.set_chat_actions(Vec::new()).unwrap().is_err());
+    assert!(denied.set_item_scales(Vec::new()).unwrap().is_err());
+    assert!(denied.set_gui_scale(None).unwrap().is_err());
     assert!(
         denied
             .set_annotations(vec![annotation(5, "x")])
@@ -364,4 +366,86 @@ fn empty_annotations_are_dropped_and_writes_are_bounded() {
         state.set_chat_actions(Vec::new()).unwrap().unwrap();
     }
     assert!(state.set_chat_actions(Vec::new()).is_err(), "budget traps");
+}
+
+/// `count` items, each with its own identifier.
+fn item_scales(count: usize) -> Vec<wit::ItemScale> {
+    (0..count)
+        .map(|index| wit::ItemScale {
+            identifier: format!("minecraft:item_{index}"),
+            scale: 2.,
+        })
+        .collect()
+}
+
+/// A list over the bound is refused by its length, so repeating one identifier buys no work.
+#[test]
+fn item_scales_bound_rows_and_reject_repeated_or_invalid_ones() {
+    let mut state = hud(false, false);
+    let row = |identifier: &str, scale| wit::ItemScale {
+        identifier: identifier.into(),
+        scale,
+    };
+    state
+        .set_item_scales(item_scales(MAX_ITEM_SCALES))
+        .unwrap()
+        .unwrap();
+    state.presentation.commit();
+    let (kept, revision) = state.presentation.output();
+    assert_eq!(kept.item_scales.len(), MAX_ITEM_SCALES);
+    let kept = kept.clone();
+    let mut refused = vec![
+        item_scales(MAX_ITEM_SCALES + 1),
+        vec![row("minecraft:stick", 2.); MAX_ITEM_SCALES + 1],
+        vec![row("minecraft:stick", 2.); 2],
+        vec![row("", 2.)],
+        vec![row("a\nb", 2.)],
+        vec![row(&"x".repeat(129), 2.)],
+    ];
+    for scale in [f32::NAN, f32::INFINITY, -1., 0., 0.09, 8.1] {
+        refused.push(vec![row("minecraft:stick", scale)]);
+    }
+    for rows in refused {
+        state.presentation.begin();
+        assert!(state.set_item_scales(rows).unwrap().is_err());
+        state.presentation.commit();
+        assert_eq!(state.presentation.output(), (&kept, revision));
+    }
+    state.presentation.begin();
+    state.set_item_scales(Vec::new()).unwrap().unwrap();
+    state.presentation.commit();
+    assert!(state.presentation.output().0.is_empty());
+}
+
+/// A world's end clears its item scales; the GUI scale is the interface's and stays.
+#[test]
+fn world_teardown_clears_item_scales_but_not_the_gui_scale() {
+    let mut state = hud(false, false);
+    state.set_item_scales(item_scales(1)).unwrap().unwrap();
+    state.set_gui_scale(Some(2.5)).unwrap().unwrap();
+    assert_eq!(state.presentation.gui_scale(), None, "staged");
+    state.presentation.commit_frame();
+    state.presentation.commit();
+    state.clear_world_output();
+    assert!(state.presentation.output().0.is_empty());
+    assert_eq!(state.presentation.gui_scale(), Some(2.5));
+}
+
+/// A callback that finished in a later frame still publishes its scale, and an event publishes
+/// none.
+#[test]
+fn only_frame_callbacks_publish_the_gui_scale() {
+    let mut state = hud(false, false);
+    let mut transaction = state.frame_transaction();
+    transaction.set_gui_scale(Some(2.5)).unwrap().unwrap();
+    state.accept_frame(transaction, false, true, 0);
+    state.presentation.commit_frame();
+    assert_eq!(state.presentation.gui_scale(), Some(2.5));
+    state.presentation.begin();
+    state.set_gui_scale(Some(1.5)).unwrap().unwrap();
+    state.presentation.commit();
+    assert_eq!(state.presentation.gui_scale(), Some(2.5), "an event");
+    state.presentation.begin();
+    state.presentation.commit_frame();
+    assert_eq!(state.presentation.gui_scale(), None, "the next frame");
 }

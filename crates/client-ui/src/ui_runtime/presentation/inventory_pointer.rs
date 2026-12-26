@@ -67,7 +67,7 @@ impl UiPresentationRuntime {
         physical_size: [u32; 2],
         dpi_scale: f32,
     ) -> Option<[f32; 2]> {
-        let geometry = self.inventory_geometry(physical_size, dpi_scale)?;
+        let geometry = self.hud_geometry(physical_size, dpi_scale)?;
         Some(gui_point(point, geometry, self.safe_area))
     }
 
@@ -78,7 +78,7 @@ impl UiPresentationRuntime {
         physical_size: [u32; 2],
         dpi_scale: f32,
     ) -> Option<UiPoint> {
-        let geometry = self.inventory_geometry(physical_size, dpi_scale)?;
+        let geometry = self.hud_geometry(physical_size, dpi_scale)?;
         UiPoint::new(
             gui[0] * geometry.scale + self.safe_area.left(),
             gui[1] * geometry.scale + self.safe_area.top(),
@@ -88,7 +88,7 @@ impl UiPresentationRuntime {
 
     /// The size in GUI px of the area container screens fill.
     pub fn inventory_gui_size(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<[f32; 2]> {
-        self.inventory_geometry(physical_size, dpi_scale)
+        self.hud_geometry(physical_size, dpi_scale)
             .map(|geometry| [geometry.gui_width, geometry.gui_height])
     }
 
@@ -143,15 +143,6 @@ impl UiPresentationRuntime {
             ui_screens::containers::presses::engine_auto_place_destroys(frame, gui)
         })
     }
-
-    fn inventory_geometry(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<HudGeometry> {
-        HudGeometry::new(
-            physical_size,
-            dpi_scale,
-            self.safe_area,
-            self.gui_scale_preference,
-        )
-    }
 }
 
 fn gui_point(point: UiPoint, geometry: HudGeometry, safe_area: ui::SafeArea) -> [f32; 2] {
@@ -177,7 +168,7 @@ mod tests {
     #[test]
     fn gui_points_leave_out_the_dpi_scale_and_safe_area() {
         let safe = SafeArea::new(20.0, 10.0, 0.0, 0.0).unwrap();
-        let geometry = HudGeometry::new([1920, 1080], 2.0, safe, Some(2)).unwrap();
+        let geometry = HudGeometry::new([1920, 1080], 2.0, safe, 2.0).unwrap();
         let point = UiPoint::new(420.0, 210.0).unwrap();
         assert_eq!(gui_point(point, geometry, safe), [400.0, 200.0]);
     }

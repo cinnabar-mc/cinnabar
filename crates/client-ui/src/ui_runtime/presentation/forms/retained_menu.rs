@@ -11,7 +11,7 @@ pub(in crate::ui_runtime::presentation) struct RetainedMenu {
     settings: Arc<crate::ui_runtime::scene_stack::ScreenSettingsTable>,
     text_generation: [usize; 3],
     session: u64,
-    scale: Option<u8>,
+    scale: f32, // The effective GUI scale, whether the player's or a mod's.
     look: oreui::Look,
     offsets: HashMap<String, f32>,
 }
@@ -73,7 +73,7 @@ impl UiPresentationRuntime {
         let saved = self.menu.retained_menu.as_ref()?;
         ((Arc::ptr_eq(&saved.view, self.menu.menu_view.as_ref()?) || saved.view.as_ref() == view)
             && saved.frame == frame
-            && saved.scale == self.gui_scale_preference
+            && saved.scale == self.effective_gui_scale(frame.0)
             && Arc::ptr_eq(&saved.font, &self.text.font)
             && Arc::ptr_eq(&saved.textures, &self.images.textures)
             && Arc::ptr_eq(&saved.settings, &self.screen_settings)
@@ -119,7 +119,7 @@ impl UiPresentationRuntime {
             settings: Arc::clone(&self.screen_settings),
             text_generation: runtime.text_generation(),
             session: runtime.session_id(),
-            scale: self.gui_scale_preference,
+            scale: self.effective_gui_scale(frame.0),
             look: self.screens.oreui.look,
             offsets: self.menu.menu_scrolls.offsets().clone(),
         });

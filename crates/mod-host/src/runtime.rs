@@ -672,6 +672,11 @@ impl Instance {
             .flatten()
     }
 
+    /// Successful hand fields are merged independently of whole-camera ownership.
+    pub(super) fn camera_hand_motion(&self) -> Option<mod_api::native_camera::HandMotion> {
+        self.store.data().camera_policy.committed_hand_motion
+    }
+
     /// Consumes the committed cancellation once.
     pub(super) fn take_jump_cancel(&mut self) -> bool {
         std::mem::take(&mut self.store.data_mut().motion.jump_cancel)
@@ -785,6 +790,11 @@ impl Instance {
     /// The committed presentation parameters and their process-unique revision.
     pub(super) fn presentation(&self) -> (&ui::mod_presentation::ModPresentation, u64) {
         self.store.data().presentation.output()
+    }
+
+    /// The GUI scale of the last completed frame callback.
+    pub(super) fn gui_scale(&self) -> Option<f32> {
+        self.store.data().presentation.gui_scale()
     }
 
     /// Consumes committed local-only system feedback once.

@@ -140,6 +140,12 @@ impl ModHost {
         self.instance.presentation().1
     }
 
+    /// The GUI scale this mod's last completed frame callback set. None after a frame that sets
+    /// none, a trap, a revocation or a reload.
+    pub fn gui_scale(&self) -> Option<f32> {
+        self.instance.gui_scale()
+    }
+
     /// Runs this mod's output files on `lane`, which mods share to keep a reloaded mod's writes
     /// behind those of the instance it replaced; reloads keep it.
     pub fn set_file_lane(&mut self, lane: &crate::FileLane) {

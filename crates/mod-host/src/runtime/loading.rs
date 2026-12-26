@@ -196,6 +196,7 @@ impl Instance {
         crate::execution::complete(init.call_async(&mut *store, ()))?;
         crate::execution::complete(init.post_return_async(&mut *store))?;
         store.data_mut().world.prepare_init_commit();
+        store.data_mut().presentation.hold_gui_scale();
         commit(store);
         let last_fuel = armed - store.get_fuel().unwrap_or(0).min(armed)
             + if exports.loads_session() {
