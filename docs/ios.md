@@ -77,6 +77,9 @@ the App ID, later installs keep it; `isideload`'s `install_app` turns it on when
 
 ## Logs and configuration
 
+For frame drops, open **Settings > General** and scroll to **Advanced**. Tap **Copy** beside
+**Copy performance report**, then paste the result into your bug report.
+
 The app's `Documents` folder appears in the Files app under **On My iPhone > Cinnabar**. Logs are
 in `data/logs`, settings and `servers.json` in `config`. Include the newest log when reporting a
 problem. The build includes the experimental Java shader-pack renderer: drop a pack's zip into
@@ -109,4 +112,4 @@ code with the keyboard, then tap **Preview** and **Apply**.
 - Local worlds, mods and anything that needs JIT or a second process.
 - Compiling assets on the device. [Add your assets](#add-your-assets) from a computer.
 - The crash monitor and native crash dumps; Rust panics still write crash folders.
-- Clipboard.
+- Clipboard access in text fields.

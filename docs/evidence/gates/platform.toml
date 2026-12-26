@@ -50,14 +50,14 @@ closes_when = "One owner captures and each device passes."
 id = "platform-android-gestures"
 kind = "defect"
 paths = ["crates/client-shell/src/touch_travel.rs", "app/src/ui_runtime/gameplay_touch.rs", "docs/android.md"]
-summary = "Android lacks touch scrolling in some menus, item drop, pick block and perspective by touch, clipboard, links and background sign-in; the touch emote and player-list controls lack device acceptance, and finger-drag scrolling is uncalibrated."
+summary = "Android lacks touch scrolling in some menus, item drop, pick block and perspective by touch, text field clipboard access, links and background sign-in; the touch emote and player-list controls lack device acceptance, and finger-drag scrolling is uncalibrated."
 closes_when = "Each works on a phone."
 
 [[gap]]
 id = "platform-ios-support"
 kind = "defect"
 paths = ["docs/ios.md"]
-summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
+summary = "iOS lacks first-run preparation, crash capture, text field clipboard access, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
 closes_when = "Each works on a device."
 
 [[gap]]
@@ -80,6 +80,13 @@ kind = "unverified"
 paths = ["crates/client-shell/src/ios_scene.rs", "packaging/android/WindowGeometry.java", "crates/client-ui/src/ui_runtime/presentation/frame.rs"]
 summary = "Insets from the hidden iOS UIWindow and menu rendering around Android 12+ rounded corners remain unverified on physical devices."
 closes_when = "Phone captures show inset controls and edge-to-edge backdrops at launch, after rotation and after iOS scene reconnection."
+
+[[gap]]
+id = "platform-mobile-diagnostics"
+kind = "unverified"
+paths = ["app/src/hud_tools/debug_overlay/details.rs", "app/src/hud_tools/performance_report.rs", "crates/client-shell/src/menu/input/clipboard.rs"]
+summary = "The F3 driver line on OpenGL and GLES and copying performance reports from Settings on Android and iOS lack device verification."
+closes_when = "F3 shows the GL version when the driver name is missing and one tap on each phone copies a report that pastes into another app."
 
 [[gap]]
 id = "platform-touch-layout-sharing"

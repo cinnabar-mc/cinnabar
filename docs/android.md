@@ -157,6 +157,9 @@ outside the inventory. Swipe Settings content or drag its scrollbar to scroll. T
 still activates it; a swipe does not. Settings > Touch adjusts look sensitivity and explains
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
 
+For frame drops, open **Settings > General** and scroll to **Advanced**. Tap **Copy** beside
+**Copy performance report**, then paste the result into your bug report.
+
 In **Settings > Touch**, choose Survival, PvP or Bridging for the two-, three- or
 four-finger starting layouts. **Edit layout** saves your changes to the active slot.
 **Share** shows the controls and code together for a device screenshot, and **Copy code**
@@ -249,7 +252,7 @@ sign-in, whose code you enter on another device.
 The touch utility menu's emote wheel and player list are untested on a device.
 These stay keyboard, mouse or controller only: dropping the held item from the hotbar, pick
 block, perspective, and mod or server Experience key bindings. Also missing are Back during
-gameplay, clipboard, opening links, Microsoft sign-in while the app is in the background,
+gameplay, clipboard access in text fields, opening links, Microsoft sign-in while the app is in the background,
 touch scrolling in forms and menus outside Settings,
 and the native touch layouts, remapping and control customization. Device performance, audio
 and suspend/resume are untested. See
