@@ -12,12 +12,13 @@ pub(super) struct BlockTile {
 }
 
 pub(super) fn block_tile(
+    system: &particles::ParticleSystem,
     stream: &WorldStream,
     mode: NetworkIdMode,
     network_id: u32,
     block: [i32; 3],
 ) -> Option<BlockTile> {
-    let (tile, flags) = particles::tiles::terrain_tile(stream.runtime_assets(), mode, network_id)?;
+    let (tile, flags) = system.terrain_tile(stream.runtime_assets(), mode, network_id)?;
     Some(BlockTile {
         tile,
         tint: biome_tint(stream, flags, block),

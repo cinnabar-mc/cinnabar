@@ -183,7 +183,7 @@ fn shared_pins_release_at_the_last_owner_and_empty_stops_release_before_tick() {
 fn budget_trimming_releases_stopped_tiles_but_retains_table_counts() {
     let mut system = ParticleSystem::default();
     assert!(system.register_effect(&effect("minecraft:a", "atlas.terrain", 512, 100.0)));
-    for key in 0..MAX_LIVE_PARTICLES / 512 + 1 {
+    for key in 0..MAX_LIVE_PARTICLES / 512 + 8 {
         system.spawn(&request("a", key as u64)).unwrap();
     }
     // Exercise trimming with independently admitted bursts, bypassing the tick's spawn budget.
@@ -199,7 +199,9 @@ fn budget_trimming_releases_stopped_tiles_but_retains_table_counts() {
     system.stop(id);
     system.enforce_budget();
     assert_eq!(system.live_particles(), MAX_LIVE_PARTICLES);
-    assert!(system.emitters[0].particles.is_empty());
+    for (index, emitter) in system.emitters.iter().enumerate() {
+        assert_eq!(emitter.particles.len(), if index < 8 { 0 } else { 512 });
+    }
     assert_eq!(system.atlas.placement_references(tile), 0);
     assert_eq!(
         system.bookkeeping.effect("minecraft:a").emitters,
@@ -326,8 +328,7 @@ fn all_tile_aliases_keep_append_order_caller_precedence_and_draw_output() {
     actual_request.variables = names.iter().map(|name| (name.clone(), -9.0)).collect();
     actual_request.variables.push((names[0].clone(), -10.0));
     let mut expected_request = actual_request.clone();
-    let mut actual_request = std::borrow::Cow::Owned(actual_request);
-    let placement = actual.resolve_texture(&TextureSource::Terrain, &mut actual_request);
+    let placement = actual.resolve_texture(&TextureSource::Terrain, &actual_request);
     let expected_placement = expected.atlas.tile(1, 1, &[1; 4]).unwrap();
     let values = expected_placement.normalized();
     for names in names.as_chunks::<4>().0 {
@@ -335,10 +336,13 @@ fn all_tile_aliases_keep_append_order_caller_precedence_and_draw_output() {
             expected_request.variables.push((name.clone(), value));
         }
     }
-    assert_eq!(actual_request.variables, expected_request.variables);
-    assert_eq!(actual_request.variables.len(), names.len() * 2 + 1);
+    assert_eq!(placement, expected_placement);
+    expected_request.tile = None;
+    let (_, allocations) =
+        test_alloc::count(|| actual.resolve_texture(&TextureSource::Terrain, &actual_request));
+    assert_eq!(allocations, 0);
     for (system, request, placement) in [
-        (&mut actual, actual_request.into_owned(), placement),
+        (&mut actual, actual_request, placement),
         (&mut expected, expected_request, expected_placement),
     ] {
         let def = system.resolve("a").unwrap().clone();
@@ -347,6 +351,11 @@ fn all_tile_aliases_keep_append_order_caller_precedence_and_draw_output() {
             let slot = emitter.def.interner.get(name).unwrap();
             assert_eq!(emitter.vars[usize::from(slot)], value);
         }
+        let sum = emitter.def.interner.get("sum").unwrap();
+        assert_eq!(
+            emitter.vars[usize::from(sum)],
+            values.into_iter().cycle().take(names.len()).sum::<f32>()
+        );
         system.bookkeeping.insert(&emitter, &mut system.atlas);
         system.emitters.push_back(emitter);
         system.tick(0.01, &EmptyWorld);
@@ -369,25 +378,30 @@ fn all_tile_aliases_keep_append_order_caller_precedence_and_draw_output() {
 
 #[test]
 fn absent_or_invalid_tiles_preserve_fallback_variables_and_never_pin_static_pixels() {
-    use crate::def::TextureSource;
-    let mut system = ParticleSystem::default();
-    let fallback = system.atlas.fallback();
-    for source in [TextureSource::Terrain, TextureSource::Items] {
-        let mut absent = std::borrow::Cow::Owned(SpawnRequest {
-            variables: vec![("custom".into(), 7.0)],
-            ..Default::default()
-        });
-        assert_eq!(system.resolve_texture(&source, &mut absent), fallback);
-        assert_eq!(absent.variables, [("custom".into(), 7.0)]);
-        let mut invalid = std::borrow::Cow::<SpawnRequest>::Owned(request("a", 1));
-        invalid.to_mut().tile.as_mut().unwrap().pixels = Vec::new().into();
-        assert_eq!(system.resolve_texture(&source, &mut invalid), fallback);
-        let expected: Vec<_> = crate::system::TILE_VARIABLE_NAMES
-            .into_iter()
-            .flat_map(|names| names.into_iter().zip(fallback.normalized()))
-            .map(|(name, value)| (name.to_owned(), value))
-            .collect();
-        assert_eq!(invalid.variables, expected);
-        assert_eq!(system.atlas.placement_references(fallback), 0);
+    for path in ["atlas.terrain", "atlas.items"] {
+        let mut system = ParticleSystem::default();
+        let fallback = system.atlas.fallback();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&effect("minecraft:a", path, 1, 1.0)).unwrap();
+        document["particle_effect"]["components"]["minecraft:emitter_initialization"] =
+            serde_json::json!({"creation_expression": "v.size = v.emitter_texture_size.u;"});
+        assert!(system.register_effect(&serde_json::to_vec(&document).unwrap()));
+        let mut absent = request("a", 1);
+        absent
+            .variables
+            .push(("emitter_texture_size.u".into(), 7.0));
+        let mut invalid = absent.clone();
+        absent.tile = None;
+        invalid.tile.as_mut().unwrap().pixels = Vec::new().into();
+        for (request, expected) in [(absent, 7.0), (invalid, fallback.normalized()[2])] {
+            let id = system.spawn(&request).unwrap();
+            let emitter = system.emitter(id).unwrap();
+            assert_eq!(emitter.texture, fallback);
+            assert_eq!(
+                emitter.vars[usize::from(emitter.def.interner.get("size").unwrap())],
+                expected
+            );
+            assert_eq!(system.atlas.placement_references(fallback), 0);
+        }
     }
 }

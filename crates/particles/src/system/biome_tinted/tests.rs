@@ -217,3 +217,22 @@ fn cached_manual_emission_updates_effect_counts_before_the_next_tick() {
     system.clear();
     assert_eq!(system.bookkeeping.effect(TEST_EFFECT), Default::default());
 }
+
+#[test]
+fn stopped_tinted_emitters_cannot_unbind_their_replacements() {
+    let mut system = system(10, false);
+    let spawn = |system: &mut ParticleSystem| {
+        system
+            .spawn_biome_tinted(TEST_EFFECT, [0; 3], [1.0; 4])
+            .unwrap()
+    };
+    let first = spawn(&mut system);
+    system.stop(first);
+    let second = spawn(&mut system);
+    assert_ne!(first, second);
+    let old = system.emitters.pop_front().unwrap();
+    system.bookkeeping.remove(&old, &mut system.atlas);
+    assert_eq!(spawn(&mut system), second);
+    system.clear();
+    assert_ne!(spawn(&mut system), second);
+}

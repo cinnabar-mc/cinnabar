@@ -85,9 +85,7 @@ pub(super) fn prepare_particles(
         RuntimeParticleAssets::source_manifest_sha256,
     );
     let materials = particle_materials(view);
-    match assets::encode_particle_catalog(identity, &textures, &effects)
-        .and_then(|bytes| RuntimeParticleAssets::decode(&bytes))
-    {
+    match RuntimeParticleAssets::from_parts(identity, textures, effects) {
         Ok(assets) => {
             let mut system =
                 ::particles::ParticleSystem::from_assets_with_materials(&assets, materials);
@@ -157,6 +155,8 @@ fn prepare_textures(
     mut decode: impl FnMut(&str) -> Option<DecodedTexture>,
 ) {
     let mut attempted = BTreeSet::new();
+    let policy = assets::texture::policy::device_policy();
+    let mut plan = ::particles::ParticleTexturePlan::new(textures, policy);
     for effect in effects.values() {
         let Some(root) = parse_pack_json(&effect.bytes) else {
             continue;
@@ -166,6 +166,7 @@ fn prepare_textures(
         else {
             continue;
         };
+        let textures = plan.textures();
         if path.is_empty()
             || path.len() > assets::MAX_PARTICLE_KEY_BYTES
             || (textures.len() >= assets::MAX_PARTICLE_TEXTURES && !textures.contains_key(path))
@@ -177,9 +178,7 @@ fn prepare_textures(
         }
         if let Some(mut texture) = decode(path) {
             // Keep authored atlas rectangles; oversized strips upload as their first frame.
-            if texture.width.max(texture.height)
-                > assets::texture::policy::device_policy().max_side()
-            {
+            if texture.width.max(texture.height) > policy.max_side() {
                 texture.retain_first_strip_frame();
             }
             let next_bytes = texture_bytes
@@ -194,17 +193,9 @@ fn prepare_textures(
                 height: texture.height,
                 rgba8: Arc::from(texture.rgba8),
             };
-            if !::particles::particle_textures_fit(
-                textures
-                    .values()
-                    .filter(|texture| texture.path.as_ref() != path)
-                    .chain(std::iter::once(&replacement)),
-                assets::texture::policy::device_policy(),
-            ) {
-                continue;
+            if plan.try_insert(replacement) {
+                texture_bytes = next_bytes;
             }
-            texture_bytes = next_bytes;
-            textures.insert(path.into(), replacement);
         }
     }
 }

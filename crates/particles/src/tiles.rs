@@ -43,15 +43,30 @@ pub fn terrain_tile(
     mode: NetworkIdMode,
     network_id: u32,
 ) -> Option<(TileRequest, u32)> {
-    if !assets.is_known(mode, network_id) {
-        return None;
+    resolve_tile(None, assets, mode, network_id)
+}
+
+impl crate::ParticleSystem {
+    /// Shares a resident atlas patch for terrain effects, including resampled HD tiles.
+    #[must_use]
+    pub fn terrain_tile(
+        &self,
+        assets: &RuntimeAssets,
+        mode: NetworkIdMode,
+        network_id: u32,
+    ) -> Option<(TileRequest, u32)> {
+        resolve_tile(Some(self.atlas()), assets, mode, network_id)
     }
-    let resolved = assets.resolve(mode, network_id);
-    let id = resolved.face(BlockFace::Down).material_id();
-    if id == assets::DIAGNOSTIC_MATERIAL {
-        return None;
-    }
-    let material = terrain_material(assets, mode, network_id);
+}
+
+/// Validates the source layer before using a resident tile with the same address.
+fn resolve_tile(
+    atlas: Option<&crate::atlas::ParticleAtlas>,
+    assets: &RuntimeAssets,
+    mode: NetworkIdMode,
+    network_id: u32,
+) -> Option<(TileRequest, u32)> {
+    let material = terrain_material(assets, mode, network_id)?;
     let flags = material.flags;
     let page = assets
         .texture_pages()
@@ -64,27 +79,25 @@ pub fn terrain_tile(
     let stride = (mip.size * mip.size * 4) as usize;
     let start = layer as usize * stride;
     let pixels = mip.rgba8.get(start..start + stride)?;
-    Some((
-        TileRequest {
-            key: (u64::from(material.texture.page()) << 32) | u64::from(layer),
-            size: mip.size,
-            pixels: Arc::from(pixels),
-        },
-        flags,
-    ))
+    let key = (u64::from(material.texture.page()) << 32) | u64::from(layer);
+    let (size, pixels) = match atlas.and_then(|atlas| atlas.cached_tile(key)) {
+        Some(pixels) => (crate::TILE_SLOT, pixels),
+        None => (mip.size, Arc::from(pixels)),
+    };
+    Some((TileRequest { key, size, pixels }, flags))
 }
 
+/// The bottom face supplies both the texture and its material flags.
 fn terrain_material(
     assets: &RuntimeAssets,
     mode: NetworkIdMode,
     network_id: u32,
-) -> assets::Material {
-    assets.material(
-        assets
-            .resolve(mode, network_id)
-            .face(BlockFace::Down)
-            .material_id(),
-    )
+) -> Option<assets::Material> {
+    let id = assets
+        .resolve_known(mode, network_id)?
+        .face(BlockFace::Down)
+        .material_id();
+    (id != assets::DIAGNOSTIC_MATERIAL).then(|| assets.material(id))
 }
 
 /// Returns a material's stage colour without requiring a loaded biome.

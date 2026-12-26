@@ -232,6 +232,7 @@ pub struct EffectDef {
     pub material: Material,
     pub texture: TextureSource,
     pub interner: Interner,
+    pub reads_in_water: bool,
     pub curves: Vec<Curve>,
     pub events: Vec<(Box<str>, EventNode)>,
     pub emitter: EmitterDef,
@@ -309,6 +310,7 @@ pub fn parse_effect_with(bytes: &[u8], materials: &ParticleMaterials) -> Option<
         identifier: identifier.into(),
         material,
         texture,
+        reads_in_water: interner.reads_in_water,
         interner,
         curves,
         events,
@@ -846,10 +848,10 @@ fn parse_event(value: &Value, it: &mut Interner) -> Option<EventNode> {
             Some("particle_with_velocity") => SpawnKind::ParticleWithVelocity,
             _ => SpawnKind::Emitter,
         };
-        nodes.push(EventNode::Spawn {
-            effect: effect.get("effect")?.as_str()?.into(),
-            kind,
-        });
+        let effect = effect.get("effect")?.as_str()?.into();
+        // Child initialization inherits the parent's last water sample, even after a reload.
+        it.reads_in_water = true;
+        nodes.push(EventNode::Spawn { effect, kind });
     }
     if let Some(name) = value
         .get("sound_effect")

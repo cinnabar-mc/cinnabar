@@ -132,12 +132,6 @@ impl RuntimeParticleAssets {
                 .checked_add(length)
                 .filter(|end| *end <= payload_end)
                 .ok_or_else(|| invalid("particle texture runs past the payload"))?;
-            if textures
-                .last()
-                .is_some_and(|previous| previous.path.as_ref() >= path.as_str())
-            {
-                return Err(invalid("particle textures are not strictly sorted"));
-            }
             textures.push(ParticleTexture {
                 path: path.into(),
                 width,
@@ -155,12 +149,6 @@ impl RuntimeParticleAssets {
                 .checked_add(length)
                 .filter(|end| *end <= payload_end && length <= MAX_PARTICLE_EFFECT_BYTES)
                 .ok_or_else(|| invalid("particle effect runs past the payload"))?;
-            if effects
-                .last()
-                .is_some_and(|previous| previous.identifier.as_ref() >= identifier.as_str())
-            {
-                return Err(invalid("particle effects are not strictly sorted"));
-            }
             effects.push(ParticleEffectFile {
                 identifier: identifier.into(),
                 bytes: Arc::from(&bytes[cursor..end]),
@@ -170,6 +158,16 @@ impl RuntimeParticleAssets {
         if cursor != payload_end {
             return Err(invalid("trailing particle carrier payload"));
         }
+        Self::from_parts(source_manifest_sha256, textures, effects)
+    }
+
+    /// Validates a sorted catalog with the carrier's exact byte budget, retaining shared payloads.
+    pub fn from_parts(
+        source_manifest_sha256: [u8; 32],
+        textures: Vec<ParticleTexture>,
+        effects: Vec<ParticleEffectFile>,
+    ) -> Result<Self, AssetError> {
+        catalog_size(source_manifest_sha256, &textures, &effects)?;
         Ok(Self {
             source_manifest_sha256,
             textures: textures.into(),
@@ -216,89 +214,28 @@ pub fn encode_particle_catalog(
     textures: &[ParticleTexture],
     effects: &[ParticleEffectFile],
 ) -> Result<Vec<u8>, AssetError> {
-    if source_manifest_sha256 == [0; 32] {
-        return Err(invalid("particle carrier provenance is unset"));
-    }
-    if textures.len() > MAX_PARTICLE_TEXTURES || effects.len() > MAX_PARTICLE_EFFECTS {
-        return Err(invalid("particle carrier record count exceeds bound"));
-    }
-    let mut payload = Vec::new();
-    let mut previous: Option<&str> = None;
-    for texture in textures {
-        if texture.width == 0
-            || texture.height == 0
-            || texture.width > MAX_PARTICLE_TEXTURE_SIDE
-            || texture.height > MAX_PARTICLE_TEXTURE_SIDE
-            || texture.rgba8.len() != pixel_length(texture.width, texture.height)?
-        {
-            return Err(invalid(
-                "particle texture dimensions or pixels exceed bounds",
-            ));
-        }
-        if previous.is_some_and(|previous| previous >= texture.path.as_ref()) {
-            return Err(invalid("particle textures are not strictly sorted"));
-        }
-        write_key(&mut payload, &texture.path)?;
-        crate::encoding::append_bounded(
-            &mut payload,
-            &(texture.width as u16).to_le_bytes(),
-            MAX_PARTICLE_CARRIER_BYTES,
-            HEADER_BYTES + HASH_BYTES,
-        )
-        .ok_or_else(|| invalid("particle carrier exceeds bound"))?;
-        crate::encoding::append_bounded(
-            &mut payload,
-            &(texture.height as u16).to_le_bytes(),
-            MAX_PARTICLE_CARRIER_BYTES,
-            HEADER_BYTES + HASH_BYTES,
-        )
-        .ok_or_else(|| invalid("particle carrier exceeds bound"))?;
-        crate::encoding::append_bounded(
-            &mut payload,
-            &texture.rgba8,
-            MAX_PARTICLE_CARRIER_BYTES,
-            HEADER_BYTES + HASH_BYTES,
-        )
-        .ok_or_else(|| invalid("particle carrier exceeds bound"))?;
-        previous = Some(&texture.path);
-    }
-    let mut previous: Option<&str> = None;
-    for effect in effects {
-        if effect.bytes.len() > MAX_PARTICLE_EFFECT_BYTES {
-            return Err(invalid("particle effect exceeds byte bound"));
-        }
-        if previous.is_some_and(|previous| previous >= effect.identifier.as_ref()) {
-            return Err(invalid("particle effects are not strictly sorted"));
-        }
-        write_key(&mut payload, &effect.identifier)?;
-        crate::encoding::append_bounded(
-            &mut payload,
-            &(effect.bytes.len() as u32).to_le_bytes(),
-            MAX_PARTICLE_CARRIER_BYTES,
-            HEADER_BYTES + HASH_BYTES,
-        )
-        .ok_or_else(|| invalid("particle carrier exceeds bound"))?;
-        crate::encoding::append_bounded(
-            &mut payload,
-            &effect.bytes,
-            MAX_PARTICLE_CARRIER_BYTES,
-            HEADER_BYTES + HASH_BYTES,
-        )
-        .ok_or_else(|| invalid("particle carrier exceeds bound"))?;
-        previous = Some(&effect.identifier);
-    }
-    let payload_end = HEADER_BYTES
-        .checked_add(payload.len())
-        .filter(|end| end + HASH_BYTES <= MAX_PARTICLE_CARRIER_BYTES)
-        .ok_or_else(|| invalid("particle carrier exceeds bound"))?;
-    let mut bytes = vec![0u8; HEADER_BYTES];
+    let size = catalog_size(source_manifest_sha256, textures, effects)?;
+    let payload_end = size - HASH_BYTES;
+    let mut bytes = Vec::with_capacity(size);
+    bytes.resize(HEADER_BYTES, 0);
     bytes[..8].copy_from_slice(&PARTICLE_CARRIER_MAGIC);
     bytes[8..12].copy_from_slice(&PARTICLE_CARRIER_VERSION.to_le_bytes());
     bytes[12..16].copy_from_slice(&(textures.len() as u32).to_le_bytes());
     bytes[16..20].copy_from_slice(&(effects.len() as u32).to_le_bytes());
     bytes[32..64].copy_from_slice(&source_manifest_sha256);
     bytes[64..72].copy_from_slice(&(payload_end as u64).to_le_bytes());
-    bytes.extend_from_slice(&payload);
+    for texture in textures {
+        write_key(&mut bytes, &texture.path);
+        bytes.extend_from_slice(&(texture.width as u16).to_le_bytes());
+        bytes.extend_from_slice(&(texture.height as u16).to_le_bytes());
+        bytes.extend_from_slice(&texture.rgba8);
+    }
+    for effect in effects {
+        write_key(&mut bytes, &effect.identifier);
+        bytes.extend_from_slice(&(effect.bytes.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&effect.bytes);
+    }
+    debug_assert_eq!(bytes.len(), payload_end);
     let digest = Sha256::digest(&bytes);
     bytes.extend_from_slice(&digest);
     Ok(bytes)
@@ -321,25 +258,65 @@ fn read_key(bytes: &[u8], cursor: &mut usize, payload_end: usize) -> Result<Stri
     Ok(key)
 }
 
-fn write_key(payload: &mut Vec<u8>, key: &str) -> Result<(), AssetError> {
-    if key.is_empty() || key.len() > MAX_PARTICLE_KEY_BYTES {
-        return Err(invalid("particle carrier key length is out of bounds"));
+/// Both records carry a u16 key length and four bytes of dimensions or payload length.
+fn catalog_size(
+    identity: [u8; 32],
+    textures: &[ParticleTexture],
+    effects: &[ParticleEffectFile],
+) -> Result<usize, AssetError> {
+    if identity == [0; 32] {
+        return Err(invalid("particle carrier provenance is unset"));
     }
-    crate::encoding::append_bounded(
-        payload,
-        &(key.len() as u16).to_le_bytes(),
-        MAX_PARTICLE_CARRIER_BYTES,
-        HEADER_BYTES + HASH_BYTES,
-    )
-    .ok_or_else(|| invalid("particle carrier exceeds bound"))?;
-    crate::encoding::append_bounded(
-        payload,
-        key.as_bytes(),
-        MAX_PARTICLE_CARRIER_BYTES,
-        HEADER_BYTES + HASH_BYTES,
-    )
-    .ok_or_else(|| invalid("particle carrier exceeds bound"))?;
-    Ok(())
+    if textures.len() > MAX_PARTICLE_TEXTURES || effects.len() > MAX_PARTICLE_EFFECTS {
+        return Err(invalid("particle carrier record count exceeds bound"));
+    }
+    let mut size = HEADER_BYTES + HASH_BYTES;
+    let mut charge = |key: &str, len: usize| {
+        if key.is_empty() || key.len() > MAX_PARTICLE_KEY_BYTES {
+            return Err(invalid("particle carrier key length is out of bounds"));
+        }
+        size = (size + 2 + key.len() + 4)
+            .checked_add(len)
+            .filter(|&total| total <= MAX_PARTICLE_CARRIER_BYTES)
+            .ok_or_else(|| invalid("particle carrier exceeds bound"))?;
+        Ok(())
+    };
+    let mut previous = None;
+    for texture in textures {
+        if texture.width == 0
+            || texture.height == 0
+            || texture.width > MAX_PARTICLE_TEXTURE_SIDE
+            || texture.height > MAX_PARTICLE_TEXTURE_SIDE
+            || texture.rgba8.len() != pixel_length(texture.width, texture.height)?
+        {
+            return Err(invalid(
+                "particle texture dimensions or pixels exceed bounds",
+            ));
+        }
+        if previous.is_some_and(|path: &str| path >= texture.path.as_ref()) {
+            return Err(invalid("particle textures are not strictly sorted"));
+        }
+        charge(&texture.path, texture.rgba8.len())?;
+        previous = Some(texture.path.as_ref());
+    }
+    let mut previous = None;
+    for effect in effects {
+        if effect.bytes.len() > MAX_PARTICLE_EFFECT_BYTES {
+            return Err(invalid("particle effect exceeds byte bound"));
+        }
+        if previous.is_some_and(|id: &str| id >= effect.identifier.as_ref()) {
+            return Err(invalid("particle effects are not strictly sorted"));
+        }
+        charge(&effect.identifier, effect.bytes.len())?;
+        previous = Some(effect.identifier.as_ref());
+    }
+    Ok(size)
+}
+
+/// Appends a key already checked by `catalog_size`.
+fn write_key(payload: &mut Vec<u8>, key: &str) {
+    payload.extend_from_slice(&(key.len() as u16).to_le_bytes());
+    payload.extend_from_slice(key.as_bytes());
 }
 
 fn pixel_length(width: u32, height: u32) -> Result<usize, AssetError> {
@@ -411,6 +388,57 @@ mod tests {
         assert!(assets.texture("textures/particle/zzz").is_none());
         assert!(assets.effect("minecraft:test").is_some());
         assert_eq!(assets.source_manifest_sha256(), [7; 32]);
+    }
+
+    #[test]
+    fn direct_catalog_matches_the_carrier_without_copying_payloads() {
+        let (textures, effects) = sample();
+        let bytes = encode_particle_catalog([7; 32], &textures, &effects).unwrap();
+        let decoded = RuntimeParticleAssets::decode(&bytes).unwrap();
+        let direct =
+            RuntimeParticleAssets::from_parts([7; 32], textures.clone(), effects.clone()).unwrap();
+        assert_eq!(
+            decoded.source_manifest_sha256(),
+            direct.source_manifest_sha256()
+        );
+        assert_eq!(decoded.textures(), direct.textures());
+        assert_eq!(decoded.effects(), direct.effects());
+        assert!(Arc::ptr_eq(&direct.textures()[0].rgba8, &textures[0].rgba8));
+        assert!(Arc::ptr_eq(&direct.effects()[0].bytes, &effects[0].bytes));
+    }
+
+    #[test]
+    fn direct_catalog_rejects_invalid_records_and_charges_envelope_bytes() {
+        let (mut textures, mut effects) = sample();
+        let rejected = |id, textures: &[ParticleTexture], effects: &[ParticleEffectFile]| {
+            assert!(encode_particle_catalog(id, textures, effects).is_err());
+            assert!(
+                RuntimeParticleAssets::from_parts(id, textures.to_vec(), effects.to_vec()).is_err()
+            );
+        };
+        rejected([0; 32], &textures, &effects);
+        let id = [7; 32];
+        textures.reverse();
+        rejected(id, &textures, &effects);
+        textures[0].width = 0;
+        rejected(id, &textures[..1], &[]);
+        textures[0].width = 2;
+        rejected(id, &textures[..1], &[]);
+        effects.push(effects[0].clone());
+        rejected(id, &[], &effects);
+        effects[0].identifier = "".into();
+        rejected(id, &[], &effects[..1]);
+        let payload: Arc<[u8]> = vec![0; MAX_PARTICLE_EFFECT_BYTES].into();
+        let mut full: Vec<_> = (0..MAX_PARTICLE_CARRIER_BYTES / payload.len())
+            .map(|i| ParticleEffectFile {
+                identifier: format!("{i:04}").into(),
+                bytes: Arc::clone(&payload),
+            })
+            .collect();
+        rejected(id, &[], &full);
+        let overhead = HEADER_BYTES + HASH_BYTES + full.len() * (2 + 4 + 4);
+        full.last_mut().unwrap().bytes = Arc::from(&payload[overhead..]);
+        assert!(RuntimeParticleAssets::from_parts(id, vec![], full).is_ok());
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub struct Interner {
     names: Vec<Box<str>>,
     index: HashMap<Box<str>, u16>,
     queries: BTreeSet<ActorQuery>,
+    pub(crate) reads_in_water: bool,
 }
 
 /// Bound on interned names so a hostile definition cannot grow per-particle state.

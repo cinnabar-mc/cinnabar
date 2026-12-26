@@ -499,23 +499,29 @@ pub(crate) fn update_block_entity_scene(
                 budget,
                 columns::ColumnScan::is_current,
                 |previous| {
-                    let mut portals = portals::column_cells(chunk_key, chunk, |id| {
-                        portal_kind(&collisions, mode, id).or_else(|| {
-                            piston_arms::resting(runtime, &collisions, mode, id)
-                                .or_else(|| bed::resting(runtime, &collisions, mode, id))
-                        })
-                    });
-                    bed::settle(&mut portals, |block| {
-                        bed::entity_dye(store, dimension, block)
-                    });
-                    // Actor data, when present, drives the head instead.
-                    portals.retain(|(block, kind)| {
-                        !matches!(kind, BlockEntityKind::PistonArm(_))
-                            || !piston_arms::has_actor(chunk, dimension, *block)
-                    });
-                    let entities = columns::routed_entities(
+                    let mut scan =
+                        previous.unwrap_or_else(|| columns::ColumnScan::new(chunk, Vec::new()));
+                    scan.refresh(
+                        chunk_key,
                         chunk,
-                        previous,
+                        |id| {
+                            portal_kind(&collisions, mode, id).or_else(|| {
+                                piston_arms::resting(runtime, &collisions, mode, id)
+                                    .or_else(|| bed::resting(runtime, &collisions, mode, id))
+                            })
+                        },
+                        |cells| {
+                            bed::settle(cells, |block| bed::entity_dye(store, dimension, block));
+                            // Actor data, when present, drives the head instead.
+                            cells.retain(|(block, kind)| {
+                                !matches!(kind, BlockEntityKind::PistonArm(_))
+                                    || !piston_arms::has_actor(chunk, dimension, *block)
+                            });
+                        },
+                    );
+                    scan.entities = columns::routed_entities(
+                        chunk,
+                        std::mem::take(&mut scan.entities),
                         |id, runtime_id, nbt, position| {
                             if let Some(overlays) = nbt.cell_overlays() {
                                 return overlay_items(
@@ -538,7 +544,7 @@ pub(crate) fn update_block_entity_scene(
                                 })
                         },
                     );
-                    columns::ColumnScan::new(chunk, portals, entities)
+                    scan
                 },
             ) else {
                 settled = false;
@@ -548,7 +554,7 @@ pub(crate) fn update_block_entity_scene(
             scan.seen_frame = frame_stamp;
             portals::submit(
                 &mut submissions,
-                &scan.portals,
+                scan.portals(),
                 eye,
                 |kind, block| {
                     let bounds = culling::kind_bounds(&scene, kind, block);

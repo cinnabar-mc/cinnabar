@@ -250,7 +250,13 @@ fn route_block_break(
     block: [i32; 3],
     now: f64,
 ) {
-    let found = block_tile(routing.stream, routing.mode, runtime_id as u32, block);
+    let found = block_tile(
+        system,
+        routing.stream,
+        routing.mode,
+        runtime_id as u32,
+        block,
+    );
     if !admit_break_echo(echoes, origin, block, now, found.is_some()) {
         return;
     }
@@ -295,7 +301,7 @@ fn spawn_block_crack(
     runtime_id: u32,
     face: u8,
 ) {
-    if let Some(found) = block_tile(routing.stream, routing.mode, runtime_id, block) {
+    if let Some(found) = block_tile(system, routing.stream, routing.mode, runtime_id, block) {
         system.spawn_terrain(&block_crack_request(
             BLOCK_BREAK_EFFECT,
             block,
@@ -389,8 +395,13 @@ fn route_level_event(
         }
         Some(LevelParticle::Terrain { runtime_id }) => {
             let block = floor_cell(position);
-            if let Some(found) = block_tile(routing.stream, routing.mode, runtime_id as u32, block)
-            {
+            if let Some(found) = block_tile(
+                system,
+                routing.stream,
+                routing.mode,
+                runtime_id as u32,
+                block,
+            ) {
                 system.spawn(&terrain_request(
                     BLOCK_BREAK_EFFECT,
                     block,
