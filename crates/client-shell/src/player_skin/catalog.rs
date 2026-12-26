@@ -23,6 +23,8 @@ mod custom;
 pub(crate) mod memory;
 pub(crate) use custom::change_model;
 pub use custom::import;
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) use custom::import_picked;
 mod default_capes;
 mod default_capes_loader;
 mod edits;

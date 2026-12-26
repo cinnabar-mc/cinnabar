@@ -1,8 +1,8 @@
 # Importing custom skins
 
-Open the Dressing Room and choose Import skin. You can select a PNG, its matching
-JSON geometry file, or a `.mcpack` skin pack. A loose pair uses the same name, such
-as `robot.png` with `robot.json` or `robot.geo.json`. A loose JSON file must contain
+Open the Dressing Room and choose Import skin. Select one `.mcpack` skin pack or a PNG.
+For a loose custom model, select the PNG and its matching geometry file together,
+such as `robot.png` with `robot.json` or `robot.geo.json`. A loose JSON file must contain
 one model. A skin pack names each model and texture in `skins.json`, includes a
 `skin_pack` module in `manifest.json`, and stores custom models in `geometry.json`.
 Modern `minecraft:geometry` and legacy named geometry are supported.

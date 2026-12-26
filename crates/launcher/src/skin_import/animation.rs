@@ -131,7 +131,10 @@ pub(super) fn prepare(
         if !safe_path(&strip.image) || !strip.image.to_ascii_lowercase().ends_with(".png") {
             return Err(Error::Archive);
         }
-        let bytes = if let Some((_, bytes)) = files.iter().find(|(path, _)| *path == strip.image) {
+        let bytes = if let Some((_, bytes)) = files
+            .iter()
+            .find(|(path, _)| path.eq_ignore_ascii_case(&strip.image))
+        {
             bytes
         } else {
             files.push((strip.image.clone(), read(&strip.image)?));
