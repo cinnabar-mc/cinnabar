@@ -31,7 +31,7 @@ impl CollisionWorld for EdgeLake {
 }
 
 const HISTORY: usize = 40;
-const FORWARD: [f32; 2] = [0.0, 1.0];
+const FORWARD: RiderControls = RiderControls::steering([0.0, 1.0]);
 
 /// Steps and commits ticks `first..first + ticks`, returning the last sample.
 fn drive(
@@ -208,11 +208,11 @@ fn drive_turning(
     (first..=last)
         .map(|tick| {
             prediction
-                .step(Some(boat()), [-1.0, 1.0], &Lake)
+                .step(Some(boat()), RiderControls::steering([-1.0, 1.0]), &Lake)
                 .unwrap()
                 .unwrap();
             prediction.commit(tick, HISTORY).unwrap();
-            (tick, prediction.session.as_ref().unwrap().state)
+            (tick, prediction.session.as_ref().unwrap().state.boat())
         })
         .collect()
 }
@@ -256,7 +256,7 @@ fn a_correction_replays_the_inputs_recorded_since_it() {
     let (_, before_last) = ticks[28];
     let mut before = now;
     (before.position, before.yaw) = (before_last.position, before_last.yaw);
-    let expected = seat_feet(&before, boat().seat);
+    let expected = seat_feet(&VehicleState::Boat(before), boat().seat);
     for axis in 0..3 {
         assert!(
             (seat.previous[axis] - expected[axis]).abs() < 1.0e-3,
@@ -367,8 +367,9 @@ fn a_replay_applies_the_server_motion_that_arrived_after_the_corrected_tick() {
         .iter()
         .find(|record| record.tick == 8)
         .unwrap()
-        .state;
-    let before = predicted.session.as_ref().unwrap().state;
+        .state
+        .boat();
+    let before = predicted.session.as_ref().unwrap().state.boat();
     let correction = VehicleCorrection {
         runtime_id: 7,
         revision: client_world::VehicleRevision { pose: 0, motion: 1 },
@@ -380,7 +381,7 @@ fn a_replay_applies_the_server_motion_that_arrived_after_the_corrected_tick() {
         on_ground: reported.on_ground,
     };
     predicted.correct(&correction, &Lake).unwrap();
-    let after = predicted.session.as_ref().unwrap().state;
+    let after = predicted.session.as_ref().unwrap().state.boat();
     for axis in 0..3 {
         assert!(
             (after.position[axis] - before.position[axis]).abs() < 1.0e-4,
@@ -416,12 +417,13 @@ fn overlapping_corrections_rewind_to_the_replayed_state() {
         .iter()
         .find(|record| record.tick == 25)
         .unwrap()
-        .state;
+        .state
+        .boat();
     assert!(
         (replayed.yaw - ticks[24].1.yaw).abs() > 1.0e-3,
         "the replay left the old prediction: {replayed:?}"
     );
-    let before = predicted.session.as_ref().unwrap().state;
+    let before = predicted.session.as_ref().unwrap().state.boat();
     // The server now reports tick 25 as the replay computed it, without its angular velocity.
     let second = VehicleCorrection {
         tick: 25,
@@ -432,7 +434,7 @@ fn overlapping_corrections_rewind_to_the_replayed_state() {
         ..first
     };
     predicted.correct(&second, &Lake).unwrap();
-    let after = predicted.session.as_ref().unwrap().state;
+    let after = predicted.session.as_ref().unwrap().state.boat();
     assert!(
         (after.yaw - before.yaw).abs() < 1.0e-3,
         "{after:?} {before:?}"
@@ -497,7 +499,9 @@ fn a_new_session_starts_from_the_boat_s_retained_motion() {
         velocity: [0.3, 0.0, 0.0],
         ..boat()
     };
-    prediction.step(Some(drifting), [0.0; 2], &Lake).unwrap();
+    prediction
+        .step(Some(drifting), RiderControls::steering([0.0; 2]), &Lake)
+        .unwrap();
     let sample = prediction.commit(1, HISTORY).unwrap();
     // Without paddling, the boat keeps gliding instead of starting from a standstill.
     assert!(sample.position[0] > 0.6, "{sample:?}");
@@ -535,7 +539,9 @@ fn the_fed_boat_renders_between_its_last_two_ticks() {
     let mut prediction = VehiclePrediction::default();
     assert_eq!(prediction.feed(0.5), None);
     for tick in 1..=6 {
-        prediction.step(Some(boat()), [-1.0, 1.0], &Lake).unwrap();
+        prediction
+            .step(Some(boat()), RiderControls::steering([-1.0, 1.0]), &Lake)
+            .unwrap();
         prediction.commit(tick, HISTORY);
     }
     let start = prediction.feed(0.0).unwrap();
@@ -560,11 +566,13 @@ fn the_rendered_heading_eases_through_the_current_tick() {
     let mut prediction = VehiclePrediction::default();
     assert_eq!(prediction.render_yaw(0.5), None);
     for tick in 1..=6 {
-        prediction.step(Some(boat()), [-1.0, 0.0], &Lake).unwrap();
+        prediction
+            .step(Some(boat()), RiderControls::steering([-1.0, 0.0]), &Lake)
+            .unwrap();
         prediction.commit(tick, HISTORY);
     }
     let session = prediction.session.as_ref().unwrap();
-    let (previous, current) = (session.previous_yaw, session.state.yaw);
+    let (previous, current) = (session.previous_yaw, session.state.yaw());
     assert!(current > previous);
     assert_eq!(prediction.render_yaw(0.0), Some(previous));
     assert!((prediction.render_yaw(1.0).unwrap() - current).abs() < 1.0e-4);
@@ -753,4 +761,113 @@ fn a_correction_of_the_newest_tick_waits_for_the_next() {
     );
     let next = drive(&mut predicted, boat(), 12, 1);
     assert!(next.position[0] > 2.0, "{next:?}");
+}
+
+/// Flat ground at the horse's feet.
+struct Meadow;
+
+impl CollisionWorld for Meadow {
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        let ground = Aabb::new(Vec3::new(-64.0, 0.0, -64.0), Vec3::new(64.0, 64.0, 64.0));
+        Ok(CollisionQuery::synthetic(
+            ground
+                .intersects(query)
+                .then_some(ground)
+                .into_iter()
+                .collect(),
+        ))
+    }
+}
+
+fn horse(pose_revision: u64, placed: Placement) -> SteeredVehicle {
+    SteeredVehicle {
+        body: SteeredBody::Horse {
+            body: sim::MountBody {
+                width: 1.4,
+                height: 1.6,
+            },
+            attributes: sim::HorseAttributes {
+                speed: 0.2,
+                jump_strength: 0.7,
+                underwater_speed: 0.02,
+                lava_speed: 0.02,
+                effects: sim::MovementEffects::default(),
+            },
+            floats: true,
+            placed,
+        },
+        position: [0.5, 64.0, 0.5],
+        seat: [0.0, 1.2, -0.2],
+        revision: client_world::VehicleRevision {
+            pose: pose_revision,
+            motion: 0,
+        },
+        ..boat()
+    }
+}
+
+fn gallop(prediction: &mut VehiclePrediction, vehicle: SteeredVehicle, tick: u64) -> [f32; 3] {
+    prediction
+        .step(Some(vehicle), FORWARD, &Meadow)
+        .unwrap()
+        .unwrap();
+    prediction.commit(tick, HISTORY).unwrap().position
+}
+
+/// The server's own move of a steered horse brings it a third of the way there, at rest, and
+/// the prediction goes on from that point.
+#[test]
+fn a_server_move_nudges_a_steered_horse() {
+    let mut predicted = VehiclePrediction::default();
+    let start = horse(0, Placement::default());
+    let mut before = [0.0; 3];
+    for tick in 1..=10 {
+        before = gallop(&mut predicted, start, tick);
+    }
+    let placed = Placement {
+        position: [0.5, 64.0, -9.5],
+        yaw: 0.0,
+    };
+    let nudged = gallop(&mut predicted, horse(1, placed), 11);
+    let expected = before[2] + (-9.5 - before[2]) / 3.0 + 0.2;
+    assert!((nudged[2] - expected).abs() < 1.0e-5, "{nudged:?}");
+    let next = gallop(&mut predicted, horse(1, placed), 12);
+    assert!(
+        next[2] > nudged[2] + 0.2,
+        "the move is taken once: {next:?}"
+    );
+}
+
+/// A horse correction replays the gallop since, so one that agrees changes nothing.
+#[test]
+fn a_correction_replays_a_steered_horse() {
+    let mut predicted = VehiclePrediction::default();
+    let start = horse(0, Placement::default());
+    let mut reported = None;
+    for tick in 1..=12 {
+        gallop(&mut predicted, start, tick);
+        if tick == 6 {
+            let state = &predicted.session.as_ref().unwrap().state;
+            reported = Some((state.position(), state.velocity()));
+        }
+    }
+    let drawn = predicted.feed(1.0).unwrap().position;
+    let (position, velocity) = reported.unwrap();
+    let correct = |shift: f32| VehicleCorrection {
+        runtime_id: 7,
+        revision: start.revision,
+        tick: 6,
+        position: [position[0] + shift, position[1], position[2]],
+        velocity,
+        rotation: [0.0; 2],
+        angular_velocity: None,
+        on_ground: true,
+    };
+    for shift in [0.0, 1.0] {
+        let mut corrected = predicted.clone();
+        corrected.correct(&correct(shift), &Meadow).unwrap();
+        let feed = corrected.feed(1.0).unwrap();
+        assert!((feed.position[0] - drawn[0] - shift).abs() < 1.0e-5);
+        assert!((feed.position[2] - drawn[2]).abs() < 1.0e-5);
+    }
 }

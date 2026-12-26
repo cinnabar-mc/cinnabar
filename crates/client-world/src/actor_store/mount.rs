@@ -36,6 +36,14 @@ impl ActorSnapshot {
         matches!(self.kind, ActorKind::Player { .. }) || self.entity_fact.living_mount
     }
 
+    /// Whether the server lets this actor float on liquid.
+    pub fn is_buoyant(&self) -> bool {
+        matches!(
+            self.metadata.get(&ActorDataKey::IsBuoyant.wire_value()),
+            Some(ActorMetadataValue::Byte(1))
+        )
+    }
+
     /// The passenger index whose input steers this vehicle; 0 unless the server sets one.
     fn controlling_seat_index(&self) -> usize {
         let index = match self

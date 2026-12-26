@@ -3,7 +3,9 @@
 use sim::{CollisionWorld, MovementInput, PlayerState, Vec3, WorldQueryError};
 
 use crate::movement::ModeIntent;
-use crate::movement::vehicle::{CorrectedSeat, VehicleCorrection, VehiclePrediction};
+use crate::movement::vehicle::{
+    CorrectedSeat, RiderControls, VehicleCorrection, VehiclePrediction,
+};
 
 /// Where seating moved the rider this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,8 +16,8 @@ pub(super) struct Seated {
     pub delta: [f32; 3],
 }
 
-/// Seats the rider on the boat it steers, predicting the boat's tick, or else on the
-/// mount's streamed seat. Returns where seating moved the rider. A steered boat whose
+/// Seats the rider on the vehicle it steers, predicting the vehicle's tick, or else on the
+/// mount's streamed seat. Returns where seating moved the rider. A steered vehicle whose
 /// terrain is unavailable fails the tick through `tick_error` rather than seating the rider
 /// elsewhere.
 pub(super) fn seat_rider(
@@ -31,9 +33,13 @@ pub(super) fn seat_rider(
         .processed_controls()
         .move_vector
         .map(|axis| axis as f32);
-    // The forward key rows at full power even where a diagonal shortens the move vector.
-    let forward = if forward_down { 1.0 } else { forward };
-    let seat = match vehicle.step(intent.vehicle, [strafe, forward], world) {
+    let controls = RiderControls {
+        move_vector: [strafe, forward],
+        forward_down,
+        yaw: input.yaw_degrees as f32,
+        jump_down: input.jumping,
+    };
+    let seat = match vehicle.step(intent.vehicle, controls, world) {
         // The tick retains the predicted seat, so a player replay seats the rider there.
         Ok(Some(seat)) => Some(*intent.ride_seat.insert(seat)),
         Ok(None) => intent.ride_seat,
@@ -200,7 +206,8 @@ mod tests {
                     width: 1.4,
                     height: 0.455,
                     height_offset: 0.375,
-                },
+                }
+                .into(),
                 position: [0.5, 0.375, 0.5],
                 yaw: 0.0,
                 velocity: [0.0; 3],
@@ -235,7 +242,8 @@ mod tests {
                         width: 1.4,
                         height: 0.455,
                         height_offset: 0.375,
-                    },
+                    }
+                    .into(),
                     position: [99.95, 0.375, 0.5],
                     yaw: 0.0,
                     velocity: [0.6, 0.0, 0.0],
@@ -291,7 +299,8 @@ mod tests {
                         width: 1.4,
                         height: 0.455,
                         height_offset: 0.375,
-                    },
+                    }
+                    .into(),
                     position: [10_000_000.0, 0.375, 0.5],
                     yaw: 0.0,
                     velocity: [0.6, 0.0, 0.0],
@@ -325,7 +334,8 @@ mod tests {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [99.0, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.3, 0.0, 0.0],
@@ -374,7 +384,8 @@ mod tests {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [x, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
@@ -441,7 +452,8 @@ mod tests {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [x, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
@@ -484,7 +496,8 @@ mod tests {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [0.5, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
@@ -498,7 +511,11 @@ mod tests {
         };
         let strafe = diagonal.processed_controls().move_vector[0] as f32;
         let expected = VehiclePrediction::default()
-            .step(Some(steered), [strafe, 1.0], &Ground)
+            .step(
+                Some(steered),
+                RiderControls::steering([strafe, 1.0]),
+                &Ground,
+            )
             .unwrap();
         let mut intent = ModeIntent {
             vehicle: Some(steered),
@@ -527,7 +544,8 @@ mod tests {
                     width: 1.4,
                     height: 0.455,
                     height_offset: 0.375,
-                },
+                }
+                .into(),
                 position: [0.5, 0.375, 0.5],
                 yaw: 0.0,
                 velocity: [0.0; 3],

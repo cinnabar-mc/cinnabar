@@ -77,7 +77,7 @@ pub fn boat() -> SteeredVehicle {
     SteeredVehicle {
         runtime_id: 7,
         unique_id: -7,
-        body: OAK,
+        body: OAK.into(),
         position: [0.5, 62.6, 0.5],
         yaw: 0.0,
         velocity: [0.0; 3],

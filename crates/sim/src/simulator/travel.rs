@@ -148,8 +148,8 @@ pub(super) fn tick_mode(
             });
             apply_relative_movement(
                 &mut next.velocity,
-                super::movement_impulse(controls.move_vector[0]),
-                super::movement_impulse(controls.move_vector[1]),
+                super::movement_impulse(&input, controls.move_vector[0]),
+                super::movement_impulse(&input, controls.move_vector[1]),
                 input.yaw_degrees,
                 super::flight::horizontal_speed(&input),
             );
@@ -168,8 +168,8 @@ pub(super) fn tick_mode(
         MovementMode::Swimming if in_water => {
             apply_relative_movement(
                 &mut next.velocity,
-                super::movement_impulse(controls.move_vector[0]),
-                super::movement_impulse(controls.move_vector[1]),
+                super::movement_impulse(&input, controls.move_vector[0]),
+                super::movement_impulse(&input, controls.move_vector[1]),
                 input.yaw_degrees,
                 super::water_travel_speed(&input, grounded_at_start),
             );
@@ -229,6 +229,7 @@ pub(super) fn tick_mode(
         collision_box,
         next.velocity,
         input.can_step(grounded_at_start),
+        next.step_height(sampled.honey_jump),
         input.no_clip,
         next.depenetration.player_limit(),
     )?;

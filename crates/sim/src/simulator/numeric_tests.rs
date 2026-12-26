@@ -52,6 +52,7 @@ fn collision_flags_use_the_native_float_epsilon_boundary() {
             Aabb::player_at(Vec3::new(0.0, 1.0, 0.0)),
             Vec3::new(f64::from(speed), 0.0, 0.0),
             false,
+            super::STEP_HEIGHT,
             false,
             super::depenetration::EJECTION_LIMIT,
         )
@@ -222,6 +223,7 @@ fn ejected_boxes_move_and_step_as_vanilla_does() {
             aabb(start),
             vec3(request),
             grounded,
+            super::STEP_HEIGHT,
             false,
             super::depenetration::EJECTION_LIMIT,
         )

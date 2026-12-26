@@ -263,8 +263,8 @@ impl ActorStore {
         self.animation.start_swing(runtime_id, ticks, ticks);
     }
 
-    /// Retains a remote actor's swing-length effects until the server removes them; the local
-    /// player's come from its own feed.
+    /// Retains a remote actor's swing and movement effects until the server removes them; the
+    /// local player's come from its own feed.
     pub(crate) fn apply_effect(&mut self, event: &protocol::ActorEffectEvent) {
         if event.dimension != self.dimension
             || self.remote_state_excluded_runtime_id == Some(event.actor_runtime_id)
@@ -282,6 +282,18 @@ impl ActorStore {
             protocol::ActorEffectAction::Unknown(_) => return,
         };
         actor.status.swing_effects.apply(event.effect_id, amplifier);
+        actor
+            .status
+            .movement_effects
+            .apply(event.effect_id, amplifier);
+        if let Some((speed, effect)) = actor
+            .status
+            .movement_speed
+            .as_mut()
+            .zip(crate::SpeedEffect::from_effect_id(event.effect_id))
+        {
+            speed.apply_speed_effect(effect, event.action, event.amplifier);
+        }
     }
 
     pub(crate) fn reset_java_equip(&mut self, runtime_id: u64) {

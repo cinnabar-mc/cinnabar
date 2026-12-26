@@ -149,12 +149,12 @@ pub(super) fn sample_primary(
 pub(super) fn sample(
     world: &(impl CollisionWorld + ?Sized),
     position: Vec3,
+    width: f64,
     height: f64,
     liquid_contact_height: Option<f64>,
 ) -> Result<SampledEnvironment, WorldQueryError> {
-    let player = Aabb::player_with_height_at(position, height);
-    let liquid_player =
-        Aabb::player_with_height_at(position, liquid_contact_height.unwrap_or(height));
+    let player = Aabb::standing_at(position, width, height);
+    let liquid_player = Aabb::standing_at(position, width, liquid_contact_height.unwrap_or(height));
     let contact = Aabb::new(
         player.min.component_min(liquid_player.min),
         player.max.component_max(liquid_player.max),

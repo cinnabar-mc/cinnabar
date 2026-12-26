@@ -455,6 +455,10 @@ impl ActorSnapshot {
                 rejected = true;
                 continue;
             }
+            if &*attribute.name == protocol_ids::Attribute::Movement.wire_name() {
+                self.status.movement_speed =
+                    crate::MovementSpeedAttribute::from_attribute(attribute);
+            }
             self.attributes
                 .insert(attribute.name.clone(), attribute.clone());
         }
@@ -868,9 +872,9 @@ pub use entities::{
 };
 pub use hitbox::ActorHitBoxes;
 pub use hurt::{
-    ActorDamageState, ActorPickup, ActorStatus, ActorStatusNotice, DEATH_DURATION_TICKS,
-    FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, MAX_STATUS_NOTICES,
-    PICKUP_DURATION_TICKS,
+    ActorDamageState, ActorMovementEffects, ActorPickup, ActorStatus, ActorStatusNotice,
+    DEATH_DURATION_TICKS, FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA,
+    MAX_STATUS_NOTICES, PICKUP_DURATION_TICKS,
 };
 pub use lightning::LightningBoltView;
 pub use placement::{ActorFluidProbe, RideSeat, SeatViewLock, seat_world_offset};

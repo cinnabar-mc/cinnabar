@@ -21,6 +21,12 @@ pub struct PlayerState {
     #[serde(default)]
     pub requested_movement: Vec3,
     pub on_ground: bool,
+    /// The body of a mob driven by its rider; absence is a player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mount: Option<super::MountBody>,
+    /// A swimming mount climbs ledges without standing on the ground.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) climbs_from_liquid: bool,
     /// Whether the latest tick rode a mount. The tick that boards one keeps its velocity.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) seated: bool,
@@ -111,7 +117,9 @@ pub(super) struct CollisionShape {
 impl PlayerState {
     /// Uses the compact collision pose throughout a spin attack.
     pub(super) fn hitbox_height(&self, input: super::MovementInput) -> f64 {
-        if self.spin_attack_ticks.is_some() || input.horizontal_pose {
+        if let Some(mount) = self.mount {
+            f64::from(mount.height)
+        } else if self.spin_attack_ticks.is_some() || input.horizontal_pose {
             crate::PLAYER_WIDTH
         } else {
             input
@@ -130,6 +138,8 @@ impl PlayerState {
             movement: Vec3::ZERO,
             requested_movement: Vec3::ZERO,
             on_ground: false,
+            mount: None,
+            climbs_from_liquid: false,
             seated: false,
             jump_delay: 0,
             swim_amount: 0.0,
@@ -260,7 +270,28 @@ impl PlayerState {
     }
 
     fn reset_collision_box(&mut self, height: f64) {
-        self.retain_collision_box(Aabb::player_with_height_at(self.position, height), height);
+        self.retain_collision_box(self.standing_box(height), height);
+    }
+
+    /// Height of the ledges the body climbs without jumping. A mount on a block that weakens
+    /// jumps climbs no higher than a player.
+    pub(super) fn step_height(&self, weak_jump: bool) -> f64 {
+        if self.mount.is_some() && !weak_jump {
+            super::mount::MOUNT_STEP_HEIGHT
+        } else {
+            super::STEP_HEIGHT
+        }
+    }
+
+    /// Width of the body.
+    pub(super) fn body_width(&self) -> f64 {
+        self.mount
+            .map_or(crate::PLAYER_WIDTH, |mount| f64::from(mount.width))
+    }
+
+    /// The body's box rebuilt around its position.
+    pub(super) fn standing_box(&self, height: f64) -> Aabb {
+        Aabb::standing_at(self.position, self.body_width(), height)
     }
 
     /// Returns retained contact faces, rebuilding after a position correction.
@@ -269,7 +300,7 @@ impl PlayerState {
             .collision_shape
             .filter(|shape| shape.position == self.position.rounded())
         else {
-            return Aabb::player_with_height_at(self.position, height);
+            return self.standing_box(height);
         };
         let mut bounds = shape.bounds;
         if shape.height != height {

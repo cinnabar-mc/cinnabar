@@ -550,7 +550,8 @@ fn an_applied_vehicle_correction_resets_presentation() {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [0.5, 2.0, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],

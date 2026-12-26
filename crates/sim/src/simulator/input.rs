@@ -147,6 +147,9 @@ pub struct MovementInput {
     /// count instead of searching for mobs that have moved since.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub struck_mobs: u32,
+    /// How a rider drives the mob this input moves; absence moves a player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount: Option<super::MountTravel>,
 }
 
 impl MovementInput {

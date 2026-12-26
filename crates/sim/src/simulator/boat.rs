@@ -9,7 +9,11 @@ use crate::{
     Aabb, BlockPhysicsFlags, CollisionWorld, Vec3, WorldCollisionIdentity, WorldQueryError,
 };
 
-use super::{collision::resolve_boat_motion, depenetration::Depenetration};
+use super::{
+    buoyancy::{self, FloatDecision, Wave},
+    collision::resolve_boat_motion,
+    depenetration::Depenetration,
+};
 
 /// A boat's collision box and position origin, from its actor facts.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,10 +67,7 @@ const OUT_OF_CONTROL_TICKS: u32 = 25;
 /// Buoyancy gravity and drag.
 const GRAVITY: f32 = 0.04;
 const VERTICAL_DRAG: f32 = 0.98;
-/// Float strength of a fully submerged boat.
-const BASE_BUOYANCY: f32 = 1.0;
-/// Wave height and timer.
-const WAVE_AMPLITUDE: f32 = 0.035;
+/// Wave timer.
 const WAVE_SPEED_SCALE: f64 = 30.0;
 const WAVE_TIMER_STEP: f64 = 0.05_f32 as f64;
 const BIG_WAVE_PROBABILITY: f32 = 0.03;
@@ -191,20 +192,13 @@ pub fn boat_paddle_power(move_vector: [f32; 2]) -> [f32; 2] {
     [magnitude * left, magnitude * right]
 }
 
-/// Whether the boat floats on or must resurface through the liquid it sits in.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct BoatFloat {
-    pub can_float: bool,
-    pub resurface: bool,
-}
-
 /// Where a tick's buoyancy decision comes from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BoatBuoyancy {
     /// A live tick: test the liquid and advance the wave with this uniform draw in `[0, 1)`.
     Live { wave_draw: f32 },
     /// A replayed tick reuses the recorded float decision and leaves the wave alone.
-    Replay(BoatFloat),
+    Replay(FloatDecision),
 }
 
 /// One completed boat tick.
@@ -212,7 +206,7 @@ pub enum BoatBuoyancy {
 pub struct BoatTick {
     pub state: BoatState,
     /// The float decision this tick used, for replay.
-    pub float: BoatFloat,
+    pub float: FloatDecision,
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
     pub identity: WorldCollisionIdentity,
@@ -234,7 +228,7 @@ pub fn tick_boat(
     let mut state = *previous;
     drive_paddles(&mut state.paddles, paddle_power);
 
-    let start_float = float_test(world, &state)?;
+    let start_float = buoyancy::float_test(world, state.position, false)?;
     let mut identity = start_float.identity;
     let (momentum, airborne) = momentum(world, &mut state, start_float.value, &mut identity)?;
     state.velocity[0] *= momentum;
@@ -277,14 +271,15 @@ pub fn tick_boat(
     let float = match buoyancy {
         BoatBuoyancy::Live { wave_draw } => {
             advance_wave(&mut state, wave_draw);
-            let tested = float_test(world, &state)?;
+            let tested = buoyancy::float_test(world, state.position, false)?;
             identity = identity.merge(&tested.identity)?;
             tested.value
         }
         BoatBuoyancy::Replay(float) => float,
     };
     state.velocity[1] = (state.velocity[1] - GRAVITY) * VERTICAL_DRAG;
-    apply_float(&mut state, float);
+    let wave = Wave::Rolling.height(state.wave_timer);
+    state.velocity[1] = buoyancy::push(state.velocity[1], state.position[1], float, wave);
 
     Ok(BoatTick {
         state,
@@ -316,7 +311,7 @@ fn drive_paddles(paddles: &mut BoatPaddles, power: [f32; 2]) {
 fn momentum(
     world: &impl CollisionWorld,
     state: &mut BoatState,
-    float: BoatFloat,
+    float: FloatDecision,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<(f32, bool), WorldQueryError> {
     if float.can_float {
@@ -413,49 +408,6 @@ fn advance_wave(state: &mut BoatState, draw: f32) {
         step *= f64::from(BIG_WAVE_SPEED);
     }
     state.wave_timer += f64::from((step * WAVE_TIMER_STEP) as f32);
-}
-
-/// Floating needs liquid at the boat's position with open air above; resurfacing needs
-/// liquid both there and above.
-fn float_test(
-    world: &impl CollisionWorld,
-    state: &BoatState,
-) -> Result<crate::CollisionQuery<BoatFloat>, WorldQueryError> {
-    let block = state.block();
-    let here = world.block_physics(block)?;
-    let above = world.block_physics([block[0], block[1] + 1, block[2]])?;
-    let identity = here.identity.merge(&above.identity)?;
-    let liquid = |facts: &crate::BlockPhysicsFacts| facts.flags.contains(BlockPhysicsFlags::WATER);
-    let in_liquid = liquid(here.primary());
-    let liquid_above = liquid(above.primary());
-    let below_surface =
-        state.position[1] < crate::fluid::liquid_surface_y(*here.primary(), block[1]);
-    Ok(crate::CollisionQuery {
-        value: BoatFloat {
-            can_float: in_liquid && !liquid_above && below_surface,
-            resurface: in_liquid && liquid_above,
-        },
-        identity,
-    })
-}
-
-/// Pushes a floating boat towards the surface, bobbing on the wave.
-fn apply_float(state: &mut BoatState, float: BoatFloat) {
-    let (submersion, wave) = if float.can_float {
-        let y = state.position[1];
-        let submersion = ((BASE_BUOYANCY - (y - y.floor())) * 0.9 + 0.1).clamp(0.0, 1.0);
-        if submersion == 0.0 {
-            return;
-        }
-        let wave = (state.wave_timer.sin() as f32 + 1.0) * WAVE_AMPLITUDE;
-        (submersion, wave)
-    } else if float.resurface {
-        (1.0, 0.0)
-    } else {
-        return;
-    };
-    let target = (submersion - wave - 0.1) * 0.15;
-    state.velocity[1] = target.min(state.velocity[1] * 0.7 + 0.05);
 }
 
 #[cfg(test)]

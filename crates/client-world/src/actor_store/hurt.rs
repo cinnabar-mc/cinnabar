@@ -132,6 +132,31 @@ pub struct ActorStatus {
     pub sleep_rotation: Option<f32>,
     /// Haste and Mining Fatigue the server last reported, which set the Java swing length.
     pub(crate) swing_effects: actor_animation::SwingEffects,
+    /// Effects the server last reported that change how the actor moves.
+    pub movement_effects: ActorMovementEffects,
+    /// The movement speed attribute with the effects that arrived since the server sent it.
+    pub movement_speed: Option<crate::MovementSpeedAttribute>,
+}
+
+/// Effects that change how a mob the client predicts moves; an effect holds its amplifier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ActorMovementEffects {
+    pub jump_boost: Option<i32>,
+    pub levitation: Option<i32>,
+    pub slow_falling: bool,
+}
+
+impl ActorMovementEffects {
+    /// Applies one MobEffect change, ignoring effects that leave movement alone.
+    pub(crate) fn apply(&mut self, effect_id: i32, amplifier: Option<i32>) {
+        use protocol_ids::Effect;
+        match Effect::from_wire(effect_id) {
+            Some(Effect::JumpBoost) => self.jump_boost = amplifier,
+            Some(Effect::Levitation) => self.levitation = amplifier,
+            Some(Effect::SlowFalling) => self.slow_falling = amplifier.is_some(),
+            _ => {}
+        }
+    }
 }
 
 impl ActorStatus {

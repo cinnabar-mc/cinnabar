@@ -24,12 +24,14 @@ pub(super) struct ResolvedMotion {
 
 /// Resolves terrain clipping, or translates directly when collision is bypassed.
 ///
-/// `can_step` lets the mover climb ledges without first landing on something this tick.
+/// `can_step` lets the mover climb ledges of up to `step_height` without first landing on
+/// something this tick.
 pub(super) fn resolve_motion(
     world: &impl CollisionWorld,
     start: Aabb,
     velocity: Vec3,
     can_step: bool,
+    step_height: f64,
     no_clip: bool,
     ejection_limit: f32,
 ) -> Result<ResolvedMotion, WorldQueryError> {
@@ -56,7 +58,7 @@ pub(super) fn resolve_motion(
     let (mut normal_box, mut normal, overlapped) =
         resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     if overlapped {
-        colliders = bounded_collision_boxes(world, collision_volume(start, velocity))?;
+        colliders = bounded_collision_boxes(world, collision_volume(start, velocity, step_height))?;
         identity = identity.merge(&colliders.identity)?;
         (normal_box, normal, _) =
             resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
@@ -67,10 +69,17 @@ pub(super) fn resolve_motion(
 
     let (resolved_box, resolved, stepped, support) = if can_step && normal_horizontal_collision {
         if !overlapped {
-            colliders = bounded_collision_boxes(world, collision_volume(start, velocity))?;
+            colliders =
+                bounded_collision_boxes(world, collision_volume(start, velocity, step_height))?;
             identity = identity.merge(&colliders.identity)?;
         }
-        let (step_box, step) = resolve_step(start, velocity, &colliders.value, ejection_limit);
+        let (step_box, step) = resolve_step(
+            start,
+            velocity,
+            step_height,
+            &colliders.value,
+            ejection_limit,
+        );
         let step_blocked = colliders
             .value
             .iter()
@@ -83,7 +92,7 @@ pub(super) fn resolve_motion(
                 supporting_block(
                     step_box,
                     &colliders.value,
-                    start.swept(Vec3::new(velocity.x, STEP_HEIGHT, velocity.z)),
+                    start.swept(Vec3::new(velocity.x, step_height, velocity.z)),
                 ),
             )
         } else {
@@ -206,10 +215,10 @@ fn sweep(start: Aabb, velocity: Vec3) -> Aabb {
 
 /// Ejection and stepping can carry the box outside its swept path, so shapes gathered from the
 /// sweep alone would miss what it runs into.
-fn collision_volume(start: Aabb, velocity: Vec3) -> Aabb {
+fn collision_volume(start: Aabb, velocity: Vec3, step_height: f64) -> Aabb {
     let mut volume = start.swept(velocity);
     let below = (0.2_f32 + (velocity.y as f32).abs()).max(SNEAK_SUPPORT_DEPTH as f32);
-    let above = STEP_HEIGHT as f32 + (velocity.y as f32).max(0.0);
+    let above = step_height as f32 + (velocity.y as f32).max(0.0);
     volume.min.y = f64::from(start.min.y as f32 - below);
     volume.max.y = f64::from(start.max.y as f32 + above);
     volume
@@ -361,6 +370,7 @@ fn resolve_axes_reverse(
 fn resolve_step(
     start: Aabb,
     velocity: Vec3,
+    step_height: f64,
     colliders: &[ProvenancedCollider],
     ejection_limit: [f32; 3],
 ) -> (Aabb, Vec3) {
@@ -381,7 +391,7 @@ fn resolve_step(
     for axis in [1, 0, 2] {
         let mut requested = Vec3::ZERO;
         requested[axis] = if axis == 1 {
-            STEP_HEIGHT
+            step_height
         } else {
             velocity[axis]
         };

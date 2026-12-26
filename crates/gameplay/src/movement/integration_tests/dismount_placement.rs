@@ -104,7 +104,7 @@ fn steering(
             width: 1.4,
             height: 0.455,
             height_offset: BOAT_ORIGIN,
-        },
+        }.into(),
         position: [hull[0], hull[1] + BOAT_ORIGIN, hull[2]],
         yaw: 0.0,
         velocity,

@@ -25,7 +25,7 @@ pub struct LocalMovementFacts {
     pub ride_seats: Option<client_world::RiderSeats>,
     /// The retained mount's placement, which places the player when it gets off.
     pub mount: Option<MountFacts>,
-    /// The boat the player steers from its controlling seat.
+    /// The vehicle the player steers from its controlling seat.
     pub vehicle: Option<super::vehicle::SteeredVehicle>,
     /// The current vehicle selects the local player as its controller.
     pub vehicle_controlled_locally: bool,
@@ -175,9 +175,7 @@ pub fn read(
                     }),
                 server_owns_dismount: mount.server_owns_dismount(),
             }),
-        vehicle: (ride == Some(super::RideKind::Boat))
-            .then(|| steered_vehicle(stream))
-            .flatten(),
+        vehicle: ride.and_then(|_| steered_vehicle(stream)),
         vehicle_controlled_locally: stream.local_vehicle_controlled(),
         jump_leaves_mount: ride.is_some() && stream.local_jump_leaves_mount(),
         can_fly,
@@ -212,31 +210,89 @@ pub fn read(
     }
 }
 
-/// The boat the local player steers, with its seat in the boat's frame.
+/// The vehicle the local player steers, with its seat in the vehicle's frame.
 fn steered_vehicle(stream: &impl crate::GameplayWorld) -> Option<super::vehicle::SteeredVehicle> {
+    use super::vehicle::SteeredBody;
+    use assets::facts::entity::NativeEntityClass;
     let vehicle = stream.local_controlled_vehicle()?;
     let (seat, _) = stream.local_rider_seat_on([0.0; 3], 0.0)?;
+    let [width, height] = body_size(vehicle)?;
+    let boat = vehicle.entity_fact.native_class == NativeEntityClass::Boat;
+    // A boat starts from where the server put it, a horse from where its motion has it.
+    let (body, position, yaw, velocity) = if boat {
+        let body = sim::BoatBody {
+            width,
+            height,
+            height_offset: vehicle.network_position_offset(),
+        };
+        (
+            SteeredBody::Boat(body),
+            vehicle.last_received_native_position(),
+            vehicle.last_received_pose().yaw,
+            vehicle.native_velocity(),
+        )
+    } else {
+        let body = sim::MountBody { width, height };
+        (
+            SteeredBody::Horse {
+                body,
+                attributes: horse_attributes(vehicle),
+                floats: vehicle.is_buoyant(),
+                placed: super::vehicle::Placement {
+                    position: vehicle.last_received_native_position(),
+                    yaw: vehicle.last_received_pose().yaw,
+                },
+            },
+            vehicle.native_position(),
+            vehicle.yaw,
+            [0.0; 3],
+        )
+    };
     Some(super::vehicle::SteeredVehicle {
         runtime_id: vehicle.runtime_id,
         unique_id: vehicle.unique_id,
-        body: boat_body(vehicle)?,
-        position: vehicle.last_received_native_position(),
-        yaw: vehicle.last_received_pose().yaw,
-        velocity: vehicle.native_velocity(),
+        body,
+        position,
+        yaw,
+        velocity,
         seat,
         revision: stream.local_vehicle_revision(),
     })
 }
 
-/// The boat's collision body, measured at the origin so its size never depends on how
-/// precisely its world position is held.
-fn boat_body(vehicle: &client_world::ActorSnapshot) -> Option<sim::BoatBody> {
+/// Width and height of the vehicle's collision box, measured at the origin so its size never
+/// depends on how precisely its world position is held.
+fn body_size(vehicle: &client_world::ActorSnapshot) -> Option<[f32; 2]> {
     let (min, max) = vehicle.bounding_box_at([0.0; 3])?;
-    Some(sim::BoatBody {
-        width: max[0] - min[0],
-        height: max[1] - min[1],
-        height_offset: vehicle.network_position_offset(),
-    })
+    Some([max[0] - min[0], max[1] - min[1]])
+}
+
+/// The attributes and effects the server gave a horse.
+fn horse_attributes(horse: &client_world::ActorSnapshot) -> sim::HorseAttributes {
+    use protocol_ids::Attribute;
+    let current = |attribute: Attribute, default: f32| {
+        horse
+            .attributes
+            .get(attribute.wire_name())
+            .map_or(default, |attribute| attribute.current)
+    };
+    let liquid = sim::DEFAULT_LIQUID_MOVEMENT_SPEED as f32;
+    let effects = horse.status.movement_effects;
+    sim::HorseAttributes {
+        speed: horse
+            .status
+            .movement_speed
+            .map_or(0.0, |speed| speed.current as f32),
+        jump_strength: current(Attribute::HorseJumpStrength, 0.0),
+        underwater_speed: current(Attribute::UnderwaterMovement, liquid),
+        lava_speed: current(Attribute::LavaMovement, liquid),
+        effects: sim::MovementEffects {
+            jump_boost: effects.jump_boost,
+            levitation: effects.levitation,
+            slow_falling: effects.slow_falling,
+            ..Default::default()
+        },
+    }
 }
 
 /// An elytra flies until its damage reaches one below its maximum. An accepted
@@ -305,6 +361,14 @@ mod tests {
 
     /// An authority holding a boat, unique id 70 and runtime id 7, spawned at `x`.
     fn authority_with_boat_at(x: f32) -> client_world::WorldAuthority {
+        let boat = protocol::ActorKind::Entity {
+            identifier: "minecraft:boat".into(),
+        };
+        authority_with(spawn_event(70, 7, boat, [x, 64.0, 0.0]))
+    }
+
+    /// An authority holding the spawned actor.
+    fn authority_with(spawn: protocol::ActorSpawnEvent) -> client_world::WorldAuthority {
         use std::sync::Arc;
         let mut authority = client_world::WorldAuthority::new(
             protocol::WorldBootstrap {
@@ -321,10 +385,6 @@ mod tests {
             [0.0; 3],
             None,
         );
-        let boat = protocol::ActorKind::Entity {
-            identifier: "minecraft:boat".into(),
-        };
-        let spawn = spawn_event(70, 7, boat, [x, 64.0, 0.0]);
         authority
             .apply_ordered_event(
                 protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
@@ -455,10 +515,98 @@ mod tests {
 
     #[test]
     fn a_boat_far_from_the_origin_keeps_its_collision_size() {
-        let near = boat_body(&boat_at(0.0)).expect("near boat body");
-        let far = boat_body(&boat_at(16_777_216.0)).expect("far boat body");
-        assert!(near.width > 0.0);
+        let near = body_size(&boat_at(0.0)).expect("near boat body");
+        let far = body_size(&boat_at(16_777_216.0)).expect("far boat body");
+        assert!(near[0] > 0.0);
         assert_eq!(far, near);
+    }
+
+    /// A tamed, saddled horse is steered with the speed, leap and effects the server gave it.
+    #[test]
+    fn a_steered_horse_carries_its_attributes_and_effects() {
+        use protocol_ids::{ActorDataKey, ActorFlag, Attribute};
+        let attribute = |attribute: Attribute, current| protocol::ActorAttribute {
+            name: attribute.wire_name().into(),
+            min: 0.0,
+            max: f32::MAX,
+            current,
+            default: Some(current),
+            modifiers: [].into(),
+        };
+        let horse = protocol::ActorKind::Entity {
+            identifier: "minecraft:horse".into(),
+        };
+        let flags = 1 << ActorFlag::Saddled.wire_value() | 1 << ActorFlag::Tamed.wire_value();
+        let spawn = protocol::ActorSpawnEvent {
+            metadata: [
+                protocol::ActorMetadata {
+                    key: ActorDataKey::Flags.wire_value(),
+                    value: protocol::ActorMetadataValue::Flags(flags),
+                },
+                protocol::ActorMetadata {
+                    key: ActorDataKey::IsBuoyant.wire_value(),
+                    value: protocol::ActorMetadataValue::Byte(1),
+                },
+            ]
+            .into(),
+            attributes: [
+                attribute(Attribute::Movement, 0.25),
+                attribute(Attribute::HorseJumpStrength, 0.9),
+            ]
+            .into(),
+            ..spawn_event(70, 7, horse, [0.5, 64.0, 0.5])
+        };
+        let mut authority = authority_with(spawn);
+        let rider = protocol::ActorKind::Player {
+            uuid: [0; 16],
+            username: "Rider".into(),
+        };
+        authority
+            .apply_ordered_event(
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn_event(
+                    1, 1, rider, [0.0; 3],
+                ))),
+                Some(2),
+            )
+            .unwrap();
+        ride_boat(&mut authority, 3);
+        let mut player = PlayerState::new(1);
+        player.facts.set_mount(Some(70));
+        let mut speed = |id: i32, action, sequence| {
+            if let Some(action) = action {
+                authority
+                    .apply_ordered_event(
+                        protocol::WorldEvent::ActorEffect(protocol::ActorEffectEvent {
+                            dimension: 0,
+                            actor_runtime_id: 7,
+                            action,
+                            effect_id: id,
+                            amplifier: 1,
+                            particles: false,
+                            ambient: false,
+                            duration_ticks: 100,
+                            tick: 0,
+                        }),
+                        Some(sequence),
+                    )
+                    .unwrap();
+            }
+            let steered = read(Some(&player), &authority, false).vehicle.unwrap();
+            let super::super::vehicle::SteeredBody::Horse {
+                attributes, floats, ..
+            } = steered.body
+            else {
+                panic!("steers {steered:?}");
+            };
+            assert!(floats);
+            assert_eq!(attributes.jump_strength, 0.9);
+            attributes
+        };
+        use protocol::ActorEffectAction::{Add, Remove};
+        assert_eq!(speed(1, None, 0).speed, 0.25);
+        assert_eq!(speed(1, Some(Add), 4).speed, 0.25 * 1.4);
+        assert_eq!(speed(1, Some(Remove), 5).speed, 0.25);
+        assert_eq!(speed(8, Some(Add), 6).effects.jump_boost, Some(1));
     }
 
     #[test]

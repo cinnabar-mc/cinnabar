@@ -187,7 +187,8 @@ pub(super) fn after_move(
         }
         None => SurfaceResponse::None,
     };
-    if next.on_ground {
+    // Slime and honey slow players walking on them, not mounts.
+    if next.on_ground && next.mount.is_none() {
         stand_on(&mut next.velocity, next.terrain.stood_on, input.sneaking);
     }
     Ok(())
@@ -205,7 +206,7 @@ fn stands_over(player: Aabb, block: [i32; 3]) -> bool {
 fn honey_slide(player: Aabb, block: [i32; 3]) -> bool {
     let center_x = (player.min.x as f32 + player.max.x as f32) * 0.5;
     let center_z = (player.min.z as f32 + player.max.z as f32) * 0.5;
-    let edge = crate::PLAYER_WIDTH as f32 * 0.5 + 0.43125_f32;
+    let edge = (player.max.x as f32 - player.min.x as f32) * 0.5 + 0.43125_f32;
     player.min.y as f32 <= block[1] as f32 + 0.9375
         && ((block[0] as f32 + 0.5 - center_x).abs() > edge
             || (block[2] as f32 + 0.5 - center_z).abs() > edge)

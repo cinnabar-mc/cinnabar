@@ -24,8 +24,8 @@ pub(super) fn tick(
     } else {
         apply_relative_movement(
             &mut next.velocity,
-            movement_impulse(controls.move_vector[0]),
-            movement_impulse(controls.move_vector[1]),
+            movement_impulse(&input, controls.move_vector[0]),
+            movement_impulse(&input, controls.move_vector[1]),
             input.yaw_degrees,
             flight::horizontal_speed(&input),
         );

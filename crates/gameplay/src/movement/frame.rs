@@ -313,7 +313,7 @@ impl LocomotionState {
             current.map_or((placement.position, placement.motion), |(feed, vehicle)| {
                 let [x, feet, z] = feed.position;
                 (
-                    [x, feet + vehicle.body.height_offset, z],
+                    [x, feet + vehicle.body.height_offset(), z],
                     physics.predicted_vehicle_travel(),
                 )
             });

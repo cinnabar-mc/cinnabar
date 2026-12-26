@@ -1,4 +1,5 @@
 mod boat;
+mod buoyancy;
 mod collision;
 mod controls;
 mod depenetration;
@@ -11,6 +12,7 @@ mod immobile;
 mod input;
 mod inside;
 mod mode;
+mod mount;
 mod move_limits;
 #[cfg(test)]
 mod numeric_tests;
@@ -34,15 +36,19 @@ use collision::{guard_sneak_edge, resolve_motion};
 use environment::sample;
 
 pub use boat::{
-    BoatBody, BoatBuoyancy, BoatFloat, BoatPaddles, BoatState, BoatTick, boat_paddle_power,
-    tick_boat,
+    BoatBody, BoatBuoyancy, BoatPaddles, BoatState, BoatTick, boat_paddle_power, tick_boat,
 };
+pub use buoyancy::FloatDecision;
 pub use controls::{ControlledTickResult, ProcessedControls, sneak_factor};
 pub use effects::{MovementEffects, VerticalPhysics};
 pub use environment::MAX_BLOCK_SAMPLES_PER_TICK;
 pub use input::MovementInput;
 pub use mode::{
     MovementMode, SNEAKING_HEIGHT_CHANGE_VERSION, SneakProfile, crawls_in_low_spaces, pose_fits,
+};
+pub use mount::{
+    HorseAttributes, HorseBuoyancy, HorseInput, HorseState, HorseTick, MountBody, MountJump,
+    MountTravel, tick_horse,
 };
 pub use state::{AxisCollisions, MovementEnvironment, PlayerState, SimulationError, TickResult};
 pub use water::{sample_actor_liquid_submersion, sample_liquid_submersion, sample_water_head};
@@ -138,7 +144,13 @@ impl Simulator {
         world: &(impl CollisionWorld + ?Sized),
     ) -> Result<crate::CollisionQuery<MovementEnvironment>, crate::WorldQueryError> {
         let height = mode.hitbox_height(sneaking, profile);
-        let mut sampled = sample(world, position, height, liquid_contact_height)?;
+        let mut sampled = sample(
+            world,
+            position,
+            crate::PLAYER_WIDTH,
+            height,
+            liquid_contact_height,
+        )?;
         // Pose triggers read only feet-layer scaffolding; the remaining
         // block-climber flags need the tick's snow-standing capability.
         sampled.movement.in_scaffolding = scaffolding::sample_feet_scaffolding(
@@ -261,6 +273,7 @@ impl Simulator {
         let mut sampled = sample(
             world,
             next.position,
+            next.body_width(),
             next.moving_height(next.hitbox_height(input)),
             input.liquid_contact_height,
         )?;
@@ -268,6 +281,8 @@ impl Simulator {
             sampled.identity = sampled.identity.merge(&moved)?;
         }
         fall::sense_liquid(&mut next.fall_distance, &sampled.movement);
+        // Mounts do not climb.
+        sampled.movement.on_climbable &= next.mount.is_none();
         let shallow_water = if input.riptide.is_some_and(RiptideLaunch::is_supported)
             && next.on_ground
             && sampled.movement.in_water
@@ -293,7 +308,7 @@ impl Simulator {
             let contact_height = input
                 .liquid_contact_height
                 .unwrap_or_else(|| next.moving_height(next.hitbox_height(input)));
-            let contact = crate::Aabb::player_with_height_at(next.position, contact_height);
+            let contact = next.standing_box(contact_height);
             if let Some(current) = world.liquid_current(contact)? {
                 sampled.identity = sampled.identity.merge(&current.identity)?;
                 next.velocity = Vec3::new(
@@ -425,6 +440,8 @@ impl Simulator {
                 .unwrap_or(DEFAULT_LIQUID_MOVEMENT_SPEED)
         } else if grounded_at_start {
             ground_relative_speed(input, &sampled)
+        } else if let Some(mount) = input.mount {
+            f64::from(mount.air_speed)
         } else if input.sprinting {
             SPRINT_AIR_SPEED
         } else {
@@ -436,8 +453,8 @@ impl Simulator {
 
         apply_relative_movement(
             &mut next.velocity,
-            movement_impulse(controls.move_vector[0]),
-            movement_impulse(controls.move_vector[1]),
+            movement_impulse(&input, controls.move_vector[0]),
+            movement_impulse(&input, controls.move_vector[1]),
             input.yaw_degrees,
             relative_speed,
         );
@@ -480,7 +497,8 @@ impl Simulator {
             &view,
             collision_box,
             next.velocity,
-            input.can_step(grounded_at_start),
+            input.can_step(grounded_at_start || next.climbs_from_liquid),
+            next.step_height(sampled.honey_jump),
             input.no_clip,
             next.depenetration.player_limit(),
         )?;
@@ -561,7 +579,7 @@ impl Simulator {
                 &mut sampled.block_samples,
             )?;
             identity = identity.merge(&feet.identity)?;
-            feet.value.flags.climbable_for(input.can_stand_on_snow)
+            next.mount.is_none() && feet.value.flags.climbable_for(input.can_stand_on_snow)
         } else {
             false
         };
@@ -582,7 +600,7 @@ impl Simulator {
             }
             // Pinned v0.1.5 open-water and ledge controls distinguish water's
             // non-swimming gravity from lava's ordinary liquid gravity.
-            let gravity = if sampled.movement.in_water {
+            let gravity = if sampled.movement.in_water && next.mount.is_none() {
                 0.005
             } else if !vertical.has_gravity
                 && environment::blocks_above_and_below(world, next.position, height, &mut identity)?
@@ -775,9 +793,14 @@ fn ground_relative_speed(input: MovementInput, sampled: &environment::SampledEnv
     f64::from(speed * (ratio * ratio * ratio))
 }
 
-/// Rounds the control impulse before the relative-movement calculation.
-fn movement_impulse(axis: f64) -> f64 {
-    f64::from(axis as f32 * INPUT_IMPULSE_MULTIPLIER as f32)
+/// Rounds the control impulse before the relative-movement calculation. A mount takes its
+/// rider's input whole.
+fn movement_impulse(input: &MovementInput, axis: f64) -> f64 {
+    if input.mount.is_some() {
+        axis
+    } else {
+        f64::from(axis as f32 * INPUT_IMPULSE_MULTIPLIER as f32)
+    }
 }
 
 #[cfg(test)]
@@ -791,6 +814,9 @@ fn jump_from_ground(
     scaffold_jump: bool,
     jump_suppressed: bool,
 ) -> bool {
+    if let Some(mount) = input.mount {
+        return mount.jump(next, input, sampled.honey_jump);
+    }
     // A held jump on a climbable feet cell climbs instead: no ground jump,
     // sprint impulse, jump delay or start-jump report.
     let climb_jump = input.jumping && !scaffold_jump && sampled.movement.on_climbable;

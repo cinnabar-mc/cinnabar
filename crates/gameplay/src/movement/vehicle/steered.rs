@@ -1,0 +1,318 @@
+//! The kinds of vehicle a rider steers and one tick of each.
+
+use sim::{
+    BoatBody, BoatBuoyancy, BoatState, CollisionWorld, FloatDecision, HorseAttributes,
+    HorseBuoyancy, HorseInput, HorseState, MountBody, Vec3, WorldQueryError,
+};
+
+use super::vec3;
+
+/// Share of the way a placed horse covers in the first tick, one of the three an ordinary
+/// actor eases a move over.
+const PLACEMENT_SHARE: f32 = 1.0 / 3.0;
+
+/// What the actor facts give about the steered vehicle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SteeredBody {
+    /// Collision box and position origin.
+    Boat(BoatBody),
+    Horse {
+        body: MountBody,
+        attributes: HorseAttributes,
+        /// The server lets this mount float.
+        floats: bool,
+        /// Where the server last put the horse, which a new pose revision nudges it toward.
+        placed: Placement,
+    },
+}
+
+/// A network position and yaw.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Placement {
+    pub position: [f32; 3],
+    pub yaw: f32,
+}
+
+impl SteeredBody {
+    /// How far the network position sits above the vehicle's feet.
+    #[must_use]
+    pub const fn height_offset(&self) -> f32 {
+        match self {
+            Self::Boat(body) => body.height_offset,
+            Self::Horse { .. } => 0.0,
+        }
+    }
+}
+
+impl From<BoatBody> for SteeredBody {
+    fn from(body: BoatBody) -> Self {
+        Self::Boat(body)
+    }
+}
+
+/// The rider's controls of one tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct RiderControls {
+    /// Left-positive strafe and forward.
+    pub move_vector: [f32; 2],
+    /// The forward key rows at full power even where a diagonal shortens the move vector.
+    pub forward_down: bool,
+    pub yaw: f32,
+    pub jump_down: bool,
+}
+
+#[cfg(test)]
+impl VehicleState {
+    pub(super) fn boat(&self) -> BoatState {
+        match self {
+            Self::Boat(state) => *state,
+            Self::Horse(_) => panic!("steers a horse"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl RiderControls {
+    pub(crate) const fn steering(move_vector: [f32; 2]) -> Self {
+        Self {
+            move_vector,
+            forward_down: false,
+            yaw: 0.0,
+            jump_down: false,
+        }
+    }
+}
+
+/// What one tick consumed besides the preceding state.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum SteerInput {
+    Boat {
+        paddle_power: [f32; 2],
+        float: FloatDecision,
+    },
+    Horse {
+        input: HorseInput,
+        attributes: HorseAttributes,
+        float: Option<FloatDecision>,
+    },
+}
+
+/// The predicted state of the steered vehicle.
+#[derive(Debug, Clone)]
+pub(super) enum VehicleState {
+    Boat(BoatState),
+    Horse(Box<HorseState>),
+}
+
+impl VehicleState {
+    /// A vehicle at a network position with its motion.
+    pub(super) fn start(
+        body: SteeredBody,
+        position: [f32; 3],
+        yaw: f32,
+        velocity: [f32; 3],
+    ) -> Self {
+        let mut state = match body {
+            SteeredBody::Boat(body) => Self::Boat(BoatState::at_rest(body, position, yaw)),
+            SteeredBody::Horse {
+                body, attributes, ..
+            } => Self::Horse(Box::new(HorseState::at_rest(
+                body,
+                vec3(position),
+                yaw,
+                attributes.speed,
+            ))),
+        };
+        state.set_velocity(velocity);
+        state
+    }
+
+    /// Whether `body` steers the same kind of vehicle.
+    pub(super) const fn is_kind(&self, body: SteeredBody) -> bool {
+        matches!(
+            (self, body),
+            (Self::Boat(_), SteeredBody::Boat(_)) | (Self::Horse(_), SteeredBody::Horse { .. })
+        )
+    }
+
+    pub(super) fn set_body(&mut self, body: SteeredBody) {
+        match (self, body) {
+            (Self::Boat(state), SteeredBody::Boat(body)) => state.body = body,
+            (Self::Horse(state), SteeredBody::Horse { body, .. }) => state.set_mount_body(body),
+            _ => {}
+        }
+    }
+
+    /// Network position.
+    pub(super) fn position(&self) -> [f32; 3] {
+        match self {
+            Self::Boat(state) => state.position,
+            Self::Horse(state) => floats(state.body.position),
+        }
+    }
+
+    /// Displacement applied next tick.
+    pub(super) fn velocity(&self) -> [f32; 3] {
+        match self {
+            Self::Boat(state) => state.velocity,
+            Self::Horse(state) => floats(state.body.velocity),
+        }
+    }
+
+    pub(super) fn set_velocity(&mut self, velocity: [f32; 3]) {
+        match self {
+            Self::Boat(state) => state.velocity = velocity,
+            Self::Horse(state) => state.body.velocity = vec3(velocity),
+        }
+    }
+
+    pub(super) const fn yaw(&self) -> f32 {
+        match self {
+            Self::Boat(state) => state.yaw,
+            Self::Horse(state) => state.yaw,
+        }
+    }
+
+    /// How far the network position sits above the vehicle's feet.
+    pub(super) const fn height_offset(&self) -> f32 {
+        match self {
+            Self::Boat(state) => state.body.height_offset,
+            Self::Horse(_) => 0.0,
+        }
+    }
+
+    /// Moves a horse the server placed somewhere else a third of the way there, at rest. The
+    /// correction that follows the placement brings it the rest.
+    pub(super) fn nudge(&mut self, placed: Placement) {
+        let Self::Horse(state) = self else { return };
+        let from = floats(state.body.position);
+        let position = std::array::from_fn(|axis| {
+            from[axis] + (placed.position[axis] - from[axis]) * PLACEMENT_SHARE
+        });
+        state.body.set_position(vec3(position));
+        state.body.velocity = Vec3::ZERO;
+        self.nudge_turn(placed.yaw);
+    }
+
+    /// The turn of [`Self::nudge`] alone, which a replayed tick repeats.
+    pub(super) fn nudge_turn(&mut self, yaw: f32) {
+        if let Self::Horse(state) = self {
+            let turn = (yaw - state.yaw + 180.0).rem_euclid(360.0) - 180.0;
+            state.yaw += turn * PLACEMENT_SHARE;
+        }
+    }
+
+    /// Takes the pose and motion a server correction names.
+    pub(super) fn correct(&mut self, correction: &super::VehicleCorrection) {
+        match self {
+            Self::Boat(state) => {
+                state.position = correction.position;
+                state.yaw = correction.rotation[1];
+                if let Some(angular_velocity) = correction.angular_velocity {
+                    state.angular_velocity = angular_velocity;
+                }
+                state.on_ground = correction.on_ground;
+            }
+            Self::Horse(state) => {
+                state.body.set_position(vec3(correction.position));
+                state.yaw = correction.rotation[1];
+                state.body.on_ground = correction.on_ground;
+            }
+        }
+        self.set_velocity(correction.velocity);
+    }
+
+    /// Runs one live tick. `wave_draw` rolls the wave a floating boat meets.
+    pub(super) fn steer(
+        &mut self,
+        body: SteeredBody,
+        controls: RiderControls,
+        wave_draw: f32,
+        world: &impl CollisionWorld,
+    ) -> Result<SteerInput, WorldQueryError> {
+        match self {
+            Self::Boat(state) => {
+                let [strafe, forward] = controls.move_vector;
+                let forward = if controls.forward_down { 1.0 } else { forward };
+                let paddle_power = sim::boat_paddle_power([strafe, forward]);
+                let tick =
+                    sim::tick_boat(world, state, paddle_power, BoatBuoyancy::Live { wave_draw })?;
+                *state = tick.state;
+                Ok(SteerInput::Boat {
+                    paddle_power,
+                    float: tick.float,
+                })
+            }
+            Self::Horse(state) => {
+                let SteeredBody::Horse {
+                    attributes, floats, ..
+                } = body
+                else {
+                    unreachable!("a session steers one kind of vehicle")
+                };
+                let input = HorseInput {
+                    move_vector: controls.move_vector,
+                    yaw: controls.yaw,
+                    jump_down: controls.jump_down,
+                };
+                let source = if floats {
+                    HorseBuoyancy::Live
+                } else {
+                    HorseBuoyancy::Sinks
+                };
+                let tick = sim::tick_horse(world, state, &input, &attributes, source)?;
+                **state = tick.state;
+                Ok(SteerInput::Horse {
+                    input,
+                    attributes,
+                    float: tick.float,
+                })
+            }
+        }
+    }
+
+    /// Runs a recorded tick again. `recorded` is what the tick left the first time: the
+    /// vehicle keeps its float decision and wave, which do not depend on the correction.
+    pub(super) fn replay(
+        &mut self,
+        input: &SteerInput,
+        recorded: &Self,
+        world: &impl CollisionWorld,
+    ) -> Result<(), WorldQueryError> {
+        match (self, input, recorded) {
+            (
+                Self::Boat(state),
+                SteerInput::Boat {
+                    paddle_power,
+                    float,
+                },
+                Self::Boat(recorded),
+            ) => {
+                state.wave_timer = recorded.wave_timer;
+                *state = sim::tick_boat(world, state, *paddle_power, BoatBuoyancy::Replay(*float))?
+                    .state;
+            }
+            (
+                Self::Horse(state),
+                SteerInput::Horse {
+                    input,
+                    attributes,
+                    float,
+                },
+                Self::Horse(recorded),
+            ) => {
+                let source = float.map_or(HorseBuoyancy::Sinks, |float| HorseBuoyancy::Replay {
+                    float,
+                    float_timer: recorded.float_timer(),
+                });
+                **state = sim::tick_horse(world, state, input, attributes, source)?.state;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn floats(axes: Vec3) -> [f32; 3] {
+    [axes.x as f32, axes.y as f32, axes.z as f32]
+}

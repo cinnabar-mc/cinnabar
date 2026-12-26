@@ -211,7 +211,7 @@ fn rowing_forward_on_still_water_reaches_cruising_speed_along_the_boat_axis() {
 fn a_floating_boat_settles_in_the_surface_block() {
     let world = Pool::water();
     let mut state = BoatState::at_rest(OAK, [0.5, 62.0, 0.5], 0.0);
-    let mut float = BoatFloat::default();
+    let mut float = FloatDecision::default();
     for _ in 0..400 {
         let tick = tick_boat(&world, &state, [0.0; 2], CALM).unwrap();
         state = tick.state;

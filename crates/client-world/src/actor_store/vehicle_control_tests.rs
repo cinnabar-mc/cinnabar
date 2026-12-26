@@ -1033,3 +1033,77 @@ fn a_locked_local_rider_is_drawn_at_its_frame_facing() {
     store.sync_local_player(PLAYER as u64, PLAYER, &feed);
     assert_eq!(facing(&store), None);
 }
+
+/// The client predicts a tamed, saddled horse its rider steers, so the server's ordinary moves of
+/// it wait like a boat's. Any other mount keeps moving with the server.
+#[test]
+fn a_steered_horse_is_predicted_like_a_boat() {
+    use protocol_ids::ActorFlag;
+    let flags = |flags: &[ActorFlag]| {
+        vec![ActorMetadata {
+            key: ActorDataKey::Flags.wire_value(),
+            value: ActorMetadataValue::Flags(
+                flags
+                    .iter()
+                    .fold(0, |word, flag| word | 1 << flag.wire_value()),
+            ),
+        }]
+    };
+    for (identifier, worn, steered) in [
+        (
+            "minecraft:horse",
+            &[ActorFlag::Saddled, ActorFlag::Tamed][..],
+            true,
+        ),
+        (
+            "minecraft:donkey",
+            &[ActorFlag::Saddled, ActorFlag::Tamed],
+            true,
+        ),
+        ("minecraft:horse", &[ActorFlag::Tamed], false),
+        (
+            "minecraft:camel",
+            &[ActorFlag::Saddled, ActorFlag::Tamed],
+            false,
+        ),
+    ] {
+        let mut store = ActorStore::new(1, 0);
+        store.apply(1, 1, spawn(BOAT, entity(identifier), flags(worn)));
+        store.apply(1, 2, spawn(PLAYER, player("Rider"), Vec::new()));
+        store.exclude_remote_state_for(PLAYER as u64);
+        store.apply_link(1, 3, link(PLAYER, ActorLinkType::Rider));
+        assert_eq!(
+            store.local_steered_vehicle().is_some(),
+            steered,
+            "{identifier}"
+        );
+    }
+}
+
+/// A mob the client predicts moves with the effects the server last reported for it.
+#[test]
+fn a_mount_keeps_the_effects_that_change_its_movement() {
+    let (mut store, _) = harbour(Vec::new());
+    let runtime_id = store.snapshot_by_unique(BOAT).unwrap().runtime_id;
+    let mut effect = |id: i32, action, amplifier| {
+        store.apply_effect(&protocol::ActorEffectEvent {
+            dimension: 0,
+            actor_runtime_id: runtime_id,
+            action,
+            effect_id: id,
+            amplifier,
+            particles: false,
+            ambient: false,
+            duration_ticks: 100,
+            tick: 0,
+        });
+        store.get(runtime_id).unwrap().status.movement_effects
+    };
+    use protocol::ActorEffectAction::{Add, Remove, Update};
+    assert_eq!(effect(8, Add, 1).jump_boost, Some(1));
+    assert_eq!(effect(8, Update, 3).jump_boost, Some(3));
+    assert_eq!(effect(24, Add, 0).levitation, Some(0));
+    assert!(effect(27, Add, 0).slow_falling);
+    let left = effect(8, Remove, 0);
+    assert_eq!((left.jump_boost, left.levitation), (None, Some(0)));
+}
