@@ -277,3 +277,20 @@ fn an_eased_player_is_not_nudged_out_of_blocks() {
         assert_eq!(frame.samples[0].velocity[0] == 0.0, eased);
     }
 }
+
+/// A server push behind a correction in one batch eases in over the next ticks. The correction's
+/// replay neither meets it nor drops it.
+#[test]
+fn a_correction_leaves_an_unstarted_push_for_the_next_tick() {
+    let (mut physics, mut ticker) = walked_physics(3);
+    let mut plain = (physics.clone(), ticker.clone());
+    let push = [3.0, 2.620_01, 0.0];
+    assert!(physics.start_server_movement_lerp(push, true, Default::default(), &WORLD));
+    for (physics, ticker) in [(&mut physics, &mut ticker), (&mut plain.0, &mut plain.1)] {
+        correct(ticker, physics, [0.0, 2.620_01, 6.0], 101);
+    }
+    let corrected = physics.network_position().unwrap();
+    assert_eq!(Some(corrected), plain.0.network_position());
+    let eased = run_one_tick(&mut physics, &WORLD).position;
+    assert!((eased[0] - 1.0).abs() < 1e-5, "{eased:?}");
+}

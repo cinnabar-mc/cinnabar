@@ -45,7 +45,9 @@ impl ChunkStore {
             if before.progress != after.progress || (moves_blocks && before != after) {
                 changed.insert(key.chunk());
             }
-            motion.settled_after() + u64::from(moves_blocks) > tick
+            // The server's own updates replace the blocks, however long they take.
+            (moves_blocks && !motion.reports_rest())
+                || motion.settled_after() + u64::from(moves_blocks) > tick
         });
         self.simulation_tick = tick;
         self.revise_columns(changed)

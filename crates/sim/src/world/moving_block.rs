@@ -28,6 +28,25 @@ struct Slide {
 }
 
 impl MovingBlock {
+    /// A block with `bounds` whose piston faces `direction`.
+    pub(super) fn new(
+        bounds: Aabb,
+        direction: [i32; 3],
+        expanding: bool,
+        step: PistonStep,
+        bounces: bool,
+    ) -> Self {
+        Self {
+            bounds,
+            slide: Some(Slide {
+                direction,
+                expanding,
+                step,
+            }),
+            bounces,
+        }
+    }
+
     /// The carried bounds relative to the moving block's cell with the piston at `progress`.
     fn bounds_at(&self, progress: impl Fn(PistonStep) -> f32) -> Aabb {
         let Some(slide) = self.slide else {
@@ -127,6 +146,6 @@ impl PaletteWorld<'_> {
 }
 
 /// The smallest box around both boxes.
-fn union(a: Aabb, b: Aabb) -> Aabb {
+pub(super) fn union(a: Aabb, b: Aabb) -> Aabb {
     Aabb::new(a.min.component_min(b.min), a.max.component_max(b.max))
 }

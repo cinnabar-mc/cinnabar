@@ -277,7 +277,12 @@ impl LocalPhysicsController {
         let motion_overlays: Vec<sim::MotionOverlay> =
             self.server_motions.iter().copied().collect();
         let mut controller_frames = self.retained.controller_history.clone();
-        let mut movement_lerp = self.easing.movement_lerp;
+        // A target newer than the last tick has not started easing, so no replayed tick meets it.
+        let unstarted = self
+            .easing
+            .movement_lerp
+            .filter(movement_lerp::MovementLerp::is_retained);
+        let mut movement_lerp = self.easing.movement_lerp.filter(|_| unstarted.is_none());
         let anchor_controller = controller_frames
             .iter()
             .find(|frame| frame.tick == tick)
@@ -636,7 +641,7 @@ impl LocalPhysicsController {
             controller_frames.back().and_then(|frame| frame.climber)
         };
         self.retained.controller_history = controller_frames;
-        self.easing.movement_lerp = movement_lerp;
+        self.easing.movement_lerp = unstarted.or(movement_lerp);
         self.replayed_speed = Some(movement_speed);
         self.easing.network_height = network_height;
         // Without replayed ticks, no producer superseded the live size or its owner.

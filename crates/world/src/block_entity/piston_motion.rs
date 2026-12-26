@@ -112,6 +112,16 @@ impl PistonMotion {
         }
     }
 
+    /// Whether the reported motion extends the arm, or `None` once it reports an end.
+    #[must_use]
+    pub const fn extends(&self) -> Option<bool> {
+        match self.state {
+            EXPANDING => Some(true),
+            RETRACTING => Some(false),
+            _ => None,
+        }
+    }
+
     /// The local state, the steps after `tick`'s update and the steps before it.
     fn advanced(&self, tick: u64) -> (u8, u8, u8) {
         let (mut state, mut steps) = (self.state, self.anchor_steps);

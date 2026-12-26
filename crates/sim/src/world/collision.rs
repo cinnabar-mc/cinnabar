@@ -202,6 +202,26 @@ impl<'a> PaletteWorld<'a> {
                 return Ok(ControlFlow::Break(()));
             }
         }
+        let carried = self.carried_blocks();
+        for block in &carried {
+            visit_owner(ChunkKey::new(
+                self.dimension,
+                block.piston[0] >> 4,
+                block.piston[2] >> 4,
+            ))?;
+            if block.shape.intersects(query)
+                && emit(CollisionInstance {
+                    shape: block.shape,
+                    block: Some(block.from),
+                    runtime_id: Some(block.runtime_id),
+                    cell_has_scaffolding: Some(false),
+                    powder_snow: false,
+                })
+                .is_break()
+            {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
         let mut section = SectionCache::default();
         // Consecutive scan columns share a chunk column; check its boundary state once.
         let mut column: Option<(ChunkKey, bool)> = None;
@@ -221,6 +241,9 @@ impl<'a> PaletteWorld<'a> {
                 }
                 for y in min[1]..=max[1] {
                     let block = [x, y, z];
+                    if carried.iter().any(|carried| carried.from == block) {
+                        continue;
+                    }
                     let layers = self.layers_at(block, &mut section)?;
                     // Every shape of the cell carries its any-layer scaffolding fact. An unknown
                     // layer fails below in scan order, discarding the whole query.

@@ -342,7 +342,7 @@ fn ride(
         let world = PaletteWorld::for_movement(store, registry, 0);
         for _ in 0..3 {
             Simulator::default()
-                .tick(&mut player, MovementInput::default(), &world)
+                .tick(&mut player, input, &world)
                 .unwrap();
         }
     }
@@ -407,59 +407,47 @@ fn an_extending_sideways_arm_ejects_the_player_along_its_facing() {
     assert!(positions.iter().all(|position| position.y == 4.0));
 }
 
-/// Replay shows each retained tick's arm progress, so a correction reproduces the ejection
-/// that live prediction applied even after the world's clock moved on.
+/// A replay meets an arm where it stands by now, not where each replayed tick first met it.
 #[test]
-fn replay_reproduces_the_ejection_of_each_retained_tick() {
+fn replay_meets_an_arm_at_its_newest_progress() {
     let registry = registry();
     let mut store = store();
-    for x in 2..9 {
+    for x in 2..12 {
         set_block(&mut store, [x, 3, 4], BODY);
     }
     piston(&mut store, [4, 4, 4], EAST, Some(RETRACTED));
-    let mut player = PlayerState::new(Vec3::new(5.3, 4.0, 4.5));
-    {
-        let world = PaletteWorld::for_movement(&store, &registry, 0);
-        for _ in 0..3 {
-            Simulator::default()
-                .tick(&mut player, MovementInput::default(), &world)
+    let west = MovementInput {
+        forward: 1.0,
+        yaw_degrees: 90.0,
+        push_towards_closest_space: true,
+        ..MovementInput::default()
+    };
+    let mut player = PlayerState::new(Vec3::new(9.5, 4.0, 4.5));
+    player.on_ground = true;
+    let mut history = PredictionHistory::new(8).unwrap();
+    let mut walk = |store: &ChunkStore, ticks: usize| {
+        let world = PaletteWorld::for_movement(store, &registry, 0);
+        for _ in 0..ticks {
+            history
+                .predict(&mut player, west, &Simulator::default(), &world)
                 .unwrap();
         }
-    }
-    store.set_simulation_tick(player.tick).unwrap();
-    report_state(&mut store, [4, 4, 4], EXPANDING);
-    let mut history = PredictionHistory::new(8).unwrap();
-    let predicted: Vec<PlayerState> = {
-        let world = PaletteWorld::for_movement(&store, &registry, 0);
-        (0..3)
-            .map(|_| {
-                history
-                    .predict(
-                        &mut player,
-                        MovementInput::default(),
-                        &Simulator::default(),
-                        &world,
-                    )
-                    .unwrap();
-                player.clone()
-            })
-            .collect()
     };
-    store.set_simulation_tick(player.tick).unwrap();
+    walk(&store, 1);
+    store.set_simulation_tick(1).unwrap();
+    report_state(&mut store, [4, 4, 4], EXPANDING);
+    walk(&store, 2);
     let world = PaletteWorld::for_movement(&store, &registry, 0);
-    let mut current = player.clone();
+    let mut corrected = history.state_at(1).unwrap().clone();
+    corrected.set_position(Vec3::new(6.3, 4.0, 4.5));
+    corrected.velocity = Vec3::ZERO;
     history
-        .rewind_and_replay(
-            &mut current,
-            predicted[0].clone(),
-            &Simulator::default(),
-            &world,
-        )
+        .rewind_and_replay(&mut player, corrected, &Simulator::default(), &world)
         .unwrap();
-    assert_eq!(current.position, predicted[2].position);
-    let trailing = Aabb::player_at(current.position).min.x;
+    let replayed = history.state_at(2).unwrap();
+    let trailing = Aabb::player_at(replayed.position).min.x;
     assert!(
         (trailing - 6.0).abs() < 1e-5,
-        "player's trailing face at {trailing}"
+        "the head at x = 6 stops the first replayed step, not {trailing}"
     );
 }

@@ -50,7 +50,7 @@ pub trait CollisionWorld {
         None
     }
 
-    /// Shows the world as the client simulation tick `tick` left it, so piston arms stand
+    /// Shows the world as the client simulation tick `tick` leaves it, so piston arms stand
     /// at that tick's progress. Worlds without tick-dependent geometry ignore it.
     fn begin_tick(&self, _tick: u64) {}
 

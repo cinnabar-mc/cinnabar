@@ -95,6 +95,7 @@ impl LocalPhysicsController {
             .max(1 + usize::from(self.corrections.current_correction.is_some()));
         self.retained.history.set_capacity(retained_ticks);
         for tick_index in 0..allowed {
+            world.begin_tick(state.tick.saturating_add(1));
             // A vent boosts the bodies in its plume before they move.
             if state.in_geyser_plume(&input, world) {
                 self.boosts.predict_geyser(state.tick + 1);

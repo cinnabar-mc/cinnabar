@@ -408,9 +408,9 @@ Movement and collision:
   outstanding.
 - Moves eject the player from overlapped blocks for two ticks, or push toward closest space under
   the server's flag. Only a teleport into one block has a retail packet comparison.
-- Recorded scenes that still differ: blocks a piston moves before the server's updates for them
-  arrive, a second sprint into a wall within the server's round trip, and rideable mobs, whose
-  movement is not predicted.
+- Recorded scenes that still differ: walking into an extending piston arm during a correction, a
+  second sprint into a wall within the server's round trip, and rideable mobs, whose movement is
+  not predicted.
 - Lava's pull on a submerged player whose gravity the server cleared is unverified. Movement speed
   attributes above 32 are ignored to keep collision queries bounded; vanilla's limit is not
   confirmed.

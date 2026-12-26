@@ -2,12 +2,89 @@
 
 use std::collections::BTreeSet;
 
-use assets::block_shapes::PISTON_DIRECTIONS;
+use assets::block_shapes::{PISTON_DIRECTIONS, SelectionContext};
 use world::ChunkKey;
 
-use super::{Aabb, CollisionQuery, PaletteWorld, Vec3, WorldQueryError, block_floor};
+use super::{
+    Aabb, CollisionQuery, PaletteWorld, SurfaceResponse, Vec3, WorldQueryError, block_floor,
+    moving_block::{MovingBlock, union},
+};
+
+/// An attached block that left its cell before the server said so.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CarriedBlock {
+    pub(super) from: [i32; 3],
+    pub(super) piston: [i32; 3],
+    pub(super) runtime_id: u32,
+    pub(super) shape: Aabb,
+    bounces: bool,
+}
+
+/// The lowest corner of `cell`.
+fn corner(cell: [i32; 3]) -> Vec3 {
+    let [x, y, z] = cell.map(f64::from);
+    Vec3::new(x, y, z)
+}
 
 impl PaletteWorld<'_> {
+    /// The blocks that pistons have carried off before the server's updates replaced them, as
+    /// the client moves them by itself.
+    pub(super) fn carried_blocks(&self) -> Vec<CarriedBlock> {
+        let mut blocks = Vec::new();
+        for (key, actor) in self.store.moving_piston_actors(self.dimension) {
+            let Some((motion, expanding)) = actor
+                .piston_motion()
+                .and_then(|motion| Some((motion, motion.extends()?)))
+            else {
+                continue;
+            };
+            let position = [key.x, key.y, key.z];
+            let Some(facing) = self
+                .primary_runtime_id(position)
+                .ok()
+                .and_then(|id| self.registry.physics(id))
+                .and_then(|physics| physics.actor_facing)
+            else {
+                continue;
+            };
+            let facing_direction = PISTON_DIRECTIONS[usize::from(facing)];
+            let direction = facing_direction.map(|axis| if expanding { axis } else { -axis });
+            for from in actor.piston_attached().iter().copied() {
+                let Some((runtime_id, physics)) = self
+                    .primary_runtime_id(from)
+                    .ok()
+                    .filter(|id| *id != self.registry.air_runtime_id)
+                    .and_then(|id| Some((id, self.registry.physics(id)?)))
+                    .filter(|(_, physics)| {
+                        physics.selection_context != SelectionContext::MovingBlock
+                    })
+                else {
+                    continue;
+                };
+                let Some(bounds) = physics.shapes.iter().copied().reduce(union) else {
+                    continue;
+                };
+                let entered =
+                    std::array::from_fn(|axis| from[axis].saturating_add(direction[axis]));
+                let block = MovingBlock::new(
+                    bounds,
+                    facing_direction,
+                    expanding,
+                    motion.step_at(self.tick()),
+                    physics.surface_response == SurfaceResponse::Slime,
+                );
+                blocks.push(CarriedBlock {
+                    from,
+                    piston: position,
+                    runtime_id,
+                    shape: block.collision().translated(corner(entered)),
+                    bounces: block.bounces && motion.step_at(self.tick()).moved(),
+                });
+            }
+        }
+        blocks
+    }
+
     /// Where the slime blocks that pistons moved on the shown tick stand, among those whose
     /// cells `query` reaches into. Pistons in unloaded columns, or whose block cannot be read,
     /// move none.
@@ -66,15 +143,18 @@ impl PaletteWorld<'_> {
                     self.moving_block(cell, |motion| motion.step_at(self.tick()))
                         .filter(|block| block.bounces)
                         .map(|block| {
-                            let origin = cell.map(f64::from);
-                            let bounds = block
-                                .collision()
-                                .translated(Vec3::new(origin[0], origin[1], origin[2]));
+                            let bounds = block.collision().translated(corner(cell));
                             Aabb::new(bounds.min.rounded(), bounds.max.rounded())
                         }),
                 );
             }
         }
+        slime.extend(
+            self.carried_blocks()
+                .into_iter()
+                .filter(|block| block.bounces)
+                .map(|block| block.shape),
+        );
         columns.retain(|column| self.store.collision_revision(*column).is_some());
         Ok(CollisionQuery {
             value: slime,

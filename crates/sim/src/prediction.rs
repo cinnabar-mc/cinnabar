@@ -278,6 +278,10 @@ impl PredictionHistory {
         let mut replayed_state = corrected.clone();
         let mut replayed = Vec::with_capacity(replayed_ticks);
         let mut ticks = Vec::with_capacity(replayed_ticks);
+        // Replayed ticks meet pistons where they stand now, like every other block.
+        if let Some(newest) = self.newest_tick() {
+            world.begin_tick(newest);
+        }
         for frame in self.frames.iter().skip(index + 1) {
             let simulated_tick = frame.state.tick;
             for overlay in overlays
@@ -287,13 +291,8 @@ impl PredictionHistory {
                 replayed_state.velocity = overlay.velocity;
             }
             let mut input = frame.input;
-            // Controller decisions read the world as the preceding tick left it, as live
-            // prediction does.
-            if let Some(preceding) = simulated_tick.checked_sub(1) {
-                world.begin_tick(preceding);
-            }
             prepare(&mut replayed_state, &mut input, world, ticks.last())?;
-            let tick = simulator.tick_with_controls(&mut replayed_state, input, world)?;
+            let tick = simulator.tick_as_shown(&mut replayed_state, input, world)?;
             replayed.push((input, replayed_state.clone()));
             ticks.push(tick);
         }

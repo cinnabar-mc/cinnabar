@@ -170,9 +170,19 @@ impl Simulator {
         input: MovementInput,
         world: &impl CollisionWorld,
     ) -> Result<ControlledTickResult, SimulationError> {
+        // Vanilla moves pistons before its players.
+        world.begin_tick(state.tick.saturating_add(1));
+        self.tick_as_shown(state, input, world)
+    }
+
+    /// Advances one tick against `world` as it already stands, as a replay does.
+    pub(crate) fn tick_as_shown(
+        &self,
+        state: &mut PlayerState,
+        input: MovementInput,
+        world: &impl CollisionWorld,
+    ) -> Result<ControlledTickResult, SimulationError> {
         let rotation = [input.pitch_degrees as f32, input.yaw_degrees as f32];
-        // Vanilla moves pistons after its players, so this tick meets them where the last left them.
-        world.begin_tick(state.tick);
         let start = state.climber;
         let mut next = state.clone();
         let mut output = self.advance(&mut next, input, world)?;
