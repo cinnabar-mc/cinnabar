@@ -52,6 +52,8 @@ impl EndCause {
         } else if recording || reload.has_active_session() {
             // A failed login already cleared the menu packs, even before session admission.
             reload.end_session();
+        } else {
+            reload.discard_join();
         }
     }
 }

@@ -365,6 +365,7 @@ impl PackReload {
 
     /// A replacement login can fail before the launcher becomes visible.
     pub(crate) fn end_session(&mut self) {
+        self.discard_join();
         if matches!(self.scope, ReloadScope::Transfer) {
             return;
         }

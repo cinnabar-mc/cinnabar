@@ -6,15 +6,16 @@ use pack_runtime::reload_diff::{Dependencies, Subscriber};
 #[derive(Clone)]
 pub(crate) struct JoinLayers {
     pub(crate) stack: Arc<ValidatedPackStack>,
-    carriers: Option<Arc<Carriers>>,
+    carriers: Option<Carriers>,
 }
 
+#[derive(Clone)]
 struct Carriers {
     assets: Arc<assets::RuntimeAssets>,
     environment: EnvironmentBase,
     blocks: Option<BlockItemPreparer>,
     has_equipment: bool,
-    ready: Mutex<Option<Joined>>,
+    ready: Arc<Mutex<Option<Joined>>>,
 }
 
 struct Joined {
@@ -56,13 +57,13 @@ impl JoinLayers {
             return;
         }
         if let Some(environment) = environment.base() {
-            self.carriers = Some(Arc::new(Carriers {
+            self.carriers = Some(Carriers {
                 assets: Arc::clone(assets),
                 environment,
                 has_equipment: equipment.is_some(),
                 blocks: equipment.and_then(|equipment| equipment.block_item_preparer()),
-                ready: Mutex::default(),
-            }));
+                ready: Arc::default(),
+            });
         }
     }
 
@@ -81,21 +82,28 @@ impl JoinLayers {
             return None;
         }
         let stack = Arc::clone(stack);
-        let view = resource_pack::LayeredPackView::new(stack.clone());
-        let (environment, ()) = parallel(
-            || {
-                prepare_environment(
-                    &view,
-                    &base.environment,
-                    context.vanilla_refs.as_deref(),
-                    true,
-                    true,
-                )
-            },
-            || prepare_biomes(packs, &stack, &base.assets),
-        );
-        Arc::make_mut(&mut packs.dependencies).extend(environment.dependencies.clone());
-        packs.terrain_identity = resource_packs::terrain_identity(&stack, &packs.dependencies);
+        let prepare = |packs: &mut PackApplication| {
+            let view = resource_pack::LayeredPackView::new(stack.clone());
+            let (environment, ()) = parallel(
+                || {
+                    prepare_environment(
+                        &view,
+                        &base.environment,
+                        context.vanilla_refs.as_deref(),
+                        true,
+                        true,
+                    )
+                },
+                || prepare_biomes(packs, &stack, &base.assets),
+            );
+            Arc::make_mut(&mut packs.dependencies).extend(environment.dependencies.clone());
+            packs.terrain_identity = resource_packs::terrain_identity(&stack, &packs.dependencies);
+            environment
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let environment = chunk_pipeline::on_idle_world_cores(|| prepare(packs));
+        #[cfg(target_arch = "wasm32")]
+        let environment = prepare(packs);
         Some(environment)
     }
 
@@ -144,6 +152,21 @@ impl JoinLayers {
 }
 
 impl PackReload {
+    /// Detaches the handoff so even a worker finishing after cancellation cannot refill it.
+    pub(crate) fn discard_join(&mut self) {
+        let Some(base) = self.globals.carriers.as_mut() else {
+            return;
+        };
+        let ready = std::mem::take(&mut base.ready);
+        let result = ready
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(result) = result {
+            client_runtime::session::release_off_frame(result);
+        }
+    }
+
     /// Publishes the remaining join resources through the usual atomic publication boundary.
     pub(crate) fn adopt_join(
         &mut self,
@@ -219,36 +242,64 @@ mod tests {
     use client_packs::test_support::{archive, overlay_cache, registry_base};
     use simulation_clock::identity::SessionGeneration;
 
+    /// Captures a worker before its bootstrap can finish or be cancelled.
+    fn joining() -> (PackReload, impl FnOnce() -> PackApplication) {
+        let mut reload = PackReload::default();
+        reload.globals.carriers = Some(Carriers {
+            assets: Arc::new(assets::RuntimeAssets::diagnostic()),
+            environment: EnvironmentBase::new(Default::default(), None, Default::default()),
+            blocks: None,
+            has_equipment: false,
+            ready: Arc::default(),
+        });
+        let preparation = Preparation {
+            registry_base: registry_base(),
+            session_generation: SessionGeneration::new(3),
+            globals: Some(reload.globals.clone()),
+            actor_artwork: None,
+            ui_catalog: None,
+            entity_context: CompileContext::default(),
+            physical_memory_bytes: u64::MAX,
+        };
+        let handoff = protocol::ResourcePackHandoff::from_archives(vec![archive(
+            0x659,
+            &[("texts/en_US.lang", b"test.join=ok")],
+        )]);
+        (reload, move || {
+            preparation
+                .run(handoff, &protocol::GameData::default(), &|| false)
+                .unwrap()
+                .unwrap()
+                .packs
+        })
+    }
+
+    #[test]
+    fn cancellation_discards_ready_and_late_join_environments() {
+        let _guard = overlay_cache();
+        for late in [false, true] {
+            let (mut reload, prepare) = joining();
+            let mut packs = if late {
+                crate::game_session::EndCause::UserLeft.retire_packs(&mut reload, true, false);
+                prepare()
+            } else {
+                let packs = prepare();
+                reload.end_session();
+                packs
+            };
+            let registries = packs.registries.take().unwrap();
+            reload.begin_session(3, &packs);
+            reload.adopt_join(&packs, &registries.assets);
+            assert!(reload.take_result().is_none());
+        }
+    }
+
     #[test]
     fn join_hands_off_environment_and_the_exact_registry_carrier_once() {
         let _guard = overlay_cache();
         for stale in [false, true] {
-            let mut reload = PackReload::default();
-            reload.globals.carriers = Some(Arc::new(Carriers {
-                assets: Arc::new(assets::RuntimeAssets::diagnostic()),
-                environment: EnvironmentBase::new(Default::default(), None, Default::default()),
-                blocks: None,
-                has_equipment: false,
-                ready: Mutex::default(),
-            }));
-            let preparation = Preparation {
-                registry_base: registry_base(),
-                session_generation: SessionGeneration::new(3),
-                globals: Some(reload.globals.clone()),
-                actor_artwork: None,
-                ui_catalog: None,
-                entity_context: CompileContext::default(),
-                physical_memory_bytes: u64::MAX,
-            };
-            let handoff = protocol::ResourcePackHandoff::from_archives(vec![archive(
-                0x659,
-                &[("texts/en_US.lang", b"test.join=ok")],
-            )]);
-            let mut packs = preparation
-                .run(handoff, &protocol::GameData::default(), &|| false)
-                .unwrap()
-                .unwrap()
-                .packs;
+            let (mut reload, prepare) = joining();
+            let mut packs = prepare();
             let registries = packs.registries.take().unwrap();
             for subscriber in [
                 Subscriber::Atmosphere,

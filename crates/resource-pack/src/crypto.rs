@@ -37,17 +37,17 @@ impl ContentKey {
     /// Decrypts `data` in place.
     pub(crate) fn decrypt(&self, data: &mut [u8]) {
         match self.0.len() {
-            16 => cfb8_decrypt(
+            16 => decrypt_chunk(
                 &aes::Aes128::new_from_slice(&self.0).expect("len"),
                 &self.0,
                 data,
             ),
-            24 => cfb8_decrypt(
+            24 => decrypt_chunk(
                 &aes::Aes192::new_from_slice(&self.0).expect("len"),
                 &self.0,
                 data,
             ),
-            _ => cfb8_decrypt(
+            _ => decrypt_chunk(
                 &aes::Aes256::new_from_slice(&self.0).expect("len"),
                 &self.0,
                 data,
@@ -62,47 +62,14 @@ impl Drop for ContentKey {
     }
 }
 
-/// Decrypts CFB8 using the first 16 bytes of the supplied IV.
-fn cfb8_decrypt<C: BlockCipherEncrypt<BlockSize = aes::cipher::consts::U16> + Sync>(
+/// Batches CFB8 feedback blocks locally. Yielding to Rayon under the file lock can reenter a read.
+fn decrypt_chunk<C: BlockCipherEncrypt<BlockSize = aes::cipher::consts::U16>>(
     cipher: &C,
     iv: &[u8],
     data: &mut [u8],
 ) {
-    use rayon::prelude::*;
-    const CHUNK: usize = 64 * 1024;
-    if data.len() <= CHUNK || rayon::current_num_threads() == 1 {
-        decrypt_chunk(cipher, &iv[..16], data);
-        return;
-    }
-    // Save each boundary before any worker overwrites the preceding ciphertext.
-    let boundaries: Vec<[u8; 16]> = (CHUNK..data.len())
-        .step_by(CHUNK)
-        .map(|end| {
-            data[end - 16..end]
-                .try_into()
-                .expect("complete feedback block")
-        })
-        .collect();
-    data.par_chunks_mut(CHUNK)
-        .enumerate()
-        .for_each(|(index, chunk)| {
-            let prefix = if index == 0 {
-                &iv[..16]
-            } else {
-                &boundaries[index - 1]
-            };
-            decrypt_chunk(cipher, prefix, chunk);
-        });
-}
-
-/// Each feedback block is the 16 ciphertext bytes immediately before its output byte.
-fn decrypt_chunk<C: BlockCipherEncrypt<BlockSize = aes::cipher::consts::U16>>(
-    cipher: &C,
-    prefix: &[u8],
-    data: &mut [u8],
-) {
     let mut window = [0; 32];
-    window[..16].copy_from_slice(prefix);
+    window[..16].copy_from_slice(&iv[..16]);
     let mut blocks = [aes::Block::default(); 16];
     for chunk in data.chunks_mut(16) {
         window[16..16 + chunk.len()].copy_from_slice(chunk);
@@ -206,7 +173,7 @@ pub(crate) mod tests {
     const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
 
     #[test]
-    fn batched_decryption_matches_serial_feedback_across_block_and_worker_tails() {
+    fn batched_decryption_matches_serial_feedback_across_block_boundaries() {
         let mut state = 0x5a713951_u32;
         let plain: Vec<_> = (0..131_105)
             .map(|_| {
@@ -217,17 +184,11 @@ pub(crate) mod tests {
         let mut encrypted = plain.clone();
         encrypt(KEY, &mut encrypted);
         let key = ContentKey::new(KEY).unwrap();
-        let workers = rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
-            .build()
-            .unwrap();
-        workers.install(|| {
-            for length in (0..34).chain([65535, 65536, 65537, 65551, 131072, plain.len()]) {
-                let mut actual = encrypted[..length].to_vec();
-                key.decrypt(&mut actual);
-                assert_eq!(actual, &plain[..length]);
-            }
-        });
+        for length in (0..34).chain([65535, 65536, 65537, 65551, 131072, plain.len()]) {
+            let mut actual = encrypted[..length].to_vec();
+            key.decrypt(&mut actual);
+            assert_eq!(actual, &plain[..length]);
+        }
     }
 
     #[test]
@@ -272,17 +233,17 @@ pub(crate) mod tests {
             let key = hex(key);
             let mut actual = hex(encrypted);
             match key.len() {
-                16 => cfb8_decrypt(
+                16 => decrypt_chunk(
                     &aes::Aes128::new_from_slice(&key).unwrap(),
                     &iv,
                     &mut actual,
                 ),
-                24 => cfb8_decrypt(
+                24 => decrypt_chunk(
                     &aes::Aes192::new_from_slice(&key).unwrap(),
                     &iv,
                     &mut actual,
                 ),
-                _ => cfb8_decrypt(
+                _ => decrypt_chunk(
                     &aes::Aes256::new_from_slice(&key).unwrap(),
                     &iv,
                     &mut actual,

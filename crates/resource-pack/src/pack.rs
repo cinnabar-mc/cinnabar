@@ -488,8 +488,8 @@ impl ValidatedPackStack {
         &self.packs
     }
 
-    /// Detaches inflated and decrypted reads for off-frame destruction, keeping admission
-    /// metadata and file hashes. Later reads inflate again.
+    /// Detaches plaintext for off-frame destruction, keeping metadata and already computed hashes.
+    /// A later read or first hash request inflates the file again.
     pub fn take_cached_reads(&self) -> impl Send + 'static + use<> {
         self.packs
             .iter()

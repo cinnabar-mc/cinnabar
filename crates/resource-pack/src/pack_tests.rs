@@ -53,12 +53,16 @@ fn stack(packs: Vec<ValidatedPack>, rejections: &[PackRejection]) -> ValidatedPa
 
 /// An archive whose language file is encrypted under [`FILE_KEY`], listed by an encrypted index.
 fn encrypted_archive() -> Vec<u8> {
+    encrypted_language(b"a=secret".to_vec())
+}
+
+/// Encrypts the supplied language file and its key index.
+fn encrypted_language(mut lang: Vec<u8>) -> Vec<u8> {
     let index = format!(r#"{{"content":[{{"path":"texts/en_US.lang","key":"{FILE_KEY}"}}]}}"#);
     let mut contents = vec![0u8; 256];
     let mut body = index.into_bytes();
     crate::crypto::tests::encrypt(PACK_KEY, &mut body);
     contents.extend_from_slice(&body);
-    let mut lang = b"a=secret".to_vec();
     crate::crypto::tests::encrypt(FILE_KEY.as_bytes(), &mut lang);
     zip_files(&[("contents.json", &contents), ("texts/en_US.lang", &lang)])
 }
@@ -136,6 +140,41 @@ fn concurrent_subscribers_share_encrypted_reads_and_fingerprints() {
             .load(std::sync::atomic::Ordering::Relaxed),
         1
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn nested_rayon_readers_share_one_large_encrypted_file() {
+    let plain = vec![b'x'; 128 * 1024 + 1];
+    let pack = admit(
+        encrypted_language(plain.clone()),
+        "",
+        ContentKey::new(PACK_KEY),
+    );
+    let entry = Arc::clone(&pack.entry("texts/en_US.lang").unwrap().cached);
+    // FIFO forces a nested join under the file lock to run its queued sibling read first.
+    #[expect(deprecated, reason = "scope_fifo cannot order rayon::join jobs")]
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .breadth_first()
+        .build()
+        .unwrap();
+    let start = std::sync::Barrier::new(pool.current_num_threads());
+    let (done, results) = std::sync::mpsc::channel();
+    pool.spawn_broadcast(move |_| {
+        start.wait();
+        let read = || pack.read_shared("texts/en_US.lang", MAX_FILE_BYTES);
+        let _ = done.send(rayon::join(read, read));
+    });
+    for _ in 0..pool.current_num_threads() {
+        let (left, right) = results
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("nested encrypted reads must complete");
+        let bytes = left.unwrap().unwrap();
+        assert_eq!(bytes.as_ref(), plain.as_slice());
+        assert!(Arc::ptr_eq(&bytes, &right.unwrap().unwrap()));
+    }
+    assert_eq!(entry.reads.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 #[test]
