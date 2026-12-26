@@ -303,11 +303,19 @@ pub(crate) fn prepare_shadow_buffers(
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<EntityShadowGpu>,
     views: CasterViews,
+    mut states: Query<&mut EntityShadowView>,
     mut visible: bevy::prelude::Local<Vec<EntityShadow>>,
 ) {
     let shadows = &scene.0.shadows;
-    gpu.views
-        .retain(|entity, _| !shadows.is_empty() && views.contains(*entity));
+    gpu.views.retain(|entity, _| {
+        if !shadows.is_empty() && views.contains(*entity) {
+            return true;
+        }
+        if let Ok(mut state) = states.get_mut(*entity) {
+            state.bind_group = None;
+        }
+        false
+    });
     for (entity, view, jitter, resolution) in &views {
         let rect = visible_shadows(
             shadow_projection(view, jitter, resolution),

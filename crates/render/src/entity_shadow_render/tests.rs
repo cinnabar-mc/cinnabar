@@ -123,6 +123,61 @@ fn the_instance_buffer_grows_to_fit_and_an_empty_frame_draws_nothing() {
     assert!(world.resource::<EntityShadowGpu>().views.is_empty());
 }
 
+/// An idle camera must release the bind group that owns its retired caster buffer.
+#[test]
+fn clearing_the_scene_releases_shadow_bindings() {
+    let mut world = noop_world();
+    publish(&mut world, &[caster(0.0)]);
+    world.run_system_once(prepare_shadow_buffers).unwrap();
+    let gpu = world.resource::<EntityShadowGpu>();
+    let (&view, batch) = gpu.views.iter().next().unwrap();
+    let device = world.resource::<RenderDevice>();
+    let stencil = crate::scene_sampling::tests::texture(
+        device,
+        TextureFormat::Stencil8,
+        1,
+        TextureUsages::RENDER_ATTACHMENT,
+    );
+    let stencil_view = stencil.create_view(&default());
+    let key = BindGroupKey {
+        depth: stencil_view.id(),
+        instances: batch.instances.id(),
+        view_uniforms: gpu.params.id(),
+    };
+    let entry = gpu.layouts[0]
+        .entries
+        .iter()
+        .find(|e| e.binding == 3)
+        .unwrap();
+    let layout = device.create_bind_group_layout("caster fixture", std::slice::from_ref(entry));
+    let group = device.create_bind_group(
+        "caster fixture",
+        &layout,
+        &[BindGroupEntry {
+            binding: entry.binding,
+            resource: batch.instances.as_entire_binding(),
+        }],
+    );
+    world.entity_mut(view).insert(EntityShadowView {
+        stencil,
+        stencil_view,
+        format: render_scene::SCENE_COLOR_FORMAT,
+        pipeline: CachedRenderPipelineId::INVALID,
+        bind_group: Some((key, group)),
+    });
+    assert!(reads_depth(&world, view));
+    publish(&mut world, &[]);
+    world.run_system_once(prepare_shadow_buffers).unwrap();
+    assert!(!reads_depth(&world, view));
+    assert!(
+        world
+            .get::<EntityShadowView>(view)
+            .unwrap()
+            .bind_group
+            .is_none()
+    );
+}
+
 /// Each camera uploads only its visible casters, even when the scene revision is unchanged.
 #[test]
 fn moving_one_view_changes_only_its_batch() {
