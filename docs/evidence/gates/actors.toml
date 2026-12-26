@@ -638,6 +638,14 @@ summary = "Player death visibility has no acceptance on the original Zeqa scenar
 closes_when = "That scenario passes."
 
 [[gap]]
+id = "actors-wither-smoke"
+kind = "defect"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/lifecycle.rs"]
+summary = "The wither lacks the dark smoke visible around its heads in the retail client."
+closes_when = "The particle origins and emission rates match retail before and after the shield activates."
+
+[[gap]]
 id = "actors-potion-swirls"
 kind = "defect"
 gate = "P4.4-LIVE-ACTOR"
@@ -925,7 +933,7 @@ id = "actors-depth-ties"
 kind = "unverified"
 gate = "P4.3-RIGS"
 paths = ["crates/render/src/actor_render.rs"]
-summary = "The first of two layers at one depth stays, which drops a shielded wither's blue layer; flat planes are unverified, and in the first-person hand the later layer wins."
+summary = "The first of two actor layers at one depth stays. In the first-person hand the later layer wins. A grounded wither shows both shield colors, but flat planes and equal-depth layer order remain unverified."
 closes_when = "A native side-by-side settles each."
 
 [[gap]]

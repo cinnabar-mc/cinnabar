@@ -161,6 +161,10 @@ pub(super) fn owner_identifier(actor: &dyn AnimatedActor) -> &Arc<str> {
     }
 }
 
+fn is_wither(actor: &dyn AnimatedActor) -> bool {
+    owner_identifier(actor).as_ref() == assets::facts::VanillaEntity::Wither.identifier()
+}
+
 fn has_owner(actor: &dyn AnimatedActor) -> bool {
     matches!(
         actor.metadata().get(&ActorDataKey::Owner.wire_value()),
@@ -381,7 +385,18 @@ fn number(
             _ => 0.0,
         },
         Q::TextureFrameIndex => texture_frame_index(actor),
-        // Client-derived from the Hurt event; streamed metadata is not authoritative.
+        Q::OverlayAlpha if is_wither(actor) => {
+            if actor.death_ticks() > 0 {
+                (f32::from(actor.death_ticks()) * 0.005).min(1.0)
+            } else if matches!(
+                actor.metadata().get(&ActorDataKey::InvulnerableTicks.wire_value()),
+                Some(ActorMetadataValue::Int(ticks)) if *ticks > 0
+            ) {
+                (1.0 - evaluator.life_tick as f32 * 0.0075).max(0.0)
+            } else {
+                0.0
+            }
+        }
         Q::OverlayAlpha => actor.overlay_alpha(),
         Q::HurtTime => f32::from(actor.hurt_time()),
         // 26.50 returns the signed actor shake counter as float.
@@ -423,11 +438,12 @@ fn number(
             .unwrap_or_else(|| actor.creeper_swell_amount(frame.alpha)),
         Q::SwellAmount => metadata_number(actor, ActorDataKey::Swell.wire_value())
             .map_or(0.0, |swell| (swell / actor.swell_full_ticks()).max(0.0)),
-        // Wither armor shows below half health.
         Q::IsShieldPowered => truth(
-            actor
-                .health()
-                .is_some_and(|health| health.max > 0.0 && health.current <= health.max * 0.5),
+            is_wither(actor)
+                && !matches!(
+                    actor.metadata().get(&ActorDataKey::AerialAttack.wire_value()),
+                    Some(ActorMetadataValue::Short(value)) if *value != 0
+                ),
         ),
         Q::SwimAmount => input.swim_amount,
         // Unsmoothed 0/1 stand-in for the pose blend.
