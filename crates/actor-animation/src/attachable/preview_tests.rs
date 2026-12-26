@@ -50,52 +50,57 @@ fn fixture(multiple_geometry: bool, fail_selected: bool) -> Arc<RuntimeEntityAss
     compiled.animation_clips[0].anim_time_update = Some(clock);
     compiled.animation_clips[0].length_seconds = EntityGeometryScalar::new(100.0).unwrap();
     if multiple_geometry {
-        let mut ops = compiled.molang_ops.into_vec();
-        let mut expressions = compiled.molang_expressions.into_vec();
-        let condition = expressions.len() as u32;
-        expressions.push(CompiledMolangExpression {
-            first_op: ops.len() as u32,
-            op_count: 2,
-            max_stack: 1,
-        });
-        ops.extend([MolangOp::LoadQuery(2), MolangOp::Truthy]);
-        compiled.molang_ops = ops.into();
-        compiled.molang_expressions = expressions.into();
-        let mut geometries = compiled.geometries.into_vec();
-        let mut selected = geometries[0].clone();
-        selected.identifier = "geometry.preview".into();
-        geometries.push(selected);
-        compiled.geometries = geometries.into();
-        let mut symbols = compiled.symbols.into_vec();
-        symbols.insert(
-            1,
-            EntityAssetSymbol {
-                mount_equipment: assets::entity::mount::MountEquipment::Unresolved,
-                kind: EntityAssetKind::Geometry,
-                identifier: "geometry.preview".into(),
-                source_index: 2,
-                dependencies: Box::new([]),
-            },
-        );
-        compiled.symbols = symbols.into();
-        compiled.rig_bindings[0].entity_symbol += 1;
-        *compiled.rig_bindings[0].render_controller.as_mut().unwrap() += 1;
-        compiled.animation_clips[0].symbol += 1;
-        let mut animations = compiled.rig_animations.into_vec();
-        animations.push(animations[0]);
-        compiled.rig_animations = animations.into();
-        let mut bindings = compiled.rig_geometries.into_vec();
-        bindings.push(EntityRigGeometryBinding {
-            geometry: 1,
-            condition: Some(condition),
-            first_animation: 1,
-            ..bindings[0]
-        });
-        compiled.rig_geometries = bindings.into();
-        compiled.rig_bindings[0].geometry_count = 2;
-        compiled.animation_clips[0].geometry = None;
+        add_pulling_geometry(&mut compiled);
     }
     Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap())
+}
+
+/// Selects a second rig geometry when the owner draws the bow.
+fn add_pulling_geometry(compiled: &mut CompiledEntityAssets) {
+    let mut ops = std::mem::take(&mut compiled.molang_ops).into_vec();
+    let mut expressions = std::mem::take(&mut compiled.molang_expressions).into_vec();
+    let condition = expressions.len() as u32;
+    expressions.push(CompiledMolangExpression {
+        first_op: ops.len() as u32,
+        op_count: 2,
+        max_stack: 1,
+    });
+    ops.extend([MolangOp::LoadQuery(2), MolangOp::Truthy]);
+    compiled.molang_ops = ops.into();
+    compiled.molang_expressions = expressions.into();
+    let mut geometries = std::mem::take(&mut compiled.geometries).into_vec();
+    let mut selected = geometries[0].clone();
+    selected.identifier = "geometry.preview".into();
+    geometries.push(selected);
+    compiled.geometries = geometries.into();
+    let mut symbols = std::mem::take(&mut compiled.symbols).into_vec();
+    symbols.insert(
+        1,
+        EntityAssetSymbol {
+            mount_equipment: assets::entity::mount::MountEquipment::Unresolved,
+            kind: EntityAssetKind::Geometry,
+            identifier: "geometry.preview".into(),
+            source_index: 2,
+            dependencies: Box::new([]),
+        },
+    );
+    compiled.symbols = symbols.into();
+    compiled.rig_bindings[0].entity_symbol += 1;
+    *compiled.rig_bindings[0].render_controller.as_mut().unwrap() += 1;
+    compiled.animation_clips[0].symbol += 1;
+    let mut animations = std::mem::take(&mut compiled.rig_animations).into_vec();
+    animations.push(animations[0]);
+    compiled.rig_animations = animations.into();
+    let mut bindings = std::mem::take(&mut compiled.rig_geometries).into_vec();
+    bindings.push(EntityRigGeometryBinding {
+        geometry: 1,
+        condition: Some(condition),
+        first_animation: 1,
+        ..bindings[0]
+    });
+    compiled.rig_geometries = bindings.into();
+    compiled.rig_bindings[0].geometry_count = 2;
+    compiled.animation_clips[0].geometry = None;
 }
 
 /// Reads the retained script counter and clip clock directly, before any further evaluation.
@@ -511,4 +516,210 @@ fn static_attachable_draws_follow_the_owners_damage_state() {
     assert_eq!(overlay(&owner), HURT);
     owner.status.overlay_alpha = 0.0;
     assert_eq!(overlay(&owner), [0.0; 4]);
+}
+
+/// Compares the committed draw with an independent runtime forced through the VM every time.
+fn check_draw(
+    cached: &mut AttachablesRuntime,
+    reference: &mut AttachablesRuntime,
+    rig: &ActorRigSnapshot<'_>,
+    input: AttachableAnimationInput<'_>,
+    commits: u64,
+) -> (u32, [f32; 4]) {
+    let actor = crate::tests::actor_with_metadata(HashMap::new());
+    for state in reference.states.values_mut() {
+        state.static_draw = None;
+    }
+    let expected = reference
+        .evaluate("minecraft:test_item", &actor, rig, input)
+        .unwrap();
+    let actual = cached
+        .evaluate("minecraft:test_item", &actor, rig, input)
+        .unwrap();
+    assert_eq!(actual.geometry, expected.geometry);
+    assert_eq!(actual.pose, expected.pose);
+    assert_eq!(actual.render, expected.render);
+    assert_eq!(actual.visibility, expected.visibility);
+    assert_eq!(actual.scale, expected.scale);
+    assert_eq!(actual.axis_scale, expected.axis_scale);
+    let result = (actual.geometry, actual.pose[0].translation_scale);
+    assert_eq!(cached.commits, commits);
+    result
+}
+
+/// Poses the item from a custom variable assigned by the supplied script.
+fn scripted_item(script: &[MolangOp]) -> CompiledEntityAssets {
+    let mut compiled = crate::test_support::compiled_fixture();
+    compiled.molang_symbols[6].identifier = "context.item_slot".into();
+    compiled.molang_symbols[7].identifier = "variable.main_hand".into();
+    let mut symbols = compiled.molang_symbols.into_vec();
+    symbols.push(MolangSymbol {
+        kind: MolangSymbolKind::String,
+        identifier: "main_hand".into(),
+    });
+    compiled.molang_symbols = symbols.into();
+    let mut ops = compiled.molang_ops.into_vec();
+    let mut expressions = compiled.molang_expressions.into_vec();
+    compiled.rig_bindings[0].pre_animation = Some(expressions.len() as u32);
+    expressions.push(CompiledMolangExpression {
+        first_op: ops.len() as u32,
+        op_count: script.len() as u16,
+        max_stack: molang_program_stack(script).unwrap(),
+    });
+    compiled.molang_expressions = expressions.into();
+    ops.extend_from_slice(script);
+    compiled.molang_ops = ops.into();
+    compiled
+}
+
+/// Both runtimes retain script state, even across a geometry change.
+fn pair(compiled: CompiledEntityAssets) -> (AttachablesRuntime, AttachablesRuntime) {
+    let assets = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
+    (
+        AttachablesRuntime::new(Arc::clone(&assets)),
+        AttachablesRuntime::new(assets),
+    )
+}
+
+#[test]
+fn converter_slot_assignments_override_inherited_values_before_reuse() {
+    let compiled = scripted_item(&[
+        MolangOp::LoadVariable(6),
+        MolangOp::PushString(8),
+        MolangOp::Equal,
+        MolangOp::StoreVariable(7),
+        MolangOp::Push(crate::test_support::scalar(0.0)),
+    ]);
+    let (mut cached, mut reference) = pair(compiled);
+    for (off_hand, commits) in [(false, 1), (true, 2), (false, 2)] {
+        for value in [3.0, 4.0] {
+            let input = AttachableAnimationInput {
+                off_hand,
+                owner_variables: &[("variable.main_hand", value)],
+                ..Default::default()
+            };
+            let (_, pose) = check_draw(&mut cached, &mut reference, &owner_rig(), input, commits);
+            assert_eq!(pose[1], f32::from(!off_hand));
+        }
+    }
+}
+
+#[test]
+fn attack_time_reuses_only_the_exact_interpolated_swing() {
+    let mut compiled = crate::test_support::compiled_fixture();
+    compiled.rig_bindings[0].pre_animation = None;
+    compiled.molang_symbols[7].identifier = "variable.attack_time".into();
+    let (mut cached, mut reference) = pair(compiled);
+    let mut rig = owner_rig();
+    rig.item_animation[0].attack_time = 0.75;
+    rig.item_animation[1].attack_time = 0.0;
+    for (frame_alpha, local, commits, expected) in [
+        (0.0, None, 1, 0.75),
+        (0.5, None, 2, 0.875),
+        (0.5, None, 2, 0.875),
+        (0.5, Some(0.25), 3, 0.8125),
+        (1.0, Some(0.25), 3, 0.8125),
+    ] {
+        rig.java.local_swing_alpha = local;
+        let input = AttachableAnimationInput {
+            frame_alpha,
+            ..Default::default()
+        };
+        let (_, pose) = check_draw(&mut cached, &mut reference, &rig, input, commits);
+        assert_eq!(pose[1], expected);
+    }
+}
+
+#[test]
+fn owner_copy_replaces_an_initialize_only_variable_on_later_draws() {
+    let mut compiled = scripted_item(&[
+        MolangOp::Push(crate::test_support::scalar(1.0)),
+        MolangOp::StoreVariable(7),
+        MolangOp::Push(crate::test_support::scalar(0.0)),
+    ]);
+    compiled.rig_bindings[0].initialize = compiled.rig_bindings[0].pre_animation.take();
+    let (mut cached, mut reference) = pair(compiled);
+    let assets = Arc::clone(&cached.assets);
+    let layout = VariableLayout::new(&assets);
+    let mut values = layout.fresh(1);
+    for (value, commits) in [(None, 1), (None, 2), (Some(0.5), 3), (Some(0.0), 4)] {
+        if let Some(value) = value {
+            values.set(layout.named_slot(&assets, "variable.main_hand"), value);
+        }
+        let rig = ActorRigSnapshot {
+            animation_variables: ActorAnimationVariables::new(Some(&assets), &values, 20, 0),
+            ..owner_rig()
+        };
+        let (_, pose) = check_draw(
+            &mut cached,
+            &mut reference,
+            &rig,
+            Default::default(),
+            commits,
+        );
+        assert_eq!(pose[1], value.unwrap_or(1.0));
+    }
+}
+
+#[test]
+fn skipped_preparation_cannot_hide_a_changed_owner_value() {
+    let compiled = scripted_item(&[
+        MolangOp::LoadVariable(5),
+        MolangOp::JumpIfFalse(4),
+        MolangOp::Push(crate::test_support::scalar(1.0)),
+        MolangOp::StoreVariable(7),
+        MolangOp::Push(crate::test_support::scalar(0.0)),
+    ]);
+    let (mut cached, mut reference) = pair(compiled);
+    for (value, commits) in [(0.25, 1), (0.5, 2)] {
+        let input = AttachableAnimationInput {
+            owner_variables: &[("variable.main_hand", value)],
+            ..Default::default()
+        };
+        let (_, pose) = check_draw(&mut cached, &mut reference, &owner_rig(), input, commits);
+        assert_eq!(pose[1], value);
+    }
+}
+
+#[test]
+fn geometry_conditions_observe_the_previous_draw_before_preparation() {
+    let mut compiled = scripted_item(&[
+        MolangOp::Push(crate::test_support::scalar(1.0)),
+        MolangOp::StoreVariable(7),
+        MolangOp::Push(crate::test_support::scalar(0.0)),
+    ]);
+    add_pulling_geometry(&mut compiled);
+    let condition = compiled.rig_geometries[1].condition.unwrap() as usize;
+    let first = compiled.molang_expressions[condition].first_op as usize;
+    compiled.molang_ops[first] = MolangOp::LoadVariable(7);
+    let (mut cached, mut reference) = pair(compiled);
+    for (geometry, commits) in [(0, 1), (1, 2)] {
+        let (selected, _) = check_draw(
+            &mut cached,
+            &mut reference,
+            &owner_rig(),
+            Default::default(),
+            commits,
+        );
+        assert_eq!(selected, geometry);
+    }
+}
+
+#[test]
+fn bow_geometry_reuses_steady_draws_and_reselects_on_frame_changes() {
+    let mut compiled = crate::test_support::compiled_fixture();
+    compiled.rig_bindings[0].pre_animation = None;
+    compiled.animation_keyframes[0].expressions = [None, Some(3), None];
+    add_pulling_geometry(&mut compiled);
+    let (mut cached, mut reference) = pair(compiled);
+    for (frame, commits) in [(0, 1), (0, 1), (1, 2), (1, 2), (2, 3), (0, 4), (0, 4)] {
+        let input = AttachableAnimationInput {
+            animation_frame: frame,
+            ..Default::default()
+        };
+        let (geometry, pose) =
+            check_draw(&mut cached, &mut reference, &owner_rig(), input, commits);
+        assert_eq!(geometry, u32::from(frame > 0));
+        assert_eq!(pose[1], frame as f32);
+    }
 }

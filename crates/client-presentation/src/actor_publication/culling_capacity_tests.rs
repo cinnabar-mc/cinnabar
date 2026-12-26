@@ -845,15 +845,14 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
     }
 }
 
-/// Mobs standing among players leave their poses in one shared sample unless a mob's own admission
-/// spends the frame budget. Either way bodies publish nearest first and spend as in serial order.
+/// A mob's geometry choice shares the ordered batch and spends the same budget as serial sampling.
 #[test]
 fn mobs_between_players_keep_one_pose_sample_in_admission_order() {
     const PLAYERS: u64 = 12;
     const MOB: u64 = 100;
     let fixed = "Geometry.default";
     let chosen = "query.frame_alpha > 0.75 ? Geometry.wide : Geometry.default";
-    for (choice, samples) in [(fixed, 1), (chosen, PLAYERS as u32)] {
+    for choice in [fixed, chosen] {
         let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, choice);
         // Distance alternates a player with a mob one block behind.
         let depth = |id: u64| -4.0 - id as f32 * 2.0;
@@ -889,7 +888,7 @@ fn mobs_between_players_keep_one_pose_sample_in_admission_order() {
         }
         let before = bodies::PLAYER_SAMPLES.get();
         let (sampled, _) = Caches::default().sample(&batched, &artwork, 0.5);
-        assert_eq!(bodies::PLAYER_SAMPLES.get() - before, samples, "{choice}");
+        assert_eq!(bodies::PLAYER_SAMPLES.get() - before, 1, "{choice}");
         let drawn: Vec<_> = sampled
             .remotes
             .iter()

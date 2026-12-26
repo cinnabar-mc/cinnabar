@@ -15,10 +15,16 @@ struct Sample<'a> {
 }
 
 impl<'a> ActorRenderFrame<'a> {
-    /// Reuses recent animation layers for ordinary remote players after visibility admission.
+    /// Samples in admission order. Only players may reuse recent remote player poses.
     pub fn sample_remote_players(&mut self, runtime_ids: &[u64]) {
         let actors = self.actors;
         self.sample_batch(runtime_ids, |id| {
+            if !actors
+                .animated_actor(id)
+                .is_some_and(|actor| matches!(actor.kind(), ActorKind::Player { .. }))
+            {
+                return layers::Request::Layers;
+            }
             actors
                 .snapshot_revision(id)
                 .map_or(layers::Request::Layers, layers::Request::Remote)

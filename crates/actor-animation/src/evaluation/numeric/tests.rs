@@ -123,7 +123,7 @@ impl Harness {
                     work_left: 13,
                     used: 0,
                     stack: Default::default(),
-                    static_draw: Some(true),
+                    static_draw: Some(crate::attachable::static_draw::Proof::Prepared(&[])),
                 };
                 take_query_work();
                 let mut reads = ObservedInputs::new(&variables);
@@ -149,7 +149,7 @@ impl Harness {
                     result.map(value_bits),
                     stopped_stack,
                     (budget.actor_left, *budget.world_left, budget.used),
-                    (budget.work_left, budget.static_draw),
+                    (budget.work_left, budget.static_draw.is_some()),
                     (queries, reads.weight()),
                     variables.read(Place::Variable(0)).map(value_bits),
                     variables.read(Place::Temporary(0)).map(value_bits),

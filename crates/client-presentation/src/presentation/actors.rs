@@ -28,7 +28,7 @@ pub(crate) use admission::{
     actor_is_render_candidate, actor_within_entity_distance, admission_order, admit_frame_bounds,
     rig_may_replace_geometry, sample_candidate_scale,
 };
-pub use admission::{within_actor_candidate_cube, within_entity_distance};
+pub use admission::{rig_may_be_visible, within_actor_candidate_cube, within_entity_distance};
 use boat::boat_hurt_tilted;
 pub use model_frame::ModelFrame;
 pub(crate) use model_frame::RigPlacement;
@@ -96,13 +96,13 @@ pub fn update_actor_rig_scene(
 
 /// Checks camera overlap, distance and frustum bounds before building a rig's presentation.
 /// Layers that can pass behind terrain survive occlusion, using cached draw layers when available.
-/// Replacement models and persona layers without an authored box defer the bounds proof.
-pub fn rig_may_be_visible(
+pub(crate) fn rig_with_equipment_may_be_visible(
     rig: &ActorRigSnapshot<'_>,
     actor: &ActorSnapshot,
     partial_tick: f32,
     view: Option<ActorCullView>,
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
+    equipment_in_view: bool,
     mut occluded: impl FnMut([f32; 3], [f32; 3]) -> bool,
 ) -> bool {
     if !actor_is_render_candidate(actor, partial_tick, view) {
@@ -115,9 +115,7 @@ pub fn rig_may_be_visible(
         return true;
     };
     // Feet-based candidate and distance admission still apply above.
-    let Some(authored) = admission::layered_culling_bounds(rig)
-        .filter(|_| !rig_may_replace_geometry(rig, frame.as_deref()))
-    else {
+    let Some(authored) = admission::layered_culling_bounds(rig, actor, frame.as_deref()) else {
         return true;
     };
     // Per-axis scale and the death tilt never lengthen the up axis past the largest axis scale.
@@ -145,7 +143,7 @@ pub fn rig_may_be_visible(
             placement.frame.culling_bounds(culling_bounds),
         )
     });
-    if !actor_bounds_are_visible(origin, scale, bounds, Some(view)) {
+    if !equipment_in_view && !actor_bounds_are_visible(origin, scale, bounds, Some(view)) {
         return false;
     }
     let (low, high) = bounds.at(origin, scale);

@@ -311,6 +311,7 @@ impl AttachableState {
 pub struct AttachablesRuntime {
     assets: Arc<RuntimeEntityAssets>,
     layout: VariableLayout,
+    prepared_variables: BTreeMap<usize, Option<Box<[u32]>>>, // Shared by all owners of a binding.
     states: BTreeMap<AttachableKey, AttachableState>,
     evaluations: u64,
     previewing: bool,
@@ -332,6 +333,7 @@ impl AttachablesRuntime {
             selection_stack: Vec::new(),
             selections: selection::SelectionCache::default(),
             assets,
+            prepared_variables: BTreeMap::new(),
             states: BTreeMap::new(),
             evaluations: 0,
             previewing: false,
@@ -344,6 +346,7 @@ impl AttachablesRuntime {
     /// Discards owner lifetimes when a session ends or its active asset catalog changes.
     pub fn clear(&mut self) {
         self.layout.plans.clear();
+        self.prepared_variables.clear();
         self.states.clear();
         self.selections = selection::SelectionCache::default();
         self.previewed.clear();
@@ -502,8 +505,13 @@ impl AttachablesRuntime {
             work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
             used: 0,
             stack: OperandStack::lease(),
-            static_draw: (!self.previewing)
-                .then_some(self.assets.rig_bindings()[binding].geometry_count == 1),
+            static_draw: self
+                .prepared_variables
+                .entry(binding)
+                .or_insert_with(|| static_draw::prepared_variables(&self.assets, binding))
+                .as_deref()
+                .filter(|_| !self.previewing)
+                .map(static_draw::Proof::Selecting),
         };
         let geometry = if self.previewing {
             geometry::reselect_geometry_preview(
@@ -554,7 +562,7 @@ impl AttachablesRuntime {
                 return None;
             }
         };
-        let retain_static = budget.static_draw == Some(true)
+        let retain_static = budget.static_draw.is_some()
             && evaluated.render.is_some()
             && static_draw::clocks_are_timeless(&self.assets, &evaluated.clip_clocks)
             && static_draw::eligible(&self.assets, state, &evaluated.controllers);

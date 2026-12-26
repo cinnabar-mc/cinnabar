@@ -96,15 +96,36 @@ pub(crate) fn sample_candidate_scale<'a>(
     actor_is_render_candidate(actor, partial_tick, view).then(|| sample(rig))
 }
 
-/// The base model's box joined with every persona layer's; `None` when a layer authors no box.
+/// Checks the body and its controller models before sampling a pose.
+pub fn rig_may_be_visible(
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
+    partial_tick: f32,
+    view: Option<render_model::ActorCullView>,
+    frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
+    occluded: impl FnMut([f32; 3], [f32; 3]) -> bool,
+) -> bool {
+    super::rig_with_equipment_may_be_visible(rig, actor, partial_tick, view, frame, false, occluded)
+}
+
+/// An unknown controller choice or persona box defers rejection until the actual draw.
 pub(super) fn layered_culling_bounds(
     rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
+    frame: Option<&actor_animation::ActorRenderFrame<'_>>,
 ) -> Option<assets::SkinGeometryBounds> {
-    rig.skin_layers
-        .iter()
-        .try_fold(rig.culling_bounds(), |bounds, layer| {
-            Some(bounds.union(layer.geometry.visible_bounds?))
-        })
+    let bounds = if rig_may_replace_geometry(rig, frame) {
+        if !matches!(actor.kind, protocol::ActorKind::Entity { .. }) || rig.skin_geometry.is_some()
+        {
+            return None;
+        }
+        frame?.body_geometry_bounds(rig.actor.runtime_id)?
+    } else {
+        rig.culling_bounds()
+    };
+    rig.skin_layers.iter().try_fold(bounds, |bounds, layer| {
+        Some(bounds.union(layer.geometry.visible_bounds?))
+    })
 }
 
 /// Reads cached geometry choices without evaluating controllers or spending their frame budget.
