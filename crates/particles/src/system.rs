@@ -36,20 +36,6 @@ const MAX_FRAME_SECONDS: f32 = 0.25;
 /// existing emitter/particle totals, with strict `>` comparisons before spawn.
 const TERRAIN_EMITTER_LIMIT: usize = 20;
 const TERRAIN_PARTICLE_LIMIT: usize = 500;
-// Expand every alias from one coordinate/size pair, preserving append order.
-macro_rules! tile_variable_names {
-    ($($coordinate:literal, $size:literal);* $(;)?) => {
-        [$([concat!($coordinate, ".u"), concat!($coordinate, ".v"),
-            concat!($size, ".u"), concat!($size, ".v")]),*]
-    };
-}
-const TILE_VARIABLE_NAMES: [[&str; 4]; 5] = tile_variable_names! {
-    "emitter_texture_coordinate", "emitter_texture_size";
-    "emittertexturecoord", "emittertexturesize";
-    "dig_particle_texture_coordinate", "dig_particle_texture_size";
-    "ground_particle_texture_coordinate", "ground_particle_texture_size";
-    "surface_particle_texture_coordinate", "surface_particle_texture_size";
-};
 /// Process-unique identity of one particle world; emitter ids are only meaningful within it.
 #[derive(Debug)]
 struct Instance(u64);
@@ -212,9 +198,7 @@ impl ParticleSystem {
                 self.bookkeeping.remove(&oldest, &mut self.atlas);
             }
         }
-        // Only tile textures add variables; other requests are used as given.
-        let mut request = std::borrow::Cow::Borrowed(request);
-        let texture = self.resolve_texture(&def.texture, &mut request);
+        let texture = self.resolve_texture(&def.texture, request);
         self.next_id += 1;
         let id = self.next_id;
         let seed = request.seed
@@ -222,7 +206,7 @@ impl ParticleSystem {
             ^ id.wrapping_mul(0xD6E8_FEB8_6659_FD93)
             ^ u64::from(request.position[0].to_bits())
             ^ (u64::from(request.position[2].to_bits()) << 32);
-        let emitter = Emitter::new(id, def, texture, &request, seed);
+        let emitter = Emitter::new(id, def, texture, request, seed);
         self.bookkeeping.insert(&emitter, &mut self.atlas);
         self.emitters.push_back(emitter);
         Some(id)
@@ -242,13 +226,8 @@ impl ParticleSystem {
         self.spawn(request)
     }
 
-    /// Resolves pixels and appends tile aliases after caller variables. Cosmetic sprites use
-    /// the request's tile like terrain and items but map UVs within it, so they add no aliases.
-    fn resolve_texture(
-        &mut self,
-        source: &TextureSource,
-        request: &mut std::borrow::Cow<'_, SpawnRequest>,
-    ) -> Placement {
+    /// Looks up or uploads the sprite before emitter initialization binds its UVs.
+    fn resolve_texture(&mut self, source: &TextureSource, request: &SpawnRequest) -> Placement {
         let fallback = self.atlas.fallback();
         match source {
             TextureSource::Path(path) => self.atlas.placement(path).unwrap_or(fallback),
@@ -261,19 +240,9 @@ impl ParticleSystem {
                 let Some(tile) = request.tile.as_ref() else {
                     return fallback;
                 };
-                let placement = self
-                    .atlas
+                self.atlas
                     .tile(tile.key, tile.size, &tile.pixels)
-                    .unwrap_or(fallback);
-                let [u, v, du, dv] = placement.normalized();
-                let variables = &mut request.to_mut().variables;
-                // Vanilla effects name the same tile rectangle several ways.
-                for names in TILE_VARIABLE_NAMES {
-                    for (name, value) in names.into_iter().zip([u, v, du, dv]) {
-                        variables.push((name.to_owned(), value));
-                    }
-                }
-                placement
+                    .unwrap_or(fallback)
             }
         }
     }
@@ -372,8 +341,12 @@ impl ParticleSystem {
     /// Finds an emitter by id. Spawning appends increasing ids and removal keeps order, so the
     /// table stays sorted by id.
     fn emitter(&self, id: u64) -> Option<&Emitter> {
-        let index = self.emitters.binary_search_by_key(&id, |e| e.id).ok()?;
-        self.emitters.get(index)
+        self.emitters.get(self.emitter_index(id)?)
+    }
+
+    /// The deque stays in ID order even when its oldest emitter is evicted.
+    fn emitter_index(&self, id: u64) -> Option<usize> {
+        self.emitters.binary_search_by_key(&id, |e| e.id).ok()
     }
 
     /// Moves an attached emitter; ignored once the emitter is gone. `remainder` is what 32-bit
@@ -385,17 +358,18 @@ impl ParticleSystem {
         remainder: [f32; 3],
         basis: [[f32; 3]; 3],
     ) {
-        if let Some(emitter) = self.emitters.iter_mut().find(|e| e.id == id) {
-            emitter.place(position, remainder, basis);
+        if let Some(index) = self.emitter_index(id) {
+            self.emitters[index].place(position, remainder, basis);
         }
     }
 
     /// Stops an emitter from emitting; its live particles finish out.
     pub fn stop(&mut self, id: u64) {
-        if let Some(emitter) = self.emitters.iter_mut().find(|e| e.id == id) {
-            self.bookkeeping.edit(emitter, &mut self.atlas, |emitter| {
-                emitter.done = true;
-            });
+        if let Some(index) = self.emitter_index(id) {
+            self.bookkeeping
+                .edit(&mut self.emitters[index], &mut self.atlas, |emitter| {
+                    emitter.done = true;
+                });
         }
     }
 
@@ -424,9 +398,7 @@ impl ParticleSystem {
         }) {
             return;
         }
-        if let Ok(index) = self
-            .emitters
-            .binary_search_by_key(&id, |emitter| emitter.id)
+        if let Some(index) = self.emitter_index(id)
             && let Some(emitter) = self.emitters.remove(index)
         {
             self.bookkeeping.remove(&emitter, &mut self.atlas);
@@ -512,15 +484,13 @@ impl ParticleSystem {
     /// Drops the oldest particles until the live count fits the budget.
     fn enforce_budget(&mut self) {
         let mut excess = self.live_particles().saturating_sub(MAX_LIVE_PARTICLES);
-        while excess > 0 {
-            let Some(victim) = self
-                .emitters
-                .iter_mut()
-                .filter(|e| !e.particles.is_empty())
-                .min_by_key(|e| e.id)
-            else {
-                return;
-            };
+        for victim in &mut self.emitters {
+            if excess == 0 {
+                break;
+            }
+            if victim.particles.is_empty() {
+                continue;
+            }
             let take = excess.min(victim.particles.len());
             self.bookkeeping.edit(victim, &mut self.atlas, |victim| {
                 victim.particles.drain(..take);

@@ -8,17 +8,22 @@ use std::{
 use assets::BlockEntityRouteKind;
 use world::{BlockEntityKey, BlockEntityNbt, Chunk, SubChunk};
 
-use super::{super::describe::Template, portals::PortalCell};
+use super::{
+    super::describe::Template,
+    beacon::CachedBeam,
+    portals::{self, PortalCell},
+};
 
 /// A column's portal cells and drawable block entities, valid while its maps are unchanged.
 pub(super) struct ColumnScan {
     sub_chunks: Weak<BTreeMap<i32, Arc<SubChunk>>>,
     block_entities: Weak<BTreeMap<BlockEntityKey, Arc<BlockEntityNbt>>>,
-    pub(super) portals: Vec<PortalCell>,
+    sections: BTreeMap<i32, portals::SectionScan>,
+    has_portals: bool,
     /// Block entities routed to a model or text overlay, in key order.
     pub(super) entities: Vec<ColumnEntity>,
     /// Beam sections filled only after distance and submission admission.
-    pub(super) beacons: BTreeMap<BlockEntityKey, render_model::BeaconModel>,
+    pub(super) beacons: BTreeMap<BlockEntityKey, CachedBeam>,
     /// The frame that last used this scan; older scans are dropped after each frame.
     pub(super) seen_frame: u64,
 }
@@ -33,19 +38,69 @@ pub(super) struct ColumnEntity {
 
 impl ColumnScan {
     /// Records `chunk`'s current maps so a later edit to either invalidates this scan.
-    pub(super) fn new(
-        chunk: &Chunk,
-        portals: Vec<PortalCell>,
-        entities: Vec<ColumnEntity>,
-    ) -> Self {
+    pub(super) fn new(chunk: &Chunk, entities: Vec<ColumnEntity>) -> Self {
         Self {
             sub_chunks: Arc::downgrade(&chunk.shared_sub_chunks()),
             block_entities: Arc::downgrade(&chunk.shared_block_entities()),
-            portals,
+            sections: BTreeMap::new(),
+            has_portals: false,
             entities,
             beacons: BTreeMap::new(),
             seen_frame: 0,
         }
+    }
+
+    /// Reuses palette results and beams whose source cells have not changed.
+    pub(super) fn refresh(
+        &mut self,
+        key: world::ChunkKey,
+        chunk: &Chunk,
+        classify: impl FnMut(u32) -> Option<render_model::BlockEntityKind>,
+        settle: impl FnMut(&mut Vec<PortalCell>),
+    ) {
+        let sections = chunk.shared_sub_chunks();
+        let entities = chunk.shared_block_entities();
+        let highest = portals::refresh(key, &sections, &mut self.sections, classify, settle);
+        self.has_portals = self
+            .sections
+            .values()
+            .any(|section| !section.cells.is_empty());
+        self.beacons.retain(|&key, beam| {
+            let Ok(index) = self
+                .entities
+                .binary_search_by_key(&key, |entity| entity.key)
+            else {
+                return false;
+            };
+            let old = &self.entities[index];
+            if !entities
+                .get(&key)
+                .is_some_and(|nbt| Arc::ptr_eq(nbt, &old.nbt))
+            {
+                return false;
+            }
+            let y = key.sub_chunk().y;
+            if highest < Some(y) {
+                return true;
+            }
+            let [x, local_y, z] = key.position().map(|v| (v & 15) as u8);
+            highest == Some(y)
+                && sections.get(&y).is_some_and(|section| {
+                    section.runtime_id(0, x, local_y, z) == Some(old.runtime_id)
+                        && beam.unchanged_above(key, section)
+                })
+        });
+        self.sub_chunks = Arc::downgrade(&sections);
+        self.block_entities = Arc::downgrade(&entities);
+    }
+
+    /// Empty columns bypass the section walk on every frame.
+    pub(super) fn portals(&self) -> impl Iterator<Item = &PortalCell> {
+        self.has_portals
+            .then(|| self.sections.values())
+            .into_iter()
+            .flatten()
+            .flat_map(|section| &section.cells)
     }
 
     /// Whether `chunk` still holds the maps this scan was built from.
@@ -92,7 +147,7 @@ pub(super) fn idle<'a>(
     window: &ColumnWindow,
     mut scans: impl Iterator<Item = &'a ColumnScan>,
 ) -> bool {
-    settled == Some(window) && scans.all(|scan| scan.portals.is_empty() && scan.entities.is_empty())
+    settled == Some(window) && scans.all(|scan| !scan.has_portals && scan.entities.is_empty())
 }
 
 /// Maximum distant-column rescans per frame; near edits bypass this streaming budget.
@@ -177,10 +232,9 @@ pub(in crate::block_entities) fn frame_scan<S>(
 /// `describe` builds the rest from `(id, runtime id, NBT, block position)`.
 pub(super) fn routed_entities(
     chunk: &Chunk,
-    previous: Option<ColumnScan>,
+    mut previous: Vec<ColumnEntity>,
     mut describe: impl FnMut(&str, u32, &BlockEntityNbt, [i32; 3]) -> Option<Template>,
 ) -> Vec<ColumnEntity> {
-    let mut previous = previous.map_or_else(Vec::new, |scan| scan.entities);
     let sub_chunks = chunk.shared_sub_chunks();
     let mut entities = Vec::new();
     for (key, nbt) in chunk.shared_block_entities().iter() {

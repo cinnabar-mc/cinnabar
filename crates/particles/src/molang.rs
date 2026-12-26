@@ -166,7 +166,9 @@ impl Program {
     /// Parses `source`; unparseable text yields `None` (vanilla evaluates it as 0).
     #[must_use]
     pub fn parse(source: &str, interner: &mut Interner) -> Option<Self> {
-        parse_statements(source, interner).map(|statements| Self::compile(&statements))
+        let program = Self::compile(&parse_statements(source, interner)?);
+        interner.reads_in_water |= program.code.reads_in_water();
+        Some(program)
     }
 
     /// Lowers parsed statements; a lone number short-circuits evaluation.

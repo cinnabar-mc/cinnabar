@@ -118,3 +118,18 @@ fn terrain_tile_hashes_resolve_the_same_state_and_skip_diagnostics() {
     assert!(terrain_tile(&assets, NetworkIdMode::Hashed, 99).is_none());
     assert!(terrain_tile(&RuntimeAssets::diagnostic(), NetworkIdMode::Sequential, 1).is_none());
 }
+
+#[test]
+fn a_resident_terrain_tile_reuses_the_atlas_patch_without_a_pixel_copy() {
+    let assets = fixture();
+    let mut atlas = crate::atlas::ParticleAtlas::default();
+    let mode = NetworkIdMode::Sequential;
+    let (first, flags) = resolve_tile(Some(&atlas), &assets, mode, 1).unwrap();
+    atlas.tile(first.key, first.size, &first.pixels).unwrap();
+    let ((reused, cached_flags), allocations) =
+        test_alloc::count(|| resolve_tile(Some(&atlas), &assets, mode, 1).unwrap());
+    assert_eq!(allocations, 0);
+    assert_eq!(cached_flags, flags);
+    assert_eq!(first.pixels, reused.pixels);
+    assert!(Arc::ptr_eq(&atlas.patches()[0].rgba8, &reused.pixels));
+}

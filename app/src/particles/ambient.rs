@@ -1,7 +1,11 @@
 //! Fixed-tick ambient block animation triggers.
 //! Other blocks' ambient animation and unclassified native materials remain unsupported.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 use web_time::Instant;
 
 use assets::{
@@ -34,6 +38,25 @@ mod portal;
 struct AmbientKind {
     block: AmbientBlock,
     leaf: Option<ParticleEffect>,
+    seasonal_leaf: bool,
+}
+
+impl AmbientKind {
+    /// Unknown visuals cannot emit even when the registry names a species-specific effect.
+    fn new(block: AmbientBlock, leaf: Option<ParticleEffect>, variant: Option<u32>) -> Self {
+        Self {
+            block,
+            leaf: variant.and(leaf),
+            seasonal_leaf: variant.is_some_and(|v| v & BLOCK_VISUAL_VARIANT_SEASONAL_LEAF != 0),
+        }
+    }
+
+    /// Species-specific effects take precedence over the shared seasonal effect.
+    fn leaf_effect(self) -> Option<&'static str> {
+        self.leaf
+            .map(|effect| effect.identifier())
+            .or(self.seasonal_leaf.then_some(LEAF_EFFECT))
+    }
 }
 
 #[derive(Default)]
@@ -46,6 +69,7 @@ pub(super) struct AmbientParticles {
     /// the session's palette is fixed, so it is looked up once instead of on every sample.
     kinds: HashMap<u32, AmbientKind>,
     kinds_mode: Option<assets::NetworkIdMode>,
+    kinds_assets: Weak<assets::RuntimeAssets>,
 }
 
 impl AmbientParticles {
@@ -54,6 +78,7 @@ impl AmbientParticles {
         self.accumulated_nanos = 0;
         self.kinds.clear();
         self.kinds_mode = None;
+        self.kinds_assets = Weak::new();
         self.diagnostics = diagnostics::Diagnostics::default();
     }
 
@@ -92,10 +117,7 @@ impl AmbientParticles {
             return;
         }
         let mode = stream.network_id_mode();
-        if self.kinds_mode != Some(mode) {
-            self.kinds.clear();
-            self.kinds_mode = Some(mode);
-        }
+        self.bind_kinds(mode, stream.runtime_assets());
         let position = view.position.map(|component| component as f32);
         for _ in 0..due {
             let started = Instant::now();
@@ -113,16 +135,17 @@ impl AmbientParticles {
                 };
                 let kind = *self.kinds.entry(runtime_id).or_insert_with(|| {
                     let facts = collisions.block_facts(mode, runtime_id);
-                    AmbientKind {
-                        block: facts.ambient,
-                        leaf: facts.leaf_particle,
-                    }
+                    let variant = stream
+                        .runtime_assets()
+                        .resolve_known(mode, runtime_id)
+                        .map(|visual| visual.variant());
+                    AmbientKind::new(facts.ambient, facts.leaf_particle, variant)
                 });
                 if fire_effect_present && kind.block == AmbientBlock::Fire {
                     self.try_fire(block, stream, world, collisions, system);
                 }
                 if leaf_effect_present {
-                    self.try_leaf(block, runtime_id, kind.leaf, stream, world, system);
+                    self.try_leaf(block, runtime_id, kind, stream, world, system);
                 }
                 // Legacy block callbacks use only the nearest sample cohort.
                 if kind.block == AmbientBlock::Portal && index < particles::ambient::MIN_SAMPLES {
@@ -143,6 +166,17 @@ impl AmbientParticles {
             self.sampler.finish(position, started.elapsed());
         }
         self.report(elapsed, due, leaf_effect_present, view_valid, system);
+    }
+
+    /// A pack reload can change the seasonal bit without changing network IDs.
+    fn bind_kinds(&mut self, mode: assets::NetworkIdMode, assets: &Arc<assets::RuntimeAssets>) {
+        if self.kinds_mode != Some(mode)
+            || !std::ptr::eq(self.kinds_assets.as_ptr(), Arc::as_ptr(assets))
+        {
+            self.kinds.clear();
+            self.kinds_mode = Some(mode);
+            self.kinds_assets = Arc::downgrade(assets);
+        }
     }
 
     fn report(
@@ -174,21 +208,13 @@ impl AmbientParticles {
         &mut self,
         block: [i32; 3],
         runtime_id: u32,
-        specialized: Option<ParticleEffect>,
+        kind: AmbientKind,
         stream: &WorldStream,
         world: &StreamParticleWorld<'_>,
         system: &mut ParticleSystem,
     ) {
         let mode = stream.network_id_mode();
-        let leaf = stream.runtime_assets().resolve(mode, runtime_id);
-        if !leaf.is_known() {
-            return;
-        }
-        let effect = if let Some(effect) = specialized {
-            effect.identifier()
-        } else if leaf.variant() & BLOCK_VISUAL_VARIANT_SEASONAL_LEAF != 0 {
-            LEAF_EFFECT
-        } else {
+        let Some(effect) = kind.leaf_effect() else {
             return;
         };
         if !system.has_effect(effect) {
@@ -217,13 +243,14 @@ impl AmbientParticles {
         if self.diagnostics.enabled {
             self.diagnostics.below_admitted += 1;
         }
-        let flags = stream
-            .runtime_assets()
-            .material(leaf.face(assets::BlockFace::Down).material_id())
-            .flags;
-        let color = if specialized.is_some() {
+        let color = if kind.leaf.is_some() {
             [1.0; 4]
         } else {
+            let leaf = stream.runtime_assets().resolve(mode, runtime_id);
+            let flags = stream
+                .runtime_assets()
+                .material(leaf.face(assets::BlockFace::Down).material_id())
+                .flags;
             color::leaf_tint(stream, world, flags, block)
         };
         let before = self.diagnostics.enabled.then(|| system.live_particles());
@@ -247,6 +274,55 @@ mod tests {
 
     use super::AmbientParticles;
     use gameplay::movement::MAX_LOCAL_PHYSICS_TICKS_PER_FRAME;
+
+    #[test]
+    fn cached_leaf_eligibility_follows_the_visual_catalog_and_network_mode() {
+        use super::{
+            AmbientBlock, AmbientKind, Arc, BLOCK_VISUAL_VARIANT_SEASONAL_LEAF, LEAF_EFFECT,
+            ParticleEffect,
+        };
+        use assets::{NetworkIdMode, RuntimeAssets};
+
+        let mut ambient = AmbientParticles::default();
+        let assets = Arc::new(RuntimeAssets::diagnostic());
+        let mode = NetworkIdMode::Sequential;
+        ambient.bind_kinds(mode, &assets);
+        let seasonal = Some(BLOCK_VISUAL_VARIANT_SEASONAL_LEAF);
+        let special = ParticleEffect::ALL
+            .iter()
+            .copied()
+            .find(|effect| {
+                assets::facts::presentation::is_leaf_particle(*effect)
+                    && effect.identifier() != LEAF_EFFECT
+            })
+            .unwrap();
+        for (id, (species, variant, expected)) in [
+            (None, Some(0), None),
+            (None, seasonal, Some(LEAF_EFFECT)),
+            (Some(special), seasonal, Some(special.identifier())),
+            (Some(special), None, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ambient.kinds.insert(
+                id as u32,
+                AmbientKind::new(AmbientBlock::Other, species, variant),
+            );
+            ambient.bind_kinds(mode, &assets);
+            assert_eq!(ambient.kinds[&(id as u32)].leaf_effect(), expected);
+        }
+        ambient.bind_kinds(NetworkIdMode::Hashed, &assets);
+        assert!(ambient.kinds.is_empty());
+        ambient
+            .kinds
+            .insert(1, AmbientKind::new(AmbientBlock::Other, None, seasonal));
+        ambient.bind_kinds(
+            NetworkIdMode::Hashed,
+            &Arc::new(RuntimeAssets::diagnostic()),
+        );
+        assert!(ambient.kinds.is_empty());
+    }
 
     #[test]
     fn ambient_leaf_cadence_is_fixed_tick_not_render_frame_and_resets_without_a_backlog() {

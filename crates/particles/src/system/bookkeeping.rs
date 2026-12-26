@@ -1,8 +1,8 @@
 //! Incremental totals for retained entries and the shorter lifetime of atlas owners.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
-use crate::{atlas::ParticleAtlas, emitter::Emitter};
+use crate::{atlas::ParticleAtlas, def::EffectDef, emitter::Emitter};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct EffectCounts {
@@ -14,9 +14,23 @@ pub(super) struct EffectCounts {
 pub(super) struct Bookkeeping {
     effects: HashMap<Box<str>, EffectCounts>,
     live_particles: usize,
+    /// Each indexed emitter keeps its definition alive until removal, even across reloads.
+    tinted: HashMap<(usize, [u8; 4]), u64>,
 }
 
 impl Bookkeeping {
+    /// A replacement definition with the same name needs its own emitter.
+    pub(super) fn tinted(&self, def: &Arc<EffectDef>, color: [u8; 4]) -> Option<u64> {
+        self.tinted.get(&(Arc::as_ptr(def).addr(), color)).copied()
+    }
+
+    /// A stopped emitter may still drain after another starts with the same color.
+    pub(super) fn bind_tinted(&mut self, emitter: &mut Emitter, color: [u8; 4]) {
+        emitter.biome_tinted_key = Some(color);
+        self.tinted
+            .insert((Arc::as_ptr(&emitter.def).addr(), color), emitter.id);
+    }
+
     /// Returns retained table entries and live particles, keyed by identifier across replacements.
     pub(super) fn effect(&self, identifier: &str) -> EffectCounts {
         self.effects.get(identifier).copied().unwrap_or_default()
@@ -50,6 +64,12 @@ impl Bookkeeping {
 
     /// Removes one table entry, releasing a pin only if it still owns one.
     pub(super) fn remove(&mut self, emitter: &Emitter, atlas: &mut ParticleAtlas) {
+        if let Some(color) = emitter.biome_tinted_key {
+            let key = (Arc::as_ptr(&emitter.def).addr(), color);
+            if self.tinted.get(&key) == Some(&emitter.id) {
+                self.tinted.remove(&key);
+            }
+        }
         let identifier = emitter.def.identifier.as_ref();
         let counts = self
             .effects
@@ -96,6 +116,7 @@ impl Bookkeeping {
     /// Clears the accounting and pins while leaving reusable atlas pixels intact.
     pub(super) fn clear(&mut self, atlas: &mut ParticleAtlas) {
         self.effects.clear();
+        self.tinted.clear();
         self.live_particles = 0;
         atlas.clear_placements();
     }

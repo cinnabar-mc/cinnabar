@@ -5,11 +5,12 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-use world::{ChunkCollisionRevision, ChunkStore};
+use assets::block_shapes::SelectionContext;
+use world::{ChunkKey, ChunkStore, SubChunkKey};
 
 use super::{
-    Aabb, CollisionRegistry, CollisionWorld, PaletteWorld, Vec3, WorldQueryError,
-    validate_collision_query,
+    Aabb, CollisionRegistry, CollisionWorld, EXACT_COORDINATE, PaletteWorld, Vec3, WorldQueryError,
+    block_floor, validate_collision_query,
 };
 
 /// Scans one cache keeps: shallow and deep queries around both a body and its destination.
@@ -31,13 +32,10 @@ pub struct ColliderCache {
 /// The colliders meeting `bounds`.
 struct Scan {
     bounds: Aabb,
-    /// `None` when `bounds` holds unavailable or piston-placed terrain, which is read directly.
-    terrain: Option<Terrain>,
-}
-
-struct Terrain {
-    columns: Vec<ChunkCollisionRevision>,
+    /// Empty for a retired entry. A missing column still versions a direct-read fallback.
+    columns: Vec<(ChunkKey, Option<u64>)>,
     colliders: Vec<Aabb>,
+    direct: bool,
 }
 
 impl ColliderCache {
@@ -55,51 +53,85 @@ impl ColliderCache {
                 .as_ref()
                 .is_some_and(|registry| registry.shares_shapes_with(world.registry));
         if !same_shapes {
-            self.scans.clear();
+            for scan in &mut self.scans {
+                scan.columns.clear();
+            }
             self.registry = Some(world.registry.clone());
             self.dimension = world.dimension;
         }
         let generation = world.store.collision_generation();
         if self.generation != generation {
-            self.scans.retain(|scan| scan.is_current(world.store));
+            for scan in &mut self.scans {
+                if !scan.is_current(world.store) {
+                    scan.columns.clear();
+                }
+            }
             self.generation = generation;
         }
     }
 
-    /// The colliders of a scan containing `query`, scanning `reach` past it when none does.
+    /// The colliders of a scan containing `query`, scanning up to `reach` past it when none does.
     fn covering(&mut self, world: &PaletteWorld<'_>, query: Aabb, reach: Vec3) -> Option<&[Aabb]> {
         self.revalidate(world);
-        let covering = self.scans.iter().position(|scan| scan.contains(query));
-        let index = covering.unwrap_or_else(|| {
-            self.scans.truncate(MAX_SCANS - 1);
-            let bounds = Aabb::new(query.min - reach, query.max + reach);
-            self.scans.push(Scan {
-                bounds,
-                terrain: world.scan_static_terrain(bounds).ok().flatten(),
-            });
+        let index = if let Some(hit) = self.scans.iter().position(|scan| scan.contains(query)) {
+            hit
+        } else {
+            let margin = reach.component_max(Vec3::ZERO).component_min(Vec3::ONE);
+            let bounds = Aabb::new(query.min - margin, query.max + margin);
+            validate_collision_query(bounds).ok()?;
+            let cells = world.registry.query_bounds(bounds).ok()?;
+            let index = self
+                .scans
+                .iter()
+                .position(|scan| scan.columns.is_empty())
+                .unwrap_or_else(|| self.scans.len().min(MAX_SCANS - 1));
+            if index == self.scans.len() {
+                self.scans.push(Scan {
+                    bounds,
+                    columns: Vec::new(),
+                    colliders: Vec::new(),
+                    direct: true,
+                });
+            }
+            let scan = &mut self.scans[index];
+            scan.bounds = bounds;
+            scan.colliders.clear();
+            scan.columns.clear();
+            scan.columns.extend(world.columns_in(cells).map(|key| {
+                (
+                    key,
+                    world
+                        .store
+                        .collision_revision(key)
+                        .map(|column| column.revision),
+                )
+            }));
+            scan.direct = !scan.contains(query)
+                || scan.columns.iter().any(|(_, rev)| rev.is_none())
+                || !world
+                    .scan_static_terrain(bounds, cells, &mut scan.colliders)
+                    .unwrap_or(false);
             self.palette_scans += 1;
-            self.scans.len() - 1
-        });
+            index
+        };
         self.scans[..=index].rotate_right(1);
-        let terrain = self.scans[0].terrain.as_ref()?;
-        Some(&terrain.colliders)
+        let scan = &self.scans[0];
+        (!scan.direct).then_some(&scan.colliders)
     }
 }
 
 impl Scan {
     fn contains(&self, query: Aabb) -> bool {
-        (0..3).all(|axis| {
-            self.bounds.min[axis] <= query.min[axis] && query.max[axis] <= self.bounds.max[axis]
-        })
+        !self.columns.is_empty()
+            && (0..3).all(|axis| {
+                self.bounds.min[axis] <= query.min[axis] && query.max[axis] <= self.bounds.max[axis]
+            })
     }
 
     /// Whether every column the scan read still has the revision it read.
     fn is_current(&self, store: &ChunkStore) -> bool {
-        self.terrain.as_ref().is_some_and(|terrain| {
-            terrain
-                .columns
-                .iter()
-                .all(|column| store.collision_revision(column.chunk) == Some(*column))
+        self.columns.iter().all(|&(key, revision)| {
+            store.collision_revision(key).map(|column| column.revision) == revision
         })
     }
 }
@@ -115,7 +147,7 @@ impl CollisionRegistry {
 
 impl PaletteWorld<'_> {
     /// Visits colliders exactly as [`CollisionWorld::visit_colliders`] does, reading terrain
-    /// through `cache`. A query outside its scans makes one that extends `reach` further.
+    /// through `cache`. A miss extends up to `reach` further, capped at one cell per side.
     pub fn visit_colliders_cached(
         &self,
         query: Aabb,
@@ -148,16 +180,60 @@ impl PaletteWorld<'_> {
             && self.tick() == self.store.simulation_tick()
     }
 
-    /// Reads the colliders meeting `bounds`, or `None` when a piston places one of them: its
-    /// arm reaches further than a query looks for it, so a wider scan could find more.
-    fn scan_static_terrain(&self, bounds: Aabb) -> Result<Option<Terrain>, WorldQueryError> {
-        validate_collision_query(bounds)?;
-        let cells = self.registry.query_bounds(bounds)?;
-        let columns = self
-            .columns_in(cells)
-            .map(|column| self.column_revision(column))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut colliders = Vec::new();
+    /// The halo can be skipped only if even its unused layers are known and cell-confined.
+    fn confined(&self, [min, max]: [[i32; 3]; 2]) -> bool {
+        let confined = |id| {
+            self.registry.physics(id).is_some_and(|block| {
+                block.random_offset.is_none()
+                    && block.door.is_none()
+                    && !matches!(
+                        block.selection_context,
+                        SelectionContext::MovingBlock | SelectionContext::PistonArm
+                    )
+                    && block.shapes.iter().all(|shape| {
+                        (0..3).all(|axis| shape.min[axis] >= 0.0 && shape.max[axis] <= 1.0)
+                    })
+            })
+        };
+        self.columns_in([min, max]).all(|column| {
+            (min[1] >> 4..=max[1] >> 4).all(|y| {
+                let key = SubChunkKey::new(self.dimension, column.x, y, column.z);
+                if !self.store.is_sub_chunk_loaded(key) {
+                    return false;
+                }
+                let layers = self
+                    .store
+                    .sub_chunk_ref(key)
+                    .map_or(&[][..], |s| s.storages());
+                if layers.is_empty() {
+                    return confined(self.registry.air_runtime_id);
+                }
+                layers
+                    .iter()
+                    .all(|layer| layer.palette().values().iter().copied().all(confined))
+            })
+        })
+    }
+
+    /// Piston shapes depend on the exact query's owner cells and must be visited directly.
+    fn scan_static_terrain(
+        &self,
+        bounds: Aabb,
+        cells: [[i32; 3]; 2],
+        colliders: &mut Vec<Aabb>,
+    ) -> Result<bool, WorldQueryError> {
+        if cells
+            .iter()
+            .flatten()
+            .any(|v| v.unsigned_abs() >= EXACT_COORDINATE as u32)
+        {
+            return Ok(false);
+        }
+        let cells = if self.confined(cells) {
+            [block_floor(bounds.min)?, block_floor(bounds.max)?]
+        } else {
+            cells
+        };
         let mut has_piston = false;
         let _ = self.scan_terrain(
             bounds,
@@ -173,7 +249,7 @@ impl PaletteWorld<'_> {
                 ControlFlow::Continue(())
             },
         )?;
-        Ok((!has_piston).then_some(Terrain { columns, colliders }))
+        Ok(!has_piston)
     }
 }
 

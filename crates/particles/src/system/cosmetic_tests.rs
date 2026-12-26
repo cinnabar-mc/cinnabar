@@ -62,14 +62,13 @@ fn cosmetic_flipbooks_sample_sub_rects_of_their_own_sprite_tile() {
         system.atlas.placement_references(tile) > 0,
         "live emitters pin their tile"
     );
-    let mut resolved = std::borrow::Cow::Borrowed(&request);
     assert_eq!(
-        system.resolve_texture(&crate::def::TextureSource::Cosmetic, &mut resolved),
+        system.resolve_texture(&crate::def::TextureSource::Cosmetic, &request),
         tile,
         "the cached sprite tile is reused"
     );
     assert!(
-        resolved.variables.is_empty(),
+        request.variables.is_empty(),
         "cosmetic sprites add no terrain tile variables"
     );
     let [u, v, w, h] = tile.normalized();

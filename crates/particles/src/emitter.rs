@@ -4,7 +4,7 @@ use std::{collections::VecDeque, sync::Arc};
 
 use super::{
     atlas::Placement,
-    def::{Direction, EffectDef, Lifetime, Rate, Shape},
+    def::{Direction, EffectDef, Lifetime, Rate, Shape, TextureSource},
     event_budget::EventBudget,
     molang::{
         Program, Queries, Rng, V_EMITTER_AGE, V_EMITTER_LIFETIME, V_EMITTER_RANDOM, V_PARTICLE_AGE,
@@ -22,6 +22,21 @@ pub(super) use events::EventSource;
 mod lifetime_tests;
 #[cfg(test)]
 mod placement_tests;
+
+// Expand every alias from one coordinate/size pair, preserving append order.
+macro_rules! tile_variable_names {
+    ($($coordinate:literal, $size:literal);* $(;)?) => {
+        [$([concat!($coordinate, ".u"), concat!($coordinate, ".v"),
+            concat!($size, ".u"), concat!($size, ".v")]),*]
+    };
+}
+const TILE_VARIABLE_NAMES: [[&str; 4]; 5] = tile_variable_names! {
+    "emitter_texture_coordinate", "emitter_texture_size";
+    "emittertexturecoord", "emittertexturesize";
+    "dig_particle_texture_coordinate", "dig_particle_texture_size";
+    "ground_particle_texture_coordinate", "ground_particle_texture_size";
+    "surface_particle_texture_coordinate", "surface_particle_texture_size";
+};
 
 /// Pixels for one dynamic terrain tile.
 #[derive(Clone, Debug)]
@@ -136,6 +151,19 @@ impl Emitter {
         for (name, value) in &request.variables {
             if let Some(slot) = def.interner.get(name) {
                 set_var(&mut vars, slot, *value);
+            }
+        }
+        // Tile aliases override caller variables before the creation expression runs.
+        if request.tile.is_some()
+            && matches!(def.texture, TextureSource::Terrain | TextureSource::Items)
+        {
+            let uv = texture.normalized();
+            for names in TILE_VARIABLE_NAMES {
+                for (name, value) in names.into_iter().zip(uv) {
+                    if let Some(slot) = def.interner.get(name) {
+                        set_var(&mut vars, slot, value);
+                    }
+                }
             }
         }
         for index in 0..4u16 {

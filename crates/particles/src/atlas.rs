@@ -5,6 +5,11 @@ use std::{collections::HashMap, sync::Arc};
 
 use assets::RuntimeParticleAssets;
 
+mod shelves;
+mod slots;
+pub use shelves::ParticleTexturePlan;
+use shelves::{Shelf, page_side, size};
+
 /// Default atlas dimension; pack preparation may grow it within the device policy.
 pub const ATLAS_SIDE: u32 = 1024;
 /// Dynamic terrain slots retain the same row budget when the static atlas grows.
@@ -64,7 +69,7 @@ pub struct ParticleAtlas {
     seq: u64,
     placements: HashMap<Box<str>, Placement>,
     tiles: HashMap<u64, (Placement, u64)>,
-    occupied: Vec<Option<u64>>,
+    occupied: slots::Slots,
     pinned: HashMap<usize, usize>,
     next_slot: usize,
     tick: u64,
@@ -79,7 +84,7 @@ impl Default for ParticleAtlas {
             seq: 0,
             placements: HashMap::new(),
             tiles: HashMap::new(),
-            occupied: Vec::new(),
+            occupied: slots::Slots::default(),
             pinned: HashMap::new(),
             next_slot: 0,
             tick: 0,
@@ -121,17 +126,12 @@ impl ParticleAtlas {
                 atlas_side: side,
             },
         );
-        let (mut x, mut y, mut shelf) = (2u32, 0u32, 1u32);
+        let mut shelf = Shelf::START;
         for texture in order {
-            let (w, h) = (texture.width, texture.height);
-            if x + w + 1 > side {
-                x = 0;
-                y += shelf + 1;
-                shelf = 0;
-            }
-            if y + h > atlas.static_rows() || w > side {
+            let (h, w) = size(texture);
+            let Some((x, y)) = shelf.place(side, (h, w)) else {
                 continue;
-            }
+            };
             blit(pixels, side, x, y, w, h, &texture.rgba8);
             atlas.placements.insert(
                 texture.path.clone(),
@@ -143,8 +143,6 @@ impl ParticleAtlas {
                     atlas_side: side,
                 },
             );
-            x += w + 1;
-            shelf = shelf.max(h);
         }
         atlas.base = Some(base);
         atlas
@@ -272,6 +270,17 @@ impl ParticleAtlas {
             .unwrap_or(0)
     }
 
+    /// Shares a resident terrain patch without touching its eviction age until spawn.
+    pub(super) fn cached_tile(&self, key: u64) -> Option<Arc<[u8]>> {
+        let (placement, _) = self.tiles.get(&key)?;
+        if placement.width != TILE_SLOT {
+            return None;
+        }
+        Some(Arc::clone(
+            &self.patches.get(&self.dynamic_slot(*placement)?)?.rgba8,
+        ))
+    }
+
     /// Returns the slot for a caller-keyed tile, uploading `pixels` (`size * size * 4`,
     /// nearest-resampled to the slot) on first use and recycling the least recent slot when full.
     pub fn tile(&mut self, key: u64, size: u32, pixels: &[u8]) -> Option<Placement> {
@@ -286,6 +295,9 @@ impl ParticleAtlas {
             self.tick = self.tick.wrapping_add(1);
             *used = self.tick;
             return Some(*placement);
+        }
+        if size == TILE_SLOT {
+            return self.sprite(key, size, pixels);
         }
         let mut resampled = vec![0; (TILE_SLOT * TILE_SLOT * 4) as usize];
         for y in 0..TILE_SLOT as usize {
@@ -314,14 +326,13 @@ impl ParticleAtlas {
             *used = self.tick;
             return Some(*placement);
         }
-        self.occupied.resize(self.max_slots(), None);
-        let cells = side / TILE_SLOT;
-        let columns = self.side / TILE_SLOT;
-        let rows = DYNAMIC_ROWS / TILE_SLOT;
+        let columns = (self.side / TILE_SLOT) as usize;
+        self.occupied.resize(columns);
+        let cells = (side / TILE_SLOT) as usize;
         let slot = if cells == 1 {
             let free = (self.next_slot..self.max_slots())
                 .chain(0..self.next_slot)
-                .find(|&slot| self.occupied[slot].is_none());
+                .find(|&slot| self.occupied.free(slot));
             if let Some(slot) = free {
                 self.next_slot = (slot + 1) % self.max_slots();
                 slot
@@ -334,49 +345,23 @@ impl ParticleAtlas {
                 self.dynamic_slot(*placement)?
             }
         } else {
-            // Prefer free rectangles, then the rectangle whose newest evictable occupant is oldest.
-            let mut best: Option<(u64, usize)> = None;
-            for y in 0..=rows - cells {
-                for x in 0..=columns - cells {
-                    let mut newest = 0;
-                    let mut blocked = false;
-                    for dy in 0..cells {
-                        for dx in 0..cells {
-                            let at = ((y + dy) * columns + x + dx) as usize;
-                            if let Some(owner) = self.occupied[at] {
-                                let (p, age) = self.tiles[&owner];
-                                blocked |= self.pinned.contains_key(&self.dynamic_slot(p).unwrap());
-                                newest = newest.max(age);
-                            }
-                        }
-                    }
-                    if !blocked && best.is_none_or(|(age, _)| newest < age) {
-                        best = Some((newest, (y * columns + x) as usize));
-                    }
-                }
-            }
-            best?.1
+            self.occupied.rectangle(cells, &self.tiles, &self.pinned)?
         };
         let mut placement = self.slot_placement(slot);
         placement.width = side;
         placement.height = side;
-        let covered: Vec<_> = (0..cells)
-            .flat_map(|y| (0..cells).map(move |x| slot + (y * columns + x) as usize))
-            .collect();
-        let victims: std::collections::HashSet<_> =
-            covered.iter().filter_map(|&at| self.occupied[at]).collect();
-        for victim in victims {
-            let (old, _) = self.tiles.remove(&victim).unwrap();
-            self.patches.remove(&self.dynamic_slot(old).unwrap());
-            for cell in &mut self.occupied {
-                if *cell == Some(victim) {
-                    *cell = None;
-                }
+        if !self.occupied.is_free(slot, cells) {
+            for (_, (old, _)) in self.tiles.extract_if(|_, (p, _)| {
+                p.x < placement.x + side
+                    && placement.x < p.x + p.width
+                    && p.y < placement.y + side
+                    && placement.y < p.y + p.height
+            }) {
+                let origin = self.occupied.mark(old, false);
+                self.patches.remove(&origin);
             }
         }
-        for at in covered {
-            self.occupied[at] = Some(key);
-        }
+        self.occupied.mark(placement, true);
         self.seq += 1;
         self.patches.insert(
             slot,
@@ -426,13 +411,7 @@ pub fn particle_textures_fit<'a>(
     textures: impl IntoIterator<Item = &'a assets::ParticleTexture>,
     policy: assets::texture::policy::TexturePolicy,
 ) -> bool {
-    let Some(exponent) = policy.max_side().checked_ilog2() else {
-        return false;
-    };
-    let side = 1 << exponent;
-    side >= ATLAS_SIDE
-        && policy.page_bytes(side, side).is_some()
-        && static_textures_fit(&ordered_textures(textures), side)
+    page_side(policy).is_some_and(|side| static_textures_fit(&ordered_textures(textures), side))
 }
 
 /// Keeps planning and actual packing in the same deterministic shelf order.
@@ -440,30 +419,16 @@ fn ordered_textures<'a>(
     textures: impl IntoIterator<Item = &'a assets::ParticleTexture>,
 ) -> Vec<&'a assets::ParticleTexture> {
     let mut order: Vec<_> = textures.into_iter().collect();
-    order.sort_by(|a, b| (b.height, b.width, &a.path).cmp(&(a.height, a.width, &b.path)));
+    order.sort_by(|a, b| size(b).cmp(&size(a)).then_with(|| a.path.cmp(&b.path)));
     order
 }
 
 /// Checks a shelf layout without allocating a larger atlas or copying source pixels.
 fn static_textures_fit(textures: &[&assets::ParticleTexture], side: u32) -> bool {
-    let (mut x, mut y, mut shelf) = (2u32, 0u32, 1u32);
-    for texture in textures {
-        let (width, height) = (texture.width, texture.height);
-        if width == 0 || height == 0 || width > side || height > side - DYNAMIC_ROWS {
-            return false;
-        }
-        if x + width + 1 > side {
-            x = 0;
-            y += shelf + 1;
-            shelf = 0;
-        }
-        if y + height > side - DYNAMIC_ROWS {
-            return false;
-        }
-        x += width + 1;
-        shelf = shelf.max(height);
-    }
-    true
+    let mut shelf = Shelf::START;
+    textures
+        .iter()
+        .all(|texture| shelf.place(side, size(texture)).is_some())
 }
 
 #[cfg(test)]

@@ -75,7 +75,7 @@ fn grass_particles_use_dirt_bottom_in_both_runtime_id_modes() {
         (NetworkIdMode::Sequential, 1),
         (NetworkIdMode::Hashed, GRASS_HASH),
     ] {
-        let material = terrain_material(&assets, mode, id);
+        let material = terrain_material(&assets, mode, id).unwrap();
         assert_eq!(material.texture.layer(), DIRT_MATERIAL);
         assert_eq!(material.flags & MATERIAL_FLAG_TINT_MASK, 0);
     }
@@ -87,6 +87,7 @@ fn terrain_texture_is_not_selected_by_top_or_side_tint() {
         let assets = grass_fixture(flags);
         assert_eq!(
             terrain_material(&assets, NetworkIdMode::Sequential, 1)
+                .unwrap()
                 .texture
                 .layer(),
             DIRT_MATERIAL
