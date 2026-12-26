@@ -489,6 +489,7 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
     schedule.add_systems((
         prepare_scene_formats
             .in_set(RenderSystems::PrepareViews)
+            .before(withhold_view_samples)
             .before(prepare_view_targets),
         prepare_view_targets.in_set(RenderSystems::PrepareViews),
         render_systems(),
@@ -496,22 +497,28 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
     (owned, view, schedule, RenderAdapter::new(adapter))
 }
 
-/// Changing VSync at the same resolution must replace the scene and both Bevy main textures.
 #[test]
-fn only_a_matching_metal_mailbox_switches_the_sdr_scene_to_bgra() {
-    use bevy::render::sync_world::MainEntity;
+fn metal_sdr_windows_keep_bgra_across_fifo_and_mailbox_switches() {
+    use bevy::render::{texture::OutputColorAttachment, view::ViewTargetAttachments};
     use render_scene::{SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
 
     let (mut world, view, mut schedule) = msaa_view_fixture();
-    let window = world.spawn(MainEntity::from(Entity::PLACEHOLDER)).id();
-    let mut check = |active, msaa: Msaa, hdr, format: TextureFormat| {
-        if active {
-            world.entity_mut(window).insert(frame::MetalMailbox(
-                wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4,
-            ));
-        } else {
-            world.entity_mut(window).remove::<frame::MetalMailbox>();
-        }
+    let window = world
+        .get::<ExtractedCamera>(view)
+        .unwrap()
+        .target
+        .clone()
+        .unwrap();
+    let fifo = world.resource::<ViewTargetAttachments>()[&window].clone();
+    let pool = SceneTarget::new(world.resource(), size(), SCENE_BGRA_FORMAT, 1).unwrap();
+    let mailbox = OutputColorAttachment::new(pool.linear, SCENE_BGRA_FORMAT);
+    world.insert_resource(MetalSceneSamples(
+        wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4,
+    ));
+    let mut check = |output: &OutputColorAttachment, msaa: Msaa, hdr, format: TextureFormat| {
+        world
+            .resource_mut::<ViewTargetAttachments>()
+            .insert(window.clone(), output.clone());
         world.get_mut::<ExtractedCamera>(view).unwrap().hdr = hdr;
         world.entity_mut(view).insert(msaa);
         schedule.run(&mut world);
@@ -529,13 +536,33 @@ fn only_a_matching_metal_mailbox_switches_the_sdr_scene_to_bgra() {
         assert_eq!(target.main_texture_other().format(), format);
         assert_eq!(scene.format(), format);
         assert_eq!(scene.texture.format(), format.remove_srgb_suffix());
+        let texture = target.out_texture().unwrap().texture();
+        let paired = frame::output_pair(
+            scene.format(),
+            texture.format(),
+            target.out_texture_view_format(),
+            texture.usage(),
+        );
+        (scene.texture.id(), paired)
     };
-    check(false, Msaa::Off, false, SCENE_COLOR_FORMAT);
-    check(true, Msaa::Off, false, SCENE_BGRA_FORMAT);
-    check(true, Msaa::Sample4, false, SCENE_BGRA_FORMAT);
-    check(true, Msaa::Sample4, true, SCENE_HDR_FORMAT);
-    check(true, Msaa::Sample4, false, SCENE_BGRA_FORMAT);
-    check(false, Msaa::Sample4, false, SCENE_COLOR_FORMAT);
+    for msaa in [Msaa::Off, Msaa::Sample4] {
+        let (scene, paired) = check(&fifo, msaa, false, SCENE_BGRA_FORMAT);
+        assert!(!paired);
+        assert_eq!(
+            check(&mailbox, msaa, false, SCENE_BGRA_FORMAT),
+            (scene, true)
+        );
+        assert_eq!(check(&fifo, msaa, false, SCENE_BGRA_FORMAT), (scene, false));
+    }
+    assert!(!check(&mailbox, Msaa::Sample4, true, SCENE_HDR_FORMAT).1);
+    assert!(!check(&fifo, Msaa::Sample4, false, SCENE_BGRA_FORMAT).1);
+
+    world.insert_resource(MetalSceneSamples(wgpu::TextureFormatFeatureFlags::empty()));
+    schedule.run(&mut world);
+    assert_eq!(
+        world.get::<SceneTarget>(view).unwrap().format(),
+        SCENE_COLOR_FORMAT
+    );
 }
 
 /// An MSAA view keeps exactly one multisampled colour texture: the shared scene attachment.

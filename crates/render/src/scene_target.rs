@@ -341,11 +341,11 @@ pub(crate) fn install_formats(render_app: &mut SubApp) {
     render_app
         .init_resource::<SurfaceConfigurationPending>()
         .init_resource::<CameraMainPassTextureFormats>()
+        .add_systems(bevy::render::RenderStartup, init_metal_scene_samples)
         .add_systems(
             Render,
             prepare_scene_formats
                 .in_set(RenderSystems::PrepareViews)
-                .after(frame::configure_surface)
                 .before(withhold_view_samples)
                 .before(bevy::render::view::prepare_view_targets),
         );
@@ -374,24 +374,38 @@ fn render_systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::S
         .into_configs()
 }
 
-/// Only an SDR camera targeting a configured Metal mailbox follows the window's byte order.
+/// BGRA sample support belongs to the device and survives surface reconfiguration.
+#[derive(Resource)]
+struct MetalSceneSamples(wgpu::TextureFormatFeatureFlags);
+
+/// Refresh the supported sample counts when Bevy acquires a new device.
+fn init_metal_scene_samples(mut commands: Commands, adapter: Option<Res<RenderAdapter>>) {
+    if let Some(adapter) = adapter
+        && adapter.get_info().backend == wgpu::Backend::Metal
+    {
+        commands.insert_resource(MetalSceneSamples(resolve_lut::resolve_flags(
+            &adapter,
+            render_scene::SCENE_BGRA_FORMAT,
+        )));
+    } else {
+        commands.remove_resource::<MetalSceneSamples>();
+    }
+}
+
+/// Metal SDR windows keep the same scene pipelines across VSync changes and mailbox failures.
 fn prepare_scene_formats(
     mut formats: ResMut<CameraMainPassTextureFormats>,
     mut views: Query<(Entity, &ExtractedCamera, &mut ExtractedView, Option<&Msaa>), With<Camera3d>>,
-    mailboxes: Query<(bevy::render::sync_world::MainEntity, &frame::MetalMailbox)>,
+    metal: Option<Res<MetalSceneSamples>>,
 ) {
     use bevy::camera::NormalizedRenderTarget;
     use render_scene::{SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
     for (entity, camera, mut view, msaa) in &mut views {
         let format = if camera.hdr {
             SCENE_HDR_FORMAT
-        } else if let Some(NormalizedRenderTarget::Window(window)) = &camera.target
-            && mailboxes.iter().any(|(id, mailbox)| {
-                id == window.entity()
-                    && mailbox
-                        .0
-                        .sample_count_supported(msaa.map_or(1, Msaa::samples))
-            })
+        } else if matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
+            && let Some(MetalSceneSamples(flags)) = metal.as_deref()
+            && flags.sample_count_supported(msaa.map_or(1, Msaa::samples))
         {
             SCENE_BGRA_FORMAT
         } else {

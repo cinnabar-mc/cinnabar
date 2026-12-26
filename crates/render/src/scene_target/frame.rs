@@ -111,15 +111,10 @@ fn has_mailbox(surface: &wgpu::Surface<'_>, mode: wgpu::PresentMode) -> bool {
     }
 }
 
-/// Only windows with a live, aliasable BGRA presentation pool carry this component.
-#[derive(Component)]
-pub(super) struct MetalMailbox(pub(super) wgpu::TextureFormatFeatureFlags);
-
 /// Bevy adds the sRGB view when configured with UNORM. Mode changes retain the previous
 /// format, so restore native sRGB before Bevy acquires any framebuffer-only drawable.
 pub(super) fn configure_surface(
-    mut commands: Commands,
-    mut windows: Query<(Entity, &ExtractedWindow, &mut SurfaceData)>,
+    mut windows: Query<(&ExtractedWindow, &mut SurfaceData)>,
     adapter: Option<Res<RenderAdapter>>,
     info: Option<Res<RenderAdapterInfo>>,
     device: Res<RenderDevice>,
@@ -128,7 +123,7 @@ pub(super) fn configure_surface(
     let (Some(adapter), Some(info)) = (adapter, info) else {
         return;
     };
-    for (entity, window, mut data) in &mut windows {
+    for (window, mut data) in &mut windows {
         let config = data.configuration();
         let metal = info.backend == wgpu::Backend::Metal;
         if !(data.is_added() || metal)
@@ -147,7 +142,6 @@ pub(super) fn configure_surface(
             if config.format == SCENE_BGRA_FORMAT.remove_srgb_suffix() {
                 data.set_format(&device, SCENE_BGRA_FORMAT, wgpu::SurfaceColorSpace::Auto);
             }
-            commands.entity(entity).remove::<MetalMailbox>();
             continue;
         }
         let Some(format) = surface_format(info.backend, adapter.get_downlevel_capabilities().flags)
@@ -176,20 +170,13 @@ pub(super) fn configure_surface(
                     .is_none_or(|surface| !has_mailbox(surface, mode))
             {
                 data.set_format(&device, SCENE_BGRA_FORMAT, wgpu::SurfaceColorSpace::Auto);
-                commands.entity(entity).remove::<MetalMailbox>();
-                continue;
             }
-        }
-        if metal && data.configuration().view_formats.contains(&format) {
-            commands
-                .entity(entity)
-                .insert(MetalMailbox(resolve_lut::resolve_flags(&adapter, format)));
         }
     }
 }
 
 /// The raw view is legal only when UNORM is the actual acquired format.
-fn output_pair(
+pub(super) fn output_pair(
     scene: TextureFormat,
     format: TextureFormat,
     view: Option<TextureFormat>,

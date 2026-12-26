@@ -3,7 +3,7 @@ use bevy::render::render_resource::TextureFormat;
 /// Default SDR colour for image targets and ordinary window surfaces.
 pub const SCENE_COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
-/// Metal's asynchronous presentation pool exposes BGRA views of the same SDR colours.
+/// SDR colour for Metal windows with a supported scene sample count.
 pub const SCENE_BGRA_FORMAT: TextureFormat = TextureFormat::Bgra8UnormSrgb;
 
 /// Colour format used by HDR cameras.
