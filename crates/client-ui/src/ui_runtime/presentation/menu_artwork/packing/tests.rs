@@ -12,6 +12,8 @@ fn title_page_stops_after_the_last_occupied_shelf() {
     let [width, height] = page.dimensions();
     assert_eq!([right - left, bottom - top], [title.width, title.height]);
     assert_eq!(height, (bottom + GUTTER).next_power_of_two());
+    assert_eq!(packed.pages.len(), 1);
+    assert!(page.byte_len() <= 512 * 1024);
     let stride = width as usize * 4;
     for (y, row) in title
         .pixels
