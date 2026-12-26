@@ -30,8 +30,7 @@ pub(super) struct Key {
 }
 
 impl Key {
-    /// Only frame time may differ within a remote player's sampling interval, and the camera
-    /// when the previous sample never read it.
+    /// Within the remote sampling interval, only camera readers distinguish the tick endpoint.
     fn accepts(&self, previous: &Self, camera_read: bool, evaluator: &Evaluator<'_>) -> bool {
         if self == previous {
             return true;
@@ -65,14 +64,12 @@ impl Key {
             0.0035
         };
         let elapsed = (alpha - previous_alpha) * ANIMATION_TICK_SECONDS;
+        let camera_key = if camera_read { self } else { previous };
         elapsed < interval
             && Self {
                 alpha: previous.alpha,
-                camera: if camera_read {
-                    self.camera
-                } else {
-                    previous.camera
-                },
+                at_camera_tick: camera_key.at_camera_tick,
+                camera: camera_key.camera,
                 ..*self
             } == *previous
     }
