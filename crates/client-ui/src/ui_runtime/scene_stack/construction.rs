@@ -163,10 +163,14 @@ impl UiRuntime {
         let settings_form = self.server_forms().settings_form_active();
         // An answered form keeps absorbing input until its answer is sent.
         if self.server_forms().owns_input() && !settings_form {
-            visit(
-                Scene::ServerForm,
-                json(Some(form.map_or(SERVER_FORM_SCREEN, form_screen))),
+            let settings = form.map_or_else(
+                || ScreenSettings {
+                    force_render_below: true,
+                    ..ScreenSettings::default()
+                },
+                |entry| json(Some(form_screen(entry))),
             );
+            visit(Scene::ServerForm, settings);
         }
         if self.data_driven_ui().owns_input() {
             visit(Scene::DataDriven, data_driven_settings());

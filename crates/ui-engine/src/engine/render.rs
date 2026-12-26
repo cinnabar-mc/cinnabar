@@ -130,7 +130,7 @@ fn overlay_boundary(render: &FormRender, art: ScreenArt<'_>) -> Option<usize> {
         .then_some(end)
 }
 
-fn layout_with<R>(
+pub(super) fn layout_with<R>(
     textures: Art<'_>,
     frame: &mut PaintFrame<'_>,
     art: ScreenArt<'_>,

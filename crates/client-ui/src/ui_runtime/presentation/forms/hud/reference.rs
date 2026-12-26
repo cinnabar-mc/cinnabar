@@ -20,7 +20,7 @@ pub(super) fn hud_model(
     let mode = player_runtime.facts.player_game_mode();
     let mode_allows_hotbar = mode.is_none_or(|mode| mode.shows_hotbar());
     let selected = player_runtime.selected_hotbar_slot();
-    let hide_centered = runtime.server_forms().owns_input();
+    let hide_centered = runtime.server_forms().active().is_some();
     let survival = player_runtime.facts.survival_stats_visible();
     let facts = player_runtime.inventory.ledger().item_facts();
     let mut slot = |stack: Option<&protocol::NetworkItemStack>,

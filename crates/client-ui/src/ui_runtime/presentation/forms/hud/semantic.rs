@@ -167,7 +167,7 @@ impl SemanticHud {
         let mut changed = replace(&mut model.survival_ui, survival);
         changed |= replace(
             &mut model.hide_centered,
-            runtime.server_forms().owns_input(),
+            runtime.server_forms().active().is_some(),
         );
         let locator = hotbar
             && frame.mount_jump.is_none()

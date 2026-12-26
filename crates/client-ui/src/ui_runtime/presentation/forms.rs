@@ -96,7 +96,7 @@ mod url_images_tests;
 pub use containers::{beacon_pyramid_level, observe_station_block};
 
 use super::{UiPresentationError, UiPresentationRuntime};
-use crate::ui_runtime::forms::engine_input;
+use crate::ui_runtime::forms::{engine_focus, engine_input};
 use crate::ui_runtime::scene_stack::ScreenSettingsTable;
 use crate::ui_runtime::{LocalFormAction, ServerFormIdentity, UiRuntime};
 use assets::RuntimeUiAssets;
@@ -133,6 +133,7 @@ pub(super) struct ScreenStates {
     /// Whether the last form paint drew an item icon, which may since resolve differently.
     form_drew_item: bool,
     form_model: model::ModelCache,
+    form_pointer: Option<UiPoint>,
     /// The engine HUD's cached screens.
     hud: ui_screens::hud::HudScreens,
     /// Whether the HUD of this catalog can show a player model of its own.
@@ -709,6 +710,11 @@ impl UiPresentationRuntime {
         self.screens.touch.begin_frame();
     }
 
+    /// Samples the window pointer for the first paint of a server action menu.
+    pub fn set_form_pointer(&mut self, point: Option<UiPoint>) {
+        self.screens.form_pointer = point;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn append_server_form(
         &mut self,
@@ -758,7 +764,8 @@ impl UiPresentationRuntime {
             Some(renderer) => {
                 let translate = |key: &str| runtime.translation(key);
                 let state = runtime.server_forms().engine();
-                renderer.set_form_input_mode(engine_input::engine_mode(runtime.input_mode));
+                let mode = engine_input::engine_mode(runtime.input_mode);
+                renderer.set_form_input_mode(mode);
                 match self.screens.form_model.get(runtime, entry, state, &|url| {
                     renderer.textures.remote.state(url)
                 }) {
@@ -782,7 +789,26 @@ impl UiPresentationRuntime {
                         };
                         let catalog = renderer.catalog_label();
                         let reuse = !self.screens.form_drew_item;
-                        let drawn = renderer.render_retained(reuse, form, &state.view, &mut frame);
+                        let scale = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+                        let point = self.screens.form_pointer.map(|point| {
+                            [
+                                f64::from((point.x() - self.safe_area.left()) / scale),
+                                f64::from((point.y() - self.safe_area.top()) / scale),
+                            ]
+                        });
+                        let initialize =
+                            |hits: &[json_ui::HitRegion], view: &mut json_ui::ViewState| {
+                                engine_input::initial_menu_view(view, hits, point, time.seconds());
+                            };
+                        let needs_focus = mode != json_ui::InputMode::Touch
+                            && engine_focus::needs_initial_focus(&entry.model, &state.view);
+                        let drawn = renderer.render_retained_with_initial_view(
+                            reuse,
+                            form,
+                            &state.view,
+                            &mut frame,
+                            needs_focus.then_some(&initialize),
+                        );
                         self.screens.form_drew_item = drew_item.get();
                         match drawn {
                             Ok(Some(frame)) => {

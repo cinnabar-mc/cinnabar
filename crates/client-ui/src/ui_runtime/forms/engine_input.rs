@@ -6,7 +6,7 @@
 
 use json_ui::{
     ButtonEvent, ButtonInput as EngineButton, Dispatch, HitKind, HitRegion, InputMode,
-    PointerInput, ScreenEvent, hit_test,
+    PointerInput, ScreenEvent, ViewState, hit_test,
 };
 use protocol::{CustomFormElement, MenuElement, ServerFormModel};
 use semantic_input::{KeyboardKey, ScrollUnit};
@@ -132,21 +132,10 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
             })
     });
     let frame = survivors.as_ref().unwrap_or(frame);
-    let action_menu = matches!(
-        entry.model,
-        ServerFormModel::TextMenu(_) | ServerFormModel::ElementMenu(_)
-    );
+    let seed_default = !input.touch
+        && engine_focus::needs_initial_focus(&entry.model, &runtime.server_forms().engine().view);
     let engine = runtime.server_forms_mut().engine_mut();
-    if action_menu
-        && !input.touch
-        && engine.view.focused.is_none()
-        && engine.view.hovered.is_none()
-        && let Some(button) =
-            json_ui::default_focus(&frame.hits, engine_focus::screen(&frame.hits).w)
-    {
-        json_ui::set_focus(&mut engine.view, &frame.hits, Some(button.key.clone()));
-    }
-    let dispatched = dispatch(engine, frame, input);
+    let dispatched = dispatch_frame(engine, frame, input, seed_default);
     let Some(entry) = runtime
         .server_forms()
         .active()
@@ -192,7 +181,17 @@ fn pointer_moved(rested: Option<[f64; 2]>, point: Option<[f64; 2]>) -> bool {
 pub fn dispatch(
     engine: &mut FormEngineState,
     frame: &EngineFrame,
+    input: EngineInput<'_>,
+) -> DispatchedInput {
+    dispatch_frame(engine, frame, input, false)
+}
+
+/// Routes input, letting a newly opened action menu establish focus before the first key press.
+fn dispatch_frame(
+    engine: &mut FormEngineState,
+    frame: &EngineFrame,
     mut input: EngineInput<'_>,
+    seed_default: bool,
 ) -> DispatchedInput {
     let point = input.cursor.map(|cursor| frame.to_virtual(cursor));
     let control = is_chat_edit_shortcut(input.keys);
@@ -229,22 +228,12 @@ pub fn dispatch(
         .pointer(&frame.hits, &mut engine.view, pointer);
     changed |= pointed.pointer_changed;
     events.extend(pointed.events);
-    // Focus follows the pointer onto a focusable control, so leaving the controls keeps the last
-    // one the pointer was over, and keys continue from it.
-    if engine.keyboard_hover.is_none()
-        && let Some(key) = engine.view.hovered.clone()
-        && frame
-            .hits
-            .iter()
-            .any(|region| region.key == key && region.takes_focus())
-    {
-        changed |= engine.view.focused.as_ref() != Some(&key);
-        json_ui::set_focus(&mut engine.view, &frame.hits, Some(key));
-    }
-    // Keyboard focus shows as hover while the pointer rests on nothing.
-    if engine.view.hovered.is_none() {
-        engine.view.hovered = engine.view.focused.clone();
-    }
+    changed |= engine_focus::follow_hover(
+        &mut engine.view,
+        &frame.hits,
+        engine.keyboard_hover.is_none(),
+        seed_default,
+    );
     changed |= engine.view.hovered != hovered;
     changed |= engine_scroll::step(engine, frame);
     let edges = if input.pointer_edges.is_empty() {
@@ -329,6 +318,28 @@ pub fn dispatch(
         events,
         releases,
     }
+}
+
+/// Projects first-paint hover without modifying the input dispatcher's retained state.
+pub(crate) fn initial_menu_view(
+    view: &mut ViewState,
+    hits: &[HitRegion],
+    point: Option<[f64; 2]>,
+    now: f64,
+) {
+    let mut hovered = ViewState::default();
+    json_ui::Dispatcher::default().pointer(
+        hits,
+        &mut hovered,
+        PointerInput {
+            point,
+            held: false,
+            mode: InputMode::Mouse,
+            now,
+        },
+    );
+    view.hovered = hovered.hovered;
+    engine_focus::follow_hover(view, hits, true, true);
 }
 
 /// Fire each button event into the animator; its `end_event`s come back as

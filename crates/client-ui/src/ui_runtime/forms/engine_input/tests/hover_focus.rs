@@ -2,6 +2,117 @@
 
 use super::*;
 
+fn highlight_presentation() -> UiPresentationRuntime {
+    let mut presentation = mini_engine_presentation();
+    presentation.set_server_ui_pack(&ServerUiPack {
+        ui_layers: vec![vec![(
+            "ui/server_form.json".into(),
+            br#"{
+                "namespace": "server_form",
+                "main_screen_content": {
+                    "type": "stack_panel", "size": [200, 60],
+                    "controls": [
+                        {"first@server_form.focus_button": {
+                            "collection_index": 0, "default_focus_precedence": 1,
+                            "reset_on_focus_lost": false, "$highlight": "First highlighted"
+                        }},
+                        {"second@server_form.focus_button": {
+                            "collection_index": 1, "$highlight": "Second highlighted"
+                        }}
+                    ]
+                },
+                "focus_button": {
+                    "type": "button", "size": [200, 30], "focus_enabled": true,
+                    "default_control": "rest", "hover_control": "highlight",
+                    "controls": [
+                        {"rest": {"type": "label", "text": "Rest"}},
+                        {"highlight": {"type": "label", "text": "$highlight"}}
+                    ]
+                }
+            }"#
+            .to_vec(),
+        )]],
+        ..Default::default()
+    });
+    presentation
+}
+
+#[test]
+fn action_menu_highlight_is_drawn_on_the_first_paint() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let mut presentation = highlight_presentation();
+    presentation.set_form_pointer(Some(UiPoint::new(1.0, 1.0).unwrap()));
+    let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
+        pack_harness::drawn_texts(&pack_harness::render(
+            presentation,
+            runtime,
+            [1280, 720],
+            1.0,
+        ))
+    };
+    assert_eq!(
+        draw(&mut presentation, &runtime),
+        ["First highlighted", "Rest"]
+    );
+    runtime.set_input_mode(semantic_input::InputMode::GamePad);
+    assert_eq!(
+        draw(&mut presentation, &runtime),
+        ["First highlighted", "Rest"]
+    );
+    runtime.set_input_mode(semantic_input::InputMode::Touch);
+    assert_eq!(draw(&mut presentation, &runtime), ["Rest", "Rest"]);
+}
+
+#[test]
+fn action_menu_highlight_does_not_hold_default_when_opened_under_pointer() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let mut presentation = highlight_presentation();
+    pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let frame = presentation.form_engine_frame(identity).unwrap().clone();
+    let second = frame.hits.iter().find(|hit| hit.name == "second").unwrap();
+    let cursor = UiPoint::new(
+        frame.origin[0] + (second.rect.x + second.rect.w / 2.0) as f32 * frame.scale,
+        frame.origin[1] + (second.rect.y + second.rect.h / 2.0) as f32 * frame.scale,
+    )
+    .unwrap();
+    let mut presentation = highlight_presentation();
+    presentation.set_form_pointer(Some(cursor));
+    let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    assert_eq!(
+        pack_harness::drawn_texts(&nodes),
+        ["Rest", "Second highlighted"]
+    );
+    assert!(drive(
+        &mut runtime,
+        &frame,
+        EngineInput {
+            press_shortcuts: Vec::new(),
+            touch: false,
+            cursor: Some(cursor),
+            keys: &[],
+            pointer: PointerButtons::default(),
+            pointer_edges: Vec::new(),
+            wheel: Vec::new(),
+            typed: Vec::new(),
+            menu_cancel: None,
+            now: 0.0,
+            animator: None,
+        },
+    ));
+    assert_eq!(
+        runtime.server_forms().engine().view.focused.as_deref(),
+        Some(second.key.as_str())
+    );
+    let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    assert_eq!(
+        pack_harness::drawn_texts(&nodes),
+        ["Rest", "Second highlighted"]
+    );
+}
+
 /// Arrow keys move the hover look away from a resting pointer, and it stays with keyboard focus
 /// until the pointer moves, so a mouse left over a button cannot pull it back every frame.
 #[test]

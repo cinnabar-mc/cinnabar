@@ -200,6 +200,11 @@ pub(crate) fn prepare_ui_runtime(
         hand.clear();
         return;
     };
+    presentation.bypass_change_detection().set_form_pointer(
+        window
+            .cursor_position()
+            .and_then(|point| ui::UiPoint::new(point.x, point.y).ok()),
+    );
     let physical_size = [window.physical_width(), window.physical_height()];
     if physical_size.contains(&0) {
         hand.clear();
