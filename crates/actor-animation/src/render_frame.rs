@@ -150,6 +150,8 @@ pub struct ActorRenderFrame<'a> {
     remaining_ops: usize,
     /// One sample per actor, shared by every consumer of the frame.
     sampled_layers: HashMap<u64, Option<SharedRenderLayers<'a>>>,
+    /// Controller-only samples must never answer a request for native bones.
+    java_layers: HashMap<u64, Option<SharedRenderLayers<'a>>>,
     /// Absent when every actor samples exactly.
     pacing: Option<schedule::lod::Pacing>,
 }
@@ -175,6 +177,7 @@ impl<'a> ActorRenderFrame<'a> {
             },
             remaining_ops: MAX_MOLANG_OPS_PER_RENDER_FRAME,
             sampled_layers: HashMap::new(),
+            java_layers: HashMap::new(),
             pacing: None,
         }
     }
@@ -182,6 +185,11 @@ impl<'a> ActorRenderFrame<'a> {
     /// Makes room for `actors` samples, so sampling them does not regrow the frame's map.
     pub fn reserve_layers(&mut self, actors: usize) {
         self.sampled_layers.reserve(actors);
+    }
+
+    /// Reserves the controller samples for a frame of Java players.
+    pub fn reserve_java_layers(&mut self, players: usize) {
+        self.java_layers.reserve(players);
     }
 
     fn samples_rig_scale(&self, runtime_id: u64) -> bool {
@@ -346,9 +354,15 @@ impl<'a> ActorRenderFrame<'a> {
         &mut self,
         mut rig: ActorRigSnapshot<'rig>,
     ) -> ActorRigSnapshot<'rig> {
-        if (rig.held_item_scale.is_some() || rig.visibility.hide_held_items.is_some())
-            && let Some(layers) = self.cached_layers(rig.actor.runtime_id)
-        {
+        if rig.held_item_scale.is_none() && rig.visibility.hide_held_items.is_none() {
+            return rig;
+        }
+        let id = rig.actor.runtime_id;
+        let layers = match self.java_layers.get(&id) {
+            Some(sample) => sample.as_ref(),
+            None => self.cached_layers(id),
+        };
+        if let Some(layers) = layers {
             rig.held_item_scale = layers.held_item_scale;
             rig.visibility = layers.visibility;
         }
@@ -397,6 +411,29 @@ impl<'a> ActorRenderFrame<'a> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_remaining_ops(&mut self, ops: usize) {
         self.remaining_ops = ops;
+    }
+
+    /// Returns controller styling and equipment properties when Java supplied all player poses.
+    /// A full sample already taken during admission also supplies these values.
+    pub fn java_layers(&mut self, runtime_id: u64) -> Option<SharedRenderLayers<'a>> {
+        if let Some(layers) = self
+            .sampled_layers
+            .get(&runtime_id)
+            .or_else(|| self.java_layers.get(&runtime_id))
+        {
+            return layers.clone();
+        }
+        let request = self.pace(runtime_id, layers::Request::Java);
+        let layers = Self::sample(
+            self.store,
+            self.actors,
+            (self.camera_rotation, self.camera_position, self.alpha),
+            runtime_id,
+            &mut self.remaining_ops,
+            request,
+        );
+        self.java_layers.insert(runtime_id, layers.clone());
+        layers
     }
 
     /// Samples the native body and its persona skeletons once under the same frame budget; every

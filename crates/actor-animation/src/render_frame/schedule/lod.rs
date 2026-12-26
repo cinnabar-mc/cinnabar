@@ -120,6 +120,7 @@ pub(in super::super) struct Pacing {
 pub(in super::super) struct Paced {
     frame: u64,
     state: u64,
+    java: bool,
 }
 
 impl ActorRenderFrame<'_> {
@@ -181,15 +182,22 @@ impl ActorRenderFrame<'_> {
             || frame.samples_rig_scale(actor)
             || layers_follow_frame(store, state, frame, actor)
         {
-            return layers::Request::Layers;
+            return if request == layers::Request::Java {
+                request
+            } else {
+                layers::Request::Layers
+            };
         }
         let drawn = Paced {
+            java: request == layers::Request::Java,
             frame: pacing.lod.frame,
             state: pose_state(actor, state, context),
         };
         let last = frame.cache.lock().unwrap().paced.replace(drawn);
         let woken = last.is_none_or(|last| {
-            last.state != drawn.state || last.frame.wrapping_add(1) < drawn.frame
+            last.java != drawn.java
+                || last.state != drawn.state
+                || last.frame.wrapping_add(1) < drawn.frame
         });
         let subject = subject(actor, state, context, self.camera_position, pacing.forward);
         let tier = pacing.lod.tier(subject, &pacing.work);
@@ -200,7 +208,11 @@ impl ActorRenderFrame<'_> {
         }
         if !woken && !tier.due(id, drawn.frame) {
             pacing.work.held += 1;
-            return layers::Request::Held;
+            return if drawn.java {
+                layers::Request::HeldJava
+            } else {
+                layers::Request::Held
+            };
         }
         match request {
             layers::Request::Remote(_) if subject.urgent => layers::Request::Layers,

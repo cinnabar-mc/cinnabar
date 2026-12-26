@@ -389,13 +389,26 @@ impl ActorAnimationStore {
 
     /// The rig's [`PresentationRevision`], without building its snapshot.
     pub fn presentation_revision(&self, runtime_id: u64) -> Option<PresentationRevision> {
-        let lifetime = self.runtime_to_lifetime.get(&runtime_id)?;
-        let state = self.rigs.get(lifetime)?;
-        Some(PresentationRevision::new(
-            *lifetime,
+        Some(self.rig_with_revision(runtime_id)?.1)
+    }
+
+    /// Resolves a rig and its cache identity with a single store lookup.
+    pub(super) fn rig_with_revision(
+        &self,
+        runtime_id: u64,
+    ) -> Option<(&ActorRigState, PresentationRevision)> {
+        let lifetime = *self.runtime_to_lifetime.get(&runtime_id)?;
+        let state = self.rigs.get(&lifetime)?;
+        Some((state, self.revision(lifetime, state)))
+    }
+
+    /// Both catalog changes and rig changes invalidate a presentation.
+    fn revision(&self, actor: ActorLifetimeId, state: &ActorRigState) -> PresentationRevision {
+        PresentationRevision::new(
+            actor,
             self.catalog_revision.0,
             state.presentation_revision.0,
-        ))
+        )
     }
 
     pub fn get(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
@@ -569,11 +582,7 @@ impl ActorAnimationStore {
             ),
             java: state.java.motion,
             java_equipped: state.java.equipped(),
-            presentation_revision: PresentationRevision::new(
-                actor,
-                self.catalog_revision.0,
-                state.presentation_revision.0,
-            ),
+            presentation_revision: self.revision(actor, state),
         })
     }
 

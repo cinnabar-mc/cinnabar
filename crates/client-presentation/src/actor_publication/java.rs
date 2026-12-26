@@ -8,7 +8,7 @@ use bevy::math::Vec3;
 use chunk_pipeline::WorldStream;
 use client_world::ActorSnapshot;
 use render_model::{
-    RenderBoneTransform, STANDARD_BIPED_BONES as PART_BONES,
+    BipedBones, RenderBoneTransform,
     java_animation::{
         self as java, JavaBiped, JavaBipedInput, JavaCapeInput, JavaHand, JavaUse, is_java_sword,
     },
@@ -131,20 +131,20 @@ fn use_clock(
 /// Model-space targets for `parts` of `pose` on a skeleton, by pose index. A `partial`
 /// skeleton (a skin layer) skips parts it lacks; otherwise a missing part yields `None`.
 fn targets(
-    names: &[Box<str>],
+    indices: &BipedBones,
     rest: &[BoneTransform],
     pose: &JavaBiped,
     parts: &[usize],
     partial: bool,
 ) -> Option<Vec<Option<BoneTransform>>> {
     let mut targets = Vec::new();
-    targets_into(names, rest, pose, parts, partial, &mut targets)?;
+    targets_into(indices, rest, pose, parts, partial, &mut targets)?;
     Some(targets)
 }
 
 /// [`targets`] written into `targets`, which is cleared first.
 fn targets_into(
-    names: &[Box<str>],
+    indices: &BipedBones,
     rest: &[BoneTransform],
     pose: &JavaBiped,
     parts: &[usize],
@@ -155,10 +155,7 @@ fn targets_into(
     targets.resize(rest.len(), None);
     let all = pose.parts();
     for &part in parts {
-        let found = names
-            .iter()
-            .position(|name| name.eq_ignore_ascii_case(PART_BONES[part]));
-        let index = match found {
+        let index = match indices.0[part] {
             Some(index) => index,
             None if partial => continue,
             None => return None,
@@ -175,6 +172,14 @@ fn targets_into(
     Some(())
 }
 
+/// Diagnostic rigs may lack the bindings prepared with ordinary geometry.
+fn biped_bones(rig: &ActorRigSnapshot<'_>) -> BipedBones {
+    rig.attachments.map_or_else(
+        || BipedBones::new(rig.bone_names),
+        |bindings| bindings.biped,
+    )
+}
+
 fn retargeted(
     stream: &WorldStream,
     rig: &ActorRigSnapshot<'_>,
@@ -182,7 +187,7 @@ fn retargeted(
     parts: &[usize],
     alpha: f32,
 ) -> Option<Arc<[RenderBoneTransform]>> {
-    let targets = targets(rig.bone_names, rig.rest, pose, parts, false)?;
+    let targets = targets(&biped_bones(rig), rig.rest, pose, parts, false)?;
     convert_bones(&stream.authority().actor_retargeted_pose(
         rig.actor.runtime_id,
         alpha,
@@ -214,7 +219,7 @@ impl PoseScratch {
         alpha: f32,
     ) -> Option<Arc<[RenderBoneTransform]>> {
         targets_into(
-            rig.bone_names,
+            &biped_bones(rig),
             rig.rest,
             pose,
             parts,
@@ -239,9 +244,10 @@ pub(super) struct ThirdPerson<'a> {
     pub(super) posed: Posed,
 }
 
-/// What later layers of a player Java posed this frame read.
+/// Only players whose Java body was published have an entry this frame.
+pub(super) type PosedPlayers = bevy::platform::collections::HashMap<u64, Posed>;
+
 pub(super) struct Posed {
-    runtime_id: u64,
     pub(super) skin_layers: Vec<SkinRenderLayer>,
     pub(super) cape: JavaCapeInput,
 }
@@ -285,7 +291,7 @@ pub(super) fn third_person<'a>(
         stream.authority().actor_retargeted_layers(
             actor.runtime_id,
             alpha,
-            |names, rest, targets| targets_into(names, rest, &pose, &parts, true, targets),
+            |indices, rest, targets| targets_into(indices, rest, &pose, &parts, true, targets),
             &mut scratch.retarget,
         )?
     };
@@ -302,17 +308,8 @@ pub(super) fn third_person<'a>(
     Some(ThirdPerson {
         rig: java_rig,
         bones,
-        posed: Posed {
-            runtime_id: actor.runtime_id,
-            skin_layers,
-            cape,
-        },
+        posed: Posed { skin_layers, cape },
     })
-}
-
-/// The player Java posed this frame, if it was.
-pub(super) fn posed(posed: &[Posed], runtime_id: u64) -> Option<&Posed> {
-    posed.iter().find(|posed| posed.runtime_id == runtime_id)
 }
 
 /// Replaces the presentation's pose with Java's and lifts it as Java draws players.

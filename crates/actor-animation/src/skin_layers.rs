@@ -26,6 +26,7 @@ pub(super) struct SkinLayerSkeleton {
     pub(super) mesh: Option<render_model::ActorRigGeometry>,
     pub(super) bones: Vec<RuntimeBone>,
     pub(super) names: Vec<Box<str>>,
+    pub(super) biped: render_model::BipedBones,
     body_indices: Vec<Option<u32>>,
     uses_body: bool,
     pub(super) rest: Arc<[BoneTransform]>,
@@ -48,16 +49,13 @@ impl SkinLayerSkeleton {
     /// Composes one body's named animation endpoint on this persona skeleton.
     fn compose(
         &self,
-        body_names: &[Box<str>],
+        drivers: &[Option<usize>],
         local: &[LocalDelta],
     ) -> Option<Arc<[BoneTransform]>> {
-        let local = self
-            .names
+        let local = drivers
             .iter()
-            .map(|name| {
-                body_names
-                    .iter()
-                    .position(|driver| driver == name)
+            .map(|driver| {
+                driver
                     .and_then(|index| local.get(index).copied())
                     .unwrap_or_default()
             })
@@ -95,6 +93,7 @@ pub(super) fn parse(
             let rest = compose_pose(&bones, &[])?.into();
             Some(SkinLayerSkeleton {
                 uses_body,
+                biped: render_model::BipedBones::new(&names),
                 body_indices: names
                     .iter()
                     .map(|name| {
@@ -188,10 +187,11 @@ pub(super) fn evaluate(
     skin.prepared
         .layers
         .iter()
-        .filter_map(|layer| {
-            let current = layer.compose(state.animated_skeleton().1, local)?;
+        .zip(&skin.layer_drivers)
+        .filter_map(|(layer, drivers)| {
+            let current = layer.compose(drivers, local)?;
             let previous = match previous {
-                Some(local) => layer.compose(state.animated_skeleton().1, local)?,
+                Some(local) => layer.compose(drivers, local)?,
                 None => Arc::clone(&current),
             };
             let (hidden_bones, uv_anim) = metadata(layer, evaluator, render, blinking);

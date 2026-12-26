@@ -154,18 +154,22 @@ fn third_person_keeps_authored_pack_poses_and_accepts_uploaded_skin_geometry() {
         rig: actor_animation::EntityRigId(assets::PACK_RIG_ID_BASE),
         ..rig
     };
-    assert!(
-        third_person(
-            &stream,
-            &authored,
-            actor,
-            None,
-            true,
-            0.5,
-            &mut PoseScratch::default()
-        )
-        .is_none()
-    );
+    let mut native_posture = rig;
+    native_posture.java.vanilla_posture = true;
+    for fallback in [authored, native_posture] {
+        assert!(
+            third_person(
+                &stream,
+                &fallback,
+                actor,
+                None,
+                true,
+                0.5,
+                &mut PoseScratch::default()
+            )
+            .is_none()
+        );
+    }
 }
 
 #[test]
@@ -620,7 +624,7 @@ fn bow_frames_follow_java_draw_thresholds() {
 /// A head-only skin layer takes the head target and skips the parts it lacks.
 #[test]
 fn partial_layers_skip_missing_parts() {
-    let names = [Box::from("head")];
+    let indices = BipedBones::new(&[Box::from("head")]);
     let rest = [BoneTransform {
         rotation: [0.0, 0.0, 0.0, 1.0],
         translation_scale: [0.0, 24.0, 0.0, 1.0],
@@ -628,8 +632,8 @@ fn partial_layers_skip_missing_parts() {
     }];
     let pose = java::java_biped(&JavaBipedInput::default());
     let parts = [0, 1, 2, 3, 4, 5];
-    assert!(targets(&names, &rest, &pose, &parts, true).unwrap()[0].is_some());
-    assert!(targets(&names, &rest, &pose, &parts, false).is_none());
+    assert!(targets(&indices, &rest, &pose, &parts, true).unwrap()[0].is_some());
+    assert!(targets(&indices, &rest, &pose, &parts, false).is_none());
 }
 
 /// Builds a sprite stack for the hand transition tests.
@@ -820,6 +824,104 @@ fn world_bits(pose: &[BoneTransform]) -> Vec<u32> {
     }))
 }
 
+/// Resolves parts by the original per-frame name search, independent of the prepared indices.
+fn scanned_bones(names: &[Box<str>]) -> BipedBones {
+    BipedBones(render_model::STANDARD_BIPED_BONES.map(|part| {
+        names
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(part))
+    }))
+}
+
+#[test]
+fn cached_targets_match_name_search_for_reordered_bones_and_held_items() {
+    let mut stream = head_stream();
+    let mut feed = uploaded_skin_feed(false);
+    let protocol::PlayerSkin::Standard(skin) = &mut feed.skin else {
+        unreachable!()
+    };
+    let source = Arc::make_mut(skin.geometry.as_mut().unwrap());
+    let mut model: serde_json::Value = serde_json::from_str(&source.geometry_data).unwrap();
+    let bones = model["minecraft:geometry"][0]["bones"]
+        .as_array_mut()
+        .unwrap();
+    bones.reverse();
+    bones.push(serde_json::json!({"name":"rightitem","parent":"rightarm","pivot":[4,12,-1]}));
+    source.geometry_data = model.to_string().into();
+    stream.sync_local_player_pose(&feed);
+    stream.prepare_actor_appearance_fixture();
+    stream.advance_actor_interpolation_frame(1);
+    let rig = stream.authority().actor_rig(1).unwrap();
+    assert!(rig.skin_geometry.is_some());
+    assert!(rig.attachments.is_some());
+    assert!(
+        rig.bone_names
+            .iter()
+            .any(|name| name.as_ref() == "rightitem")
+    );
+    let indices = scanned_bones(rig.bone_names);
+    let parts = [0, 1, 2, 3, 4, 5];
+    let mut scratch = PoseScratch::default();
+    let idle = JavaBipedInput::default();
+    let walk = JavaBipedInput {
+        limb_swing: 2.6,
+        limb_amount: 0.4,
+        ..idle
+    };
+    for input in [
+        idle,
+        walk,
+        JavaBipedInput {
+            limb_swing: 5.2,
+            limb_amount: 1.0,
+            ..walk
+        },
+        JavaBipedInput {
+            swing: 0.47,
+            held_right: 1,
+            ..walk
+        },
+        JavaBipedInput {
+            sneaking: true,
+            ..walk
+        },
+        JavaBipedInput {
+            held_right: 3,
+            ..walk
+        },
+        JavaBipedInput {
+            riding: true,
+            held_right: 1,
+            ..idle
+        },
+        JavaBipedInput {
+            aimed_bow: true,
+            held_right: 1,
+            head_yaw: -64.0,
+            head_pitch: 20.0,
+            ..idle
+        },
+    ] {
+        let pose = java::java_biped(&input);
+        let targets = targets(&indices, rig.rest, &pose, &parts, false).unwrap();
+        for alpha in [0.0, 0.37, 1.0] {
+            scratch.begin_frame();
+            let reference = stream
+                .authority()
+                .actor_retargeted_pose(1, alpha, &targets)
+                .unwrap();
+            let actual = scratch
+                .retargeted(&stream, &rig, &pose, &parts, alpha)
+                .unwrap();
+            assert_eq!(
+                render_bits(&actual),
+                render_bits(&convert_bones(&reference).unwrap()),
+                "{input:?} at {alpha}"
+            );
+        }
+    }
+}
+
 /// The Java pose and persona layers published through retained tick transforms equal a fresh
 /// retarget of the same frame, bit for bit, across ticks that move and turn the player.
 #[test]
@@ -855,7 +957,17 @@ fn retained_java_poses_match_fresh_retargeting_across_ticks() {
                 .actor_retargeted_layers(
                     1,
                     alpha,
-                    |names, rest, targets| targets_into(names, rest, &pose, &parts, true, targets),
+                    |_, rest, targets| {
+                        // This fixture's face uses the uploaded body's skeleton.
+                        targets_into(
+                            &scanned_bones(rig.bone_names),
+                            rest,
+                            &pose,
+                            &parts,
+                            true,
+                            targets,
+                        )
+                    },
                     &mut actor_animation::JavaRetargetCache::default(),
                 )
                 .unwrap();

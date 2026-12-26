@@ -60,6 +60,18 @@ pub(crate) fn add_layer_geometry(
     compiled
 }
 
+/// Java replaces both bone endpoints and keeps every controller and equipment property.
+fn assert_java_style(native: &ActorRenderLayers<'_>, java: &ActorRenderLayers<'_>) {
+    let mut style = native.render.to_vec();
+    for layer in &mut style {
+        layer.previous_pose = Arc::from([]);
+        layer.pose = Arc::from([]);
+    }
+    assert_eq!(&*java.render, style.as_slice());
+    assert_eq!(java.visibility, native.visibility);
+    assert_eq!(java.held_item_scale, native.held_item_scale);
+}
+
 /// Captures only authored VM/controller/clock state that render evaluation must not commit.
 fn authored_state(store: &ActorAnimationStore) -> String {
     let state = store.rigs.values().next().unwrap();

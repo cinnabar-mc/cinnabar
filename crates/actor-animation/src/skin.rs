@@ -35,6 +35,7 @@ pub(super) struct SkinSkeleton {
     /// Animation slot each skin bone takes: the default-rig bone of the same name, or the
     /// skin-only slot appended after the rig in `animated`.
     driver: Vec<Option<usize>>,
+    pub(super) layer_drivers: Vec<Box<[Option<usize>]>>,
     /// The default rig followed by the skin's own bones, when the skin adds any.
     animated: Option<AnimatedSkeleton>,
     /// Geometry binding `driver` was matched against.
@@ -131,6 +132,8 @@ impl ActorRigState {
             (skeleton.driver, skeleton.animated) =
                 drivers(&skeleton.prepared, &self.bones, bone_names);
             skeleton.driver_binding = binding;
+            skeleton.layer_drivers =
+                layer_drivers(&skeleton.prepared, skeleton.animated.as_ref(), bone_names);
             self.rest_on_posed_skeleton();
         }
     }
@@ -273,6 +276,32 @@ fn drivers(
     )
 }
 
+/// A layer can name a base-rig bone that the uploaded body omits, or a skin-only bone.
+fn layer_drivers(
+    skin: &PreparedSkin,
+    animated: Option<&AnimatedSkeleton>,
+    rig_names: &[Box<str>],
+) -> Vec<Box<[Option<usize>]>> {
+    if skin.layers.is_empty() {
+        return Vec::new();
+    }
+    let names = animated.map_or(rig_names, |skeleton| skeleton.names.as_slice());
+    let mut indices = HashMap::<&str, usize>::with_capacity(names.len());
+    for (index, name) in names.iter().enumerate() {
+        indices.entry(name.as_ref()).or_insert(index);
+    }
+    skin.layers
+        .iter()
+        .map(|layer| {
+            layer
+                .names
+                .iter()
+                .map(|name| indices.get(name.as_ref()).copied())
+                .collect()
+        })
+        .collect()
+}
+
 /// Whether [`sync_skin`] would leave the rig untouched because it already wears `source`.
 fn syncs_unchanged(state: &ActorRigState, source: Option<&Arc<SkinGeometrySource>>) -> bool {
     match (&state.skin.model, source) {
@@ -346,6 +375,7 @@ pub(super) fn sync_skin(
                 SkinModel::Parsed(SkinSkeleton {
                     source: Arc::clone(source),
                     driver,
+                    layer_drivers: layer_drivers(&prepared, animated.as_ref(), &state.bone_names),
                     animated,
                     driver_binding: state.geometry_binding,
                     prepared,

@@ -15,6 +15,7 @@ pub(super) struct Key {
     /// Burning state and fire clock, while the fire tint shows.
     fire: Option<(bool, Option<u32>)>,
     skin: bool,
+    java: bool,
     skin_tick: Option<u64>,
 }
 
@@ -70,6 +71,7 @@ impl Key {
         motion: bool,
         swing: Option<f32>,
         skin: bool,
+        java: bool,
         revision: Option<(u64, PresentationRevision)>,
     ) -> Self {
         let context = evaluator.context;
@@ -106,6 +108,7 @@ impl Key {
                 .shows_fire()
                 .then(|| (evaluator.actor.is_on_fire(), evaluator.actor.on_fire_time())),
             skin,
+            java,
             skin_tick: (skin && !state.skin.layers.is_empty()).then_some(evaluator.life_tick),
         }
     }
@@ -143,13 +146,15 @@ impl Sample {
                 .iter()
                 .map(|clip| clip.clip)
                 .collect::<Vec<_>>();
-            let expressions = sampling::pose_expressions(
+            let animations = sampling::animation_expressions(
                 evaluator.assets,
                 state.rig_binding,
                 state.geometry_binding,
                 &state.controllers,
                 &clips,
             );
+            let expressions =
+                sampling::pose_expressions(evaluator.assets, state.rig_binding, animations);
             cache::Inputs::queries(evaluator.assets, expressions)
         };
         Self {
@@ -202,10 +207,11 @@ impl Sample {
         self.valid = false;
     }
 
-    /// This tick's last full sample, whatever its inputs read since.
-    pub(super) fn held(&self) -> Option<Arc<ActorRenderLayers<'static>>> {
+    /// A Java controller sample cannot supply a native pose, even on a held frame.
+    pub(super) fn held(&self, java: bool) -> Option<Arc<ActorRenderLayers<'static>>> {
         let output = self.output.as_ref()?;
-        (self.valid && self.key.is_some_and(|key| key.skin)).then(|| Arc::clone(&output.layers))
+        (self.valid && self.key.is_some_and(|key| key.skin || (java && key.java)))
+            .then(|| Arc::clone(&output.layers))
     }
 
     /// Only a superseded sample with no readers can lend its allocation to the next evaluation.

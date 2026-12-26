@@ -4,6 +4,9 @@ use super::*;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Request {
     Layers,
+    /// Java supplies both the body and its persona. Only controller output is consumed.
+    Java,
+    HeldJava,
     Visibility,
     Remote(u64),
     /// Samples now and keeps the result for the frames this actor skips.
@@ -112,9 +115,13 @@ impl ActorAnimationStore {
         }) else {
             return Some(completed());
         };
-        if request == Request::Held {
+        if matches!(request, Request::Held | Request::HeldJava) {
             let cache = frame.cache.lock().unwrap();
-            if let Some(held) = cache.retained.as_ref().and_then(retained::Sample::held) {
+            if let Some(held) = cache
+                .retained
+                .as_ref()
+                .and_then(|sample| sample.held(request == Request::HeldJava))
+            {
                 return Some(SharedRenderLayers(SharedSample::Owned(held)));
             }
             return Some(completed());
@@ -215,8 +222,22 @@ impl ActorAnimationStore {
             bone_names: state.posed_bone_names(),
             camera_read: Some(&camera_read),
         };
+        let allowance = FRAME_PASSES_PER_ACTOR * molang_tick_budget(assets, state.rig_binding);
+        let geometry = assets
+            .rig_geometries()
+            .get(state.geometry_binding)?
+            .geometry;
+        let java = request == Request::Java
+            && !state.pack
+            && matches!(actor.kind(), ActorKind::Player { .. })
+            && !state.java.motion.vanilla_posture
+            && !context.is_local_first_person
+            && !state.may_replace_geometry(geometry)
+            && *remaining_ops >= allowance
+            && frame.independent_pose(state.controllers.len());
+        let sample_skin = sample_skin && !java;
         let mut budget = EvalBudget {
-            actor_left: FRAME_PASSES_PER_ACTOR * molang_tick_budget(assets, state.rig_binding),
+            actor_left: allowance,
             world_left: remaining_ops,
             work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_FRAME,
             used: 0,
@@ -256,7 +277,7 @@ impl ActorAnimationStore {
         let reusable =
             revision.is_some() || !state.complete_spear_variables || layout.engine.spear.is_empty();
         // Skipped frames draw the last sample even where its inputs cannot prove it unchanged.
-        let keep = matches!(request, Request::Remote(_) | Request::Paced);
+        let keep = matches!(request, Request::Remote(_) | Request::Paced | Request::Java);
         let mut retained = if cache::enabled() && (reusable || keep) {
             Some(retained.get_or_insert_with(|| retained::Sample::new(&evaluator, state, frame)))
         } else {
@@ -270,6 +291,7 @@ impl ActorAnimationStore {
                 motion_changed,
                 swing,
                 sample_skin,
+                java,
                 revision,
             );
             if !reusable {
@@ -301,10 +323,6 @@ impl ActorAnimationStore {
         let body_swing_changed = frame.samples_swing_poses && swing_changed;
         // A dormant spear clip needs no camera replay. Alternate geometry can select its own
         // camera channels, so retain both live endpoints when a layer can replace the body.
-        let geometry = assets
-            .rig_geometries()
-            .get(state.geometry_binding)?
-            .geometry;
         let camera_pose = frame.samples_camera_poses()
             || (state.may_sample_camera
                 && (!ordinary_remote
@@ -315,7 +333,8 @@ impl ActorAnimationStore {
                         .as_ref()
                         .is_none_or(|plan| plan.camera_output)));
         let camera_resample = camera_pose && camera_inputs_changed;
-        let isolated_motion = frame.motion_poses.is_some()
+        let isolated_motion = !java
+            && frame.motion_poses.is_some()
             && (motion_changed || body_swing_changed || camera_resample);
         // Endpoints read their own tick's context unless the live camera replaces its view.
         let endpoint_contexts = (isolated_motion && camera_resample).then(|| {
@@ -379,7 +398,8 @@ impl ActorAnimationStore {
             .as_ref()
             .filter(|_| motion_changed)
             .and_then(|sampling| sampling.sampled_scale(rig, scale, state.scale));
-        let sampled_clips = if !isolated_motion
+        let sampled_clips = if !java
+            && !isolated_motion
             && (swing_changed
                 || (frame.motion.samples_camera_poses && pose_inputs_changed)
                 || (motion_changed
@@ -415,7 +435,9 @@ impl ActorAnimationStore {
         {
             return Some(fallback());
         }
-        let mut sampled_local = if let Some((_, current)) = endpoints.as_mut() {
+        let mut sampled_local = if java {
+            None
+        } else if let Some((_, current)) = endpoints.as_mut() {
             let Ok(local) = pose::sample_clips_reused(
                 &current.evaluator,
                 &mut current.variables,
@@ -825,5 +847,22 @@ impl ActorAnimationStore {
         } else {
             SharedRenderLayers::from(layers)
         })
+    }
+}
+
+impl FrameState {
+    /// Only replay-free motion can omit both endpoints. Scale and clip writes can reach layers.
+    fn independent_pose(&self, controllers: usize) -> bool {
+        self.selection_effects.is_empty()
+            && self.retained_pose_effects.is_empty()
+            && std::iter::once(&self.motion)
+                .chain(self.previous_motion.iter())
+                .all(|endpoint| {
+                    !endpoint.has_script_writes()
+                        && endpoint
+                            .sampling
+                            .as_ref()
+                            .is_some_and(|plan| plan.independent_pose(controllers))
+                })
     }
 }
