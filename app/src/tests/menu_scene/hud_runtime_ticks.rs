@@ -188,9 +188,12 @@ fn opaque_chest_repeats_across_doll_expiry_and_day_rollover() {
                 (
                     "ui/hud_screen.json".into(),
                     br##"{"namespace":"hud","hud_screen":{"type":"screen","render_only_when_topmost":false,
-                        "controls":[{"number_of_days_played_text":{"type":"label","localize":false,
-                            "text":"#number_of_days_played_text",
-                            "bindings":[{"binding_name":"#number_of_days_played_text"}]}}]}}"##.to_vec(),
+                        "controls":[
+                            {"days":{"type":"label","localize":false,"text":"#number_of_days_played_text",
+                                "bindings":[{"binding_name":"#number_of_days_played_text"}]}},
+                            {"doll":{"type":"custom","renderer":"hud_player_renderer","size":[15,15],
+                                "bindings":[{"binding_name":"#paper_doll_visible","binding_name_override":"#visible"}]}}
+                        ]}}"##.to_vec(),
                 ),
             ]],
             ..Default::default()
@@ -209,6 +212,7 @@ fn opaque_chest_repeats_across_doll_expiry_and_day_rollover() {
         });
     publish_frame(&mut world);
     assert!(scene_draws(&world, Scene::Hud));
+    assert!(paper_doll_drawn(&world));
     let container = ContainerIdentity::window(7);
     world.resource_scope(|world, mut player: Mut<PlayerRuntime>| {
         let mut runtime = world.resource_mut::<UiRuntimeResource>();
@@ -293,6 +297,7 @@ fn opaque_chest_repeats_across_doll_expiry_and_day_rollover() {
     });
     assert!(matches!(publish_frame(&mut world), UiPublication::Built(_)));
     assert!(scene_draws(&world, Scene::Hud));
+    assert!(!paper_doll_drawn(&world));
     assert!(
         world
             .resource::<UiPresentationResource>()
@@ -300,6 +305,15 @@ fn opaque_chest_repeats_across_doll_expiry_and_day_rollover() {
             .iter()
             .any(|node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "Days played: 1"))
     );
+}
+
+/// Checks whether the HUD paint emitted its paper doll control.
+fn paper_doll_drawn(world: &World) -> bool {
+    world
+        .resource::<UiPresentationResource>()
+        .hud_draw_nodes()
+        .iter()
+        .any(|node| matches!(&node.draw, json_ui::Draw::Custom { renderer, .. } if renderer == "hud_player_renderer"))
 }
 
 /// A topmost-only bed screen does not invalidate chat when the storm changes.
@@ -384,6 +398,9 @@ fn chat_repeats_when_a_covered_bed_sees_a_storm() {
             .bed_hits()
             .is_empty()
     );
+    let revision = world
+        .resource::<render_scene::UiRenderSceneResource>()
+        .revision;
     world.insert_resource(WeatherState::default());
     assert_eq!(
         publish_frame(&mut world),
@@ -394,6 +411,13 @@ fn chat_repeats_when_a_covered_bed_sees_a_storm() {
             .resource::<UiPresentationResource>()
             .hud_frame()
             .thunderstorm
+    );
+    assert_ne!(
+        world
+            .resource::<render_scene::UiRenderSceneResource>()
+            .revision,
+        revision,
+        "the visible bed changes with the storm"
     );
 }
 

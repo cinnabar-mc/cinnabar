@@ -33,7 +33,7 @@ pub trait MenuScene {
 impl UiPresentationRuntime {
     /// Whether the HUD can paint under the live pack and current scene stack.
     pub fn hud_scene_may_draw(
-        &self,
+        &mut self,
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
         menu: Option<&dyn MenuScene>,
@@ -45,14 +45,17 @@ impl UiPresentationRuntime {
         if !self.server_ui_pack_is_current(runtime.server_ui()) {
             return true;
         }
-        self.scene_draws(player, runtime, menu, Scene::Hud)
-            && (!runtime.chat_focused()
-                || engine
-                    .scene_settings(
-                        Reference::HudHudScreen.as_str(),
-                        &self.hud_screen_context(engine.context()),
-                    )
-                    .renders(false))
+        if !self.scene_draws(player, runtime, menu, Scene::Hud) {
+            return false;
+        }
+        if !runtime.chat_focused() {
+            return true;
+        }
+        let placement = self.hud_placement();
+        let context = self.screens.hud.context(engine.context(), placement);
+        engine
+            .scene_settings(Reference::HudHudScreen.as_str(), &context)
+            .renders(false)
     }
 
     /// Whether the bed scene takes part in this frame's full paint pass.

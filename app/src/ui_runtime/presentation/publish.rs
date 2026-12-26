@@ -525,13 +525,13 @@ pub(crate) fn prepare_ui_runtime(
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_chat_settings_snapshot(settings_snapshot)
     });
-    let hud_scene_visible = |view: &UiPresentationRuntime, runtime: &UiRuntime| {
+    let hud_scene_visible = |view: &mut UiPresentationRuntime, runtime: &UiRuntime| {
         gameplay_hud_enabled && view.hud_scene_may_draw(&player_runtime, runtime, menu)
     };
     let other_preview = runtime.inventory_open() || menu_visible || runtime.emotes().is_open();
     let doll_changed = requested != was_requested;
     let hud_visible = (doll_changed || (hud_doll && !other_preview))
-        && hud_scene_visible(&presentation, &runtime);
+        && hud_scene_visible(presentation.bypass_change_detection(), &runtime);
     if doll_changed && hud_visible {
         presentation.set_changed();
     }
@@ -555,6 +555,7 @@ pub(crate) fn prepare_ui_runtime(
     // position changes with every block walked, so it is sampled only while its line may show.
     let shows_position =
         runtime.gameplay_hud().show_coordinates() || presentation.hud_frame().holding_filled_map;
+    let world_text_visible = gameplay_hud_enabled && runtime.local_player_alive() != Some(false);
     let player_block = local_frame
         .snapshot()
         .filter(|_| shows_position)
@@ -614,14 +615,16 @@ pub(crate) fn prepare_ui_runtime(
         // itself checks whether the vignette still draws alike under it.
         frame.ambient_brightness =
             ambient_brightness.or(frame.ambient_brightness.filter(|_| in_world));
-        let changed = store(&mut frame.hotbar_cooldowns, hotbar_cooldowns)
+        let changed = (player_block_changed && world_text_visible)
+            | store(&mut frame.hotbar_cooldowns, hotbar_cooldowns)
             | store(&mut frame.locator_view, locator_view)
             | store(&mut frame.death_screen, death_screen)
             | store(&mut frame.dimension, dimension)
             | store(&mut frame.hand_rig_active, hand_rig.hand_is_active());
         changed
-            || ((player_block_changed || day_changed && runtime.gameplay_hud().show_days_played())
-                && runtime.local_player_alive() != Some(false)
+            || (day_changed
+                && world_text_visible
+                && runtime.gameplay_hud().show_days_played()
                 && hud_scene_visible(presentation, &runtime))
             || (weather_changed
                 && runtime.local_sleeping()

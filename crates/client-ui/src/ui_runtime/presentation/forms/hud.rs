@@ -11,7 +11,9 @@ use ui_engine::{
     engine::screen::{CustomRenderer, PaintFrame},
     text_metrics::TextMetrics,
 };
-use ui_screens::{hud::HudInput, hud_renderers::vignette::VignetteLight};
+use ui_screens::{
+    hud::HudInput, hud_placement::HudPlacement, hud_renderers::vignette::VignetteLight,
+};
 
 use super::super::{UiPresentationError, UiPresentationRuntime, hud_layout};
 use super::preview_renderer::PreviewRenderer;
@@ -66,13 +68,10 @@ pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BT
 }
 
 impl UiPresentationRuntime {
-    /// Resolves the HUD's settings and controls under the same placement.
-    pub(super) fn hud_screen_context(&self, base: &json_ui::Context) -> json_ui::Context {
-        self.screens.hud.context(
-            base,
-            ui_screens::hud_placement::HudPlacement::from_settings(self.gameplay_settings())
-                .with_touch_hotbar(self.screens.touch.enabled()),
-        )
+    /// Selects the same placement for HUD visibility and paint.
+    pub(super) fn hud_placement(&self) -> HudPlacement {
+        HudPlacement::from_settings(self.gameplay_settings())
+            .with_touch_hotbar(self.screens.touch.enabled())
     }
 
     /// Hides this frame's crosshair, painted as `nodes`, where the HUD just painted a pack
@@ -122,7 +121,8 @@ impl UiPresentationRuntime {
             return Ok(true);
         }
         let hidden = self.screens.mod_ui.hidden_hud_elements();
-        let context = self.hud_screen_context(renderer.context());
+        let placement = self.hud_placement();
+        let context = self.screens.hud.context(renderer.context(), placement);
         let reference = if crosshair {
             Reference::HudCrosshairHudCrosshairScreen.as_str()
         } else {
