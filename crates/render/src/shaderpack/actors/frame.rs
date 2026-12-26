@@ -7,7 +7,7 @@ use wgpu::{CommandEncoder, Device, Queue, TextureView};
 
 use super::ActorSources;
 use super::skin::{self, SKIN_PARAMS_BYTES, SKIN_WORKGROUP_SIZE, SkinJob, SkinParams};
-use super::view::{Dispatch, NeutralTextures, Slot, ViewActors};
+use super::view::{BindingKey, Dispatch, NeutralTextures, Slot, ViewActors};
 use crate::shaderpack::draws::DrawKind;
 use crate::shaderpack::frame_geometry::ActiveGeometryPass;
 use crate::shaderpack::geometry::{CONSTANT_VERTEX_BUFFER, GEOMETRY_VERTEX_BUFFER};
@@ -19,21 +19,36 @@ use crate::shaderpack::targets::{
 /// Compute dispatch dimension limit.
 pub(super) const MAX_WORKGROUPS: u32 = 65_535;
 
+/// Per-view storage for matching this frame's requests to existing draw slots.
+#[derive(Default)]
+pub(super) struct SlotScratch {
+    pending: HashMap<(DrawKind, BindingKey), u32>,
+    free: HashMap<DrawKind, Vec<u32>>,
+    next: HashMap<DrawKind, u32>,
+}
+
 /// Reserves matching bindings before recycling slots. Duplicates need distinct uniform copies.
-pub(super) fn assign_slots<K: Copy + Eq + std::hash::Hash>(
-    requests: impl Iterator<Item = (DrawKind, Option<K>)>,
-    held: impl Iterator<Item = (DrawKind, u32, Option<K>)>,
+pub(super) fn assign_slots(
+    requests: impl Iterator<Item = (DrawKind, Option<BindingKey>)>,
+    held: impl Iterator<Item = (DrawKind, u32, Option<BindingKey>)>,
     assigned: &mut Vec<u32>,
+    scratch: &mut SlotScratch,
 ) {
-    // While matching, each entry links to the previous request for this artwork.
-    let mut pending = HashMap::new();
+    let SlotScratch {
+        pending,
+        free,
+        next,
+    } = scratch;
+    next.clear();
+    for slots in free.values_mut() {
+        slots.clear();
+    }
     assigned.clear();
+    // While matching, each entry links to the previous request for this artwork.
     for (kind, key) in requests {
         let previous = key.and_then(|key| pending.insert((kind, key), assigned.len() as u32));
         assigned.push(previous.unwrap_or(u32::MAX));
     }
-    let mut free = HashMap::<DrawKind, Vec<u32>>::new();
-    let mut next = HashMap::<DrawKind, u32>::new();
     for (kind, slot, key) in held {
         next.insert(kind, slot + 1);
         if let Some(head) = key.and_then(|key| pending.get_mut(&(kind, key)))
@@ -44,7 +59,7 @@ pub(super) fn assign_slots<K: Copy + Eq + std::hash::Hash>(
             free.entry(kind).or_default().push(slot);
         }
     }
-    for ((kind, _), mut head) in pending {
+    for ((kind, _), mut head) in pending.drain() {
         while head != u32::MAX {
             let slot = free.get_mut(&kind).and_then(Vec::pop).unwrap_or_else(|| {
                 let next = next.entry(kind).or_default();
@@ -132,6 +147,7 @@ pub(crate) fn prepare(
                 .map(move |(index, slot)| (kind, index as u32, slot.texture))
         }),
         &mut actors.slot_of,
+        &mut actors.slot_scratch,
     );
     for (draw, &slot_index) in actors.draws.iter().zip(&actors.slot_of) {
         let Some(view) = actors.views.get(&draw.texture) else {

@@ -168,6 +168,36 @@ mod tests {
     use shaderpack::ProgramGroup;
 
     #[test]
+    fn quad_positions_after_texcoords_allow_load_skipping_and_exchange() {
+        use crate::shaderpack::plan::{exchange_swap_back, plan_frame};
+
+        for position in [
+            "ftransform()",
+            "vec4(gl_Vertex.xy * 2.0 - 1.0, 0, 1)",
+            "vec4(gl_Vertex.xy * 2.0 - 1.0, 0.0, 1.0)",
+        ] {
+            let vertex = format!(
+                "#version 120\nvarying vec2 texcoord;\nvoid main(void) {{
+                    texcoord = gl_MultiTexCoord0.xy;
+                    gl_Position = {position};
+                }}"
+            );
+            let fragment = "#version 120\n/* DRAWBUFFERS:1 */\nvarying vec2 texcoord;
+                void main() { gl_FragData[0] = vec4(texcoord, 0.0, 1.0); }";
+            let pack = shaderpack::ShaderPack::new(shaderpack::PackSource::from_files([
+                ("composite.vsh", vertex.as_str()),
+                ("composite.fsh", fragment),
+            ]));
+            let translation = pack.translate(&Default::default());
+            let (_, plans) = super::super::runnable_programs(&translation).unwrap();
+            let mut frame = plan_frame(&plans, &translation.properties.flips).unwrap();
+            exchange_swap_back(&mut frame, &plans, &[]).unwrap();
+            assert_eq!(frame.post[0].full_write, 1 << 1, "{position}");
+            assert_eq!(frame.exchange, [1], "{position}");
+        }
+    }
+
+    #[test]
     fn storage_sizes_reject_alignment_overflow() {
         let properties = format!("bufferObject.0={}\n", u64::MAX);
         let pack = shaderpack::ShaderPack::new(shaderpack::PackSource::from_files([

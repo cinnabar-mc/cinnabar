@@ -1,18 +1,88 @@
 //! Token-level rewrites of compatibility-profile and GLSL 1.20 constructs.
 
-use super::TransformError;
 use super::items::{
     binding_uses, func_params, matching, parse_decl, size_unsized_arrays, split_args, split_items,
     struct_body_end,
 };
 use super::local_constants::fold_array_sizes;
+use super::{GL_CLIP_TO_WGPU, TransformError, declare};
+use crate::compile::CompiledStage;
 use crate::programs::StageKind;
 use crate::token::{Tok, TokKind, id, int, lex, p};
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
 /// Legacy clip transform using the host's model-view and projection matrices.
-pub(super) const FTRANSFORM: &str = "(iris_ProjMat * (iris_ModelViewMat * iris_Vertex))";
+const FTRANSFORM: &str = "(iris_ProjMat * (iris_ModelViewMat * iris_Vertex))";
+
+impl CompiledStage {
+    /// Recognizes an unconditional full-screen position followed by the generated clip conversion.
+    /// The host supplies the unit quad, identity model-view and unit orthographic projection.
+    pub fn standard_quad_position(&self) -> bool {
+        if self.stage != StageKind::Vertex
+            || self.glsl.contains("gl_ClipDistance")
+            || self.glsl.contains("gl_CullDistance")
+        {
+            return false;
+        }
+        let Some((before, after)) = self.glsl.split_once("gl_Position") else {
+            return false;
+        };
+        let Some((_, setup)) = before.rsplit_once("void iris_user_main(") else {
+            return false;
+        };
+        let Some((params, setup)) = setup.split_once('{') else {
+            return false;
+        };
+        let setup = setup.trim_end();
+        if !matches!(params.trim(), ")" | "void)")
+            || !(setup.is_empty() || setup.ends_with(';'))
+            || setup.contains(['{', '}'])
+            || setup
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| matches!(word, "if" | "for" | "while" | "do" | "switch" | "return"))
+        {
+            return false;
+        }
+        let compact = |text: &str| text.split_whitespace().collect::<String>();
+        let unpack = declare::position_unpack("iris_float_iris_Vertex", "vec4");
+        let tail = compact(&format!(
+            "void main() {{ iris_Vertex = {unpack}; iris_user_main(); {GL_CLIP_TO_WGPU} }}"
+        ));
+        let after = compact(after);
+        let Some(body) = after.strip_suffix(&tail) else {
+            return false;
+        };
+        !body.contains("gl_Position")
+            && (body.starts_with(&format!("={};", compact(FTRANSFORM)))
+                || body.starts_with("=vec4(iris_Vertex.xy*2.0-1.0,0,1);")
+                || body.starts_with("=vec4(iris_Vertex.xy*2.0-1.0,0.0,1.0);"))
+            && self.uses_quad_inputs()
+    }
+
+    /// Rejects local shadows and writes to the unpacked vertex, including through helpers.
+    fn uses_quad_inputs(&self) -> bool {
+        let Some((main, function)) =
+            self.module.functions.iter().find(|(_, f)| {
+                f.name.as_deref() == Some("iris_user_main") && f.arguments.is_empty()
+            })
+        else {
+            return false;
+        };
+        if function.local_variables.iter().any(|(_, var)| {
+            matches!(
+                var.name.as_deref(),
+                Some("iris_Vertex" | "iris_ProjMat" | "iris_ModelViewMat")
+            )
+        }) {
+            return false;
+        }
+        self.module.global_variables.iter().any(|(id, var)| {
+            var.name.as_deref() == Some("iris_Vertex")
+                && self.info[main][id] == naga::valid::GlobalUse::READ
+        })
+    }
+}
 
 /// Words the emitted `#version 450` reserves, each with the first GLSL version whose section
 /// 3.6 "Keywords" lists it as a keyword or as reserved for future use. Older sources may use

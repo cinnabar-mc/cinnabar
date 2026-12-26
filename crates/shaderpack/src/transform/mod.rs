@@ -62,33 +62,6 @@ impl TransformError {
 /// images into or out of pack buffers, and triangle winding is mirrored.
 const GL_CLIP_TO_WGPU: &str = "gl_Position = vec4(gl_Position.x, -gl_Position.y, (gl_Position.z + gl_Position.w) * 0.5, gl_Position.w);";
 
-impl crate::compile::CompiledStage {
-    /// Recognizes an unconditional legacy position with only the generated clip conversion.
-    /// The host must supply the unit quad, identity model-view and unit orthographic projection.
-    pub fn standard_quad_position(&self) -> bool {
-        if self.stage != StageKind::Vertex {
-            return false;
-        }
-        let compact = |text: &str| text.split_whitespace().collect::<String>();
-        let vertex = compact(&self.glsl);
-        let unpack = declare::position_unpack("iris_float_iris_Vertex", "vec4");
-        let tail = compact(&format!(
-            "void main() {{ iris_Vertex = {unpack}; iris_user_main(); {GL_CLIP_TO_WGPU} }}"
-        ));
-        let Some(body) = vertex.strip_suffix(&tail) else {
-            return false;
-        };
-        let Some((before, after)) = body.split_once("gl_Position") else {
-            return false;
-        };
-        (before.ends_with("voidiris_user_main(){") || before.ends_with("voidiris_user_main(void){"))
-            && after.starts_with(&format!("={};", compact(legacy::FTRANSFORM)))
-            && !after.contains("gl_Position")
-            && !body.contains("gl_ClipDistance")
-            && !body.contains("gl_CullDistance")
-    }
-}
-
 /// One translated stage, waiting for the program's merged uniform block.
 pub(crate) struct StageDraft {
     header: String,

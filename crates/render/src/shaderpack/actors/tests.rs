@@ -355,23 +355,37 @@ fn actor_skinning_and_glint_kernel_validate_without_a_gpu() {
 #[test]
 fn reordered_draws_reserve_matching_slots_before_recycling_misses() {
     let kind = DrawKind::Entities;
+    let hand = DrawKind::Hand;
+    let texture = bevy::render::render_resource::TextureId::new();
+    let key = |layer| Some(((texture, layer, super::LayerCompose::Plain), 0));
     let held = [
-        (kind, 0, Some(1)),
-        (kind, 1, Some(2)),
-        (kind, 2, Some(2)),
-        (kind, 3, Some(3)),
-        (DrawKind::Hand, 0, Some(2)),
+        (kind, 0, key(1)),
+        (kind, 1, key(2)),
+        (kind, 2, key(2)),
+        (kind, 3, key(3)),
+        (hand, 0, key(2)),
     ];
     let mut slots = vec![];
+    let mut scratch = super::frame::SlotScratch::default();
     super::frame::assign_slots(
-        [Some(4), Some(2), Some(2), Some(1), None]
+        [key(4), key(2), key(2), key(1), None]
             .map(|key| (kind, key))
             .into_iter(),
         held.into_iter(),
         &mut slots,
+        &mut scratch,
     );
     assert_eq!(slots[0], 3);
     assert_eq!(slots[3..], [0, u32::MAX]);
     slots[1..3].sort_unstable();
     assert_eq!(slots[1..3], [1, 2]);
+
+    // The formerly free hand slot now matches, and no entity slots remain.
+    super::frame::assign_slots(
+        [(hand, key(2)), (hand, key(3)), (kind, key(1))].into_iter(),
+        [(hand, 0, key(2))].into_iter(),
+        &mut slots,
+        &mut scratch,
+    );
+    assert_eq!(slots, [0, 1, 0]);
 }
