@@ -164,9 +164,17 @@ impl LocalPhysicsController {
         let Some(newest) = self.state.as_ref().map(|state| state.tick) else {
             return;
         };
-        let frame = if tick > newest { newest } else { tick + 1 };
+        let overtakes = tick > newest;
+        let frame = if overtakes { newest } else { tick + 1 };
         if let Some(frame) = self.controller_frame_mut(frame) {
-            frame.spatial.push(write);
+            // Writes repeat in arrival order, except that a placement the frame started with
+            // follows the writes stamped before it.
+            let writes = if overtakes || !frame.overtaking.is_empty() {
+                &mut frame.overtaking
+            } else {
+                &mut frame.spatial
+            };
+            writes.push(write);
         } else if self.oldest_frame().is_some() {
             self.corrections.writes.next_spatial.push(write);
         }
@@ -270,19 +278,45 @@ impl LocalPhysicsController {
 
     /// Where the newest position write left the player, for a rewind that cannot replay to it.
     pub(in crate::movement) fn latest_position_write(&self) -> Option<PhysicsAnchor> {
-        let writes = self
-            .retained
-            .controller_history
-            .iter()
-            .flat_map(|frame| &frame.spatial)
-            .chain(&self.corrections.writes.next_spatial);
-        writes.fold(None, |latest: Option<PhysicsAnchor>, write| match *write {
-            SpatialEdit::Correction(anchor) => Some(anchor),
-            SpatialEdit::Teleport(update) => Some(update.anchor()),
-            SpatialEdit::Motion(velocity) => latest.map(|anchor| PhysicsAnchor {
-                velocity: Some([velocity.x as f32, velocity.y as f32, velocity.z as f32]),
-                ..anchor
-            }),
-        })
+        fn follow(latest: &mut Option<PhysicsAnchor>, writes: &[SpatialEdit]) {
+            for write in writes {
+                match *write {
+                    SpatialEdit::Correction(anchor) => *latest = Some(anchor),
+                    SpatialEdit::Teleport(update) => *latest = Some(update.anchor()),
+                    SpatialEdit::Motion(velocity) => {
+                        if let Some(anchor) = latest {
+                            let axes = [velocity.x, velocity.y, velocity.z];
+                            anchor.velocity = Some(axes.map(|axis| axis as f32));
+                        }
+                    }
+                }
+            }
+        }
+        fn place(
+            latest: &mut Option<PhysicsAnchor>,
+            placed: Option<actor_move::ActorPositionUpdate>,
+            on_ground: Option<bool>,
+        ) {
+            if let Some(placed) = placed {
+                *latest = Some(placed.anchor());
+            }
+            if let (Some(on_ground), Some(anchor)) = (on_ground, latest) {
+                anchor.on_ground = on_ground;
+            }
+        }
+        let mut latest = None;
+        for frame in &self.retained.controller_history {
+            follow(&mut latest, &frame.spatial);
+            place(&mut latest, frame.actor_position, frame.server_ground);
+            follow(&mut latest, &frame.overtaking);
+        }
+        let pending = &self.corrections;
+        follow(&mut latest, &pending.writes.next_spatial);
+        place(
+            &mut latest,
+            pending.actor_position_pending,
+            pending.server_ground_pending,
+        );
+        latest
     }
 }

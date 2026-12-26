@@ -96,6 +96,14 @@ impl LocalPhysicsController {
         self.retained.history.set_capacity(retained_ticks);
         for tick_index in 0..allowed {
             world.begin_tick(state.tick.saturating_add(1));
+            // The frame repeats the size and flag writes accepted since the previous tick, so it
+            // starts from what that tick left.
+            let completed_sync = self
+                .retained
+                .controller_history
+                .back()
+                .filter(|frame| frame.tick == state.tick)
+                .map_or(self.posture.sync_state, |frame| frame.sync_state);
             let entry = controller_frame::FrameEntry {
                 state: state.clone(),
                 modes: self.modes,
@@ -103,7 +111,7 @@ impl LocalPhysicsController {
                 environment: self.last_environment,
                 climber: self.posture.live_climber,
                 eye: self.view.eye_offset,
-                sync: self.posture.sync_state,
+                sync: completed_sync,
                 network_height: self.easing.network_height,
             };
             // A vent boosts the bodies in its plume before they move.
@@ -374,10 +382,15 @@ impl LocalPhysicsController {
                         tick: state.tick,
                         entry,
                         spatial,
+                        overtaking: Vec::new(),
                         edited,
                         speed: movement_speed,
                         start_sprinting,
                         sprinting_live: previous_modes.sprinting(),
+                        sprinting_before: previous_modes.sprinting(),
+                        snapshot_sprinting: tick_input
+                            .server_sprinting
+                            .unwrap_or(previous_modes.sprinting()),
                         refused_sprint,
                         speed_updates: std::mem::take(&mut speed_updates),
                         sync_state: Default::default(),

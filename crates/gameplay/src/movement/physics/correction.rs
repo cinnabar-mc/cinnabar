@@ -137,10 +137,6 @@ impl LocalPhysicsController {
             self.record_spatial(tick, rewind::SpatialEdit::Correction(anchor), Edit::Rewinds);
             return self.replay(tick, Some(anchor), world);
         }
-        // No frame follows the correction, so it moves the live player.
-        if let Some(state) = self.state.as_mut() {
-            rewind::SpatialEdit::Correction(anchor).apply(state, &mut self.easing.network_height);
-        }
         self.replay(tick, Some(anchor), world)
     }
 
@@ -177,6 +173,13 @@ impl LocalPhysicsController {
         {
             return Err(PhysicsCorrectionError::NotRetained { tick });
         }
+        let prior_state = self.state.clone();
+        if tick == newest
+            && let (Some(anchor), Some(state)) = (correction, self.state.as_mut())
+        {
+            // No frame follows the correction, so it moves the live player.
+            rewind::SpatialEdit::Correction(anchor).apply(state, &mut self.easing.network_height);
+        }
         let mut controller_frames = self.retained.controller_history.clone();
         let start = controller_frames
             .iter()
@@ -199,7 +202,6 @@ impl LocalPhysicsController {
         // Vanilla marks the actor corrected whenever it rewinds retained frames,
         // whatever caused the rewind; snaps never schedule a sync.
         self.prediction_sync.arm();
-        let prior_state = self.state.clone();
         let prior_climber = self.posture.live_climber;
         let prior_position = prior_state.as_ref().map(|state| state.position);
         let prior_sprinting = self.latest_sneak_sprint().map(|(_, sprinting)| sprinting);
@@ -285,9 +287,14 @@ impl LocalPhysicsController {
                             sync: sync_state,
                             network_height,
                         };
+                        frame.snapshot_sprinting = modes.sprinting();
                         frame.entered_by_teleport = false;
                     }
                     for write in &frame.spatial {
+                        write.apply(state, &mut network_height);
+                    }
+                    frame.apply_live_writes(state, &mut network_height);
+                    for write in &frame.overtaking {
                         write.apply(state, &mut network_height);
                     }
                     boosts.apply(next_tick, &mut input.effects);
@@ -457,6 +464,7 @@ impl LocalPhysicsController {
                 .find(|frame| frame.tick == result.tick);
             retained.sprinting = frame_input.sprinting;
             retained.processed.sprinting = frame_input.sprinting;
+            retained.processed.sprinting_before = frame.map(|frame| frame.sprinting_before);
             // A tick without terrain still reports the other controls and the pose it held live,
             // whatever the server has set since.
             if !frame_input.terrain_wait {
@@ -531,6 +539,7 @@ impl LocalPhysicsController {
             }
         }
         modes.set_glide_counter(self.modes.fall_fly_ticks());
+        modes.keep_sprint_origin(&self.modes);
         if !keep_live_flags {
             posture::replay_actor_modes(&self.posture.sync_pending, &mut modes);
         }

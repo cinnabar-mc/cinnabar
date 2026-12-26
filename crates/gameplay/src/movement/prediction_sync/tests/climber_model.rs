@@ -170,6 +170,16 @@ fn run_live_model(
     (physics, samples, entries)
 }
 
+/// Replaces what the ticks behind the first replayed one started with, as a rewind to `anchor`
+/// does, by the flags before each tick's own writes.
+fn rewrite_entries(ticks: &mut [ModelTick], anchor: u64, pending: &[Edit], world: &ContactWorld) {
+    let (_, _, entries) = run_live_model(ticks, pending, world);
+    let first = (anchor - 100) as usize;
+    for (tick, entry) in ticks.iter_mut().zip(entries).skip(first + 1) {
+        tick.entry = entry;
+    }
+}
+
 /// Compares every replayed movement sample and the final flags with fresh live execution.
 fn check_replay(
     physics: &mut LocalPhysicsController,
@@ -303,12 +313,7 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
                     let index = (stamp - 100) as usize;
                     ticks[index].stored.push(edit);
                     check_replay(&mut physics, stamp, &ticks, &pending, &world, seed);
-                    // The replay rewrites what every later tick started with, before that
-                    // tick's own writes.
-                    let (_, _, entries) = run_live_model(&ticks, &pending, &world);
-                    for (tick, entry) in ticks.iter_mut().zip(entries).skip(index + 1) {
-                        tick.entry = entry;
-                    }
+                    rewrite_entries(&mut ticks, stamp, &pending, &world);
                 } else {
                     pending.push(edit);
                 }
@@ -316,7 +321,15 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
             let choices = random.next();
             let poses = physics.pose_flags();
             let spinning = physics.state().unwrap().spin_attack_ticks.is_some();
-            let server_flags = match choices % 8 {
+            // The swim blend holds jumps back live but stands still in a replay, so a stream
+            // either jumps or moves the blend.
+            let jumps = case % 2 == 0;
+            let pose_choice = if jumps {
+                [0, 3, 4][(choices % 3) as usize]
+            } else {
+                choices % 8
+            };
+            let server_flags = match pose_choice {
                 0 => client_world::MovementFlagUpdate::default(),
                 1 => client_world::MovementFlagUpdate {
                     swimming: Some(!poses.swimming),
@@ -356,7 +369,7 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
             );
             let input = sim::MovementInput {
                 immobile: choices & 16 != 0,
-                jumping: choices & 32 != 0,
+                jumping: jumps && choices & 32 != 0,
                 sneaking: random.next() & 1 != 0,
                 forward: (random.next() % 3) as f64 - 1.0,
                 strafe: (random.next() % 3) as f64 - 1.0,
@@ -395,6 +408,7 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
             );
             let anchor = 101 + random.next() % ticks.len() as u64;
             check_replay(&mut physics, anchor, &ticks, &pending, &world, seed);
+            rewrite_entries(&mut ticks, anchor, &pending, &world);
             for start in 101..=current + 1 {
                 check_replay(&mut physics.clone(), start, &ticks, &pending, &world, seed);
             }

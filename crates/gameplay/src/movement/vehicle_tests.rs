@@ -635,22 +635,24 @@ fn a_new_session_renders_where_its_rider_is_seated() {
 #[test]
 fn a_correction_eases_the_drawn_boat_into_the_corrected_position() {
     let mut predicted = VehiclePrediction::default();
-    let (_, latest) = drive_turning(&mut predicted, 1, 30)[29];
+    let states = drive_turning(&mut predicted, 1, 30);
+    let ((tick, corrected), (_, latest)) = (states[28], states[29]);
     let drawn = predicted.feed(0.4).unwrap().render_position;
-    let [x, y, z] = latest.position;
+    let [x, y, z] = corrected.position;
     let correction = VehicleCorrection {
         runtime_id: 7,
         revision: client_world::VehicleRevision { pose: 0, motion: 0 },
-        tick: 30,
+        tick,
         position: [x + 1.0, y, z],
-        velocity: latest.velocity,
-        rotation: [0.0, latest.yaw],
-        angular_velocity: Some(latest.angular_velocity),
-        on_ground: latest.on_ground,
+        velocity: corrected.velocity,
+        rotation: [0.0, corrected.yaw],
+        angular_velocity: Some(corrected.angular_velocity),
+        on_ground: corrected.on_ground,
     };
     predicted.correct(&correction, &Lake).unwrap();
     let after = predicted.feed(0.4).unwrap();
-    assert!((after.position[0] - x - 1.0).abs() < 1.0e-3, "{after:?}");
+    let moved = after.position[0] - latest.position[0];
+    assert!((moved - 1.0).abs() < 1.0e-3, "{after:?}");
     for axis in 0..3 {
         assert!(
             (after.render_position[axis] - drawn[axis]).abs() < 1.0e-3,
@@ -676,20 +678,20 @@ fn a_correction_eases_the_drawn_boat_into_the_corrected_position() {
 fn a_yaw_correction_leaves_the_drawn_heading_on_the_predicted_one() {
     for turn in [4.0, 180.0] {
         let mut predicted = VehiclePrediction::default();
-        let (_, latest) = drive_turning(&mut predicted, 1, 30)[29];
-        let mut heading = latest.yaw + turn;
+        let (tick, corrected) = drive_turning(&mut predicted, 1, 30)[28];
         let correction = VehicleCorrection {
             runtime_id: 7,
             revision: client_world::VehicleRevision { pose: 0, motion: 0 },
-            tick: 30,
-            position: latest.position,
-            velocity: latest.velocity,
-            rotation: [0.0, heading],
-            angular_velocity: Some(latest.angular_velocity),
-            on_ground: latest.on_ground,
+            tick,
+            position: corrected.position,
+            velocity: corrected.velocity,
+            rotation: [0.0, corrected.yaw + turn],
+            angular_velocity: Some(corrected.angular_velocity),
+            on_ground: corrected.on_ground,
         };
         predicted.correct(&correction, &Lake).unwrap();
-        assert_eq!(predicted.render_yaw(0.4), Some(heading));
+        assert_eq!(predicted.render_yaw(0.0), Some(corrected.yaw + turn));
+        let mut heading = predicted.render_yaw(1.0).unwrap();
         for tick in 31..=34 {
             let (_, state) = drive_turning(&mut predicted, tick, tick)[0];
             assert_eq!(predicted.render_yaw(0.0), Some(heading));

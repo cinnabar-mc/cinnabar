@@ -188,9 +188,10 @@ fn reanchoring_clears_pending_teleport_travel_suppression() {
     assert_ne!(frame.samples[0].velocity, [0.0; 3]);
 }
 
-/// A correction repeats a teleport's stationary tick only while that tick is the newest.
+/// A frame remembers that it started from a teleported player, so a rewind to it stands still
+/// again, however many ticks have followed.
 #[test]
-fn correction_replay_keeps_the_travel_suppression_of_the_newest_tick() {
+fn a_rewind_repeats_the_stationary_tick_of_the_teleport_it_starts_from() {
     let world = VersionedFloor(1);
     for completed in 1..=2 {
         let (mut physics, mut ticker) = walked_physics(2);
@@ -218,9 +219,7 @@ fn correction_replay_keeps_the_travel_suppression_of_the_newest_tick() {
         .unwrap();
         let mut expected = LocalPhysicsController::default();
         expected.reanchor_network_position(target, 102, false);
-        if completed == 1 {
-            expected.skip_next_travel_tick();
-        }
+        expected.skip_next_travel_tick();
         expected.advance(elapsed, forward_physics_input(), &world);
         for tick in 103..103 + u64::from(completed) {
             let (actual, expected) = (physics.sample_at(tick), expected.sample_at(tick));

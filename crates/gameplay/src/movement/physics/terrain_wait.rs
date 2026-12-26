@@ -54,6 +54,8 @@ impl HeldControls {
             spin_started: false,
             flight_request: None,
             refused_sprint: false,
+            // No sprint decision runs, so a flag the server changed is no action of this tick.
+            sprinting_before: Some(held.processed.sprinting),
             ..held.processed
         };
     }

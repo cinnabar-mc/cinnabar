@@ -61,6 +61,7 @@ impl FrameFlags {
         };
         server_flags::impose(self.pose_entry, self.pose_correction, modes, state, dormant);
         *climber = self.climber_write.apply_flags(*climber);
+        self.captured_climber = *climber;
         if let Some(flags) = *climber {
             flags.apply(state, ClimberFlags::mask());
         }

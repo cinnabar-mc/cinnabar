@@ -505,7 +505,7 @@ impl LocalPhysicsController {
         .iter()
         .any(Option::is_some);
         (flags.extended_flags.is_some()
-            && (modes.sprinting()
+            && (frame.snapshot_sprinting
                 || modes.sneaking()
                 || poses.gliding
                 || poses.swimming
@@ -533,7 +533,7 @@ impl LocalPhysicsController {
         else {
             return false;
         };
-        if frame.server_sprinting.is_none() && frame.entry.modes.sprinting() == sprinting {
+        if frame.snapshot_sprinting == sprinting {
             return false;
         }
         frame.server_sprinting = Some(sprinting);

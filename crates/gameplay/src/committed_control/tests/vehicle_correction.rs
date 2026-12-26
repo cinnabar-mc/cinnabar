@@ -80,7 +80,7 @@ fn a_disagreeing_correction_eases_the_rider_with_its_boat() {
     }
     forward(&mut movement, &mut physics, FRAME * 2);
     let before = physics.render_feet_position().unwrap();
-    let mut correction = agreeing_correction(samples.last().unwrap());
+    let mut correction = agreeing_correction(&samples[samples.len() - 2]);
     correction.position[2] += 1.0;
     correct(&mut movement, &mut physics, correction);
     let mut last = physics.render_feet_position().unwrap();
@@ -110,7 +110,7 @@ fn a_large_correction_draws_the_rider_within_the_offset_cap() {
         samples.extend(forward(&mut movement, &mut physics, TICK_DURATION));
     }
     forward(&mut movement, &mut physics, FRAME * 2);
-    let mut correction = agreeing_correction(samples.last().unwrap());
+    let mut correction = agreeing_correction(&samples[samples.len() - 2]);
     correction.position[2] += 30.0;
     let [_, seat] = correct(&mut movement, &mut physics, correction);
     let behind = seat[2] - physics.render_feet_position().unwrap()[2];
@@ -130,7 +130,7 @@ fn a_vehicle_correction_keeps_an_earlier_elapsed_discard() {
     let position = physics.network_position().unwrap();
     physics.reanchor_network_position_before_advance(position, movement.completed_tick(), false);
     assert_eq!(physics.ticks_due(TICK_DURATION * 2), 0);
-    let correction = agreeing_correction(samples.last().unwrap());
+    let correction = agreeing_correction(&samples[samples.len() - 2]);
     correct(&mut movement, &mut physics, correction);
     assert_eq!(physics.ticks_due(TICK_DURATION * 2), 0);
 }

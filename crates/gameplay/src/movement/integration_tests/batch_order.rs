@@ -126,13 +126,18 @@ fn a_stamped_sprint_stop_reaches_a_tick_that_already_stopped() {
     assert_eq!(physics.apply_server_movement_flags(102, stop), Some(102));
 }
 
-/// The server's echo of an earlier speed must not undo a sprint started since.
+/// The server's echo of an earlier speed must not undo a sprint started since. An attribute that
+/// joined a retained frame suspends the comparison until a rewind has replayed it.
 #[test]
 fn an_attribute_equal_to_its_stamped_tick_is_a_repeat() {
-    let (mut physics, _) = walked_physics(2);
+    let (mut physics, mut ticker) = walked_physics(2);
     let walking = attribute(f64::from(0.1_f32), 0.1, None);
     physics.retime_movement_speed(101, MovementSpeedUpdate::Attribute(walking));
-    run_one_tick(&mut physics, &WORLD);
+    ticker
+        .enqueue_completed_physics(run_one_tick(&mut physics, &WORLD))
+        .unwrap();
+    assert!(!physics.recorded_speed_matches(102, &walking));
+    crate::movement::reconcile_timeline_rewind(&mut ticker, &mut physics, 101, &WORLD).unwrap();
     assert!(physics.recorded_speed_matches(102, &walking));
     assert!(!physics.recorded_speed_matches(102, &attribute(0.2, 0.2, None)));
     assert!(!physics.recorded_speed_matches(0, &walking));

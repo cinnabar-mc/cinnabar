@@ -347,8 +347,10 @@ fn first_stop_tick_uses_retained_pose_for_blend_before_current_ground_jump() {
     assert!(output.jump_initiated);
 }
 
+/// The live blend fades out after a swim and holds jumps back meanwhile. A replay keeps the
+/// blend it starts with, here a full one that lets every jump through.
 #[test]
-fn correction_replay_retains_prior_pose_and_rebuilds_the_blend_jump_gate() {
+fn a_replay_keeps_the_blend_it_starts_with() {
     let world = JumpWorld {
         flags: BlockPhysicsFlags::PASSABLE,
         ground: true,
@@ -375,9 +377,10 @@ fn correction_replay_retains_prior_pose_and_rebuilds_the_blend_jump_gate() {
     let (_, replayed) = history
         .rewind_and_replay_with_controls(&mut state, corrected, &simulator, &world, &[])
         .unwrap();
-    assert_eq!(replayed, live);
-    assert_eq!(state.swim_amount, 0.0);
-    assert!(replayed.last().unwrap().jump_initiated);
+    assert!(!live[0].jump_initiated);
+    assert!(live.last().unwrap().jump_initiated);
+    assert!(replayed[0].jump_initiated);
+    assert_eq!(state.swim_amount, 1.0);
 }
 
 #[test]

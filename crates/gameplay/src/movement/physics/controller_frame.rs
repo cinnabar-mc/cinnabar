@@ -32,6 +32,9 @@ pub(super) struct ControllerFrame {
     pub entry: FrameEntry,
     /// Server writes of the player's motion that this frame starts with, in arrival order.
     pub spatial: Vec<rewind::SpatialEdit>,
+    /// Such writes from the first one stamped past this frame, which outrank the placement it
+    /// started with.
+    pub overtaking: Vec<rewind::SpatialEdit>,
     /// Whether a server write changed how this frame starts since the last rewind.
     pub edited: bool,
     /// Modifier state and actor flag after this tick, including ticks before an attribute arrives.
@@ -81,6 +84,11 @@ pub(super) struct ControllerFrame {
     pub entered_by_teleport: bool,
     /// The sprint flag this tick started with when it ran live.
     pub sprinting_live: bool,
+    /// The sprint flag stamped writes are compared with: the one the frame was pushed with, or
+    /// the replayed one once a rewind has passed it.
+    pub snapshot_sprinting: bool,
+    /// The sprint flag this tick's own decision started from, after the server's writes.
+    pub sprinting_before: bool,
     pub input: MovementInput,
     pub modes: ModeTracker,
     pub environment: sim::MovementEnvironment,
@@ -106,6 +114,22 @@ impl ControllerFrame {
         self.eye_offset = *eye;
     }
 
+    /// Repeats the placement and ground flag the server wrote to the live player before this
+    /// tick.
+    pub(super) fn apply_live_writes(
+        &self,
+        state: &mut PlayerState,
+        height: &mut Option<super::movement_lerp::NetworkHeight>,
+    ) {
+        if let Some(position) = self.actor_position {
+            position.apply(state);
+            *height = Some(position.height);
+        }
+        if let Some(on_ground) = self.server_ground {
+            state.on_ground = on_ground;
+        }
+    }
+
     /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state,
     /// stepping the ease this frame retained or, without one, `movement_lerp`. Liquid contact
     /// uses `server_height` while a server write owns the body size. A tick without terrain
@@ -125,16 +149,10 @@ impl ControllerFrame {
         }
         posture::replay_actor_modes(&self.sync_server, modes);
         input.skip_travel = self.input.skip_travel;
-        if let Some(position) = self.actor_position {
-            position.apply(state);
-            self.network_height = Some(position.height);
-        }
-        if let Some(on_ground) = self.server_ground {
-            state.on_ground = on_ground;
-        }
         if let Some(sprinting) = self.server_sprinting {
             modes.restore_controls(sprinting, modes.sneaking());
         }
+        self.sprinting_before = modes.sprinting();
         if input.terrain_wait {
             // The live tick held its controls and its ease, and kept the server's posture.
             input.sprinting = modes.sprinting();
