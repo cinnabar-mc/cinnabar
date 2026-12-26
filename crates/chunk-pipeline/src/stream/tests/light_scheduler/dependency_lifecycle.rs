@@ -193,6 +193,7 @@ fn redirtying_a_dependency_preserves_targets_waiting_for_it() {
     complete_one_light(&mut stream, [8.0, 8.0, 8.0]);
     stream.record_known_air(target);
     stream.mark_changed(target, Instant::now());
+    stream.mark_light_dirty_exact(dependency).unwrap();
     assert_eq!(stream.dispatch_light_jobs([24.0, 8.0, 8.0], 1), 1);
     assert!(stream.lighting.waiters.inputs()[&dependency].contains(&target));
 
@@ -236,7 +237,6 @@ fn settled_dependency_wakeup_preserves_an_already_pending_target_revision() {
                 stream.lighting.jobs.pending[&target].urgent,
                 effective_urgent
             );
-            assert!(stream.lighting.jobs.pending[&target].woken);
             assert!(!stream.lighting.waiters.inputs().contains_key(&source));
             let queued = if effective_urgent {
                 stream.lighting.jobs.scan.front()
@@ -699,14 +699,12 @@ fn a_wake_up_ends_with_its_revision() {
     let mut stream = lit_stream(1);
     let key = SubChunkKey::new(1, 0, 0, 0);
     install_current_light(&mut stream, key, 0, 0, false);
-    stream.mark_light_dirty_exact(key).unwrap();
-    stream.lighting.wake_pending(key);
-    assert!(stream.lighting.jobs.pending[&key].woken);
-
+    let revision = stream.mark_light_dirty_exact(key).unwrap();
+    stream.lighting.jobs.rescan(key, revision, true);
     let job = stream.take_pending_light_job(key);
-    stream.lighting.wake_pending(key);
+    assert!(stream.lighting.jobs.scan.is_empty());
     let successor = stream.mark_light_dirty_exact(key).unwrap();
 
     assert_ne!(successor, job.identity.revision);
-    assert!(!stream.lighting.jobs.pending[&key].woken);
+    assert_eq!(stream.lighting.jobs.scan, [(key, successor)]);
 }

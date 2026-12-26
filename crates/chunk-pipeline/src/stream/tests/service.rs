@@ -598,3 +598,28 @@ fn server_teleport_retirement_shares_the_frame_allocation() {
         assert_eq!(stream.loaded_column_count(), 0);
     }
 }
+
+/// A spent slice retires one complete solve, leaving the next batch for another poll.
+#[test]
+fn expired_poll_retires_one_complete_light_column() {
+    let mut stream = light_scheduler::lit_stream(1);
+    let keys = (0..8)
+        .map(|y| SubChunkKey::new(1, 0, y, 0))
+        .collect::<Vec<_>>();
+    for &key in &keys {
+        stream.record_known_air(key);
+    }
+    stream.mark_light_changed_sources(keys.iter().copied());
+    assert_eq!(stream.dispatch_light_jobs([8.0; 3], 1), keys.len());
+    test_time::eventually("whole light column published", || {
+        stream.lighting.rx.len() == keys.len()
+    });
+    let next = SubChunkKey::new(1, 4, 0, 0);
+    queue_completed_light(&mut stream, next);
+    stream.budget.frame_deadline = Some(Instant::now());
+    let report = stream.poll([8.0; 3], 0);
+    assert_eq!(report.light_results, keys.len());
+    assert!(keys.iter().all(|&key| stream.light_is_current(key)));
+    assert_eq!(stream.lighting.in_flight_batches.len(), 1);
+    assert!(stream.lighting.jobs.in_flight.contains_key(&next));
+}

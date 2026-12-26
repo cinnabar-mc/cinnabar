@@ -110,3 +110,18 @@ fn publication_rings_the_doorbell() {
     assert!(mailbox.doorbell().try_recv().is_err());
     assert_eq!(mailbox.recv_timeout(std::time::Duration::ZERO), Ok(1));
 }
+
+/// An urgent single read must leave the rest of its batch ahead of the next worker's output.
+#[test]
+fn a_partial_read_keeps_batch_boundaries() {
+    let (sender, mailbox) = result_mailbox(4);
+    sender.send_batch(vec![(1, 0), (1, 1), (1, 2)]);
+    sender.send_batch(vec![(2, 0)]);
+    assert_eq!(mailbox.try_recv(), Ok((1, 0)));
+    assert_eq!(
+        mailbox.try_recv_batch(|item| item.0),
+        Ok(vec![(1, 1), (1, 2)])
+    );
+    assert_eq!(mailbox.try_recv_batch(|item| item.0), Ok(vec![(2, 0)]));
+    assert!(mailbox.is_empty());
+}

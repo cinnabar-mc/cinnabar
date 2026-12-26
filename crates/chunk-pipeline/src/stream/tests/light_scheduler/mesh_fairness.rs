@@ -702,3 +702,20 @@ fn light_completion_fanout_preserves_ready_geometry() {
         .unwrap();
     assert_eq!(completion.key, backlog);
 }
+
+/// Even a retry still cooling down consumes the expired poll's one FIFO turn.
+#[test]
+fn expired_retry_rotation_stops_after_a_cooling_entry() {
+    let (mut stream, view, visible, backlog) = deferred_mesh_stream();
+    let revision = stream.mesh.mesh_jobs.pending[&visible].revision;
+    let retries = &mut stream.mesh.mesh_jobs.retries;
+    retries.block(visible, revision);
+    retries.block(visible, revision);
+    stream.budget.poll_deadline = Some(Instant::now());
+    assert!(
+        stream
+            .mesh_retry_candidates(view, &HashSet::new())
+            .is_empty()
+    );
+    assert_eq!(stream.mesh.mesh_jobs.retries.pop().unwrap().key, backlog);
+}

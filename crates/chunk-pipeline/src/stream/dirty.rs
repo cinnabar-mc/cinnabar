@@ -461,7 +461,7 @@ impl WorldStream {
             if !self.mesh_requires_geometry(key) {
                 self.enqueue_mesh_revision(key, pending, self.is_startup_dependency(key));
             } else {
-                self.observe_mesh_inputs(key, now);
+                self.observe_mesh_arrival(key, now, None);
                 if promoted {
                     self.mesh.mesh_jobs.scan.push_front((key, pending.revision));
                 }

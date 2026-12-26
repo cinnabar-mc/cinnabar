@@ -255,6 +255,7 @@ impl WorldStream {
             column.remove(&key.y);
             if column.is_empty() {
                 self.requests.requested.remove(&key.chunk());
+                self.settle_light_column(key.chunk());
             }
         }
         self.requests.admitted_replies.remove(&key);

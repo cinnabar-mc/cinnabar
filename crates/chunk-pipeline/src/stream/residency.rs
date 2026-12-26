@@ -19,6 +19,7 @@ impl WorldStream {
         self.retention.retention_due = true;
         self.retention.retention_cursor = None;
         self.publisher.begin_local_rebase();
+        self.reset_light_column_waits();
     }
 
     pub(super) fn sync_resident(&mut self, key: SubChunkKey) {
@@ -57,6 +58,7 @@ impl WorldStream {
         self.note_far_unloaded(&columns);
         for &column in &columns {
             self.light_diagnostics.remove_column(column);
+            self.lighting.waiters.remove_column(column);
             self.evict_block_crack_column(column);
             self.residency.loaded_columns.remove(&column);
             self.requests.collision_failures.remove(&column);
@@ -438,7 +440,9 @@ impl WorldStream {
                     .collect::<Vec<_>>();
                 self.retention.retention_cursor = Some(column);
                 self.light_diagnostics.columns.remove(&column);
-                self.publisher.required_columns.remove(&column);
+                if self.publisher.required_columns.remove(&column) {
+                    self.settle_light_column(column);
+                }
                 self.retention.unsent_column_deadlines.remove(&column);
                 self.requests.collision_failures.remove(&column);
                 self.requests.unencodable.remove(&column);

@@ -79,7 +79,6 @@ fn startup_deferred_lane_discards_superseded_revision_and_bounds_work() {
         let pending = PendingLight {
             revision: 2,
             urgent: false,
-            woken: false,
             queued_at: Instant::now(),
         };
         stream.lighting.jobs.pending.insert(key, pending);
@@ -320,4 +319,135 @@ fn stale_scan_head_does_not_hide_urgent_work_behind_startup_ingress() {
         lane.ready.peek().map(|candidate| candidate.key),
         Some(urgent)
     );
+}
+
+/// Fresh ordinary light competes on distance while the ready lane remains populated.
+#[test]
+fn fresh_light_overtakes_a_distant_ready_backlog() {
+    let (mut stream, view) = stationary_lighting(false);
+    queue_light(&mut stream, view, SubChunkKey::new(1, 32, 0, 0), true);
+    let near = SubChunkKey::new(1, 12, 0, 0);
+    install_current_light(&mut stream, near, 0, 0, false);
+    stream.mark_light_dirty_exact(near).unwrap();
+    assert_eq!(stream.dispatch_light_jobs(view.position, 1), 1);
+    assert!(stream.lighting.jobs.in_flight.contains_key(&near));
+}
+
+/// A gap stops the upper batch before the lower section that lent it priority.
+#[test]
+fn skipped_lower_light_rejoins_continuous_ready_work() {
+    let (mut stream, view) = stationary_lighting(false);
+    let lower = SubChunkKey::new(1, 12, 5, 0);
+    let upper = SubChunkKey::new(1, 12, 8, 0);
+    for key in [lower, upper, SubChunkKey::new(1, 32, 5, 0)] {
+        install_current_light(&mut stream, key, 0, 0, false);
+        stream.mark_light_dirty_exact(key).unwrap();
+    }
+    let pending = stream.lighting.jobs.pending[&lower];
+    complete_one_light(&mut stream, view.position);
+    assert!(stream.light_is_current(upper));
+    assert!(!stream.light_is_current(lower));
+    assert!(!stream.lighting.jobs.lanes[0].ready.is_empty());
+
+    let fresh = SubChunkKey::new(1, 34, 5, 0);
+    install_current_light(&mut stream, fresh, 0, 0, false);
+    stream.mark_light_dirty_exact(fresh).unwrap();
+    assert_eq!(stream.dispatch_light_jobs(view.position, 1), 1);
+    assert_eq!(
+        stream.lighting.jobs.in_flight[&lower].revision,
+        pending.revision
+    );
+    assert!(stream.lighting.jobs.pending.contains_key(&fresh));
+}
+
+/// A stale result releases the successor already passed over by dispatch.
+#[test]
+fn stale_light_wakes_its_deferred_successor_through_ready_backlog() {
+    let (mut stream, view) = stationary_lighting(false);
+    let key = SubChunkKey::new(1, 12, 5, 0);
+    install_current_light(&mut stream, key, 0, 0, false);
+    let completion = synthetic_light_completion(
+        &mut stream,
+        key,
+        DirectSkyMask::Uniform(false),
+        false,
+        false,
+        [false; 6],
+    );
+    stream.mark_light_dirty_exact(key).unwrap();
+    let successor = stream.lighting.jobs.pending[&key];
+    for x in [32, 34] {
+        let distant = SubChunkKey::new(1, x, 5, 0);
+        install_current_light(&mut stream, distant, 0, 0, false);
+        stream.mark_light_dirty_exact(distant).unwrap();
+    }
+    complete_one_light(&mut stream, view.position);
+    assert!(stream.lighting.jobs.lanes[0].deferred.get(&key).is_some());
+    assert!(!stream.lighting.jobs.lanes[0].ready.is_empty());
+
+    stream.accept_light_completion(completion);
+    assert_eq!(stream.stats.stale_light_jobs, 1);
+    assert_eq!(
+        stream.lighting.jobs.pending[&key].queued_at,
+        successor.queued_at
+    );
+    assert_eq!(stream.dispatch_light_jobs(view.position, 1), 1);
+    assert_eq!(
+        stream.lighting.jobs.in_flight[&key].revision,
+        successor.revision
+    );
+}
+
+/// Only the last missing column releases the waiting revision ahead of farther ready work.
+#[test]
+fn column_settlement_promotes_light_through_ready_backlog() {
+    for outcome in ["loaded", "failed", "scope"] {
+        let (mut stream, view) = stationary_lighting(false);
+        let target = SubChunkKey::new(1, 12, 0, 0);
+        let first = SubChunkKey::new(1, 11, 0, 1);
+        let last = SubChunkKey::new(1, 13, 0, -1);
+        stream
+            .publisher
+            .required_columns
+            .extend([target.chunk(), first.chunk(), last.chunk()]);
+        stream.residency.loaded_columns.insert(target.chunk());
+        for key in [first, last] {
+            stream.enqueue_request(key.chunk(), key.y, 1, None);
+        }
+        queue_light(&mut stream, view, target, true);
+        for x in [32, 34, 36] {
+            queue_light(&mut stream, view, SubChunkKey::new(1, x, 0, 0), true);
+        }
+        let pending = stream.lighting.jobs.pending[&target];
+        assert_eq!(stream.dispatch_light_jobs(view.position, 1), 1);
+        assert!(!stream.lighting.jobs.in_flight.contains_key(&target));
+        stream.complete_requested_sub_chunk(first, true);
+        assert!(stream.lighting.jobs.lanes[0].ready.get(&target).is_none());
+        match outcome {
+            "scope" => stream.apply_immediate(
+                WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                    center: [0, 64, 0],
+                    radius_blocks: 256,
+                }),
+                None,
+            ),
+            _ => stream.complete_requested_sub_chunk(last, outcome == "loaded"),
+        }
+        assert_eq!(
+            stream.lighting.jobs.pending[&target].queued_at,
+            pending.queued_at
+        );
+        stream.budget.poll_deadline = Some(Instant::now());
+        assert_eq!(stream.dispatch_light_jobs(view.position, 1), 1);
+        assert_eq!(
+            stream
+                .lighting
+                .jobs
+                .in_flight
+                .get(&target)
+                .map(|job| job.revision),
+            Some(pending.revision),
+            "{outcome}"
+        );
+    }
 }

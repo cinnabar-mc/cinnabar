@@ -1,5 +1,28 @@
 use super::super::*;
-use super::waiters::SourceWaiters;
+use super::{Lighting, waiters::SourceWaiters};
+
+/// Leave most of the scan window for new work even when old columns stay blocked.
+const LIGHT_RETRIES_PER_DISPATCH: usize = 4;
+
+impl Lighting {
+    /// A higher batch can stop short of the section whose priority it borrowed.
+    fn defer_lower_section(&mut self, candidate: PendingSchedulerCandidate) {
+        self.jobs.lanes[0].deferred.push(candidate);
+        self.jobs.retries.enqueue(candidate.key, candidate.revision);
+    }
+
+    /// FIFO prevents the same blocked columns from consuming every retry.
+    fn promote_deferred_light(&mut self, view: SchedulerView) {
+        for _ in 0..LIGHT_RETRIES_PER_DISPATCH {
+            let Some(retry) = self.jobs.retries.pop() else {
+                break;
+            };
+            if self.revisions.is_current(retry.key, retry.revision) {
+                self.jobs.wake_deferred(0, retry.key, view);
+            }
+        }
+    }
+}
 
 impl WorldStream {
     /// Keeps nearby pending work's priority while executing its highest light dependency.
@@ -88,10 +111,11 @@ impl WorldStream {
         let probe_near =
             self.lighting
                 .jobs
-                .ingress(view, self.budget.poll_deadline, |key, _, pending| {
+                .ingress(view, self.budget.poll_deadline, |key, _, _| {
                     local_ingress |= scheduler::light_column_is_near(view, key);
-                    (0, pending.urgent || pending.woken)
+                    (0, true)
                 });
+        self.lighting.promote_deferred_light(view);
 
         let mut near = self.transfer_light_candidates();
         if probe_near || local_ingress {
@@ -135,7 +159,7 @@ impl WorldStream {
                 && highest_key != candidate.key
             {
                 if queued {
-                    self.lighting.jobs.lanes[0].deferred.push(candidate);
+                    self.lighting.defer_lower_section(candidate);
                 }
                 queued = false;
                 let priority = candidate;
@@ -183,7 +207,7 @@ impl WorldStream {
                 }
                 continue;
             }
-            if !self.original_light_column_context_ready(key) {
+            if self.wait_for_light_columns(key.chunk()) {
                 if queued {
                     self.lighting.jobs.lanes[0].deferred.push(candidate);
                 }
@@ -192,9 +216,6 @@ impl WorldStream {
             if !self.light_dispatch_ready(key) {
                 if let Some(above) = offset_sub_chunk_key(key, [0, 1, 0]) {
                     self.lighting.waiters.await_input(above, key);
-                }
-                if let Some(pending) = self.lighting.jobs.pending.get_mut(&key) {
-                    pending.woken = false;
                 }
                 continue;
             }
@@ -220,7 +241,7 @@ impl WorldStream {
                 continue;
             };
             let Some(bounds) = light_bounds(key) else {
-                self.lighting.jobs.pending.remove(&key);
+                self.lighting.jobs.remove_pending(&key);
                 continue;
             };
 
@@ -261,7 +282,7 @@ impl WorldStream {
                     break;
                 };
                 let Some(next_bounds) = light_bounds(next) else {
-                    self.lighting.jobs.pending.remove(&next);
+                    self.lighting.jobs.remove_pending(&next);
                     break;
                 };
                 batch_keys.insert(next);
@@ -321,19 +342,21 @@ impl WorldStream {
                 drop(_zone);
                 // Release the worker slot before publishing: a drained completion means a free slot.
                 drop(running);
-                for entry in solved {
-                    let completion = LightCompletion {
+                let completions = solved
+                    .into_iter()
+                    .map(|entry| LightCompletion {
                         key: entry.key,
                         identity: entry.identity,
                         result: entry.result,
                         queue_wait: queue_wait(entry.queued_at, started),
                         duration,
-                    };
-                    #[cfg(feature = "tracy")]
-                    let _zone = tracing::info_span!("light.completion_send", key = ?completion.key)
+                    })
+                    .collect::<Vec<_>>();
+                #[cfg(feature = "tracy")]
+                let _zone =
+                    tracing::info_span!("light.completion_send", sections = completions.len())
                         .entered();
-                    workers::send_result(&tx, completion);
-                }
+                workers::send_result(&tx, completions);
             });
         }
         drop(dispatch);
@@ -430,7 +453,8 @@ impl WorldStream {
             .light_jobs_completed
             .saturating_add(1);
         self.stats.observe_light_queue_wait(completion.queue_wait);
-        self.lighting
+        let released = self
+            .lighting
             .remove_in_flight(completion.key, Some(completion.identity));
         if self.lighting.fatal_failure {
             self.lighting.remove_waiters_for(completion.key);
@@ -451,6 +475,10 @@ impl WorldStream {
                 .map(|light| light.generation())
                 == completion.identity.previous_light_generation;
         if !current {
+            if released {
+                let view = self.scheduler_view(self.priority.last_camera_position);
+                self.lighting.jobs.wake_deferred(0, completion.key, view);
+            }
             self.record_stale_light();
             return;
         }
@@ -694,7 +722,6 @@ impl WorldStream {
             if let Some(pending) = self.lighting.jobs.pending.get_mut(&neighbour) {
                 let revision = pending.revision;
                 let effective_urgent = urgent || pending.urgent;
-                pending.woken = true;
                 if effective_urgent {
                     pending.urgent = true;
                 }
@@ -706,12 +733,8 @@ impl WorldStream {
                     .rescan(neighbour, revision, effective_urgent);
                 continue;
             }
-            if invalidated.contains(&neighbour)
-                && self
-                    .mark_light_dirty_exact_with_priority(neighbour, urgent)
-                    .is_some()
-            {
-                self.lighting.wake_pending(neighbour);
+            if invalidated.contains(&neighbour) {
+                self.mark_light_dirty_exact_with_priority(neighbour, urgent);
             }
         }
         // Geometry dispatch checks each notified key after all accepted light invalidations.
@@ -723,7 +746,7 @@ impl WorldStream {
                     .notify_deferred(RESIDENT_MESH_LANE, dependent);
                 self.mesh.mesh_jobs.refresh.wake_near(dependent);
                 if let Some(now) = observed {
-                    self.observe_mesh_inputs(dependent, now);
+                    self.observe_mesh_arrival(dependent, now, Some(key));
                 }
             }
         }

@@ -20,9 +20,8 @@ impl WorldStream {
             .begin_poll()
             .min(MAX_PENDING_SCHEDULER_SCANS_PER_POLL);
         let now = Instant::now();
-        let mut examined = false;
-        for _ in 0..budget {
-            if examined && self.poll_budget_exhausted() {
+        for index in 0..budget {
+            if index != 0 && self.poll_budget_exhausted() {
                 break;
             }
             let Some(retry) = self.mesh.mesh_jobs.retries.pop() else {
@@ -78,7 +77,6 @@ impl WorldStream {
                 self.mesh.mesh_jobs.retries.requeue(retry);
                 continue;
             }
-            examined = true;
             // Output credit is part of readiness; dispatch reserves it again in rank order.
             let ready = self.mesh_retry_is_ready(retry.key, retry.revision, now);
             if ready {
@@ -105,14 +103,14 @@ impl WorldStream {
         {
             return false;
         }
-        let source = if !self.mesh_neighbour_is_due(key, now) && self.mesh_light_halo_is_ready(key)
-        {
+        let terrain_ready = !self.mesh_neighbour_is_due(key, now);
+        let source = if terrain_ready && self.mesh_light_halo_is_ready(key) {
             self.authority.terrain().sub_chunk(key)
         } else {
             None
         };
         if let Some(profile) = &mut self.mesh.wait_profile {
-            profile.observe(key, now, source.is_some());
+            profile.observe(key, now, terrain_ready, source.is_some());
         }
         source.is_some_and(|source| {
             self.mesh

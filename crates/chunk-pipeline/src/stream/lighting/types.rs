@@ -5,8 +5,6 @@ pub(in crate::stream) struct PendingLight {
     pub(in crate::stream) revision: u64,
     pub(in crate::stream) queued_at: Instant,
     pub(in crate::stream) urgent: bool,
-    /// A dependency landed or an urgent change joined, so ingress makes this revision ready.
-    pub(in crate::stream) woken: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

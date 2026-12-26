@@ -25,18 +25,23 @@ pub(super) fn start(shared: &Arc<Shared>, size: PoolSize) {
         ("world-bg", size.background, true),
     ] {
         for index in 0..count {
+            let worker = match (background, index) {
+                (false, _) => Worker::Foreground,
+                (true, 0) => Worker::LightFirst,
+                (true, _) => Worker::Background,
+            };
             let shared = Arc::clone(shared);
             std::thread::Builder::new()
                 .name(format!("{name}-{index}"))
-                .spawn(move || work(&shared, name, background))
+                .spawn(move || work(&shared, name, worker))
                 .expect("world worker could not start");
         }
     }
 }
 
 /// Drains finite jobs on a native worker, retaining its scratch and priority policy.
-fn work(shared: &Shared, name: &str, background: bool) {
-    if background
+fn work(shared: &Shared, name: &str, worker: Worker) {
+    if worker != Worker::Foreground
         && !LOWER_PER_JOB
         && let Err(error) = priority::lower()
     {
@@ -49,7 +54,7 @@ fn work(shared: &Shared, name: &str, background: bool) {
             return;
         }
         let observed = now();
-        let Some(Taken { job, below_frame }) = queues.take(background, observed) else {
+        let Some(Taken { job, below_frame }) = queues.take(worker, observed) else {
             queues = shared.wait(queues, scratch.idle_wait(observed));
             drop(queues);
             scratch.release_if_idle(now());
