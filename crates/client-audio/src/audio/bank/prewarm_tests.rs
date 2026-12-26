@@ -178,3 +178,70 @@ fn prewarming_prepares_every_alternative_of_routed_combat_sounds() {
     drop(engine);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn removing_an_override_rewarms_the_vanilla_combat_cue() {
+    let definitions = [definition("fixture.hit", "player", false)];
+    let hit = "sounds/fixture.hit";
+    let (mut bank, path) = bank("replaced", &definitions, &[(hit.into(), tone())]);
+    bank.tables = SoundEventTables::from_json(
+        &serde_json::json!({"individual_event_sounds": {"events": {"attack.strong": "fixture.hit"}}}),
+        &serde_json::json!({}),
+    );
+    let vanilla = bank.pcm(hit, false).unwrap();
+    let mut pack = ServerSoundPack::default();
+    pack.files.insert(hit.into());
+    bank.install_server(Some(Arc::new(pack)));
+    assert!(bank.is_decoding(hit));
+    bank.install_server(None);
+    assert!(bank.is_decoding(hit));
+    let restored = bank.pcm(hit, false).unwrap();
+    assert_eq!(restored.samples, vanilla.samples);
+    assert!(!Arc::ptr_eq(&restored, &vanilla));
+    drop(bank);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_pump_resolves_a_full_batch_of_completed_cold_starts() {
+    use crate::audio::{AudioEngine, AudioSettings, engine::SoundRequest};
+    use std::task::{Context, Poll, Waker};
+
+    let definitions: Vec<_> = (0..MAX_QUEUED_DECODES)
+        .map(|i| definition(&format!("cold.{i}"), "player", false))
+        .collect();
+    let files: Vec<_> = definitions
+        .iter()
+        .map(|def| (def.alternatives[0].name.to_string(), tone()))
+        .collect();
+    let catalog = RuntimeAudioCatalog::decode(
+        &assets::encode_audio_catalog([0; 32], [0; 32], &definitions).unwrap(),
+    )
+    .unwrap();
+    let bytes = assets::sound_bank::encode_sound_bank(b"{}", b"{}", b"{}", &files).unwrap();
+    let prefix = assets::sound_bank::sound_bank_prefix_len(&bytes).unwrap();
+    let index = SoundBankIndex::decode_prefix(&bytes[..prefix]).unwrap();
+    let (bank, mut driver) = SoundBank::with_range_source(index, Some(Arc::new(catalog)));
+    let mut engine = AudioEngine::new(Some(bank));
+    for def in &definitions {
+        engine.enqueue(SoundRequest::new(&*def.identifier));
+    }
+    let settings = AudioSettings::default();
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    let mut context = Context::from_waker(Waker::noop());
+    for _ in &definitions {
+        let Poll::Ready(Some(request)) = std::pin::pin!(driver.next()).poll(&mut context) else {
+            panic!("cold start did not reach the decoder");
+        };
+        let completion = std::pin::pin!(request.complete(Some(tone())));
+        assert!(
+            completion.poll(&mut context).is_ready(),
+            "short cue stalled"
+        );
+    }
+    let started = engine.pump(None, 1.0 / 30.0, &settings);
+    assert_eq!(
+        started.len() + engine.stats.voice_limit as usize,
+        definitions.len()
+    );
+}

@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    mem::size_of_val,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -16,8 +17,9 @@ use assets::{
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{fs::File, io::Read};
-use tokio::sync::mpsc::{
-    Receiver, Sender as SyncSender, channel as sync_channel, error::TrySendError,
+use tokio::sync::{
+    OwnedSemaphorePermit, Semaphore,
+    mpsc::{Receiver, Sender as SyncSender, channel as sync_channel, error::TrySendError},
 };
 
 mod host;
@@ -34,6 +36,8 @@ const DECODE_WORKERS: usize = 2;
 /// Decodes queued at once, and their compressed bytes; a lookup beyond either is `Busy`.
 pub(super) const MAX_QUEUED_DECODES: usize = 64;
 const MAX_QUEUED_DECODE_BYTES: usize = 32 * 1024 * 1024;
+/// Completed PCM waiting for the next pump. A larger track takes the whole queue alone.
+const MAX_COMPLETED_BYTES: usize = 16 * 1024 * 1024;
 const PREWARM_SOUNDS_PER_GROUP: usize = 4;
 const PREWARM_BYTES: usize = 1024 * 1024;
 
@@ -127,8 +131,33 @@ impl BankEntry {
 }
 
 type DecodeJob = (u64, Box<str>, DecodeSource, EncodedPermit);
-type DecodeResult = (u64, Box<str>, Option<Pcm>);
+type DecodeResult = (u64, Box<str>, Option<Pcm>, OwnedSemaphorePermit);
 type CurrentServer = Arc<Mutex<(u64, Option<Arc<ServerSoundPack>>)>>;
+
+#[derive(Clone)]
+struct Completions {
+    results: SyncSender<DecodeResult>,
+    bytes: Arc<Semaphore>,
+}
+
+impl Completions {
+    /// Allows a full batch of short cues to complete between pumps.
+    fn channel() -> (Self, Receiver<DecodeResult>) {
+        let (results, done) = sync_channel(MAX_QUEUED_DECODES);
+        let bytes = Arc::new(Semaphore::new(MAX_COMPLETED_BYTES));
+        (Self { results, bytes }, done)
+    }
+
+    /// Holds the decoded byte charge until the bank consumes or discards this result.
+    async fn send(&self, epoch: u64, path: Box<str>, pcm: Option<Pcm>) -> bool {
+        let size = pcm.as_ref().map_or(0, |pcm| size_of_val(&*pcm.samples));
+        let permit = Arc::clone(&self.bytes)
+            .acquire_many_owned(size.min(MAX_COMPLETED_BYTES) as u32)
+            .await
+            .expect("the PCM budget stays open");
+        self.results.send((epoch, path, pcm, permit)).await.is_ok()
+    }
+}
 
 struct EncodedPermit {
     bytes: usize,
@@ -143,7 +172,7 @@ impl Drop for EncodedPermit {
 
 struct Decoder {
     jobs: SyncSender<DecodeJob>,
-    done: Mutex<Receiver<DecodeResult>>,
+    done: Receiver<DecodeResult>,
     generation: Arc<AtomicU64>,
     encoded_bytes: Arc<AtomicUsize>,
     server: CurrentServer,
@@ -155,7 +184,7 @@ impl Decoder {
     #[cfg(not(target_arch = "wasm32"))]
     fn spawn(generation: u64, server: Option<Arc<ServerSoundPack>>) -> Option<Self> {
         let (jobs, job_queue) = sync_channel::<DecodeJob>(MAX_QUEUED_DECODES);
-        let (results, done) = sync_channel(DECODE_WORKERS);
+        let (results, done) = Completions::channel();
         let job_queue = Arc::new(Mutex::new(job_queue));
         let server = Arc::new(Mutex::new((generation, server)));
         let generation = Arc::new(AtomicU64::new(generation));
@@ -197,7 +226,7 @@ impl Decoder {
                         if generation.load(Ordering::Acquire) != epoch {
                             continue;
                         }
-                        if results.blocking_send((epoch, path, pcm)).is_err() {
+                        if !bevy::tasks::block_on(results.send(epoch, path, pcm)) {
                             return;
                         }
                     }
@@ -206,7 +235,7 @@ impl Decoder {
         }
         Some(Self {
             jobs,
-            done: Mutex::new(done),
+            done,
             generation,
             encoded_bytes: Arc::new(AtomicUsize::new(0)),
             server,
@@ -408,6 +437,23 @@ impl SoundBank {
                 merged.merge(overlay);
                 merged
             });
+        let overridden = |path: &str| {
+            self.server
+                .iter()
+                .chain(&pack)
+                .any(|pack| pack.contains(path))
+        };
+        self.cache_order.retain(|path| {
+            if !overridden(path) {
+                return true;
+            }
+            if let Some(pcm) = self.cache.remove(path) {
+                self.cache_bytes -= size_of_val(&*pcm.samples);
+            }
+            false
+        });
+        self.ready_streams.retain(|path, _| !overridden(path));
+        self.failed.retain(|path| !overridden(path));
         self.server = pack;
         self.decode_generation = self.decode_generation.wrapping_add(1);
         if let Some(decoder) = &self.decoder {
@@ -422,11 +468,7 @@ impl SoundBank {
         }
         self.in_flight.clear();
         self.in_flight_bytes = 0;
-        self.ready_streams.clear();
-        self.failed.clear();
-        self.cache.clear();
-        self.cache_order.clear();
-        self.cache_bytes = 0;
+        self.prewarm_common();
     }
 
     /// Definition by name, the server pack winning over the vanilla catalog.
@@ -533,16 +575,17 @@ impl SoundBank {
                 .extend(self.in_flight.drain().map(|(path, _)| path));
             self.in_flight_bytes = 0;
         }
-        for _ in 0..DECODE_WORKERS {
-            let finished = self.decoder.as_ref().and_then(|decoder| {
-                decoder
-                    .done
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .try_recv()
-                    .ok()
-            });
-            let Some((generation, path, pcm)) = finished else {
+        // Snapshot one bounded batch so workers refilling it cannot extend this pump.
+        let available = self
+            .decoder
+            .as_ref()
+            .map_or(0, |decoder| decoder.done.len());
+        for _ in 0..available {
+            let Some((generation, path, pcm, _permit)) = self
+                .decoder
+                .as_mut()
+                .and_then(|decoder| decoder.done.try_recv().ok())
+            else {
                 break;
             };
             if generation != self.decode_generation {
@@ -568,7 +611,7 @@ impl SoundBank {
     }
 
     fn remember(&mut self, path: &str, pcm: &Arc<Pcm>) {
-        let size = pcm.samples.len() * 2;
+        let size = size_of_val(&*pcm.samples);
         if size > CACHE_BUDGET_BYTES {
             self.ready_streams.insert(path.into(), Arc::clone(pcm));
             return;
@@ -578,7 +621,7 @@ impl SoundBank {
                 break;
             };
             if let Some(evicted) = self.cache.remove(&oldest) {
-                self.cache_bytes -= evicted.samples.len() * 2;
+                self.cache_bytes -= size_of_val(&*evicted.samples);
             }
         }
         self.cache.insert(path.into(), Arc::clone(pcm));
@@ -696,10 +739,10 @@ mod tests {
         let mut probe = bank.file.as_ref().unwrap().try_clone().unwrap();
         let before = probe.stream_position().unwrap();
         let (jobs, mut job_queue) = sync_channel(MAX_QUEUED_DECODES);
-        let (_results, done) = sync_channel(DECODE_WORKERS);
+        let (_results, done) = Completions::channel();
         bank.decoder = Some(Decoder {
             jobs,
-            done: Mutex::new(done),
+            done,
             generation: Arc::new(AtomicU64::new(0)),
             encoded_bytes: Arc::new(AtomicUsize::new(0)),
             server: Arc::new(Mutex::new((0, None))),
