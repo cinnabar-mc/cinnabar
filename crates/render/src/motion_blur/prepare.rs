@@ -205,7 +205,7 @@ fn update(
         history,
         state.history.continuous(history, settings),
         depth,
-        target.main_texture_format() == render_scene::SCENE_HDR_FORMAT,
+        target.main_texture_format(),
         device,
         queue,
         cache,

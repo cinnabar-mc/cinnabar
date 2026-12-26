@@ -559,7 +559,7 @@ pub(crate) fn prepare(
             for span in spans.into_iter().flatten() {
                 let actor = ActorPipelineKey {
                     msaa: *msaa,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     material: span.material,
                     raster: span.raster,
                 };

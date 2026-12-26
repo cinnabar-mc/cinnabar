@@ -437,7 +437,7 @@ pub(crate) struct ActorFinalObservations<'w> {
 pub(crate) fn prepare_actor_render_frame(
     observations: ActorFinalObservations,
     params: client_presentation::actor_publication::ActorFramePublication,
-    display: Option<Res<crate::present_mode::DisplayRefresh>>,
+    #[cfg(not(target_arch = "wasm32"))] display: Option<Res<crate::present_mode::DisplayRefresh>>,
 ) {
     let ActorFinalObservations {
         mut world,
@@ -479,6 +479,10 @@ pub(crate) fn prepare_actor_render_frame(
     let mut no_artwork = None;
     let occlusion_budget = std::cell::RefCell::new(meshing::occlusion::OcclusionBudget::default());
     let projection_safe = std::cell::Cell::new(None);
+    #[cfg(not(target_arch = "wasm32"))]
+    let refresh = display.and_then(|display| display.0.refresh);
+    #[cfg(target_arch = "wasm32")]
+    let refresh = None;
     client_presentation::actor_publication::prepare_actor_render_frame(
         actor_world(&mut world, collisions.as_deref(), &mut no_artwork),
         swing_progress,
@@ -514,7 +518,7 @@ pub(crate) fn prepare_actor_render_frame(
             })
         },
         icons.as_deref().map(|icons| &*icons.0),
-        params.with_display_refresh(display.and_then(|display| display.0.refresh)),
+        params.with_display_refresh(refresh),
     );
     bevy::log::trace!(
         probes =

@@ -381,7 +381,7 @@ impl FromWorld for NametagPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct NametagPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     gamma_blend: bool,
     depth: NametagDepth,
 }
@@ -398,11 +398,7 @@ impl Specializer<RenderPipeline> for NametagPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         if key.gamma_blend {
             let fragment = descriptor.fragment.as_mut().unwrap();
             let target = fragment.targets[0].as_mut().unwrap();
@@ -503,7 +499,11 @@ fn queue_nametags(
                 &pipeline_cache,
                 NametagPipelineKey {
                     msaa: *msaa,
-                    hdr: !overlay && extracted_camera.hdr,
+                    format: if overlay {
+                        render_scene::SCENE_COLOR_FORMAT
+                    } else {
+                        view.target_format
+                    },
                     gamma_blend: overlay
                         || crate::chunk::transparent::gamma_pass::admitted(
                             extracted_camera.hdr,
@@ -609,12 +609,15 @@ impl crate::pipeline_warmup::PrewarmPipelines for NametagPipeline {
     ) -> Result<(), BevyError> {
         let ordinary = (
             view.msaa,
-            view.hdr,
-            crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa),
+            view.format,
+            crate::chunk::transparent::gamma_pass::admitted(
+                !view.format.has_srgb_suffix(),
+                view.msaa,
+            ),
         );
-        let overlay_mode = (view.msaa, false, true);
+        let overlay_mode = (view.msaa, render_scene::SCENE_COLOR_FORMAT, true);
         let warm_overlay = view.shader_pack && ordinary != overlay_mode;
-        for (msaa, hdr, gamma_blend) in
+        for (msaa, format, gamma_blend) in
             std::iter::once(ordinary).chain(warm_overlay.then_some(overlay_mode))
         {
             for depth in NametagDepth::ALL {
@@ -622,7 +625,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for NametagPipeline {
                     cache,
                     NametagPipelineKey {
                         msaa,
-                        hdr,
+                        format,
                         gamma_blend,
                         depth,
                     },
@@ -692,9 +695,12 @@ mod tests {
 
     #[test]
     fn encoded_blending_selects_the_matching_attachment_and_shader() {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             for msaa in [Msaa::Off, Msaa::Sample4] {
-                let gamma_blend = crate::chunk::transparent::gamma_pass::admitted(hdr, msaa);
+                let gamma_blend = crate::chunk::transparent::gamma_pass::admitted(
+                    !format.has_srgb_suffix(),
+                    msaa,
+                );
                 for depth in NametagDepth::ALL {
                     let mut descriptor = RenderPipelineDescriptor {
                         fragment: Some(FragmentState {
@@ -718,7 +724,7 @@ mod tests {
                         .specialize(
                             NametagPipelineKey {
                                 msaa,
-                                hdr,
+                                format,
                                 gamma_blend,
                                 depth,
                             },
@@ -727,11 +733,7 @@ mod tests {
                         .unwrap();
                     let fragment = descriptor.fragment.unwrap();
                     let target = fragment.targets[0].as_ref().unwrap();
-                    let base = if hdr {
-                        render_scene::SCENE_HDR_FORMAT
-                    } else {
-                        render_scene::SCENE_COLOR_FORMAT
-                    };
+                    let base = format;
                     assert_eq!(
                         target.format,
                         if gamma_blend {
@@ -777,7 +779,7 @@ mod tests {
                         .specialize(
                             NametagPipelineKey {
                                 msaa,
-                                hdr: false,
+                                format: render_scene::SCENE_COLOR_FORMAT,
                                 gamma_blend: false,
                                 depth: NametagDepth::of(&NametagRecord {
                                     depth_tested: u32::from(depth_tested),

@@ -41,7 +41,7 @@ fn pipeline(
             .specialize(
                 UiPipelineKey {
                     msaa: ui::Msaa::Off,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     invert_blend: invert,
                     layer: true,
                     depth_test: depth.0,

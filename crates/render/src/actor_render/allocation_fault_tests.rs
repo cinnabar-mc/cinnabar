@@ -158,7 +158,7 @@ fn execute_draws(world: &mut World) {
         .resource::<ActorPipeline>()
         .draw_variant(
             Msaa::Off,
-            false,
+            render_scene::SCENE_COLOR_FORMAT,
             assets::EntityRenderMaterial::Default as u32,
             assets::entity::material::UNAUTHORED_RENDER_STATE,
         )

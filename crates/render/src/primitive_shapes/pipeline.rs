@@ -143,7 +143,7 @@ fn descriptor() -> RenderPipelineDescriptor {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct Key {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     gamma: bool,
     mode: u8,
 }
@@ -158,11 +158,7 @@ impl Specializer<RenderPipeline> for ShapeSpecializer {
     ) -> Result<Canonical<Key>, BevyError> {
         descriptor.multisample.count = key.msaa.samples();
         let fragment = descriptor.fragment.as_mut().unwrap();
-        fragment.targets[0].as_mut().unwrap().format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        fragment.targets[0].as_mut().unwrap().format = key.format;
         if key.gamma {
             let target = fragment.targets[0].as_mut().unwrap();
             target.format = target.format.remove_srgb_suffix();
@@ -310,7 +306,7 @@ pub(super) fn queue(
                     &cache,
                     Key {
                         msaa: *msaa,
-                        hdr: extracted_camera.hdr,
+                        format: view.target_format,
                         gamma: crate::chunk::transparent::gamma_pass::admitted(
                             extracted_camera.hdr,
                             *msaa,
@@ -387,14 +383,17 @@ impl crate::pipeline_warmup::PrewarmPipelines for ShapePipeline {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), BevyError> {
-        let gamma = crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa);
+        let gamma = crate::chunk::transparent::gamma_pass::admitted(
+            !view.format.has_srgb_suffix(),
+            view.msaa,
+        );
         // Mesh batches draw mode 0; text batches draw modes 1 through 4.
         for mode in 0..5 {
             ids.push(self.variants.specialize(
                 cache,
                 Key {
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                     gamma,
                     mode,
                 },

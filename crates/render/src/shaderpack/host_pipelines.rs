@@ -123,6 +123,7 @@ pub(super) fn host_pipelines(
             depth_copy.push((format, pipeline("depth_copy", &[target(format)], false)));
         }
     }
+    let scene_formats = crate::scene_target::pipeline_formats(device.adapter_info().backend);
     HostPipelines {
         scene_colour: pipeline("scene_colour", &[target(colour0)], false),
         overlay_depth: pipeline("overlay_depth", &[], true),
@@ -131,20 +132,13 @@ pub(super) fn host_pipelines(
         scene_depth_attachment: depth_targets
             .then(|| pipeline("scene_depth_attachment", &[], true)),
         depth_copy,
-        present: [
-            render_scene::SCENE_COLOR_FORMAT,
-            render_scene::SCENE_HDR_FORMAT,
-        ]
-        .into_iter()
-        .map(|f| (f, pipeline("present", &[target(f)], false)))
-        .collect(),
-        preserve: [
-            render_scene::SCENE_COLOR_FORMAT,
-            render_scene::SCENE_HDR_FORMAT,
-        ]
-        .into_iter()
-        .map(|f| (f, pipeline("preserve", &[target(f)], false)))
-        .collect(),
+        present: scene_formats
+            .clone()
+            .map(|f| (f, pipeline("present", &[target(f)], false)))
+            .collect(),
+        preserve: scene_formats
+            .map(|f| (f, pipeline("preserve", &[target(f)], false)))
+            .collect(),
         downsample: formats
             .into_iter()
             .map(|f| {

@@ -76,7 +76,10 @@ fn screen_layer(batches: &[UiRenderBatch]) -> Option<bool> {
 }
 
 /// The hardware blend reads and writes premultiplied gamma values through UNORM.
-fn tile_pipeline(layout: BindGroupLayoutDescriptor) -> RenderPipelineDescriptor {
+fn tile_pipeline(
+    layout: BindGroupLayoutDescriptor,
+    format: TextureFormat,
+) -> RenderPipelineDescriptor {
     let mut descriptor = composite_pipeline_descriptor(layout);
     descriptor.label = Some("occupied HUD tiles".into());
     descriptor.primitive.topology = PrimitiveTopology::TriangleStrip;
@@ -84,7 +87,7 @@ fn tile_pipeline(layout: BindGroupLayoutDescriptor) -> RenderPipelineDescriptor 
     let fragment = descriptor.fragment.as_mut().unwrap();
     fragment.entry_point = Some("tile_fragment".into());
     let target = fragment.targets[0].as_mut().unwrap();
-    target.format = render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix();
+    target.format = format;
     target.blend = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
     descriptor
 }
@@ -125,15 +128,18 @@ impl DirectOutput {
             UiTiles::EMPTY
         };
         let instances = tiles.sparse_instances(crate::render_bounds::extent(output))?;
+        let format = output.texture().format().remove_srgb_suffix();
         let hud = if instances == 0 {
             None
         } else {
             let cache = world.get_resource::<PipelineCache>()?;
             let composite = world.get_resource::<UiCompositePipeline>()?;
             let layout = &composite.sparse_layout;
-            let id = *composite
-                .sparse
-                .get_or_init(|| cache.queue_render_pipeline(tile_pipeline(layout.clone())));
+            let slot = render_scene::SCENE_FORMATS
+                .iter()
+                .position(|f| *f == format.add_srgb_suffix())?;
+            let id = *composite.sparse[slot]
+                .get_or_init(|| cache.queue_render_pipeline(tile_pipeline(layout.clone(), format)));
             let pipeline = cache.get_render_pipeline(id)?.clone();
             let binding = layer
                 .bindings
@@ -152,10 +158,10 @@ impl DirectOutput {
         };
         Some(Self {
             linear: output.clone(),
-            // This is the acquired texture's native format. The sRGB view already exists.
             encoded: output
                 .texture()
                 .create_view(&TextureViewDescriptor {
+                    format: Some(format),
                     usage: Some(TextureUsages::RENDER_ATTACHMENT),
                     ..default()
                 })

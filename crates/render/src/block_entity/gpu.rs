@@ -608,7 +608,7 @@ fn queue_solid(
         if list.count == 0 || list.bind_group.is_none() {
             continue;
         }
-        for (view_entity, main_entity, view, extracted_camera, msaa, _pack_view) in &views {
+        for (view_entity, main_entity, view, _, msaa, _pack_view) in &views {
             let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
                 continue;
             };
@@ -617,7 +617,7 @@ fn queue_solid(
                 BlockEntityPipelineKey {
                     mode,
                     msaa: *msaa,
-                    hdr: extracted_camera.hdr,
+                    format: view.target_format,
                 },
             ) else {
                 continue;
@@ -771,7 +771,7 @@ fn queue_blended(
     if list.count == 0 || list.bind_group.is_none() {
         return;
     }
-    for (view_entity, main_entity, view, extracted_camera, msaa, pack_view) in views {
+    for (view_entity, main_entity, view, _, msaa, pack_view) in views {
         if skip(view_entity, pack_view) {
             continue;
         }
@@ -783,7 +783,7 @@ fn queue_blended(
             BlockEntityPipelineKey {
                 mode,
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
             },
         ) else {
             continue;

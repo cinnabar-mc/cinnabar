@@ -12,8 +12,7 @@ use bevy::prelude::Entity;
 use pose::PoseStreams;
 pub(super) use pose::upload_pose;
 
-const PIPELINE_SAMPLE_VARIANTS: usize = 4;
-const PIPELINE_VARIANTS: usize = PIPELINE_SAMPLE_VARIANTS * 2 * 2;
+const PIPELINE_VARIANTS: usize = crate::scene_target::HAND_VARIANTS * 2;
 
 pub(super) struct HandRigDepth {
     pub(super) _texture: Texture,
@@ -161,9 +160,6 @@ pub(super) struct HandRigGpu {
     pub(super) depth: Option<HandRigDepth>,
     failed_depth: crate::gpu_allocation::FailedRequests<([u32; 2], u32)>,
     pub(super) bind_group: Option<BindGroup>,
-    pub(super) pipeline: Option<CachedRenderPipelineId>,
-    /// The depth erase matching `pipeline`, on adapters `erase::admitted` accepts.
-    pub(super) erase_pipeline: Option<CachedRenderPipelineId>,
     erase_admitted: bool,
     erase_variants: [Option<CachedRenderPipelineId>; PIPELINE_VARIANTS],
     pub(super) pipeline_variants: [Option<CachedRenderPipelineId>; PIPELINE_VARIANTS],
@@ -240,8 +236,6 @@ pub(super) fn init_gpu(
         depth: None,
         failed_depth: default(),
         bind_group: None,
-        pipeline: None,
-        erase_pipeline: None,
         erase_admitted: adapter.is_some_and(|adapter| super::erase::admitted(adapter.backend)),
         erase_variants: [None; PIPELINE_VARIANTS],
         pipeline_variants: [None; PIPELINE_VARIANTS],
@@ -274,9 +268,9 @@ pub(super) fn prepare(
         return;
     }
     // The near-camera pass targets the widest 3d view (the main camera).
-    let Some((viewport, samples, hdr)) = views
+    let Some((viewport, samples, format)) = views
         .iter()
-        .map(|(view, camera, msaa)| (view.viewport, msaa.samples(), camera.hdr))
+        .map(|(view, _, msaa)| (view.viewport, msaa.samples(), view.target_format))
         .filter(|(viewport, _, _)| viewport.z != 0 && viewport.w != 0)
         .max_by_key(|(viewport, _, _)| u64::from(viewport.z) * u64::from(viewport.w))
     else {
@@ -312,15 +306,16 @@ pub(super) fn prepare(
     upload_uniforms(&mut gpu, &uploads, projection, frame.light);
     build_bind_group(&mut gpu, &uploads.device, &cache);
     let gpu = &mut *gpu;
-    let encoded = bindings::hand_uses_encoded_color(&frame.light, hdr);
+    let encoded = bindings::hand_uses_encoded_color(&frame.light, !format.has_srgb_suffix());
     let pipelines = |gpu: &mut HandRigGpu, encoded| {
         let layout = &gpu.layout;
-        let draw = || specialized_pipeline(layout.clone(), samples, hdr, encoded);
-        let pipeline = memoized_pipeline(&mut gpu.pipeline_variants, samples, hdr, encoded, || {
-            cache.queue_render_pipeline(draw())
-        });
+        let draw = || specialized_pipeline(layout.clone(), samples, format, encoded);
+        let pipeline =
+            memoized_pipeline(&mut gpu.pipeline_variants, samples, format, encoded, || {
+                cache.queue_render_pipeline(draw())
+            });
         let erase = if gpu.erase_admitted {
-            memoized_pipeline(&mut gpu.erase_variants, samples, hdr, encoded, || {
+            memoized_pipeline(&mut gpu.erase_variants, samples, format, encoded, || {
                 cache.queue_render_pipeline(super::erase::erase_pipeline(draw()))
             })
         } else {
@@ -328,11 +323,11 @@ pub(super) fn prepare(
         };
         (pipeline, erase)
     };
-    (gpu.pipeline, gpu.erase_pipeline) = pipelines(gpu, encoded);
+    let (pipeline, _) = pipelines(gpu, encoded);
     if encoded && samples == 2 && super::node::opaque(&frame.rig.instances) {
         let _ = pipelines(gpu, false);
     }
-    if gpu.bind_group.is_none() || gpu.pipeline.is_none() {
+    if gpu.bind_group.is_none() || pipeline.is_none() {
         gpu.maximum_vertex_count = 0;
     }
 }
@@ -712,39 +707,36 @@ pub(super) fn build_bind_group(gpu: &mut HandRigGpu, device: &RenderDevice, cach
 pub(super) fn memoized_pipeline<T: Copy>(
     entries: &mut [Option<T>; PIPELINE_VARIANTS],
     samples: u32,
-    hdr: bool,
+    format: TextureFormat,
     encoded: bool,
     create: impl FnOnce() -> T,
 ) -> Option<T> {
-    let slot = pipeline_slot(samples, hdr, encoded)?;
+    let slot = pipeline_slot(samples, format, encoded)?;
     Some(*entries[slot].get_or_insert_with(create))
 }
 
 /// Draw and erase pipelines use the same variant index.
-fn pipeline_slot(samples: u32, hdr: bool, encoded: bool) -> Option<usize> {
-    let sample = match samples {
-        1 => 0,
-        2 => 1,
-        4 => 2,
-        8 => 3,
-        _ => return None,
-    };
+fn pipeline_slot(samples: u32, format: TextureFormat, encoded: bool) -> Option<usize> {
     Some(
-        sample
-            + usize::from(hdr) * PIPELINE_SAMPLE_VARIANTS
-            + usize::from(encoded) * PIPELINE_SAMPLE_VARIANTS * 2,
+        crate::scene_target::hand_slot(samples, format)?
+            + usize::from(encoded) * crate::scene_target::HAND_VARIANTS,
     )
 }
 
 impl HandRigGpu {
-    /// The pair targeting the sRGB view, including the optional matching depth erase.
-    pub(super) fn linear_pair(
+    /// Draw and optional erase for the exact attachment used by this view.
+    pub(super) fn pair(
         &self,
+        samples: u32,
+        format: TextureFormat,
+        encoded: bool,
     ) -> (
         Option<CachedRenderPipelineId>,
         Option<CachedRenderPipelineId>,
     ) {
-        let slot = pipeline_slot(2, false, false).unwrap();
+        let Some(slot) = pipeline_slot(samples, format, encoded) else {
+            return (None, None);
+        };
         (self.pipeline_variants[slot], self.erase_variants[slot])
     }
 }
@@ -753,7 +745,7 @@ impl HandRigGpu {
 pub(super) fn specialized_pipeline(
     layout: BindGroupLayoutDescriptor,
     samples: u32,
-    hdr: bool,
+    format: TextureFormat,
     encoded: bool,
 ) -> RenderPipelineDescriptor {
     let mut descriptor = pipeline_descriptor(layout);
@@ -761,11 +753,7 @@ pub(super) fn specialized_pipeline(
     descriptor.fragment.as_mut().unwrap().targets[0]
         .as_mut()
         .unwrap()
-        .format = if hdr {
-        render_scene::SCENE_HDR_FORMAT
-    } else {
-        render_scene::SCENE_COLOR_FORMAT
-    };
+        .format = format;
     if encoded {
         let fragment = descriptor.fragment.as_mut().unwrap();
         let target = fragment.targets[0].as_mut().unwrap();
@@ -949,18 +937,18 @@ impl crate::pipeline_warmup::PrewarmPipelines for HandRigGpu {
         let samples = view.msaa.samples();
         for encoded in [false, true]
             .into_iter()
-            .filter(|encoded| !encoded || !view.hdr)
+            .filter(|encoded| !encoded || view.format.has_srgb_suffix())
         {
             let id = memoized_pipeline(
                 &mut self.pipeline_variants,
                 samples,
-                view.hdr,
+                view.format,
                 encoded,
                 || {
                     cache.queue_render_pipeline(specialized_pipeline(
                         layout.clone(),
                         samples,
-                        view.hdr,
+                        view.format,
                         encoded,
                     ))
                 },

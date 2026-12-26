@@ -428,14 +428,17 @@ fn damage_clear_warmup_and_drawing_reuse_one_pipeline() {
             pipeline.specialize(cache, key).unwrap();
         }
         let mut expected = pipeline.clear;
-        for (msaa, hdr) in [(Msaa::Off, false), (Msaa::Sample4, true)] {
+        for (msaa, format) in [
+            (Msaa::Off, render_scene::SCENE_COLOR_FORMAT),
+            (Msaa::Sample4, render_scene::SCENE_HDR_FORMAT),
+        ] {
             let mut ids = Vec::new();
             pipeline
                 .prewarm(
                     cache,
                     WarmView {
                         msaa,
-                        hdr,
+                        format,
                         shader_pack: false,
                         output: None,
                     },

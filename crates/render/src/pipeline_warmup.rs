@@ -30,7 +30,7 @@ use bevy::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct WarmView {
     pub msaa: Msaa,
-    pub hdr: bool,
+    pub format: wgpu::TextureFormat,
     pub shader_pack: bool,
     /// The surface or image format the view finally writes; absent until its target exists.
     pub output: Option<TextureFormat>,
@@ -276,7 +276,16 @@ fn collect_views(
     for (camera, msaa, target, shader_pack, world_camera) in &views {
         let key = WarmView {
             msaa: *msaa,
-            hdr: camera.hdr,
+            format: target.map_or_else(
+                || {
+                    if camera.hdr {
+                        render_scene::SCENE_HDR_FORMAT
+                    } else {
+                        render_scene::SCENE_COLOR_FORMAT
+                    }
+                },
+                ViewTarget::main_texture_format,
+            ),
             shader_pack,
             output: target.and_then(ViewTarget::out_texture_view_format),
         };

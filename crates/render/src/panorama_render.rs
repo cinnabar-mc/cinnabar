@@ -337,7 +337,7 @@ impl FromWorld for PanoramaPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct PanoramaPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
 }
 
 impl Specializer<RenderPipeline> for PanoramaPipelineSpecializer {
@@ -352,11 +352,7 @@ impl Specializer<RenderPipeline> for PanoramaPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -373,7 +369,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for PanoramaPipeline {
             cache,
             PanoramaPipelineKey {
                 msaa: view.msaa,
-                hdr: view.hdr,
+                format: view.format,
             },
         )?);
         Ok(())
@@ -415,17 +411,17 @@ fn queue_panorama(
     mut pipeline: ResMut<PanoramaPipeline>,
     scene: Res<PanoramaScene>,
     mut gpu: ResMut<PanoramaGpu>,
-    views: Query<(Entity, &ExtractedCamera, &Msaa)>,
+    views: Query<(Entity, &bevy::render::view::ExtractedView, &Msaa)>,
 ) {
     gpu.pipelines.retain(|entity, _| views.contains(*entity));
     if scene.game_visible() {
         gpu.pipelines.clear();
         return;
     }
-    for (entity, camera, msaa) in &views {
+    for (entity, view, msaa) in &views {
         let key = PanoramaPipelineKey {
             msaa: *msaa,
-            hdr: camera.hdr,
+            format: view.target_format,
         };
         match pipeline.variants.specialize(&pipeline_cache, key) {
             Ok(id) => {
@@ -585,7 +581,7 @@ mod review_tests {
                 &cache,
                 PanoramaPipelineKey {
                     msaa: Msaa::Off,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                 },
             )
             .unwrap();

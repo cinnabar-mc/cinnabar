@@ -9,10 +9,7 @@ fn loading_prepares_compositors_without_any_selections() {
     app.world_mut().run_system_once(init).unwrap();
     let gpu = app.world().resource::<CompositionGpu>();
     assert!(gpu.blur.is_some());
-    for format in [
-        render_scene::SCENE_COLOR_FORMAT,
-        render_scene::SCENE_HDR_FORMAT,
-    ] {
+    for format in crate::scene_target::pipeline_formats(wgpu::Backend::Noop) {
         assert!(gpu.composite.contains_key(&format), "missing {format:?}");
     }
 }
@@ -28,7 +25,7 @@ fn loading_tracks_all_compositor_variants_and_reuses_them_for_other_views() {
             let mut cache = world.resource_mut::<PipelineCache>();
             let view = WarmView {
                 msaa: Msaa::Off,
-                hdr: false,
+                format: render_scene::SCENE_COLOR_FORMAT,
                 shader_pack: false,
                 output: None,
             };
@@ -52,7 +49,7 @@ fn loading_tracks_all_compositor_variants_and_reuses_them_for_other_views() {
                 &cache,
                 WarmView {
                     msaa: Msaa::Sample4,
-                    hdr: true,
+                    format: render_scene::SCENE_HDR_FORMAT,
                     ..view
                 },
                 &mut next,

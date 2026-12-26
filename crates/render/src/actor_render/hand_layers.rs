@@ -234,7 +234,12 @@ impl HandLayers {
                     continue;
                 };
                 let Some(variant) = pipeline
-                    .draw_variant(view.msaa, view.hdr, span.material, span.raster)
+                    .draw_variant(
+                        view.msaa,
+                        view.scene_target.format(),
+                        span.material,
+                        span.raster,
+                    )
                     .and_then(|id| cache.get_render_pipeline(id))
                 else {
                     continue;

@@ -21,7 +21,7 @@ pub(super) fn opaque(instances: &[render_model::ActorGpuInstance]) -> bool {
 }
 
 /// Only fully replacing draws can change the attachment colour space for a final resolve.
-pub(crate) fn permits_direct(world: &World, samples: u32) -> bool {
+pub(crate) fn permits_direct(world: &World, samples: u32, format: wgpu::TextureFormat) -> bool {
     if world
         .get_resource::<HandLayers>()
         .is_some_and(|layers| !layers.is_empty())
@@ -44,9 +44,12 @@ pub(crate) fn permits_direct(world: &World, samples: u32) -> bool {
         return false;
     };
     let ready = |id| cache.get_render_pipeline(id).is_some();
+    let encoded = frame.is_some_and(|frame| {
+        super::bindings::hand_uses_encoded_color(&frame.light, !format.has_srgb_suffix())
+    });
     frame.is_some_and(|frame| gpu.publication == Some(frame.publication))
-        && gpu.pipeline.is_some_and(ready)
-        && (samples == 1 || gpu.linear_pair().0.is_some_and(ready))
+        && gpu.pair(samples, format, encoded).0.is_some_and(ready)
+        && (samples == 1 || !encoded || gpu.pair(samples, format, false).0.is_some_and(ready))
 }
 
 type HandRigViewQuery = (
@@ -141,17 +144,6 @@ fn draw_rig(
         return false;
     };
     let resolve_output = msaa == Msaa::Sample2 && scene_target.direct_output().is_some();
-    let (pipeline, erase) = if resolve_output {
-        gpu.linear_pair()
-    } else {
-        (gpu.pipeline, gpu.erase_pipeline)
-    };
-    let Some(pipeline) = pipeline.and_then(|id| cache.get_render_pipeline(id)) else {
-        return false;
-    };
-    if gpu.maximum_vertex_count == 0 {
-        return false;
-    }
     let encoded = !resolve_output
         && gpu.uniforms.as_ref().is_some_and(|(_, light)| {
             super::bindings::hand_uses_encoded_color(
@@ -159,6 +151,13 @@ fn draw_rig(
                 !scene_target.format().has_srgb_suffix(),
             )
         });
+    let (pipeline, erase) = gpu.pair(msaa.samples(), scene_target.format(), encoded);
+    let Some(pipeline) = pipeline.and_then(|id| cache.get_render_pipeline(id)) else {
+        return false;
+    };
+    if gpu.maximum_vertex_count == 0 {
+        return false;
+    }
     let final_world_draw = !layered && !encoded && msaa.samples() > 1;
     // While the erase pipeline compiles, the attachment is cleared and discarded as before.
     let erase = erase

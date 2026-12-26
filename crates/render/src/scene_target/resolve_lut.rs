@@ -3,14 +3,19 @@
 //!
 //! Texel `(x, y)` holds the resolve of a pixel whose first sample is the code `x` and whose
 //! second is `y` in every channel, produced by the same kind of resolve as the scene's: a
-//! render pass resolving a two-sample `Rgba8Unorm` image through its sRGB view into an sRGB
+//! render pass resolving a two-sample UNORM image through its sRGB view into an sRGB
 //! target. Resolves treat channels independently, so a shader that resolves channel `c` from
 //! the texel at `(sample0.c, sample1.c)` reproduces the device's result for any pixel.
 
 use bevy::{
     prelude::*,
-    render::renderer::{RenderAdapter, RenderDevice, RenderQueue},
+    render::{
+        render_resource::TextureView,
+        renderer::{RenderAdapter, RenderDevice, RenderQueue},
+        view::ExtractedView,
+    },
 };
+use wgpu::TextureFormat;
 
 /// Codes per channel of an eight-bit target.
 const CODES: u32 = 256;
@@ -25,63 +30,88 @@ const SOURCE: &str = "
     return vec4(select(floor(position.x), floor(position.y), sample == 1u) / 255.0);
 }";
 
-/// The tabulated two-sample resolve, once built.
-#[derive(Resource)]
-pub(crate) struct ResolveLut {
-    /// `256 x 256` `Rgba8UnormSrgb`: sRGB-resolved colour in every colour channel and the
-    /// linearly resolved alpha in alpha.
-    pub(crate) view: bevy::render::render_resource::TextureView,
+/// Each byte order retains its own device resolve across presentation-mode switches.
+#[derive(Resource, Default)]
+pub(crate) struct ResolveLut(pub(super) Vec<TextureView>);
+
+impl ResolveLut {
+    /// The table must have been resolved through the same sRGB view as the scene.
+    pub(crate) fn get(&self, format: TextureFormat) -> Option<&TextureView> {
+        self.0.iter().find(|view| view.texture().format() == format)
+    }
 }
 
-/// Whether the device can resolve two-sample scene colour, which the table needs.
-fn supported(adapter: &RenderAdapter, device: &RenderDevice) -> bool {
-    device
-        .features()
-        .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
-        && [
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-        ]
-        .iter()
-        .all(|format| {
-            let flags = adapter.get_texture_format_features(*format).flags;
-            flags.sample_count_supported(2)
-                && flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
-        })
+/// Both the sample storage and its sRGB view must support this resolve.
+pub(super) fn resolve_flags(
+    adapter: &wgpu::Adapter,
+    format: TextureFormat,
+) -> wgpu::TextureFormatFeatureFlags {
+    let flags = adapter
+        .get_texture_format_features(format.remove_srgb_suffix())
+        .flags
+        & adapter.get_texture_format_features(format).flags;
+    if flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE) {
+        flags
+    } else {
+        wgpu::TextureFormatFeatureFlags::empty()
+    }
 }
 
-/// Whether the table can be built on this device, and its failed builds still backing off.
+/// Formats that can build a table and any failed allocations still backing off.
 #[derive(Resource, Default)]
 pub(super) struct ResolveLutBuilder {
-    supported: bool,
-    failed: crate::gpu_allocation::FailedRequests<()>,
+    pending: Vec<TextureFormat>,
+    failed: crate::gpu_allocation::FailedRequests<TextureFormat>,
 }
 
-/// Records whether the device supports the table; nothing is allocated until a view needs it.
+/// No GPU allocation is needed until a view actually uses two samples.
 pub(super) fn init(mut commands: Commands, adapter: Res<RenderAdapter>, device: Res<RenderDevice>) {
+    let pending = super::pipeline_formats(device.wgpu_device().adapter_info().backend)
+        .filter(|format| {
+            format.has_srgb_suffix()
+                && device
+                    .features()
+                    .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+                && resolve_flags(&adapter, *format).sample_count_supported(2)
+        })
+        .collect();
     commands.insert_resource(ResolveLutBuilder {
-        supported: supported(&adapter, &device),
-        failed: Default::default(),
+        pending,
+        ..default()
     });
 }
 
-/// Builds the table once a two-sample view needs it. A failed allocation leaves the table
-/// absent, which keeps the plain resolve, and retries with backoff while a view still needs it.
+/// Build at most one table per format. Missing tables keep the ordinary resolve.
 pub(super) fn build(
     mut commands: Commands,
     mut builder: ResMut<ResolveLutBuilder>,
-    views: Query<&Msaa>,
+    views: Query<(Entity, &Msaa, Option<&ExtractedView>)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    mut tables: Option<ResMut<ResolveLut>>,
 ) {
-    if !builder.supported || !views.iter().any(|msaa| *msaa == Msaa::Sample2) {
+    if builder.pending.is_empty() {
         return;
     }
-    if let Some(view) = builder
-        .failed
-        .attempt(Entity::PLACEHOLDER, (), || table(&device, &queue))
-    {
-        commands.insert_resource(ResolveLut { view: view.into() });
+    builder.failed.retain(|entity| views.contains(entity));
+    let mut first = ResolveLut::default();
+    for (entity, msaa, view) in &views {
+        if *msaa != Msaa::Sample2 {
+            continue;
+        }
+        let format = view.map_or(render_scene::SCENE_COLOR_FORMAT, |view| view.target_format);
+        let lut = tables.as_deref_mut().unwrap_or(&mut first);
+        if builder.pending.contains(&format)
+            && let Some(view) = builder
+                .failed
+                .attempt(entity, format, || table(&device, &queue, format))
+        {
+            lut.0.push(view.into());
+            builder.pending.retain(|&remaining| remaining != format);
+        }
+    }
+    if !first.0.is_empty() {
+        commands.insert_resource(first);
     }
 }
 
@@ -142,10 +172,14 @@ fn fault_after(gpu: &wgpu::Device, step: Step) {
 /// An out-of-memory error that invalidates the device while encoding or submitting is not
 /// recoverable here: wgpu treats it as device loss for every encoder, the frame's main one
 /// included, and the renderer's device-loss handling deals with it.
-pub(crate) fn table(device: &RenderDevice, queue: &wgpu::Queue) -> Option<wgpu::TextureView> {
+pub(crate) fn table(
+    device: &RenderDevice,
+    queue: &wgpu::Queue,
+    format: TextureFormat,
+) -> Option<wgpu::TextureView> {
     let bytes = u64::from(CODES) * u64::from(CODES) * 4 * 3;
     let (view, commands) = crate::gpu_allocation::fallible(device, BUILD_LABEL, bytes, || {
-        encode(device.wgpu_device())
+        encode(device.wgpu_device(), format)
     })?;
     crate::gpu_allocation::fallible(device, SUBMIT_LABEL, 0, || {
         #[cfg(test)]
@@ -156,7 +190,7 @@ pub(crate) fn table(device: &RenderDevice, queue: &wgpu::Queue) -> Option<wgpu::
 }
 
 /// Creates the table's resources and encodes its construction, without submitting it.
-fn encode(gpu: &wgpu::Device) -> (wgpu::TextureView, wgpu::CommandBuffer) {
+fn encode(gpu: &wgpu::Device, format: TextureFormat) -> (wgpu::TextureView, wgpu::CommandBuffer) {
     let size = wgpu::Extent3d {
         width: CODES,
         height: CODES,
@@ -168,10 +202,10 @@ fn encode(gpu: &wgpu::Device) -> (wgpu::TextureView, wgpu::CommandBuffer) {
         mip_level_count: 1,
         sample_count: 2,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format: format.remove_srgb_suffix(),
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         texture_binding_view_dimension: None,
-        view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+        view_formats: &[format],
     });
     let table = gpu.create_texture(&wgpu::TextureDescriptor {
         label: Some(BUILD_LABEL),
@@ -179,7 +213,7 @@ fn encode(gpu: &wgpu::Device) -> (wgpu::TextureView, wgpu::CommandBuffer) {
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         texture_binding_view_dimension: None,
         view_formats: &[],
@@ -187,7 +221,7 @@ fn encode(gpu: &wgpu::Device) -> (wgpu::TextureView, wgpu::CommandBuffer) {
     fault_after(gpu, Step::Textures);
     let encoded = samples.create_view(&Default::default());
     let linear = samples.create_view(&wgpu::TextureViewDescriptor {
-        format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+        format: Some(format),
         ..Default::default()
     });
     let view = table.create_view(&Default::default());
@@ -217,7 +251,7 @@ fn encode(gpu: &wgpu::Device) -> (wgpu::TextureView, wgpu::CommandBuffer) {
             entry_point: Some("samples"),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba8Unorm,
+                format: format.remove_srgb_suffix(),
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],

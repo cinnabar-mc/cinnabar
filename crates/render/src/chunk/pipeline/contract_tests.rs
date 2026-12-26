@@ -28,10 +28,10 @@ fn cutout_cube_offset_does_not_move_adjacent_opaque_models_or_liquids() {
     let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
     let mut pipelines = ChunkPipeline::from_world(&mut World::new());
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             let key = ChunkPipelineKey {
                 msaa,
-                hdr,
+                format,
                 tint_cache: false,
             };
             for (variants, cutout) in [
@@ -73,10 +73,10 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
     let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
     let mut pipelines = ChunkPipeline::from_world(&mut World::new());
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             let key = ChunkPipelineKey {
                 msaa,
-                hdr,
+                format,
                 tint_cache: false,
             };
             for (variants, shader, source, blended) in [
@@ -157,19 +157,17 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                 let colour = fragment_state.targets[0].as_ref().unwrap();
                 assert_eq!(
                     colour.format,
-                    if hdr {
-                        render_scene::SCENE_HDR_FORMAT
-                    } else if blended {
-                        render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
+                    if blended {
+                        format.remove_srgb_suffix()
                     } else {
-                        render_scene::SCENE_COLOR_FORMAT
+                        format
                     }
                 );
                 assert_eq!(
                     fragment_state
                         .shader_defs
                         .contains(&"NATIVE_GAMMA_BLEND".into()),
-                    blended && !hdr
+                    blended && format.has_srgb_suffix()
                 );
                 assert_eq!(colour.blend, blended.then_some(BlendState::ALPHA_BLENDING));
                 assert_eq!(
@@ -286,10 +284,10 @@ fn solid_cube_pipeline_culls_back_faces_without_fragment_discards() {
     );
     assert!(!discards(&module, entry("fragment_solid")));
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             let key = ChunkPipelineKey {
                 msaa,
-                hdr,
+                format,
                 tint_cache: false,
             };
             let solid = pipelines.solid_variants.specialize(&cache, key).unwrap();
@@ -335,14 +333,14 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
     for unit_supported in [false, true] {
         pipelines.unit_supported = unit_supported;
         for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-            for hdr in [false, true] {
+            for format in render_scene::SCENE_FORMATS {
                 let mut ids = Vec::new();
                 pipelines
                     .prewarm(
                         cache,
                         WarmView {
                             msaa,
-                            hdr,
+                            format,
                             shader_pack: false,
                             output: None,
                         },
@@ -351,7 +349,7 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
                     .unwrap();
                 let key = ChunkPipelineKey {
                     msaa,
-                    hdr,
+                    format,
                     tint_cache: false,
                 };
                 for variants in [&mut pipelines.variants, &mut pipelines.model_variants] {
@@ -376,7 +374,7 @@ fn tint_cache_key_selects_cached_terrain_only_when_bound() {
     let def = crate::chunk::gpu::tint_cache::SHADER_DEF;
     let key = |tint_cache| ChunkPipelineKey {
         msaa: Msaa::Off,
-        hdr: false,
+        format: render_scene::SCENE_COLOR_FORMAT,
         tint_cache,
     };
     let cached_descriptors = descriptors::build(false, true);
@@ -744,7 +742,7 @@ fn solid_model_units_keep_cube_winding_and_omit_discard_and_alpha_coverage() {
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
         let key = ChunkPipelineKey {
             msaa,
-            hdr: false,
+            format: render_scene::SCENE_COLOR_FORMAT,
             tint_cache: false,
         };
         let mut descriptor = |i: usize| {

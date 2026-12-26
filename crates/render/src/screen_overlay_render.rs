@@ -459,7 +459,7 @@ impl FromWorld for OverlayPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct OverlayPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     after_hand: bool,
 }
 
@@ -482,11 +482,7 @@ impl Specializer<RenderPipeline> for OverlayPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -560,7 +556,7 @@ fn queue_overlay(
         return;
     }
     let draw_function = draw_functions.read().id::<DrawOverlayCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa, pack_view) in &views {
+    for (view_entity, main_entity, view, _, msaa, pack_view) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -568,7 +564,7 @@ fn queue_overlay(
             &pipeline_cache,
             OverlayPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
                 after_hand: ui.is_some() || (pack_view),
             },
         ) else {
@@ -733,7 +729,7 @@ mod tests {
                 cache,
                 OverlayPipelineKey {
                     msaa: Msaa::Sample4,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     after_hand: true,
                 },
             )
@@ -798,7 +794,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for OverlayPipeline {
                 cache,
                 OverlayPipelineKey {
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                     after_hand,
                 },
             )?);

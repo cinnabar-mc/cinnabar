@@ -211,7 +211,7 @@ pub(in crate::chunk) fn queue_chunks(
                     },
                 )
             });
-    for (view_entity, view_main_entity, view, visible_entities, msaa, extracted_camera) in &views {
+    for (view_entity, view_main_entity, view, visible_entities, msaa, _) in &views {
         if pack_terrain(view_entity) {
             continue;
         }
@@ -220,7 +220,7 @@ pub(in crate::chunk) fn queue_chunks(
         };
         let key = ChunkPipelineKey {
             msaa: *msaa,
-            hdr: extracted_camera.hdr,
+            format: view.target_format,
             tint_cache,
         };
         // Liquid programs never read the cache and keep one pipeline either way.
@@ -683,7 +683,7 @@ pub(in crate::chunk) fn queue_transparent_chunks(
     let direct_draw = draw_functions.id::<DrawTransparentLiquidCommands>();
     let record_draw = draw_functions.id::<DrawTransparentLiquidDirectCommands>();
     let mixed_draw = draw_functions.id::<DrawMixedTerrainCommands>();
-    for (view_entity, main_entity, view, _, msaa, extracted_camera) in &views {
+    for (view_entity, main_entity, view, _, msaa, _) in &views {
         if runtime.view_entity != Some(view_entity)
             || pack.replaces(view_entity, |drawn| drawn.terrain)
         {
@@ -694,7 +694,7 @@ pub(in crate::chunk) fn queue_transparent_chunks(
         };
         let key = ChunkPipelineKey {
             msaa: *msaa,
-            hdr: extracted_camera.hdr,
+            format: view.target_format,
             // The transparent program never reads the tint cache.
             tint_cache: false,
         };

@@ -124,11 +124,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for EntityShadowGpu {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), bevy::prelude::BevyError> {
-        let format = if view.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        let format = view.format;
         ids.push(self.pipeline(cache, format.remove_srgb_suffix(), view.msaa.samples()));
         Ok(())
     }

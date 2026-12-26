@@ -278,7 +278,7 @@ fn additive_actor_material_adds_rgb_even_when_texture_alpha_is_zero() {
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
-                hdr: false,
+                format: render_scene::SCENE_COLOR_FORMAT,
                 material: material.gpu_word(),
                 raster: material.raster(),
             },
@@ -357,7 +357,7 @@ fn alpha_weighted_additive_actor_preserves_destination_and_fades_source() {
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
-                hdr: false,
+                format: render_scene::SCENE_COLOR_FORMAT,
                 material: material.gpu_word(),
                 raster: material.raster(),
             },
@@ -435,7 +435,7 @@ fn actor_material_black_plate_blends_encoded_destination_channels() {
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
-                hdr: false,
+                format: render_scene::SCENE_COLOR_FORMAT,
                 material: material.gpu_word(),
                 raster: material.raster(),
             },
@@ -503,7 +503,7 @@ fn always_passing_depth_materials_ignore_occluders_and_draw_after_opaque_geometr
             .specialize(
                 ActorPipelineKey {
                     msaa: Msaa::Off,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     material: material.gpu_word(),
                     raster: material.raster(),
                 },
@@ -545,7 +545,7 @@ fn explicit_always_depth_overrides_the_dissolve_color_default() {
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
-                hdr: false,
+                format: render_scene::SCENE_COLOR_FORMAT,
                 material: always.word(EntityRenderMaterial::DissolveColor),
                 raster: always.raster(),
             },
@@ -566,7 +566,7 @@ fn ordinary_dissolve_color_finishes_before_depth_writing_transparency() {
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
-                hdr: false,
+                format: render_scene::SCENE_COLOR_FORMAT,
                 material,
                 raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             },
@@ -612,7 +612,7 @@ fn legacy_leather_preserves_alpha_and_uses_mask_alpha_only_for_dye() {
                 .specialize(
                     ActorPipelineKey {
                         msaa: Msaa::Sample4,
-                        hdr: false,
+                        format: render_scene::SCENE_COLOR_FORMAT,
                         material: material.gpu_word(),
                         raster: material.raster(),
                     },
@@ -716,7 +716,7 @@ fn authored_depth_equal_and_channel_writes_reach_the_pipeline() {
             .specialize(
                 ActorPipelineKey {
                     msaa: Msaa::Off,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     material: state.word(EntityRenderMaterial::Default),
                     raster: state.raster(),
                 },
@@ -799,7 +799,7 @@ fn color_mask_alpha_test_never_uses_alpha_to_coverage() {
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Sample4,
-                hdr: false,
+                format: render_scene::SCENE_COLOR_FORMAT,
                 material: state.word(EntityRenderMaterial::Default),
                 raster: state.raster(),
             },

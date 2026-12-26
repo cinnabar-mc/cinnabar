@@ -700,11 +700,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for FarTerrainGpu {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), bevy::prelude::BevyError> {
-        let format = if view.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        let format = view.format;
         let gamma = FarPass::blends_gamma(format, view.msaa);
         for pass in [
             FarPass::Steady,

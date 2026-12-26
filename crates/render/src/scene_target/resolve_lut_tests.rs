@@ -30,7 +30,7 @@ struct Scene {
     resolved: wgpu::Texture,
 }
 
-fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue) -> Scene {
+fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue, format: TextureFormat) -> Scene {
     let size = wgpu::Extent3d {
         width: SIDE,
         height: SIDE,
@@ -42,10 +42,10 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue) -> Scene {
         mip_level_count: 1,
         sample_count: 2,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format: format.remove_srgb_suffix(),
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         texture_binding_view_dimension: None,
-        view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+        view_formats: &[format],
     });
     let resolved = gpu.create_texture(&wgpu::TextureDescriptor {
         label: Some("resolved scene"),
@@ -53,7 +53,7 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue) -> Scene {
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         texture_binding_view_dimension: None,
         view_formats: &[],
@@ -82,7 +82,7 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue) -> Scene {
             entry_point: Some("samples"),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba8Unorm,
+                format: format.remove_srgb_suffix(),
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -92,7 +92,7 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue) -> Scene {
     });
     let encoded = samples.create_view(&Default::default());
     let linear = samples.create_view(&wgpu::TextureViewDescriptor {
-        format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+        format: Some(format),
         ..Default::default()
     });
     let resolved_view = resolved.create_view(&Default::default());
@@ -132,6 +132,7 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue) -> Scene {
 fn composite(
     gpu: &wgpu::Device,
     queue: &wgpu::Queue,
+    format: TextureFormat,
     entry: &str,
     ui: &wgpu::TextureView,
     scene: &[(u32, &wgpu::TextureView)],
@@ -157,7 +158,7 @@ fn composite(
             entry_point: Some(entry),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                format,
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -188,7 +189,7 @@ fn composite(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         texture_binding_view_dimension: None,
         view_formats: &[],
@@ -213,34 +214,20 @@ fn composite(
     output
 }
 
-/// Compositing over the scene's samples through the device's tabulated resolve writes the same
-/// bytes as resolving the scene with a render pass and compositing over the resolved texture,
-/// under empty, translucent and opaque UI alike.
 /// A GPU fixture that can build the resolve table, or `None` after naming what is missing.
-fn two_sample_fixture(name: &str) -> Option<crate::gpu_snapshot::Gpu> {
+fn two_sample_fixture(name: &str, format: TextureFormat) -> Option<crate::gpu_snapshot::Gpu> {
     let (fixture, adapter) = crate::gpu_snapshot::Gpu::for_fixture_with_adapter(
         name,
         wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
         wgpu::Limits::default(),
     )?;
-    // The same capabilities `supported` requires before building the table.
-    let resolves_two_samples = |format| {
-        let flags = adapter.get_texture_format_features(format).flags;
-        flags.sample_count_supported(2)
-            && flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
-    };
     if !fixture
         .device
         .features()
         .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
-        || ![
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-        ]
-        .into_iter()
-        .all(resolves_two_samples)
+        || !resolve_flags(&adapter, format).sample_count_supported(2)
     {
-        eprintln!("missing fixture: two-sample render targets for the resolve table");
+        eprintln!("missing fixture: two-sample {format:?} render targets for the resolve table");
         return None;
     }
     Some(fixture)
@@ -248,13 +235,23 @@ fn two_sample_fixture(name: &str) -> Option<crate::gpu_snapshot::Gpu> {
 
 #[test]
 fn fused_composite_matches_resolving_then_compositing() {
-    let Some(fixture) = two_sample_fixture("tabulated two-sample resolve") else {
+    for format in render_scene::SCENE_FORMATS
+        .into_iter()
+        .filter(TextureFormat::has_srgb_suffix)
+    {
+        compare_resolve(format);
+    }
+}
+
+/// Compares the real fixed-function resolve with the table for one channel layout.
+fn compare_resolve(format: TextureFormat) {
+    let Some(fixture) = two_sample_fixture("tabulated two-sample resolve", format) else {
         return;
     };
     let (gpu, queue) = (&fixture.device, &fixture.queue);
-    let table =
-        table(&RenderDevice::from(gpu.clone()), queue).expect("the resolve table allocates");
-    let scene = scene(gpu, queue);
+    let table = table(&RenderDevice::from(gpu.clone()), queue, format)
+        .expect("the resolve table allocates");
+    let scene = scene(gpu, queue, format);
     let ui_pixels: Vec<u8> = (0..SIDE * SIDE)
         .flat_map(|pixel| match pixel % 3 {
             0 => [0, 0, 0, 0],
@@ -286,10 +283,18 @@ fn fused_composite_matches_resolving_then_compositing() {
         .create_view(&Default::default());
     let resolved = scene.resolved.create_view(&Default::default());
     let samples = scene.samples.create_view(&Default::default());
-    let ordered = composite(gpu, queue, "composite_fragment", &ui, &[(1, &resolved)]);
+    let ordered = composite(
+        gpu,
+        queue,
+        format,
+        "composite_fragment",
+        &ui,
+        &[(1, &resolved)],
+    );
     let fused = composite(
         gpu,
         queue,
+        format,
         "fused_composite_fragment",
         &ui,
         &[(3, &samples), (4, &table)],
@@ -322,7 +327,7 @@ fn build_world(fixture: &crate::gpu_snapshot::Gpu, msaa: Msaa) -> (World, Entity
     world.insert_resource(RenderDevice::from(fixture.device.clone()));
     world.insert_resource(RenderQueue::new(fixture.queue.clone()));
     world.insert_resource(ResolveLutBuilder {
-        supported: true,
+        pending: vec![render_scene::SCENE_COLOR_FORMAT],
         failed: Default::default(),
     });
     let view = world.spawn(msaa).id();
@@ -337,7 +342,10 @@ fn build_world(fixture: &crate::gpu_snapshot::Gpu, msaa: Msaa) -> (World, Entity
 fn the_table_waits_for_a_two_sample_view_and_survives_a_failed_build_or_submission() {
     use bevy::ecs::system::RunSystemOnce;
     use std::{cell::Cell, rc::Rc};
-    let Some(fixture) = two_sample_fixture("lazily built two-sample resolve table") else {
+    let Some(fixture) = two_sample_fixture(
+        "lazily built two-sample resolve table",
+        render_scene::SCENE_COLOR_FORMAT,
+    ) else {
         return;
     };
     for failing in [BUILD_LABEL, SUBMIT_LABEL] {
@@ -379,7 +387,10 @@ fn the_table_waits_for_a_two_sample_view_and_survives_a_failed_build_or_submissi
 #[test]
 fn an_error_at_any_build_step_keeps_the_plain_resolve_until_a_clean_retry() {
     use bevy::ecs::system::RunSystemOnce;
-    let Some(fixture) = two_sample_fixture("two-sample resolve table build steps") else {
+    let Some(fixture) = two_sample_fixture(
+        "two-sample resolve table build steps",
+        render_scene::SCENE_COLOR_FORMAT,
+    ) else {
         return;
     };
     for step in [

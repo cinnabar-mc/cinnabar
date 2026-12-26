@@ -142,7 +142,7 @@ pub use weather::{
     PrecipitationMixResource, PrecipitationScene, RainSplashQueue, WeatherTextureAssets,
 };
 
-pub use formats::{SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
+pub use formats::{SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT, SCENE_FORMATS, SCENE_HDR_FORMAT};
 pub use motion_blur::CameraMotionBlur;
 
 pub mod native_sunlight;

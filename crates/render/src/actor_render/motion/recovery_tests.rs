@@ -61,7 +61,7 @@ impl Fixture {
             camera,
             continuous,
             depth,
-            false,
+            render_scene::SCENE_COLOR_FORMAT,
             &self.device,
             &self.queue,
             &self.cache,

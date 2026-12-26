@@ -102,7 +102,7 @@ fn masks_hide_occluded_pixels_intersect_parents_and_isolate_content_depth() {
     });
     let key = pipeline::Key {
         msaa: Msaa::Off,
-        hdr: false,
+        format: render_scene::SCENE_COLOR_FORMAT,
         always: false,
         additive: false,
         clipped: true,

@@ -340,7 +340,7 @@ impl FromWorld for HighlightPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct PipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     occluded: bool,
 }
 
@@ -368,11 +368,7 @@ impl Specializer<RenderPipeline> for PipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -390,7 +386,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for HighlightPipeline {
                 cache,
                 PipelineKey {
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                     occluded,
                 },
             )?);
@@ -423,7 +419,7 @@ fn queue_highlight(
         return;
     }
     let draw_function = draw_functions.read().id::<DrawCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -432,7 +428,7 @@ fn queue_highlight(
                 &pipeline_cache,
                 PipelineKey {
                     msaa: *msaa,
-                    hdr: extracted_camera.hdr,
+                    format: view.target_format,
                     occluded,
                 },
             ) else {
@@ -602,17 +598,17 @@ mod tests {
         app.init_resource::<HighlightPipeline>();
         let (&msaa, view) = app
             .world_mut()
-            .query::<(&Msaa, &bevy::render::camera::ExtractedCamera)>()
+            .query::<(&Msaa, &ExtractedView)>()
             .single(app.world())
             .unwrap();
-        let hdr = view.hdr;
+        let format = view.target_format;
         app.world_mut()
             .resource_scope(|world, mut pipeline: Mut<HighlightPipeline>| {
                 let cache = world.resource::<PipelineCache>();
                 let mut ids = Vec::new();
                 let warm = WarmView {
                     msaa,
-                    hdr,
+                    format,
                     shader_pack: false,
                     output: None,
                 };
@@ -621,7 +617,7 @@ mod tests {
                 for occluded in [true, false] {
                     let key = PipelineKey {
                         msaa,
-                        hdr,
+                        format,
                         occluded,
                     };
                     let drawn = pipeline.variants.specialize(cache, key).unwrap();

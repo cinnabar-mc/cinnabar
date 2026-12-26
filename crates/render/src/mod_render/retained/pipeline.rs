@@ -25,7 +25,7 @@ pub(super) struct Specialization;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 pub(super) struct Key {
     pub msaa: Msaa,
-    pub hdr: bool,
+    pub format: wgpu::TextureFormat,
     pub always: bool,
     pub additive: bool,
     pub clipped: bool,
@@ -154,11 +154,7 @@ pub(super) fn depth(key: Key) -> DepthStencilState {
 /// Shares HDR format and premultiplied/additive blend semantics across material tiers.
 pub(super) fn target(key: Key) -> ColorTargetState {
     ColorTargetState {
-        format: if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        },
+        format: key.format,
         blend: Some(if key.additive {
             BlendState {
                 color: BlendComponent {
@@ -284,7 +280,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for Pipeline {
                         cache,
                         Key {
                             msaa: view.msaa,
-                            hdr: view.hdr,
+                            format: view.format,
                             always,
                             additive,
                             clipped,
@@ -297,7 +293,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for Pipeline {
             cache,
             Key {
                 msaa: view.msaa,
-                hdr: view.hdr,
+                format: view.format,
                 always: false,
                 additive: false,
                 clipped: true,

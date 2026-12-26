@@ -25,7 +25,7 @@ fn equal_samples_use_the_linear_view_and_empty_tiles_ignore_the_layer() {
         return;
     }
     let device = RenderDevice::from(gpu.device.clone());
-    let table = crate::scene_target::resolve_lut::table(&device, &gpu.queue).unwrap();
+    let table = crate::scene_target::resolve_lut::table(&device, &gpu.queue, srgb).unwrap();
     let texture = |sample_count| {
         gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,

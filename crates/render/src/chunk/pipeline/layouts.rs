@@ -117,7 +117,7 @@ fn unit_descriptor(source: &RenderPipelineDescriptor) -> RenderPipelineDescripto
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 pub(in crate::chunk) struct ChunkPipelineKey {
     pub(in crate::chunk) msaa: Msaa,
-    pub(in crate::chunk) hdr: bool,
+    pub(in crate::chunk) format: wgpu::TextureFormat,
     /// Whether this frame binds a complete per-quad tint cache (see
     /// [`crate::chunk::gpu::tint_cache::TintCacheState::covers`]). Only cube and model programs
     /// carry the cache definition; callers pass false for every other program.
@@ -147,13 +147,15 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
                     || fragment.shader == MODEL_SHADER_HANDLE)
         });
         crate::alpha_coverage::apply(descriptor, cutout);
-        let native_gamma = super::super::transparent::gamma_pass::admitted(key.hdr, key.msaa)
-            && descriptor
-                .fragment
-                .as_ref()
-                .unwrap()
-                .shader_defs
-                .contains(&"NATIVE_GAMMA_BLEND".into());
+        let native_gamma = super::super::transparent::gamma_pass::admitted(
+            !key.format.has_srgb_suffix(),
+            key.msaa,
+        ) && descriptor
+            .fragment
+            .as_ref()
+            .unwrap()
+            .shader_defs
+            .contains(&"NATIVE_GAMMA_BLEND".into());
         if !native_gamma {
             descriptor
                 .fragment
@@ -165,12 +167,10 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else if native_gamma {
-            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
+            .format = if native_gamma {
+            key.format.remove_srgb_suffix()
         } else {
-            render_scene::SCENE_COLOR_FORMAT
+            key.format
         };
         Ok(key)
     }
@@ -577,7 +577,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ChunkPipeline {
     ) -> Result<(), BevyError> {
         let key = |tint_cache| ChunkPipelineKey {
             msaa: view.msaa,
-            hdr: view.hdr,
+            format: view.format,
             tint_cache,
         };
         for variants in [

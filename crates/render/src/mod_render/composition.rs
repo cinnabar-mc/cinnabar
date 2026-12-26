@@ -202,13 +202,10 @@ fn init(mut commands: Commands, device: Res<RenderDevice>, mut cache: ResMut<Pip
         0,
         TextureFormat::Rgba8Unorm,
     ));
-    let composite = [
-        render_scene::SCENE_COLOR_FORMAT,
-        render_scene::SCENE_HDR_FORMAT,
-    ]
-    .map(|format| (format, queue_pipeline(&cache, COMPOSITE_SHADER, 2, format)))
-    .into_iter()
-    .collect();
+    let composite =
+        crate::scene_target::pipeline_formats(device.wgpu_device().adapter_info().backend)
+            .map(|format| (format, queue_pipeline(&cache, COMPOSITE_SHADER, 2, format)))
+            .collect();
     commands.insert_resource(CompositionGpu {
         sampler: device.create_sampler(&SamplerDescriptor {
             label: Some("selection halo sampler"),

@@ -289,7 +289,7 @@ pub(super) fn prepare(
                 let determinant = matrix.determinant();
                 let key = Key {
                     msaa: *msaa,
-                    hdr: camera.hdr,
+                    format: view.target_format,
                     clipped: instance.clip.is_some(),
                     always: instance.depth == Depth::Always,
                     additive: instance.blend == Blend::Additive,
