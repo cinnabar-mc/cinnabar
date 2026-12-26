@@ -135,7 +135,7 @@ pub(super) fn validate_stack(
                 };
                 let bytes = std::mem::replace(&mut archive.archive, Vec::new().into());
                 let verified = bytes.verified_sha256().map(|digest| (bytes.len(), digest));
-                let index = index_archive(bytes.into_bytes(), &caches.files)?;
+                let index = index_archive(bytes.into_bytes(), &caches.files, key.is_some())?;
                 Ok((index, key, verified))
             })
             .collect::<Vec<_>>();
@@ -240,7 +240,7 @@ pub(crate) fn validate_archive_parts_cached(
     caches: AdmissionCaches,
     identity: IdentityPolicy,
 ) -> Result<(ValidatedPack, u64), AdmissionError> {
-    let indexed = index_archive(archive_bytes, &caches.files)?;
+    let indexed = index_archive(archive_bytes, &caches.files, key.is_some())?;
     admit_index(
         pack_id,
         sub_pack_name,
@@ -266,6 +266,7 @@ struct ArchiveIndex {
 fn index_archive(
     mut archive_bytes: Vec<u8>,
     files: &ReadCache,
+    keyed: bool,
 ) -> Result<ArchiveIndex, AdmissionError> {
     let expected_entries = prepare_zip_bytes(&mut archive_bytes)?;
     let bytes = Arc::new(archive_bytes);
@@ -304,13 +305,16 @@ fn index_archive(
         };
         match path {
             Some(path)
-                if path
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(CONTENTS_INDEX_NAME)) =>
+                if keyed
+                    && path
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(CONTENTS_INDEX_NAME)) =>
             {
+                // Count duplicates across the ZIP even when lookup excludes a sibling root.
+                let first = usable && folded_seen.insert(path.to_ascii_lowercase());
+                skipped += usize::from(!first && !file.is_dir());
                 contents_paths.push((path, usable.then(entry)));
-                skipped += usize::from(!usable && !file.is_dir());
             }
             Some(path) if usable && folded_seen.insert(path.to_ascii_lowercase()) => {
                 if brarchive_container(&path).is_some() {
@@ -353,7 +357,7 @@ fn admit_index(
         mut containers,
         contents_paths,
         declared,
-        mut skipped,
+        skipped,
         archive_bytes,
     } = indexed;
     let expected_entries = zip.len();
@@ -373,13 +377,11 @@ fn admit_index(
         let index = contents_indexes
             .entry(path.to_ascii_lowercase())
             .or_insert(None);
-        if let Some(entry) = entry {
-            if index.is_some() {
-                skipped += 1;
-            } else {
-                *index = Some(entry.clone());
-                rooted.insert(path.into(), entry);
-            }
+        if index.is_none()
+            && let Some(entry) = entry
+        {
+            *index = Some(entry.clone());
+            rooted.insert(path.into(), entry);
         }
     }
     let manifest_path = MANIFEST_NAMES

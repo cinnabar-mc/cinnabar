@@ -251,9 +251,19 @@ fn wrapped_plaintext_archive_ignores_index_outside_its_root() {
     let manifest = manifest("");
     let archive = zip_files(&[
         ("bundle/contents.json", b"not an index"),
+        ("bundle/CONTENTS.JSON", b"also not an index"),
         ("Bundle/manifest.json", manifest.as_bytes()),
         ("Bundle/texts/en_US.lang", b"fixture.name=Plain resource"),
     ]);
+    let (unkeyed, _) = validate_archive_parts(
+        PACK_ID,
+        crate::manifest::Version([1, 2, 3]),
+        "",
+        archive.clone(),
+        None,
+        None,
+    )
+    .unwrap();
     let (pack, _) = validate_archive_parts(
         PACK_ID,
         crate::manifest::Version([1, 2, 3]),
@@ -263,6 +273,8 @@ fn wrapped_plaintext_archive_ignores_index_outside_its_root() {
         None,
     )
     .unwrap();
+    assert_eq!(pack.skipped_entries(), 1);
+    assert_eq!(pack.compile_identity(), unkeyed.compile_identity());
     assert!(pack.read_file("contents.json").unwrap().is_none());
     assert_eq!(
         pack.read_file("texts/en_US.lang").unwrap().as_deref(),
@@ -339,27 +351,45 @@ fn wrapped_archive_finds_mixed_case_index_and_only_mounts_selected_keys() {
     use crate::crypto::tests::{encrypt, encrypted_index};
 
     const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
-    let manifest =
-        manifest(r#", "subpacks": [{"folder_name":"high","name":"High","memory_tier":2}]"#);
+    const SUBPACK_KEY: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz012345";
+    let manifest = manifest(
+        r#", "subpacks": [
+            {"folder_name":"low","name":"Low","memory_tier":1},
+            {"folder_name":"high","name":"High","memory_tier":2}
+        ]"#,
+    );
     let index = encrypted_index(
         KEY,
-        br#"{"content":[{"path":"root.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
+        br#"{"content":[
+            {"path":"root.txt","key":"0123456789abcdefghijklmnopqrstuv"},
+            {"path":"subpacks/high/texts/entry.txt","key":"0123456789abcdefghijklmnopqrstuv"}
+        ]}"#,
     );
     let high = encrypted_index(
         KEY,
-        br#"{"content":[{"path":"./texts\\entry.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
+        br#"{"content":null,"content":[
+            null, 7, ["not a row"], {"path":false,"key":"abcdefghijklmnopqrstuvwxyz012345"},
+            {"path":"stored.txt","key":"abcdefghijklmnopqrstuvwxyz012345","key":null},
+            {"path":"stored.txt","key":42},
+            {"path":"ignored.txt","path":"./texts\\entry.txt",
+             "key":"0123456789abcdefghijklmnopqrstuv","key":"abcdefghijklmnopqrstuvwxyz012345"}
+        ]}"#,
     );
-    let mut data = b"readable".to_vec();
-    encrypt(KEY, &mut data);
+    let mut root_data = b"root file".to_vec();
+    encrypt(KEY, &mut root_data);
+    let mut high_data = b"selected file".to_vec();
+    encrypt(SUBPACK_KEY, &mut high_data);
     let archive = zip_files(&[
         ("WRAPPED/contents.json", b"malformed"),
         ("WRAPPED/subpacks/high/contents.json", b"malformed"),
         ("wrapped/manifest.json", manifest.as_bytes()),
         ("./wrapped\\Contents.JSON", &index),
-        ("wrapped/root.txt", &data),
+        ("wrapped/root.txt", &root_data),
         ("wrapped/subpacks/high/CONTENTS.json", &high),
-        ("wrapped/subpacks/high/texts/entry.txt", &data),
+        ("wrapped/subpacks/high/texts/entry.txt", &high_data),
+        ("wrapped/subpacks/high/stored.txt", b"stored file"),
         ("wrapped/subpacks/low/contents.json", b"malformed"),
+        ("wrapped/subpacks/low/hidden.txt", b"unselected file"),
     ]);
     let (pack, _) = validate_archive_parts(
         PACK_ID,
@@ -370,7 +400,13 @@ fn wrapped_archive_finds_mixed_case_index_and_only_mounts_selected_keys() {
         None,
     )
     .unwrap();
-    for path in ["root.txt", "texts/entry.txt"] {
-        assert_eq!(pack.read_file(path).unwrap().unwrap().as_ref(), b"readable");
+    assert_eq!(pack.skipped_entries(), 2);
+    for (path, expected) in [
+        ("root.txt", b"root file".as_slice()),
+        ("texts/entry.txt", b"selected file"),
+        ("stored.txt", b"stored file"),
+    ] {
+        assert_eq!(pack.read_file(path).unwrap().as_deref(), Some(expected));
     }
+    assert!(pack.read_file("hidden.txt").unwrap().is_none());
 }
