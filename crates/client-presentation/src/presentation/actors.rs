@@ -114,7 +114,9 @@ pub(crate) fn rig_with_equipment_may_be_visible(
     ) else {
         return true;
     };
-    let Some(authored) = admission::layered_culling_bounds(rig, actor, frame.as_deref()) else {
+    let Some((authored, measured)) =
+        admission::layered_culling_bounds(rig, actor, frame.as_deref())
+    else {
         return true;
     };
     // Per-axis scale and the death tilt never lengthen the up axis past the largest axis scale.
@@ -146,7 +148,8 @@ pub(crate) fn rig_with_equipment_may_be_visible(
         return false;
     }
     let (low, high) = bounds.at(origin, scale);
-    !occluded(low, high)
+    !measured
+        || !occluded(low, high)
         || frame.map_or_else(
             || {
                 rig.render.iter().any(|layer| {

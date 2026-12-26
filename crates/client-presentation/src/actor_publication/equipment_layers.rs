@@ -51,11 +51,12 @@ pub(super) fn attach(
                     .as_ref()
                     .is_some_and(|frame| frame.may_replace_body_geometry(runtime_id));
             let emote = poses.emote(runtime_id);
-            let styled_by_frame = runtime_skin.is_some() && emote.is_none() && !local_rig;
             // One lookup serves both the roots and the style below.
             let frame_layers = render_frame
                 .as_mut()
-                .filter(|_| follows_frame || styled_by_frame)
+                .filter(|frame| {
+                    !local_rig && poses.reads_equipment_layers(frame, runtime_id, runtime_skin)
+                })
                 .and_then(|frame| {
                     if input.java.is_some() && runtime_skin == Some(true) {
                         frame.java_layers(runtime_id)

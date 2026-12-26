@@ -372,16 +372,18 @@ fn rigid_cosmetics_are_measured_and_free_moving_ones_keep_the_player_drawn() {
 }
 
 #[test]
-fn models_of_unknown_extent_keep_the_player_drawn_behind_any_wall() {
-    // A server pack's held model is posed by its own animations.
+fn a_static_pack_model_hides_only_behind_a_wall_covering_its_reach() {
     let (mut stream, artwork) = world(skin(1, false));
     hold_sword(&mut stream);
     let mut caches = Caches {
         equipment: Some(pack_equipment(attachable(SWORD, "rightitem", 8))),
         ..Default::default()
     };
-    assert!(drawn(&mut caches, &stream, &artwork, wide_wall));
+    assert_hidden_only_when_covered(&mut caches, &stream, &artwork, "pack sword");
+}
 
+#[test]
+fn models_of_unknown_extent_keep_the_player_drawn_behind_any_wall() {
     // An armor bone the wearer lacks is placed by the attachable, not the wearer's pose.
     let (mut stream, artwork) = world(skin(1, false));
     wear(&mut stream, CHESTPLATE);
@@ -619,7 +621,12 @@ fn fire_and_unbounded_items_bypass_only_terrain_occlusion() {
                 ignite(&mut stream);
                 equipment(None)
             } else {
-                pack_equipment(attachable(SWORD, "rightitem", 8))
+                pack_equipment(attachable_with_material(
+                    SWORD,
+                    "rightitem",
+                    8,
+                    Some(serde_json::json!({"depthFunc": "Always"})),
+                ))
             };
             let mut caches = Caches {
                 equipment: Some(equipment),

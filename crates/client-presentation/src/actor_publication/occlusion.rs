@@ -137,14 +137,7 @@ pub(super) fn body_and_shadow_bounds(
     envelopes: &mut BoneEnvelopes,
 ) -> ([f32; 3], [f32; 3]) {
     let runtime_id = rig.actor.runtime_id;
-    let authored = match rig.skin_geometry {
-        Some(geometry) => geometry.visible_bounds,
-        None => rig
-            .geometry_source()
-            .and_then(|(assets, geometry)| assets.geometry_visible_bounds(geometry)),
-    };
-    if authored.is_none()
-        || !rig.scale.is_finite()
+    if !rig.scale.is_finite()
         || rig.scale <= 0.0
         || low.iter().chain(&high).any(|v| !v.is_finite())
         || rig.axis_scale.iter().any(|s| !s.is_finite())

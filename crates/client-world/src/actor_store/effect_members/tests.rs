@@ -40,6 +40,37 @@ fn fishing_hook_ownership_is_available_to_item_presentation() {
 
     assert!(store.has_fishing_hook(10));
     assert!(!store.has_fishing_hook(11));
+    store.apply(1, 2, fishing_hook(5, 50, 10));
+    store.apply(
+        1,
+        3,
+        ActorEvent::Metadata(ActorMetadataUpdateEvent {
+            dimension: 0,
+            runtime_id: 4,
+            metadata: Arc::from([ActorMetadata {
+                key: ActorDataKey::Owner.wire_value(),
+                value: ActorMetadataValue::Int(11),
+            }]),
+            properties: Arc::from([]),
+            tick: 0,
+        }),
+    );
+    assert!(store.has_fishing_hook(10));
+    assert!(store.has_fishing_hook(11));
+    store.apply(1, 4, entity(5, 51, "minecraft:bee"));
+    assert!(!store.has_fishing_hook(10));
+    store.apply(
+        1,
+        5,
+        ActorEvent::Remove(ActorRemoveEvent {
+            dimension: 0,
+            unique_id: 40,
+        }),
+    );
+    assert!(!store.has_fishing_hook(11));
+    store.apply(1, 6, fishing_hook(4, 41, 12));
+    store.reset_dimension(1, 7, 1);
+    assert!(!store.has_fishing_hook(12));
 }
 
 #[test]

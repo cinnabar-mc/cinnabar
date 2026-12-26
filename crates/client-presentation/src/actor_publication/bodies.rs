@@ -470,7 +470,9 @@ pub(super) fn sample<'a>(
                     let Some(mut presentation) = presentation else {
                         continue;
                     };
-                    let batch_geometry = !pending.is_empty()
+                    let batch_geometry = !coverage
+                        && matches!(actor.kind, protocol::ActorKind::Entity { .. })
+                        && rig.actor.runtime_id != local_runtime_id
                         && cull_view.is_some()
                         && presentation.artwork.is_some()
                         && remote_emote_pose.is_none()
@@ -529,7 +531,7 @@ pub(super) fn sample<'a>(
                         if pending.is_empty() {
                             remotes.push(presentation);
                         } else {
-                            // Waits its turn behind the queued players, keeping admission order.
+                            // Waits its turn behind the queued bodies, keeping admission order.
                             pending.push(parallel::RemoteBody {
                                 presentation,
                                 unsampled: None,

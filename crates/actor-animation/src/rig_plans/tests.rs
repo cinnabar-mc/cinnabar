@@ -418,3 +418,70 @@ fn restart_reuses_base_catalog_plans_with_fresh_actor_state() {
         &restarted.layout.rig_plan(&assets, 0, 0).unwrap()
     ));
 }
+
+#[test]
+fn empty_geometry_does_not_poison_a_visible_layer_union() {
+    for empty in [0, 1] {
+        let mut compiled = crate::render_frame::tests::add_layer_geometry(
+            crate::test_support::counting_random_compiled("minecraft:test"),
+        );
+        let authored = EntityGeometryBounds {
+            center: [crate::test_support::scalar(0.0); 3],
+            half_extents: [crate::test_support::scalar(2.0); 3],
+        };
+        compiled.geometries[1 - empty].visible_bounds = Some(authored);
+        compiled.geometries[empty].visible_bounds = None;
+        for bone in &mut compiled.geometries[empty].bones {
+            bone.cubes = Box::new([]);
+            bone.poly_mesh = None;
+            bone.texture_meshes = Box::new([]);
+        }
+        let assets =
+            RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+        assert_eq!(
+            geometry_bounds(&assets, 0, &[(1, None)]).map(|union| union.bounds),
+            Some(authored.as_bounds())
+        );
+    }
+}
+
+/// A missing box can be measured from a rigid mesh, but cannot constrain an authored animation.
+#[test]
+fn only_rigid_layers_use_rest_mesh_bounds() {
+    let mut compiled = crate::render_frame::tests::add_layer_geometry(
+        crate::test_support::counting_random_compiled("minecraft:test"),
+    );
+    let zero = crate::test_support::scalar(0.0);
+    compiled.geometries[1].bones[0].cubes = vec![EntityGeometryCube {
+        origin: [crate::test_support::scalar(32.0), zero, zero],
+        size: [crate::test_support::scalar(2.0); 3],
+        pivot: [zero; 3],
+        rotation: [zero; 3],
+        uv: EntityGeometryUv::Box([zero; 2]),
+        inflate: zero,
+        mirror: false,
+    }]
+    .into();
+    let mut base = compiled.render.layers[0];
+    base.geometry_count = 0;
+    compiled.render.layers[0].first_slot = 1;
+    compiled.render.layers = vec![base, compiled.render.layers[0]].into();
+    compiled.render.slots = vec![
+        compiled.render.slots[0],
+        EntityRenderSlot {
+            first_candidate: 1,
+            ..compiled.render.slots[0]
+        },
+    ]
+    .into();
+    compiled.render.candidates = compiled.render.candidates.repeat(2).into();
+    let animated =
+        RuntimeEntityAssets::from_compiled(compiled.clone().with_unresolved_admissions()).unwrap();
+    assert!(geometry_bounds(&animated, 0, &[(1, None)]).is_none());
+    compiled.rig_geometries[0].animation_count = 0;
+    compiled.rig_animations = Box::new([]);
+    let rigid = RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+    let union = geometry_bounds(&rigid, 0, &[(1, None)]).unwrap();
+    assert!(union.rest_only);
+    assert!(union.bounds.half_extents[0] >= 34.0 / 16.0);
+}

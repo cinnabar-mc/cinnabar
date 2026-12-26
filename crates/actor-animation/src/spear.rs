@@ -137,15 +137,7 @@ impl Slots {
         input: &ActorTickInput,
         attack_time: f32,
     ) {
-        let base_arm_x = if query::actor_flag(actor, ActorFlag::Swimming.wire_value())
-            || query::actor_flag(actor, ActorFlag::Gliding.wire_value())
-        {
-            -115.0 - input.pitch
-        } else if query::actor_flag(actor, ActorFlag::Crawling.wire_value()) {
-            -115.0
-        } else {
-            -30.0
-        };
+        let base_arm_x = Posture::of(actor).arm_rotation(input.pitch);
         let mut pose = SpearPose {
             base_arm_x,
             ..Default::default()
@@ -167,6 +159,38 @@ impl Slots {
         }
         for &(slot, value) in &self.0 {
             variables.set(Some(slot), value(&pose));
+        }
+    }
+}
+
+/// Live posture is independent of the pitch at either tick endpoint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Posture {
+    Swimming,
+    Crawling,
+    Standing,
+}
+
+impl Posture {
+    /// Swimming and gliding use the same pitch-dependent pose.
+    pub(super) fn of(actor: &dyn AnimatedActor) -> Self {
+        if query::actor_flag(actor, ActorFlag::Swimming.wire_value())
+            || query::actor_flag(actor, ActorFlag::Gliding.wire_value())
+        {
+            Self::Swimming
+        } else if query::actor_flag(actor, ActorFlag::Crawling.wire_value()) {
+            Self::Crawling
+        } else {
+            Self::Standing
+        }
+    }
+
+    /// Base rotation before item timing contributes its offsets.
+    fn arm_rotation(self, pitch: f32) -> f32 {
+        match self {
+            Self::Swimming => -115.0 - pitch,
+            Self::Crawling => -115.0,
+            Self::Standing => -30.0,
         }
     }
 }

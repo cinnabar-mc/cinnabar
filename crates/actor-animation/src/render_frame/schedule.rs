@@ -32,8 +32,7 @@ impl<'a> ActorRenderFrame<'a> {
     }
 
     /// Samples the requested actors in order, sharing results with later frame consumers.
-    /// Workers receive full actor allowances only when their whole run fits the frame budget;
-    /// the remaining tail uses the serial allowance, including its exact exhaustion point.
+    /// Each active worker holds its actor's allowance. The tail spends the exact remainder.
     /// The caller runs unclaimed work and never waits for a helper that has not started.
     pub fn sample_ordered(&mut self, runtime_ids: &[u64]) {
         self.sample_batch(runtime_ids, |_| layers::Request::Layers);
@@ -41,11 +40,11 @@ impl<'a> ActorRenderFrame<'a> {
 
     fn sample_batch(&mut self, runtime_ids: &[u64], request: impl Fn(u64) -> layers::Request) {
         if runtime_ids.len() < MIN_PARALLEL_SAMPLES
-            || self.remaining_ops / MAX_MOLANG_OPS_PER_ACTOR_FRAME < MIN_PARALLEL_SAMPLES
+            || self.remaining_ops < 2 * MAX_MOLANG_OPS_PER_ACTOR_FRAME
             || rayon::current_num_threads() == 1
             || runtime_ids
                 .iter()
-                .filter(|&&id| self.needs_worker(id))
+                .filter(|&&id| !self.sampled_layers.contains_key(&id) && self.needs_worker(id))
                 .take(MIN_PARALLEL_SAMPLES)
                 .count()
                 < MIN_PARALLEL_SAMPLES
@@ -82,45 +81,30 @@ impl<'a> ActorRenderFrame<'a> {
             };
             self.sampled_layers.insert(id, layers);
         }
-        let mut next = 0;
-        while next < samples.len() {
-            let mut end = next;
-            let mut reserved = 0;
-            while let Some(sample) = samples.get(end) {
-                let allowance = self.sample_budget(sample.id);
-                if allowance > self.remaining_ops - reserved {
-                    break;
-                }
-                reserved += allowance;
-                end += 1;
-            }
-            let run = &mut samples[next..end];
-            let costly = run
-                .iter()
-                .filter(|sample| self.needs_worker(sample.id))
-                .count();
-            if costly >= MIN_PARALLEL_SAMPLES && rayon::current_num_threads() > 1 {
-                workers::sample(run, self);
-                for sample in run {
-                    self.remaining_ops -= sample.used;
-                }
-                next = end;
+        let parallel = if samples
+            .iter()
+            .filter(|s| self.needs_worker(s.id))
+            .take(MIN_PARALLEL_SAMPLES)
+            .count()
+            == MIN_PARALLEL_SAMPLES
+        {
+            workers::sample(&mut samples, self)
+        } else {
+            0
+        };
+        for (index, mut sample) in samples.into_iter().enumerate() {
+            if index < parallel {
+                self.remaining_ops -= sample.used;
             } else {
-                let end = end.max(next + 1);
-                for sample in &mut samples[next..end] {
-                    sample.layers = Self::sample(
-                        self.store,
-                        self.actors,
-                        (self.camera_rotation, self.camera_position, self.alpha),
-                        sample.id,
-                        &mut self.remaining_ops,
-                        sample.request,
-                    );
-                }
-                next = end;
+                sample.layers = Self::sample(
+                    self.store,
+                    self.actors,
+                    (self.camera_rotation, self.camera_position, self.alpha),
+                    sample.id,
+                    &mut self.remaining_ops,
+                    sample.request,
+                );
             }
-        }
-        for sample in samples {
             self.sampled_layers.insert(sample.id, sample.layers);
         }
     }

@@ -106,6 +106,7 @@ thread_local! {
 struct IsolationBuffers {
     frame: Box<ScratchState>,
     writes: Vec<u64>,
+    live_temps: Vec<usize>,
 }
 
 /// Restores a layer's writes without copying its owner's variable or temporary tables.
@@ -113,6 +114,7 @@ pub(crate) struct Isolation<'a> {
     variables: &'a mut MolangVariables,
     outer_frame: Option<Box<ScratchState>>,
     outer_writes: Vec<u64>,
+    outer_temps: Vec<usize>,
     random: (u64, u64),
     publication: Option<(u64, u64)>,
     capture: bool,
@@ -129,7 +131,9 @@ impl MolangVariables {
         buffers.frame.undo.get_or_insert_with(Vec::new).clear();
         self.frame = Some(buffers.frame);
         let outer_writes = std::mem::replace(&mut self.buffers.writes, buffers.writes);
+        buffers.live_temps.clone_from(&self.buffers.live_temps);
         Isolation {
+            outer_temps: buffers.live_temps,
             random: (self.random, self.random_draws),
             publication: self.publication_random,
             capture: self.capture_writes,
@@ -158,15 +162,7 @@ impl Drop for Isolation<'_> {
         for (place, value) in undo.drain(..).rev() {
             variables.put(place, value);
         }
-        variables.buffers.live_temps.clear();
-        variables.buffers.live_temps.extend(
-            variables
-                .buffers
-                .temps
-                .iter()
-                .enumerate()
-                .filter_map(|(slot, value)| (!matches!(value, Slot::Unset)).then_some(slot)),
-        );
+        std::mem::swap(&mut variables.buffers.live_temps, &mut self.outer_temps);
         variables.random = self.random.0;
         variables.random_draws = self.random.1;
         variables.publication_random = self.publication;
@@ -183,7 +179,13 @@ impl Drop for Isolation<'_> {
             frame.cache = None;
         }
         variables.frame = self.outer_frame.take();
-        let _ =
-            ISOLATION.try_with(|spare| spare.borrow_mut().push(IsolationBuffers { frame, writes }));
+        let live_temps = std::mem::take(&mut self.outer_temps);
+        let _ = ISOLATION.try_with(|spare| {
+            spare.borrow_mut().push(IsolationBuffers {
+                frame,
+                writes,
+                live_temps,
+            })
+        });
     }
 }

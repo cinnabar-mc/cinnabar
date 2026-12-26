@@ -220,12 +220,20 @@ impl<'a> ActorRenderFrame<'a> {
             .and_then(|lifetime| self.store.rigs.get(lifetime))
     }
 
-    /// Returns the authored union of all body choices, including inactive controller branches.
+    /// Returns the conservative union of all body choices, including inactive controller branches.
     pub fn body_geometry_bounds(&self, runtime_id: u64) -> Option<assets::SkinGeometryBounds> {
-        self.body_state(runtime_id)
-            .filter(|state| state.initialized)?
-            .layer_models
-            .bounds
+        let state = self
+            .body_state(runtime_id)
+            .filter(|state| state.initialized)?;
+        let union = state.layer_models.bounds?;
+        if union.rest_only
+            && (!state.server_animations.is_empty()
+                || state.current != state.rest
+                || state.previous != state.rest)
+        {
+            return None;
+        }
+        Some(union.bounds)
     }
 
     /// Whether any controller branch can replace the base mesh, including frame selections.

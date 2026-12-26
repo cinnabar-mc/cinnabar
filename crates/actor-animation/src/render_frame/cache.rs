@@ -21,10 +21,75 @@ impl Value {
     }
 }
 
+/// Literal arguments live in the same immutable bytecode as their call.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct Read {
+    symbol: u32,
+    first: u32,
+    arguments: u8,
+}
+
+impl Read {
+    /// Names an ordinary variable or argument-free query.
+    fn bare(symbol: u32) -> Self {
+        Self {
+            symbol,
+            first: 0,
+            arguments: 0,
+        }
+    }
+
+    /// A jump into the argument list can supply a different operand from another branch.
+    fn literal_call(
+        ops: &[MolangOp],
+        first: u32,
+        pc: usize,
+        call: assets::MolangCall,
+        targets: &mut Option<std::collections::BTreeSet<u16>>,
+    ) -> Option<Self> {
+        let start = pc.checked_sub(usize::from(call.arguments))?;
+        if !ops[start..pc]
+            .iter()
+            .all(|op| matches!(op, MolangOp::Push(_) | MolangOp::PushString(_)))
+        {
+            return None;
+        }
+        let targets = targets.get_or_insert_with(|| {
+            ops.iter()
+                .filter_map(|op| match op {
+                    MolangOp::Jump(target)
+                    | MolangOp::JumpIfFalse(target)
+                    | MolangOp::JumpIfTrue(target)
+                    | MolangOp::LoopStart(target)
+                    | MolangOp::LoopNext(target)
+                    | MolangOp::LoopBreak(target)
+                    | MolangOp::Arrow(target) => Some(*target),
+                    MolangOp::Coalesce(branch)
+                    | MolangOp::ForEachStart(branch)
+                    | MolangOp::ForEachNext(branch) => Some(branch.target),
+                    _ => None,
+                })
+                .collect()
+        });
+        if targets
+            .range((start as u16 + 1)..=pc as u16)
+            .next()
+            .is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            symbol: call.symbol,
+            first: first.checked_add(start as u32)?,
+            arguments: call.arguments,
+        })
+    }
+}
+
 /// Expressions with writes, randomness or dynamic query arguments keep the ordinary path.
 #[derive(Debug)]
 pub(crate) struct Inputs {
-    symbols: Arc<[u32]>,
+    symbols: Arc<[Read]>,
     values: Vec<Value>,
     pure: bool,
     valid: bool,
@@ -87,16 +152,38 @@ impl Inputs {
                 pure = false;
                 continue;
             };
-            for op in ops {
+            let mut targets = None;
+            for (pc, op) in ops.iter().enumerate() {
                 match op {
                     MolangOp::LoadQuery(symbol) => {
-                        symbols.insert(*symbol);
+                        symbols.insert(Read::bare(*symbol));
                     }
                     MolangOp::CallQuery(call) if call.arguments == 0 => {
-                        symbols.insert(call.symbol);
+                        symbols.insert(Read::bare(call.symbol));
+                    }
+                    MolangOp::CallQuery(call) if frame => {
+                        // These predicates depend only on their operands, already visited above.
+                        if matches!(
+                            assets.molang_query_binding(call.symbol),
+                            Some(
+                                assets::MolangQuery::All
+                                    | assets::MolangQuery::Any
+                                    | assets::MolangQuery::InRange
+                                    | assets::MolangQuery::ApproxEq
+                            )
+                        ) {
+                            continue;
+                        }
+                        if let Some(read) =
+                            Read::literal_call(ops, expression.first_op, pc, *call, &mut targets)
+                        {
+                            symbols.insert(read);
+                        } else {
+                            pure = false;
+                        }
                     }
                     MolangOp::LoadVariable(symbol) if !frame => {
-                        symbols.insert(*symbol);
+                        symbols.insert(Read::bare(*symbol));
                     }
                     MolangOp::Call(function) if !frame && function.is_random() => pure = false,
                     MolangOp::CallQuery(_) | MolangOp::Arrow(_) => pure = false,
@@ -114,7 +201,7 @@ impl Inputs {
         }
         pure &= symbols
             .iter()
-            .all(|&symbol| assets.molang_symbols().get(symbol as usize).is_some());
+            .all(|read| assets.molang_symbols().get(read.symbol as usize).is_some());
         Self {
             symbols: symbols.into_iter().collect::<Vec<_>>().into(),
             values: Vec::new(),
@@ -140,12 +227,12 @@ impl Inputs {
     }
 
     /// Shares immutable query identities across actors and completed ticks.
-    pub(crate) fn query_plan(&self) -> Option<Arc<[u32]>> {
+    pub(crate) fn query_plan(&self) -> Option<Arc<[Read]>> {
         self.pure.then(|| Arc::clone(&self.symbols))
     }
 
     /// Creates empty sample values for an already analyzed immutable query plan.
-    pub(crate) fn from_query_plan(plan: Option<Arc<[u32]>>) -> Self {
+    pub(crate) fn from_query_plan(plan: Option<Arc<[Read]>>) -> Self {
         let pure = plan.is_some();
         Self {
             symbols: plan.unwrap_or_else(|| Arc::from([])),
@@ -156,7 +243,7 @@ impl Inputs {
     }
 
     /// Changes the tick's query topology without discarding its sample-value allocation.
-    pub(crate) fn reset_query_plan(&mut self, plan: Option<Arc<[u32]>>) {
+    pub(crate) fn reset_query_plan(&mut self, plan: Option<Arc<[Read]>>) {
         self.pure = plan.is_some();
         if let Some(symbols) = plan {
             self.symbols = symbols;
@@ -193,7 +280,7 @@ impl Inputs {
         &mut self,
         evaluator: &Evaluator<'_>,
         variables: &MolangVariables,
-        budget: &EvalBudget<'_>,
+        budget: &mut EvalBudget<'_>,
     ) -> bool {
         if !self.pure || self.symbols.len() > budget.work_left {
             self.valid = false;
@@ -201,10 +288,45 @@ impl Inputs {
         }
         let mut unchanged =
             std::mem::replace(&mut self.valid, false) && self.values.len() == self.symbols.len();
-        for (index, &symbol) in self.symbols.iter().enumerate() {
+        let mut left = budget.work_left - self.symbols.len();
+        for (
+            index,
+            &Read {
+                symbol,
+                first,
+                arguments,
+            },
+        ) in self.symbols.iter().enumerate()
+        {
             let value = Value::new(
                 match evaluator.assets.molang_symbols()[symbol as usize].kind {
-                    assets::MolangSymbolKind::Query => Some(evaluator.query(symbol, &[])),
+                    assets::MolangSymbolKind::Query if arguments == 0 => {
+                        Some(evaluator.query(symbol, &[]))
+                    }
+                    assets::MolangSymbolKind::Query => {
+                        let count = usize::from(arguments);
+                        if count > left {
+                            return false;
+                        }
+                        left -= count;
+                        let stack = &mut budget.stack.0;
+                        stack.clear();
+                        for op in &evaluator.assets.molang_ops()[first as usize..][..count] {
+                            stack.push(match *op {
+                                MolangOp::Push(value) => MolangValue::Number(value.get()),
+                                MolangOp::PushString(id) => {
+                                    let Ok(text) = evaluator.string(id) else {
+                                        return false;
+                                    };
+                                    MolangValue::String(text)
+                                }
+                                _ => return false,
+                            });
+                        }
+                        let result = evaluator.query(symbol, stack);
+                        stack.clear();
+                        Some(result)
+                    }
                     _ => evaluator.layout.input_variable(variables, symbol),
                 },
             );
@@ -218,6 +340,24 @@ impl Inputs {
         self.valid = true;
         unchanged
     }
+}
+
+#[test]
+fn literal_arguments_must_be_reached_through_every_branch() {
+    let call = assets::MolangCall {
+        symbol: 0,
+        arguments: 1,
+    };
+    let ops = [
+        MolangOp::LoadQuery(1),
+        MolangOp::JumpIfFalse(4),
+        MolangOp::PushString(2),
+        MolangOp::Jump(5),
+        MolangOp::PushString(3),
+        MolangOp::CallQuery(call),
+    ];
+    assert!(Read::literal_call(&ops, 0, 5, call, &mut None).is_none());
+    assert!(Read::literal_call(&ops[4..], 4, 1, call, &mut None).is_some());
 }
 
 #[cfg(test)]

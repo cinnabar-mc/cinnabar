@@ -237,6 +237,76 @@ fn moving_fixture_with(
     (store, HashMap::from([(1, actor)]))
 }
 
+/// A parameterized call must hit the whole-frame cache and invalidate on a live name change.
+#[test]
+fn retained_literal_queries_match_uncached_pose_bits() {
+    let (mut store, mut actors) = moving_fixture_with("query.frame_alpha", |compiled| {
+        compiled.molang_symbols[2].identifier = "query.is_name_any".into();
+        let mut symbols = compiled.molang_symbols.to_vec();
+        let literal = symbols.len() as u32;
+        symbols.push(assets::MolangSymbol {
+            kind: assets::MolangSymbolKind::String,
+            identifier: "selected".into(),
+        });
+        compiled.molang_symbols = symbols.into();
+        let mut ops = compiled.molang_ops.to_vec();
+        let mut expressions = compiled.molang_expressions.to_vec();
+        let tint = expressions.len() as u32;
+        expressions.push(assets::CompiledMolangExpression {
+            first_op: ops.len() as u32,
+            op_count: 2,
+            max_stack: 1,
+        });
+        ops.extend([
+            MolangOp::PushString(literal),
+            MolangOp::CallQuery(assets::MolangCall {
+                symbol: 2,
+                arguments: 1,
+            }),
+        ]);
+        compiled.molang_ops = ops.into();
+        compiled.molang_expressions = expressions.into();
+        compiled.render.layers[0].color = Some([tint, 3, 3, 3]);
+    });
+    for step in 0..3 {
+        let actor = actors.get_mut(&1).unwrap();
+        actor.previous_position = actor.position;
+        actor.position[0] += 0.2;
+        store.advance_tick(&actors, None, None, true, step == 0, |_| Default::default());
+    }
+    for (name, red) in [("other", 0.0), ("selected", 1.0), ("other", 0.0)] {
+        actors.get_mut(&1).unwrap().metadata.insert(
+            protocol_ids::ActorDataKey::Name.wire_value(),
+            ActorMetadataValue::String(name.into()),
+        );
+        let frame = || ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.45);
+        let expected = cache::uncached(|| frame().layers_with_skin(1).unwrap());
+        let first = frame().layers_with_skin(1).unwrap();
+        let hit = frame().layers_with_skin(1).unwrap();
+        assert!(std::ptr::eq(&*first, &*hit));
+        assert_eq!(hit.render[0].color[0], red);
+        assert_eq!(hit.render, expected.render);
+        for (a, b) in hit.render.iter().zip(expected.render.iter()) {
+            for (a, b) in a
+                .pose
+                .iter()
+                .chain(a.previous_pose.iter())
+                .zip(b.pose.iter().chain(b.previous_pose.iter()))
+            {
+                assert_eq!(
+                    a.translation_scale.map(f32::to_bits),
+                    b.translation_scale.map(f32::to_bits)
+                );
+                assert_eq!(a.rotation.map(f32::to_bits), b.rotation.map(f32::to_bits));
+                assert_eq!(
+                    a.axis_scale.map(f32::to_bits),
+                    b.axis_scale.map(f32::to_bits)
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn cached_walk_and_swing_match_uncached_samples_and_retain_pose_allocations() {
     let (mut store, mut actors) = moving_fixture();
