@@ -134,6 +134,8 @@ pub struct ActorStatus {
     pub(crate) swing_effects: actor_animation::SwingEffects,
     /// Effects the server last reported that change how the actor moves.
     pub movement_effects: ActorMovementEffects,
+    /// How far a horse has reared after its latest tick, which moves its rider's seat.
+    pub(crate) rearing: f32,
     /// The movement speed attribute with the effects that arrived since the server sent it.
     pub movement_speed: Option<crate::MovementSpeedAttribute>,
 }

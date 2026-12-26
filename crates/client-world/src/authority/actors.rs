@@ -391,6 +391,11 @@ impl WorldAuthority {
     pub fn local_rider_seats(&self) -> Option<crate::RiderSeats> {
         self.actors.rider_seats(self.local.local_player_unique_id)
     }
+    /// Seat feet the local player gets off its mount from, when placed.
+    pub fn local_rider_exit_seat(&self) -> Option<[f32; 3]> {
+        self.actors
+            .rider_exit_seat(self.local.local_player_unique_id)
+    }
     /// Records that a frame drew the actors `alpha` of the way through their current tick,
     /// which turns the local rider's seat for the next frame's physics ticks.
     pub fn note_drawn_frame(&mut self, alpha: f32) {

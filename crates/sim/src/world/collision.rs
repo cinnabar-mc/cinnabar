@@ -429,6 +429,7 @@ mod tests {
             vehicle: Vec3::new(x, 80.0, 8.5),
             vehicle_motion: Vec3::ZERO,
             seat: Vec3::new(x, 80.0, 8.5),
+            seated: Vec3::new(x, 80.0, 8.5),
             rider_width: crate::PLAYER_WIDTH,
             rider_height: crate::PLAYER_HEIGHT,
         };
@@ -481,6 +482,7 @@ mod tests {
             vehicle: Vec3::new(8.5, y + 0.375, 8.5),
             vehicle_motion: Vec3::ZERO,
             seat: Vec3::new(8.5, y, 8.5),
+            seated: Vec3::new(8.5, y, 8.5),
             rider_width: crate::PLAYER_WIDTH,
             rider_height: height,
         }

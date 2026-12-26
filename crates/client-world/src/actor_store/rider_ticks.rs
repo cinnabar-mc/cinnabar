@@ -6,7 +6,12 @@
 
 use simulation_clock::MAX_TICKS_PER_FRAME;
 
-use super::{ActorStore, placement::wrap_degrees};
+use protocol_ids::ActorFlag;
+
+use super::{
+    ActorPose, ActorSnapshot, ActorStore,
+    placement::{reared_seat, seat_world_offset, wrap_degrees},
+};
 
 /// The rider's seat feet for each tick a frame can run.
 pub type RiderSeats = [[f32; 3]; MAX_TICKS_PER_FRAME as usize];
@@ -30,7 +35,47 @@ impl Default for DrawnMount {
     }
 }
 
+impl ActorSnapshot {
+    /// The pose a rider getting off is placed from: the target the mount still moves toward,
+    /// or where it stands.
+    fn exit_pose(&self) -> ActorPose {
+        if self.interpolation_ticks_remaining > 0 {
+            self.received_pose
+        } else {
+            self.current_pose()
+        }
+    }
+
+    /// The native origin a rider getting off is placed from.
+    #[must_use]
+    pub fn exit_origin(&self) -> [f32; 3] {
+        self.exit_pose()
+            .native_position(self.network_position_offset())
+    }
+
+    /// The way from where the mount last stood to [`Self::exit_origin`], whose heading orders
+    /// the sides a rider gets off on.
+    #[must_use]
+    pub fn exit_motion(&self) -> [f32; 3] {
+        let to = self.exit_pose().position;
+        std::array::from_fn(|axis| to[axis] - self.previous_pose.position[axis])
+    }
+}
+
 impl ActorStore {
+    /// Seat feet `rider_unique_id` gets off from, when linked and known. Neither rearing nor the
+    /// drawn turn moves it.
+    pub(crate) fn rider_exit_seat(&self, rider_unique_id: i64) -> Option<[f32; 3]> {
+        let mount = self.snapshot_by_unique(self.ridden_unique_id(rider_unique_id)?)?;
+        let rider = self.snapshot_by_unique(rider_unique_id)?;
+        let seat = self.seat_for(rider_unique_id, rider, mount)?.position;
+        let pose = mount.exit_pose();
+        let offset = seat_world_offset(seat, pose.yaw);
+        Some(std::array::from_fn(|axis| {
+            pose.position[axis] + offset[axis]
+        }))
+    }
+
     /// Records that a frame drew the actors `alpha` of the way through their current tick.
     pub(crate) fn note_drawn_frame(&mut self, alpha: f32) {
         self.riding.drawn_mount = DrawnMount { alpha, yaw: None };
@@ -56,12 +101,22 @@ impl ActorStore {
     pub(crate) fn rider_seats(&self, rider_unique_id: i64) -> Option<RiderSeats> {
         let ridden = self.ridden_unique_id(rider_unique_id)?;
         let runtime_id = *self.unique_to_runtime.get(&ridden)?;
-        let mut motion = self.actors.get(&runtime_id)?.motion_state();
+        let mount = self.actors.get(&runtime_id)?;
+        let rider = self
+            .actors
+            .get(self.unique_to_runtime.get(&rider_unique_id)?)?;
+        let seat = self.seat_for(rider_unique_id, rider, mount)?.position;
         let yaw = self.drawn_yaw(runtime_id)?;
-        let (offset, _) = self.rider_seat_on(rider_unique_id, [0.0; 3], yaw)?;
+        let standing = mount.flag(ActorFlag::Standing.wire_value());
+        let mut motion = mount.motion_state();
+        let mut rearing = mount.status.rearing;
         Some(std::array::from_fn(|_| {
             let feet = motion.pose.position;
+            let offset = seat_world_offset(reared_seat(seat, rearing), yaw);
             motion.tick();
+            if mount.is_horse() {
+                rearing = actor_animation::step_rearing(rearing, standing);
+            }
             std::array::from_fn(|axis| feet[axis] + offset[axis])
         }))
     }
@@ -156,6 +211,58 @@ mod tests {
         assert_near(seat, 4.0 - 0.5 * sin, 0.5 * cos);
         store.note_drawn_frame(0.25);
         assert_near(store.rider_seat_pose(10).unwrap().0, 4.0, 0.5);
+    }
+
+    #[test]
+    fn a_rider_gets_off_from_where_its_mount_is_heading() {
+        let mut store = riding();
+        move_mount(&mut store, 100, 3.0, 90.0, false);
+        store.advance_interpolation_ticks(1);
+        assert_near(store.rider_exit_seat(10).unwrap(), 2.5, 0.0);
+        let mount = store.get(8).unwrap();
+        assert_near(mount.exit_origin(), 3.0, 0.0);
+        assert_near(mount.exit_motion(), 3.0, 0.0);
+        store.advance_interpolation_ticks(3);
+        assert_near(store.rider_exit_seat(10).unwrap(), 2.5, 0.0);
+        assert_near(store.get(8).unwrap().exit_motion(), 0.0, 0.0);
+    }
+
+    /// Rearing starts to move the seat the tick after the server's flag, back and up.
+    #[test]
+    fn a_rearing_horse_moves_its_rider_back_and_up() {
+        let mut store = riding();
+        let mut stand = |sequence, standing: bool| {
+            store.apply(
+                1,
+                sequence,
+                ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                    dimension: 0,
+                    runtime_id: 8,
+                    metadata: [ActorMetadata {
+                        key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                        value: ActorMetadataValue::Flags(
+                            u64::from(standing) << ActorFlag::Standing.wire_value(),
+                        ),
+                    }]
+                    .into(),
+                    properties: [].into(),
+                    tick: 0,
+                }),
+            );
+            let seats = store.rider_seats(10).unwrap();
+            store.advance_interpolation_ticks(3);
+            seats
+        };
+        let level = stand(100, true);
+        for (seat, rearing) in level.into_iter().zip([0.0, 0.45, 0.72, 0.882]) {
+            let z = if rearing > 0.0 { -0.7 * rearing } else { 0.5 };
+            assert_near(seat, 0.0, z);
+            assert!((seat[1] - level[0][1] - 0.15 * rearing).abs() < 1.0e-5);
+        }
+        let falling = stand(101, false);
+        assert_near(falling[0], 0.0, -0.7 * 0.882);
+        assert!(falling[1][2] > falling[0][2]);
+        assert_near(falling[9], 0.0, 0.5);
     }
 
     #[test]

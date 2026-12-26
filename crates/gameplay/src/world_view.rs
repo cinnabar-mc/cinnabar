@@ -21,6 +21,10 @@ pub trait GameplayWorld {
     fn local_rider_seats(&self) -> Option<client_world::RiderSeats> {
         None
     }
+    /// The seat feet the local player gets off its mount from.
+    fn local_rider_exit_seat(&self) -> Option<[f32; 3]> {
+        None
+    }
     /// The vehicle the local player steers from its controlling seat; worlds without
     /// riding links steer none.
     fn local_controlled_vehicle(&self) -> Option<&client_world::ActorSnapshot> {
@@ -88,6 +92,9 @@ impl GameplayWorld for client_world::WorldAuthority {
     }
     fn local_rider_seats(&self) -> Option<client_world::RiderSeats> {
         self.local_rider_seats()
+    }
+    fn local_rider_exit_seat(&self) -> Option<[f32; 3]> {
+        self.local_rider_exit_seat()
     }
     fn local_controlled_vehicle(&self) -> Option<&client_world::ActorSnapshot> {
         self.local_controlled_vehicle()

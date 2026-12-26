@@ -298,17 +298,15 @@ impl LocomotionState {
             .zip(facts.vehicle)
             .filter(|(feed, vehicle)| vehicle.revision.pose == feed.revision.pose);
         // Other mounts move with the actor stream, so the streamed seat is the current one.
-        let seat = if current.is_some() {
-            physics.state().map(|state| state.position)
-        } else {
-            facts
-                .ride_seat
-                .map(vec3)
-                .or_else(|| physics.state().map(|state| state.position))
-        };
-        let Some(seat) = seat else {
+        let predicted = physics.state().map(|state| state.position);
+        let streamed = facts.ride_seat.map(vec3).filter(|_| current.is_none());
+        let Some(seated) = streamed.or(predicted) else {
             return false;
         };
+        let seat = placement
+            .seat
+            .filter(|_| current.is_none())
+            .map_or(seated, vec3);
         let (origin, motion) =
             current.map_or((placement.position, placement.motion), |(feed, vehicle)| {
                 let [x, feet, z] = feed.position;
@@ -325,6 +323,7 @@ impl LocomotionState {
             vehicle: vec3(origin),
             vehicle_motion: vec3(motion),
             seat,
+            seated,
             rider_width: f64::from(width),
             rider_height: f64::from(height),
         })

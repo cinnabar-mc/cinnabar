@@ -83,11 +83,13 @@ impl LocalMovementFacts {
 /// Where the player's mount is and how it moves, as getting off it reads them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MountFacts {
-    /// The mount's native origin in its stored current pose, which a boat or minecart keeps
+    /// The mount's native origin where its interpolation ends, which a boat or minecart keeps
     /// above its feet.
     pub position: [f32; 3],
-    /// How far the mount moved over its last actor tick.
+    /// The way to `position` from where the mount last stood.
     pub motion: [f32; 3],
+    /// The rider's seat feet with the mount at `position`.
+    pub seat: Option<[f32; 3]>,
     /// The server's scale of the player's own box.
     pub rider_scale: f32,
     /// Only the server moves riders off this mount.
@@ -164,10 +166,9 @@ pub fn read(
         mount: mount_unique_id
             .and_then(|unique| stream.actor_by_unique_id(unique))
             .map(|mount| MountFacts {
-                position: mount.native_position(),
-                motion: std::array::from_fn(|axis| {
-                    mount.position[axis] - mount.previous_pose.position[axis]
-                }),
+                position: mount.exit_origin(),
+                motion: mount.exit_motion(),
+                seat: stream.local_rider_exit_seat(),
                 rider_scale: stream
                     .actor(stream.local_player_runtime_id())
                     .map_or(1.0, |rider| {
@@ -444,6 +445,41 @@ mod tests {
                 Some(sequence),
             )
             .unwrap();
+    }
+
+    /// A teleport takes the player off its mount before the server's unlink, unless it names a
+    /// vehicle that exists. Other moves leave it seated.
+    #[test]
+    fn a_teleport_takes_the_player_off_its_mount() {
+        use protocol::MovePlayerMode::{Normal, Reset, Teleport};
+        for (mode, riding_runtime_id, rides) in [
+            (Teleport, 0, false),
+            (Teleport, 99, false),
+            (Teleport, 7, true),
+            (Normal, 0, true),
+            (Reset, 0, true),
+        ] {
+            let mut authority = authority_with_boat_at(0.0);
+            ride_boat(&mut authority, 2);
+            let mut player = PlayerState::new(1);
+            player.facts.set_mount(Some(70));
+            let movement = protocol::MovePlayerEvent {
+                runtime_id: 1,
+                position: [8.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                mode,
+                on_ground: true,
+                teleported: mode.is_teleport(),
+                riding_runtime_id,
+                source_tick: 0,
+                teleport_cause: None,
+            };
+            authority.commit_local_player_move(3, movement, None);
+            let ride = read(Some(&player), &authority, false).ride;
+            assert_eq!(ride.is_some(), rides, "{mode:?} naming {riding_runtime_id}");
+        }
     }
 
     /// Movement rides nothing once the player got off on the client, and rides its boat again

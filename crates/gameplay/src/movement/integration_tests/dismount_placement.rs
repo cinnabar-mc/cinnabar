@@ -194,6 +194,31 @@ fn getting_off_a_boat_on_open_water_lifts_the_rider_off_its_seat() {
     }
 }
 
+/// A rider leaves from the seat its moving mount is heading for, and rises off the seat it still
+/// sits on when nothing is free there.
+#[test]
+fn a_moving_mount_puts_its_rider_beside_the_place_it_heads_for() {
+    let heading = |hull: [f32; 3]| {
+        exit_from(&BlockFloor, |frame| {
+            let mut frame = with_hull_at(frame, hull);
+            frame.facts.mount = frame.facts.mount.map(|mount| super::local_facts::MountFacts {
+                position: [2.5, mount.position[1], 0.5],
+                motion: [2.0, 0.0, 0.0],
+                seat: Some([2.75, hull[1] - SEAT_DEPTH, 0.5]),
+                ..mount
+            });
+            frame
+        })
+    };
+    let beside = [2.75, 1.001 + protocol::PLAYER_NETWORK_OFFSET, 1.5];
+    let exit = heading([0.5, 1.0, 0.5]);
+    assert!(close(exit, beside), "{exit:?} != {beside:?}");
+    let raised = 5.5 - SEAT_DEPTH + sim::PLAYER_HEIGHT as f32 * 0.5 + 0.001;
+    let risen = [0.5, raised + protocol::PLAYER_NETWORK_OFFSET, 0.5];
+    let exit = heading([0.5, 5.5, 0.5]);
+    assert!(close(exit, risen), "{exit:?} != {risen:?}");
+}
+
 /// The request carries vanilla's height to the last bit.
 #[test]
 fn the_request_reports_the_exact_exit_height() {

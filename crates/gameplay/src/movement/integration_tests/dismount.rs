@@ -434,6 +434,7 @@ fn boat_frame(server_owns_dismount: bool) -> super::PhysicsFrameInput {
     frame.facts.mount = Some(super::local_facts::MountFacts {
         position: [0.0; 3],
         motion: [0.0; 3],
+        seat: None,
         rider_scale: 1.0,
         server_owns_dismount,
     });
