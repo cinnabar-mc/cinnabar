@@ -111,12 +111,15 @@ fn counts(app: &App) -> [usize; 3] {
 }
 
 #[test]
-fn wither_wave_emits_every_effect_with_two_ticks_and_fifty_bosses() {
-    let mut app = scene(50, 0.0);
-    camera(&mut app, 0.0);
-    advance(&mut app, 2);
-    app.update();
-    assert_eq!(counts(&app), [300, 600, 0]);
+fn wither_wave_emits_every_effect_from_both_ticks() {
+    for bosses in [30, 50] {
+        let mut app = scene(bosses, 0.0);
+        camera(&mut app, 0.0);
+        advance(&mut app, 2);
+        app.update();
+        let smoke = bosses as usize * 2 * 3;
+        assert_eq!(counts(&app), [smoke, smoke * 2, 0], "{bosses} Withers");
+    }
 }
 
 #[test]
@@ -196,8 +199,8 @@ fn wither_effects_keep_their_offsets_at_twenty_million_blocks() {
 }
 
 #[test]
-fn wither_effects_waiting_for_a_camera_expire_with_their_actor_lifetime() {
-    for forward_to_inbox in [false, true] {
+fn unstarted_wither_effects_expire_with_their_actor_lifetime() {
+    for initial_camera in [None, Some(false), Some(true)] {
         for (remove, replacement) in [
             (true, None),
             (true, Some("minecraft:pig")),
@@ -207,8 +210,13 @@ fn wither_effects_waiting_for_a_camera_expire_with_their_actor_lifetime() {
         ] {
             let mut app = scene(2, 0.0);
             advance(&mut app, 1);
-            if forward_to_inbox {
+            if let Some(has_camera) = initial_camera {
+                if has_camera {
+                    camera(&mut app, 0.0);
+                    app.world_mut().insert_resource(Time::<()>::default());
+                }
                 app.update();
+                assert_eq!(counts(&app), [0, 0, 0]);
             }
             let mut world = app.world_mut().resource_mut::<ClientWorld>();
             let stream = world.stream_mut().unwrap();
@@ -226,10 +234,20 @@ fn wither_effects_waiting_for_a_camera_expire_with_their_actor_lifetime() {
             if let Some(name) = replacement {
                 spawn(stream, 3 + u64::from(remove), 2, name, 0.0);
             }
-            camera(&mut app, 0.0);
+            if initial_camera == Some(true) {
+                app.world_mut()
+                    .resource_mut::<Time<()>>()
+                    .advance_by(Duration::from_millis(16));
+            } else {
+                camera(&mut app, 0.0);
+            }
             advance(&mut app, 0);
             app.update();
-            assert_eq!(counts(&app), [3, 6, 0], "{replacement:?}");
+            assert_eq!(
+                counts(&app),
+                [3, 6, 0],
+                "{initial_camera:?}, {remove}, {replacement:?}"
+            );
             advance(&mut app, 1);
             app.update();
             let new_ticks = if replacement == Some("minecraft:wither") {
