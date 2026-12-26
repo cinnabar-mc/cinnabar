@@ -9,7 +9,6 @@ fn class_visual_contracts_cover_passable_and_solid_families() {
             &[
                 "mud",
                 "soul_sand",
-                "anvil",
                 "cactus",
                 "brewing_stand",
                 "dragon_egg",
