@@ -408,10 +408,8 @@ Movement and collision:
   outstanding.
 - Moves eject the player from overlapped blocks for two ticks, or push toward closest space under
   the server's flag. Only a teleport into one block has a retail packet comparison.
-- Against BDS, retail enters a 1.5-block opening on the tick sneak is pressed, one tick before
-  Cinnabar; what selects between the two orders is not identified. The riptide release tick, open
-  flowing water and the tick powder snow and soul speed change the speed attribute also still draw
-  small corrections.
+- The riptide release tick, open flowing water and the tick powder snow and soul speed change the
+  speed attribute still draw small corrections.
 - Lava's pull on a submerged player whose gravity the server cleared is unverified. Movement speed
   attributes above 32 are ignored to keep collision queries bounded; vanilla's limit is not
   confirmed.
