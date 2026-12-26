@@ -216,9 +216,7 @@ impl ResolvedContributors {
                 match self.primary {
                     None => self.primary = Some(entry),
                     Some(primary) if self.extra_model.is_none() => {
-                        // TopSnow tessellates the underlying crossed plant on
-                        // that plant's own render layer, independently of its
-                        // opaque snow surface.
+                        // A plant covered by snow keeps its own render layer.
                         if primary.variant & BLOCK_VISUAL_VARIANT_TOP_SNOW != 0
                             && entry.kind == VisualKind::Cross
                         {

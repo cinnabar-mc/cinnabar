@@ -291,7 +291,7 @@ const fn upside_down([u0, u1, v0, v1]: UvRect) -> UvRect {
     [u0, u1, v1, v0]
 }
 
-/// Native `_trySetFenceGateTexture` regions of the bamboo gate texture atlas.
+/// Bamboo gate atlas regions inset from the edges of each part.
 const BAMBOO_POST_TOP: UvRect = region(0.002, 0.123, 0.002, 0.123);
 const BAMBOO_POST_SIDE: UvRect = region(0.002, 0.123, 0.127, 0.8105);
 const BAMBOO_BAR_TOP: UvRect = region(0.6895, 0.8105, 0.0645, 0.1855);

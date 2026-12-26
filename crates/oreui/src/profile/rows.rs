@@ -1,4 +1,4 @@
-//! Profile summary and statistic rows from OreUI `g2` / `h2` / `EJ`.
+//! Profile summary and statistic rows.
 use super::super::theme::{BODY, BORDER, CAPTION, NEUTRAL, TEXT_DIMMER, TEXT_DIMMEST};
 use super::super::widgets::Interaction;
 use {

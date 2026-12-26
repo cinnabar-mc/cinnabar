@@ -254,7 +254,7 @@ impl Dispatcher {
         out
     }
 
-    /// A controller direction (`ControllerDirectionEventData`) for the focused control.
+    /// Routes stick movement to the focused control if it is reachable and enabled.
     pub fn direction(
         &mut self,
         regions: &[HitRegion],

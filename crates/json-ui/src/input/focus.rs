@@ -6,7 +6,7 @@ use crate::emit::RectOut;
 use crate::tree::ResolvedControl;
 use crate::widgets::{bound_bool, bound_number};
 
-/// `ui::CardinalDirection`, less `None` (a sweep to a point).
+/// One of the four directions for moving focus. A sweep to a point has no direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusDirection {
     Up,
@@ -120,7 +120,7 @@ fn changes<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> [String; 4] {
     ["up", "down", "left", "right"].map(|side| text(get(&format!("focus_change_{side}"))))
 }
 
-/// `FocusNavigationMode`: what leaving a container toward a side does.
+/// How a container handles focus moving past one of its edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NavigationMode {
     /// `""` or `"none"`: navigation leaves freely.

@@ -315,7 +315,7 @@ impl GameModeCapabilities {
             return caps;
         };
         let resolved = |bit: u32| resolved_ability(abilities, bit);
-        // `Actor::isWorldBuilder` reads only the layered ability; undefined is false.
+        // Only the layered world builder ability counts. An undefined value means false.
         caps.world_builder = resolved(ability_bit::WORLD_BUILDER).unwrap_or(false);
         caps.operator_commands = resolved(ability_bit::OPERATOR_COMMANDS).unwrap_or(false);
         for (bit, field) in [

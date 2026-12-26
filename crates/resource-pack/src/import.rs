@@ -393,7 +393,7 @@ fn read_entry(
     Ok(bytes)
 }
 
-/// Resolves known English fallback keys; PackManifest and Pack load pack localization.
+/// Resolves the pack name and description against the English fallback translations.
 fn localize_metadata(metadata: &mut InstalledPack, bytes: &[u8]) {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return;

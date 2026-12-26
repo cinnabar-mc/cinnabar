@@ -6,10 +6,8 @@ The Profile target is the release client. The installed reference application's
 
 The reference root is
 `~/Library/Containers/io.playcover.PlayCover/Applications/com.mojang.minecraftpe.app/data`.
-In the notes below, **J** means
-`gui/dist/hbui/index-168bae443ec79c00823c.js`, **C** means
-`gui/dist/hbui/index-800b52fb984b5ed54515.css`, and **O** means
-`resource_packs/oreui/texts/en_US.lang`, all relative to that root.
+Under that root, **J** and **C** refer to the OreUI JavaScript and CSS
+bundles in `gui/dist/hbui/`. **O** refers to `resource_packs/oreui/texts/en_US.lang`.
 **P** means the worktree's
 `.local/assets/bedrock-samples/v1.26.50.4/full/resource_pack/texts/en_US.lang`.
 
@@ -93,9 +91,8 @@ content: profile loading, requested avatar, pending permissions, or loading
 featured image keep it loading. J `ap`, `np`, `lp` disable scrolling and
 content focus while loading. J `ep` uses the pixelated animation asset at
 2rem square; the loading panel defaults to rgba(0,0,0,0.4).
-The installed `assets/animation-074ed0ba8c16bb30e36c.gif` is 28×28 with
-ten frames at 100ms each. Optional originals mode decodes those frames at
-runtime and selects them using the menu clock; no image bytes enter git.
+The loading animation is 28×28 with ten frames at 100 ms each. Cinnabar
+uses the menu clock to select frames from its shipped artwork.
 
 J `m2` replaces the whole card/tab layout with a centered ten-column error
 panel when offline, signed out, or user-not-found (eight columns when narrow).

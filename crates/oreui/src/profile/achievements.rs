@@ -1,4 +1,4 @@
-//! Overview achievement sections from OreUI `b2`, `Ik`, `Rk`, `xk`, and `gK`.
+//! Suggested and recently completed achievements on the Overview tab.
 use super::super::theme::{
     BODY, BORDER, CAPTION, INFORMATIVE_TINT, NEUTRAL, SUCCESS_TINT, TEXT_DARK, TEXT_DIMMER,
 };

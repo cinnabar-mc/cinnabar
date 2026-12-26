@@ -69,10 +69,8 @@ impl From<ResolvedBlock> for SeasonalFoliageBlock {
     }
 }
 
-/// Vanilla's seasonal scan skips the main block's air/leaves properties before
-/// testing whether it can be built over.
-/// TopSnow's override delegates to a non-air extra block
-/// first; only with air extra does its height decide replaceability.
+/// The seasonal scan skips air and leaves. For layered snow, a non-air extra block decides
+/// replaceability. Otherwise the snow height decides.
 ///
 /// `None` main means unavailable and conservatively shelters. `None` extra
 /// means no extra storage (air). Unknown blocks use Diagnostic facts and

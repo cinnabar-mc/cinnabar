@@ -870,7 +870,7 @@ impl<'a> Canvas<'a> {
     }
 }
 
-/// Crops image UVs around their center, matching OreUI `lm` background-size cover.
+/// Crops the image around its center to fill the bounds without stretching.
 fn cover(mut icon: IconRef, bounds: Bounds) -> IconRef {
     let [left, top, right, bottom] = icon.uv;
     let width = f32::from(right - left);

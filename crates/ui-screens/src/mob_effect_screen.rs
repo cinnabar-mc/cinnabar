@@ -97,8 +97,7 @@ impl MobEffectScreen {
     }
 }
 
-/// Lists `effects` as `MobEffectScreenController::tick` does: effects with a persistent icon and
-/// time left, in effect-id order, named through `translate`.
+/// Lists translated, unexpired effects with persistent icons in effect ID order.
 pub fn effect_rows(
     effects: &[MobEffectEntry],
     translate: &dyn Fn(&str) -> Option<String>,

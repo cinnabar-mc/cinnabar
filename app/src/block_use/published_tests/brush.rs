@@ -255,8 +255,7 @@ fn a_held_brush_reaching_a_block_starts_its_use_on_the_build_tick() {
     assert!(using(&world));
 }
 
-/// Vanilla's `GameMode::useItemOn` starts the held item's cooldown after any successful use
-/// on a block, so a brush's use on a block starts its category timer.
+/// Using a brush on a block starts its category cooldown.
 #[test]
 fn a_brush_use_on_a_block_starts_its_item_category_cooldown() {
     let (mut world, mut captured) = brush_fixture(Some(protocol::ItemComponents {

@@ -51,9 +51,8 @@ pub struct PlayerState {
     /// measures again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) climber: Option<super::scaffolding::ClimberContact>,
-    /// Whether the block at the feet cell was climbable after the previous
-    /// tick's move (`Actor::onClimbableBlock`), whatever the climbing
-    /// direction. Unreadable terrain keeps the last measurement.
+    /// Climbability at the feet after the previous move, regardless of travel direction.
+    /// Unreadable terrain keeps the last measurement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) on_climbable: bool,
     #[serde(default, skip_serializing_if = "Depenetration::is_default")]
@@ -118,9 +117,7 @@ impl PlayerState {
         self.fall_distance
     }
 
-    /// Whether the latest tick ended with a climbable block at the feet cell
-    /// (`Actor::onClimbableBlock`), such as a ladder or vine, whether the
-    /// player climbs, holds or descends it.
+    /// Whether the tick ended on a climbable cell, even while holding still or descending.
     #[must_use]
     pub fn on_climbable_block(&self) -> bool {
         self.on_climbable

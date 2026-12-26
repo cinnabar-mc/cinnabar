@@ -803,7 +803,7 @@ pub fn destroys_in_creative(fact: &assets::facts::ItemFact) -> bool {
         && !traits.contains(assets::facts::ItemTraits::MACE)
 }
 
-/// Flight, not mere airborne movement, exempts the destroy-speed penalty (`PlayerDestroy`).
+/// Only flight exempts the player from the airborne mining penalty.
 pub fn exempt_from_airborne_penalty(mode: Option<sim::MovementMode>) -> bool {
     mode == Some(sim::MovementMode::Flying)
 }

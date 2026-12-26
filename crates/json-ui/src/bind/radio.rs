@@ -53,9 +53,8 @@ impl Binder<'_> {
     }
 }
 
-/// A radio toggle's place in its group, as `ToggleComponent::_setChecked` reads it: a non-negative
-/// forced index, whose `#name` form reads the toggle's own bound value (collection rows), else
-/// its item in the collection it names.
+/// A non-negative forced index takes precedence over the named collection's row index.
+/// A `#name` index reads the toggle's own binding.
 fn radio_index(
     control: &ResolvedControl,
     scope: &Scope,

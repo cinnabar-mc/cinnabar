@@ -19,7 +19,7 @@ use crate::widgets::{self, Draggable, OVERSCROLL};
 /// `#scrollbar_hit_bottom` latches within this many pixels of the end.
 const HIT_BOTTOM_EPSILON: f64 = 0.1;
 
-/// The named roles, in `ScrollRoles` order.
+/// Property names in the same order as the role indices below.
 const ROLE_KEYS: [&str; 5] = [
     "scroll_view_port",
     "scroll_content",

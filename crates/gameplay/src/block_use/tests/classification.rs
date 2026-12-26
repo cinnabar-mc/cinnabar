@@ -490,9 +490,8 @@ const USE_TRAITS: T = T::TOGGLES_BY_HAND
     .union(T::USES_LOCALLY)
     .union(T::RESPAWN_ANCHOR);
 
-/// One block per native class whose `isInteractiveBlock`, `isContainerBlock` or
-/// `isCraftingBlock` returns true. `ChemistryTableBlock`'s blocks are left out because the
-/// active palette doesn't admit them.
+/// One example per interactive, container or crafting block family in the active palette.
+/// The palette excludes chemistry tables.
 const NATIVE_INTERACTIVE: &[&str] = &[
     "minecraft:anvil",
     "minecraft:barrel",
@@ -554,7 +553,7 @@ const NATIVE_INTERACTIVE: &[&str] = &[
     "minecraft:white_shulker_box",
 ];
 
-/// Blocks whose native classes keep the base `isInteractiveBlock`, several with their own use.
+/// These blocks lack the interaction flag even when they handle use themselves.
 const NATIVE_PLAIN: &[&str] = &[
     "minecraft:stone",
     "minecraft:cake",

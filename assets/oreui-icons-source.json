@@ -3,7 +3,7 @@
   "generator": "tools/oreui_icons/build.py",
   "images": [
     {
-      "key": "assets/general-icon-8ce31666e00cf3491940.png",
+      "key": "assets/general-icon.png",
       "frames": [
         {
           "file": "oreui-icons/world_category/general-icon.png",
@@ -12,7 +12,7 @@
       ]
     },
     {
-      "key": "assets/advanced-icon-1b6c5b572a777772a78e.png",
+      "key": "assets/advanced-icon.png",
       "frames": [
         {
           "file": "oreui-icons/world_category/advanced-icon.png",
@@ -21,7 +21,7 @@
       ]
     },
     {
-      "key": "assets/multiplayer-icon-d7d04b2a5d3ae87f5ed5.png",
+      "key": "assets/multiplayer-icon.png",
       "frames": [
         {
           "file": "oreui-icons/world_category/multiplayer-icon.png",
@@ -30,7 +30,7 @@
       ]
     },
     {
-      "key": "assets/cheats-icon-33f132756175c43752b8.png",
+      "key": "assets/cheats-icon.png",
       "frames": [
         {
           "file": "oreui-icons/world_category/cheats-icon.png",
@@ -39,7 +39,7 @@
       ]
     },
     {
-      "key": "assets/resource-packs-icon-e08f710fbdadb2f3a5a5.png",
+      "key": "assets/resource-packs-icon.png",
       "frames": [
         {
           "file": "oreui-icons/world_category/resource-packs-icon.png",
@@ -48,7 +48,7 @@
       ]
     },
     {
-      "key": "assets/behaviour-packs-icon-2f4af74c62b42f1fb412.png",
+      "key": "assets/behaviour-packs-icon.png",
       "frames": [
         {
           "file": "oreui-icons/world_category/behaviour-packs-icon.png",
@@ -57,7 +57,7 @@
       ]
     },
     {
-      "key": "assets/experimental-features-icon-dca93f83a503a8e269eb.png",
+      "key": "assets/experimental-features-icon.png",
       "frames": [
         {
           "file": "oreui-icons/world_category/experimental-features-icon.png",
@@ -66,7 +66,7 @@
       ]
     },
     {
-      "key": "assets/hardcore-heart-engraved-75556ce94d9bfdecca12.png",
+      "key": "assets/hardcore-heart-engraved.png",
       "frames": [
         {
           "file": "oreui-icons/hardcore_icon/hardcore-heart-engraved.png",
@@ -75,7 +75,7 @@
       ]
     },
     {
-      "key": "assets/animation-074ed0ba8c16bb30e36c.gif",
+      "key": "assets/animation.gif",
       "frames": [
         {
           "file": "oreui-icons/loading_animation/animation-00.png",
@@ -130,7 +130,7 @@
       ]
     },
     {
-      "key": "assets/onImage-b40d0be137ba09eb7464.png",
+      "key": "assets/onImage.png",
       "frames": [
         {
           "file": "oreui-icons/switch_on/onImage.png",
@@ -139,7 +139,7 @@
       ]
     },
     {
-      "key": "assets/offImage-cc9095b148d166ec7212.png",
+      "key": "assets/offImage.png",
       "frames": [
         {
           "file": "oreui-icons/switch_off/offImage.png",
@@ -148,7 +148,7 @@
       ]
     },
     {
-      "key": "assets/chevron-left@0.5x.icon-bd82feed3671c96ec201568975cb9b29.png",
+      "key": "assets/chevron-left@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/chevron_left/chevron-left-0.5x.icon.png",
@@ -157,7 +157,7 @@
       ]
     },
     {
-      "key": "assets/chevron-up@0.5x.icon-bb53390a6964767e019a190f32bf1661.png",
+      "key": "assets/chevron-up@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/chevron_up/chevron-up-0.5x.icon.png",
@@ -166,7 +166,7 @@
       ]
     },
     {
-      "key": "assets/chevron-down@0.5x.icon-0034ec5c85502861a7fba88e1f17681e.png",
+      "key": "assets/chevron-down@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/chevron_down/chevron-down-0.5x.icon.png",
@@ -175,7 +175,7 @@
       ]
     },
     {
-      "key": "assets/minecraft-texture-pack-4c96be5bfdd5a55edf09.png",
+      "key": "assets/minecraft-texture-pack.png",
       "frames": [
         {
           "file": "oreui-icons/base_pack/minecraft-texture-pack.png",
@@ -184,7 +184,7 @@
       ]
     },
     {
-      "key": "assets/missing-pack-icon-010c87c773e1a21c8ac7.png",
+      "key": "assets/missing-pack-icon.png",
       "frames": [
         {
           "file": "oreui-icons/missing_pack/missing-pack-icon.png",
@@ -193,7 +193,7 @@
       ]
     },
     {
-      "key": "assets/grass_block-fbea7d7f754c51b4ea00.png",
+      "key": "assets/grass_block.png",
       "frames": [
         {
           "file": "oreui-icons/overworld_block/grass_block.png",
@@ -202,7 +202,7 @@
       ]
     },
     {
-      "key": "assets/icon-highlight-spritesheet-87ec62988bf89f63558d.png",
+      "key": "assets/icon-highlight-spritesheet.png",
       "frames": [
         {
           "file": "oreui-icons/settings_icon_highlight/icon-highlight-spritesheet.png",
@@ -211,7 +211,7 @@
       ]
     },
     {
-      "key": "assets/pingGreen-7f77ca04def817211b2a.png",
+      "key": "assets/pingGreen.png",
       "frames": [
         {
           "file": "oreui-icons/server_ping/pingGreen.png",
@@ -220,7 +220,7 @@
       ]
     },
     {
-      "key": "assets/pingYellow-62e787f8117760a86807.png",
+      "key": "assets/pingYellow.png",
       "frames": [
         {
           "file": "oreui-icons/server_ping/pingYellow.png",
@@ -229,7 +229,7 @@
       ]
     },
     {
-      "key": "assets/pingRed-9496c1bbb587d63e1dbe.png",
+      "key": "assets/pingRed.png",
       "frames": [
         {
           "file": "oreui-icons/server_ping/pingRed.png",
@@ -238,7 +238,7 @@
       ]
     },
     {
-      "key": "assets/pingAnimation-4d7a029e5f864843c958.png",
+      "key": "assets/pingAnimation.png",
       "frames": [
         {
           "file": "oreui-icons/server_ping/pingAnimation.png",
@@ -247,7 +247,7 @@
       ]
     },
     {
-      "key": "assets/player-online-icon-b63b81863545d7c6a444.png",
+      "key": "assets/player-online-icon.png",
       "frames": [
         {
           "file": "oreui-icons/server_players/player-online-icon.png",
@@ -256,7 +256,7 @@
       ]
     },
     {
-      "key": "assets/plus@1x.icon-bb0896fb794b5ac908344f0de1cc54f0.png",
+      "key": "assets/plus@1x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/server_add/plus-1x.icon.png",
@@ -265,7 +265,7 @@
       ]
     },
     {
-      "key": "assets/UI_Menu_WorldsTab-dfd408c83c4cf07814b8.png",
+      "key": "assets/UI_Menu_WorldsTab.png",
       "frames": [
         {
           "file": "oreui-icons/play_tab/UI_Menu_WorldsTab.png",
@@ -274,7 +274,7 @@
       ]
     },
     {
-      "key": "assets/UI_Menu_RealmsTab-c7419af9abd527149fcc.png",
+      "key": "assets/UI_Menu_RealmsTab.png",
       "frames": [
         {
           "file": "oreui-icons/play_tab/UI_Menu_RealmsTab.png",
@@ -283,7 +283,7 @@
       ]
     },
     {
-      "key": "assets/UI_Menu_ServerTab-e7c3c035b7d6ba5a414b.png",
+      "key": "assets/UI_Menu_ServerTab.png",
       "frames": [
         {
           "file": "oreui-icons/play_tab/UI_Menu_ServerTab.png",
@@ -292,7 +292,7 @@
       ]
     },
     {
-      "key": "assets/News-f81489154ff3c38f5b5f.png",
+      "key": "assets/News.png",
       "frames": [
         {
           "file": "oreui-icons/inbox/News.png",
@@ -301,7 +301,7 @@
       ]
     },
     {
-      "key": "assets/Realms-c7419af9abd527149fcc.png",
+      "key": "assets/Realms.png",
       "frames": [
         {
           "file": "oreui-icons/inbox/Realms.png",
@@ -310,7 +310,7 @@
       ]
     },
     {
-      "key": "assets/Invites-6a62211ac071c98b2994.png",
+      "key": "assets/Invites.png",
       "frames": [
         {
           "file": "oreui-icons/inbox/Invites.png",
@@ -319,7 +319,7 @@
       ]
     },
     {
-      "key": "assets/Feedback-ecfce4d670046c25d3df.png",
+      "key": "assets/Feedback.png",
       "frames": [
         {
           "file": "oreui-icons/inbox/Feedback.png",
@@ -328,7 +328,7 @@
       ]
     },
     {
-      "key": "assets/Inbox_NoNews-c959e7726f6bab89cf50.png",
+      "key": "assets/Inbox_NoNews.png",
       "frames": [
         {
           "file": "oreui-icons/inbox_empty/Inbox_NoNews.png",
@@ -337,7 +337,7 @@
       ]
     },
     {
-      "key": "assets/Inbox_NoRealmsNews-714f9275b786d6ffa804.png",
+      "key": "assets/Inbox_NoRealmsNews.png",
       "frames": [
         {
           "file": "oreui-icons/inbox_empty/Inbox_NoRealmsNews.png",
@@ -346,7 +346,7 @@
       ]
     },
     {
-      "key": "assets/Inbox_NoInvites-d82f3107d60a8e227c18.png",
+      "key": "assets/Inbox_NoInvites.png",
       "frames": [
         {
           "file": "oreui-icons/inbox_empty/Inbox_NoInvites.png",
@@ -355,7 +355,7 @@
       ]
     },
     {
-      "key": "assets/Inbox_NoFeedback-85b4273f92f8e5f1b44a.png",
+      "key": "assets/Inbox_NoFeedback.png",
       "frames": [
         {
           "file": "oreui-icons/inbox_empty/Inbox_NoFeedback.png",
@@ -364,7 +364,7 @@
       ]
     },
     {
-      "key": "assets/accessibility-41a033eee6f8f8726f5e.png",
+      "key": "assets/accessibility.png",
       "frames": [
         {
           "file": "oreui-icons/settings/accessibility.png",
@@ -373,7 +373,7 @@
       ]
     },
     {
-      "key": "assets/keyboard-mouse-58d767999df54b704830.png",
+      "key": "assets/keyboard-mouse.png",
       "frames": [
         {
           "file": "oreui-icons/settings/keyboard-mouse.png",
@@ -382,7 +382,7 @@
       ]
     },
     {
-      "key": "assets/controls-5b4a0c8bc7ac0539b349.png",
+      "key": "assets/controls.png",
       "frames": [
         {
           "file": "oreui-icons/settings/controls.png",
@@ -391,7 +391,7 @@
       ]
     },
     {
-      "key": "assets/touch-e5c085e0d79f26deb0c9.png",
+      "key": "assets/touch.png",
       "frames": [
         {
           "file": "oreui-icons/settings/touch.png",
@@ -400,7 +400,7 @@
       ]
     },
     {
-      "key": "assets/work-bench-e18a3804944464e2d854.png",
+      "key": "assets/work-bench.png",
       "frames": [
         {
           "file": "oreui-icons/settings/work-bench.png",
@@ -409,7 +409,7 @@
       ]
     },
     {
-      "key": "assets/painting-c9fe53a4df86136c1e14.png",
+      "key": "assets/painting.png",
       "frames": [
         {
           "file": "oreui-icons/settings/painting.png",
@@ -418,7 +418,7 @@
       ]
     },
     {
-      "key": "assets/sound-block-0abbefc33b0871e358ac.png",
+      "key": "assets/sound-block.png",
       "frames": [
         {
           "file": "oreui-icons/settings/sound-block.png",
@@ -427,7 +427,7 @@
       ]
     },
     {
-      "key": "assets/account-46c198f87391d9c79cf7.png",
+      "key": "assets/account.png",
       "frames": [
         {
           "file": "oreui-icons/settings/account.png",
@@ -436,7 +436,7 @@
       ]
     },
     {
-      "key": "assets/chest-67b965a3181be3553287.png",
+      "key": "assets/chest.png",
       "frames": [
         {
           "file": "oreui-icons/settings/chest.png",
@@ -445,7 +445,7 @@
       ]
     },
     {
-      "key": "assets/storage-101411b344fe42108e57.png",
+      "key": "assets/storage.png",
       "frames": [
         {
           "file": "oreui-icons/settings/storage.png",
@@ -454,7 +454,7 @@
       ]
     },
     {
-      "key": "assets/language-47127a2e274f540f09de.png",
+      "key": "assets/language.png",
       "frames": [
         {
           "file": "oreui-icons/settings/language.png",
@@ -463,7 +463,7 @@
       ]
     },
     {
-      "key": "assets/command-block-0c312a997f65ebda04a3.png",
+      "key": "assets/command-block.png",
       "frames": [
         {
           "file": "oreui-icons/settings/command-block.png",
@@ -472,7 +472,7 @@
       ]
     },
     {
-      "key": "assets/IconClockGrey-ea5642bd84ad58714dd4.png",
+      "key": "assets/IconClockGrey.png",
       "frames": [
         {
           "file": "oreui-icons/profile_stat/IconClockGrey.png",
@@ -481,7 +481,7 @@
       ]
     },
     {
-      "key": "assets/IconPickaxeGrey-cb118f7d544ff4fce2e2.png",
+      "key": "assets/IconPickaxeGrey.png",
       "frames": [
         {
           "file": "oreui-icons/profile_stat/IconPickaxeGrey.png",
@@ -490,7 +490,7 @@
       ]
     },
     {
-      "key": "assets/IconSwordGrey-9087f66e9056b3b959aa.png",
+      "key": "assets/IconSwordGrey.png",
       "frames": [
         {
           "file": "oreui-icons/profile_stat/IconSwordGrey.png",
@@ -499,7 +499,7 @@
       ]
     },
     {
-      "key": "assets/IconBootsGrey-142a375cbe9eecc3879d.png",
+      "key": "assets/IconBootsGrey.png",
       "frames": [
         {
           "file": "oreui-icons/profile_stat/IconBootsGrey.png",
@@ -508,7 +508,7 @@
       ]
     },
     {
-      "key": "assets/nothing_to_see-1107fc6902173eb98f28.png",
+      "key": "assets/nothing_to_see.png",
       "frames": [
         {
           "file": "oreui-icons/profile_errors/nothing_to_see.png",
@@ -517,7 +517,7 @@
       ]
     },
     {
-      "key": "assets/generic_error-aa90619c4c1746eb7ac0.png",
+      "key": "assets/generic_error.png",
       "frames": [
         {
           "file": "oreui-icons/profile_errors/generic_error.png",
@@ -526,7 +526,7 @@
       ]
     },
     {
-      "key": "assets/connection_error-01bc20883b3a2f7e5fb3.png",
+      "key": "assets/connection_error.png",
       "frames": [
         {
           "file": "oreui-icons/profile_errors/connection_error.png",
@@ -535,7 +535,7 @@
       ]
     },
     {
-      "key": "assets/friends-9e435522a799e248f3c5.png",
+      "key": "assets/friends.png",
       "frames": [
         {
           "file": "oreui-icons/profile_summary/friends.png",
@@ -544,7 +544,7 @@
       ]
     },
     {
-      "key": "assets/followers-bec3d954895866890570.png",
+      "key": "assets/followers.png",
       "frames": [
         {
           "file": "oreui-icons/profile_summary/followers.png",
@@ -553,7 +553,7 @@
       ]
     },
     {
-      "key": "assets/gallery-10d21b3ca655e32b1ac8.png",
+      "key": "assets/gallery.png",
       "frames": [
         {
           "file": "oreui-icons/profile_summary/gallery.png",
@@ -562,7 +562,7 @@
       ]
     },
     {
-      "key": "assets/achievements-a42ab3d4b8e49c24b217.png",
+      "key": "assets/achievements.png",
       "frames": [
         {
           "file": "oreui-icons/profile_summary/achievements.png",
@@ -571,7 +571,7 @@
       ]
     },
     {
-      "key": "assets/gamerscore_icon-53b10130cb6f6c0271cb.png",
+      "key": "assets/gamerscore_icon.png",
       "frames": [
         {
           "file": "oreui-icons/profile_gamerscore/gamerscore_icon.png",
@@ -580,7 +580,7 @@
       ]
     },
     {
-      "key": "assets/arrow-left@0.5x.icon-32012c9c1d3e6debaaf8ce01da9815de.png",
+      "key": "assets/arrow-left@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/action/arrow-left-0.5x.icon.png",
@@ -589,7 +589,7 @@
       ]
     },
     {
-      "key": "assets/cross@0.5x.icon-a30f9556f5895c0d6996af977c6fbb91.png",
+      "key": "assets/cross@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/action/cross-0.5x.icon.png",
@@ -598,7 +598,7 @@
       ]
     },
     {
-      "key": "assets/search@0.5x.icon-57e5a707535fd5959a31271ce38e0b7f.png",
+      "key": "assets/search@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/action/search-0.5x.icon.png",
@@ -607,7 +607,7 @@
       ]
     },
     {
-      "key": "assets/player@0.5x.icon-5f2efe885c1189f09a5388b6e6b07c9f.png",
+      "key": "assets/player@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/action/player-0.5x.icon.png",
@@ -616,7 +616,7 @@
       ]
     },
     {
-      "key": "assets/edit@0.5x.icon-a786502003e9894de25c9a2b274fbcbb.png",
+      "key": "assets/edit@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/action/edit-0.5x.icon.png",
@@ -625,7 +625,7 @@
       ]
     },
     {
-      "key": "assets/checkmark@0.5x.icon-3a1f3dd3866716c7bc33ad20204c68ca.png",
+      "key": "assets/checkmark@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/action/checkmark-0.5x.icon.png",
@@ -634,7 +634,7 @@
       ]
     },
     {
-      "key": "assets/filter@0.5x.icon-4d527e67d899c241675338c67277d157.png",
+      "key": "assets/filter@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/action/filter-0.5x.icon.png",
@@ -643,7 +643,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_disabled-d849d4185836b2229b5a.png",
+      "key": "assets/pressable_elevated_disabled.png",
       "frames": [
         {
           "file": "oreui-icons/button_disabled/pressable_elevated_disabled.png",
@@ -652,7 +652,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_primary_default-7a6e2edf98a626b182c2.png",
+      "key": "assets/pressable_elevated_primary_default.png",
       "frames": [
         {
           "file": "oreui-icons/button_primary/pressable_elevated_primary_default.png",
@@ -661,7 +661,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_primary_hovered-bcb21ab092446cbcecb6.png",
+      "key": "assets/pressable_elevated_primary_hovered.png",
       "frames": [
         {
           "file": "oreui-icons/button_primary/pressable_elevated_primary_hovered.png",
@@ -670,7 +670,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_primary_focused-cc7df0bf833f92bb08dd.png",
+      "key": "assets/pressable_elevated_primary_focused.png",
       "frames": [
         {
           "file": "oreui-icons/button_primary/pressable_elevated_primary_focused.png",
@@ -679,7 +679,7 @@
       ]
     },
     {
-      "key": "assets/pressable_primary_pressed-13b0f01c6c00e07322ca.png",
+      "key": "assets/pressable_primary_pressed.png",
       "frames": [
         {
           "file": "oreui-icons/button_primary/pressable_primary_pressed.png",
@@ -688,7 +688,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_secondary_default-0aacffbfa726a8184fc5.png",
+      "key": "assets/pressable_elevated_secondary_default.png",
       "frames": [
         {
           "file": "oreui-icons/button_secondary/pressable_elevated_secondary_default.png",
@@ -697,7 +697,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_secondary_hovered-758970b376da9eb299da.png",
+      "key": "assets/pressable_elevated_secondary_hovered.png",
       "frames": [
         {
           "file": "oreui-icons/button_secondary/pressable_elevated_secondary_hovered.png",
@@ -706,7 +706,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_secondary_focused-05d59cd4654230c9b01d.png",
+      "key": "assets/pressable_elevated_secondary_focused.png",
       "frames": [
         {
           "file": "oreui-icons/button_secondary/pressable_elevated_secondary_focused.png",
@@ -715,7 +715,7 @@
       ]
     },
     {
-      "key": "assets/pressable_secondary_pressed-87bba1faba891ebfa7fc.png",
+      "key": "assets/pressable_secondary_pressed.png",
       "frames": [
         {
           "file": "oreui-icons/button_secondary/pressable_secondary_pressed.png",
@@ -724,7 +724,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_neutral_default-48cdf8535bfd48b47c2a.png",
+      "key": "assets/pressable_elevated_neutral_default.png",
       "frames": [
         {
           "file": "oreui-icons/button_neutral/pressable_elevated_neutral_default.png",
@@ -733,7 +733,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_neutral_hovered-dcbd873ad9e83d24dc7a.png",
+      "key": "assets/pressable_elevated_neutral_hovered.png",
       "frames": [
         {
           "file": "oreui-icons/button_neutral/pressable_elevated_neutral_hovered.png",
@@ -742,7 +742,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_neutral_focused-b28fc482cadde858740c.png",
+      "key": "assets/pressable_elevated_neutral_focused.png",
       "frames": [
         {
           "file": "oreui-icons/button_neutral/pressable_elevated_neutral_focused.png",
@@ -751,7 +751,7 @@
       ]
     },
     {
-      "key": "assets/pressable_neutral_pressed-aad8b64fc0f155676218.png",
+      "key": "assets/pressable_neutral_pressed.png",
       "frames": [
         {
           "file": "oreui-icons/button_neutral/pressable_neutral_pressed.png",
@@ -760,7 +760,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_destructive_default-a5fb3f173720065fcc13.png",
+      "key": "assets/pressable_elevated_destructive_default.png",
       "frames": [
         {
           "file": "oreui-icons/button_destructive/pressable_elevated_destructive_default.png",
@@ -769,7 +769,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_destructive_hovered-63736c555d7fc6479755.png",
+      "key": "assets/pressable_elevated_destructive_hovered.png",
       "frames": [
         {
           "file": "oreui-icons/button_destructive/pressable_elevated_destructive_hovered.png",
@@ -778,7 +778,7 @@
       ]
     },
     {
-      "key": "assets/pressable_elevated_destructive_focused-cfa496a1b2e3a06a9db4.png",
+      "key": "assets/pressable_elevated_destructive_focused.png",
       "frames": [
         {
           "file": "oreui-icons/button_destructive/pressable_elevated_destructive_focused.png",
@@ -787,7 +787,7 @@
       ]
     },
     {
-      "key": "assets/pressable_destructive_pressed-d5d4943d1b774ef42f85.png",
+      "key": "assets/pressable_destructive_pressed.png",
       "frames": [
         {
           "file": "oreui-icons/button_destructive/pressable_destructive_pressed.png",
@@ -796,7 +796,7 @@
       ]
     },
     {
-      "key": "assets/tabBar_neutral_default-40e26ac9318c12909f42.png",
+      "key": "assets/tabBar_neutral_default.png",
       "frames": [
         {
           "file": "oreui-icons/play_tab/tabBar_neutral_default.png",
@@ -805,7 +805,7 @@
       ]
     },
     {
-      "key": "assets/tabBar_neutral_hovered-b73d7029874500714b0f.png",
+      "key": "assets/tabBar_neutral_hovered.png",
       "frames": [
         {
           "file": "oreui-icons/play_tab/tabBar_neutral_hovered.png",
@@ -814,7 +814,7 @@
       ]
     },
     {
-      "key": "assets/tabBar_neutral_pressed-9d14d8d1343a1fc3836d.png",
+      "key": "assets/tabBar_neutral_pressed.png",
       "frames": [
         {
           "file": "oreui-icons/play_tab/tabBar_neutral_pressed.png",
@@ -823,7 +823,7 @@
       ]
     },
     {
-      "key": "assets/tabBar_neutral_default_focused-812a9fcda5a4e49d93d5.png",
+      "key": "assets/tabBar_neutral_default_focused.png",
       "frames": [
         {
           "file": "oreui-icons/play_tab/tabBar_neutral_default_focused.png",
@@ -832,7 +832,7 @@
       ]
     },
     {
-      "key": "assets/tabBar_neutral_pressed_focused-c05012af3863c527b0a2.png",
+      "key": "assets/tabBar_neutral_pressed_focused.png",
       "frames": [
         {
           "file": "oreui-icons/play_tab/tabBar_neutral_pressed_focused.png",
@@ -841,7 +841,7 @@
       ]
     },
     {
-      "key": "assets/external-link@0.5x.icon-28016636e9d767b57dffe6e45fa749aa.png",
+      "key": "assets/external-link@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/external_link_icon/external-link-0.5x.icon.png",
@@ -850,7 +850,7 @@
       ]
     },
     {
-      "key": "assets/reset@0.5x.icon-4fc2a8ff6f440b4d14293bb8e833a1bc.png",
+      "key": "assets/reset@0.5x.icon.png",
       "frames": [
         {
           "file": "oreui-icons/reset_icon/reset-0.5x.icon.png",

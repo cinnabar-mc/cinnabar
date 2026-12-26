@@ -14,9 +14,8 @@ use crate::ui_runtime::{Translator, UiRuntime, presentation::frame_clock::FrameC
 mod components;
 use components::{boss_model, sidebar_model, world_text_input, world_text_lines};
 
-/// Vanilla's HUD binds `#item_durability_visible` false in Creative unless the item opts in
-/// (`Item::showsDurabilityInCreative`, which only chemistry sticks override); containers still
-/// show the bar. Chemistry sticks carry no durability maximum here, so no opt-in is reachable.
+/// Creative hides durability on the HUD but keeps it in containers. Only chemistry sticks
+/// opt in to the HUD bar, and they have no durability maximum here.
 fn hud_durability(player: &player_state::PlayerState, durability: Option<f32>) -> Option<f32> {
     durability
         .filter(|_| player.facts.player_game_mode() != Some(protocol::PlayerGameMode::Creative))

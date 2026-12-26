@@ -72,11 +72,6 @@ def rust_keys():
     return keys
 
 
-def slug(key):
-    stem = key.removeprefix("assets/").rsplit(".", 1)[0]
-    return re.sub(r"[-.](?:[0-9a-f]{20}|[0-9a-f]{32})$", "", stem).replace("@", "-")
-
-
 def entries():
     """(key, [(relative file, canvas, millis or None)]) for every shipped image."""
     keys = rust_keys()
@@ -86,7 +81,8 @@ def entries():
             raise SystemExit(f"{name}: expected {len(drawings)} keys in {KEYS_SOURCE.name}")
         group = name.lower().removesuffix("_images").removesuffix("_icons").removesuffix("_image")
         for key, drawing in zip(keys[name], drawings):
-            base = f"{ART_DIR}/{group}/{slug(key)}"
+            stem = Path(key).stem.replace("@", "-")
+            base = f"{ART_DIR}/{group}/{stem}"
             if isinstance(drawing, list):
                 frames = [(f"{base}-{n:02}.png", f, GIF_FRAME_MS) for n, f in enumerate(drawing)]
             else:

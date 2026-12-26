@@ -1,8 +1,6 @@
-//! Stage C: turn raw controls into the resolved tree, in the vanilla
-//! `UIResolvedDef` order: `ignored` evaluates in the enclosing scope, then the
-//! control's `$` declarations and selected `variables` blocks form its frame, and
-//! its properties, factory and children resolve in that scope. Base references on
-//! child keys are resolved here because they may hold `$var`s only the scope knows.
+//! A control evaluates `ignored` in the enclosing scope before applying its own `$` values
+//! and `variables`. Properties, factories, children and base references on child keys
+//! resolve in the resulting scope.
 
 use serde_json::{Map, Value};
 

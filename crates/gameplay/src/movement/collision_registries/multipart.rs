@@ -1,5 +1,4 @@
-//! The other block of two-block structures: door halves, double plants, pitcher crops and bed
-//! ends, as the native client's `getSecondPart` overrides report them.
+//! Locates the matching half of a door, double plant, pitcher crop or bed.
 
 use assets::facts::BlockProperty as P;
 use serde_json::{Map, Value};
