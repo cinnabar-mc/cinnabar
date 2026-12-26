@@ -10,6 +10,7 @@ type Vertices = Arc<[UiRenderVertex]>;
 #[derive(Default)]
 pub struct UiVertexBuffers {
     slots: Vec<Slot>,
+    dirty: Vec<Range<usize>>,
     current: Option<usize>,
     /// Pins the checked base's identity until the next write, without keeping the frame alive.
     checked_base: Option<Weak<[UiRenderVertex]>>,
@@ -131,6 +132,10 @@ impl UiVertexBuffers {
         }
         self.current = Some(index);
         self.checked_base = checked.then(|| Arc::downgrade(previous));
+        self.dirty.clear();
+        if checked {
+            merge_ranges(&mut self.dirty, ranges);
+        }
         Ok(vertices)
     }
 }
@@ -138,16 +143,106 @@ impl UiVertexBuffers {
 impl Slot {
     /// Keep disjoint edits separate and bound history by the number of vertices.
     fn miss(&mut self, ranges: &[Range<usize>]) {
-        self.missed
-            .extend(ranges.iter().filter(|range| !range.is_empty()).cloned());
-        self.missed.sort_unstable_by_key(|range| range.start);
-        self.missed.dedup_by(|later, earlier| {
-            if later.start > earlier.end {
-                return false;
+        merge_ranges(&mut self.missed, ranges);
+    }
+}
+
+/// Retains a sorted union, even for overlapping or unordered producer edits.
+fn merge_ranges(missed: &mut Vec<Range<usize>>, ranges: &[Range<usize>]) {
+    missed.extend(ranges.iter().filter(|range| !range.is_empty()).cloned());
+    missed.sort_unstable_by_key(|range| range.start);
+    missed.dedup_by(|later, earlier| {
+        if later.start > earlier.end {
+            return false;
+        }
+        earlier.end = earlier.end.max(later.end);
+        true
+    });
+}
+
+// The base stays alive until extraction. Neither endpoint retains a chain of prior patches.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PublishedPatch(Option<Endpoints>);
+
+#[derive(Clone, Debug)]
+struct Endpoints {
+    base: Arc<super::UiRenderInput>,
+    after: Weak<super::UiRenderInput>,
+    ranges: Arc<[Range<usize>]>,
+}
+
+impl PartialEq for PublishedPatch {
+    /// Scene identity depends only on the publication.
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl PublishedPatch {
+    /// Geometry and all texture addresses must still belong to the checked base.
+    pub(super) fn new(
+        previous: Option<&Arc<super::UiRenderInput>>,
+        next: &super::UiRenderInput,
+        producer: Option<&UiVertexBuffers>,
+    ) -> Self {
+        let (Some(previous), Some(producer)) = (previous, producer) else {
+            return Self::default();
+        };
+        if !next.shares_topology(previous) || !producer.checked(&previous.vertices, &next.vertices)
+        {
+            return Self::default();
+        }
+        Self(Some(Endpoints {
+            base: previous.clone(),
+            after: Weak::new(),
+            ranges: producer.dirty.as_slice().into(),
+        }))
+    }
+
+    /// Pins the admitted header's identity without keeping a replaced publication alive.
+    pub(super) fn bind(&mut self, current: &Arc<super::UiRenderInput>) {
+        if let Some(Endpoints { after, .. }) = &mut self.0 {
+            *after = Arc::downgrade(current);
+        }
+    }
+}
+
+impl super::UiRenderScene {
+    /// Returns validated vertex edits only for the same topology and exact admitted endpoints.
+    pub fn dirty_vertices(&self, previous: &Arc<super::UiRenderInput>) -> Option<&[Range<usize>]> {
+        let Endpoints {
+            base,
+            after,
+            ranges,
+        } = self.patch.0.as_ref()?;
+        (Arc::ptr_eq(base, previous)
+            && std::ptr::eq(after.as_ptr(), Arc::as_ptr(self.input.as_ref()?)))
+        .then_some(ranges)
+    }
+}
+
+impl crate::FontAtlasFrame {
+    /// Updates resident sources in place. The caller must verify unchanged topology and glyph UVs.
+    pub fn patch_vertices(
+        &mut self,
+        input: &super::UiRenderInput,
+        ranges: &[Range<usize>],
+    ) -> bool {
+        if self.dropped_changed()
+            || self.dropped_glyphs() != 0
+            || self.previous_vertices.len() != input.vertices.len()
+            || ranges
+                .iter()
+                .any(|range| range.end > input.vertices.len() || range.start > range.end)
+        {
+            return false;
+        }
+        for range in ranges {
+            for i in range.clone() {
+                self.previous_vertices[i].source = input.vertices[i];
             }
-            earlier.end = earlier.end.max(later.end);
-            true
-        });
+        }
+        true
     }
 }
 

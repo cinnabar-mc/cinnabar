@@ -92,6 +92,8 @@ pub struct NametagAtlas {
     rebuild_pending: bool,
     rebuilt_this_frame: bool,
     prepared_texts: Vec<Arc<str>>,
+    prepared_lines: Vec<AtlasLine>,
+    prepared_font: Option<assets::FontCatalogIdentity>,
     prepared_badge: bool,
     /// Cleared by every change to `cells`, so the next publication advances `revision`.
     published: Option<Arc<[NametagAtlasRect]>>,
@@ -147,6 +149,23 @@ impl NametagAtlas {
     ) {
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("nametag.atlas.prepare").entered();
+        if self.frame_active
+            && !self.rebuild_pending
+            && !self.rebuilt_this_frame
+            && self.rebuilt_lines.is_none()
+            && self.obfuscation.is_none()
+            && self.prepared_font == Some(font.identity())
+            && badge == self.prepared_badge
+            && texts.len() == self.prepared_lines.len()
+            && texts == self.prepared_texts
+            && texts == self.frame_lines
+        {
+            // The same complete order pins exactly the same cells as last frame.
+            self.frame_lines.clear();
+            self.reclamation = None;
+            self.exhausted = false;
+            return;
+        }
         if texts != self.prepared_texts || badge != self.prepared_badge {
             self.rebuilt_lines = None;
         }
@@ -164,13 +183,20 @@ impl NametagAtlas {
                 self.badge();
             }
             for text in texts {
-                self.line(text, font, layouts, pages);
+                if let Some(line) = self.line(text, font, layouts, pages) {
+                    self.prepared_lines.push(line);
+                }
             }
         }
         self.frame_lines.clear();
         self.prepared_texts.clear();
         self.prepared_texts.extend_from_slice(texts);
         self.prepared_badge = badge;
+        if self.prepared_lines.len() == texts.len() && self.obfuscation.is_none() {
+            self.prepared_font = Some(font.identity());
+        } else {
+            self.prepared_lines.clear();
+        }
     }
 
     /// Shares the HUD's glyph cadence even when its frame is reused.
@@ -189,6 +215,8 @@ impl NametagAtlas {
     /// Protects all potential hits in the draw-budget prefix before reclaiming unused cells.
     /// A stable request order gets one fresh packing attempt, including late budget admissions.
     pub(super) fn begin_frame<'a>(&mut self, texts: impl Iterator<Item = &'a Arc<str>>) {
+        self.prepared_font = None;
+        self.prepared_lines.clear();
         if self
             .rebuilt_lines
             .as_ref()
@@ -220,7 +248,13 @@ impl NametagAtlas {
         pages: &impl Fn(usize) -> Option<GlyphPage<'p>>,
     ) -> Option<AtlasLine> {
         if self.frame_active {
+            let index = self.frame_lines.len();
             self.frame_lines.push(Arc::clone(text));
+            if self.prepared_font == Some(font.identity())
+                && self.prepared_texts.get(index) == Some(text)
+            {
+                return self.prepared_lines.get(index).copied();
+            }
             if self.requested.insert(Arc::clone(text)) {
                 // Rejected earlier lines can leave budget for a later, initially unpinned line.
                 self.reclamation = None;
@@ -356,6 +390,8 @@ impl NametagAtlas {
         self.rebuilt_this_frame = false;
         self.prepared_texts.clear();
         self.prepared_badge = false;
+        self.prepared_font = None;
+        self.prepared_lines.clear();
     }
 
     /// Checks capacity for uncached lines only; callers must exclude their hits.

@@ -125,3 +125,24 @@ fn touch_controls_build_only_when_a_contact_changes() {
         harness.assert_idles(what);
     }
 }
+
+#[test]
+fn chat_repeats_between_blinks_and_rebuilds_at_the_edge() {
+    let mut harness = settled();
+    harness.change(|player, runtime| {
+        runtime.open_chat(player);
+        true
+    });
+    harness.assert_builds("opening chat");
+    harness.run(1000, 16);
+    let period = ui_screens::chat_screen::CARET_BLINK_MILLIS;
+    let edge = (harness.now / period + 2) * period;
+    harness.now = edge - 100;
+    harness.frame();
+    harness.now = edge - 1;
+    harness.assert_repeats("settled chat");
+    harness.now = edge;
+    assert!(harness.frame());
+    harness.now += 1;
+    harness.assert_repeats("after the blink");
+}

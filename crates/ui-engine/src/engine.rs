@@ -660,7 +660,7 @@ impl Canvas<'_> {
         let alpha = |color: [u8; 4]| node.alpha(color);
         let drawn = match node.renderer {
             json_ui::vector_path::RENDERER => self
-                .vector_path(data, dest, &alpha)
+                .vector_path(node.key, data, dest, &alpha)
                 .map(|visual| (visual, dest)),
             json_ui::rounded::RENDERER => {
                 self.rounded_shadow(data, dest, &alpha)?;
@@ -802,6 +802,19 @@ impl Canvas<'_> {
         } else {
             self.logical(&drawn.clip)
         };
+        if let Some(slot) = &slot
+            && !drawn.hidden
+            && drawn.opacity > 0.0
+            && clip[2] > clip[0]
+            && clip[3] > clip[1]
+            && self.art.text_format.is_none()
+            && self.edit.is_none()
+            && drawn.transform.is_none()
+            && matches!(&node.draw, Draw::Text { options, .. } if !options.caret)
+            && slot.replay_label(self, node, clip)?
+        {
+            return Ok(());
+        }
         let label = if let Draw::Text {
             text: text_key,
             localize,

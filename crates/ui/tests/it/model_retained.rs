@@ -909,3 +909,26 @@ fn two_separated_removals_preserve_the_rows_between_them() {
     assert_eq!(update.emitted, 0);
     assert_equal(&draw, &rows);
 }
+
+#[test]
+fn small_glyph_count_flips_reuse_storage_with_exact_draw_lengths() {
+    let font = font();
+    let mut nodes = hud(&font);
+    let mut current = retained(&nodes);
+    let mut buffers = [None; 2];
+    for i in 0..8 {
+        nodes[3] = nodes[3].clone().with_visual(UiVisual::Text {
+            layout: text(&font, if i % 2 == 0 { "AAAAAA" } else { "AA" }),
+            color: [255; 4],
+            shadow: TextShadow::None,
+        });
+        redraw(&mut current, &nodes).unwrap();
+        assert_equal(&current, &nodes);
+        let list = current.draw.draw_list();
+        let storage = (list.vertices.as_ptr(), list.indices.as_ptr());
+        if let Some(previous) = buffers[i % 2] {
+            assert_eq!(storage, previous);
+        }
+        buffers[i % 2] = Some(storage);
+    }
+}

@@ -157,10 +157,15 @@ fn fixture_presentation_with(
         ui_layers: vec![vec![
             (
                 "ui/_ui_defs.json".into(),
-                br#"{"ui_defs":["ui/hud_fixture.json","ui/crosshair_fixture.json"]}"#.to_vec(),
+                br#"{"ui_defs":["ui/hud_fixture.json","ui/crosshair_fixture.json","ui/chat_fixture.json"]}"#.to_vec(),
             ),
             ("ui/hud_fixture.json".into(), hud),
             ("ui/crosshair_fixture.json".into(), crosshair),
+            ("ui/chat_fixture.json".into(), serde_json::to_vec(&json!({
+                "namespace":"chat","chat_screen":{"type":"screen","controls":[
+                    {"label":{"type":"label","size":[100,10],"text":"chat"}}
+                ]}
+            })).unwrap()),
         ]],
         ..Default::default()
     });

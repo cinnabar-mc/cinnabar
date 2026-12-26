@@ -47,6 +47,21 @@ fn request<'a>(text: &'a str, font: &'a CompiledFontCatalog) -> TextLayoutReques
 }
 
 #[test]
+fn ellipsis_probes_do_not_displace_cached_labels() {
+    let font = font();
+    let mut cache = TextLayoutCache::new(3, 16384);
+    let label = cache.layout(request("A", &font)).unwrap();
+    assert!(cache.retained_bytes() < 4096);
+    cache
+        .single_line(request("many different prefixes", &font), 3 * 64)
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &label,
+        &cache.layout(request("A", &font)).unwrap()
+    ));
+}
+
+#[test]
 fn warm_hits_do_not_run_sha256() {
     let font = font();
     let text = "Formatted §cchat§r é界? ".repeat(384);

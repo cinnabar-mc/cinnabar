@@ -48,7 +48,7 @@ impl UiPresentationRuntime {
         let screen = view.screen;
         self.menu.menu_scrolls.configure_motion(
             view.settings_options.value(SettingId::ScreenAnimations) != 0,
-            self.time.clock.seconds(),
+            self.time.clock.menu_seconds(),
         );
         let title_artwork = if screen == MenuScreen::Home && !progress {
             self.home_title_icon()
@@ -84,7 +84,7 @@ impl UiPresentationRuntime {
             content: size,
             translate,
             language: [0; 3],
-            now: self.time.clock.seconds(),
+            now: self.time.clock.menu_seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
             renderers: &mut [],

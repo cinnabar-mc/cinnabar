@@ -38,7 +38,7 @@ pub fn register(registry: &mut ScreenRegistry) {
 /// The messages factory's `max_children_size`.
 const MAX_MESSAGES: usize = 100;
 /// The edit box caret's on and off time.
-const CARET_BLINK_MILLIS: u64 = 500;
+pub const CARET_BLINK_MILLIS: u64 = 500;
 const MESSAGES_VIEW: &str = "messages_panel";
 const MESSAGE_ROW_PREFIX: &str = "message_";
 
@@ -86,6 +86,7 @@ pub struct ChatScreen {
     pub settings: ChatSettings,
     pub coordinates: ChatCoordinates,
     screen: CachedScreen,
+    settled: bool,
     paint: ui_engine::engine::RetainedPaint,
     /// Window-logical hit rects and their layout keys, from the last frame.
     hits: Vec<(ChatHit, UiRect, String)>,
@@ -134,6 +135,7 @@ impl ChatScreen {
         input: ChatInput<'_>,
         frame: &mut PaintFrame<'_>,
     ) -> Result<(), PaintError> {
+        self.settled = false;
         if !self.open {
             self.from_bottom = 0.0;
         }
@@ -239,6 +241,7 @@ impl ChatScreen {
             return Ok(());
         };
         self.scale = drawn.scale;
+        let previous_scroll = self.scroll.take();
         self.scroll = drawn
             .report
             .scrolls
@@ -366,7 +369,17 @@ impl ChatScreen {
                 self.hits.push((hit, bounds, region.key.clone()));
             }
         }
+        self.settled = self.pending_link.is_none()
+            && !self.settings.open
+            && !self.screen.needs_feedback()
+            && self.scroll == previous_scroll
+            && view.same_drawing(&self.view_state(input.selected_suggestion));
         self.paint_link_dialog(engine, frame)
+    }
+
+    /// Only the main chat paint participates in frame reuse.
+    pub fn retained_paint(&self) -> Option<&ui_engine::engine::RetainedPaint> {
+        self.settled.then_some(&self.paint)
     }
 
     /// Draws the confirmation for the retained link, whose buttons alone then take input.
@@ -737,28 +750,60 @@ fn chat_data_with_history(
         ),
         translate,
     );
-    let row = |text: &str, suggestion: bool| {
-        CollectionItem::default()
-            .with(
-                "#auto_complete_text",
-                Scalar::Text(bounded_visible_text(text).to_owned()),
-            )
-            .with("#is_autocomplete_suggestion", Scalar::Bool(suggestion))
-    };
-    // Suggestions list upward from the edit box; the usage line sits nearest it.
-    let mut rows: Vec<CollectionItem> = input
-        .suggestions
-        .iter()
-        .map(|suggestion| {
-            let before = &editor.as_str()[..editor.cursor_byte()];
-            row(&suggestion_row_text(before, suggestion, translate), true)
-        })
-        .collect();
-    rows.extend(input.usage.map(|usage| row(usage, false)));
-    // The history's `#chat_visible` gives way to the suggestion list.
-    data.set_global("#chat_visible", Scalar::Bool(rows.is_empty()));
-    data.set_collection("auto_complete", rows);
+    let completions = &mut rows.completions;
+    completions.refresh(before, input.suggestions, input.usage, language, translate);
+    data.set_global("#chat_visible", Scalar::Bool(completions.items.is_empty()));
+    data.set_shared_collection("auto_complete", Arc::clone(&completions.items));
     data
+}
+
+#[derive(Default)]
+struct Completions {
+    prefix: String,
+    suggestions: Vec<Arc<str>>,
+    usage: Option<String>,
+    language: [usize; 3],
+    items: Arc<[CollectionItem]>,
+}
+
+impl Completions {
+    /// Selection and caret visibility affect the view, not the rows.
+    fn refresh(
+        &mut self,
+        before: &str,
+        suggestions: &[Arc<str>],
+        usage: Option<&str>,
+        language: [usize; 3],
+        translate: &dyn Fn(&str) -> Option<Arc<str>>,
+    ) {
+        if self.prefix == before
+            && self.suggestions == suggestions
+            && self.usage.as_deref() == usage
+            && self.language == language
+        {
+            return;
+        }
+        self.prefix.clear();
+        self.prefix.push_str(before);
+        self.suggestions.clear();
+        self.suggestions.extend_from_slice(suggestions);
+        self.usage = usage.map(str::to_owned);
+        self.language = language;
+        let row = |text: &str, suggestion: bool| {
+            CollectionItem::default()
+                .with(
+                    "#auto_complete_text",
+                    Scalar::Text(bounded_visible_text(text).to_owned()),
+                )
+                .with("#is_autocomplete_suggestion", Scalar::Bool(suggestion))
+        };
+        // Suggestions list upward from the edit box; the usage line sits nearest it.
+        self.items = suggestions
+            .iter()
+            .map(|suggestion| row(&suggestion_row_text(before, suggestion, translate), true))
+            .chain(usage.map(|usage| row(usage, false)))
+            .collect();
+    }
 }
 
 /// Colors the typed match and adds a translated built-in suggestion description.

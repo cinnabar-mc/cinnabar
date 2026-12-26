@@ -363,7 +363,7 @@ fn encode_blit(
         depth_slice: None,
         resolve_target: None,
         ops: Operations {
-            load: LoadOp::Clear(default()),
+            load: super::composite::composite_load(LoadOp::Clear(default()), None),
             store: StoreOp::Store,
         },
     })];

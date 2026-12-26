@@ -994,3 +994,24 @@ fn compact_model_glint_damages_rounded_edges() {
         assert!(rect.x + rect.width >= 4128 && rect.y + rect.height >= 4128);
     }
 }
+
+#[test]
+fn checked_corner_change_covers_both_triangles_and_rejects_stale_layers() {
+    let old = Arc::new(quad());
+    let mut next = (*old).clone();
+    Arc::make_mut(&mut next.vertices)[0].position = [76., 58.];
+    let next = Arc::new(next);
+    let patch = VertexUses::default().patch(&old, &next, std::slice::from_ref(&(0..1)));
+    assert_eq!(patch.between(&old, &next), Some(plan(&old, &next)));
+    assert!(patch.between(&quad(), &next).is_none());
+    let mut tiles = UiTiles::coverage(&old);
+    patch.extend(&mut tiles);
+    let expected = UiTiles::coverage(&next);
+    assert!(
+        tiles
+            .0
+            .iter()
+            .zip(expected.0)
+            .all(|(actual, needed)| (*actual & needed) == needed)
+    );
+}

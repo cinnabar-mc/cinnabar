@@ -19,6 +19,12 @@ pub struct ChatCoordinates {
 }
 
 impl ChatCoordinates {
+    /// When the current copy confirmation disappears.
+    pub fn feedback_until(&self) -> Option<u64> {
+        self.copied_at
+            .map(|at| at.saturating_add(COPIED_TOAST_MILLIS))
+    }
+
     /// Formats the selected source exactly as the native copy callbacks do.
     fn text(&self) -> Option<String> {
         if self.facing {

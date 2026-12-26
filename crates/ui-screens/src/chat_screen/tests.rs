@@ -570,3 +570,20 @@ fn history_reuses_unchanged_rows_across_typing_and_fifo_rollover() {
     check(&messages, 1, [0; 3], 1);
     check(&messages, 1, [1; 3], MAX_MESSAGES);
 }
+
+#[test]
+fn unchanged_suggestions_keep_their_rows_until_the_prefix_or_language_changes() {
+    let mut rows = Completions::default();
+    let choices = [Arc::from("/help")];
+    rows.refresh("/h", &choices, None, [0; 3], &|_| None);
+    let first = rows.items.clone();
+    rows.refresh("/h", &choices, None, [0; 3], &|_| {
+        panic!("translated twice")
+    });
+    assert!(Arc::ptr_eq(&first, &rows.items));
+    rows.refresh("/he", &choices, None, [0; 3], &|_| None);
+    assert!(!Arc::ptr_eq(&first, &rows.items));
+    let next = rows.items.clone();
+    rows.refresh("/he", &choices, None, [1; 3], &|_| None);
+    assert!(!Arc::ptr_eq(&next, &rows.items));
+}

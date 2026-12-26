@@ -26,6 +26,22 @@ pub(super) struct CaretBlink {
 }
 
 impl CaretBlink {
+    pub(super) fn tracked(
+        &mut self,
+        revision: u64,
+        clock: &super::super::frame_clock::FrameClock,
+    ) -> bool {
+        let time = clock.engine();
+        let shown = self.shown(revision, time.seconds());
+        let origin = (self.since.expect("shown starts the blink").1 * 1000.0).round() as u64;
+        let phase = clock.steps_since(origin, (json_ui::CARET_BLINK_SECONDS * 1000.0) as u64);
+        // At an exact edge the original floating-point subtraction can round down.
+        if shown == phase.is_multiple_of(2) {
+            time.holds_until(Some(f64::INFINITY));
+        }
+        shown
+    }
+
     /// Whether the caret at `revision` shows at clock `now`, in seconds.
     pub(super) fn shown(&mut self, revision: u64, now: f64) -> bool {
         let since = match self.since {
@@ -54,12 +70,14 @@ impl UiPresentationRuntime {
     /// Starts a menu frame: the view's blink phase from this frame's clock, and no
     /// text drawn yet.
     pub(super) fn begin_menu_caret(&mut self, view: &mut MenuView) {
-        let now = self.time.clock.seconds();
         let state = &mut self.screens.menu_caret;
         state.spots.clear();
-        let shown = state.blink.shown(view.caret.revision, now);
         if view.field.is_some() {
-            view.caret.shown = shown;
+            view.caret.shown = state.blink.tracked(view.caret.revision, &self.time.clock);
+        } else {
+            state
+                .blink
+                .shown(view.caret.revision, self.time.clock.menu_seconds());
         }
     }
 
@@ -81,5 +99,25 @@ impl UiPresentationRuntime {
             .find(|spot| spot.field == field && spot.bounds.contains(point))?;
         let (layouts, font) = (&mut self.text.layouts, &self.text.font);
         Some(spot.byte_at(layouts, font, text, point.x()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui_runtime::presentation::frame_clock::FrameClock;
+
+    #[test]
+    fn edits_restart_the_hold_at_the_original_blink_boundary() {
+        let mut blink = CaretBlink::default();
+        let clock = FrameClock::new(125);
+        assert!(blink.tracked(1, &clock));
+        assert!(clock.holds_at(624));
+        assert!(!clock.holds_at(625));
+        assert!(!blink.tracked(1, &FrameClock::new(625)));
+        let restart = FrameClock::new(750);
+        assert!(blink.tracked(2, &restart));
+        assert!(restart.holds_at(1249));
+        assert!(!restart.holds_at(1250));
     }
 }

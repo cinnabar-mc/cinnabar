@@ -90,7 +90,7 @@ impl UiPresentationRuntime {
         if let Some(view) = &self.menu.menu_view {
             self.menu.menu_scrolls.configure_motion(
                 view.settings_options.value(SettingId::ScreenAnimations) != 0,
-                self.time.clock.seconds(),
+                self.time.clock.menu_seconds(),
             );
         }
         let frame = (physical_size, dpi_scale.get(), self.safe_area);
@@ -272,12 +272,7 @@ impl UiPresentationRuntime {
                     }
                     Scene::Chat => {
                         self.append_chat_screen(
-                            runtime,
-                            nodes,
-                            next,
-                            metrics,
-                            content,
-                            self.time.clock.millis(),
+                            runtime, nodes, next, metrics, content, now_millis,
                         )?;
                     }
                     Scene::Emote => {

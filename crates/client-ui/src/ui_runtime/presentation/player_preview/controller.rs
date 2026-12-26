@@ -290,7 +290,7 @@ impl UiPresentationRuntime {
             .view(offset)
             .with_menu_rotation(self.preview.menu_preview.rotation());
         if config.idle_animation {
-            self.preview.player_preview_bob = super::bob_degrees(self.time.clock.seconds());
+            self.preview.player_preview_bob = super::bob_degrees(self.time.clock.menu_seconds());
         }
         if config.gesture_rotation {
             self.preview.menu_preview.control = Some(PreviewControl {

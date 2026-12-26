@@ -19,6 +19,8 @@ mod tests;
 #[derive(Default)]
 pub struct RetainedPaint {
     last: Option<Painted>,
+    // An edit or transient overlay can repeat with the whole frame, but never by layout alone.
+    transient: Option<(AnimationRecord, u64)>,
     pub(super) controls: super::control_paint::Controls,
     /// Paints run rather than reused, for cache tests and profiling.
     pub paints: usize,
@@ -29,6 +31,8 @@ pub struct RetainedPaint {
 /// A completed paint and everything it read that a later frame compares.
 pub(super) struct Painted {
     pub(super) inputs: PaintInputs,
+    pub(super) base: Option<usize>,
+    pub(super) clip: Option<([f32; 4], ui::UiNodeId)>,
     /// Reserves the allocation identity without forcing a copy on incremental layout.
     pub(super) layout: Weak<[DrawNode]>,
     pub(super) textures: TextureRevision,
@@ -124,7 +128,23 @@ impl RetainedPaint {
     /// A failed or incomplete paint cannot be replayed as a whole.
     pub(super) fn invalidate(&mut self) {
         self.last = None;
+        self.transient = None;
         self.required.clear();
+    }
+
+    pub(super) fn remember_transient(&mut self, animation: AnimationRecord, events: u64) {
+        self.transient = Some((animation, events));
+    }
+
+    fn recording(&self) -> Option<(&AnimationRecord, u64)> {
+        self.last
+            .as_ref()
+            .map(|last| (&last.animation, last.events_fired))
+            .or_else(|| {
+                self.transient
+                    .as_ref()
+                    .map(|(record, events)| (record, *events))
+            })
     }
 
     /// Keeps a completed paint whose animations have all settled or only wait.
@@ -143,22 +163,26 @@ impl RetainedPaint {
         animator
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .holds_until(&self.last.as_ref()?.animation)
+            .holds_until(self.recording()?.0)
     }
 
     /// Repeats the kept paint's animation bookkeeping at `now` for a frame that is not painted,
     /// as reusing it would; `false` when the paint would now draw differently: a button event
     /// fired, a `wait` it drew ended, or a ticked animation fired an event or destroyed a control.
     pub(super) fn repeat(&self, animator: &std::sync::Mutex<json_ui::Animator>, now: f64) -> bool {
-        let Some(last) = self.last.as_ref() else {
+        let Some((animation, fired)) = self.recording() else {
             return false;
         };
         let mut animator = animator.lock().unwrap_or_else(|poison| poison.into_inner());
         let events = animator.pending_events();
-        animator.events_fired() == last.events_fired
-            && animator.can_replay(&last.animation)
-            && animator.replay(&last.animation, now)
+        animator.events_fired() == fired
+            && animator.can_replay(animation)
+            && animator.replay(animation, now)
             && animator.pending_events() == events
+    }
+
+    pub(super) fn clip(&self) -> Option<([f32; 4], ui::UiNodeId)> {
+        self.last.as_ref()?.clip
     }
 
     /// Appends the last paint's output to `frame` and repeats its bookkeeping, when `render`
@@ -169,9 +193,12 @@ impl RetainedPaint {
         frame: &mut PaintFrame<'_>,
         art: ScreenArt<'_>,
         render: &FormRender,
+        base: Option<usize>,
     ) -> Option<EngineFrame> {
         let last = self.last.as_ref()?;
-        if !last.layout.ptr_eq(&Arc::downgrade(&render.nodes)) || !last.inputs.matches(frame, &art)
+        if last.base != base
+            || !last.layout.ptr_eq(&Arc::downgrade(&render.nodes))
+            || !last.inputs.matches(frame, &art)
         {
             return None;
         }

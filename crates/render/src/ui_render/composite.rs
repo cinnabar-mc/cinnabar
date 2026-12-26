@@ -194,10 +194,12 @@ impl UiLayerTexture {
         &self,
         content: &UiLayerContent,
         input: &UiRenderInput,
+        patch: Option<&super::damage::Patch>,
     ) -> super::damage::UiDamage {
         let held = self.held.lock().expect("UI layer content lock");
         held.as_ref().map_or(super::damage::UiDamage::Full, |held| {
-            held.damage(
+            held.damage_with_patch(
+                patch,
                 content,
                 input,
                 [self.texture.width(), self.texture.height()],
@@ -265,9 +267,20 @@ struct HeldLayer {
 }
 
 impl HeldLayer {
-    /// Partial replay requires an unchanged full-target policy and matching accepted revisions.
+    #[cfg(test)]
     fn damage(
         &self,
+        content: &UiLayerContent,
+        input: &UiRenderInput,
+        extent: [u32; 2],
+    ) -> super::damage::UiDamage {
+        self.damage_with_patch(None, content, input, extent)
+    }
+
+    /// Partial replay requires an unchanged full-target policy and matching accepted revisions.
+    fn damage_with_patch(
+        &self,
+        patch: Option<&super::damage::Patch>,
         content: &UiLayerContent,
         input: &UiRenderInput,
         extent: [u32; 2],
@@ -293,6 +306,11 @@ impl HeldLayer {
             || extent != input.viewport_size
         {
             return super::damage::UiDamage::Full;
+        }
+        if self.content.segment == content.segment
+            && let Some(damage) = patch.and_then(|p| p.between(previous, input))
+        {
+            return damage;
         }
         super::damage::plan_layer(
             (previous, self.content.segment.clone()),
@@ -403,7 +421,12 @@ pub(crate) fn prepare_ui_layers(
                         && resolution.is_none()
                         && (scaled.is_none() || target.is_native())
                 })
-                .map_or(&UiTiles::FULL, |input| planned.tiles(input));
+                .map_or(&UiTiles::FULL, |input| {
+                    planned.tiles(
+                        input,
+                        gpu.as_ref().and_then(|gpu| gpu.uploads.patch.as_ref()),
+                    )
+                });
             for layer in layers.iter_mut() {
                 if layer.uploaded != *tiles {
                     let bindings = layer.bindings.lock().expect("UI composite bindings lock");
@@ -467,15 +490,23 @@ struct PlannedLayers {
 
 impl PlannedLayers {
     /// A retained publication needs no new triangle walk, even across multiple views.
-    fn tiles(&mut self, input: &Arc<UiRenderInput>) -> &UiTiles {
+    fn tiles(
+        &mut self,
+        input: &Arc<UiRenderInput>,
+        patch: Option<&super::damage::Patch>,
+    ) -> &UiTiles {
         let (previous, tiles) = self
             .coverage
             .get_or_insert_with(|| (Weak::new(), UiTiles::EMPTY));
         if !std::ptr::eq(previous.as_ptr(), Arc::as_ptr(input)) {
-            if !previous
-                .upgrade()
-                .is_some_and(|old| input.shares_draw_buffers(&old))
+            let old = previous.upgrade();
+            if let Some(patch) = patch
+                && old
+                    .as_ref()
+                    .is_some_and(|old| patch.between(old, input).is_some())
             {
+                patch.extend(tiles);
+            } else if !old.is_some_and(|old| input.shares_draw_buffers(&old)) {
                 *tiles = UiTiles::coverage(input);
             }
             *previous = Arc::downgrade(input);

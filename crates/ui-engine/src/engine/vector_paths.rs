@@ -28,11 +28,17 @@ const MAX_CACHED_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Eq, Hash, PartialEq)]
 struct Key {
-    path: Path,
+    path: Arc<Path>,
     size: [u32; 2],
     dpi: u32,
     page: u16,
     color: [u8; 4],
+}
+
+struct Parsed {
+    source: [Option<Value>; 4],
+    path: Arc<Path>,
+    used: u64,
 }
 
 struct Entry {
@@ -44,11 +50,45 @@ struct Entry {
 #[derive(Default)]
 struct Cache {
     entries: HashMap<Key, Entry>,
+    parsed: HashMap<String, Parsed>,
     bytes: usize,
     clock: u64,
 }
 
 impl Cache {
+    /// Check the exact authored geometry before decoding any contours.
+    fn path(&mut self, control: &str, data: &BTreeMap<String, Value>) -> Option<Arc<Path>> {
+        let source = ["view_box", "paths", "stroke_width", "closed"].map(|field| data.get(field));
+        self.clock = self.clock.saturating_add(1);
+        if let Some(parsed) = self.parsed.get_mut(control)
+            && parsed.source.each_ref().map(Option::as_ref) == source
+        {
+            parsed.used = self.clock;
+            return Some(Arc::clone(&parsed.path));
+        }
+        let path = Arc::new(parse(data)?);
+        if control.len() <= 1024 {
+            if self.parsed.len() == MAX_CACHED_PATHS {
+                let oldest = self
+                    .parsed
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.used)?
+                    .0
+                    .clone();
+                self.parsed.remove(&oldest);
+            }
+            self.parsed.insert(
+                control.to_owned(),
+                Parsed {
+                    source: source.map(|value| value.cloned()),
+                    path: Arc::clone(&path),
+                    used: self.clock,
+                },
+            );
+        }
+        Some(path)
+    }
+
     /// Retains meshes and rejections while bounding entry count and authored geometry bytes.
     fn get_or_create(&mut self, key: Key) -> Option<Arc<UiMesh>> {
         self.clock = self.clock.saturating_add(1);
@@ -126,6 +166,7 @@ impl Canvas<'_> {
     /// Draws finite authored contours with even-odd fills or a union of rounded strokes.
     pub(super) fn vector_path(
         &self,
+        control: &str,
         data: &BTreeMap<String, Value>,
         dest: [f32; 4],
         alpha: &dyn Fn([u8; 4]) -> [u8; 4],
@@ -144,7 +185,7 @@ impl Canvas<'_> {
             return None;
         }
         let key = Key {
-            path: parse(data)?,
+            path: CACHE.with(|cache| cache.borrow_mut().path(control, data))?,
             size: size.map(f32::to_bits),
             dpi: self.metrics.dpi_scale.get().to_bits(),
             page: self.solid_page,

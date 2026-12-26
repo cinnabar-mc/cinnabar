@@ -59,14 +59,10 @@ pub const TEXT_BOLD_OFFSET_64: u32 = FONT_DESIGN_PIXEL_TEXELS * 64;
 
 const FIXED_POINT_DENOMINATOR: i64 = 64;
 const REPLACEMENT_CODEPOINT: char = '\u{fffd}';
-// A std B-tree node currently holds several keys, values, and edge pointers.
-// Charging a full 8 KiB node to every retained entry deliberately overcounts
-// shared and partially occupied nodes, keeping the public byte cap conservative.
-const CONSERVATIVE_BTREE_NODE_BYTES: usize = 8_192;
 const ALLOCATOR_METADATA_BYTES: usize = 2 * size_of::<usize>();
-const CONSERVATIVE_ALLOCATION_GRANULARITY: usize = 4_096;
+const CONSERVATIVE_ALLOCATION_GRANULARITY: usize = 16;
 
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum BedrockColor {
     Black,
     DarkBlue,
@@ -102,7 +98,7 @@ pub enum BedrockColor {
     PartyBlue,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TextStyle {
     pub color: BedrockColor,
     pub obfuscated: bool,
@@ -138,7 +134,7 @@ impl Deref for TextSpans {
     }
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TextLayoutKey {
     pub content_sha256: [u8; 32],
     pub style: TextStyle,
@@ -163,7 +159,7 @@ impl TextLayoutKey {
 }
 
 /// Where each wrapped line sits within the wrap width.
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum TextLineAlign {
     #[default]
     Left,
@@ -172,7 +168,7 @@ pub enum TextLineAlign {
 }
 
 /// How a word wider than the whole line breaks.
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum WordChop {
     /// Before the first glyph that overflows; strict requests reject a wider glyph.
     #[default]
@@ -184,7 +180,7 @@ pub enum WordChop {
 }
 
 /// A label's wrapping options beyond its width.
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TextWrap {
     pub align: TextLineAlign,
     /// Additional pen advance after each character, in output 1/64 pixels.

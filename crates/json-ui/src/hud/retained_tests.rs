@@ -160,6 +160,8 @@ fn status_updates_share_unaffected_collections_and_idle_data() {
             ..Default::default()
         },
     );
+    assert!(Arc::ptr_eq(&before.collections, &after.collections));
+    assert!(Arc::ptr_eq(&before.factories, &after.factories));
     for name in ["hotbar_items", "chat_text_grid", "boss_bars"] {
         assert!(before.collections[name].shares(&after.collections[name]));
     }
@@ -186,7 +188,7 @@ fn component_binding_names_are_disjoint() {
     let mut names = std::collections::BTreeSet::new();
     for write in HUD_PARTS {
         let mut part = DataSource::new();
-        write(&mut part, &model);
+        write(&mut part, &model, None);
         for (kind, keys) in [
             ("global", part.globals.keys().collect::<Vec<_>>()),
             ("collection", part.collections.keys().collect()),
@@ -201,4 +203,46 @@ fn component_binding_names_are_disjoint() {
             }
         }
     }
+}
+
+#[test]
+fn one_changed_line_preserves_adjacent_chat_and_sidebar_bags() {
+    let mut model = HudModel {
+        chat_visible: true,
+        chat: vec![
+            Timed {
+                text: "chat".into(),
+                born: 2.0
+            };
+            50
+        ],
+        sidebar: Some(Sidebar {
+            title: "title".into(),
+            rows: vec![("player".into(), "1".into()); 15],
+        }),
+        ..Default::default()
+    };
+    let mut bindings = HudBindings::default();
+    let old = bindings.update(&model, HudChanges::ALL);
+    model.chat[3].text = "edited".into();
+    model.sidebar.as_mut().unwrap().rows[2].1 = "2".into();
+    let new = bindings.update(
+        &model,
+        HudChanges {
+            chat: true,
+            sidebar: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(*new, hud_data_source(&model));
+    for name in ["chat_text_grid", "scoreboard_players", "scoreboard_scores"] {
+        assert!(Arc::ptr_eq(
+            old.collections[name].row(0).unwrap(),
+            new.collections[name].row(0).unwrap()
+        ));
+    }
+    assert!(Arc::ptr_eq(
+        old.factories["chat_item_factory"].row(4).unwrap(),
+        new.factories["chat_item_factory"].row(4).unwrap()
+    ));
 }

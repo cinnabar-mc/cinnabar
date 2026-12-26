@@ -16,6 +16,7 @@ struct Frame {
     font: FontCatalogIdentity,
     solid: u16,
     language: [usize; 3],
+    formatted: bool,
     nearest: bool,
     opacity: Option<f32>,
     offset: [f64; 2],
@@ -27,8 +28,14 @@ struct Frame {
 #[derive(Default)]
 pub(super) struct Controls {
     frame: Option<Frame>,
-    leaves: Vec<Option<Box<Leaf>>>,
+    leaves: std::collections::HashMap<String, Entry>,
     pub(super) rebuilt: usize,
+}
+
+#[derive(Default)]
+struct Entry {
+    used: bool,
+    leaf: Option<Box<Leaf>>,
 }
 
 struct Leaf {
@@ -44,13 +51,13 @@ impl Controls {
         frame: &PaintFrame<'_>,
         art: ScreenArt<'_>,
         textures: TextureRevision,
-        len: usize,
     ) {
         let next = Frame {
             metrics: frame.metrics,
             font: frame.font.identity(),
             solid: frame.solid_page,
             language: frame.language,
+            formatted: art.text_format.is_some(),
             nearest: art.nearest_sampling,
             opacity: art.opacity_scale,
             offset: art.pixel_snap_offset,
@@ -63,16 +70,23 @@ impl Controls {
             self.frame = Some(next);
         }
         self.rebuilt = 0;
-        self.leaves.resize_with(len, || None);
+        self.leaves
+            .retain(|_, entry| std::mem::take(&mut entry.used));
     }
 
     /// Animated, filtered and editable controls keep their per-paint side effects.
-    pub(super) fn slot(&mut self, index: usize, node: &DrawNode) -> Option<Slot<'_>> {
+    pub(super) fn slot(&mut self, node: &DrawNode) -> Option<Slot<'_>> {
         if node.anim.is_some() || matches!(node.draw, Draw::Custom { .. }) {
             return None;
         }
+        let key = node.key.as_str();
+        if !self.leaves.contains_key(key) {
+            self.leaves.insert(key.to_owned(), Default::default());
+        }
+        let entry = self.leaves.get_mut(key)?;
+        entry.used = true;
         Some(Slot {
-            entry: self.leaves.get_mut(index)?,
+            entry: &mut entry.leaf,
             rebuilt: &mut self.rebuilt,
         })
     }
@@ -84,6 +98,28 @@ pub(super) struct Slot<'a> {
 }
 
 impl Slot<'_> {
+    /// A plain label depends only on its node and the frame's language and font generation.
+    pub(super) fn replay_label(
+        &self,
+        canvas: &mut Canvas<'_>,
+        node: &DrawNode,
+        clip: [f32; 4],
+    ) -> Result<bool, PaintError> {
+        let Some(leaf) = self
+            .entry
+            .as_ref()
+            .filter(|leaf| leaf.node == *node && leaf.label.is_some())
+        else {
+            return Ok(false);
+        };
+        let parent = canvas.group(clip)?;
+        let id = canvas.id();
+        canvas
+            .nodes
+            .push(leaf.painted.clone().with_identity(id, Some(parent)));
+        Ok(true)
+    }
+
     /// Rejoins the live clip group with a fresh id. Multi-leaf sprites fall back to normal paint.
     pub(super) fn paint<'a>(
         self,

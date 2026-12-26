@@ -463,9 +463,8 @@ impl UiPresentationRuntime {
         });
         let mut source = ContainerAuthority::new(player_runtime, runtime);
         if !prepare {
-            let now = self.time.clock.seconds();
             let blink = &mut self.screens.container_caret;
-            source.show_caret(|revision| blink.shown(revision, now));
+            source.show_caret(|revision| blink.tracked(revision, &self.time.clock));
         }
         let items = container_frame(&self.hud.hud_frame);
         let id_aux = id_aux_icons(&source, &items, |id| self.item_icon(id, 0));
@@ -484,6 +483,7 @@ impl UiPresentationRuntime {
         };
         let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut preview];
         let translate = |key: &str| runtime.translation(key);
+        let time = self.time.clock.engine();
         let mut paint_frame = PaintFrame {
             layouts: &mut self.text.layouts,
             font: &self.text.font,
@@ -493,7 +493,7 @@ impl UiPresentationRuntime {
             content: [width, height],
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.time.clock.seconds(),
+            now: time.seconds(),
             nodes,
             next,
             renderers: &mut renderers,
@@ -533,6 +533,20 @@ impl UiPresentationRuntime {
                 .containers
                 .paint(renderer, &source, &items, input, &mut paint_frame)
         };
+        if prepare {
+            time.holds_until(Some(f64::INFINITY));
+        } else if let (Some(old), Some(new)) = (previous, &drawn)
+            && old.hits == new.hits
+            && old.scale == new.scale
+            && old.origin == new.origin
+        {
+            time.holds_until(
+                self.screens
+                    .containers
+                    .retained_paint()
+                    .and_then(|paint| renderer.retained_holds_until(paint)),
+            );
+        }
         if let Some(view) = preview_view.get() {
             self.preview.player_preview_view = view;
         }

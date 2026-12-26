@@ -712,7 +712,9 @@ pub(crate) fn ui_overlay(
         let proposed = match (content.as_ref(), publication.as_ref()) {
             _ if profile.is_some_and(|profile| profile.baseline_replay) => UiDamage::Full,
             _ if held.is_some() => animation,
-            (Some(content), Some(input)) => raster.damage(content, input).union(animation),
+            (Some(content), Some(input)) => raster
+                .damage(content, input, gpu.uploads.patch.as_ref())
+                .union(animation),
             _ => UiDamage::Full,
         }
         .for_projection(output_extent.is_none());

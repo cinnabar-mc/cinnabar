@@ -62,6 +62,8 @@ pub struct RetainedDraw {
     runs: Vec<UiDrawBatch>,
     counts: DrawCounts,
     list: UiDrawList,
+    spare: Option<UiDrawList>,
+    spare_runs: Vec<UiDrawBatch>,
     /// Repeated updates retain storage for dirty nodes and their replacement emissions.
     scratch: UpdateScratch,
 }
@@ -193,6 +195,8 @@ impl RetainedDraw {
             positions,
             runs: Vec::new(),
             counts,
+            spare: None,
+            spare_runs: Vec::new(),
             list: UiDrawList {
                 revision: layout.revision,
                 vertices: Vec::new(),
@@ -371,13 +375,7 @@ impl RetainedDraw {
             counts = counts.add(node.place.counts).ok()?;
         }
         counts.budget().ok()?;
-        let mut list = UiDrawList {
-            revision: self.list.revision,
-            vertices: Vec::with_capacity(self.list.vertices.len()),
-            indices: Vec::with_capacity(self.list.indices.len()),
-            batches: Vec::with_capacity(self.list.batches.len()),
-        };
-        let mut runs = Vec::with_capacity(self.runs.len());
+        let (mut list, mut runs) = self.replacement();
         let mut placed = Vec::with_capacity(nodes.len());
         let mut scratch = Scratch::default();
         let mut emitted = 0;
@@ -407,9 +405,9 @@ impl RetainedDraw {
         self.placed = placed;
         self.positions.clear();
         self.positions.extend(0..nodes.len());
-        self.runs = runs;
+        self.spare_runs = std::mem::replace(&mut self.runs, runs);
         self.counts = counts;
-        self.list = list;
+        self.spare = Some(std::mem::replace(&mut self.list, list));
         last.clear();
         last.extend_from_slice(nodes);
         Some(DrawUpdate {
@@ -579,24 +577,35 @@ impl RetainedDraw {
             && scratch.batches[..] == self.runs[place.runs.clone()]
     }
 
+    /// Keep four glyphs of growth in the spare buffers without padding any draw.
+    fn replacement(&mut self) -> (UiDrawList, Vec<UiDrawBatch>) {
+        let mut list = self.spare.take().unwrap_or_else(|| UiDrawList {
+            revision: self.list.revision,
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            batches: Vec::new(),
+        });
+        list.revision = self.list.revision;
+        list.vertices.clear();
+        list.indices.clear();
+        list.batches.clear();
+        list.vertices
+            .reserve_exact((self.list.vertices.len() + 4 * 4).min(UiLimits::MAX_UI_VERTICES));
+        list.indices
+            .reserve_exact((self.list.indices.len() + 4 * 6).min(UiLimits::MAX_UI_INDICES));
+        list.batches.reserve(self.list.batches.len());
+        let mut runs = std::mem::take(&mut self.spare_runs);
+        runs.clear();
+        runs.reserve(self.runs.len());
+        (list, runs)
+    }
+
     /// Rebuilds the list from unchanged nodes' output and the fresh emissions, in draw order.
     fn splice(&mut self, emitted: &[usize], emissions: &[Scratch]) -> Result<(), UiError> {
         let mut fresh = emitted.iter().peekable();
-        let revision = self.list.revision;
-        let old_list = std::mem::replace(
-            &mut self.list,
-            UiDrawList {
-                revision,
-                vertices: Vec::new(),
-                indices: Vec::new(),
-                batches: Vec::new(),
-            },
-        );
-        self.list.vertices.reserve(old_list.vertices.len());
-        self.list.indices.reserve(old_list.indices.len());
-        self.list.batches.reserve(old_list.batches.len());
-        let old_runs = std::mem::take(&mut self.runs);
-        self.runs.reserve(old_runs.len());
+        let (list, runs) = self.replacement();
+        let old_list = std::mem::replace(&mut self.list, list);
+        let old_runs = std::mem::replace(&mut self.runs, runs);
         for position in 0..self.placed.len() {
             let vertex_start = self.list.vertices.len();
             let index_start = self.list.indices.len();
@@ -618,6 +627,8 @@ impl RetainedDraw {
             place.indices = index_start..self.list.indices.len();
             place.runs = run_start..self.runs.len();
         }
+        self.spare = Some(old_list);
+        self.spare_runs = old_runs;
         check_limits(&self.list)
     }
 }

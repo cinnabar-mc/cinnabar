@@ -19,6 +19,15 @@ pub(in crate::ui_runtime::presentation) struct RetainedMenu {
 impl UiPresentationRuntime {
     /// Only launcher scenes with no live overlay or continuously animated preview are retained.
     fn retainable_menu(&self, runtime: &UiRuntime) -> Option<&MenuView> {
+        let view = self.repeatable_menu(runtime)?;
+        (!view.over_world
+            && view.field.is_none()
+            && view.screen != MenuScreen::Pause
+            && !(view.screen == MenuScreen::Home && self.preview.player_preview_icon.is_some()))
+        .then_some(view)
+    }
+
+    fn repeatable_menu(&self, runtime: &UiRuntime) -> Option<&MenuView> {
         #[cfg(not(target_arch = "wasm32"))]
         if runtime.session.experiences.active || runtime.session.experiences.holds_world_entry() {
             return None;
@@ -26,14 +35,12 @@ impl UiPresentationRuntime {
         let view = self.menu.menu_view.as_deref()?;
         (view.visible
             && !view.touch_editor_open
-            && !view.over_world
             && matches!(
                 view.screen,
-                MenuScreen::Home | MenuScreen::Servers | MenuScreen::Settings
+                MenuScreen::Pause | MenuScreen::Home | MenuScreen::Servers | MenuScreen::Settings
             )
             && !(view.screen == MenuScreen::Servers && oreui::animated_server_details(view))
             && !view.popup_open()
-            && view.field.is_none()
             && view.settings.key_remap.is_none()
             && !view.connecting
             && view.local.progress.is_none()
@@ -45,7 +52,6 @@ impl UiPresentationRuntime {
                 && !view.mods.library.update_progress.is_empty())
             && view.disconnect_message.is_none()
             && !view.auth_state.awaiting_browser()
-            && !(view.screen == MenuScreen::Home && self.preview.player_preview_icon.is_some())
             && self.loading_stage.is_none()
             && !runtime.session.chat_focused
             && !runtime.session.inventory_open
@@ -86,7 +92,7 @@ impl UiPresentationRuntime {
                 .screens
                 .oreui
                 .transitions
-                .active(self.time.clock.seconds()))
+                .active(self.time.clock.menu_seconds()))
         .then(|| self.publication.last_input.clone())
         .flatten()
     }
@@ -97,15 +103,30 @@ impl UiPresentationRuntime {
         runtime: &UiRuntime,
         frame: ([u32; 2], f32, SafeArea),
     ) {
-        // Only a retainable menu reads the transition clock.
-        let view = if self.publication.last_frame.is_some()
+        let settled = self
+            .menu
+            .menu_view
+            .as_ref()
+            .is_some_and(|view| view.visible)
+            && self.repeatable_menu(runtime).is_some()
             && !self.menu.menu_scrolls.active()
-            && self.retainable_menu(runtime).is_some()
             && !self
                 .screens
                 .oreui
                 .transitions
-                .active(self.time.clock.seconds())
+                .active(self.time.clock.menu_seconds());
+        if !settled
+            && self
+                .menu
+                .menu_view
+                .as_ref()
+                .is_some_and(|view| view.visible)
+        {
+            self.time.clock.changes_every_frame();
+        }
+        let view = if settled
+            && self.publication.last_frame.is_some()
+            && self.retainable_menu(runtime).is_some()
         {
             self.menu.menu_view.as_ref().map(Arc::clone)
         } else {
@@ -133,6 +154,21 @@ mod mod_update_tests {
         menu::settings_sections::SettingSection,
         mods::{UpdatePhase, UpdateProgress},
     };
+
+    #[test]
+    fn world_menus_require_captured_world_inputs_for_reuse() {
+        let mut presentation =
+            UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+        let runtime = UiRuntime::new(0);
+        for screen in [MenuScreen::Pause, MenuScreen::Settings] {
+            let mut view = MenuView::new(true, "Fixture".into());
+            view.screen = screen;
+            view.over_world = true;
+            presentation.set_menu_view(Some(view));
+            assert!(presentation.repeatable_menu(&runtime).is_some());
+            assert!(presentation.retainable_menu(&runtime).is_none());
+        }
+    }
 
     #[test]
     fn visible_mod_update_activity_keeps_frames_live_until_completion() {

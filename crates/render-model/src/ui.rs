@@ -446,6 +446,7 @@ pub struct UiRenderScene {
     rejected_since_publish: bool,
     admitted_static_identity: Option<[u8; 32]>,
     publications: crate::ui_publication_pool::UiPublicationPool,
+    patch: patch::PublishedPatch,
 }
 
 impl UiRenderScene {
@@ -508,6 +509,7 @@ impl UiRenderScene {
                 }
             });
         if let Err(reason) = result {
+            self.patch = Default::default();
             self.input = None;
             self.rejected_since_publish = true;
             stats.update(|snapshot| {
@@ -528,7 +530,10 @@ impl UiRenderScene {
         self.revision = revision;
         self.admitted_static_identity = Some(input.textures.static_identity());
         self.rejected_since_publish = false;
-        self.input = Some(self.publications.publish(self.input.take(), input));
+        self.patch = patch::PublishedPatch::new(self.input.as_ref(), &input, producer);
+        let current = self.publications.publish(self.input.take(), input);
+        self.patch.bind(&current);
+        self.input = Some(current);
         stats.update(|snapshot| {
             snapshot.rejected_revision = None;
             snapshot.rejected_reason = None;

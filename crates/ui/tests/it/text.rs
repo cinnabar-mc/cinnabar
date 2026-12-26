@@ -471,7 +471,7 @@ fn cache_evicts_the_least_recently_used_entry_within_both_caps() {
     let mut probe = TextLayoutCache::new(1, usize::MAX);
     let _probe_layout = layout(&mut probe, &font, "A", 1.0, 1024);
     let conservative_entry_bytes = probe.retained_bytes();
-    assert!(conservative_entry_bytes >= 4_096);
+    assert!((size_of::<ui::TextLayout>()..4_096).contains(&conservative_entry_bytes));
 
     let mut exact_cap = TextLayoutCache::new(1, conservative_entry_bytes);
     let exact_first = layout(&mut exact_cap, &font, "A", 1.0, 1024);
