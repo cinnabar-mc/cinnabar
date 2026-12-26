@@ -23,7 +23,7 @@ pub(crate) struct LocalBrushDust {
 /// draws nothing.
 pub(super) fn spawn_brush_dust(
     system: &mut ParticleSystem,
-    routing: &Routing<'_>,
+    routing: &Routing<'_, '_>,
     stroke: &LocalBrushDust,
 ) {
     let Some(found) = block_tile(

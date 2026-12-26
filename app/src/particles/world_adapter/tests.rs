@@ -2,7 +2,7 @@
 
 use super::*;
 use particles::{DrawLists, EmptyWorld, ParticleSystem, ParticleView, SpawnRequest};
-use sim::SurfaceResponse;
+use sim::{Aabb, SurfaceResponse, Vec3};
 use world::{BLOCKS_PER_SUB_CHUNK, BlockUpdate, ChunkStore, SubChunk, SubChunkKey};
 
 /// A loaded section with original air, water and lava movement facts.
@@ -150,24 +150,6 @@ fn direct(world: &PaletteWorld<'_>, min: [f32; 3], max: [f32; 3]) -> Vec<[f32; 6
     )
 }
 
-/// Frame identity for a fixture with unchanged registries.
-fn source(store: &ChunkStore) -> ShapeSource {
-    ShapeSource {
-        content: store.content_revision(),
-        dimension: 0,
-        mode: NetworkIdMode::Sequential,
-        registries: Tick::new(1),
-    }
-}
-
-/// Ends a frame as [`StreamParticleWorld::into_shapes`] does.
-fn next_frame(shapes: ParticleShapes) -> ParticleShapes {
-    ParticleShapes {
-        cells: CameraShapeCache::default(),
-        ..shapes
-    }
-}
-
 /// Repeatable values in `0.0..1.0`.
 fn random() -> impl FnMut() -> f32 {
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -179,9 +161,9 @@ fn random() -> impl FnMut() -> f32 {
     }
 }
 
-/// A shared span must return exactly the boxes, in the order, that the query itself would.
+/// Frame reuse must preserve camera order, including on flat and invalid sweeps.
 #[test]
-fn reused_collision_boxes_match_direct_scans() {
+fn particle_collision_boxes_match_direct_scans() {
     let (store, registry) = terrain();
     let world = PaletteWorld::new(&store, &registry, 0, Default::default());
     let mut next = random();
@@ -201,46 +183,34 @@ fn reused_collision_boxes_match_direct_scans() {
         ([-1.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
         ([0.5; 3], [0.5; 3]),
         ([0.2, 0.5, 0.2], [0.8, 0.5, 0.8]),
-        // Too long to share, inverted, unordered and beyond the exact range.
+        // Long, inverted, unordered and distant sweeps.
         ([-9.0, 0.5, 0.0], [9.0, 2.0, 1.0]),
         ([1.0, 1.0, 1.0], [0.0, 0.0, 0.0]),
         ([f32::NAN, 0.0, 0.0], [1.0, 1.0, 1.0]),
         ([5_000_000.0, 0.0, 0.0], [5_000_001.0, 1.0, 1.0]),
     ]);
-    let mut shapes = ParticleShapes::default();
+    let mut scratch = ParticleCollisionScratch::default();
     let mut touched = 0;
     for _ in 0..2 {
+        let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 0, Default::default()));
         for &(min, max) in &queries {
             let mut found = Vec::new();
-            shapes.collect(&world, min, max, &mut found);
+            scan.collect(min, max, &mut found);
             assert_eq!(found, direct(&world, min, max), "{min:?}..{max:?}");
             touched += found.len();
         }
-        shapes = next_frame(shapes);
+        scratch = scan.into_scratch();
     }
     assert!(touched > 1000, "the queries reached only {touched} boxes");
 }
 
 /// Compare appended boxes, including order and the caller's existing output.
-fn check_scan(
-    shapes: &mut ParticleShapes,
-    world: &PaletteWorld<'_>,
-    min: [f32; 3],
-    max: [f32; 3],
-    count: usize,
-) {
+fn check_scan(scan: &mut ParticleCollisionScan<'_>, min: [f32; 3], max: [f32; 3], count: usize) {
     let mut expected = vec![[42.0; 6]];
     let mut actual = expected.clone();
-    read_boxes(
-        world,
-        Some(&mut CameraShapeCache::default()),
-        min,
-        max,
-        &mut expected,
-    )
-    .unwrap();
+    expected.extend(direct(scan.world(), min, max));
     assert_eq!(expected.len(), 1 + count, "{min:?}..{max:?}");
-    shapes.collect(world, min, max, &mut actual);
+    scan.collect(min, max, &mut actual);
     assert_eq!(actual, expected, "{min:?}..{max:?}");
 }
 
@@ -261,7 +231,7 @@ fn simple_spans_match_camera_scans_across_sections_and_storage_layers() {
     set(&mut store, 2, 1, u32::MAX);
     set(&mut store, 2, 2, CUBE);
     let world = PaletteWorld::new(&store, &registry, 0, Default::default());
-    let mut shapes = ParticleShapes::default();
+    let mut scan = ParticleCollisionScratch::default().scan(world);
     for (min, max, count) in [
         ([20.1, 4.1, 3.1], [20.9, 4.9, 3.9], 0), // Uniform air.
         ([2.1, 4.1, -3.9], [2.9, 4.9, -3.1], 0), // Loaded without storage.
@@ -272,9 +242,8 @@ fn simple_spans_match_camera_scans_across_sections_and_storage_layers() {
         ([0.5, 0.2, 0.2], [2.5, 0.8, 1.2], 8),   // Unknown layer before a cube.
         ([15.5, 0.2, 0.2], [16.5, 0.8, 0.8], 1),
     ] {
-        check_scan(&mut shapes, &world, min, max, count);
+        check_scan(&mut scan, min, max, count);
     }
-    assert!(shapes.spans.is_empty() && shapes.boxes.is_empty());
 }
 
 #[test]
@@ -315,16 +284,15 @@ fn mixed_spans_preserve_stairs_slabs_and_overhangs_into_empty_sections() {
     store
         .mark_sub_chunk_loaded(SubChunkKey::new(0, -1, 1, 0))
         .unwrap();
-    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
-    let mut shapes = ParticleShapes::default();
+    let mut scratch = ParticleCollisionScratch::default();
     for _ in 0..2 {
-        check_scan(&mut shapes, &world, [1.2, 0.8, 1.2], [2.9, 1.9, 1.8], 5);
-        check_scan(&mut shapes, &world, [2.1, 1.6, 1.2], [2.4, 1.9, 1.8], 0);
-        check_scan(&mut shapes, &world, [2.6, 1.6, 1.2], [2.9, 1.9, 1.8], 1);
-        check_scan(&mut shapes, &world, [-0.6, 16.1, 0.4], [-0.4, 16.4, 0.6], 1);
-        check_scan(&mut shapes, &world, [16.1, 5.1, 1.1], [16.4, 5.9, 1.9], 1);
-        assert_eq!(shapes.spans.len(), 4);
-        shapes = next_frame(shapes);
+        let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 0, Default::default()));
+        check_scan(&mut scan, [1.2, 0.8, 1.2], [2.9, 1.9, 1.8], 5);
+        check_scan(&mut scan, [2.1, 1.6, 1.2], [2.4, 1.9, 1.8], 0);
+        check_scan(&mut scan, [2.6, 1.6, 1.2], [2.9, 1.9, 1.8], 1);
+        check_scan(&mut scan, [-0.6, 16.1, 0.4], [-0.4, 16.4, 0.6], 1);
+        check_scan(&mut scan, [16.1, 5.1, 1.1], [16.4, 5.9, 1.9], 1);
+        scratch = scan.into_scratch();
     }
 }
 
@@ -337,9 +305,9 @@ fn runtime_classes_follow_registry_changes() {
     const DOOR: u32 = 8;
     registry.register(DOOR, []).unwrap();
     place(&mut store, 0, [2, 3, 2], DOOR);
-    let mut shapes = ParticleShapes::default();
-    for (tick, count) in [(1, 0), (2, 1)] {
-        if tick == 2 {
+    let mut scratch = ParticleCollisionScratch::default();
+    for count in [0, 1] {
+        if count == 1 {
             assert!(registry.set_door_state(
                 DOOR,
                 DoorState {
@@ -351,26 +319,15 @@ fn runtime_classes_follow_registry_changes() {
                 }
             ));
         }
-        shapes.retarget(ShapeSource {
-            registries: Tick::new(tick),
-            ..source(&store)
-        });
-        let world = PaletteWorld::new(&store, &registry, 0, Default::default());
-        check_scan(
-            &mut shapes,
-            &world,
-            [2.01, 3.01, 2.01],
-            [2.99, 3.99, 2.99],
-            count,
-        );
-        assert_eq!(shapes.spans.len(), count);
-        shapes = next_frame(shapes);
+        let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 0, Default::default()));
+        check_scan(&mut scan, [2.01, 3.01, 2.01], [2.99, 3.99, 2.99], count);
+        scratch = scan.into_scratch();
     }
 }
 
-/// Twelve thousand distinct cells must leave the one recurring complex span intact.
+/// Twelve thousand scattered sweeps must reuse the same storage on the following frame.
 #[test]
-fn scattered_air_and_cubes_do_not_displace_complex_spans() {
+fn scattered_particle_collisions_allocate_nothing() {
     let (mut store, registry) = terrain();
     let mixed =
         SubChunk::from_runtime_ids(&std::array::from_fn(|i| if i & 1 == 0 { CUBE } else { 0 }));
@@ -385,12 +342,9 @@ fn scattered_air_and_cubes_do_not_displace_complex_spans() {
         .mark_sub_chunk_loaded(SubChunkKey::new(0, 3, 0, 0))
         .unwrap();
     place(&mut store, 3, [1, 1, 1], SLAB);
-    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
-    let mut shapes = ParticleShapes::default();
-    shapes.retarget(source(&store));
-    check_scan(&mut shapes, &world, [49.2, 1.2, 1.2], [49.8, 1.8, 1.8], 1);
     let mut found = Vec::with_capacity(1);
-    let mut pass = |shapes: &mut ParticleShapes| {
+    let mut pass = |scratch: ParticleCollisionScratch| {
+        let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 0, Default::default()));
         for n in 0..12_000 {
             // An odd stride permutes the 64 × 16 × 64 volume.
             let i = (n * 40503) & 0xffff;
@@ -398,8 +352,7 @@ fn scattered_air_and_cubes_do_not_displace_complex_spans() {
             let y = (i & 15) as f32;
             let z = (((i >> 4) & 63) - 32) as f32;
             found.clear();
-            shapes.collect(
-                &world,
+            scan.collect(
                 [x + 0.2, y + 0.2, z + 0.2],
                 [x + 0.8, y + 0.8, z + 0.8],
                 &mut found,
@@ -410,20 +363,18 @@ fn scattered_air_and_cubes_do_not_displace_complex_spans() {
                 assert!(found.is_empty());
             }
         }
+        found.clear();
+        scan.collect([49.2, 1.2, 1.2], [49.8, 1.8, 1.8], &mut found);
+        assert_eq!(found.as_slice(), &[[49.0, 1.0, 1.0, 50.0, 1.5, 2.0]]);
+        scan.into_scratch()
     };
-    pass(&mut shapes);
-    assert_eq!(shapes.spans.len(), 1);
-    shapes = next_frame(shapes);
-    shapes.retarget(source(&store));
-    assert_eq!(shapes.spans.len(), 1);
-    let ((), allocations) = test_alloc::count(|| pass(&mut shapes));
+    let scratch = pass(ParticleCollisionScratch::default());
+    let (_, allocations) = test_alloc::count(|| pass(scratch));
     assert_eq!(allocations, 0);
-    assert_eq!(shapes.spans.len(), 1);
-    assert_eq!(shapes.boxes.len(), 1);
 }
 
 #[test]
-fn complex_span_overflow_preserves_hits_and_scans_new_cells() {
+fn two_sections_of_slabs_need_no_per_cell_storage() {
     let (mut store, registry) = terrain();
     for x in 0..=1 {
         store
@@ -433,33 +384,26 @@ fn complex_span_overflow_preserves_hits_and_scans_new_cells() {
             )
             .unwrap();
     }
-    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
-    let mut shapes = ParticleShapes::default();
-    shapes.retarget(source(&store));
     let mut found = Vec::with_capacity(1);
-    let mut pass = |shapes: &mut ParticleShapes| {
-        for i in 0..=ParticleShapes::MAX_SPANS {
+    let mut pass = |scratch: ParticleCollisionScratch| {
+        let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 0, Default::default()));
+        for i in 0..2 * BLOCKS_PER_SUB_CHUNK {
             let min = [(i >> 8) as f32, (i & 15) as f32, ((i >> 4) & 15) as f32];
             found.clear();
-            shapes.collect(&world, min, min.map(|v| v + 0.25), &mut found);
+            scan.collect(min, min.map(|v| v + 0.25), &mut found);
             assert_eq!(found.len(), 1);
         }
+        scan.into_scratch()
     };
-    pass(&mut shapes);
-    assert_eq!(shapes.spans.len(), ParticleShapes::MAX_SPANS);
-    shapes = next_frame(shapes);
-    shapes.retarget(source(&store));
-    assert_eq!(shapes.spans.len(), ParticleShapes::MAX_SPANS);
-    let ((), allocations) = test_alloc::count(|| pass(&mut shapes));
+    let scratch = pass(ParticleCollisionScratch::default());
+    let (_, allocations) = test_alloc::count(|| pass(scratch));
     assert_eq!(allocations, 0);
-    assert_eq!(shapes.boxes.len(), ParticleShapes::MAX_SPANS);
 }
 
 /// Particles resting in known cells must cost no allocation, even on later frames.
 #[test]
 fn repeated_particle_collisions_allocate_nothing() {
     let (store, registry) = terrain();
-    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
     let mut next = random();
     let queries: Vec<_> = (0..256)
         .map(|_| {
@@ -467,78 +411,50 @@ fn repeated_particle_collisions_allocate_nothing() {
             (min, min.map(|value| value + 0.2))
         })
         .collect();
-    let mut shapes = ParticleShapes::default();
     let mut found = Vec::with_capacity(64);
-    let mut pass = |shapes: &mut ParticleShapes| {
+    let mut pass = |scratch: ParticleCollisionScratch| {
+        let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 0, Default::default()));
         let mut touched = 0;
         for &(min, max) in &queries {
             found.clear();
-            shapes.collect(&world, min, max, &mut found);
+            scan.collect(min, max, &mut found);
             touched += found.len();
         }
-        touched
+        (touched, scan.into_scratch())
     };
-    let first = pass(&mut shapes);
+    let (first, scratch) = pass(ParticleCollisionScratch::default());
     assert!(first > 0);
-    let mut shapes = next_frame(shapes);
-    let (second, allocations) = test_alloc::count(|| pass(&mut shapes));
+    let ((second, _), allocations) = test_alloc::count(|| pass(scratch));
     assert_eq!(second, first);
     assert_eq!(allocations, 0);
 }
 
-/// Boxes read from an edited world, another dimension or other registries must not survive.
+/// A new frame must see block edits and changes of dimension.
 #[test]
 fn collision_boxes_are_reread_when_their_source_changes() {
     let (mut store, registry) = terrain();
     let (min, max) = ([2.2, 1.2, 2.2], [2.8, 1.8, 2.8]);
-    let mut shapes = ParticleShapes::default();
+    let mut scratch = ParticleCollisionScratch::default();
     for (id, expected) in [(0, 0), (CUBE, 1), (SLAB, 1), (0, 0), (SLAB, 1)] {
         place(&mut store, 0, [2, 1, 2], id);
-        shapes.retarget(source(&store));
-        let world = PaletteWorld::new(&store, &registry, 0, Default::default());
-        let mut found = Vec::new();
-        shapes.collect(&world, min, max, &mut found);
-        assert_eq!(found.len(), expected, "block {id}");
-        assert_eq!(found, direct(&world, min, max));
-        check_scan(&mut shapes, &world, min, max, expected);
-        shapes.retarget(source(&store));
-        assert_eq!(shapes.spans.len(), usize::from(id == SLAB), "block {id}");
-        shapes = next_frame(shapes);
+        let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 0, Default::default()));
+        check_scan(&mut scan, min, max, expected);
+        scratch = scan.into_scratch();
     }
-    let kept = source(&store);
-    for changed in [
-        ShapeSource {
-            dimension: 1,
-            ..kept
-        },
-        ShapeSource {
-            mode: NetworkIdMode::Hashed,
-            ..kept
-        },
-        ShapeSource {
-            registries: Tick::new(2),
-            ..kept
-        },
-    ] {
-        let world = PaletteWorld::new(&store, &registry, 0, Default::default());
-        shapes.retarget(kept);
-        shapes.collect(&world, min, max, &mut Vec::new());
-        assert_eq!(shapes.spans.len(), 1);
-        shapes.retarget(changed);
-        assert!(shapes.spans.is_empty() && shapes.boxes.is_empty());
-    }
+    let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 1, Default::default()));
+    check_scan(&mut scan, min, max, 0);
 }
 
-/// The fixture terrain seen by particles, through shared boxes or a scan per query.
+/// Runs identical particle trajectories through either collision reader.
 struct Terrain<'a> {
     world: &'a PaletteWorld<'a>,
-    shapes: Option<RefCell<ParticleShapes>>,
+    scan: Option<RefCell<ParticleCollisionScan<'a>>>,
 }
 
 impl ParticleWorld for Terrain<'_> {
     fn solid_boxes(&self, min: [f32; 3], max: [f32; 3], out: &mut Vec<[f32; 6]>) {
-        match &self.shapes {
-            Some(shapes) => shapes.borrow_mut().collect(self.world, min, max, out),
+        match &self.scan {
+            Some(scan) => scan.borrow_mut().collect(min, max, out),
             None => out.extend(direct(self.world, min, max)),
         }
     }
@@ -592,7 +508,7 @@ fn burst(collision: &str, world: &dyn ParticleWorld) -> Vec<DrawLists> {
 
 /// Bounces, rests and contact expiry stay bit-identical to a scan per particle.
 #[test]
-fn shared_boxes_leave_particle_paths_unchanged() {
+fn palette_scans_leave_particle_paths_unchanged() {
     let (store, registry) = terrain();
     let world = PaletteWorld::new(&store, &registry, 0, Default::default());
     let instances = |frames: &[DrawLists]| -> Vec<_> {
@@ -606,15 +522,22 @@ fn shared_boxes_leave_particle_paths_unchanged() {
         r#""coefficient_of_restitution":0,"collision_drag":4"#,
         r#""expire_on_contact":true"#,
     ] {
-        let shared = Terrain {
+        let optimized = Terrain {
             world: &world,
-            shapes: Some(RefCell::default()),
+            scan: Some(RefCell::new(
+                ParticleCollisionScratch::default().scan(PaletteWorld::new(
+                    &store,
+                    &registry,
+                    0,
+                    Default::default(),
+                )),
+            )),
         };
         let scanned = Terrain {
             world: &world,
-            shapes: None,
+            scan: None,
         };
-        let actual = instances(&burst(collision, &shared));
+        let actual = instances(&burst(collision, &optimized));
         assert_eq!(
             actual,
             instances(&burst(collision, &scanned)),

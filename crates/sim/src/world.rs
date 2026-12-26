@@ -18,15 +18,16 @@ mod door;
 mod flow;
 mod moving_block;
 mod one_way;
+mod particle_collision;
 mod pistons;
 mod selection;
 mod terrain;
 pub use actor_collider::{ActorCollider, ActorMover};
 pub use block_facts::{BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, SurfaceResponse};
-pub use camera_collision::CameraShapeCache;
 pub use collider_cache::ColliderCache;
 pub use contracts::CollisionWorld;
 pub use flow::FlowBlockFacts;
+pub use particle_collision::{ParticleCollisionScan, ParticleCollisionScratch};
 pub use pistons::PistonPush;
 pub use terrain::{
     TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry, TerrainSample,
@@ -55,6 +56,8 @@ use validate::{validate_facts, validate_shapes};
 pub const DEFAULT_SURFACE_FRICTION: f64 = 0.6;
 /// Maximum width, height, or depth of a collision query in blocks.
 pub const MAX_COLLISION_QUERY_EXTENT: f64 = 128.0;
+/// Coordinates up to this magnitude survive the native single-precision shape origin.
+const EXACT_COORDINATE: i32 = 1 << f32::MANTISSA_DIGITS;
 /// Inclusive coordinate bounds checked before scanning collision owner cells.
 pub(super) const COLLISION_QUERY_COORDINATE_RANGE: [f64; 2] =
     [i32::MIN as f64 + 1.0, i32::MAX as f64 - 1.0];
