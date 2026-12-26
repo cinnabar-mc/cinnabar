@@ -10,14 +10,15 @@ use super::super::registry::OccupiedStackRelation;
 use super::super::{InventoryGestureError, PLAYER_INVENTORY_SLOT_COUNT, PlayerInventoryLedger};
 use super::CraftingGrid;
 
-/// What the last recipe-book placement left behind in one open crafting screen.
-#[derive(Clone, Debug)]
-pub(crate) struct RecipePlacement {
+/// The grid placement and last crafted output belong to one open crafting screen.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RecipeBookState {
     /// The storage and personal window generations it belongs to.
     window: (Option<u64>, Option<u64>),
     /// Player cells before the placement drew from them; returns refill these first.
     original: Vec<Option<NetworkItemStack>>,
     selection: Option<Selection>,
+    last_crafted: Option<crate::screen_recipes::BookOutputKey>,
 }
 
 /// The selected recipe's layout while the grid still holds what the placement left.
@@ -60,17 +61,14 @@ impl PlayerInventoryLedger {
     fn place_recipe(&mut self, recipe: &RecipeHandle) -> Result<i32, InventoryGestureError> {
         let grid = self.crafting_grid();
         let mut last = self.evacuate_grid(grid)?;
-        let window = self.recipe_window();
         let original = (0..PLAYER_INVENTORY_SLOT_COUNT as u8)
             .map(|slot| self.displayed_stack(slot).cloned())
             .collect();
         let Some(layout) = grid_layout(recipe, grid) else {
             // A recipe larger than the grid only clears it.
-            self.recipe_placement = Some(RecipePlacement {
-                window,
-                original,
-                selection: None,
-            });
+            let book = self.recipe_book_mut();
+            book.original = original;
+            book.selection = None;
             return Ok(last);
         };
         let slots: Vec<u8> = grid.slots().collect();
@@ -97,15 +95,14 @@ impl PlayerInventoryLedger {
                 }
             }
         }
-        self.recipe_placement = Some(RecipePlacement {
-            window,
-            original,
-            selection: Some(Selection {
-                output: recipe.output().stack(),
-                ghosts,
-                grid: self.grid_contents(grid),
-            }),
-        });
+        let selection = Selection {
+            output: recipe.output().stack(),
+            ghosts,
+            grid: self.grid_contents(grid),
+        };
+        let book = self.recipe_book_mut();
+        book.original = original;
+        book.selection = Some(selection);
         Ok(last)
     }
 
@@ -113,9 +110,7 @@ impl PlayerInventoryLedger {
     /// then wherever it fits, dropping what does not.
     fn evacuate_grid(&mut self, grid: CraftingGrid) -> Result<i32, InventoryGestureError> {
         let original = self
-            .recipe_placement
-            .as_ref()
-            .filter(|placement| placement.window == self.recipe_window())
+            .recipe_book()
             .map(|placement| placement.original.clone())
             .unwrap_or_default();
         let mut last = 0;
@@ -281,13 +276,49 @@ impl PlayerInventoryLedger {
         )
     }
 
+    /// Ignores results and placements from an earlier window.
+    fn recipe_book(&self) -> Option<&RecipeBookState> {
+        (self.recipe_book.window == self.recipe_window()).then_some(&self.recipe_book)
+    }
+
+    /// Starts a fresh book on the first edit in a new crafting screen.
+    fn recipe_book_mut(&mut self) -> &mut RecipeBookState {
+        let window = self.recipe_window();
+        if self.recipe_book.window != window {
+            self.recipe_book = RecipeBookState {
+                window,
+                ..Default::default()
+            };
+        }
+        &mut self.recipe_book
+    }
+
+    /// Only a successful craft replaces the last result. Special recipes have no book row.
+    pub(in crate::inventory_ledger) fn record_book_result(
+        &mut self,
+        recipe: Option<&RecipeHandle>,
+    ) {
+        self.recipe_book_mut().last_crafted = recipe.map(|recipe| recipe.output().book_key());
+    }
+
+    /// The filtered book keeps this result even after the last ingredient is spent.
+    pub(crate) fn last_crafted_output(&self) -> Option<crate::screen_recipes::BookOutputKey> {
+        self.recipe_book()?.last_crafted
+    }
+
+    /// A changed search or tab forgets the last result, even if the player returns to it.
+    pub fn clear_last_crafted_output(&mut self) {
+        self.recipe_book.last_crafted = None;
+    }
+
+    /// Whether editing the search can change the book's remembered result.
+    pub fn has_last_crafted_output(&self) -> bool {
+        self.last_crafted_output().is_some()
+    }
+
     /// Returns the selection only while its owning inventory window remains open.
     fn recipe_selection(&self) -> Option<&Selection> {
-        self.recipe_placement
-            .as_ref()
-            .filter(|placement| placement.window == self.recipe_window())?
-            .selection
-            .as_ref()
+        self.recipe_book()?.selection.as_ref()
     }
 
     /// The ingredient an empty crafting cell at UI `slot` shows for the selected recipe.
@@ -306,9 +337,7 @@ impl PlayerInventoryLedger {
 
     /// Drops the selected recipe's ghosts, as a tab or filter change does.
     pub fn clear_recipe_selection(&mut self) {
-        if let Some(placement) = &mut self.recipe_placement {
-            placement.selection = None;
-        }
+        self.recipe_book.selection = None;
     }
 
     /// Any grid change after the placement ends the selection.

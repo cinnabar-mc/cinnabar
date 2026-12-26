@@ -1,5 +1,5 @@
 //! The inventory and crafting table's recipe book panel: the creative catalog
-//! in creative, the craftable recipes otherwise, filed under the vanilla tabs.
+//! in creative, the discovered recipes otherwise, filed under the vanilla tabs.
 //! Tab and layout toggles press the existing screen widgets.
 
 mod cache;
@@ -177,7 +177,10 @@ pub fn book_data(
     let row = |(index, entry): (usize, &BookEntry<'_>)| {
         let stack = entry.stack();
         cache::RowKey {
-            count: stack.count,
+            count: match entry {
+                BookEntry::Recipe(recipe) if !recipe.craftable => 0,
+                _ => stack.count,
+            },
             id_aux: facts.id_aux(&stack),
             background: background(source, entry),
             modifier: modifier(entry),
