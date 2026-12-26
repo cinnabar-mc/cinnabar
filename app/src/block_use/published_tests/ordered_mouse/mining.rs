@@ -87,13 +87,10 @@ fn ordered_mining_denied_clicks_keep_swings_and_actor_attacks() {
         } else {
             assert_eq!(actions, [(1, TARGET, 0)]);
         }
-        let denial = protocol::encode(&protocol::deny_destroy_block_packet(42, TARGET, 3)).unwrap();
-        assert_eq!(
-            packets
-                .iter()
-                .filter(|packet| protocol::encode(packet).unwrap() == denial)
-                .count(),
-            usize::from(!server_denial)
+        let player_action = protocol::creative_destroy_block_packet(42, TARGET, 3).kind();
+        assert!(
+            packets.iter().all(|packet| packet.kind() != player_action),
+            "a denied click must not send a standalone PlayerAction"
         );
         assert_eq!(
             packets
