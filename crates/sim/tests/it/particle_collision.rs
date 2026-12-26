@@ -239,17 +239,132 @@ fn rounded_owner_matches_the_camera_with_a_wide_registry_halo() {
     );
 }
 
-/// A warmed table must reuse its allocation even when a frame outgrows the initial slots.
+/// Sections sharing low coordinate bits must remain distinct in the table and on repeat hits.
+#[test]
+fn distant_and_near_sections_cannot_alias() {
+    let (registry, mut store) = fixture();
+    let distant = -30_000_000 + 8;
+    let near = distant + (1 << 25);
+    let far = distant + (1 << 26);
+    let edge = 1 << f32::MANTISSA_DIGITS;
+    for (cell, id) in [
+        ([distant, 4, 4], 1),
+        ([near, 4, 4], 2),
+        ([4, distant, 4], 1),
+        ([4, far, 4], 2),
+        ([4, 4, edge], 1),
+        ([4, 4, -edge], 2),
+    ] {
+        place(&mut store, cell, id, 0);
+    }
+    let mut scan = ParticleCollisionScratch::default().scan(PaletteWorld::new(
+        &store,
+        &registry,
+        0,
+        Default::default(),
+    ));
+    for (axis, center) in [
+        (0, distant),
+        (0, near),
+        (1, distant),
+        (1, far),
+        (1, distant),
+        (2, edge),
+        (2, -edge),
+        (0, distant),
+    ] {
+        let mut min = [4.4; 3];
+        let mut max = [4.6; 3];
+        min[axis] = (center - 4) as f32;
+        max[axis] = (center + 4) as f32;
+        assert_eq!(check(&mut scan, min, max).len(), 1);
+    }
+}
+
+/// Splitting X can emit immediately, while splitting Z or Y can interleave earlier columns.
+#[test]
+fn section_corners_preserve_camera_order() {
+    let (registry, mut store) = fixture();
+    for x in 15..=16 {
+        for z in 15..=16 {
+            for y in 15..=16 {
+                place(&mut store, [x, y, z], 1, 0);
+            }
+        }
+    }
+    let mut scan = ParticleCollisionScratch::default().scan(PaletteWorld::new(
+        &store,
+        &registry,
+        0,
+        Default::default(),
+    ));
+    for (max, count) in [
+        ([16.5, 15.9, 15.9], 2),
+        ([15.9, 15.9, 16.5], 2),
+        ([15.9, 16.5, 15.9], 2),
+        ([16.5, 15.9, 16.5], 4),
+        ([16.5; 3], 8),
+    ] {
+        assert_eq!(check(&mut scan, [15.5; 3], max).len(), count);
+    }
+}
+
+/// The last mask bit and the first larger palette both retain their full-cube entry.
+#[test]
+fn packed_cube_classification_spans_the_mask_limit() {
+    let mut registry = CollisionRegistry::new();
+    for id in 0..63 {
+        registry.register(id, []).unwrap();
+    }
+    for id in 63..=64 {
+        registry
+            .register(id, [Aabb::new(Vec3::ZERO, Vec3::ONE)])
+            .unwrap();
+    }
+    let mut store = ChunkStore::new();
+    for (x, len) in [(0, 64), (1, 65)] {
+        let key = SubChunkKey::new(0, x, 0, 0);
+        store.mark_sub_chunk_loaded(key).unwrap();
+        let ids = std::array::from_fn(|i| (i % len) as u32);
+        store
+            .commit_sub_chunk(key, world::SubChunk::from_runtime_ids(&ids))
+            .unwrap();
+    }
+    let mut scan = ParticleCollisionScratch::default().scan(PaletteWorld::new(
+        &store,
+        &registry,
+        0,
+        Default::default(),
+    ));
+    assert_eq!(check(&mut scan, [0.1, 0.1, 3.1], [0.9, 16.0, 4.9]).len(), 1);
+    assert_eq!(
+        check(&mut scan, [16.1, 0.1, 3.1], [16.9, 16.0, 4.9]).len(),
+        2
+    );
+}
+
+/// Reuse the grown table, palette classes and box buffer across 1,152 varied sections.
 #[test]
 fn scattered_packed_sections_reuse_storage_after_growth() {
-    use world::SubChunk;
+    use world::{BLOCKS_PER_SUB_CHUNK, SubChunk};
 
-    let mut registry = CollisionRegistry::new();
-    registry.register(0, []).unwrap();
+    let (mut registry, _) = fixture();
+    let slab = Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0));
+    registry.register(3, [slab]).unwrap();
     registry
-        .register(1, [Aabb::new(Vec3::ZERO, Vec3::ONE)])
+        .register(4, [slab, Aabb::new(Vec3::new(0.5, 0.5, 0.0), Vec3::ONE)])
         .unwrap();
-    let mixed = SubChunk::from_runtime_ids(&std::array::from_fn(|i| (i & 1) as u32));
+    registry.register(5, [slab]).unwrap();
+    assert!(registry.set_dripstone_column_offset(5));
+    let mixed = std::array::from_fn(|i| (i & 1) as u32);
+    let variants = [
+        SubChunk::from_runtime_ids(&mixed),
+        SubChunk::from_runtime_ids(&[1; BLOCKS_PER_SUB_CHUNK]),
+        SubChunk::from_runtime_ids(&[0; BLOCKS_PER_SUB_CHUNK]),
+        SubChunk::from_runtime_ids(&std::array::from_fn(|i| (i % 6) as u32)),
+        SubChunk::from_runtime_layers(&[mixed, [2; BLOCKS_PER_SUB_CHUNK]]),
+        SubChunk::from_runtime_ids(&[4; BLOCKS_PER_SUB_CHUNK]),
+    ];
     let mut store = ChunkStore::new();
     let mut queries = Vec::new();
     for x in -6..6 {
@@ -257,21 +372,29 @@ fn scattered_packed_sections_reuse_storage_after_growth() {
             for y in -6..6 {
                 let key = SubChunkKey::new(0, x, y, z);
                 store.mark_sub_chunk_loaded(key).unwrap();
-                store.commit_sub_chunk(key, mixed.clone()).unwrap();
+                let section = &variants[queries.len() % variants.len()];
+                store.commit_sub_chunk(key, section.clone()).unwrap();
                 queries.push([x, y, z].map(|v| (v * 16 + 4) as f32));
             }
         }
     }
-    let mut found = Vec::with_capacity(1);
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let mut reference = ParticleCollisionScratch::default().scan(world);
+    let cases: Vec<_> = queries
+        .into_iter()
+        .map(|min| {
+            let [x, y, z] = min;
+            let max = [x + 0.75, y + 1.5, z + 0.5];
+            (min, max, check(&mut reference, min, max))
+        })
+        .collect();
+    let mut found = Vec::new();
     let mut pass = |scratch: ParticleCollisionScratch| {
         let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 0, Default::default()));
-        for &[x, y, z] in queries.iter().chain(queries.iter().rev()) {
+        for (min, max, expected) in cases.iter().chain(cases.iter().rev()) {
             found.clear();
-            scan.collect([x, y, z], [x + 0.5, y + 1.5, z + 0.5], &mut found);
-            assert_eq!(
-                found.as_slice(),
-                &[[x, y + 1.0, z, x + 1.0, y + 2.0, z + 1.0]]
-            );
+            scan.collect(*min, *max, &mut found);
+            assert_eq!(&found, expected);
         }
         scan.into_scratch()
     };
