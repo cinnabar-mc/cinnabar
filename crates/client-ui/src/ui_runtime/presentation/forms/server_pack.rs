@@ -17,7 +17,7 @@ pub use prepared_settings::PreparedScreenSettings;
 #[derive(Clone, Debug, Default)]
 pub struct ServerUiPack {
     pub ui_layers: Vec<Vec<(String, Vec<u8>)>>,
-    /// Winning texture files read up front (fixture packs).
+    /// Winning legacy sheet crops and up-front fixture images.
     pub textures: Vec<(String, Vec<u8>)>,
     /// Item glint pixels decoded on the pack worker, independent of item icon pages.
     pub item_glint: Option<Arc<render_model::UiTexturePage>>,

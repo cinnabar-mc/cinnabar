@@ -34,6 +34,10 @@ pub fn collect_server_ui(view: &LayeredPackView) -> Option<Arc<ServerUiPack>> {
     }
     let artwork = LayeredPackView::new(view.shared_stack());
     let mut pack = ServerUiPack {
+        textures: artwork.legacy_status_icons(
+            assets::HudTextureRole::Crosshair.source_path(),
+            ServerUiPack::image_extensions(),
+        ),
         item_glint: pack_runtime::pack_textures::decode_pack_texture(
             view,
             assets::entity::ITEM_GLINT_TEXTURE_IDENTIFIER,
@@ -124,6 +128,126 @@ mod tests {
     use crate::resource_packs::tests::files_pack;
     use pack_runtime::reload_diff::{Changes, Dependencies, Subscriber, compile};
     use resource_pack::{PackAdmission, PackDependency};
+    use ui_engine::atlas::ServerAtlas;
+
+    /// Paints distinct cells in an otherwise empty legacy sheet.
+    fn icons(scale: u32, cells: &[(u32, u32, u8)]) -> (String, Vec<u8>) {
+        let [width, height] = assets::HUD_ICONS_SHEET_SIZE;
+        let mut sheet = image::RgbaImage::new(width * scale, height * scale);
+        for &(x, y, color) in cells {
+            let cell =
+                image::RgbaImage::from_pixel(9 * scale, 9 * scale, image::Rgba([color, 0, 0, 255]));
+            image::imageops::replace(&mut sheet, &cell, (x * scale).into(), (y * scale).into());
+        }
+        (
+            assets::HudTextureRole::Crosshair.source_path().into(),
+            encode(&sheet),
+        )
+    }
+
+    /// Returns a PNG suitable for an admitted pack.
+    fn encode(image: &image::RgbaImage) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    }
+
+    /// Installs the collected pack artwork in player-to-server order.
+    fn status_atlas(layers: &[&[(String, Vec<u8>)]]) -> ServerAtlas {
+        let view = resource_pack::test_support::layered_pack_view(layers);
+        let pack = collect_server_ui(&view).unwrap();
+        ServerAtlas::new(&pack.textures, pack.view.clone(), 2)
+            .with_image_work(ui_engine::sources::ImageWork::inline())
+    }
+
+    /// Checks the actual pixels and scale the renderer would sample.
+    fn assert_icon(atlas: &mut ServerAtlas, key: &str, side: u16, color: u8) {
+        atlas.require([key]);
+        let sprite = atlas.placement(key).expect(key);
+        let [x, y, w, h] = sprite.rect;
+        assert_eq!([w, h], [side; 2], "{key}");
+        let page = &atlas.images()[usize::from(sprite.page)];
+        for row in y..y + h {
+            let start = (u32::from(row) * page.dimensions()[0] + u32::from(x)) as usize * 4;
+            assert_eq!(
+                &page.pixels()[start..start + usize::from(w) * 4],
+                [color, 0, 0, 255].repeat(usize::from(w)),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_status_icons_follow_the_sheet_scale_and_leave_unrelated_art_alone() {
+        let cells = [
+            (16, 0, "heart_background"),
+            (25, 0, "heart_blink"),
+            (52, 0, "heart"),
+            (61, 0, "heart_half"),
+            (106, 0, "poison_heart_flash"),
+            (133, 0, "wither_heart_half"),
+            (160, 0, "absorption_heart"),
+            (178, 0, "freeze_heart"),
+            (52, 45, "hardcore/heart"),
+            (115, 45, "hardcore/poison_heart_flash_half"),
+            (16, 27, "hunger_background"),
+            (52, 27, "hunger_full"),
+            (61, 27, "hunger_half"),
+            (88, 27, "hunger_effect_full"),
+            (97, 27, "hunger_effect_half"),
+            (133, 27, "hunger_effect_background"),
+        ];
+        let mut painted: Vec<_> = cells
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y, _))| (x, y, i as u8 + 1))
+            .collect();
+        painted.extend([(34, 9, 90), (88, 9, 91)]);
+        for scale in [1, 2] {
+            let mut atlas = status_atlas(&[&[icons(scale, &painted)]]);
+            for (i, (_, _, name)) in cells.iter().enumerate() {
+                assert_icon(
+                    &mut atlas,
+                    &format!("textures/ui/{name}"),
+                    9 * scale as u16,
+                    i as u8 + 1,
+                );
+            }
+            assert!(atlas.has_image("textures/gui/icons"));
+            assert!(!atlas.has_image("textures/ui/armor_full"));
+            assert!(!atlas.has_image("textures/ui/horse_heart"));
+            assert!(!atlas.has_image("textures/ui/freeze_heart_half"));
+        }
+    }
+
+    #[test]
+    fn status_icons_choose_layer_before_format_and_fall_through_empty_cells() {
+        let direct = |name: &str, color| {
+            let image = image::RgbaImage::from_pixel(9, 9, image::Rgba([color, 0, 0, 255]));
+            (format!("textures/ui/{name}.png"), encode(&image))
+        };
+        let player = [
+            icons(1, &[(52, 0, 1), (61, 0, 2), (52, 27, 3)]),
+            direct("heart", 4),
+            direct("hunger_half", 5),
+        ];
+        let server = [
+            icons(2, &[(52, 0, 6), (52, 27, 7)]),
+            direct("hunger_full", 8),
+        ];
+        let mut atlas = status_atlas(&[&player, &server]);
+        assert_icon(&mut atlas, "textures/ui/heart", 18, 6);
+        assert_icon(&mut atlas, "textures/ui/heart_half", 9, 2);
+        assert_icon(&mut atlas, "textures/ui/hunger_full", 9, 8);
+        assert_icon(&mut atlas, "textures/ui/hunger_half", 9, 5);
+
+        let mut restored = status_atlas(&[&player]);
+        assert_icon(&mut restored, "textures/ui/heart", 9, 4);
+        assert_icon(&mut restored, "textures/ui/hunger_full", 9, 3);
+        let crosshair = status_atlas(&[&[icons(1, &[(0, 0, 9)])]]);
+        assert!(!crosshair.has_image("textures/ui/heart"));
+        assert!(!crosshair.has_image("textures/ui/hunger_full"));
+    }
 
     #[test]
     fn lazy_art_tracks_exact_files_and_independent_sidecars() {

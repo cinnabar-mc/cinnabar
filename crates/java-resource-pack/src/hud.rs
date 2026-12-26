@@ -289,6 +289,40 @@ pub(crate) fn legacy_sprites(icons: &RgbaImage, budget: &Budget) -> BTreeMap<Str
         .collect()
 }
 
+/// Extracts requested player hearts and food. Crosshair-only sheets leave these cells empty.
+pub fn legacy_status_icons(
+    bytes: &[u8],
+    wanted: impl Fn(&str) -> bool,
+) -> Vec<(&'static str, Vec<u8>)> {
+    let mut regions = SPRITE_UI
+        .into_iter()
+        .filter(|(name, _)| {
+            name.starts_with("food_")
+                || name.starts_with("heart/") && !name.starts_with("heart/vehicle_")
+        })
+        .filter_map(|(name, path)| {
+            let (_, region) = LEGACY_ICON_RECTS
+                .iter()
+                .find(|(sprite, _)| *sprite == name)?;
+            wanted(path).then_some((path, *region))
+        })
+        .peekable();
+    if regions.peek().is_none() {
+        return Vec::new();
+    }
+    let budget = Budget::new();
+    let Some(icons) = crate::texture::decode(bytes, &budget) else {
+        return Vec::new();
+    };
+    let scale = atlas_scale(&icons);
+    regions
+        .filter_map(|(path, region)| {
+            let image = crop_rect(&icons, region, scale, &budget)?;
+            (!is_empty(&image)).then(|| (path, crate::texture::encode(&image)))
+        })
+        .collect()
+}
+
 /// Converts HUD sprites, a hotbar strip and a hotbar selection into Bedrock UI textures.
 pub(crate) fn hud_textures(
     sprites: &BTreeMap<String, RgbaImage>,
