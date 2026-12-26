@@ -59,7 +59,7 @@ pub(crate) struct PassGpu {
     /// Owned rather than in Bevy's append-only cache, so dropping an entry frees it.
     pub(crate) pipelines: HashMap<(u64, TextureFormat), PipelineState>,
     uniforms: HashMap<(Entity, u64), mod_render::GpuAllocation<Buffer>>,
-    resolve: CachedRenderPipelineId,
+    resolve: Option<CachedRenderPipelineId>,
     resolve_pending: bool,
     resolved_depth: HashMap<Entity, ResolvedDepth>,
 }
@@ -84,6 +84,20 @@ struct BindGroupKey {
     masks: Vec<TextureViewId>,
 }
 
+impl crate::pipeline_warmup::PrewarmPipelines for PassGpu {
+    fn prewarm(
+        &mut self,
+        cache: &PipelineCache,
+        view: crate::pipeline_warmup::WarmView,
+        ids: &mut crate::pipeline_warmup::WarmupIds,
+    ) -> Result<(), bevy::prelude::BevyError> {
+        if view.msaa != Msaa::Off {
+            ids.push(self.ensure_resolve(cache));
+        }
+        Ok(())
+    }
+}
+
 impl crate::pipeline_warmup::PendingPipelines for PassGpu {
     fn pending(&self) -> bool {
         self.resolve_pending
@@ -95,6 +109,13 @@ impl crate::pipeline_warmup::PendingPipelines for PassGpu {
 }
 
 impl PassGpu {
+    /// Early depth passes and world warmup share one multisample resolver.
+    fn ensure_resolve(&mut self, cache: &PipelineCache) -> CachedRenderPipelineId {
+        *self
+            .resolve
+            .get_or_insert_with(|| crate::scene_sampling::queue_resolve(cache, true))
+    }
+
     /// No work remains to retire after the last pass leaves.
     fn at_rest(&self) -> bool {
         self.pipelines.is_empty()
@@ -294,6 +315,7 @@ pub(crate) fn init_gpu(
     device: Res<RenderDevice>,
     mut cache: ResMut<PipelineCache>,
 ) {
+    crate::scene_sampling::install_resolve_shader(&mut cache);
     let dummy_depth = device.create_texture(&TextureDescriptor {
         label: Some("mod pass absent depth"),
         size: Extent3d {
@@ -329,7 +351,7 @@ pub(crate) fn init_gpu(
         _dummy_depth: dummy_depth,
         pipelines: HashMap::new(),
         uniforms: HashMap::new(),
-        resolve: crate::scene_sampling::queue_resolve(&mut cache, true),
+        resolve: None,
         resolve_pending: false,
         resolved_depth: HashMap::new(),
         bind_groups: Mutex::new(HashMap::new()),
@@ -419,7 +441,7 @@ fn prepare(
                 .get(&entity)
                 .is_none_or(|resolved| !resolved.matches(depth))
             {
-                let Some(pipeline) = cache.get_render_pipeline(gpu.resolve) else {
+                let Some(pipeline) = cache.get_render_pipeline(gpu.ensure_resolve(&cache)) else {
                     gpu.resolved_depth.remove(&entity);
                     continue;
                 };
@@ -437,7 +459,7 @@ fn prepare(
     }
     gpu.resolve_pending = depth_stage.is_some()
         && needs_resolve
-        && crate::pipeline_warmup::cache_pending(&cache, gpu.resolve);
+        && crate::pipeline_warmup::cache_pending(&cache, gpu.ensure_resolve(&cache));
     let retired: Vec<_> = gpu
         .uniforms
         .extract_if(|(view, revision), _| !(views.contains(*view) && current(*revision)))
@@ -757,6 +779,7 @@ mod rest_tests {
             .push(grade(true));
         world.run_system_once(init_gpu).unwrap();
         world.run_system_once(prepare).unwrap();
+        world.resource_mut::<PipelineCache>().process_queue();
         assert!(!world.resource::<PassGpu>().pending());
 
         world.resource_mut::<SampleCountPreflight>().request(Some(

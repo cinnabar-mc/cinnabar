@@ -96,7 +96,12 @@ fn app_with_admission(
             None,
         ));
     app.world_mut().spawn((
-        Camera3d::default(),
+        Camera3d {
+            depth_texture_usages: (wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING)
+                .into(),
+            ..default()
+        },
         Camera::default(),
         RenderTarget::Image(image.into()),
         Msaa::Sample4,
@@ -149,14 +154,14 @@ fn disabling_msaa_after_loading_creates_no_pipelines() {
     }
 }
 
-fn pass(revision: u64, enabled: bool) -> mod_render::Pass {
+fn pass(revision: u64, enabled: bool, depth: bool) -> mod_render::Pass {
     mod_render::Pass {
         name: format!("grade-{revision}"),
         order: 0,
-        depth: false,
+        depth,
         masks: Vec::new(),
         source: GRADE.into(),
-        shader: mod_render::shader::compose(GRADE, false).unwrap().into(),
+        shader: mod_render::shader::compose(GRADE, depth).unwrap().into(),
         revision,
         enabled,
         params: [0.0; 16],
@@ -166,7 +171,7 @@ fn pass(revision: u64, enabled: bool) -> mod_render::Pass {
 fn mods(app: &mut App, enabled: bool) {
     let output = mod_render::RenderOutput {
         masks: Default::default(),
-        passes: vec![pass(1, true), pass(2, enabled)],
+        passes: vec![pass(1, true, false), pass(2, enabled, true)],
         primitives: default(),
         ..Default::default()
     };

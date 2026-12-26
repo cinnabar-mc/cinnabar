@@ -488,7 +488,8 @@ fn a_queued_depth_resolve_is_pending_until_the_cache_is_processed() {
     let (app, _) = crate::queue_review_support::app();
     let device = app.world().resource::<RenderDevice>().clone();
     let mut cache = PipelineCache::new(device, true);
-    let id = queue_resolve(&mut cache, true);
+    install_resolve_shader(&mut cache);
+    let id = queue_resolve(&cache, true);
     assert!(cache.get_render_pipeline(id).is_none());
     cache.process_queue();
     assert!(cache.get_render_pipeline(id).is_some());

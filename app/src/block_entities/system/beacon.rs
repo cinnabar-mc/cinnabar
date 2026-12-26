@@ -78,8 +78,11 @@ pub(super) fn kind(
     mode: assets::NetworkIdMode,
     position: [i32; 3],
 ) -> Option<BlockEntityKind> {
-    let top =
-        top.filter(|_| levels_reported || pyramid_is_built(store, dimension, mode, position))?;
+    let top = top?;
+    if !levels_reported && !pyramid_is_built(store, dimension, mode, position) {
+        cache.remove(&key);
+        return None;
+    }
     let beam = cache.entry(key).or_insert_with(|| {
         model(
             runtime, collisions, assets, store, dimension, mode, position, top,

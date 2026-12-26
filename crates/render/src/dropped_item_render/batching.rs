@@ -84,7 +84,7 @@ pub(super) fn collect(
             slot,
             min,
             max,
-            key: (cull, item.model),
+            key: (!cull, item.model),
             cull,
         });
     }
