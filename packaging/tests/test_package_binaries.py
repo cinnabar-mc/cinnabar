@@ -53,10 +53,12 @@ class PackageBinariesTests(unittest.TestCase):
             )
             command = f"{shlex.quote(sys.executable)} {shlex.quote(str(stub))}"
             log.write_text("")
+            env = {**os.environ, "PACKAGE_TEST_LOG": str(log)}
+            env.pop("CINNABAR_PACKAGED_BUILD", None)
             subprocess.run(
                 ["make", "--no-print-directory", "package-binaries",
                  f"CARGO={command} cargo", f"GO={command} go"],
-                cwd=ROOT, env={**os.environ, "PACKAGE_TEST_LOG": str(log)},
+                cwd=ROOT, env=env,
                 capture_output=True, text=True, check=True,
             )
             calls = [json.loads(line) for line in log.read_text().splitlines()]
