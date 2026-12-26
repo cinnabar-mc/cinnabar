@@ -103,7 +103,7 @@ pub use portrait::ActorPortraitPose;
 mod pose;
 pub use particles::{ActorParticleController, ActorParticleQueries, ActorQueryArgument};
 mod query;
-pub use query::wither_spawn_overlay_alpha;
+pub use query::{wither_shield_powered, wither_spawn_overlay_alpha};
 mod render;
 mod render_frame;
 pub use render_frame::{

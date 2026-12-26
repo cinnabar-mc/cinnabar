@@ -836,6 +836,7 @@ mod hitbox;
 mod hurt;
 mod last_death;
 mod local_health;
+mod wither_particles;
 pub use local_health::DEFAULT_PLAYER_HEALTH;
 mod dimensions;
 mod lifecycle;

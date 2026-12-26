@@ -655,11 +655,11 @@ closes_when = "Matched frames confirm the white fade using the same replacement 
 
 [[gap]]
 id = "actors-wither-smoke"
-kind = "defect"
+kind = "unverified"
 gate = "P4.4-LIVE-ACTOR"
-paths = ["crates/client-world/src/actor_store/lifecycle.rs"]
-summary = "The wither lacks the dark smoke visible around its heads in the retail client."
-closes_when = "The particle origins and emission rates match retail before and after the shield activates."
+paths = ["crates/client-world/src/actor_store/wither_particles.rs"]
+summary = "Wither head smoke and swirls use a local random sequence, and the spawn spread and frame timing lack a matched retail measurement."
+closes_when = "Matched captures confirm the particle origins, spread and emission rates through spawn, flight and shield activation."
 
 [[gap]]
 id = "actors-potion-swirls"

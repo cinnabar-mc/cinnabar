@@ -161,6 +161,15 @@ pub(super) fn owner_identifier(actor: &dyn AnimatedActor) -> &Arc<str> {
     }
 }
 
+/// Whether the Wither shows its armor and shield particles.
+pub fn wither_shield_powered(actor: &dyn AnimatedActor) -> bool {
+    actor.entity_fact().is_wither()
+        && !matches!(
+            actor.metadata().get(&ActorDataKey::AerialAttack.wire_value()),
+            Some(ActorMetadataValue::Short(value)) if *value != 0
+        )
+}
+
 fn has_owner(actor: &dyn AnimatedActor) -> bool {
     matches!(
         actor.metadata().get(&ActorDataKey::Owner.wire_value()),
@@ -431,13 +440,7 @@ fn number(
             .unwrap_or_else(|| actor.creeper_swell_amount(frame.alpha)),
         Q::SwellAmount => metadata_number(actor, ActorDataKey::Swell.wire_value())
             .map_or(0.0, |swell| (swell / actor.swell_full_ticks()).max(0.0)),
-        Q::IsShieldPowered => truth(
-            actor.entity_fact().is_wither()
-                && !matches!(
-                    actor.metadata().get(&ActorDataKey::AerialAttack.wire_value()),
-                    Some(ActorMetadataValue::Short(value)) if *value != 0
-                ),
-        ),
+        Q::IsShieldPowered => truth(wither_shield_powered(actor)),
         Q::SwimAmount => input.swim_amount,
         // Unsmoothed 0/1 stand-in for the pose blend.
         Q::StandingScale => truth(actor_flag(actor, ActorFlag::Standing.wire_value())),
