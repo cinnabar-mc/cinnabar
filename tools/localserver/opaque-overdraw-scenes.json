@@ -1,0 +1,7 @@
+{
+  "grass-down": {"position": [-15.5, 65.62, 0.5], "yaw": 0, "pitch": 90},
+  "horizon": {"position": [-15.5, 65.62, 0.5], "yaw": 0, "pitch": 0},
+  "canopy": {"position": [33.5, 75.62, 0.5], "yaw": 0, "pitch": 65},
+  "cave": {"position": [-15.5, 46.62, 0.5], "yaw": 90, "pitch": 0},
+  "uniform-grass": {"position": [24.5, 65.62, 68.5], "yaw": 0, "pitch": 90}
+}

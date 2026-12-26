@@ -50,6 +50,7 @@ fn tools_list_names_every_tool() {
             "log_filter_get",
             "crash",
             "state",
+            "benchmark_state",
             "wait_for",
             "screenshot",
             "record_start",
@@ -148,6 +149,8 @@ fn remote_addresses_need_an_explicit_opt_in() {
 fn tool_arguments_become_commands_with_resolved_paths() {
     let repo = Path::new("/repo");
     let control = repo.join(".local/developer-control");
+    let (command, _) = commands::command("benchmark_state", &json!({}), repo, &control).unwrap();
+    assert_eq!(command, Command::BenchmarkState);
     let (command, timeout) = commands::command(
         "wait_for",
         &json!({ "condition": "in_world", "timeout_ms": 1000 }),

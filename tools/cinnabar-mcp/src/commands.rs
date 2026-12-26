@@ -141,6 +141,7 @@ pub fn command(
             CALL_TIMEOUT,
         ),
         "state" => (Command::State, CALL_TIMEOUT),
+        "benchmark_state" => (Command::BenchmarkState, CALL_TIMEOUT),
         "sign_in_fixture" => {
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]
