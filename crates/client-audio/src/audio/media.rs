@@ -158,7 +158,7 @@ impl MediaAudio {
     }
 }
 
-struct MediaSource {
+pub(crate) struct MediaSource {
     control: Arc<MediaAudio>,
     device_rate: u32,
     right: Option<f32>,
@@ -325,7 +325,7 @@ pub fn start(
         return None;
     }
     let (control, source) = source(generation, device.sample_rate());
-    device.play_source(source).then_some(control)
+    device.play_media_source(source).then_some(control)
 }
 
 #[cfg(test)]

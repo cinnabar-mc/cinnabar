@@ -1,30 +1,65 @@
 //! Admitted sources wait here without advancing until an output transport is ready.
 
-use super::{AudioEngine, VoiceSource};
+use std::sync::{
+    Weak,
+    atomic::{AtomicBool, Ordering},
+};
+
+use super::{AudioEngine, Voice, VoiceSource};
 use crate::named_audio::AudioDevice;
 
+/// Sources awaiting playback and the current destination for new admissions.
+#[derive(Default)]
+pub(super) struct VoiceOutput {
+    pub(super) staged: Vec<VoiceSource>,
+    pub(super) hardware_staged: Vec<VoiceSource>,
+    pub(super) retained_loops: Vec<Voice>,
+    pub(super) recordings: crate::audio::recordings::Recordings,
+    capture_active: Weak<AtomicBool>,
+}
+
+impl VoiceOutput {
+    /// Checks whether admission is bound to a device currently routing to hardware.
+    pub(super) fn reserves_hardware(&self) -> bool {
+        self.capture_active
+            .upgrade()
+            .is_some_and(|active| !active.load(Ordering::Relaxed))
+    }
+}
+
 impl AudioEngine {
-    /// Retains live sources during opening; cancellation and voice admission bound the queue.
-    /// Ready transports consume each source once; absence or failure drops the remaining sources.
+    /// Selects the voice budget before admitting any requests this frame.
+    pub(in crate::audio) fn prepare_output(&mut self, device: Option<&AudioDevice>) {
+        self.output.capture_active = device.map(AudioDevice::capture_status).unwrap_or_default();
+    }
+
+    /// Retains unrouted voices during opening and keeps voices waiting for hardware on that route.
     pub(in crate::audio) fn submit_sources(
         &mut self,
         sources: Vec<VoiceSource>,
         device: Option<&mut AudioDevice>,
     ) {
-        self.staged.extend(sources);
-        self.staged.retain(|source| !source.cancelled());
         let Some(device) = device else {
-            self.staged.clear();
+            self.output.staged.clear();
+            self.output.hardware_staged.clear();
             return;
         };
-        if device.is_opening() {
-            return;
-        }
-        for source in self.staged.drain(..) {
-            if !device.play_source(source) {
-                self.stats.backend_failed += 1;
-                break;
+        let hardware = &mut self.output.hardware_staged;
+        if device.is_capturing() || device.is_opening() {
+            let staged = &mut self.output.staged;
+            staged.extend(sources);
+            staged.retain(|source| !source.cancelled());
+            if !device.submit_capture_voices(staged) {
+                return;
             }
+        } else {
+            hardware.append(&mut self.output.staged);
+            hardware.extend(sources);
+        }
+        hardware.retain(|source| !source.cancelled());
+        if !device.submit_hardware_voices(hardware) {
+            hardware.clear();
+            self.stats.backend_failed += 1;
         }
     }
 }
@@ -43,14 +78,14 @@ mod tests {
             engine.enqueue(SoundRequest::new("waiting"));
             let sources = engine.pump(None, 0.0, &AudioSettings::default());
             engine.submit_sources(sources, Some(&mut device));
-            assert_eq!(engine.staged.len(), 1);
+            assert_eq!(engine.output.staged.len(), 1);
             assert_eq!(engine.stats.started, count as u64);
             assert_eq!(engine.stats.voice_limit, 0);
         }
         engine.stop_all();
         let sources = engine.pump(None, 0.0, &AudioSettings::default());
         engine.submit_sources(sources, Some(&mut device));
-        assert!(engine.staged.is_empty());
+        assert!(engine.output.staged.is_empty());
         assert!(engine.voices.is_empty());
         drop(release);
         owner.join().unwrap();
@@ -73,7 +108,7 @@ mod tests {
             engine.enqueue(SoundRequest::new(name.as_str()));
             let sources = engine.pump(None, 0.0, &AudioSettings::default());
             engine.submit_sources(sources, Some(&mut device));
-            assert_eq!(engine.staged.len(), (index + 1).min(limit));
+            assert_eq!(engine.output.staged.len(), (index + 1).min(limit));
         }
         assert_eq!(engine.stats.started, names.len() as u64);
         assert_eq!(engine.stats.voice_limit, 0);

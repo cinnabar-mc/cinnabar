@@ -15,7 +15,7 @@ use super::{
 };
 
 /// Concurrent voice ceiling; needs native measurement.
-pub(super) const MAX_VOICES: usize = 48;
+pub(crate) const MAX_VOICES: usize = 48;
 const MAX_QUEUED: usize = 256;
 /// Starts waiting on a decode, across frames.
 const MAX_PENDING: usize = 64;
@@ -146,6 +146,7 @@ struct Voice {
     position: Option<[f32; 3]>,
     rolloff: Rolloff,
     key: Option<&'static str>,
+    managed: bool,
     jukebox: Option<[i32; 3]>,
     priority: u8,
     gain: f32,
@@ -180,7 +181,7 @@ fn priority(category: AudioCategory) -> u8 {
 pub struct AudioEngine {
     bank: Option<SoundBank>,
     voices: Vec<Voice>,
-    staged: Vec<VoiceSource>,
+    output: device::VoiceOutput,
     queue: Vec<SoundRequest>,
     loops: HashMap<&'static str, ManagedLoop>,
     rng: u64,
@@ -206,7 +207,7 @@ impl AudioEngine {
         Self {
             bank,
             voices: Vec::new(),
-            staged: Vec::new(),
+            output: device::VoiceOutput::default(),
             queue: Vec::new(),
             loops: HashMap::new(),
             rng: seed | 1,
@@ -269,28 +270,30 @@ impl AudioEngine {
     pub fn is_playing_category(&self, category: AudioCategory) -> bool {
         self.voices
             .iter()
-            .any(|voice| voice.category == category && !voice.shared.finished())
+            .any(|voice| voice.category == category && voice.shared.playing())
             || self.pending.iter().any(|start| start.category == category)
+    }
+
+    /// Applies the same stop request to live voices and recordings still being drained.
+    fn stop_voices(&self, matches: impl Fn(&str, AudioCategory, Option<[i32; 3]>, bool) -> bool) {
+        for voice in &self.voices {
+            if matches(&voice.name, voice.category, voice.jukebox, voice.managed) {
+                voice.shared.cancel();
+            }
+        }
+        self.output.recordings.stop(matches);
     }
 
     /// Cancels every voice playing `name`, and starts of it requested earlier but not yet begun.
     pub fn stop_named(&mut self, name: &str) {
-        for voice in self.voices.iter().filter(|voice| &*voice.name == name) {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|sound, _, _, _| sound == name);
         self.queue.retain(|request| &*request.name != name);
         self.pending.retain(|start| &*start.request.name != name);
     }
 
     /// Cancels the record owned by the jukebox at `cell`, playing or not yet started.
     pub fn stop_jukebox(&mut self, cell: [i32; 3]) {
-        for voice in self
-            .voices
-            .iter()
-            .filter(|voice| voice.jukebox == Some(cell))
-        {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|_, _, jukebox, _| jukebox == Some(cell));
         self.queue.retain(|request| request.jukebox != Some(cell));
         self.pending
             .retain(|start| start.request.jukebox != Some(cell));
@@ -303,18 +306,12 @@ impl AudioEngine {
             .any(|request| request.jukebox == Some(cell))
             || (self.pending.iter()).any(|start| start.request.jukebox == Some(cell))
             || (self.voices.iter())
-                .any(|voice| voice.jukebox == Some(cell) && !voice.shared.finished())
+                .any(|voice| voice.jukebox == Some(cell) && voice.shared.playing())
     }
 
     /// Cancels every voice and not-yet-started sound of `category`.
     pub fn stop_category(&mut self, category: AudioCategory) {
-        for voice in self
-            .voices
-            .iter()
-            .filter(|voice| voice.category == category)
-        {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|_, bucket, _, _| bucket == category);
         self.pending.retain(|start| start.category != category);
         if let Some(bank) = self.bank.as_ref() {
             self.queue.retain(|request| {
@@ -330,9 +327,7 @@ impl AudioEngine {
         self.pending.clear();
         self.loops.clear();
         self.echoes.clear();
-        for voice in &self.voices {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|_, _, _, _| true);
     }
 
     /// Ends everything a world binding owned. Interface sounds keep playing, so the click of
@@ -353,13 +348,7 @@ impl AudioEngine {
             .retain(|start| start.managed.is_none() && interface(start.category));
         self.loops.clear();
         self.echoes.clear();
-        for voice in self
-            .voices
-            .iter()
-            .filter(|voice| voice.key.is_some() || !interface(voice.category))
-        {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|_, category, _, managed| managed || !interface(category));
     }
 
     /// Declares or clears the loop on `key` for the next pump.
@@ -462,8 +451,29 @@ impl AudioEngine {
         settings: &AudioSettings,
         filter: Option<impl FnMut(&[SoundEvent]) -> Option<Vec<bool>>>,
     ) -> Vec<VoiceSource> {
-        self.staged.retain(|source| !source.cancelled());
+        self.output.staged.retain(|source| !source.cancelled());
+        self.output
+            .hardware_staged
+            .retain(|source| !source.cancelled());
+        self.output
+            .retained_loops
+            .retain(|voice| !voice.shared.finished());
         self.voices.retain(|voice| !voice.shared.finished());
+        for voice in self
+            .voices
+            .extract_if(.., |voice| voice.shared.detached_capture())
+        {
+            let stop = self.output.recordings.signal(
+                Arc::clone(&voice.name),
+                voice.category,
+                voice.jukebox,
+                voice.managed,
+            );
+            voice.shared.detach(stop);
+            if voice.managed {
+                self.output.retained_loops.push(voice);
+            }
+        }
         self.clock += f64::from(dt.max(0.0));
         let mut started = Vec::new();
         self.resume_decoded(&mut started, listener, settings);
@@ -502,6 +512,7 @@ impl AudioEngine {
             }
         }
         self.refresh(listener, dt, settings);
+        started.retain(|source| !source.cancelled());
         if let Some(bank) = self.bank.as_mut() {
             bank.release_unclaimed_streams();
         }
@@ -554,7 +565,10 @@ impl AudioEngine {
         self.loops
             .iter()
             .filter(|(key, _)| {
-                !self.voices.iter().any(|voice| voice.key == Some(**key))
+                !self
+                    .voices
+                    .iter()
+                    .any(|voice| voice.key == Some(**key) && voice.shared.playing())
                     && !self
                         .pending
                         .iter()
@@ -566,7 +580,11 @@ impl AudioEngine {
 
     /// Updates existing loop fades before deciding which replacement starts are missing.
     fn update_loop_targets(&mut self) {
-        for voice in &mut self.voices {
+        for voice in self
+            .voices
+            .iter_mut()
+            .chain(&mut self.output.retained_loops)
+        {
             let Some(key) = voice.key else { continue };
             match self.loops.get(key) {
                 Some(spec) if spec.sound.name == voice.name => {
@@ -600,7 +618,11 @@ impl AudioEngine {
     }
 
     fn refresh(&mut self, listener: Option<Listener>, dt: f32, settings: &AudioSettings) {
-        for voice in &mut self.voices {
+        for voice in self
+            .voices
+            .iter_mut()
+            .chain(&mut self.output.retained_loops)
+        {
             let step = voice.fade_per_second * dt;
             voice.level = if step.is_finite() && voice.fade_per_second > 0.0 {
                 if voice.level < voice.target_level {
@@ -646,6 +668,53 @@ impl AudioEngine {
         }
         let roll = std::array::from_fn(|_| self.unit());
         self.start_rolled(request, listener, settings, managed, roll)
+    }
+
+    /// Admits a stronger voice without freeing a slot still owned by stalled hardware.
+    fn reserve_voice(
+        &mut self,
+        priority: u8,
+        gain: f32,
+    ) -> Result<Option<std::sync::Weak<()>>, ()> {
+        let reserves_hardware = self.output.reserves_hardware();
+        let mut count = 0;
+        let victim = self
+            .voices
+            .iter()
+            .enumerate()
+            .filter(|(_, voice)| {
+                !voice.shared.detached_capture()
+                    && (!voice.shared.cancelled()
+                        || (reserves_hardware && voice.shared.on_hardware()))
+            })
+            .inspect(|_| count += 1)
+            .min_by(|(_, a), (_, b)| {
+                (a.priority, a.gain, a.shared.cancelled())
+                    .partial_cmp(&(b.priority, b.gain, b.shared.cancelled()))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        if count < MAX_VOICES {
+            return Ok(None);
+        }
+        let Some((index, victim)) = victim else {
+            return Err(());
+        };
+        if (priority, gain) > (victim.priority, victim.gain) {
+            let slot = if victim.shared.cancelled() {
+                None
+            } else {
+                victim
+                    .shared
+                    .hardware_slot()
+                    .or_else(|| victim.shared.replacement().cloned())
+            };
+            victim.shared.cancel();
+            if reserves_hardware || !victim.shared.on_hardware() {
+                self.voices.remove(index);
+            }
+            return Ok(slot);
+        }
+        Err(())
     }
 
     fn start_rolled(
@@ -766,31 +835,21 @@ impl AudioEngine {
         } else {
             new_gain * level
         };
-        if self.voices.len() >= MAX_VOICES {
-            let victim = self
-                .voices
-                .iter()
-                .enumerate()
-                .min_by(|(_, a), (_, b)| {
-                    (a.priority, a.gain)
-                        .partial_cmp(&(b.priority, b.gain))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(index, voice)| (index, voice.priority, voice.gain));
-            match victim {
-                Some((index, victim_priority, victim_gain))
-                    if (new_priority, admission_gain) > (victim_priority, victim_gain) =>
-                {
-                    self.voices[index].shared.cancel();
-                    self.voices.swap_remove(index);
-                }
-                _ => {
+        let replacement = if self.voices.len() >= MAX_VOICES {
+            match self.reserve_voice(new_priority, admission_gain) {
+                Ok(replacement) => replacement,
+                Err(()) => {
                     self.stats.voice_limit += 1;
                     return None;
                 }
             }
-        }
+        } else {
+            None
+        };
         let shared = VoiceShared::new(new_gain * level, 0.0, pitch);
+        if let Some(slot) = replacement {
+            shared.replace(slot);
+        }
         let source = VoiceSource::new(Arc::clone(&pcm), Arc::clone(&shared), request.looping);
         self.voices.push(Voice {
             shared,
@@ -803,6 +862,7 @@ impl AudioEngine {
             position,
             rolloff,
             key: managed,
+            managed: managed.is_some(),
             jukebox: request.jukebox,
             priority: new_priority,
             gain: admission_gain,
