@@ -197,9 +197,13 @@ impl UiPresentationRuntime {
         self.screens.chat.settings.is_open()
     }
 
-    /// Supplies current local feet and the same verified block target used by picking.
-    pub fn set_chat_coordinates(&mut self, position: Option<[f32; 3]>, block: Option<[i32; 3]>) {
-        self.screens.chat.coordinates.set(position, block);
+    /// Returns whether the local feet or picked block changed.
+    pub fn set_chat_coordinates(
+        &mut self,
+        position: Option<[f32; 3]>,
+        block: Option<[i32; 3]>,
+    ) -> bool {
+        self.screens.chat.coordinates.set(position, block)
     }
 
     /// Edits only the transient header selection; it never changes the chat draft.

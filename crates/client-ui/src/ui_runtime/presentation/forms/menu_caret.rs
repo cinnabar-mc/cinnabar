@@ -110,14 +110,18 @@ mod tests {
     #[test]
     fn edits_restart_the_hold_at_the_original_blink_boundary() {
         let mut blink = CaretBlink::default();
-        let clock = FrameClock::new(125);
+        let period = (json_ui::CARET_BLINK_SECONDS * 1000.0) as u64;
+        let start = 125;
+        let edge = start + period;
+        let clock = FrameClock::new(start);
         assert!(blink.tracked(1, &clock));
-        assert!(clock.holds_at(624));
-        assert!(!clock.holds_at(625));
-        assert!(!blink.tracked(1, &FrameClock::new(625)));
-        let restart = FrameClock::new(750);
+        assert!(clock.holds_at(edge - 1));
+        assert!(!clock.holds_at(edge));
+        assert!(!blink.tracked(1, &FrameClock::new(edge)));
+        let edit = 750;
+        let restart = FrameClock::new(edit);
         assert!(blink.tracked(2, &restart));
-        assert!(restart.holds_at(1249));
-        assert!(!restart.holds_at(1250));
+        assert!(restart.holds_at(edit + period - 1));
+        assert!(!restart.holds_at(edit + period));
     }
 }

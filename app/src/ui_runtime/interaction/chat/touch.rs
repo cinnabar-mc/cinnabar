@@ -14,9 +14,10 @@ pub(crate) struct ChatTouch {
     last_action: Option<launcher::menu::MenuAction>,
 }
 
-/// A completed ordinary tap or one changed value from the finger's captured slider.
+/// One chat action from the captured finger.
 pub(super) enum ChatTouchAction {
     Tap(UiPoint, UiPoint),
+    Scroll(f32),
     Dismiss,
     Slider(launcher::menu::MenuAction),
 }
@@ -33,7 +34,7 @@ impl ChatTouch {
         &mut self,
         touches: &Touches,
         events: &[TouchInput],
-        presentation: &mut UiPresentationRuntime,
+        presentation: &UiPresentationRuntime,
         dismiss_on_background: bool,
     ) -> Option<ChatTouchAction> {
         if self.finger.is_none()
@@ -67,12 +68,12 @@ impl ChatTouch {
         }
         self.dragged |=
             touch.is_some_and(|touch| client_shell::touch_travel::left_tap(touch, events));
-        if self.dragged && self.history {
-            presentation.scroll_chat(point.y() - last.y(), true);
-        }
+        let delta = point.y() - last.y();
+        let scroll = (self.dragged && self.history && delta != 0.0)
+            .then_some(ChatTouchAction::Scroll(delta));
         self.finger = Some((id, start, if self.dragged { point } else { last }));
         if touches.get_pressed(id).is_some() {
-            None
+            scroll
         } else {
             let tap = (!self.dragged).then(|| {
                 if self.background_start && is_chat_background(presentation, point) {
@@ -82,7 +83,7 @@ impl ChatTouch {
                 }
             });
             self.cancel();
-            tap
+            tap.or(scroll)
         }
     }
 }

@@ -173,9 +173,8 @@ impl UiTiles {
             || input.batches.iter().any(|batch| {
                 !batch.first_index.is_multiple_of(3)
                     || !batch.index_count.is_multiple_of(3)
-                    || batch.filter_group.is_some()
+                    || super::filter::filtered(batch)
                     || super::backdrop::is_backdrop(batch)
-                    || super::filter::is_filter_composite(batch)
             })
         {
             return Self::FULL;
@@ -649,9 +648,8 @@ fn supported(input: &UiRenderInput, segment: &Range<usize>) -> bool {
             || !batch.index_count.is_multiple_of(3)
             || batch.texture_page as usize >= input.textures.pages().len()
             || (segment.contains(&index)
-                && batch.world_projection == 0
-                && batch.blend_mode != UI_BLEND_ALPHA
-                && !super::backdrop::is_backdrop(batch))
+                && draws_in_layer(batch)
+                && (batch.blend_mode != UI_BLEND_ALPHA || batch.filter_group.is_some()))
             || batch.depth_test > 1
             || batch.depth_write > 1
             || ((batch.depth_test != 0 || batch.depth_write != 0)

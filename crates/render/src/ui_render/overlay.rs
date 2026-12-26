@@ -720,12 +720,9 @@ pub(crate) fn ui_overlay(
         .for_projection(output_extent.is_none());
         let damage = super::layer::damage_for_passes(
             proposed,
-            layered.first().map(|(_, batch, _)| *batch),
+            layered.iter().map(|(_, batch, _)| *batch),
             layer_draw.clear.is_some(),
-            !matches!(proposed, UiDamage::Rect(_))
-                || layered
-                    .iter()
-                    .all(|(_, batch, _)| layer_draw.pipeline(batch).is_some()),
+            |batch| layer_draw.pipeline(batch).is_some(),
         );
         if let Some(profile) = profile.filter(|_| !layered.is_empty()) {
             profile.record_layer(

@@ -391,25 +391,27 @@ pub(super) fn scaled_scissor(
     Some(UiScissor::new(left, top, right - left, bottom - top))
 }
 
-/// Partial replay needs an ordinary first pass and every pipeline ready before preserving pixels.
-pub(super) fn damage_for_passes(
+/// Filter composites blend the whole group, even when only an unrelated triangle changed.
+pub(super) fn damage_for_passes<'a>(
     damage: UiDamage,
-    first: Option<&UiRenderBatch>,
+    batches: impl IntoIterator<Item = &'a UiRenderBatch>,
     clear_ready: bool,
-    materials_ready: bool,
+    ready: impl Fn(&UiRenderBatch) -> bool,
 ) -> UiDamage {
-    if matches!(damage, UiDamage::Rect(_))
-        && !(clear_ready
-            && materials_ready
-            && first.is_some_and(|batch| {
-                batch.isolated_depth_scope.is_none()
-                    && batch.depth_test == 0
-                    && batch.depth_write == 0
-            }))
-    {
-        return UiDamage::Full;
+    if !matches!(damage, UiDamage::Rect(_)) {
+        return damage;
     }
-    damage
+    let mut batches = batches.into_iter().peekable();
+    if clear_ready
+        && batches.peek().is_some_and(|batch| {
+            batch.isolated_depth_scope.is_none() && batch.depth_test == 0 && batch.depth_write == 0
+        })
+        && batches.all(|batch| !super::filter::filtered(batch) && ready(batch))
+    {
+        damage
+    } else {
+        UiDamage::Full
+    }
 }
 
 /// Intersects the batch scissor with damage without widening either draw's coverage.

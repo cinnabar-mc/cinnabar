@@ -2,10 +2,11 @@
 use bevy::{
     input::gamepad::{Gamepad, GamepadButton},
     math::Vec2,
-    prelude::{ButtonInput, MouseButton, Query},
+    prelude::{ButtonInput, DetectChangesMut, MouseButton, Query, ResMut},
     window::Window,
 };
 use client_shell::menu::{MenuRuntime, settings_options::control_bindings::gamepad_button};
+use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::{
     UiRuntime,
     inventory_drag::PointerAction,
@@ -16,7 +17,7 @@ use semantic_input::{DEFAULT_GAMEPAD_DEADZONE, InputMode, radial_deadzone};
 use ui_screens::container_actions::{InventoryCellHit, inventory_tab};
 
 /// Pointer edges that reach the container beside this frame's mouse buttons.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PointerEdges {
     pub(crate) primary_pressed: bool,
     pub(crate) primary_released: bool,
@@ -137,8 +138,8 @@ pub(crate) fn drive_container(
     presentation: &UiPresentationRuntime,
     menu: Option<&MenuRuntime>,
     mouse: &ButtonInput<MouseButton>,
-    player: &mut player_state::PlayerState,
-    runtime: &mut UiRuntime,
+    player: &mut ResMut<client_state::PlayerRuntime>,
+    runtime: &mut ResMut<UiRuntimeResource>,
     seconds: f32,
 ) -> PointerEdges {
     let physical_size = [window.physical_width(), window.physical_height()];
@@ -148,11 +149,11 @@ pub(crate) fn drive_container(
         .inventory_gui_size(physical_size, dpi_scale)
         .filter(|_| !mods.mod_view_shown());
     let Some(screen) = screen else {
-        let state = runtime.screen_state_mut();
-        if state.controller.position().is_some() {
+        if runtime.screen_state().controller.position().is_some() {
+            let state = runtime.screen_state_mut();
             state.end_gestures();
+            state.controller.release();
         }
-        state.controller.release();
         return PointerEdges::default();
     };
     let mut input = PadInput::read(pads, menu);
@@ -161,8 +162,11 @@ pub(crate) fn drive_container(
         .unwrap_or(screen.map(|side| side / 2.0));
     let opened_by_controller = runtime.input_mode() == InputMode::GamePad;
     let frame = presentation.engine_container_frame();
-    let state = runtime.screen_state_mut();
-    let controller_had_screen = state.controller.position().is_some();
+    // Mouse sampling and stick history alone don't affect the published frame.
+    let state = runtime.bypass_change_detection().screen_state_mut();
+    let before = state.controller.position();
+    let controller_had_screen = before.is_some();
+    let held = state.holds_gesture();
     let first_frame = state
         .controller
         .observe_mouse(window.cursor_position().map(|at| at.to_array()));
@@ -196,7 +200,8 @@ pub(crate) fn drive_container(
         .zip(input.step)
         .and_then(|(frame, direction)| state.controller.step(frame, direction));
     // The cursor now points at where the scrolled list will be, not at what is still drawn.
-    if steered.is_some() || stepped.is_some() {
+    let revealed = steered.is_some() || stepped.is_some();
+    if revealed {
         input = PadInput {
             tab: input.tab,
             ..input.releases()
@@ -210,8 +215,12 @@ pub(crate) fn drive_container(
             .controller
             .scroll(frame, &state.container_scroll, input.scroll, seconds)
     });
+    let moved_list = revealed || scrolled.is_some();
     state.container_scroll.extend(scrolled);
     let at = state.controller.position();
+    if at != before || moved_list || state.holds_gesture() != held {
+        runtime.set_changed();
+    }
     if at.is_none() {
         // The mouse has the screen, and a button let go late must not end the mouse's own drag.
         input = PadInput {

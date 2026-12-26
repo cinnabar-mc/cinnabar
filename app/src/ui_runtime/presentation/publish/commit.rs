@@ -150,6 +150,12 @@ mod tests {
 
     /// Publishes a captured frame through the same system that drives a connected session.
     fn publish(world: &mut World, size: [u32; 2]) {
+        capture(world, size, 0);
+        world.run_system_once(publish_ui_runtime).unwrap();
+    }
+
+    /// Supplies a frame without animated preview or hands.
+    fn capture(world: &mut World, size: [u32; 2], now_millis: u64) {
         let inventory = world
             .resource::<UiRuntimeResource>()
             .capture_presentation_inventory(world.resource::<client_state::PlayerRuntime>());
@@ -163,16 +169,55 @@ mod tests {
                 hands: false,
             },
             item_icons: (None, None),
-            now_millis: 0,
+            now_millis,
             physical_size: size,
             dpi_scale: DpiScale::new(1.0).unwrap(),
         });
-        world.run_system_once(publish_ui_runtime).unwrap();
     }
 
     /// The session's recorded fatal error, if publication ended it.
     fn fatal_error(world: &World) -> &Option<String> {
         &world.resource::<session_world::FatalError>().0
+    }
+
+    #[test]
+    fn settled_menu_artwork_allows_publication_to_repeat() {
+        use client_ui::ui_runtime::presentation::FrameReuse;
+        use render_model::UiPublication;
+
+        let mut world = world();
+        {
+            let mut presentation = world.resource_mut::<UiPresentationResource>();
+            presentation.startup_mut().release(1);
+            presentation.set_frame_reuse(FrameReuse::Skip);
+        }
+        let mut view = launcher::menu::MenuView::new(true, "Fixture".into());
+        let mut now = 0;
+        let mut frame = |world: &mut World, view: &launcher::menu::MenuView| {
+            world.increment_change_tick();
+            client_shell::ui_resources::update(
+                &mut world.resource_mut::<UiPresentationResource>(),
+                |presentation| menu_icons::sync_view(presentation, Some(view.clone())),
+            );
+            capture(world, [1280, 720], now);
+            now += 16;
+            world.run_system_cached(publish_ui_runtime).unwrap();
+            world
+                .resource::<UiPresentationResource>()
+                .last_publication()
+        };
+        assert!(matches!(
+            frame(&mut world, &view),
+            Some(UiPublication::Built(_))
+        ));
+        test_time::eventually("settled menu repeats", || {
+            frame(&mut world, &view) == Some(UiPublication::Repeated)
+        });
+        view.screen = launcher::menu::MenuScreen::Settings;
+        assert!(matches!(
+            frame(&mut world, &view),
+            Some(UiPublication::Built(_))
+        ));
     }
 
     /// A warm, unchanged frame republishes nothing, so render extraction does not clone the scene.
