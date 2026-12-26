@@ -204,6 +204,21 @@ impl Default for EntityFact {
     }
 }
 
+impl EntityFact {
+    /// Matches the native Wither constructor, including custom actors admitted with that base.
+    #[must_use]
+    pub fn is_wither(&self) -> bool {
+        static CLASS: OnceLock<u16> = OnceLock::new();
+        self.class_key != 0
+            && self.class_key
+                == *CLASS.get_or_init(|| {
+                    EntityFacts::pinned()
+                        .get(super::VanillaEntity::Wither.identifier())
+                        .class_key
+                })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EntityFactRecord {

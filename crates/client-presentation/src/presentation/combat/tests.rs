@@ -139,3 +139,40 @@ fn wither_death_uses_white_without_invulnerability_metadata() {
     event(&mut stream, 4, ActorStatusKind::SpawnAlive);
     assert_eq!(overlay(stream.authority().actor(2).unwrap(), profile), 0);
 }
+
+#[test]
+fn custom_wither_inherits_the_white_death_overlay_only_with_the_native_base() {
+    let white = pack_overlay_rgba8([1.0, 1.0, 1.0, 0.5]);
+    let red = pack_overlay_rgba8([1.0, 0.0, 0.0, client_world::HURT_OVERLAY_ALPHA]);
+    for (base, expected) in [
+        (assets::facts::VanillaEntity::Wither.identifier(), white),
+        ("", red),
+    ] {
+        let mut stream = actor_stream(
+            1,
+            protocol::ActorKind::Entity {
+                identifier: "custom:wither".into(),
+            },
+        );
+        stream
+            .submit(
+                2,
+                WorldEvent::Actor(ActorEvent::Identifiers(protocol::ActorIdentifierRegistry {
+                    entries: [protocol::ActorIdentifier {
+                        identifier: "custom:wither".into(),
+                        base_identifier: base.into(),
+                    }]
+                    .into(),
+                    skipped: 0,
+                })),
+            )
+            .unwrap();
+        event(&mut stream, 3, ActorStatusKind::Death);
+        stream.advance_actor_interpolation_frame(100);
+        assert_eq!(
+            overlay(stream.authority().actor(2).unwrap(), CombatVisuals::Modern),
+            expected,
+            "{base}"
+        );
+    }
+}

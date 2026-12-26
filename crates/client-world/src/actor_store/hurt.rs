@@ -1,4 +1,4 @@
-use assets::facts::{VanillaEntity, entity::NativeEntityClass};
+use assets::facts::entity::NativeEntityClass;
 use std::sync::Arc;
 
 use protocol::{
@@ -216,9 +216,7 @@ impl ActorSnapshot {
     /// Advances the ordinary actor clocks and the Wither's longer death animation.
     pub(super) fn tick_status(&mut self) {
         self.status.tick();
-        if self.status.dead
-            && matches!(&self.kind, ActorKind::Entity { identifier } if identifier.as_ref() == VanillaEntity::Wither.identifier())
-        {
+        if self.status.dead && self.entity_fact.is_wither() {
             self.status.boss_death_time =
                 (self.status.boss_death_time + 1).min(actor_animation::WITHER_DEATH_TICKS);
         }

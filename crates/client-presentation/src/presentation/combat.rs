@@ -1,8 +1,6 @@
 //! Combat overlays sampled before authored material and controller overrides.
 
-use assets::facts::VanillaEntity;
 use client_world::ActorSnapshot;
-use protocol::ActorKind;
 use render_api::{BEDROCK_112, CombatVisuals};
 use render_model::pack_overlay_rgba8;
 
@@ -11,9 +9,7 @@ pub(crate) fn overlay(actor: &ActorSnapshot, profile: CombatVisuals) -> u32 {
     if !actor.hurt_overlay_active() {
         return 0;
     }
-    if actor.status.dead
-        && matches!(&actor.kind, ActorKind::Entity { identifier } if identifier.as_ref() == VanillaEntity::Wither.identifier())
-    {
+    if actor.status.dead && actor.entity_fact.is_wither() {
         let alpha = actor_animation::wither_death_overlay_alpha(actor.status.death_ticks());
         return if alpha > 0.0 {
             pack_overlay_rgba8([1.0, 1.0, 1.0, alpha])

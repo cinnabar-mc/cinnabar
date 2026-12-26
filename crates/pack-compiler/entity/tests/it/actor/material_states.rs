@@ -683,10 +683,42 @@ fn ordinary_aliases_keep_cutouts_and_one_sided_limbs() {
 
 #[test]
 fn wither_armor_adds_both_passes_at_the_same_depth() {
-    assert_eq!(
-        state("wither_boss_armor", None),
-        json!({"alpha_test":false,"cull":false,"blend":true,"depth_write":true,"additive":true,"disable_overlay":true,"depth_less_equal":true})
+    let fixture = pack(0, "wither_boss_armor", false);
+    let root = fixture.path();
+    let path = root.join("entity/example.entity.json");
+    let mut entity: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    entity["minecraft:client_entity"]["description"]["render_controllers"] = json!([
+        {"controller.render.white": "query.is_shield_powered"},
+        {"controller.render.blue": "query.is_shield_powered"}
+    ]);
+    std::fs::write(path, serde_json::to_vec(&entity).unwrap()).unwrap();
+    let pass = |red| {
+        json!({
+            "geometry":"Geometry.default", "materials":[{"*":"Material.default"}],
+            "textures":["Texture.default"], "color":{"r":red, "g":red, "b":1}
+        })
+    };
+    let controllers = json!({"format_version":"1.8.0", "render_controllers":{
+        "controller.render.white":pass(1), "controller.render.blue":pass(0)
+    }});
+    write(
+        root,
+        "render_controllers/example.json",
+        &serde_json::to_vec(&controllers).unwrap(),
     );
+    let compiled = pack_entity_compiler::compile_entity_assets(root, MANIFEST).unwrap();
+    let bytes = assets::encode_entity_blob(&compiled).unwrap();
+    let runtime = assets::RuntimeEntityAssets::decode(&bytes).unwrap();
+    let render = runtime.render_data();
+    assert_eq!(render.layers.len(), 2);
+    assert_ne!(render.layers[0].color, render.layers[1].color);
+    for layer in &render.layers {
+        assert!(layer.condition.is_some());
+        assert_eq!(
+            summary(render, layer),
+            json!({"alpha_test":false,"cull":false,"blend":true,"depth_write":true,"additive":true,"disable_overlay":true,"depth_less_equal":true})
+        );
+    }
 }
 
 #[test]

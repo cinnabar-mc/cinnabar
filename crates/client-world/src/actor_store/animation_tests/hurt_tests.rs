@@ -94,18 +94,68 @@ fn death_without_a_hurt_event_does_not_accelerate_limb_swing() {
     assert_eq!(motion.limb_swing, [0.0; 2]);
 }
 
-#[test]
-fn wither_death_overlay_keeps_building_after_the_ordinary_death_duration() {
-    let identifier = VanillaEntity::Wither.identifier();
-    let mut compiled = actor_animation::test_support::counting_random_compiled(identifier);
+/// Exposes shield power in the tint and death alpha in the controller overlay.
+fn shield_store(rig: &str, identifier: &str) -> ActorStore {
+    let mut compiled = actor_animation::test_support::counting_random_compiled(rig);
+    compiled.molang_symbols[2].identifier = "query.is_shield_powered".into();
+    compiled.molang_ops[10] = assets::MolangOp::LoadQuery(2);
     compiled.molang_symbols[4].identifier = "query.overlay_alpha".into();
     compiled.molang_ops[11] = assets::MolangOp::LoadQuery(4);
-    compiled.render.layers[0].color = None;
+    compiled.render.layers[0].color = Some([2; 4]);
     compiled.render.layers[0].overlay_color = Some([3; 4]);
     let assets =
         assets::RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
     let mut store = ActorStore::new_with_entity_assets(1, 0, Arc::new(assets));
     spawn(&mut store, identifier);
+    store
+}
+
+#[test]
+fn custom_wither_shield_and_death_follow_the_admitted_constructor() {
+    let wither = VanillaEntity::Wither.identifier();
+    for (identifier, base, rig, powered, alpha) in [
+        ("custom:boss", wither, wither, 1.0, 0.5),
+        (
+            "custom:wither",
+            "",
+            "custom:wither",
+            0.0,
+            crate::HURT_OVERLAY_ALPHA,
+        ),
+    ] {
+        let mut store = shield_store(rig, identifier);
+        store.apply(
+            1,
+            2,
+            ActorEvent::Identifiers(protocol::ActorIdentifierRegistry {
+                entries: [protocol::ActorIdentifier {
+                    identifier: identifier.into(),
+                    base_identifier: base.into(),
+                }]
+                .into(),
+                skipped: 0,
+            }),
+        );
+        store.advance_interpolation_frame(1);
+        assert_eq!(
+            store.render_frame(0.5).layers(1).unwrap()[0].color[0],
+            powered,
+            "{identifier}"
+        );
+        status(&mut store, 3, ActorStatusKind::Death);
+        store.advance_interpolation_frame(100);
+        assert_eq!(
+            store.render_frame(0.5).layers(1).unwrap()[0].overlay[3],
+            alpha,
+            "{identifier}"
+        );
+    }
+}
+
+#[test]
+fn wither_death_overlay_keeps_building_after_the_ordinary_death_duration() {
+    let identifier = VanillaEntity::Wither.identifier();
+    let mut store = shield_store(identifier, identifier);
     status(&mut store, 2, ActorStatusKind::Death);
 
     for (ticks, expected) in [(20, 0.1), (80, 0.5), (100, 1.0), (1, 1.0)] {

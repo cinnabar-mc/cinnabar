@@ -161,10 +161,6 @@ pub(super) fn owner_identifier(actor: &dyn AnimatedActor) -> &Arc<str> {
     }
 }
 
-fn is_wither(actor: &dyn AnimatedActor) -> bool {
-    owner_identifier(actor).as_ref() == assets::facts::VanillaEntity::Wither.identifier()
-}
-
 fn has_owner(actor: &dyn AnimatedActor) -> bool {
     matches!(
         actor.metadata().get(&ActorDataKey::Owner.wire_value()),
@@ -385,7 +381,7 @@ fn number(
             _ => 0.0,
         },
         Q::TextureFrameIndex => texture_frame_index(actor),
-        Q::OverlayAlpha if is_wither(actor) => {
+        Q::OverlayAlpha if actor.entity_fact().is_wither() => {
             let death_ticks = actor.death_ticks();
             if death_ticks > 0 || actor.is_dead() {
                 wither_death_overlay_alpha(death_ticks)
@@ -439,7 +435,7 @@ fn number(
         Q::SwellAmount => metadata_number(actor, ActorDataKey::Swell.wire_value())
             .map_or(0.0, |swell| (swell / actor.swell_full_ticks()).max(0.0)),
         Q::IsShieldPowered => truth(
-            is_wither(actor)
+            actor.entity_fact().is_wither()
                 && !matches!(
                     actor.metadata().get(&ActorDataKey::AerialAttack.wire_value()),
                     Some(ActorMetadataValue::Short(value)) if *value != 0
