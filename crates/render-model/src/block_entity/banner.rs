@@ -147,7 +147,7 @@ pub(super) fn emit(
             continue;
         };
         let tint = builder.gamma_tint(layer.color);
-        builder.cuboid(Layer::Overlay, &texture, cloth, cloth_box, tint);
+        builder.cuboid(Layer::Decal, &texture, cloth, cloth_box, tint);
     }
     builder.texture_name = name;
 }

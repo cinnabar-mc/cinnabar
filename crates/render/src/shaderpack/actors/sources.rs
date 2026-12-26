@@ -8,6 +8,7 @@ use render_model::ActorGpuInstance;
 use render_scene::shaderpack::ShaderPackActorIds;
 
 use super::skin::SkinKernels;
+use crate::shaderpack::draws::DrawKind;
 
 /// The storage buffers a rig is pulled from, in the actor pass's group 0 order.
 #[derive(Clone, Copy)]
@@ -80,8 +81,21 @@ pub(crate) struct BlockEntitySource<'a> {
     pub atlas: &'a Texture,
     /// Alpha-tested models: `gbuffers_block`, and `shadow_block`.
     pub solid: Option<BlockEntityList<'a>>,
+    /// Surface colours blended into the model before deferred lighting.
+    pub decal: Option<BlockEntityList<'a>>,
     /// Blended layers: `gbuffers_block_translucent`.
     pub overlay: Option<BlockEntityList<'a>>,
+}
+
+impl<'a> BlockEntitySource<'a> {
+    /// Planning and vertex conversion must use the same list indices.
+    pub(super) fn layers(&self) -> [(DrawKind, Option<BlockEntityList<'a>>); 3] {
+        [
+            (DrawKind::Block, self.solid),
+            (DrawKind::BlockDecal, self.decal),
+            (DrawKind::BlockTranslucent, self.overlay),
+        ]
+    }
 }
 
 /// Everything the actor adapter reads for one view and frame.

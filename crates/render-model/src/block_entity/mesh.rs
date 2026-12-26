@@ -49,6 +49,8 @@ impl BlockEntityVertex {
 pub enum Layer {
     /// Alpha-tested and depth-writing.
     Solid,
+    /// Blended on the solid surface before translucent terrain, without writing depth.
+    Decal,
     /// Blended over the scene without writing depth.
     Overlay,
     /// Multiplies the scene (twice source times destination) without writing depth.
@@ -77,6 +79,7 @@ pub const WHITE: [f32; 4] = [1.0; 4];
 pub struct MeshBuilder {
     atlas_size: [f32; 2],
     pub solid: Vec<BlockEntityVertex>,
+    pub decal: Vec<BlockEntityVertex>,
     pub overlay: Vec<BlockEntityVertex>,
     pub crack: Vec<BlockEntityVertex>,
     pub portal: Vec<BlockEntityVertex>,
@@ -101,6 +104,7 @@ impl MeshBuilder {
         Self {
             atlas_size: [atlas_size[0] as f32, atlas_size[1] as f32],
             solid: Vec::new(),
+            decal: Vec::new(),
             overlay: Vec::new(),
             crack: Vec::new(),
             portal: Vec::new(),
@@ -120,6 +124,7 @@ impl MeshBuilder {
     pub(super) fn reset(&mut self, atlas_size: [u32; 2]) {
         let mut layers = [
             std::mem::take(&mut self.solid),
+            std::mem::take(&mut self.decal),
             std::mem::take(&mut self.overlay),
             std::mem::take(&mut self.crack),
             std::mem::take(&mut self.portal),
@@ -128,10 +133,11 @@ impl MeshBuilder {
         for layer in &mut layers {
             layer.clear();
         }
-        let [solid, overlay, crack, portal, additive] = layers;
+        let [solid, decal, overlay, crack, portal, additive] = layers;
         let texture_name = std::mem::take(&mut self.texture_name);
         *self = Self {
             solid,
+            decal,
             overlay,
             crack,
             portal,
@@ -285,6 +291,7 @@ impl MeshBuilder {
         let actor_lit = self.actor_lit();
         let target = match layer {
             Layer::Solid => &mut self.solid,
+            Layer::Decal => &mut self.decal,
             Layer::Overlay => &mut self.overlay,
             Layer::Crack => &mut self.crack,
             Layer::Portal => &mut self.portal,

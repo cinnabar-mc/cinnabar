@@ -20,6 +20,7 @@ pub(crate) fn shaderpack_block_entities(world: &World) -> Option<BlockEntitySour
     Some(BlockEntitySource {
         atlas: gpu.atlas_texture()?,
         solid: list(&gpu.solid),
+        decal: list(&gpu.decal),
         overlay: list(&gpu.overlay),
     })
 }

@@ -99,13 +99,13 @@ fn cloth_attaches_to_crossbar_for_every_mount_and_wave_phase() {
                     .map(|vertex| unmount.transform_point3(Vec3::from(vertex.position)).y)
                     .fold(f32::NEG_INFINITY, f32::max);
                 assert!((bar_top - 1.28).abs() < 1.0e-5, "{mount:?}: {bar_top}");
-                let overlay: Vec<_> = builder
-                    .overlay
+                let decal: Vec<_> = builder
+                    .decal
                     .iter()
                     .filter(|vertex| vertex.color[1] > 0.0 && vertex.color[0] == 0.0)
                     .map(|vertex| uncloth.transform_point3(Vec3::from(vertex.position)))
                     .collect();
-                assert_eq!(overlay, cloth, "the mask must follow the cloth exactly");
+                assert_eq!(decal, cloth, "the mask must follow the cloth exactly");
             }
         }
     }
@@ -163,9 +163,10 @@ fn warmed_banner_emission_reuses_texture_names() {
         SceneClock { ticks: 2.0 },
     );
     assert_eq!(builder.solid, expected.solid);
-    assert_eq!(builder.overlay, expected.overlay);
+    assert_eq!(builder.decal, expected.decal);
     assert!(!builder.solid.is_empty());
-    assert!(!builder.overlay.is_empty());
+    assert!(!builder.decal.is_empty());
+    assert!(builder.overlay.is_empty());
 }
 
 #[test]
@@ -257,6 +258,7 @@ fn warmed_banner_publications_reuse_arrays_and_preserve_retained_frames() {
     reference.install_assets(&assets);
     let expected = reference.update(SceneClock { ticks: 10.0 }, &[], &submissions);
     assert_eq!(frame.solid, expected.solid);
+    assert_eq!(frame.decal, expected.decal);
     assert_eq!(frame.overlay, expected.overlay);
     assert_eq!(frame.crack, expected.crack);
     assert_eq!(frame.portal, expected.portal);

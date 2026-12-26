@@ -184,6 +184,7 @@ pub struct BlockEntityFrame {
     /// Maps and texts drawn in the atlas rows below the static ones.
     pub canvases: Arc<[DynamicCanvas]>,
     pub solid: Arc<[BlockEntityVertex]>,
+    pub decal: Arc<[BlockEntityVertex]>,
     pub overlay: Arc<[BlockEntityVertex]>,
     pub crack: Arc<[BlockEntityVertex]>,
     pub portal: Arc<[BlockEntityVertex]>,
@@ -486,6 +487,7 @@ impl BlockEntityScene {
                 Arc::clone(&self.frame.canvases)
             },
             solid: shared_layer(&self.frame.solid, &builder.solid, &mut self.buffers),
+            decal: shared_layer(&self.frame.decal, &builder.decal, &mut self.buffers),
             overlay: shared_layer(&self.frame.overlay, &builder.overlay, &mut self.buffers),
             crack: shared_layer(&self.frame.crack, &builder.crack, &mut self.buffers),
             portal: shared_layer(&self.frame.portal, &builder.portal, &mut self.buffers),
@@ -729,7 +731,7 @@ mod tests {
     }
 
     #[test]
-    fn patterned_banner_blends_cloth_in_dye_order_in_darkness() {
+    fn banner_dyes_stay_in_order_on_the_cloth_before_translucent_terrain() {
         let border = assets::banner::pattern_by_code("bo").unwrap();
         let flow = assets::banner::pattern_by_code("flw").unwrap();
         let mut scene = colored_scene(&[
@@ -754,7 +756,11 @@ mod tests {
             &[],
             &[dark(BlockEntityKind::Banner(banner))],
         );
-        let (first, second) = frame.overlay.split_at(frame.overlay.len() / 2);
+        assert!(
+            frame.overlay.is_empty(),
+            "patterns must precede translucent terrain"
+        );
+        let (first, second) = frame.decal.split_at(frame.decal.len() / 2);
         check_artwork(frame, first, [220, 210, 200, 175], layers[0].color);
         check_artwork(frame, second, [220, 210, 200, 128], layers[1].color);
     }
@@ -893,6 +899,7 @@ mod tests {
         assert_eq!(frame.revision, 0);
         assert!(
             frame.solid.is_empty()
+                && frame.decal.is_empty()
                 && frame.overlay.is_empty()
                 && frame.crack.is_empty()
                 && frame.portal.is_empty()
