@@ -348,11 +348,12 @@ pub(super) fn contains_liquid(
                 });
                 // The raised exit probe asks whether its sampled block cells
                 // carry liquid, not whether the liquid surface reaches it.
-                // Vanilla reads only the primary block's material here,
-                // without secondary layers.
-                let flags = sample.primary().flags;
-                contains |= flags.contains(BlockPhysicsFlags::WATER)
-                    || flags.contains(BlockPhysicsFlags::LAVA);
+                // Vanilla reads the extra layer before the primary one, so a
+                // waterlogged block denies the exit like open water.
+                contains |= sample.layers.iter().any(|facts| {
+                    facts.flags.contains(BlockPhysicsFlags::WATER)
+                        || facts.flags.contains(BlockPhysicsFlags::LAVA)
+                });
             }
         }
     }
