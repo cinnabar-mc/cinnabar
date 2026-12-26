@@ -123,7 +123,7 @@ impl GpuGlint {
 pub(super) struct GpuArtwork {
     identity: Option<([u8; 32], [u8; 32])>,
     pub pages: Vec<Option<GpuArtworkPage>>,
-    /// Replacements still writing rows; the slot's previous page draws until one completes.
+    /// Replacements still writing rows. Only compatible previous pages can keep drawing.
     pending: Vec<Option<PendingPage>>,
     prewarm_cursor: usize,
     pub glint: GpuGlint,
@@ -253,10 +253,11 @@ impl GpuArtwork {
             self.pending.resize_with(pages.pages.len(), || None);
             self.prewarm_cursor = 0;
             for (index, page) in pages.pages.iter().enumerate() {
-                if self.pages[index]
-                    .as_ref()
-                    .is_some_and(|gpu| !gpu.source.contains_layers(page.layers))
-                {
+                if self.pages[index].as_ref().is_some_and(|gpu| {
+                    !gpu.source.contains_layers(page.layers)
+                        || (!gpu.source.shares_pixels_with(page)
+                            && pages.requires_current_pixels(index))
+                }) {
                     self.pages[index] = None;
                     self.released = true;
                 }

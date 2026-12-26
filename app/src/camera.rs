@@ -64,7 +64,7 @@ impl Plugin for FlyCameraPlugin {
             capture_on_start: self.capture_on_start,
         })
         .init_session_resource::<client_presentation::aim_assist::ServerAimAssist>()
-        .init_resource::<client_presentation::aim_assist::AimAssistFrame>()
+        .init_session_resource::<client_presentation::aim_assist::AimAssistFrame>()
         .init_resource::<SemanticInputRuntime>()
         .init_resource::<SemanticInputSnapshot>()
         .init_resource::<client_state::ScreenFocus>()

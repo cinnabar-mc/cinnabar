@@ -17,6 +17,11 @@ impl ActorTexturePage {
 }
 
 impl ActorArtworkPages {
+    /// A previous texture at this zero-based page index can show another actor's layer.
+    pub fn requires_current_pixels(&self, index: usize) -> bool {
+        self.reassigned_pages.contains(&index)
+    }
+
     /// Replaces or appends exact layers on owned equipment pages. A layout or budget mismatch
     /// rejects the whole batch so the caller can use grouped admission.
     #[must_use]
@@ -64,6 +69,9 @@ impl ActorArtworkPages {
                 Arc::make_mut(&mut self.equipment).insert((id, location.layer));
             } else {
                 *layers.get_mut(layer)? = Arc::clone(&raster.rgba8);
+                if !self.reassigned_pages.contains(&index) {
+                    Arc::make_mut(&mut self.reassigned_pages).insert(index);
+                }
             }
             hasher.update(id.to_le_bytes());
             hasher.update(location.layer.to_le_bytes());

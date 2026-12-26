@@ -621,15 +621,49 @@ fn a_valid_liquid_pick_survives_an_unavailable_ordinary_query() {
     assert_eq!(transaction_targets(&mut captured), [[4, 2, 12]]);
 }
 
+/// Keeps the frame's frozen query alive across later world edits.
+fn picked(world: &World) -> FramePick {
+    world
+        .resource::<BlockUseRuntime>()
+        .pick(world.resource::<MovementTicker>())
+        .unwrap()
+}
+
+#[test]
+fn a_deferred_liquid_pick_sees_an_overlay_added_in_front_of_water() {
+    use gameplay::block_use::PickResult;
+    let (mut world, _) = liquid_fixture(EMPTY_BUCKET_IDENTIFIER, 0, "minecraft:water", 0, false);
+    // A second layer off the ray keeps the liquid pass deferred even after the ordinary hit.
+    let water = water_cell(&world);
+    frame_picks::commit(
+        &mut world,
+        protocol::WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
+            dimension: 0,
+            position: [5, 2, 6],
+            layer: 1,
+            network_id: water,
+        }]),
+    );
+    publish_fixed_pick(&mut world);
+    let before = picked(&world);
+    frame_picks::add_stone_overlay(&mut world, [4, 2, 7]);
+    publish_fixed_pick(&mut world);
+    let after = picked(&world);
+    assert!(after.hits.liquid.is_none());
+    assert!(matches!(
+        after.hits.ordinary,
+        Some(PickResult::Block(hit)) if hit.position == [4, 2, 7] && hit.overlay.is_some()
+    ));
+    assert_eq!(after.liquid_hit(), after.hits.ordinary);
+    assert!(matches!(
+        before.liquid_hit(),
+        Some(PickResult::Block(hit)) if hit.position == [4, 2, 6] && hit.overlay.is_none()
+    ));
+}
+
 /// A later item change must still see the water that was present in the picked frame.
 #[test]
 fn deferred_liquid_hit_matches_eager_geometry_across_item_and_world_changes() {
-    let picked = |world: &World| {
-        world
-            .resource::<BlockUseRuntime>()
-            .pick(world.resource::<MovementTicker>())
-            .unwrap()
-    };
     let (mut world, _) = liquid_fixture(EMPTY_BUCKET_IDENTIFIER, 8, "minecraft:water", 0, false);
     let eager = |liquids| {
         let client = world.resource::<session_world::ClientWorld>();

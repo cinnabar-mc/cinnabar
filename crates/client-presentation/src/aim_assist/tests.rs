@@ -196,6 +196,7 @@ fn the_next_session_keeps_only_the_skip_count_and_a_newer_revision() {
         score: 0.0,
     });
 
+    assert!(frame.next_session().target.is_none());
     let mut next = state.next_session();
     assert!(next.settings().is_none());
     assert!(!next.has_preset("test:preset"));

@@ -122,6 +122,36 @@ fn pending_replacement_keeps_previous_texture_and_uses_latest_material_flags() {
 }
 
 #[test]
+fn reassigned_layers_cannot_draw_old_pixels_during_upload_or_after_failure() {
+    let (device, queue) = device();
+    let raster = |value: u8| render_model::EquipmentRaster {
+        width: 1,
+        height: 1,
+        rgba8: [value; 4].into(),
+    };
+    let (first, slots) =
+        ActorArtworkPages::default().with_equipment_rasters(&[raster(1), raster(2)]);
+    let next = first
+        .clone()
+        .with_equipment_layer_updates(&[(slots[1].unwrap(), raster(3))])
+        .unwrap();
+    let mut gpu = GpuArtwork::default();
+    assert!(gpu.prepare(&first, &device, &queue));
+    let budget = next.pages[0].rgba8.len() / 2;
+    assert!(gpu.prepare_pages(&next, [1].into_iter(), &device, &queue, budget));
+    assert!(gpu.page(0).is_none());
+    assert!(gpu.prepare_pages(&next, [1].into_iter(), &device, &queue, budget));
+    let ready = gpu.page(0).unwrap();
+    assert!(ready.source.shares_pixels_with(&next.pages[0]));
+
+    let mut gpu = GpuArtwork::default();
+    assert!(gpu.prepare(&first, &device, &queue));
+    let _failure = gpu_allocation::inject(|label, _| label == "immutable actor page");
+    assert!(!gpu.prepare(&next, &device, &queue));
+    assert!(gpu.page(0).is_none());
+}
+
+#[test]
 fn superseded_pending_pixels_are_released_without_being_published() {
     let (device, queue) = device();
     let pages = publication(1, 1);

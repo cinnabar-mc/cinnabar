@@ -275,20 +275,23 @@ pub(super) fn update_state(
     .find(|block| matches(block))
     .unwrap()
     .sequential_id;
+    commit(
+        world,
+        protocol::WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
+            dimension: 0,
+            position,
+            layer: 0,
+            network_id: block,
+        }]),
+    );
+}
+
+/// Waits for one change to reach the fixture's collision store.
+pub(super) fn commit(world: &mut World, event: protocol::WorldEvent) {
     let mut client = world.resource_mut::<session_world::ClientWorld>();
     let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
-    stream
-        .submit(
-            sequence,
-            protocol::WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
-                dimension: 0,
-                position,
-                layer: 0,
-                network_id: block,
-            }]),
-        )
-        .unwrap();
+    stream.submit(sequence, event).unwrap();
     test_time::eventually("changed pick geometry", || {
         stream.poll([4.5, 2.620_01, 8.5], 0);
         stream.committed_sequence() >= sequence
@@ -462,11 +465,9 @@ fn a_saved_miss_keeps_its_segment_when_the_current_reach_grows() {
     assert!(target_for_mode(&mut world, PlayerInputMode::Touch, false).is_none());
 }
 
-/// A server overlay can be the only selectable geometry in its host cell.
-#[test]
-fn buffered_picks_and_refresh_keep_server_overlay_geometry() {
-    use world::{NbtCompound, NbtValue};
-    let (mut world, _) = fixture();
+/// Adds selectable geometry without changing the air host's palette.
+pub(super) fn add_stone_overlay(world: &mut World, position: [i32; 3]) {
+    use world::{CELL_OVERLAYS_BLOCK_ENTITY_ID, NbtCompound, NbtValue};
     let state = |name: &str| {
         let mut state = NbtCompound::default();
         state.insert("name", NbtValue::String(name.into()));
@@ -478,42 +479,28 @@ fn buffered_picks_and_refresh_keep_server_overlay_geometry() {
     overlay.insert("face", NbtValue::Byte(2));
     overlay.insert("block", state("minecraft:stone"));
     let mut root = NbtCompound::default();
-    root.insert("id", NbtValue::String("CinnabarOverlays".into()));
+    root.insert("id", NbtValue::String(CELL_OVERLAYS_BLOCK_ENTITY_ID.into()));
     root.insert("host", state("minecraft:air"));
     root.insert(
         "overlays",
         NbtValue::List(vec![NbtValue::Compound(overlay)]),
     );
-    {
-        let mut client = world.resource_mut::<session_world::ClientWorld>();
-        let stream = client.stream_mut().unwrap();
-        let sequence = stream.committed_sequence();
-        stream
-            .submit(
-                sequence + 1,
-                protocol::WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
-                    dimension: 0,
-                    position: [4, 2, 6],
-                    layer: 0,
-                    network_id: stream.air_block_id(),
-                }]),
-            )
-            .unwrap();
-        stream
-            .submit(
-                sequence + 2,
-                protocol::WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
-                    dimension: 0,
-                    position: [4, 2, 6],
-                    nbt: root.encode_root().unwrap(),
-                }),
-            )
-            .unwrap();
-        test_time::eventually("server overlay commit", || {
-            stream.poll([4.5, 2.5, 8.5], 0);
-            stream.committed_sequence() >= sequence + 2
-        });
-    }
+    commit(
+        world,
+        protocol::WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
+            dimension: 0,
+            position,
+            nbt: root.encode_root().unwrap(),
+        }),
+    );
+}
+
+/// A server overlay can be the only selectable geometry in its host cell.
+#[test]
+fn buffered_picks_and_refresh_keep_server_overlay_geometry() {
+    let (mut world, _) = fixture();
+    update(&mut world, [4, 2, 6], "minecraft:air");
+    add_stone_overlay(&mut world, [4, 2, 6]);
     world.resource_mut::<BlockUseRuntime>().clear_picks();
     retain(&mut world, [4.5, 2.5, 8.5], Quat::IDENTITY);
     let pick = world

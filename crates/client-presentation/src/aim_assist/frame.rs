@@ -4,6 +4,7 @@ use std::{collections::HashSet, sync::Arc};
 use bevy::prelude::{Resource, Vec3};
 use client_world::{ActorSnapshot, WorldAuthority};
 use protocol::{ActorMetadataValue, CameraAimAssistTargetMode};
+use session_scope::SessionScoped;
 use sim::PaletteWorld;
 
 use super::blocks::BlockKey;
@@ -52,6 +53,13 @@ impl Default for AimAssistFrame {
             target_liquids: false,
             max_steps: 0,
         }
+    }
+}
+
+impl SessionScoped for AimAssistFrame {
+    /// Ticks and candidate identities belong to the world that supplied them.
+    fn next_session(&mut self) -> Self {
+        Self::default()
     }
 }
 

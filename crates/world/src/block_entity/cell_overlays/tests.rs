@@ -133,6 +133,44 @@ fn the_server_fixture_decodes_to_its_host_and_overlays() {
 }
 
 #[test]
+fn overlay_edits_and_removals_retire_only_the_current_collision_snapshot() {
+    use crate::{BlockEntityKey, ChunkStore};
+
+    let key = BlockEntityKey::new(0, 0, 0, 0);
+    let mut store = ChunkStore::new();
+    let plate = |face| decode(overlays(vec![block_entry(0, face, "probe:plate")]));
+    let empty = store.collision_snapshot();
+    store.commit_block_entity_update(key, plate(1)).unwrap();
+    assert!(empty.block_entity(key).is_none());
+    assert!(store.collision_snapshot().block_entity(key).is_some());
+    assert!(store.collision_revision(key.chunk()).is_none());
+
+    store.mark_sub_chunk_loaded(key.sub_chunk()).unwrap();
+    for face in [2, 3] {
+        let before = store.collision_snapshot();
+        store.commit_block_entity_update(key, plate(face)).unwrap();
+        let after = store.collision_snapshot();
+        assert_ne!(
+            before.collision_revision(key.chunk()),
+            after.collision_revision(key.chunk())
+        );
+        assert_eq!(after.block_entity(key).unwrap().as_ref(), &plate(face));
+        store.commit_block_entity_update(key, plate(face)).unwrap();
+        assert!(Arc::ptr_eq(&after, &store.collision_snapshot()));
+    }
+    let before = store.collision_snapshot();
+    store.remove_block_entity(key).unwrap();
+    let empty = store.collision_snapshot();
+    assert!(empty.block_entity(key).is_none());
+    assert!(before.block_entity(key).is_some());
+    store.commit_block_entity_update(key, plate(2)).unwrap();
+    let before = store.collision_snapshot();
+    store.apply_all_air(key.sub_chunk()).unwrap();
+    assert!(store.collision_snapshot().block_entity(key).is_none());
+    assert!(before.block_entity(key).is_some());
+}
+
+#[test]
 fn entries_breaking_the_format_are_skipped() {
     let nbt = decode(overlays(vec![
         block_entry(1, 2, "probe:plate"),
