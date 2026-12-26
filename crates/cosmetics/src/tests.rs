@@ -1,5 +1,9 @@
 use super::*;
 
+thread_local! {
+    pub(super) static DESCRIPTOR_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Builds synthetic metadata without installing a visible catalog.
 fn descriptor(id: &str, free: bool) -> Descriptor {
     let asset = Asset {
@@ -119,4 +123,24 @@ fn emissive_flag_is_optional_and_omitted_when_disabled() {
         serde_json::from_str::<RenderFlags>(&serde_json::to_string(&glowing).unwrap()).unwrap(),
         glowing
     );
+}
+
+/// Lookup uses the activated revision until the next atomic catalog replacement.
+#[test]
+fn lookup_tracks_the_visible_revision_and_order() {
+    let _catalog = test_support::catalog_lock();
+    let first = Item::admit(descriptor("fixture:index", true)).unwrap();
+    let other = Item::admit(descriptor("fixture:other", true)).unwrap();
+    let ids = [other.id().to_owned(), first.id().to_owned()];
+    activate(&ids);
+    let replacement = Item::admit(descriptor(first.id(), false)).unwrap();
+    assert_eq!(Item::from_id(first.id()), Some(first));
+    activate(&ids);
+    assert_eq!(Item::all(), [other, replacement]);
+    DESCRIPTOR_READS.set(0);
+    assert_eq!(Item::from_id(&ids[1]), Some(replacement));
+    assert_eq!(Item::from_id("fixture:missing"), None);
+    assert_eq!(DESCRIPTOR_READS.get(), 0);
+    activate(&[]);
+    assert_eq!(Item::from_id(first.id()), None);
 }

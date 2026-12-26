@@ -1,5 +1,5 @@
 //! Catalog attachments follow admitted actors and their current bone poses.
-use super::RemoteHat;
+use super::{GroundEffectWearer, RemoteHat};
 use crate::presentation::actors::ActorPresentationBatch;
 use bevy::prelude::Resource;
 use cosmetics::Item;
@@ -8,6 +8,56 @@ use render_model::{
     hats::{self, HatPoseCache},
 };
 use std::{collections::HashMap, sync::Arc};
+
+/// Immutable selections in API order, indexed by actor lifetime for repeated frame reads.
+#[derive(Clone, Default)]
+pub struct RemoteHats(Option<Arc<Selections>>);
+
+#[derive(Default)]
+struct Selections {
+    ground: Vec<GroundEffectWearer>,
+    by_actor: HashMap<(u64, u64), Vec<Item>>,
+}
+
+impl FromIterator<RemoteHat> for RemoteHats {
+    fn from_iter<T: IntoIterator<Item = RemoteHat>>(items: T) -> Self {
+        let mut selections = Selections::default();
+        let mut seen = std::collections::HashSet::new();
+        for item in items {
+            selections
+                .by_actor
+                .entry((item.runtime_id, item.spawn_revision))
+                .or_default()
+                .push(item.hat);
+            if hats::rig(item.hat).is_ground_effect() {
+                let wearer = GroundEffectWearer {
+                    runtime_id: item.runtime_id,
+                    spawn_revision: item.spawn_revision,
+                    item: item.hat,
+                };
+                if seen.insert(wearer) {
+                    selections.ground.push(wearer);
+                }
+            }
+        }
+        Self((!selections.by_actor.is_empty()).then(|| Arc::new(selections)))
+    }
+}
+
+impl RemoteHats {
+    /// Ground effects retain the API's order across wearers.
+    pub(super) fn ground(&self) -> &[GroundEffectWearer] {
+        self.0.as_ref().map_or(&[], |items| &items.ground)
+    }
+
+    /// Never carries an attachment across runtime ID reuse.
+    pub(super) fn for_actor(&self, id: u64, revision: u64) -> &[Item] {
+        self.0
+            .as_ref()
+            .and_then(|items| items.by_actor.get(&(id, revision)))
+            .map_or(&[], Vec::as_slice)
+    }
+}
 
 /// Identifies one authored emitter of one equipped item on one actor lifetime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -234,7 +284,7 @@ impl HatState {
         &mut self,
         batch: &mut ActorPresentationBatch,
         stream: Option<&chunk_pipeline::WorldStream>,
-        items: &[RemoteHat],
+        items: &RemoteHats,
         scene: &mut render_scene::ActorRenderScene,
         partial_tick: f32,
         frame: AttachmentFrame<'_>,
@@ -247,7 +297,7 @@ impl HatState {
         // Built for the first companion and shared by the rest.
         let mut terrain = None;
         self.textures.clear();
-        if self.local.is_empty() && items.is_empty() {
+        if self.local.is_empty() && items.0.is_none() {
             self.attachments.clear();
             return;
         }
@@ -271,20 +321,18 @@ impl HatState {
             if actor.is_invisible() {
                 continue;
             }
-            let body = body.clone();
             let local = id == stream.local_player_runtime_id();
+            let selected = if local {
+                self.local.as_slice()
+            } else {
+                items.for_actor(id, actor.spawn_revision)
+            };
+            if selected.is_empty() {
+                continue;
+            }
+            let body = body.clone();
             let hidden = hidden || (local && frame.shadow_only_local);
-            let selected = self.local.iter().copied().filter(|_| local).chain(
-                items
-                    .iter()
-                    .filter(|item| {
-                        !local
-                            && item.runtime_id == id
-                            && item.spawn_revision == actor.spawn_revision
-                    })
-                    .map(|item| item.hat),
-            );
-            for item in selected {
+            for &item in selected {
                 if hats::rig(item).is_ground_effect()
                     || (hidden && hats::rig(item).companion().is_none())
                 {
@@ -480,6 +528,39 @@ impl HatState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_groups_keep_slot_order_and_isolate_reused_runtime_ids() {
+        let rigid = hats::fixture::rigid();
+        let ground = hats::fixture::ground_effect();
+        let item = |runtime_id, spawn_revision, hat| RemoteHat {
+            runtime_id,
+            spawn_revision,
+            hat,
+        };
+        let hats: RemoteHats = [
+            item(2, 1, rigid),
+            item(3, 2, ground),
+            item(2, 3, ground),
+            item(2, 1, ground),
+            item(3, 2, ground),
+        ]
+        .into_iter()
+        .collect();
+        let next = hats.clone();
+        assert!(std::ptr::eq(next.for_actor(2, 1), hats.for_actor(2, 1)));
+        assert_eq!(next.for_actor(2, 1), &[rigid, ground]);
+        assert_eq!(next.for_actor(2, 3), &[ground]);
+        assert!(next.for_actor(2, 2).is_empty());
+        assert_eq!(
+            next.ground()
+                .iter()
+                .map(|wearer| (wearer.runtime_id, wearer.spawn_revision))
+                .collect::<Vec<_>>(),
+            [(3, 2), (2, 3), (2, 1)]
+        );
+    }
+
     #[test]
     fn local_motion_advances_without_a_visible_body_and_unequip_retires_it() {
         let item = render_model::hats::fixture::bunny();

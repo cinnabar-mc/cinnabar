@@ -288,7 +288,7 @@ fn input() -> ActorFrameInput {
         hide_hand: true,
         custom_emote: None,
         remote_emotes: Vec::new(),
-        remote_hats: Vec::new(),
+        remote_hats: Default::default(),
     }
 }
 
@@ -349,7 +349,7 @@ impl Caches {
         self.skin_rigs.begin_frame();
         let mut geometries = Vec::new();
         let input = ActorFrameInput {
-            remote_hats: self.remote_hats.clone(),
+            remote_hats: self.remote_hats.iter().copied().collect(),
             remote_emotes: self.remote_emotes.clone(),
             ..input()
         };
