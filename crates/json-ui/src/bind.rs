@@ -781,6 +781,15 @@ impl<'a> Binder<'a> {
         for child in &mut node.children {
             expanded |= self.expand_deferred(child, fresh);
         }
+        // An edit box reads its named label even through a hidden panel.
+        let control = node.src.get();
+        if control.control_type.as_deref() == Some("edit_box")
+            && let Some(name) = crate::widgets::prop_str(control, "text_control")
+        {
+            for child in &mut node.children {
+                expanded |= self.expand_named(child, name, &|| true, false);
+            }
+        }
         node.track.dirty |= expanded;
         expanded
     }

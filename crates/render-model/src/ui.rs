@@ -274,6 +274,15 @@ impl UiRenderInput {
     /// [`Self::validate`] for an input following `previous`, which must have been admitted: what
     /// both share was checked then, so only vertices and palettes that differ are checked again.
     pub fn validate_update(&self, previous: &Self) -> Result<(), UiRenderRejectReason> {
+        self.validate_update_with(previous, None)
+    }
+
+    /// Like [`Self::validate_update`], reusing the producer's checks for an exact patch.
+    pub fn validate_update_with(
+        &self,
+        previous: &Self,
+        producer: Option<&UiVertexBuffers>,
+    ) -> Result<(), UiRenderRejectReason> {
         let same_palettes = self.models.len() == previous.models.len()
             && self
                 .models
@@ -287,7 +296,7 @@ impl UiRenderInput {
             return self.validate();
         }
         if !Arc::ptr_eq(&self.vertices, &previous.vertices)
-            && !patch::checked(&previous.vertices, &self.vertices)
+            && !producer.is_some_and(|buffers| buffers.checked(&previous.vertices, &self.vertices))
         {
             match admit_changed_vertices(&previous.vertices, &self.vertices) {
                 VertexUpdate::Admitted => {}
@@ -445,6 +454,16 @@ impl UiRenderScene {
         input: UiRenderInput,
         stats: &UiRenderStats,
     ) -> Result<(), UiRenderReject> {
+        self.publish_with(input, stats, None)
+    }
+
+    /// Publishes a frame using the producer's vertex checks when they match the admitted base.
+    pub fn publish_with(
+        &mut self,
+        input: UiRenderInput,
+        stats: &UiRenderStats,
+        producer: Option<&UiVertexBuffers>,
+    ) -> Result<(), UiRenderReject> {
         // The UI republishes its last frame unchanged most of the time; the admitted copy
         // was already validated, so identical buffers need no per-vertex work.
         if self
@@ -460,7 +479,7 @@ impl UiRenderScene {
             .as_deref()
             .map_or_else(
                 || input.validate(),
-                |previous| input.validate_update(previous),
+                |previous| input.validate_update_with(previous, producer),
             )
             .and_then(|()| {
                 if revision < self.revision

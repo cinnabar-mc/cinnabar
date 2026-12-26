@@ -190,7 +190,7 @@ pub fn patch_ui_vertices(
         ..previous.clone()
     };
     input
-        .validate_update(previous)
+        .validate_update_with(previous, Some(buffers))
         .map_err(UiRenderAdapterError::RenderInputRejected)?;
     Ok(Some(input))
 }

@@ -815,8 +815,19 @@ pub fn render_bound_gated(
     state: &ViewState,
     measures: &mut MeasureCache,
 ) -> FormRender {
-    let neutral = state.layout_part();
-    lay_out_and_emit(bound, root_size, env, &neutral, Some((measures, true)))
+    render_bound_interactive(bound, root_size, env, &state.layout_part(), measures)
+}
+
+/// Gated draws with hits for the current view. Reuse requires both
+/// [`FormRender::same_layout`] and [`FormRender::same_hit_state`].
+pub fn render_bound_interactive(
+    bound: ResolvedControl,
+    root_size: [f64; 2],
+    env: &LayoutEnv,
+    state: &ViewState,
+    measures: &mut MeasureCache,
+) -> FormRender {
+    lay_out_and_emit(bound, root_size, env, state, Some((measures, true)))
 }
 
 /// Lay out, emit, and collect input for a bound tree.

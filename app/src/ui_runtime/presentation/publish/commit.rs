@@ -97,7 +97,7 @@ pub(crate) fn publish_ui_runtime(
     // Republishing the accepted frame leaves the resource unchanged, so render extraction skips
     // its clone; any accepted or rejected publication changes the revision or input.
     let published = (scene.revision, scene.input.as_ref().map(Arc::as_ptr));
-    let result = scene.bypass_change_detection().publish(input, &stats);
+    let result = presentation.publish_frame(scene.bypass_change_detection(), input, &stats);
     if published != (scene.revision, scene.input.as_ref().map(Arc::as_ptr)) {
         scene.set_changed();
     }

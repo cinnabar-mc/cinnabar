@@ -12,7 +12,6 @@ use crate::anim::Inherited;
 use crate::emit::{DrawNode, RectOut, StateGate};
 use crate::input::{HitRegion, HitScope};
 use crate::state::ViewState;
-use crate::tree::ResolvedControl;
 
 #[cfg(test)]
 mod tests;
@@ -566,9 +565,7 @@ impl Walk<'_, '_, '_> {
         (cancel, root_panel)
     }
 
-    /// [`Self::place`] as [`crate::emit_gated`] emits: a state child the neutral
-    /// state hides still draws, gated, if any state shows it; hit regions stay
-    /// the neutral state's. `drawing` is whether every ancestor draws.
+    /// Draw every possible state, but collect hits only for the layout's active state.
     fn place_gated(
         &mut self,
         node: &LaidOut,

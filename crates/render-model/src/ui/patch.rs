@@ -2,14 +2,17 @@
 
 use std::sync::Weak;
 
-use super::{Arc, Mutex, Range, UiRenderVertex, Zeroable, is_drawable, is_model_vertex};
+use super::{Arc, Range, UiRenderVertex, Zeroable, is_drawable, is_model_vertex};
 
 type Vertices = Arc<[UiRenderVertex]>;
 
+/// Publishes immutable UI vertex snapshots. Only buffers with no remaining readers are reused.
 #[derive(Default)]
 pub struct UiVertexBuffers {
     slots: Vec<Slot>,
     current: Option<usize>,
+    /// Pins the checked base's identity until the next write, without keeping the frame alive.
+    checked_base: Option<Weak<[UiRenderVertex]>>,
     #[cfg(test)]
     copied: usize,
 }
@@ -20,44 +23,20 @@ struct Slot {
     complete: bool,
 }
 
-// The public input carries plain Arc slices. Only a producer that checked every write can
-// certify a transition. Weak references prevent in-place mutation and address reuse.
-struct Checked {
-    before: Weak<[UiRenderVertex]>,
-    after: Weak<[UiRenderVertex]>,
-}
-
-static CHECKED: Mutex<Vec<Checked>> = Mutex::new(Vec::new());
-
-/// Whether only drawable vertices with unchanged bone addresses replaced admitted ones.
-pub(super) fn checked(before: &Vertices, after: &Vertices) -> bool {
-    let entries = CHECKED.lock().unwrap_or_else(|err| err.into_inner());
-    entries.iter().any(|entry| {
-        entry.after.ptr_eq(&Arc::downgrade(after)) && entry.before.ptr_eq(&Arc::downgrade(before))
-    })
-}
-
-impl Drop for UiVertexBuffers {
-    fn drop(&mut self) {
-        self.retire_check();
-    }
-}
-
 impl UiVertexBuffers {
-    /// Releases this producer's previous transition before recycling either allocation.
-    fn retire_check(&self) {
-        if let Some(index) = self.current {
-            let after = Arc::downgrade(&self.slots[index].vertices);
-            CHECKED
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .retain(|entry| !entry.after.ptr_eq(&after));
-        }
+    /// Only the last patch can certify drawable vertices with unchanged bone addresses.
+    pub(super) fn checked(&self, before: &Vertices, after: &Vertices) -> bool {
+        self.current
+            .is_some_and(|index| Arc::ptr_eq(&self.slots[index].vertices, after))
+            && self
+                .checked_base
+                .as_ref()
+                .is_some_and(|base| std::ptr::eq(base.as_ptr(), Arc::as_ptr(before)))
     }
 
     /// Only an array with no readers, including weak readers, may be written.
     fn acquire(&mut self, len: usize) -> usize {
-        self.retire_check();
+        self.checked_base = None;
         if let Some(index) = self.slots.iter_mut().position(|slot| {
             slot.vertices.len() == len && Arc::get_mut(&mut slot.vertices).is_some()
         }) {
@@ -151,15 +130,7 @@ impl UiVertexBuffers {
             }
         }
         self.current = Some(index);
-        if checked {
-            CHECKED
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .push(Checked {
-                    before: Arc::downgrade(previous),
-                    after: Arc::downgrade(&vertices),
-                });
-        }
+        self.checked_base = checked.then(|| Arc::downgrade(previous));
         Ok(vertices)
     }
 }
@@ -207,7 +178,12 @@ mod tests {
                     Ok::<_, ()>(fresh[index])
                 })
                 .unwrap();
-            assert!(checked(&current, &next));
+            assert!(buffers.checked(&current, &next));
+            assert!(!buffers.checked(&next, &current));
+            assert!(!UiVertexBuffers::default().checked(&current, &next));
+            if frame > 0 {
+                assert!(!buffers.checked(&held, &next));
+            }
             assert_eq!(&*next, fresh.as_slice());
             if frame >= 2 {
                 let bytes = (buffers.copied + written) * size_of::<UiRenderVertex>();
@@ -229,6 +205,6 @@ mod tests {
             .unwrap();
         assert_eq!(&*next, fresh.as_slice());
         Arc::make_mut(&mut next)[100].position[0] = f32::NAN;
-        assert!(!checked(&current, &next));
+        assert!(!buffers.checked(&current, &next));
     }
 }

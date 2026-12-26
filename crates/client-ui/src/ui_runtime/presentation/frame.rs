@@ -696,7 +696,7 @@ fn redraw_changed(
             input.textures = Arc::clone(textures);
             input.models = model_poses;
             input
-                .validate_update(previous)
+                .validate_update_with(previous, Some(buffers))
                 .map_err(render_adapter::UiRenderAdapterError::RenderInputRejected)
                 .map_err(UiPresentationError::Adapter)?;
             Redrawn::Changed(input)

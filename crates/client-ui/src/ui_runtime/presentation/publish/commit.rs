@@ -214,6 +214,16 @@ pub fn refresh_hud_frame(
 }
 
 impl UiPresentationRuntime {
+    /// Publishes a built frame with the vertex checks from this presentation.
+    pub fn publish_frame(
+        &self,
+        scene: &mut render_model::UiRenderScene,
+        input: UiRenderInput,
+        stats: &render_model::UiRenderStats,
+    ) -> Result<(), render_model::UiRenderReject> {
+        scene.publish_with(input, stats, Some(&self.publication.vertex_buffers))
+    }
+
     /// Returns the previous frame when only the revision would differ, so the
     /// renderer keeps its accepted publication and skips re-uploading.
     pub(in crate::ui_runtime::presentation) fn stabilize_revision(

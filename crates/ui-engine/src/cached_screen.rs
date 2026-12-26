@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use json_ui::{
     Animator, BindState, CachedLibrary, Catalog, CatalogLibrary, Context, DataSource, FormRender,
     LayoutCacheKey, ResolveCache, ResolvedControl, ViewState, bind_incremental, rebind,
-    render_bound_cached, render_bound_gated, resolve_with_limits,
+    render_bound_cached, render_bound_interactive, resolve_with_limits,
 };
 
 /// One screen's resolved tree per catalog and its last layout per model.
@@ -69,19 +69,19 @@ impl Laid {
         }
     }
 
-    /// Ungated screens bake the visible state into their draws and hit regions.
+    /// Gated draws can change without layout unless the state also changes hit regions.
     fn matches_view(&self, view: &ViewState, gated: bool) -> bool {
         self.render.same_layout(&self.view, view)
-            && (gated
-                || (self.view.hovered == view.hovered
-                    && self.view.pressed == view.pressed
-                    && self.view.focused == view.focused
-                    && self.view.focus_memory.held == view.focus_memory.held))
+            && ((self.view.hovered == view.hovered
+                && self.view.pressed == view.pressed
+                && self.view.focused == view.focused
+                && self.view.focus_memory.held == view.focus_memory.held)
+                || (gated && self.render.same_hit_state(&self.view, view)))
     }
 }
 
 impl CachedScreen {
-    /// For screens painted with a live view and neutral hit regions.
+    /// Gate visual state at paint time while keeping the current view's hit regions.
     pub fn gate_interaction(&mut self) {
         if !self.gated {
             self.gated = true;
@@ -312,7 +312,7 @@ impl CachedScreen {
             };
             self.passes += 1;
             let layout_screen = if self.gated {
-                render_bound_gated
+                render_bound_interactive
             } else {
                 render_bound_cached
             };
@@ -387,7 +387,7 @@ impl CachedScreen {
                 ..
             } = self.laid.take()?;
             let layout_screen = if self.gated {
-                render_bound_gated
+                render_bound_interactive
             } else {
                 render_bound_cached
             };
