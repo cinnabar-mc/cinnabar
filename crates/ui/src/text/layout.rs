@@ -11,6 +11,8 @@ use super::{
     parse::parse_bedrock_text_with_sources, shaping, units::Units,
 };
 
+mod marks;
+
 /// Shaping passes allowed while emergency wraps relocate join-run boundaries.
 const MAX_WRAP_SHAPING_PASSES: usize = 4;
 
@@ -55,6 +57,7 @@ pub(super) fn build_layout(
         x_64: 0,
         first_line_origin_64: 0,
         first_line_pen_end_64: 0,
+        anchor: None,
         ellipsized: false,
     };
     // Shaping resolves each letter's presentation form before glyph lookup.
@@ -89,9 +92,11 @@ struct WrapPoint {
 }
 
 /// A glyph's line extent and pen after it, plus the character it came from.
+/// `attach` is the source index of the base glyph a non-spacing mark overlays.
 #[derive(Clone, Copy)]
 struct Mark {
     source: usize,
+    attach: Option<usize>,
     min_64: i64,
     max_64: i64,
     pen_64: i64,
@@ -137,6 +142,8 @@ struct Lines<'a> {
     first_line_origin_64: i64,
     /// The first line's pen end after normalization, for an RTL caret start.
     first_line_pen_end_64: i64,
+    /// Index of the last non-mark glyph pushed, which following marks attach to.
+    anchor: Option<usize>,
     ellipsized: bool,
 }
 
@@ -279,6 +286,7 @@ impl Lines<'_> {
         });
         self.marks.push(Mark {
             source,
+            attach: None,
             min_64: candidate.min_64,
             max_64: candidate.max_64,
             pen_64: candidate.pen_end_64,
@@ -305,6 +313,11 @@ impl Lines<'_> {
                 self.x_64 = 0;
             }
         }
+        // Refind the base marks attach to among the surviving glyphs.
+        self.anchor = (self.line_start..len).rev().find(|&index| {
+            !marks::is_nonspacing_mark(self.glyphs[index].codepoint)
+                && self.marks[index].source != usize::MAX
+        });
     }
 
     /// Chop the word filling this line so it plus a `-` fits, keeping at least
@@ -352,6 +365,7 @@ impl Lines<'_> {
         self.min_64 = 0;
         self.max_64 = 0;
         self.x_64 = 0;
+        self.anchor = None;
         Ok(true)
     }
 
@@ -391,6 +405,7 @@ impl Lines<'_> {
         self.x_64 = 0;
         self.first_line_origin_64 = 0;
         self.first_line_pen_end_64 = 0;
+        self.anchor = None;
         self.ellipsized = false;
     }
 
@@ -434,6 +449,14 @@ impl Lines<'_> {
                 continue;
             };
             let glyph = self.glyph(codepoint, lookup, style)?;
+            let mark = marks::is_nonspacing_mark(codepoint);
+            if mark
+                && glyph.resolved != REPLACEMENT_CODEPOINT
+                && let Some(anchor) = self.anchor.filter(|&index| index >= self.line_start)
+            {
+                self.push_mark(glyph, style, anchor, source)?;
+                continue;
+            }
             let mut candidate = self.candidate(&glyph)?;
             if self.glyphs.len() > self.line_start && self.overflows(&candidate)? {
                 let point = space.take().filter(|point| point.glyphs > self.line_start);
@@ -493,6 +516,9 @@ impl Lines<'_> {
                 });
             }
             self.push(glyph, style, candidate, source)?;
+            if !mark {
+                self.anchor = Some(self.glyphs.len() - 1);
+            }
         }
         Ok(())
     }
@@ -581,6 +607,7 @@ impl Lines<'_> {
     /// Normalise the line's glyphs to start at zero and record its width.
     fn finish_line(&mut self) -> Result<(), TextError> {
         self.reorder_line()?;
+        self.attach_marks()?;
         let shift_64 = -self.min_64;
         if self.line == 0 {
             self.first_line_origin_64 = shift_64;

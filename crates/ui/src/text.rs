@@ -223,7 +223,8 @@ pub struct GlyphQuad {
     pub uv: [u16; 4],
     pub bounds_64: [i32; 4],
     /// The pen before and after this glyph's advance on its line, in output 1/64 pixels.
-    /// A space has an advance but little or no ink.
+    /// A space has an advance but little or no ink; a non-spacing mark's pen
+    /// is empty and its ink is centred on the base glyph it follows.
     pub pen_64: [i32; 2],
     pub line: u16,
     pub style: TextStyle,

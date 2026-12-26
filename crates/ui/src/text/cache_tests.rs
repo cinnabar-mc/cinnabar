@@ -51,6 +51,7 @@ fn arabic_font() -> CompiledFontCatalog {
         (' '..='~')
             .chain(['é', '…', '界', '\u{fffd}'])
             .chain(['ا', 'ب', 'ل'])
+            .chain(['\u{064b}', '\u{0301}'])
             .chain([
                 '\u{fe8d}', '\u{fe8e}', '\u{fe8f}', '\u{fe90}', '\u{fe91}', '\u{fe92}', '\u{fedd}',
                 '\u{fede}', '\u{fedf}', '\u{fee0}', '\u{fefb}', '\u{fefc}',
@@ -399,4 +400,31 @@ fn caret_stops_follow_the_visual_edges_of_rtl_text() {
     let at_end = layout.first_line_caret_x_64(4);
     assert!(at_start > at_split && at_split > at_end);
     assert_eq!(at_end, 0);
+}
+
+#[test]
+fn combining_marks_overlay_their_base_glyph() {
+    let font = arabic_font();
+    let mut cache = TextLayoutCache::new(0, 0);
+    // RTL: "بً" lays out visually as [tanwin, beh]; the mark takes no advance
+    // and its ink centres on the beh's, so the line is one glyph wide.
+    let marked = cache.layout(request("بً", &font)).unwrap();
+    let plain = cache.layout(request("ب", &font)).unwrap();
+    assert_eq!(marked.size_64()[0], plain.size_64()[0]);
+    assert_eq!(marked.glyphs().len(), 2);
+    let (mark, base) = (&marked.glyphs()[0], &marked.glyphs()[1]);
+    assert_eq!(mark.codepoint, '\u{064b}');
+    assert_eq!(mark.pen_64[0], mark.pen_64[1]);
+    assert_eq!(mark.bounds_64, base.bounds_64);
+    // LTR combining marks attach the same way.
+    let marked = cache.layout(request("a\u{301}", &font)).unwrap();
+    let plain = cache.layout(request("a", &font)).unwrap();
+    assert_eq!(marked.size_64()[0], plain.size_64()[0]);
+    let (base, mark) = (&marked.glyphs()[0], &marked.glyphs()[1]);
+    assert_eq!(mark.codepoint, '\u{0301}');
+    assert_eq!(mark.pen_64[0], mark.pen_64[1]);
+    assert_eq!(mark.bounds_64, base.bounds_64);
+    // A mark with no base on its line keeps its own advance.
+    let stray = cache.layout(request("\u{064b}a", &font)).unwrap();
+    assert!(stray.glyphs()[0].pen_64[0] < stray.glyphs()[0].pen_64[1]);
 }
