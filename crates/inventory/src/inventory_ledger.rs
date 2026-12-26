@@ -159,6 +159,7 @@ struct StorageWindow {
     /// Server-pushed window properties (furnace progress, brew time, ...).
     data: BTreeMap<i32, i32>,
     generation: u64,
+    open_sequence: Option<u64>,
     identity: Option<ContainerIdentity>,
     /// The container name of a chest-like block that requests must use instead of the level entity.
     block_container: Option<u8>,
@@ -814,6 +815,13 @@ impl PlayerInventoryLedger {
         let Some(storage) = self.storage.as_ref() else {
             return;
         };
+        // A lectern opens a reader without a container manager to acknowledge a close.
+        if storage.kind == protocol::WindowKind::Lectern {
+            self.controls.storage.desired_open = false;
+            self.controls.storage.confirmed = None;
+            self.close_storage();
+            return;
+        }
         if storage.closing {
             // A prior local close is already waiting out its admitted
             // predictions; further close gestures stay blocked.

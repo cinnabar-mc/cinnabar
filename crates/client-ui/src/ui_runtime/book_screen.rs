@@ -5,7 +5,7 @@ use semantic_input::KeyboardKey;
 
 use super::UiRuntime;
 use super::screen_state::{FieldKind, FieldLimit};
-/// Client packets held for the network flush; extras are dropped.
+/// Regular screen packets held for the network flush, excluding one reserved lectern exit.
 pub(super) const MAX_QUEUED_CLIENT_PACKETS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,11 @@ pub struct BookState {
     pub source: BookSource,
     pub pages: Vec<String>,
     baseline: Vec<String>,
+    /// Reuse parsed pages while the block actor is unchanged.
+    pub(super) lectern_nbt: Option<std::sync::Arc<world::NbtCompound>>,
+    pub(super) lectern_open_sequence: Option<u64>,
+    pub(super) lectern_tick: Option<u64>,
+    /// A lectern's left page may be beyond the last page of the book.
     pub page: usize,
     pub editable: bool,
     /// The title prompt shown before a book is signed.
@@ -39,12 +44,15 @@ impl BookState {
         title: String,
         author: String,
     ) -> Self {
-        if pages.is_empty() {
+        if pages.is_empty() && (editable || matches!(source, BookSource::Held(_))) {
             pages.push(String::new());
         }
         Self {
             source,
             baseline: pages.clone(),
+            lectern_nbt: None,
+            lectern_open_sequence: None,
+            lectern_tick: None,
             pages,
             page: 0,
             editable,
@@ -95,8 +103,15 @@ impl BookState {
         }
     }
 
-    /// Moves `delta` pages, staying inside the book; whether the page changed.
+    /// Moves one spread on a lectern or `delta` pages in a held book.
     pub fn turn(&mut self, delta: isize) -> bool {
+        if matches!(self.source, BookSource::Lectern(_)) {
+            return if delta > 0 {
+                self.next_spread()
+            } else {
+                delta < 0 && self.prev_spread()
+            };
+        }
         let target = self
             .page
             .saturating_add_signed(delta)
@@ -118,7 +133,14 @@ impl BookState {
 
     /// The first page of the two-page spread showing the current page.
     pub fn spread(&self) -> usize {
-        self.page - self.page % 2
+        // The renderer needs an exclusive end even for i32::MAX on 32-bit clients.
+        let page = self.page.min(usize::MAX - 2);
+        page - page % 2
+    }
+
+    /// The wire carries the low bytes of the spread index and the individual page count.
+    fn lectern_packet(&self, position: [i32; 3]) -> Packet {
+        protocol::lectern_update_packet((self.page / 2) as u8, self.pages.len() as u8, position)
     }
 
     /// Shows the next spread, starting a page there in a writable book; whether it moved.
@@ -136,8 +158,8 @@ impl BookState {
 
     /// Shows the previous spread; whether it moved.
     pub fn prev_spread(&mut self) -> bool {
-        let spread = self.spread();
-        self.page = spread.saturating_sub(2);
+        let spread = self.page / 2;
+        self.page = spread.saturating_sub(1) * 2;
         spread > 0
     }
 
@@ -340,9 +362,19 @@ impl UiRuntime {
         let Some(book) = self.session.screen.book.as_ref() else {
             return true;
         };
-        let BookSource::Held(slot) = book.source else {
-            self.session.screen.book = None;
-            return true;
+        let slot = match book.source {
+            BookSource::Held(slot) => slot,
+            BookSource::Lectern(position) => {
+                // Reserve one exit behind queued turns so a reopened reader cannot overtake it.
+                if self.session.client_packets.len() > MAX_QUEUED_CLIENT_PACKETS {
+                    return false;
+                }
+                self.session
+                    .client_packets
+                    .push_back(book.lectern_packet(position));
+                self.session.screen.book = None;
+                return true;
+            }
         };
         if !book.editable {
             self.session.screen.book = None;
@@ -430,12 +462,7 @@ impl UiRuntime {
         let BookSource::Lectern(position) = book.source else {
             return;
         };
-        let packet = protocol::lectern_update_packet(
-            u8::try_from(book.page).unwrap_or(u8::MAX),
-            u8::try_from(book.pages.len()).unwrap_or(u8::MAX),
-            position,
-        );
-        self.queue_client_packet(packet);
+        self.queue_client_packet(book.lectern_packet(position));
     }
 }
 

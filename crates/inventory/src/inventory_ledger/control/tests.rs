@@ -31,6 +31,39 @@ fn acknowledge_close(ledger: &mut PlayerInventoryLedger, window_id: i32, window_
 }
 
 #[test]
+fn the_open_sequence_follows_the_window_generation() {
+    let mut ledger = ledger_with_slot_zero();
+    ledger.apply_sequenced(&storage_open(7), 11);
+    ledger.apply_sequenced(&storage_open(7), 12);
+    assert_eq!(ledger.window_open_sequence(), Some(11));
+    ledger.apply_sequenced(&storage_open(8), 13);
+    assert_eq!(ledger.window_open_sequence(), Some(13));
+    ledger.request_storage_close();
+    assert_eq!(ledger.window_open_sequence(), None);
+}
+
+#[test]
+fn dismissing_a_lectern_needs_no_container_close_or_acknowledgement() {
+    let mut ledger = ledger_with_slot_zero();
+    ledger.apply(&InventoryEvent::Open(ContainerOpenEvent {
+        container: ContainerIdentity::window(7),
+        window_type: protocol::WINDOW_TYPE_LECTERN,
+        position: [0, 64, 0],
+        runtime_entity_id: -1,
+    }));
+    assert_eq!(ledger.window_kind(), Some(protocol::WindowKind::Lectern));
+    ledger.request_storage_close();
+    assert_eq!(ledger.window_kind(), None);
+    assert!(!ledger.storage_inventory_desired_open());
+    assert!(ledger.pending_batch().unwrap().is_none());
+    assert!(ledger.request_personal_open(901));
+    assert_eq!(
+        ledger.pending_batch().unwrap().unwrap().0,
+        protocol::open_inventory_packet(901).unwrap()
+    );
+}
+
+#[test]
 fn mounted_reply_finishes_the_request_without_a_personal_reset_close() {
     let mut ledger = ledger_with_slot_zero();
     assert!(ledger.request_personal_open(900));
