@@ -105,6 +105,52 @@ fn hidden_world_updates_repeat_and_a_shown_day_rollover_builds() {
     );
 }
 
+/// A panel can keep the day counter visible for placement or cover the HUD entirely.
+#[test]
+fn panel_visibility_controls_day_rollover_invalidation() {
+    use client_presentation::environment::WorldClock;
+
+    let mut world = super::fight_input::fight_world();
+    world
+        .resource_mut::<UiRuntimeResource>()
+        .apply_hud_rules(protocol::HudRules {
+            show_days_played: Some(true),
+            ..Default::default()
+        });
+    let prepare = |world: &mut World| {
+        world.run_system_cached(prepare_ui_runtime).unwrap();
+        world.increment_change_tick();
+        world
+            .resource_ref::<UiPresentationResource>()
+            .last_changed()
+    };
+    for (day, visible) in [(1, false), (2, true)] {
+        let mut panel = mod_ui::test_support::sample_panel();
+        panel.show_gameplay_hud = visible;
+        {
+            let mut presentation = world.resource_mut::<UiPresentationResource>();
+            let ui = presentation.mod_ui_mut();
+            ui.set_mod_panel(mod_ui::PanelUiOwner::Environment(0), Some(&panel))
+                .unwrap();
+            ui.set_mod_panel_open(true);
+            assert!(ui.mod_panel_open());
+        }
+        test_time::eventually("the panel settles", || {
+            prepare(&mut world) == prepare(&mut world)
+        });
+        let before = prepare(&mut world);
+        world.insert_resource(WorldClock::default().with_visual_time(day * world::TICKS_PER_DAY));
+        assert_eq!(prepare(&mut world) != before, visible);
+        assert_eq!(
+            world
+                .resource::<UiPresentationResource>()
+                .hud_frame()
+                .days_played,
+            Some(f64::from(day))
+        );
+    }
+}
+
 /// A hotbar change made while the window has no size, so preparation returns early, shows once
 /// the window can draw again.
 #[test]

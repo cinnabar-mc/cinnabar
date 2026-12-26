@@ -303,7 +303,10 @@ pub(crate) fn prepare_ui_runtime(
     let settings = Arc::clone(&settings_snapshot.0);
     let hide_hud = settings.value(SettingId::HideHud) != 0;
     let death_screen = menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death);
-    let gameplay_hud_enabled = !hide_hud && !death_screen;
+    let gameplay_hud_enabled = !hide_hud
+        && !death_screen
+        && (!presentation.mod_ui().mod_panel_open()
+            || presentation.mod_ui().mod_panel_shows_gameplay_hud());
     let show_custom_item_models = settings.value(SettingId::ShowCustomItemModels) != 0;
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_preview_equipment_assets(
@@ -388,8 +391,10 @@ pub(crate) fn prepare_ui_runtime(
         presentation.set_changed();
     }
     // The HUD doll keeps animating under an open screen, beside that screen's own doll.
-    let hud_doll =
-        requested && !hide_hud && presentation.loading_stage().is_none() && !menu_visible;
+    let hud_doll = requested
+        && gameplay_hud_enabled
+        && presentation.loading_stage().is_none()
+        && !menu_visible;
     let emote_preview = runtime
         .emotes()
         .playback()
@@ -540,6 +545,7 @@ pub(crate) fn prepare_ui_runtime(
     // position changes with every block walked, so it is sampled only while its line may show.
     let shows_position =
         runtime.gameplay_hud().show_coordinates() || presentation.hud_frame().holding_filled_map;
+    let world_text_visible = gameplay_hud_enabled && runtime.local_player_alive() != Some(false);
     let player_block = local_frame
         .snapshot()
         .filter(|_| shows_position)
@@ -593,7 +599,7 @@ pub(crate) fn prepare_ui_runtime(
         let frame = presentation.hud_frame_mut();
         let hotbar_cooldowns = hotbar_cooldowns.map(ui_screens::hud_renderers::drawn_cooldown);
         let mut changed = store(&mut frame.hotbar_cooldowns, hotbar_cooldowns);
-        changed |= store(&mut frame.player_block, player_block);
+        changed |= store(&mut frame.player_block, player_block) && world_text_visible;
         changed |= store(&mut frame.thunderstorm, weather.lightning_level() > 0.0)
             && runtime.local_sleeping();
         changed |= store(&mut frame.locator_view, locator_view);
@@ -604,7 +610,7 @@ pub(crate) fn prepare_ui_runtime(
         changed |= store(&mut frame.death_screen, death_screen);
         changed |= store(&mut frame.dimension, dimension);
         changed |= store(&mut frame.days_played, days_played)
-            && gameplay_hud_enabled
+            && world_text_visible
             && runtime.gameplay_hud().show_days_played();
         changed | store(&mut frame.hand_rig_active, hand_rig.hand_is_active())
     });

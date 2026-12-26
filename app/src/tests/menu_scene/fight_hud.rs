@@ -221,8 +221,9 @@ fn turning_through_physics_ticks_repeats_the_survival_hud() {
         .single(&world)
         .unwrap();
     let before = super::fight_input::ui_input_ticks(&world);
-    let mut previous = None;
-    let mut moved = false;
+    let mut previous = world.resource::<UiPresentationResource>().dial_frames();
+    let mut clock_moved = false;
+    let mut compass_moved = false;
     for step in 0..60 {
         let rotation = Quat::from_rotation_y(step as f32 * 0.1);
         world.get_mut::<Transform>(camera).unwrap().rotation = rotation;
@@ -235,9 +236,11 @@ fn turning_through_physics_ticks_repeats_the_survival_hud() {
         assert_eq!(frame(&mut world), UiPublication::Repeated, "frame {step}");
         assert_eq!(super::fight_input::ui_input_ticks(&world), before);
         let dials = world.resource::<UiPresentationResource>().dial_frames();
-        moved |= previous.replace(dials).is_some_and(|old| old != dials);
+        clock_moved |= previous.clock.is_some() && previous.clock != dials.clock;
+        compass_moved |= previous.compass.is_some() && previous.compass != dials.compass;
+        previous = dials;
     }
-    assert!(moved, "the needles must actually advance");
+    assert!(clock_moved && compass_moved, "both needles must advance");
     assert_eq!(
         world
             .resource::<UiPresentationResource>()
