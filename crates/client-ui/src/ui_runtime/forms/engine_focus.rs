@@ -6,6 +6,7 @@ use json_ui::{FocusDirection, FocusMove, HitKind, HitRegion, RectOut, ViewState}
 use protocol::ServerFormModel;
 use semantic_input::KeyboardKey;
 
+use super::engine_input::FORM_BUTTON_CLICK;
 use super::values::FormEngineState;
 use ui_engine::frame::EngineFrame;
 
@@ -25,6 +26,17 @@ fn visible(region: &HitRegion) -> bool {
     area.w > 0.0 && area.h > 0.0
 }
 
+/// Input panels can represent an indexed choice or just route input around the menu.
+fn menu_focus_target(region: &HitRegion) -> bool {
+    !matches!(region.kind, HitKind::Panel | HitKind::Modal)
+        || (region.collection_index.is_some()
+            && region
+                .input
+                .mappings
+                .iter()
+                .any(|mapping| mapping.to == FORM_BUTTON_CLICK))
+}
+
 /// Follows pointer focus and uses retained focus for the highlight off interactive controls.
 pub(super) fn follow_hover(
     view: &mut ViewState,
@@ -35,7 +47,8 @@ pub(super) fn follow_hover(
     let hovered_control = view
         .hovered
         .as_deref()
-        .and_then(|key| hits.iter().find(|region| region.key == key));
+        .and_then(|key| hits.iter().find(|region| region.key == key))
+        .filter(|region| !action_menu || menu_focus_target(region));
     let use_focus = view.hovered.is_none()
         || (action_menu
             && !hovered_control
@@ -52,8 +65,10 @@ pub(super) fn follow_hover(
     {
         Some(region.key.as_str())
     } else if needs_default {
-        json_ui::default_focus_where(hits, screen(hits).w, visible)
-            .map(|region| region.key.as_str())
+        json_ui::default_focus_where(hits, screen(hits).w, |region| {
+            menu_focus_target(region) && visible(region)
+        })
+        .map(|region| region.key.as_str())
     } else {
         focused
     };

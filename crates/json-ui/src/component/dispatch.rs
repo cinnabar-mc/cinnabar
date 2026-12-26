@@ -77,6 +77,26 @@ impl Dispatcher {
         view: &mut ViewState,
         input: ButtonInput<'_>,
     ) -> Dispatch {
+        self.dispatch_button(regions, view, input, false)
+    }
+
+    /// Deliver focused mappings only to the highlighted control when one is highlighted.
+    pub fn button_with_hover_focus(
+        &mut self,
+        regions: &[HitRegion],
+        view: &mut ViewState,
+        input: ButtonInput<'_>,
+    ) -> Dispatch {
+        self.dispatch_button(regions, view, input, true)
+    }
+
+    fn dispatch_button(
+        &mut self,
+        regions: &[HitRegion],
+        view: &mut ViewState,
+        input: ButtonInput<'_>,
+        hover_focus: bool,
+    ) -> Dispatch {
         if input.mode == InputMode::Touch && input.down {
             self.finish_touch(input.id);
         }
@@ -96,6 +116,11 @@ impl Dispatcher {
                 .enumerate()
                 .filter(|(_, mapping)| mapping.from == input.id)
                 .filter(|(_, mapping)| double == (mapping.kind == MappingType::DoublePressed))
+                .filter(|(_, mapping)| {
+                    !hover_focus
+                        || mapping.kind != MappingType::Focused
+                        || view.hovered.as_deref().is_none_or(|key| key == region.key)
+                })
                 .find(|(index, mapping)| self.eligible(region, *index, mapping, view, &input))
             else {
                 self.forget_edges(region, input.id);

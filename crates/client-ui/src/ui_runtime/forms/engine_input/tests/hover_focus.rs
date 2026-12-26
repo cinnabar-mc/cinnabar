@@ -45,17 +45,33 @@ fn restyled_highlight_presentation(restyle: impl FnOnce(&mut Value)) -> UiPresen
 
 #[test]
 fn action_menu_highlight_survives_hovering_the_input_backdrop() {
+    check_input_backdrop_highlight(false);
+}
+
+#[test]
+fn action_menu_highlight_survives_hovering_a_focusable_input_backdrop() {
+    check_input_backdrop_highlight(true);
+}
+
+fn check_input_backdrop_highlight(focus_enabled: bool) {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
     let mut presentation = restyled_highlight_presentation(|pack| {
         let menu = pack["main_screen_content"].take();
         pack["main_screen_content"] = json!({
-            "type": "input_panel", "size": ["100%", "100%"],
-            "button_mappings": [{
-                "from_button_id": "button.menu_select",
-                "to_button_id": "button.backdrop",
-                "mapping_type": "pressed"
-            }],
+            "type": "input_panel", "size": ["100%", "100%"], "focus_enabled": focus_enabled,
+            "button_mappings": [
+                {
+                    "from_button_id": "button.menu_select",
+                    "to_button_id": "button.backdrop",
+                    "mapping_type": "pressed"
+                },
+                {
+                    "from_button_id": "button.menu_cancel",
+                    "to_button_id": "button.menu_exit",
+                    "mapping_type": "focused"
+                }
+            ],
             "controls": [{"menu": menu}]
         });
     });
@@ -77,16 +93,17 @@ fn action_menu_highlight_survives_hovering_the_input_backdrop() {
         hit_test(&frame.hits, point).unwrap().pressed.as_deref(),
         Some("button.backdrop")
     );
-    assert!(
-        !frame
+    assert_eq!(
+        frame
             .hits
             .iter()
-            .any(|hit| hit.takes_focus() && hit.contains(point))
+            .any(|hit| hit.takes_focus() && hit.contains(point)),
+        focus_enabled
     );
     assert_eq!(first_paint, ["First highlighted", "Rest"]);
-    for now in [0.0, 0.1] {
+    let step = |runtime: &mut UiRuntime, now, typed| {
         drive(
-            &mut runtime,
+            runtime,
             &frame,
             EngineInput {
                 cursor: Some(cursor),
@@ -95,18 +112,23 @@ fn action_menu_highlight_survives_hovering_the_input_backdrop() {
                 touch: false,
                 pointer_edges: Vec::new(),
                 wheel: Vec::new(),
-                typed: Vec::new(),
+                typed,
                 press_shortcuts: Vec::new(),
                 menu_cancel: None,
                 now,
                 animator: None,
             },
         );
+    };
+    for now in [0.0, 0.1] {
+        step(&mut runtime, now, Vec::new());
         assert_eq!(
             draw(&mut presentation, &runtime),
             ["First highlighted", "Rest"]
         );
     }
+    step(&mut runtime, 0.2, vec![(KeyboardKey::Escape, None, false)]);
+    assert!(runtime.server_forms().active().is_none());
 }
 
 #[test]
@@ -182,6 +204,11 @@ fn action_menu_mouse_only_button_keeps_hover_and_click() {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
     let mut presentation = restyled_highlight_presentation(|pack| {
+        pack["focus_button"]["button_mappings"] = json!([{
+            "from_button_id": "button.menu_ok",
+            "to_button_id": "button.form_button_click",
+            "mapping_type": "focused"
+        }]);
         let second =
             &mut pack["main_screen_content"]["controls"][1]["second@server_form.focus_button"];
         second["focus_enabled"] = json!(false);
@@ -213,7 +240,7 @@ fn action_menu_mouse_only_button_keeps_hover_and_click() {
         frame.origin[1] + (second.rect.y + second.rect.h / 2.0) as f32 * frame.scale,
     )
     .unwrap();
-    let step = |runtime: &mut UiRuntime, cursor, pointer_edges, now| {
+    let step = |runtime: &mut UiRuntime, cursor, pointer_edges, typed, now| {
         drive(
             runtime,
             &frame,
@@ -224,7 +251,7 @@ fn action_menu_mouse_only_button_keeps_hover_and_click() {
                 touch: false,
                 pointer_edges,
                 wheel: Vec::new(),
-                typed: Vec::new(),
+                typed,
                 press_shortcuts: Vec::new(),
                 menu_cancel: None,
                 now,
@@ -237,7 +264,17 @@ fn action_menu_mouse_only_button_keeps_hover_and_click() {
         draw(&mut presentation, &runtime),
         ["Rest", "Second highlighted"]
     );
-    step(&mut runtime, Some(cursor), vec![], 0.0);
+    step(
+        &mut runtime,
+        Some(cursor),
+        vec![],
+        vec![(KeyboardKey::Enter, None, false)],
+        0.0,
+    );
+    assert!(
+        !runtime.server_forms().handoff_pending(),
+        "Enter submitted the unhighlighted Buy button"
+    );
     assert_eq!(
         draw(&mut presentation, &runtime),
         ["Rest", "Second highlighted"]
@@ -246,12 +283,12 @@ fn action_menu_mouse_only_button_keeps_hover_and_click() {
         runtime.server_forms().engine().view.focused.as_deref(),
         Some(first.key.as_str())
     );
-    step(&mut runtime, None, vec![], 0.1);
+    step(&mut runtime, None, vec![], vec![], 0.1);
     assert_eq!(
         draw(&mut presentation, &runtime),
         ["First highlighted", "Rest"]
     );
-    step(&mut runtime, Some(cursor), vec![true, false], 0.2);
+    step(&mut runtime, Some(cursor), vec![true, false], vec![], 0.2);
     let mut sent = Vec::new();
     super::super::super::flush_form_response(
         &mut runtime,

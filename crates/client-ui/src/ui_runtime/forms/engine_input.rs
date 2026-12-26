@@ -27,6 +27,8 @@ const MAX_UTF8_BYTES_PER_CHAR: usize = 4;
 const MAX_END_EVENTS: usize = 64;
 /// The input button a primary pointer press is.
 const SELECT: &str = "button.menu_select";
+const OK: &str = "button.menu_ok";
+pub(super) const FORM_BUTTON_CLICK: &str = "button.form_button_click";
 
 #[cfg(test)]
 mod idle_tests;
@@ -316,7 +318,7 @@ fn dispatch_frame(
             key,
             text.as_deref(),
             control,
-            input.now,
+            menu_mode.is_some_and(|mode| mode != InputMode::Touch),
             &mut PlatformClipboard,
         ));
     }
@@ -392,27 +394,6 @@ fn append_animation_ends(
             }));
         }
     }
-}
-
-/// One input button edge through the dispatcher.
-fn button(
-    engine: &mut FormEngineState,
-    frame: &EngineFrame,
-    id: &str,
-    down: bool,
-    point: Option<[f64; 2]>,
-    now: f64,
-) -> Dispatch {
-    let input = EngineButton {
-        id,
-        down,
-        point,
-        mode: InputMode::Mouse,
-        now,
-    };
-    engine
-        .dispatcher
-        .button(&frame.hits, &mut engine.view, input)
 }
 
 /// Dispatches a pointer edge with its original device, so touch controls activate on release.
@@ -492,7 +473,7 @@ fn keyboard<C: ChatClipboard>(
     key: KeyboardKey,
     text: Option<&str>,
     control: bool,
-    now: f64,
+    action_menu: bool,
     clipboard: &mut C,
 ) -> Vec<ScreenEvent> {
     let typed = editing(engine, frame)
@@ -509,7 +490,7 @@ fn keyboard<C: ChatClipboard>(
     }
     let id = match key {
         KeyboardKey::Escape => "button.menu_cancel",
-        KeyboardKey::Enter | KeyboardKey::NumpadEnter | KeyboardKey::Space => "button.menu_ok",
+        KeyboardKey::Enter | KeyboardKey::NumpadEnter | KeyboardKey::Space => OK,
         KeyboardKey::ArrowUp => "button.menu_up",
         KeyboardKey::ArrowDown => "button.menu_down",
         KeyboardKey::ArrowLeft => "button.menu_left",
@@ -520,10 +501,32 @@ fn keyboard<C: ChatClipboard>(
         }
         _ => return Vec::new(),
     };
-    let down = button(engine, frame, id, true, None, now);
+    let button = |engine: &mut FormEngineState, down| {
+        let input = EngineButton {
+            id,
+            down,
+            point: None,
+            mode: InputMode::Mouse,
+            now: engine.clock,
+        };
+        if action_menu
+            && id == OK
+            && engine.view.hovered.is_some()
+            && engine.view.hovered != engine.view.focused
+        {
+            engine
+                .dispatcher
+                .button_with_hover_focus(&frame.hits, &mut engine.view, input)
+        } else {
+            engine
+                .dispatcher
+                .button(&frame.hits, &mut engine.view, input)
+        }
+    };
+    let down = button(engine, true);
     let consumed = down.consumed;
     let mut events = down.events;
-    events.extend(button(engine, frame, id, false, None, now).events);
+    events.extend(button(engine, false).events);
     // Content subtrees omit the screen's global cancel mapping.
     if !consumed && key == KeyboardKey::Escape
         && let Some(target) = &frame.cancel_target
@@ -727,7 +730,7 @@ fn controller(
 fn mapped_action(model: &ServerFormModel, button: &ButtonEvent) -> Option<LocalFormAction> {
     let index = button.collection_index;
     match button.id.as_str() {
-        "button.form_button_click" => {
+        FORM_BUTTON_CLICK => {
             let index = index?;
             let ordinal = match model {
                 // Decorations share the collection; answers count buttons only.
