@@ -524,8 +524,13 @@ fn initial_actor_allocation_failure_leaves_the_app_running_without_actor_resourc
 #[test]
 fn initial_actor_allocation_failure_still_prepares_actor_pipelines() {
     use bevy::{
-        prelude::Msaa,
-        render::{render_resource::PipelineCache, renderer::RenderDevice},
+        math::{Mat4, UVec4},
+        prelude::{GlobalTransform, Msaa},
+        render::{
+            render_resource::PipelineCache,
+            renderer::RenderDevice,
+            view::{ExtractedView, RetainedViewEntity},
+        },
     };
     let mut app = app_with_noop_render_sub_app();
     app.add_plugins(ActorRenderPlugin);
@@ -548,7 +553,21 @@ fn initial_actor_allocation_failure_still_prepares_actor_pipelines() {
     world.insert_resource(bevy::ecs::error::FallbackErrorHandler(
         bevy::ecs::error::ignore,
     ));
-    world.spawn((Msaa::Off, crate::render_test_support::camera(false)));
+    let view = world.spawn_empty().id();
+    world.entity_mut(view).insert((
+        Msaa::Off,
+        crate::render_test_support::camera(false),
+        ExtractedView {
+            retained_view_entity: RetainedViewEntity::new(view.into(), None, 0),
+            clip_from_view: Mat4::IDENTITY,
+            world_from_view: GlobalTransform::IDENTITY,
+            clip_from_world: None,
+            target_format: render_scene::SCENE_COLOR_FORMAT,
+            viewport: UVec4::new(0, 0, 1, 1),
+            color_grading: Default::default(),
+            invert_culling: false,
+        },
+    ));
     world.run_schedule(Render);
     assert!(
         world
