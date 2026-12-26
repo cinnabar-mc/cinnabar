@@ -216,6 +216,28 @@ fn standalone_grounded_cube_shading_matches_the_public_bakers() {
             block,
             face,
         );
+        let positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
+        let quad = bake_quad_lighting(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            block,
+            face,
+            positions,
+        );
+        let quad_sampled = bake_quad_lighting_with_sampler(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &sampler,
+            block,
+            face,
+            positions,
+        );
+        assert_eq!(quad, direct);
+        assert_eq!(quad_sampled, sampled);
         let mesh = meshing::mesh_sub_chunk_in_neighbourhood_with_lighting(
             &classifier,
             &assets,

@@ -93,7 +93,8 @@ pub fn bake_quad_lighting(
 }
 
 /// Bakes one face sidecar from solved block/sky light and geometric AO.
-/// Uses the outward sampling plane for inset faces and retains corner AO for full faces.
+/// Full faces of emitting cubes skip corner AO. When a model shares the face, this
+/// bakes the model. Use [`bake_cube_face_lighting_with_sampler`] for the cube.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -116,14 +117,16 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         neighbourhood,
         sampler: light_sampler,
     };
-    bake_quad_with(
-        &inputs,
-        block,
-        face,
-        positions,
-        QuadLightingPath::Direct,
-        inputs.surface_emits(block),
-    )
+    let cell = inputs.contributors(block);
+    let emits = cell
+        .primary_network_value()
+        .is_some_and(|id| inputs.emits(id));
+    let path = if emits && cell.unique_cube_face(assets, face, positions) {
+        QuadLightingPath::Cube
+    } else {
+        QuadLightingPath::Direct
+    };
+    bake_quad_with(&inputs, block, face, positions, path, emits)
 }
 
 /// Bakes a face of the cell's primary terrain cube in the mesher's vertex order.

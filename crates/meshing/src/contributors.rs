@@ -100,6 +100,38 @@ impl ResolvedContributors {
         [self.primary, self.extra_model]
     }
 
+    /// A standalone quad has no contributor ID. A coincident model face keeps its authored AO.
+    pub(crate) fn unique_cube_face(
+        self,
+        assets: &RuntimeAssets,
+        face: Face,
+        positions: [[i16; 3]; 4],
+    ) -> bool {
+        let corners = crate::lighting::cube_face_positions(face);
+        let full_face =
+            |points: [[i16; 3]; 4]| corners.iter().all(|corner| points.contains(corner));
+        if self.geometry_entry().kind != VisualKind::Cube || !full_face(positions) {
+            return false;
+        }
+        let Some(entry) = self.extra_model else {
+            return true;
+        };
+        let Some(parts) =
+            assets::model_template_parts(assets.model_templates(), entry.model_template)
+        else {
+            return false;
+        };
+        let turn = |p| crate::overlays::turn_model_position(p, entry.variant & 3);
+        parts.iter().all(|template| {
+            let start = template.quad_start as usize;
+            let end = start.saturating_add(template.quad_count as usize);
+            assets
+                .model_quads()
+                .get(start..end)
+                .is_some_and(|quads| !quads.iter().any(|quad| full_face(quad.positions.map(turn))))
+        })
+    }
+
     pub(crate) const fn liquid_entry(self) -> Option<ResolvedPaletteEntry> {
         self.liquid
     }
