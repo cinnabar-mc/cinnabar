@@ -17,6 +17,7 @@ impl InstallLayout {
         let resource_root = files_dir.join("resources");
         let runtime_root = files_dir.join("run");
         Self {
+            installed: true,
             compiled_assets: resource_root.join("assets"),
             physics_registry: resource_root
                 .join("assets")

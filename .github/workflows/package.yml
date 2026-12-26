@@ -37,6 +37,7 @@ defaults:
 
 env:
   UPDATE_TRUSTED_KEYS: ${{ vars.UPDATE_TRUSTED_KEYS }}
+  CINNABAR_PACKAGED_BUILD: "1"
   # Cinnabar's Microsoft app registration; unset leaves account ownership checks out of the build.
   CINNABAR_MSA_CLIENT_ID: ${{ vars.CINNABAR_MSA_CLIENT_ID }}
   # The build cache saves target/; keep compiler intermediates there, not in the shared build-dir.
