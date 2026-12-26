@@ -158,34 +158,42 @@ impl<K: Copy + PartialEq> SceneStack<K> {
     /// then every draws-last scene. `frequent_only` is the per-frame pass that
     /// also skips menu and low-frequency scenes.
     pub fn visible(&self, frequent_only: bool) -> Vec<K> {
-        let count = self.scenes.len();
+        self.visible_keys(frequent_only).collect()
+    }
+
+    /// Whether the full paint pass includes this scene.
+    pub fn is_visible(&self, key: K) -> bool {
+        self.visible_keys(false).any(|visible| visible == key)
+    }
+
+    /// Applies the same paint policy to iteration and visibility queries.
+    fn visible_keys(&self, frequent_only: bool) -> impl Iterator<Item = K> + '_ {
         let highest = |test: fn(&ScreenSettings) -> bool| {
-            (1..count)
-                .rev()
-                .find(|&index| test(&self.scenes[index].settings))
-                .unwrap_or(0)
+            self.scenes
+                .iter()
+                .enumerate()
+                .skip(1)
+                .rfind(|(_, scene)| test(&scene.settings))
+                .map_or(0, |(index, _)| index)
         };
         let top = highest(|settings| !settings.force_render_below);
         let bottom = highest(|settings| !settings.render_game_behind);
-        let mut out = Vec::new();
-        for (start, draws_last) in [(bottom, false), (0, true)] {
-            for (index, scene) in self.scenes.iter().enumerate().skip(start) {
-                let settings = &scene.settings;
-                let hidden = index < top && settings.render_only_when_topmost;
-                let skip = if frequent_only {
-                    settings.is_showing_menu
-                        || settings.low_frequency_rendering
-                        || hidden
-                        || settings.screen_draws_last != draws_last
-                } else {
-                    hidden || settings.screen_draws_last != draws_last
-                };
-                if !skip {
-                    out.push(scene.key);
-                }
-            }
-        }
-        out
+        [(bottom, false), (0, true)]
+            .into_iter()
+            .flat_map(move |(start, draws_last)| {
+                self.scenes
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .filter_map(move |(index, scene)| {
+                        let settings = scene.settings;
+                        (settings.renders(index >= top)
+                            && settings.screen_draws_last == draws_last
+                            && !(frequent_only
+                                && (settings.is_showing_menu || settings.low_frequency_rendering)))
+                            .then_some(scene.key)
+                    })
+            })
     }
 
     /// Scenes an input event reaches, topmost first: down through scenes that

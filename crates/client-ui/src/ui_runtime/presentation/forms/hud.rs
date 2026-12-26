@@ -66,6 +66,15 @@ pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BT
 }
 
 impl UiPresentationRuntime {
+    /// Resolves the HUD's settings and controls under the same placement.
+    pub(super) fn hud_screen_context(&self, base: &json_ui::Context) -> json_ui::Context {
+        self.screens.hud.context(
+            base,
+            ui_screens::hud_placement::HudPlacement::from_settings(self.gameplay_settings())
+                .with_touch_hotbar(self.screens.touch.enabled()),
+        )
+    }
+
     /// Hides this frame's crosshair, painted as `nodes`, where the HUD just painted a pack
     /// cursor over it. `screen` is the window's size in logical pixels.
     pub(in super::super) fn hide_cancelled_crosshair(
@@ -113,13 +122,7 @@ impl UiPresentationRuntime {
             return Ok(true);
         }
         let hidden = self.screens.mod_ui.hidden_hud_elements();
-        let context = self.screens.hud.context(
-            renderer.context(),
-            ui_screens::hud_placement::HudPlacement::from_settings(
-                self.screens.chat.settings.options(),
-            )
-            .with_touch_hotbar(self.screens.touch.enabled()),
-        );
+        let context = self.hud_screen_context(renderer.context());
         let reference = if crosshair {
             Reference::HudCrosshairHudCrosshairScreen.as_str()
         } else {
