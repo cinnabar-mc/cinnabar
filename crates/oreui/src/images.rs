@@ -168,7 +168,7 @@ pub(crate) const EXTERNAL_LINK_ICON: &str =
     "assets/external-link@0.5x.icon-28016636e9d767b57dffe6e45fa749aa.png";
 /// Settings binding reset mask.
 pub(crate) const RESET_ICON: &str = "assets/reset@0.5x.icon-4fc2a8ff6f440b4d14293bb8e833a1bc.png";
-/// Sleep animations use a hashed name after this stable prefix.
+/// The artwork generator shares this prefix across sleep animations and stills.
 #[cfg(test)]
 pub(crate) const SLEEP_ANIMATION_PREFIX: &str = "assets/sleep_";
 
@@ -210,7 +210,7 @@ const REFERENCED_KEY_GROUPS: &[&[&str]] = &[
     &PLAY_TAB_IMAGES,
 ];
 
-/// Lists exact native artwork keys used by screens; hashed sleep names match the prefix above.
+/// Lists the artwork keys that screens reference directly.
 #[cfg(test)]
 pub(crate) fn referenced_keys() -> impl Iterator<Item = &'static str> {
     REFERENCED_KEY_GROUPS
