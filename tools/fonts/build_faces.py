@@ -63,12 +63,11 @@ TILES = (0x2500, 0x259F)
 ABOVE, BELOW = {230}, {202, 220}
 
 COPYRIGHT = (
-    "Copyright 2026 The Cinnabar Authors. Derived from Cinnangles Sans, which includes glyphs "
-    "from GNU Unifont, Copyright Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew Miller, "
-    "Johnnie Weaver, David Corbett, Nils Moskopp, Rebecca Bettencourt, et al."
+    "Copyright © 2026 The Cinnabar Authors. Includes glyphs from GNU Unifont. "
+    "Copyright © 1998-2025 Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew Miller, "
+    "Johnnie Weaver, David Corbett, Nils Moskopp, Rebecca Bettencourt, Ho-Seok Ee, et al."
 )
-LICENSE = "Provenance and licensing review pending; no license is asserted."
-
+LICENSE = "This Font Software is licensed under the SIL Open Font License, Version 1.1 (OFL-1.1)."
 
 
 def contours(glyphset, name):
@@ -592,21 +591,24 @@ def build(face, sans_path, out_dir):
         rev.setdefault(g, []).append(cp)
     order = f.getGlyphOrder()
 
-    new_cmap = dict(cmap)
-    for cp in cmap:
+    # Resolve capitals against the full source before dropping non-native ranges.
+    new_cmap = {cp: g for cp, g in cmap.items() if native_subset.native(cp)}
+    for cp in new_cmap:
         t = upper_target(cp, cmap)
         if t is not None:
             new_cmap[cp] = cmap[t]
     used = {order[0]} | set(new_cmap.values())
 
     # Accented capitals may borrow the mark of their lowercase, which caps faces drop.
-    lowers = {cmap.get(ord(chr(cp).lower())) for cp in cmap
+    lowers = {cmap.get(ord(chr(cp).lower())) for cp in new_cmap
               if chr(cp).isupper() and len(chr(cp).lower()) == 1
               and len(unicodedata.normalize("NFD", chr(cp))) > 1}
     src, latin = {}, set()
     for g in order:
+        if g not in used and g not in lowers:
+            continue
         gl = glyf[g]
-        if (g in used or g in lowers) and gl.numberOfContours > 0:
+        if gl.numberOfContours > 0 and hmtx[g][0] > 0:
             if all(x % (T * DESIGN) == 0 and y % (T * DESIGN) == 0 for x, y in gl.coordinates):
                 latin.add(g)
             src[g] = rasterize(contours(gs, g), hmtx[g][0] // T + 2)
@@ -664,6 +666,10 @@ def build(face, sans_path, out_dir):
         declared = next((value for cp in rev.get(g, ())
                          if (value := advance_units(face, chr(cp), UPEM)) is not None), None)
         adv = hmtx[g][0] if declared is None else declared
+        if not adv:
+            # Combining marks sit left of the origin, outside the bolding window.
+            glyphs[g], metrics[g] = glyf[g], hmtx[g]
+            continue
         if g not in done:
             if declared is None and g == cmap.get(0x20) and cfg["space"]:
                 adv = cfg["space"]
@@ -721,12 +727,13 @@ def build(face, sans_path, out_dir):
 
 
 def set_names(f, cfg):
-    """Set the derived family names and pending licensing notice."""
+    """Identify the family, upstream contributors and license in both name encodings."""
     name = f["name"]
     name.names = []
     full = cfg["family"] if cfg["style"] == "Regular" else f"{cfg['family']} {cfg['style']}"
     entries = {0: COPYRIGHT, 1: cfg["family"], 2: cfg["style"], 3: f"1.000;{cfg['ps']}",
-               4: full, 5: "Version 1.000", 6: cfg["ps"], 13: LICENSE}
+               4: cfg.get("full", full), 5: "Version 1.000", 6: cfg["ps"], 13: LICENSE,
+               14: "https://openfontlicense.org/open-font-license-official-text/"}
     for nid, text in entries.items():
         name.setName(text, nid, 3, 1, 0x409)
         name.setName(text, nid, 1, 0, 0)
@@ -790,35 +797,20 @@ def write_manifest(face, font_path, sans_path, out_path):
     Path(out_path).write_text(text + '\n  ]\n}\n')
 
 
-def preserve_reviewed_metadata(font_path, reviewed):
-    """Keep reviewed names and timestamps without changing any generated glyph or metric table."""
-    generated = TTFont(font_path, recalcTimestamp=False)
-    generated["name"] = reviewed["name"]
-    for field in ("created", "modified"):
-        setattr(generated["head"], field, getattr(reviewed["head"], field))
-    generated.save(font_path)
-    checked = TTFont(font_path, recalcTimestamp=False)
-    tags = (set(checked.keys()) | set(reviewed.keys())) - {"GlyphOrder"}
-    differences = [tag for tag in sorted(tags) if tag not in checked or tag not in reviewed
-                   or checked.getTableData(tag) != reviewed.getTableData(tag)]
-    if differences:
-        raise ValueError(f"regenerated tables differ from reviewed face: {differences}")
-
-
 def main():
     """Generate the requested faces and optional source manifests."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sans", required=True)
     ap.add_argument("--out", required=True, help="directory for the .ttf files")
     ap.add_argument("--manifests", help="directory for source manifests")
-    ap.add_argument("--reviewed", help="preserve and verify metadata from existing reviewed faces")
+    ap.add_argument("--reviewed", help="compare output bytes with existing reviewed faces")
     ap.add_argument("faces", nargs="*", default=[*FACES, "seven"])
     args = ap.parse_args()
     if unicodedata.unidata_version != "16.0.0":
         ap.error("regeneration requires Unicode 16.0.0 (Python 3.14) for the pinned caps mappings")
     for face in args.faces:
         cfg = SEVEN if face == "seven" else FACES[face]
-        reviewed = TTFont(Path(args.reviewed) / cfg["file"], recalcTimestamp=False) if args.reviewed else None
+        reviewed = (Path(args.reviewed) / cfg["file"]).read_bytes() if args.reviewed else None
         if face == "seven":
             path = build_seven(args.sans, args.out)
             print(f"seven: {path} bytes={path.stat().st_size}")
@@ -829,7 +821,8 @@ def main():
         design_faces.apply_design(face, path, outline)
         native_subset.subset_native(path)
         if reviewed is not None:
-            preserve_reviewed_metadata(path, reviewed)
+            if path.read_bytes() != reviewed:
+                raise ValueError(f"{face}: regenerated font differs from reviewed face")
             print(f"{face}: every table matches the reviewed face")
         if args.manifests:
             stem = (SEVEN if face == "seven" else FACES[face])["file"].removesuffix(".ttf").removeprefix("Cinnangles").lower()

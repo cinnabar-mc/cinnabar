@@ -143,11 +143,16 @@ SOFTWARE.
 
 ## Cinnangles fonts
 
-The client ships `assets/fonts/CinnanglesSans.ttf`, `CinnanglesTen.ttf`,
-`CinnanglesSeven.ttf`, `CinnanglesFive.ttf` and `CinnanglesFive-Bold.ttf`.
-Ten, Seven, Five and Five Bold are derived from Cinnangles Sans; their source
-manifests pin the exact Sans input. Sans provenance and licensing review is pending.
-No license is asserted here for these faces.
+Cinnangles Sans, Ten, Seven, Five and Five Bold in `assets/fonts/` are distributed
+under the [SIL Open Font License 1.1](assets/licenses/Unifont-OFL-1.1.txt).
+
+- Original pixel art and modifications © 2026 The Cinnabar Authors.
+- [GNU Unifont 16.0.04](https://unifoundry.com/pub/unifont/unifont-16.0.04/font-builds/unifont-16.0.04.otf)
+  Copyright © 1998-2025 Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew Miller,
+  Johnnie Weaver, David Corbett, Nils Moskopp, Rebecca Bettencourt, Ho-Seok Ee, et al.
+
+The [font generator](tools/fonts/README.md) combines original letterforms with
+rescaled Unifont fallback outlines. Each derived face pins its Sans input.
 
 ## DirectX Shader Compiler
 
@@ -616,7 +621,7 @@ Authored native panels may select Inter with `font_type: "mod_panel_sans"`.
 
 JSON-UI labels with `font_type: "smooth"` select this face; Bedrock's smooth
 font is Noto Sans. The pin lives in `assets/noto-sans-source.json`.
-The cosmetic regression geometry and textures in `crates/render-model/src/hats/` are original Cinnabar artwork, distributed under the repository license. Editable projects and production catalog assets are maintained in cinnabar-mc/cinnabar-api.
+The cosmetic regression geometry and textures in `crates/render-model/src/hats/` are original Cinnabar artwork, distributed under the repository license. Editable projects and production catalog assets are maintained in cinnabar-mc/cinnabar-cosmetics.
 
 ## pp-rs shader preprocessor
 

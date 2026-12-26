@@ -45,7 +45,7 @@ MARKS = {"ten": TEN_MARKS, "seven": SEVEN_MARKS, "five": FIVE_MARKS, "five-bold"
 COMBINING = {
     0x300: "grave", 0x301: "acute", 0x302: "circumflex", 0x303: "tilde", 0x304: "macron",
     0x306: "breve", 0x307: "dot", 0x308: "diaeresis", 0x30A: "ring", 0x30B: "dacute",
-    0x30C: "caron", 0x326: "comma", 0x327: "cedilla", 0x328: "ogonek",
+    0x30C: "caron", 0x311: "inverted_breve", 0x326: "comma", 0x327: "cedilla", 0x328: "ogonek",
 }
 BELOW = {"comma", "cedilla", "ogonek"}
 SPACING_MARKS = {"¨": ["diaeresis"], "¯": ["macron"], "´": ["acute"],

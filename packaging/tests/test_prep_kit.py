@@ -84,7 +84,7 @@ class PrepKitTests(unittest.TestCase):
         )
 
     def test_shared_notices_match_sources_and_are_required_in_each_installer(self):
-        """Keep the pinned codec's license and source notices together in every payload."""
+        """Keep licenses and source notices together in every payload."""
         codec = json.loads((ROOT / "assets/bedrock-target.json").read_text())["codec_crate"]
         vendor = ROOT / "crates/protocol/vendor" / codec
         resources = self.temp / "resources"
@@ -93,7 +93,7 @@ class PrepKitTests(unittest.TestCase):
         expected = {"assets/THIRD_PARTY_NOTICES.md": ROOT / "THIRD_PARTY_NOTICES.md"}
         for name in ("LICENSE-MIT", "NOTICE"):
             expected[f"licenses/{codec}/{name}"] = vendor / name
-        for name in ("bevy-MIT.txt", "wgpu-MIT.txt"):
+        for name in ("bevy-MIT.txt", "wgpu-MIT.txt", "Unifont-OFL-1.1.txt"):
             expected[f"licenses/{name}"] = ROOT / "assets/licenses" / name
         for path, source in expected.items():
             self.assertEqual((resources / path).read_bytes(), source.read_bytes(), path)

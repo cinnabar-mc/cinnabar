@@ -62,6 +62,8 @@ if [[ -n "$font" ]]; then
         --source-manifest "$repo/assets/cinnangles-sans-source.json" \
         --out "$scratch/cinnangles-sans.mcbefont" --report "$scratch/report.json"
     cp "$scratch/cinnangles-sans.mcbefont" "$out/cinnangles-sans.mcbefont"
+    mkdir -p "$out/licenses"
+    cp "$repo/assets/licenses/Unifont-OFL-1.1.txt" "$repo/THIRD_PARTY_NOTICES.md" "$out/licenses/"
 fi
 
 bash "$here/check-site.sh" "$out"
