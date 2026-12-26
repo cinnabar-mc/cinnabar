@@ -18,7 +18,8 @@ use bevy::{
     },
 };
 use render_scene::{
-    CameraMotionBlur, ModRenderScene, SCENE_COLOR_FORMAT, shaderpack::ShaderPackRendering,
+    CameraMotionBlur, ModRenderScene, SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT,
+    shaderpack::ShaderPackRendering,
 };
 
 #[derive(Default)]
@@ -70,59 +71,119 @@ impl SceneTarget {
     }
 }
 
-/// Metal drawables are BGRA and FIFO may be framebuffer-only. GL lacks surface view formats.
-fn compatible(backend: wgpu::Backend, flags: wgpu::DownlevelFlags) -> bool {
-    matches!(
-        backend,
-        wgpu::Backend::Vulkan | wgpu::Backend::Dx12 | wgpu::Backend::BrowserWebGpu
-    ) && flags
+/// The pair each backend may expose. Metal additionally requires a live mailbox.
+fn surface_format(backend: wgpu::Backend, flags: wgpu::DownlevelFlags) -> Option<TextureFormat> {
+    if !flags
         .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS | wgpu::DownlevelFlags::VIEW_FORMATS)
+    {
+        return None;
+    }
+    match backend {
+        wgpu::Backend::Metal => Some(SCENE_BGRA_FORMAT),
+        wgpu::Backend::Vulkan | wgpu::Backend::Dx12 | wgpu::Backend::BrowserWebGpu => {
+            Some(SCENE_COLOR_FORMAT)
+        }
+        _ => None,
+    }
 }
 
-/// Bevy configures the sRGB view of a UNORM surface, but not the reverse. Only select a
-/// supported SDR pair before the first acquisition, without adding swap-chain usages.
+#[cfg(any(test, target_os = "macos"))]
+/// Immediate can fall back to direct drawables when the asynchronous pool fails to start.
+fn mailbox(mode: wgpu::PresentMode, framebuffer_only: bool) -> bool {
+    matches!(
+        mode,
+        wgpu::PresentMode::Immediate | wgpu::PresentMode::Mailbox
+    ) && !framebuffer_only
+}
+
+/// With render-only usage, the Metal backend clears framebufferOnly only for its pool.
+fn has_mailbox(surface: &wgpu::Surface<'_>, mode: wgpu::PresentMode) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: Read the configured layer under the HAL lock without retaining or mutating it.
+        unsafe { surface.as_hal::<wgpu::hal::api::Metal>() }
+            .is_some_and(|metal| mailbox(mode, metal.render_layer().lock().framebufferOnly()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (surface, mode);
+        false
+    }
+}
+
+/// Bevy adds the sRGB view when configured with UNORM. Mode changes retain the previous
+/// format, so restore native sRGB before Bevy acquires any framebuffer-only drawable.
 pub(super) fn configure_surface(
-    mut windows: Query<(&ExtractedWindow, &mut SurfaceData), Added<SurfaceData>>,
+    mut windows: Query<(&ExtractedWindow, &mut SurfaceData)>,
     adapter: Option<Res<RenderAdapter>>,
     info: Option<Res<RenderAdapterInfo>>,
     device: Res<RenderDevice>,
+    #[cfg(target_os = "macos")] _main: bevy::ecs::system::NonSendMarker,
 ) {
     let (Some(adapter), Some(info)) = (adapter, info) else {
         return;
     };
     for (window, mut data) in &mut windows {
         let config = data.configuration();
-        let raw = SCENE_COLOR_FORMAT.remove_srgb_suffix();
-        if window.swap_chain_texture.is_some()
-            || !matches!(
-                config.format,
-                TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb
-            )
+        let metal = info.backend == wgpu::Backend::Metal;
+        if !(data.is_added() || metal)
+            || window.swap_chain_texture.is_some()
+            || !window.is_drawable(device.limits().max_texture_dimension_2d)
             || config.usage != TextureUsages::RENDER_ATTACHMENT
             || config.color_space != wgpu::SurfaceColorSpace::Auto
-            || !compatible(info.backend, adapter.get_downlevel_capabilities().flags)
         {
             continue;
         }
         let Some(surface) = data.surface() else {
             continue;
         };
-        let caps = surface.get_capabilities(&adapter);
-        if caps.usages.contains(config.usage)
-            && caps.formats.contains(&raw)
-            && caps
-                .color_spaces(raw)
-                .contains(wgpu::SurfaceColorSpaces::SRGB)
-        {
+        let mode = config.present_mode;
+        if metal && !has_mailbox(surface, mode) {
+            if config.format == SCENE_BGRA_FORMAT.remove_srgb_suffix() {
+                data.set_format(&device, SCENE_BGRA_FORMAT, wgpu::SurfaceColorSpace::Auto);
+            }
+            continue;
+        }
+        let Some(format) = surface_format(info.backend, adapter.get_downlevel_capabilities().flags)
+        else {
+            continue;
+        };
+        let raw = format.remove_srgb_suffix();
+        if config.format != raw {
+            if !matches!(config.format, SCENE_COLOR_FORMAT | SCENE_BGRA_FORMAT) {
+                continue;
+            }
+            let caps = surface.get_capabilities(&adapter);
+            if !caps.usages.contains(config.usage)
+                || !caps.formats.contains(&raw)
+                || !caps
+                    .color_spaces(raw)
+                    .contains(wgpu::SurfaceColorSpaces::SRGB)
+            {
+                continue;
+            }
             data.set_format(&device, raw, wgpu::SurfaceColorSpace::Auto);
+            // Reconfiguring recreates the pool and can itself fail back to a drawable.
+            if metal
+                && data
+                    .surface()
+                    .is_none_or(|surface| !has_mailbox(surface, mode))
+            {
+                data.set_format(&device, SCENE_BGRA_FORMAT, wgpu::SurfaceColorSpace::Auto);
+            }
         }
     }
 }
 
-/// The raw view is legal by construction only when UNORM is the actual acquired format.
-fn output_pair(format: TextureFormat, view: Option<TextureFormat>, usage: TextureUsages) -> bool {
-    format == SCENE_COLOR_FORMAT.remove_srgb_suffix()
-        && view == Some(SCENE_COLOR_FORMAT)
+/// The raw view is legal only when UNORM is the actual acquired format.
+pub(super) fn output_pair(
+    scene: TextureFormat,
+    format: TextureFormat,
+    view: Option<TextureFormat>,
+    usage: TextureUsages,
+) -> bool {
+    format == scene.remove_srgb_suffix()
+        && view == Some(scene)
         && usage.contains(TextureUsages::RENDER_ATTACHMENT)
         && !usage.contains(TextureUsages::TRANSIENT_ATTACHMENT)
 }
@@ -135,9 +196,13 @@ fn mod_consumers(world: &World) -> bool {
 }
 
 /// Excludes any pass that samples the resolved scene or needs its own colour transform.
-fn direct_view(world: &World, view: Entity, samples: u32) -> bool {
+fn direct_view(world: &World, view: Entity, samples: u32, format: TextureFormat) -> bool {
     matches!(samples, 1 | 2)
-        && (samples == 1 || world.contains_resource::<resolve_lut::ResolveLut>())
+        && (samples == 1
+            || world
+                .get_resource::<resolve_lut::ResolveLut>()
+                .and_then(|lut| lut.get(format))
+                .is_some())
         && nodes::plain_output(world, view)
         && ResolvedCompositingSpace::space(world.get(view)).is_none_or(|space| space.is_linear())
         && world.get::<Smaa>(view).is_none()
@@ -147,7 +212,7 @@ fn direct_view(world: &World, view: Entity, samples: u32) -> bool {
             .get_resource::<render_scene::ScreenOverlayScene>()
             .is_none_or(|overlay| overlay.layers.is_empty())
         && !mod_consumers(world)
-        && crate::hand_rig_render::node::permits_direct(world, samples)
+        && crate::hand_rig_render::node::permits_direct(world, samples, format)
 }
 
 /// Both the camera and the acquired texture must still match the prepared full-size scene.
@@ -161,7 +226,6 @@ fn direct_output(
     if !matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
         || camera.viewport.is_some()
         || matches!(camera.clear_color, ClearColorConfig::None)
-        || scene.format() != SCENE_COLOR_FORMAT
         || !world.contains_resource::<crate::chunk::transparent::gamma_pass::TransparentInstalled>()
         || world.get::<ViewUpscalingPipeline>(view).is_none()
     {
@@ -171,20 +235,21 @@ fn direct_output(
     let output = target.out_texture()?;
     let texture = output.texture();
     if !output_pair(
+        scene.format(),
         texture.format(),
         target.out_texture_view_format(),
         texture.usage(),
     ) || texture.size() != scene.texture.size()
         || texture.sample_count() != 1
         || texture.mip_level_count() != 1
-        || !compatible(
+        || surface_format(
             world.get_resource::<RenderAdapterInfo>()?.backend,
             world
                 .get_resource::<RenderAdapter>()?
                 .get_downlevel_capabilities()
                 .flags,
-        )
-        || !direct_view(world, view, scene.texture.sample_count())
+        ) != Some(scene.format())
+        || !direct_view(world, view, scene.texture.sample_count(), scene.format())
     {
         return None;
     }

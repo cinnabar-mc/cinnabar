@@ -229,10 +229,30 @@ fn resolve_collision(
     let min = std::array::from_fn(|i| ((start[i].min(end[i]) - reach) as f32).next_down());
     let max = std::array::from_fn(|i| ((start[i].max(end[i]) + reach) as f32).next_up());
     world.sweep_boxes(min, max, boxes);
-    let boxes = boxes.as_slice();
-    if boxes.is_empty() {
-        return None;
+    match boxes.as_slice() {
+        [] => None,
+        [b] => resolve_contacts(
+            particle,
+            start,
+            end,
+            radius,
+            restitution,
+            std::iter::once(b),
+        ),
+        many => resolve_contacts(particle, start, end, radius, restitution, many.iter()),
     }
+}
+
+/// A single contact uses the same clipping arithmetic without a variable-length inner loop.
+#[inline]
+fn resolve_contacts<'a>(
+    particle: &mut Particle,
+    start: [f64; 3],
+    end: [f64; 3],
+    radius: f32,
+    restitution: f32,
+    boxes: impl ExactSizeIterator<Item = &'a [f32; 6]> + Clone,
+) -> Option<f32> {
     let mut current = start;
     let mut impact: Option<f32> = None;
     for [axis, u, v] in [[1, 0, 2], [0, 1, 2], [2, 0, 1]] {
@@ -242,7 +262,7 @@ fn resolve_collision(
             continue;
         }
         let mut limit = target;
-        for b in boxes {
+        for b in boxes.clone() {
             if !overlaps(b, u, current, radius) || !overlaps(b, v, current, radius) {
                 continue;
             }
@@ -268,9 +288,10 @@ fn resolve_collision(
             let speed = particle.vel[axis].abs();
             impact = Some(impact.map_or(speed, |best| best.max(speed)));
             particle.vel[axis] = -particle.vel[axis] * restitution;
-            // No other axis can overlap the only box once Y lies on its face.
-            if axis == 1 && boxes.len() == 1 && end.iter().all(|v| v.is_finite()) {
-                current = [end[0], limit, end[2]];
+            // No remaining axis can overlap the only box after reaching its face.
+            if boxes.len() == 1 && end.iter().all(|v| v.is_finite()) {
+                current = end;
+                current[axis] = limit;
                 break;
             }
         }
@@ -584,6 +605,37 @@ mod tests {
         }
         fn fluid(&self, _block: [i32; 3]) -> Fluid {
             Fluid::None
+        }
+    }
+
+    /// Repeating the only box must give the same impacts, signed zeros and position remainders.
+    #[test]
+    fn single_contacts_match_the_ordered_loop() {
+        let b = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let positions = [-0.5_f32, -0.1, 0.5, 1.1, 1.5];
+        for x in positions {
+            for y in positions {
+                for z in positions {
+                    let start = [x, y, z].map(f64::from);
+                    for target in [[0.5; 3], [1.25, -0.25, 1.25], [-0.25, 1.25, -0.25]] {
+                        let run = |single| {
+                            let mut p = Particle::new(target, [-0.0, -1.25, 2.0], 1.0, Vec::new());
+                            p.remainder = [1e-9, -1e-9, -0.0];
+                            let end = exact(p.pos, p.remainder);
+                            let impact = if single {
+                                resolve_contacts(&mut p, start, end, 0.1, 0.6, std::iter::once(&b))
+                            } else {
+                                resolve_contacts(&mut p, start, end, 0.1, 0.6, [b, b].iter())
+                            };
+                            (
+                                impact.map(f32::to_bits),
+                                [p.pos, p.remainder, p.vel].map(|v| v.map(f32::to_bits)),
+                            )
+                        };
+                        assert_eq!(run(true), run(false), "{start:?} to {target:?}");
+                    }
+                }
+            }
         }
     }
 

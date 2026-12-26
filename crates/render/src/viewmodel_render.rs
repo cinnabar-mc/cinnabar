@@ -130,11 +130,11 @@ impl crate::pipeline_warmup::PrewarmPipelines for HandGpu {
     ) -> Result<(), BevyError> {
         let layout = &self.layout;
         let samples = view.msaa.samples();
-        let id = memoized_hand_pipeline(&mut self.pipeline_variants, samples, view.hdr, || {
+        let id = memoized_hand_pipeline(&mut self.pipeline_variants, samples, view.format, || {
             cache.queue_render_pipeline(specialized_hand_pipeline(
                 layout.clone(),
                 samples,
-                view.hdr,
+                view.format,
             ))
         })
         .ok_or("unsupported hand pipeline sample count")?;

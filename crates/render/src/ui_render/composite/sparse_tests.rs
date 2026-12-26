@@ -48,6 +48,15 @@ fn zero_occupancy_skips_the_draw_only_for_supported_extents() {
 
 #[test]
 fn empty_hud_reuses_the_acquired_texture_without_a_pipeline() {
+    for format in render_scene::SCENE_FORMATS
+        .into_iter()
+        .filter(TextureFormat::is_srgb)
+    {
+        check_empty_hud(format);
+    }
+}
+
+fn check_empty_hud(format: TextureFormat) {
     let mut world = super::super::super::ordered_command_tests::binding_world();
     let device = world.resource::<RenderDevice>();
     let size = Extent3d {
@@ -56,7 +65,6 @@ fn empty_hud_reuses_the_acquired_texture_without_a_pipeline() {
         depth_or_array_layers: 1,
     };
     let retained = retained_layer(device, size).unwrap();
-    let format = render_scene::SCENE_COLOR_FORMAT;
     let output = device.create_texture(&TextureDescriptor {
         label: None,
         size,
@@ -85,16 +93,29 @@ fn empty_hud_reuses_the_acquired_texture_without_a_pipeline() {
 /// The final one-pixel cell must blend once, with all unoccupied pixels left intact.
 #[test]
 fn occupied_tiles_blend_encoded_premultiplied_bytes_at_partial_edges() {
-    use wgpu::util::DeviceExt;
     let Some(gpu) = crate::gpu_snapshot::Gpu::for_fixture("occupied HUD tile blend") else {
         return;
     };
+    for format in render_scene::SCENE_FORMATS
+        .into_iter()
+        .filter(TextureFormat::is_srgb)
+    {
+        check_occupied_tiles(&gpu, format.remove_srgb_suffix());
+    }
+}
+
+fn check_occupied_tiles(gpu: &crate::gpu_snapshot::Gpu, format: TextureFormat) {
+    use wgpu::util::DeviceExt;
     let size = Extent3d {
         width: 193,
         height: 65,
         depth_or_array_layers: 1,
     };
-    let texture = |color: [u8; 4], usage| {
+    let texture = |mut color: [u8; 4], usage, format| {
+        if format == TextureFormat::Bgra8Unorm {
+            color.swap(0, 2);
+        }
+
         gpu.device.create_texture_with_data(
             &gpu.queue,
             &TextureDescriptor {
@@ -103,7 +124,7 @@ fn occupied_tiles_blend_encoded_premultiplied_bytes_at_partial_edges() {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: UI_LAYER_FORMAT,
+                format,
                 usage,
                 view_formats: &[],
             },
@@ -115,16 +136,21 @@ fn occupied_tiles_blend_encoded_premultiplied_bytes_at_partial_edges() {
     let output = texture(
         background,
         TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        format,
     );
     let raw = output.create_view(&default());
-    let hud = texture([40, 20, 90, 170], TextureUsages::TEXTURE_BINDING);
+    let hud = texture(
+        [40, 20, 90, 170],
+        TextureUsages::TEXTURE_BINDING,
+        UI_LAYER_FORMAT,
+    );
     let layer = hud.create_view(&default());
     let mut tiles = UiTiles::EMPTY;
     tiles.mark(UiScissor::new(0, 0, 1, 1));
     tiles.mark(UiScissor::new(192, 64, 1, 1));
     let instances = tiles.sparse_instances([size.width, size.height]).unwrap();
     let mask = gpu.words(bytemuck::cast_slice(tiles.bytes()), BufferUsages::UNIFORM);
-    let descriptor = tile_pipeline(BindGroupLayoutDescriptor::new("HUD", &[]));
+    let descriptor = tile_pipeline(BindGroupLayoutDescriptor::new("HUD", &[]), format);
     let fragment = descriptor.fragment.unwrap();
     let module = gpu
         .device

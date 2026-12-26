@@ -628,7 +628,7 @@ fn item_pipeline_descriptor(layout: BindGroupLayoutDescriptor) -> RenderPipeline
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct ItemPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     cull_back: bool,
     invert_culling: bool,
 }
@@ -652,11 +652,7 @@ impl Specializer<RenderPipeline> for ItemPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -750,7 +746,7 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
         return;
     }
     let draw_function = params.draw_functions.read().id::<DrawItemCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa, jitter) in &params.views {
+    for (view_entity, main_entity, view, _, msaa, jitter) in &params.views {
         let Some(phase) = params.phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -758,7 +754,7 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
             &params.pipeline_cache,
             ItemPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
                 cull_back: false,
                 invert_culling: view.invert_culling,
             },
@@ -770,7 +766,7 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
             &params.pipeline_cache,
             ItemPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
                 cull_back: closed_item_culling(*msaa),
                 invert_culling: view.invert_culling,
             },
@@ -930,7 +926,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ItemPipeline {
                     cache,
                     ItemPipelineKey {
                         msaa: view.msaa,
-                        hdr: view.hdr,
+                        format: view.format,
                         cull_back,
                         invert_culling,
                     },

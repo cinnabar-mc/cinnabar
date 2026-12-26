@@ -291,16 +291,27 @@ impl SceneTarget {
 pub(crate) fn install(app: &mut App) {
     use bevy::render::{
         renderer::{RenderGraph, RenderGraphSystems},
-        view::window::{create_surfaces, prepare_windows},
+        view::window::{create_surfaces, need_surface_configuration, prepare_windows},
     };
     app.add_systems(Last, admit_copy_destination);
     install_formats(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .add_systems(
             Render,
-            frame::configure_surface
-                .after(create_surfaces)
-                .before(prepare_windows),
+            (
+                need_surface_configuration
+                    .pipe(
+                        |In(needed), mut pending: ResMut<SurfaceConfigurationPending>| {
+                            pending.0 = needed
+                        },
+                    )
+                    .after(RenderSystems::ExtractCommands)
+                    .before(create_surfaces),
+                frame::configure_surface
+                    .run_if(resource_equals(SurfaceConfigurationPending(true)))
+                    .after(create_surfaces)
+                    .before(prepare_windows),
+            ),
         )
         .add_systems(
             RenderGraph,
@@ -315,24 +326,27 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(bevy::render::RenderStartup, resolve_lut::init);
 }
 
-#[derive(Resource)]
-struct SceneFormatsInstalled;
+/// Bevy clears the resize and recovery conditions before we can inspect the new Metal pool.
+#[derive(Resource, Default, PartialEq)]
+struct SurfaceConfigurationPending(bool);
 
 /// Gives every custom renderer the same scene formats, even without retained terrain attachments.
 pub(crate) fn install_formats(render_app: &mut SubApp) {
     if render_app
         .world()
-        .contains_resource::<SceneFormatsInstalled>()
+        .contains_resource::<SurfaceConfigurationPending>()
     {
         return;
     }
     render_app
-        .insert_resource(SceneFormatsInstalled)
+        .init_resource::<SurfaceConfigurationPending>()
         .init_resource::<CameraMainPassTextureFormats>()
+        .add_systems(bevy::render::RenderStartup, init_metal_scene_samples)
         .add_systems(
             Render,
             prepare_scene_formats
                 .in_set(RenderSystems::PrepareViews)
+                .before(withhold_view_samples)
                 .before(bevy::render::view::prepare_view_targets),
         );
 }
@@ -355,26 +369,76 @@ fn render_systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::S
             .after(prepare_view_targets),
         resolve_lut::build
             .in_set(RenderSystems::PrepareResources)
-            .run_if(resource_exists::<resolve_lut::ResolveLutBuilder>)
-            .run_if(not(resource_exists::<resolve_lut::ResolveLut>)),
+            .run_if(resource_exists::<resolve_lut::ResolveLutBuilder>),
     )
         .into_configs()
 }
 
-/// Keeps material blending in the scene's colour space, independently of the output image format.
+/// BGRA sample support belongs to the device and survives surface reconfiguration.
+#[derive(Resource)]
+struct MetalSceneSamples(wgpu::TextureFormatFeatureFlags);
+
+/// Refresh the supported sample counts when Bevy acquires a new device.
+fn init_metal_scene_samples(mut commands: Commands, adapter: Option<Res<RenderAdapter>>) {
+    if let Some(adapter) = adapter
+        && adapter.get_info().backend == wgpu::Backend::Metal
+    {
+        commands.insert_resource(MetalSceneSamples(resolve_lut::resolve_flags(
+            &adapter,
+            render_scene::SCENE_BGRA_FORMAT,
+        )));
+    } else {
+        commands.remove_resource::<MetalSceneSamples>();
+    }
+}
+
+/// Metal SDR windows keep the same scene pipelines across VSync changes and mailbox failures.
 fn prepare_scene_formats(
     mut formats: ResMut<CameraMainPassTextureFormats>,
-    mut views: Query<(Entity, &ExtractedCamera, &mut ExtractedView), With<Camera3d>>,
+    mut views: Query<(Entity, &ExtractedCamera, &mut ExtractedView, Option<&Msaa>), With<Camera3d>>,
+    metal: Option<Res<MetalSceneSamples>>,
 ) {
-    for (entity, camera, mut view) in &mut views {
+    use bevy::camera::NormalizedRenderTarget;
+    use render_scene::{SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
+    for (entity, camera, mut view, msaa) in &mut views {
         let format = if camera.hdr {
-            render_scene::SCENE_HDR_FORMAT
+            SCENE_HDR_FORMAT
+        } else if matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
+            && let Some(MetalSceneSamples(flags)) = metal.as_deref()
+            && flags.sample_count_supported(msaa.map_or(1, Msaa::samples))
+        {
+            SCENE_BGRA_FORMAT
         } else {
-            render_scene::SCENE_COLOR_FORMAT
+            SCENE_COLOR_FORMAT
         };
         view.target_format = format;
         formats.insert(entity, format);
     }
+}
+
+/// Eager pipeline builds only need the formats the backend can select.
+pub(crate) fn pipeline_formats(
+    backend: wgpu::Backend,
+) -> impl Iterator<Item = TextureFormat> + Clone {
+    render_scene::SCENE_FORMATS
+        .into_iter()
+        .filter(move |&format| {
+            format != render_scene::SCENE_BGRA_FORMAT || backend == wgpu::Backend::Metal
+        })
+}
+
+const HAND_SAMPLES: [u32; 4] = [1, 2, 4, 8];
+
+/// One hand pipeline per scene format and supported sample count.
+pub(crate) const HAND_VARIANTS: usize = render_scene::SCENE_FORMATS.len() * HAND_SAMPLES.len();
+
+/// Both hand renderers share the same bounded set of scene attachment variants.
+pub(crate) fn hand_slot(samples: u32, format: TextureFormat) -> Option<usize> {
+    let sample = HAND_SAMPLES.iter().position(|n| *n == samples)?;
+    let color = render_scene::SCENE_FORMATS
+        .iter()
+        .position(|f| *f == format)?;
+    Some(sample * render_scene::SCENE_FORMATS.len() + color)
 }
 
 /// 3D sample counts hidden from Bevy's view-target allocation for the current frame.

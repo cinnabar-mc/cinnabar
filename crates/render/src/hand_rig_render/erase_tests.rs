@@ -4,8 +4,12 @@ use bevy::render::render_resource::{LoadOp, StoreOp};
 #[test]
 fn erase_keeps_the_draws_vertex_stage_and_rasterization_but_only_writes_depth() {
     for samples in [1, 2, 4, 8] {
-        for (hdr, encoded) in [(false, false), (false, true), (true, false)] {
-            let draw = specialized_pipeline(hand_rig_layout(), samples, hdr, encoded);
+        for (format, encoded) in render_scene::SCENE_FORMATS.into_iter().flat_map(|format| {
+            [(format, false), (format, true)]
+                .into_iter()
+                .filter(|(f, encoded)| !encoded || f.is_srgb())
+        }) {
+            let draw = specialized_pipeline(hand_rig_layout(), samples, format, encoded);
             let erase = erase_pipeline(draw.clone());
             assert_eq!(erase.vertex.shader, draw.vertex.shader);
             assert_eq!(erase.vertex.entry_point, draw.vertex.entry_point);

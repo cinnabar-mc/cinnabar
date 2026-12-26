@@ -139,7 +139,7 @@ fn dissolve_pairs_share_the_scene_vertex_path() {
         let [depth, colour] = [DissolveDepth, DissolveColor].map(|kind| {
             let actor = ActorPipelineKey {
                 msaa,
-                hdr: false,
+                format: render_scene::SCENE_COLOR_FORMAT,
                 material: kind as u32,
                 raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             };
@@ -181,7 +181,7 @@ fn mask_dissolve_prepass_writes_only_private_depth() {
                     Key {
                         actor: ActorPipelineKey {
                             msaa,
-                            hdr: false,
+                            format: render_scene::SCENE_COLOR_FORMAT,
                             material: assets::EntityRenderMaterial::DissolveDepth as u32,
                             raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                         },
@@ -295,7 +295,7 @@ fn mask_pipeline_cannot_inherit_an_actors_depth_bypass_or_write_world_depth() {
             let key = Key {
                 actor: ActorPipelineKey {
                     msaa,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     material: flags.word(assets::EntityRenderMaterial::Default),
                     raster: flags.raster(),
                 },

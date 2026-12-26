@@ -46,13 +46,13 @@ pub(super) fn queue_actors(mut params: QueueActorParams<'_, '_>) {
         .transparent_functions
         .read()
         .id::<DrawTransparentActorCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa, _pack_view) in &params.views {
+    for (view_entity, main_entity, view, _, msaa, _pack_view) in &params.views {
         let Some(phase) = params.phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
         let Some(pipeline_id) = params.pipeline.draw_variant(
             *msaa,
-            extracted_camera.hdr,
+            view.target_format,
             assets::EntityRenderMaterial::Default as u32,
             assets::entity::material::UNAUTHORED_RENDER_STATE,
         ) else {
@@ -93,7 +93,7 @@ pub(super) fn queue_actors(mut params: QueueActorParams<'_, '_>) {
                 };
                 let Some(pipeline) = params.pipeline.draw_variant(
                     *msaa,
-                    extracted_camera.hdr,
+                    view.target_format,
                     span.material,
                     span.raster,
                 ) else {
@@ -198,15 +198,13 @@ pub(crate) fn opaque_draws_replace_samples(
     if gpu.instance_count == 0 {
         return true;
     }
-    let (Some(msaa), Some(camera)) = (
-        world.get::<Msaa>(view),
-        world.get::<bevy::render::camera::ExtractedCamera>(view),
-    ) else {
+    let (Some(msaa), Some(camera)) = (world.get::<Msaa>(view), world.get::<ExtractedView>(view))
+    else {
         return false;
     };
     opaque_spans_replace_samples(
         &gpu.spans,
-        |span| pipeline.draw_variant(*msaa, camera.hdr, span.material, span.raster),
+        |span| pipeline.draw_variant(*msaa, camera.target_format, span.material, span.raster),
         replaces,
     )
 }
@@ -250,7 +248,6 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         Read<ViewUniformOffset>,
         Read<Msaa>,
         Read<ExtractedView>,
-        Read<bevy::render::camera::ExtractedCamera>,
     );
     type ItemQuery = ();
 
@@ -303,7 +300,8 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             if span.page != 0 && !gpu.artwork_current {
                 continue;
             }
-            let Some(id) = pipeline.draw_variant(*view.2, view.4.hdr, span.material, span.raster)
+            let Some(id) =
+                pipeline.draw_variant(*view.2, view.3.target_format, span.material, span.raster)
             else {
                 continue;
             };
@@ -321,7 +319,9 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             let solid = (!SORTED && gpu.skin_faces.splits(span, &gpu.artwork))
                 .then(|| crate::actor::material::solid_faces(span.material, &span.raster))
                 .flatten()
-                .and_then(|word| pipeline.draw_variant(*view.2, view.4.hdr, word, span.raster))
+                .and_then(|word| {
+                    pipeline.draw_variant(*view.2, view.3.target_format, word, span.raster)
+                })
                 .and_then(|id| cache.get_render_pipeline(id));
             // A solid pipeline still compiling leaves the whole model to the alpha-tested one.
             if let Some(solid) = solid {
@@ -376,7 +376,11 @@ mod replaces_samples_tests {
             let cache = world.resource::<PipelineCache>();
             for span in &spans {
                 pipeline
-                    .prewarm_rasters(cache, (msaa, false), [(span.material, span.raster)])
+                    .prewarm_rasters(
+                        cache,
+                        (msaa, render_scene::SCENE_COLOR_FORMAT),
+                        [(span.material, span.raster)],
+                    )
                     .unwrap();
             }
         });
@@ -387,7 +391,14 @@ mod replaces_samples_tests {
         let replaces = |spans: &[ActorDrawSpan]| {
             opaque_spans_replace_samples(
                 spans,
-                |span| pipeline.draw_variant(msaa, false, span.material, span.raster),
+                |span| {
+                    pipeline.draw_variant(
+                        msaa,
+                        render_scene::SCENE_COLOR_FORMAT,
+                        span.material,
+                        span.raster,
+                    )
+                },
                 |id| crate::scene_target::clear::replaces_samples(cache, id),
             )
         };

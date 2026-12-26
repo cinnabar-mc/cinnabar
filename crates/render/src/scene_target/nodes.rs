@@ -205,7 +205,14 @@ pub(crate) fn scene_finish(
 /// resolve: tonemapping and bloom only run for HDR cameras, and FXAA when enabled. Shader packs
 /// and render scale keep it too.
 pub(super) fn resolves_lazily(world: &World, view: Entity) -> bool {
-    world.contains_resource::<super::resolve_lut::ResolveLut>() && plain_output(world, view)
+    let format = world
+        .get::<SceneTarget>(view)
+        .map_or(render_scene::SCENE_COLOR_FORMAT, SceneTarget::format);
+    world
+        .get_resource::<super::resolve_lut::ResolveLut>()
+        .and_then(|lut| lut.get(format))
+        .is_some()
+        && plain_output(world, view)
 }
 
 /// Stock post-processing and scaled cameras require Bevy's resolved main texture.

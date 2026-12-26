@@ -301,7 +301,7 @@ fn ordinary_views_do_not_warm_shader_pack_label_variants() {
     let mut ids = Vec::new();
     let view = WarmView {
         msaa: Msaa::Off,
-        hdr: true,
+        format: render_scene::SCENE_HDR_FORMAT,
         shader_pack: false,
         output: None,
     };

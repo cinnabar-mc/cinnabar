@@ -237,14 +237,14 @@ fn motion_blur_warmup_queues_the_same_formats_and_samples_used_for_drawing() {
     world.resource_scope(|world, mut cache: Mut<PipelineCache>| {
         let mut pipeline = world.resource_mut::<BlurPipeline>();
         let mut warmed = Vec::with_capacity(4);
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
                 warmed.clear();
                 pipeline
                     .prewarm(
                         &cache,
                         WarmView {
-                            hdr,
+                            format,
                             msaa,
                             shader_pack: false,
                             output: None,
@@ -268,11 +268,7 @@ fn motion_blur_warmup_queues_the_same_formats_and_samples_used_for_drawing() {
                         .format,
                     super::footprint::FORMAT
                 );
-                let format = if hdr {
-                    render_scene::SCENE_HDR_FORMAT
-                } else {
-                    render_scene::SCENE_COLOR_FORMAT
-                };
+
                 assert_eq!(
                     warmed[0],
                     pipeline.specialize(&cache, format, msaa.samples())

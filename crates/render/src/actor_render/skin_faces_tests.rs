@@ -701,7 +701,7 @@ fn compile(app: &mut App, material: ActorMaterial) {
     for word in [word, material::solid_faces(word, &raster).unwrap()] {
         let id = world
             .resource::<ActorPipeline>()
-            .draw_variant(Msaa::Off, false, word, raster)
+            .draw_variant(Msaa::Off, render_scene::SCENE_COLOR_FORMAT, word, raster)
             .expect("both pipelines are requested before the player draws");
         let mut cache = world.resource_mut::<PipelineCache>();
         cache.block_on_render_pipeline(id);
@@ -828,10 +828,12 @@ fn opaque_faces_have_a_prewarmed_pipeline_without_discard_or_coverage() {
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4] {
             let mut cache = world.resource_mut::<PipelineCache>();
-            pipeline.prewarm(&cache, msaa, false).unwrap();
+            pipeline
+                .prewarm(&cache, msaa, render_scene::SCENE_COLOR_FORMAT)
+                .unwrap();
             let [cutout, solid] = [word, solid].map(|word| {
                 let id = pipeline
-                    .draw_variant(msaa, false, word, raster)
+                    .draw_variant(msaa, render_scene::SCENE_COLOR_FORMAT, word, raster)
                     .expect("requested before any player arrives");
                 crate::queue_review_support::queued_descriptor(&mut cache, id).clone()
             });
@@ -983,14 +985,14 @@ fn an_authored_player_raster_requests_its_opaque_pipeline() {
     world.insert_resource(frame);
     world.run_system_once(prepare_actor_pipelines).unwrap();
     let (&msaa, camera) = world
-        .query::<(&Msaa, &bevy::render::camera::ExtractedCamera)>()
+        .query::<(&Msaa, &bevy::render::view::ExtractedView)>()
         .single(world)
         .unwrap();
     let pipeline = world.resource::<ActorPipeline>();
     for word in [word, solid] {
         assert!(
             pipeline
-                .draw_variant(msaa, camera.hdr, word, raster)
+                .draw_variant(msaa, camera.target_format, word, raster)
                 .is_some()
         );
     }

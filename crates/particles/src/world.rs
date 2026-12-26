@@ -40,33 +40,33 @@ impl BlockList {
 /// Keeps a floor contact across up to four columns inline, in traversal order.
 pub struct CollisionBoxes<'a> {
     inline: [[f32; 6]; 4],
-    inline_len: Option<usize>,
+    len: usize,
     spill: &'a mut Vec<[f32; 6]>,
 }
 
 impl<'a> CollisionBoxes<'a> {
+    const SPILLED: usize = usize::MAX;
+
     /// Borrows the system's overflow buffer for an emitter.
     pub(crate) fn new(spill: &'a mut Vec<[f32; 6]>) -> Self {
         Self {
             inline: [[0.0; 6]; 4],
-            inline_len: Some(0),
+            len: 0,
             spill,
         }
     }
 
     /// Starts an empty sweep without touching the vector until it is needed.
     pub(crate) fn clear(&mut self) {
-        self.inline_len = Some(0);
+        self.len = 0;
     }
 
     /// Appends one intersecting box in world coordinates.
     #[inline]
     pub fn push(&mut self, faces: [f32; 6]) {
-        if let Some(len) = self.inline_len
-            && len < self.inline.len()
-        {
-            self.inline[len] = faces;
-            self.inline_len = Some(len + 1);
+        if self.len < self.inline.len() {
+            self.inline[self.len] = faces;
+            self.len += 1;
         } else {
             self.vector().push(faces);
         }
@@ -74,19 +74,20 @@ impl<'a> CollisionBoxes<'a> {
 
     /// Spills the inline prefix once, also supporting worlds that append directly to a vector.
     fn vector(&mut self) -> &mut Vec<[f32; 6]> {
-        if let Some(len) = self.inline_len.take() {
+        if self.len != Self::SPILLED {
             self.spill.clear();
-            self.spill.extend_from_slice(&self.inline[..len]);
+            self.spill.extend_from_slice(&self.inline[..self.len]);
+            self.len = Self::SPILLED;
         }
         self.spill
     }
 
     /// Borrows the complete sweep without copying its faces.
     pub(crate) fn as_slice(&self) -> &[[f32; 6]] {
-        if let Some(len) = self.inline_len {
-            &self.inline[..len]
-        } else {
+        if self.len == Self::SPILLED {
             self.spill
+        } else {
+            &self.inline[..self.len]
         }
     }
 }

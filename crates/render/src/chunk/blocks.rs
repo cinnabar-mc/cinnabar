@@ -23,7 +23,7 @@ use sorting::{Face, Order};
 #[derive(Clone, Copy, Hash, PartialEq, Eq, SpecializerKey)]
 struct Key {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     clipped: bool,
     always: bool,
     additive: bool,
@@ -41,7 +41,7 @@ impl Specializer<RenderPipeline> for Specialization {
         pipeline::layouts::ChunkPipelineSpecializer.specialize(
             pipeline::layouts::ChunkPipelineKey {
                 msaa: key.msaa,
-                hdr: key.hdr,
+                format: key.format,
                 // Retained block descriptors are built without the cache definition.
                 tint_cache: false,
             },
@@ -291,7 +291,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for Pipelines {
                     for mirrored in [false, true] {
                         let key = Key {
                             msaa: view.msaa,
-                            hdr: view.hdr,
+                            format: view.format,
                             clipped,
                             always,
                             additive,

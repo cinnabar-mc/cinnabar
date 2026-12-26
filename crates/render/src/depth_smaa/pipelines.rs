@@ -174,11 +174,7 @@ impl PrewarmPipelines for DepthSmaaPipelines {
         view: WarmView,
         ids: &mut WarmupIds,
     ) -> Result<(), BevyError> {
-        let format = if view.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        let format = view.format;
         let pipelines = self.ids(cache, view.msaa.samples(), format);
         ids.extend([pipelines.edge, pipelines.weights, pipelines.blend]);
         Ok(())

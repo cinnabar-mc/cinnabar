@@ -8,23 +8,47 @@ fn surface_requires_both_views_and_only_render_attachment_usage() {
     use wgpu::{Backend, DownlevelFlags as Flags};
     let flags = Flags::VIEW_FORMATS | Flags::SURFACE_VIEW_FORMATS;
     for backend in [Backend::Vulkan, Backend::Dx12, Backend::BrowserWebGpu] {
-        assert!(compatible(backend, flags));
-        assert!(!compatible(backend, Flags::VIEW_FORMATS));
-        assert!(!compatible(backend, Flags::SURFACE_VIEW_FORMATS));
+        assert_eq!(surface_format(backend, flags), Some(SCENE_COLOR_FORMAT));
+        assert!(!pipeline_formats(backend).any(|f| f == SCENE_BGRA_FORMAT));
     }
-    for backend in [Backend::Metal, Backend::Gl, Backend::Noop] {
-        assert!(!compatible(backend, flags));
+    for backend in [
+        Backend::Metal,
+        Backend::Vulkan,
+        Backend::Dx12,
+        Backend::BrowserWebGpu,
+    ] {
+        assert_eq!(surface_format(backend, Flags::VIEW_FORMATS), None);
+        assert_eq!(surface_format(backend, Flags::SURFACE_VIEW_FORMATS), None);
+    }
+    for backend in [Backend::Gl, Backend::Noop] {
+        assert_eq!(surface_format(backend, flags), None);
     }
     let raw = SCENE_COLOR_FORMAT.remove_srgb_suffix();
     let srgb = Some(SCENE_COLOR_FORMAT);
     let render = TextureUsages::RENDER_ATTACHMENT;
-    assert!(output_pair(raw, srgb, render));
-    assert!(!output_pair(raw, None, render));
-    assert!(!output_pair(raw, Some(raw), render));
-    assert!(!output_pair(SCENE_COLOR_FORMAT, srgb, render));
-    assert!(!output_pair(TextureFormat::Bgra8Unorm, srgb, render));
-    assert!(!output_pair(raw, srgb, TextureUsages::TEXTURE_BINDING));
+    assert!(output_pair(SCENE_COLOR_FORMAT, raw, srgb, render));
+    assert!(!output_pair(SCENE_COLOR_FORMAT, raw, None, render));
+    assert!(!output_pair(SCENE_COLOR_FORMAT, raw, Some(raw), render));
     assert!(!output_pair(
+        SCENE_COLOR_FORMAT,
+        SCENE_COLOR_FORMAT,
+        srgb,
+        render
+    ));
+    assert!(!output_pair(
+        SCENE_COLOR_FORMAT,
+        TextureFormat::Bgra8Unorm,
+        srgb,
+        render
+    ));
+    assert!(!output_pair(
+        SCENE_COLOR_FORMAT,
+        raw,
+        srgb,
+        TextureUsages::TEXTURE_BINDING
+    ));
+    assert!(!output_pair(
+        SCENE_COLOR_FORMAT,
         raw,
         srgb,
         render | TextureUsages::TRANSIENT_ATTACHMENT
@@ -32,24 +56,88 @@ fn surface_requires_both_views_and_only_render_attachment_usage() {
 }
 
 #[test]
+fn metal_mailbox_requires_a_live_pool_and_matching_bgra_views() {
+    use wgpu::{Backend, DownlevelFlags as Flags, PresentMode};
+    let format = surface_format(
+        Backend::Metal,
+        Flags::VIEW_FORMATS | Flags::SURFACE_VIEW_FORMATS,
+    )
+    .unwrap();
+    assert_eq!(format, TextureFormat::Bgra8UnormSrgb);
+    assert!(pipeline_formats(Backend::Metal).eq(render_scene::SCENE_FORMATS));
+    for mode in [PresentMode::Immediate, PresentMode::Mailbox] {
+        assert!(mailbox(mode, false));
+        assert!(!mailbox(mode, true));
+    }
+    for mode in [
+        PresentMode::Fifo,
+        PresentMode::FifoRelaxed,
+        PresentMode::AutoVsync,
+        PresentMode::AutoNoVsync,
+    ] {
+        assert!(!mailbox(mode, true));
+        assert!(!mailbox(mode, false));
+    }
+    let raw = TextureFormat::Bgra8Unorm;
+    let render = TextureUsages::RENDER_ATTACHMENT;
+    assert!(output_pair(format, raw, Some(format), render));
+    assert!(!output_pair(format, raw, Some(SCENE_COLOR_FORMAT), render));
+    assert!(!output_pair(
+        format,
+        TextureFormat::Rgba8Unorm,
+        Some(format),
+        render
+    ));
+    assert!(!output_pair(format, format, Some(format), render));
+
+    let mut world = World::new();
+    let view = world.spawn(camera(false)).id();
+    world.insert_resource(UiPresentInstalled);
+    assert!(direct_view(&world, view, 1, format));
+    assert!(!direct_view(&world, view, 2, format));
+    let (device, _) = wgpu::Device::noop(&default());
+    for color in [SCENE_COLOR_FORMAT, format] {
+        let table = device.create_texture(&TextureDescriptor {
+            label: None,
+            size: Extent3d::default(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: color,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        world.insert_resource(resolve_lut::ResolveLut(vec![
+            table.create_view(&default()).into(),
+        ]));
+        assert_eq!(direct_view(&world, view, 2, format), color == format);
+    }
+}
+
+#[test]
 fn plain_sdr_requires_one_sample_or_supported_linear_two_sample_resolve() {
     let mut world = World::new();
     let view = world.spawn(camera(false)).id();
-    assert!(!direct_view(&world, view, 1));
+    assert!(!direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
     world.insert_resource(UiPresentInstalled);
-    assert!(direct_view(&world, view, 1));
-    assert!(!direct_view(&world, view, 2));
+    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
+    assert!(!direct_view(&world, view, 2, SCENE_COLOR_FORMAT));
     let (device, _) = wgpu::Device::noop(&default());
-    let scene = SceneTarget::new(
-        &RenderDevice::from(device),
-        Extent3d::default(),
-        SCENE_COLOR_FORMAT,
-        1,
-    )
-    .unwrap();
-    world.insert_resource(resolve_lut::ResolveLut { view: scene.linear });
-    assert!(direct_view(&world, view, 2));
-    assert!(!direct_view(&world, view, 4));
+    let table = device.create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d::default(),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: SCENE_COLOR_FORMAT,
+        usage: TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    world.insert_resource(resolve_lut::ResolveLut(vec![
+        table.create_view(&default()).into(),
+    ]));
+    assert!(direct_view(&world, view, 2, SCENE_COLOR_FORMAT));
+    assert!(!direct_view(&world, view, 4, SCENE_COLOR_FORMAT));
     for entity in [
         world.spawn(camera(true)).id(),
         world
@@ -80,7 +168,7 @@ fn plain_sdr_requires_one_sample_or_supported_linear_two_sample_resolve() {
             .id(),
     ] {
         for samples in [1, 2] {
-            assert!(!direct_view(&world, entity, samples));
+            assert!(!direct_view(&world, entity, samples, SCENE_COLOR_FORMAT));
         }
     }
 }
@@ -99,10 +187,10 @@ fn overlays_and_scene_reading_passes_keep_the_offscreen_scene() {
             alpha: 1.,
         });
         world.insert_resource(overlay);
-        assert!(!direct_view(&world, view, 1));
+        assert!(!direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
     }
     world.remove_resource::<ScreenOverlayScene>();
-    assert!(direct_view(&world, view, 1));
+    assert!(direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
     let mut mods = ModRenderScene::default();
     mods.passes.push(::mod_render::Pass {
         name: String::new(),
@@ -116,7 +204,7 @@ fn overlays_and_scene_reading_passes_keep_the_offscreen_scene() {
         params: default(),
     });
     world.insert_resource(mods);
-    assert!(!direct_view(&world, view, 1));
+    assert!(!direct_view(&world, view, 1, SCENE_COLOR_FORMAT));
 }
 
 #[test]
