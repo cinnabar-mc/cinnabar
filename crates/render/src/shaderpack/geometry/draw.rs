@@ -45,11 +45,11 @@ pub(crate) struct ViewDraws {
     translucent_buffer: Option<Buffer>,
     /// The listed sections' orders within `translucent_indices`, by placement stamp.
     orders: HashMap<u64, SectionOrder>,
+    /// Resident entities whose face order can change within this camera block.
+    pub(crate) near_translucent: Vec<bevy::prelude::Entity>,
     /// Fingerprint of the inputs the lists were built from.
     key: Option<DrawKey>,
-    /// Fingerprint of what the inputs were last gathered from (residency revision, camera
-    /// cell, visible set or shadow frustum): while it holds, gathering them again would give
-    /// the same `key`, so the per-section walk is skipped.
+    /// Revision, visibility and camera cells or shadow frustum used to gather commands.
     source: Option<u64>,
 }
 
@@ -135,7 +135,7 @@ impl<'a> DrawInputs<'a> {
 }
 
 /// Native section key for the block origin retained with expanded faces.
-fn section_key(section: &ResidentFaces) -> SubChunkKey {
+pub(super) fn section_key(section: &ResidentFaces) -> SubChunkKey {
     let [x, y, z] = section.origin.map(|axis| {
         axis.div_euclid(render_scene::chunk::chunk_origin(SubChunkKey::new(0, 1, 0, 0))[0])
     });

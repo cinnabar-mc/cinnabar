@@ -68,12 +68,24 @@ pub(super) fn planned(
             "{name} writes unsupported color buffer {index}; expected an index below {MAX_COLOR_BUFFERS}"
         ));
     }
-    let whole = properties.scales.iter().all(|s| s.program != name)
-        && !program
+    let stage = |kind| {
+        program
             .stages
             .iter()
-            .filter_map(|s| s.result.as_ref().ok())
-            .any(|c| c.stage == StageKind::Fragment && discards(&c.module));
+            .find(|s| s.stage == kind)?
+            .result
+            .as_ref()
+            .ok()
+    };
+    let whole = program.geometry.is_none()
+        && properties.scales.iter().all(|s| s.program != name)
+        && properties
+            .custom_uniforms
+            .iter()
+            .all(|u| !matches!(u.name.as_str(), "iris_ProjMat" | "iris_ModelViewMat"))
+        && stage(StageKind::Vertex).is_some_and(|stage| stage.standard_quad_position())
+        && stage(StageKind::Fragment)
+            .is_some_and(|stage| !discards(&stage.module) && !stage.glsl.contains("gl_SampleMask"));
     let blends = |buffer: u32| {
         let rule = |per_buffer: bool| {
             properties.blends.iter().rev().find(|r| {

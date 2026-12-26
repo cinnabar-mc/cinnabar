@@ -7,17 +7,14 @@ use bevy::platform::hash::FixedHasher;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use render_scene::ChunkRenderInstance;
 
-use super::super::draw::{DrawInputs, eye_section_centre};
+use super::super::draw::{DrawInputs, eye_cells, eye_section_centre, section_key};
 use super::super::residency::ResidentFaces;
 use super::{GeometryViews, ShaderpackGeometry};
 use crate::chunk::shaderpack_sources::PackedChunkSources;
+use crate::chunk::transparent::face_metric::{FaceOrderClass, TransparentFaceMetric};
 
-/// Draw lists per camera view of its visible resident sections within `far` horizontally of
-/// the camera's section, as Java culls render sections by render distance from it, leaving
-/// out faces the camera sees only from behind. A view's list is rebuilt only when the
-/// sections it lists, the camera's section or the facing groups it sees change, and the
-/// sections are not even walked while the residency, the hidden set, the visible set and the
-/// camera's grid cells all hold.
+/// Reuses page runs between visibility or cell changes. Only near translucent sections
+/// need the exact eye position for face sorting.
 pub(super) fn build_draws(
     geometry: &mut ShaderpackGeometry,
     device: &RenderDevice,
@@ -49,13 +46,19 @@ pub(super) fn build_draws(
                 .map(|(entity, _)| *entity)
         };
         let source = camera_source(revisions, eye, visible());
-        if geometry
-            .views
-            .get(&entity)
-            .is_some_and(|draws| draws.is_from(source))
-        {
+        let draws = geometry.views.entry(entity).or_default();
+        let camera = eye.as_vec3();
+        let metric = TransparentFaceMetric::new(camera);
+        if draws.is_from(source) {
+            for index in 0..draws.near_translucent.len() {
+                let entity = draws.near_translucent[index];
+                if let Some(section) = geometry.residency.sections.get(&entity) {
+                    draws.refresh_section(section, camera, metric, queue);
+                }
+            }
             continue;
         }
+        draws.near_translucent.clear();
         let centre = eye_section_centre(eye);
         let within = |faces: &ResidentFaces| {
             reach.is_none_or(|reach| {
@@ -68,15 +71,26 @@ pub(super) fn build_draws(
         let inputs = DrawInputs::new(
             visible()
                 .filter(|entity| !sources.is_hidden(*entity))
-                .filter_map(|entity| geometry.residency.sections.get(&entity))
-                .filter(|faces| within(faces)),
+                .filter_map(|entity| {
+                    let faces = geometry.residency.sections.get(&entity)?;
+                    if !within(faces) {
+                        return None;
+                    }
+                    if faces.epoch == epoch
+                        && faces.generation == geometry.residency.generation
+                        && !faces.translucent.is_empty()
+                        && matches!(metric.class(section_key(faces)), FaceOrderClass::Near(_))
+                    {
+                        draws.near_translucent.push(entity);
+                    }
+                    Some(faces)
+                }),
             Some(eye),
             epoch,
             geometry.residency.generation,
             Some(eye),
         );
         let key = inputs.key();
-        let draws = geometry.views.entry(entity).or_default();
         draws.set_source(source);
         if draws.refresh_indices(&inputs, key, queue).is_some() {
             continue;
@@ -90,14 +104,14 @@ pub(super) fn build_draws(
     }
 }
 
-/// Keeps stationary-view reuse while invalidating native face sorting for camera motion.
+/// Facing changes on exact section planes. Near membership changes on block boundaries.
 fn camera_source(
     revisions: impl Hash,
     eye: bevy::math::DVec3,
     visible: impl Iterator<Item = bevy::prelude::Entity>,
 ) -> u64 {
     let mut hasher = FixedHasher.build_hasher();
-    (revisions, eye.to_array().map(f64::to_bits)).hash(&mut hasher);
+    (revisions, eye_cells(eye), eye.floor().as_i64vec3()).hash(&mut hasher);
     for entity in visible {
         entity.hash(&mut hasher);
     }
@@ -110,13 +124,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn camera_motion_inside_a_section_invalidates_cached_face_order() {
+    fn camera_blocks_reuse_commands_until_membership_or_facing_changes() {
         use bevy::math::DVec3;
         let eye = DVec3::new(1.0, 1.0, 1.0);
         let source = camera_source(0, eye, std::iter::empty());
         let mut draws = ViewDraws::default();
         draws.set_source(source);
         assert!(draws.is_from(camera_source(0, eye, std::iter::empty())));
+        let at = |x| camera_source(0, DVec3::new(x, 1.0, 1.0), std::iter::empty());
+        assert_eq!(source, at(1.875));
+        assert_ne!(at(11.999), at(12.0));
+        assert_ne!(at(-0.001), at(0.0));
+        assert_ne!(at(16.0), at(16.001));
+        assert_ne!(source, camera_source(1, eye, std::iter::empty()));
+        assert_ne!(
+            source,
+            camera_source(0, eye, [bevy::prelude::Entity::PLACEHOLDER].into_iter())
+        );
         assert!(!draws.is_from(camera_source(
             0,
             DVec3::new(15.0, 1.0, 1.0),

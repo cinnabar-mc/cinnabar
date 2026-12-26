@@ -11,6 +11,9 @@ use crate::token::{Tok, TokKind, id, int, lex, p};
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
+/// Legacy clip transform using the host's model-view and projection matrices.
+pub(super) const FTRANSFORM: &str = "(iris_ProjMat * (iris_ModelViewMat * iris_Vertex))";
+
 /// Words the emitted `#version 450` reserves, each with the first GLSL version whose section
 /// 3.6 "Keywords" lists it as a keyword or as reserved for future use. Older sources may use
 /// them as identifiers. `precise` is the 4.00 qualifier of section 4.7, though the keyword list
@@ -585,11 +588,7 @@ pub(super) fn rewrite(
             for b in ["gl_Vertex", "gl_ModelViewMatrix", "gl_ProjectionMatrix"] {
                 out.builtins.insert(b.to_string());
             }
-            toks.extend(
-                lex("(iris_ProjMat * (iris_ModelViewMat * iris_Vertex))")
-                    .into_iter()
-                    .map(|t| t.at(line)),
-            );
+            toks.extend(lex(FTRANSFORM).into_iter().map(|t| t.at(line)));
             i += 3;
             continue;
         }

@@ -747,3 +747,46 @@ fn sky_and_fog_colours_are_javas_for_the_blended_biomes() {
         "noon fog at a 32-chunk render distance is the biome fog: {fog}"
     );
 }
+
+#[test]
+fn compiled_actor_overrides_match_indexed_uniform_patches() {
+    use crate::shaderpack::actors::DrawValues;
+    let block = UniformBlock {
+        name: "actors".into(),
+        group: 0,
+        binding: 0,
+        stages: Default::default(),
+        size: 160,
+        members: vec![
+            shaderpack::UniformMember {
+                name: "iris_TextureMat".into(),
+                offset: 16,
+                ty: ValueType::Matrix {
+                    columns: 4,
+                    rows: 4,
+                    scalar: shaderpack::ScalarType::Float,
+                },
+                array: Some((2, 64)),
+            },
+            shaderpack::UniformMember {
+                name: "entityId".into(),
+                offset: 144,
+                ty: ValueType::Scalar(shaderpack::ScalarType::Int),
+                array: None,
+            },
+        ],
+    };
+    let plan = plan::BlockPlan::compile(&block, &[], Some(true), &mut BTreeSet::new());
+    for entity_id in [17, 42] {
+        let values = DrawValues {
+            entity_id,
+            ..DrawValues::NONE
+        }
+        .uniforms();
+        let mut expected = [0xab; 160];
+        let mut actual = expected;
+        patch_block(&block, &values, &mut expected);
+        plan.patch(&values, &mut actual);
+        assert_eq!(actual, expected);
+    }
+}

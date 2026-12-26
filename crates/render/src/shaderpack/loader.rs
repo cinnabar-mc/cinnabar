@@ -141,8 +141,8 @@ pub(crate) struct PackGpu {
     pub depth_format: TextureFormat,
     /// `depthtex0..2` some program samples with the comparison sampler.
     pub depth_compare: [bool; 3],
-    /// `depthtex0..2` some program samples as floats; the others are never copied.
-    pub depth_sampled: [bool; 3],
+    /// Float copies required by the resolved samplers and attachment aliases.
+    pub float_depths: [bool; 3],
     pub constants: ConstantTextures,
     pub custom_images: Vec<shaderpack::CustomImage>,
     /// Texture format of each custom image.
@@ -828,6 +828,7 @@ fn build_translation(
                 program,
                 read_alt: 0,
                 writes: vec![],
+                full_write: 0,
                 mipmaps: vec![],
                 mipmapped: 0,
             })
@@ -857,12 +858,21 @@ fn build_translation(
             &custom_uniforms,
         );
         progress.record_built(all.len() + selected_draws.len(), steps);
+        let attached_reads_depth = draws.iter().any(|draw| {
+            super::targets::draws_into_geometry_depth(draw.kind)
+                && programs[draw.program]
+                    .textures
+                    .iter()
+                    .any(|source| matches!(source, TextureSource::Depth { index: 0, .. }))
+        });
+        let float_depths =
+            super::targets::float_depths(draws.is_empty(), depth_sampled, attached_reads_depth);
         let host = host_pipelines(
             &gpu.device,
             &buffer_formats,
             depth_format,
             depth_compare.contains(&true) || !draws.is_empty(),
-            super::targets::float_depths(draws.is_empty(), depth_sampled),
+            float_depths,
             &mipmap_formats,
             &shadow_depth_formats,
             (!center_depth.is_empty()).then_some(if draws.is_empty() {
@@ -928,7 +938,7 @@ fn build_translation(
             atomic_buffers,
             depth_format,
             depth_compare,
-            depth_sampled,
+            float_depths,
             constants,
             custom_images: translation.properties.images.clone(),
             image_formats,
