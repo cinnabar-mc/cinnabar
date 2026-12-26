@@ -157,6 +157,17 @@ pub struct PotionEffect {
     pub duration_ticks: Option<u32>,
 }
 
+impl PotionEffect {
+    /// Tipped arrows show level I only for effects also available at higher levels.
+    #[must_use]
+    pub fn has_amplified_variant(&self) -> bool {
+        POTION_DESCRIPTORS
+            .iter()
+            .flat_map(|potion| potion.effects)
+            .any(|other| other.amplifier > 0 && other.effect == self.effect)
+    }
+}
+
 /// A vanilla potion type, indexed by its item auxiliary value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PotionDescriptor {
@@ -605,12 +616,16 @@ pub fn potion_descriptor(auxiliary: i16) -> Option<&'static PotionDescriptor> {
         .and_then(|index| POTION_DESCRIPTORS.get(index))
 }
 
-/// The language key naming a tipped arrow: its aux is one more than the potion it carries, and
-/// aux 0 is the plain arrow. A water arrow is "Splashing"; a long mundane one is mundane.
+/// An arrow's aux is one more than its potion's. Plain and unknown arrows have no potion.
+#[must_use]
+pub fn tipped_arrow_potion(auxiliary: u32) -> Option<&'static PotionDescriptor> {
+    potion_descriptor(i16::try_from(auxiliary.checked_sub(1)?).ok()?)
+}
+
+/// A water arrow is "Splashing" and a long mundane one is mundane.
 #[must_use]
 pub fn tipped_arrow_name_key(auxiliary: u32) -> Option<String> {
-    let potion = i16::try_from(auxiliary.checked_sub(1)?).ok()?;
-    let stem = match potion_descriptor(potion)?.name_key {
+    let stem = match tipped_arrow_potion(auxiliary)?.name_key {
         "emptyPotion" => "water",
         "mundane.extended" => "mundane",
         key => key,
