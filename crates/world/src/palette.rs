@@ -454,8 +454,16 @@ impl PalettedStorage {
         true
     }
 
-    /// Applies a whole layer's final mutations with one palette-map build and
-    /// one packed-word allocation, regardless of duplicate coordinates.
+    /// Keeps the original write order for the normalizer when a batch changes palette membership.
+    pub(crate) fn apply_block_edits(&mut self, updates: &[(usize, u32)]) -> bool {
+        if let &[(linear, runtime_id)] = updates {
+            return self.apply_runtime_update(linear, runtime_id);
+        }
+        self.patch_batch(updates)
+            .unwrap_or_else(|| self.apply_runtime_updates(updates))
+    }
+
+    /// Rebuilds a layer's final mutations with one palette-map build and one packed allocation.
     pub(crate) fn apply_runtime_updates(&mut self, updates: &[(usize, u32)]) -> bool {
         #[cfg(test)]
         self.work

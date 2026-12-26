@@ -29,16 +29,37 @@ impl DeferredPredictionCorrections {
         self.dirty = true;
     }
 
+    /// Only the following input boundary can be superseded by this correction.
+    fn boundary(&self, tick: u64) -> Option<usize> {
+        sim::retained_tick_index(&self.frames, tick.checked_add(1)?, |frame| frame.tick)
+    }
+
+    /// Replay can clear the dirty flag and remove at most one deferred placement.
+    pub(super) fn replay_rollback(&self, tick: u64) -> impl FnOnce(&mut Self) + use<> {
+        let dirty = self.dirty;
+        let len = self.frames.len();
+        let boundary = self.boundary(tick).map(|i| (i, self.frames[i]));
+        move |corrections| {
+            corrections.dirty = dirty;
+            if corrections.frames.len() < len
+                && let Some((index, frame)) = boundary
+            {
+                corrections.frames.insert(index, frame);
+            }
+        }
+    }
+
     /// A newer correction of the same frame replaces all earlier spatial correction values.
     pub(super) fn supersede(&mut self, corrected_tick: u64) {
-        self.frames
-            .retain(|frame| Some(frame.tick) != corrected_tick.checked_add(1));
+        if let Some(index) = self.boundary(corrected_tick) {
+            self.frames.remove(index);
+        }
     }
 
     /// A later velocity-only correction wins while preserving the earlier position and ground state.
     pub(super) fn replace_motion(&mut self, tick: u64, velocity: [f32; 3]) {
-        if let Some(anchor) = self.frames.iter_mut().find(|frame| frame.tick == tick) {
-            anchor.velocity = Some(velocity);
+        if let Some(index) = sim::retained_tick_index(&self.frames, tick, |frame| frame.tick) {
+            self.frames[index].velocity = Some(velocity);
         }
     }
 
@@ -52,12 +73,19 @@ impl DeferredPredictionCorrections {
         self.dirty = false;
     }
 
-    /// Applies retained spatial state before the input of its captured frame is simulated.
-    pub(super) fn apply_before(&self, state: &mut PlayerState) {
+    /// Corrections are recorded at the current tick, so a rewind can consume them in order.
+    pub(super) fn apply_before(&self, state: &mut PlayerState, cursor: &mut usize) {
+        while self
+            .frames
+            .get(*cursor)
+            .is_some_and(|frame| frame.tick <= state.tick)
+        {
+            *cursor += 1;
+        }
         let Some(anchor) = self
             .frames
-            .iter()
-            .find(|frame| Some(frame.tick) == state.tick.checked_add(1))
+            .get(*cursor)
+            .filter(|frame| Some(frame.tick) == state.tick.checked_add(1))
         else {
             return;
         };
@@ -168,12 +196,7 @@ impl LocalPhysicsController {
             self.retained.history.oldest_tick().unwrap_or(tick),
             self.retained.history_capacity,
         );
-        if let Some(frame) = self
-            .retained
-            .controller_history
-            .iter_mut()
-            .find(|frame| frame.tick == tick)
-        {
+        if let Some(frame) = self.controller_frame_mut(tick) {
             frame.actor_position = frame
                 .actor_position
                 .and_then(|position| position.superseded_by(&anchor));

@@ -118,17 +118,13 @@ impl LocalPhysicsController {
             .iter_mut()
             .chain(&mut self.motion.motion_ticks)
         {
-            if let (Some(sample), Some(frame)) = (
-                self.retained
-                    .sample_history
-                    .iter()
-                    .find(|sample| sample.tick == tick.sample.tick),
-                self.retained
-                    .controller_history
-                    .iter()
-                    .find(|frame| frame.tick == tick.sample.tick),
-            ) {
-                *tick = CompletedMotionTick::new(sample, frame);
+            let samples = &self.retained.sample_history;
+            let frames = &self.retained.controller_history;
+            let at = tick.sample.tick;
+            if let Some(sample) = sim::retained_tick_index(samples, at, |sample| sample.tick)
+                && let Some(frame) = sim::retained_tick_index(frames, at, |frame| frame.tick)
+            {
+                *tick = CompletedMotionTick::new(&samples[sample], &frames[frame]);
             }
         }
     }

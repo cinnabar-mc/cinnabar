@@ -637,10 +637,9 @@ impl LocalPhysicsController {
 
     /// The retained completed-tick sample for `tick`, for diagnostics.
     pub fn sample_at(&self, tick: u64) -> Option<&PhysicsMovementSample> {
-        self.retained
-            .sample_history
-            .iter()
-            .find(|sample| sample.tick == tick)
+        let samples = &self.retained.sample_history;
+        let index = sim::retained_tick_index(samples, tick, |sample| sample.tick)?;
+        samples.get(index)
     }
 
     #[must_use]
