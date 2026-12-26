@@ -62,14 +62,20 @@ impl CollisionRegistry {
             .map(|physics| physics.shape_offset(position))
     }
 
+    /// Camera and movement scans include at least one neighbouring cell on each side.
+    pub(super) fn query_halo(&self) -> [(i32, i32); 3] {
+        self.collision_halo.map(|(lo, hi)| (lo.min(-1), hi.max(1)))
+    }
+
     /// Includes every owner cell whose admitted translated shapes can intersect a query.
     /// Both bounds are inclusive block coordinates, rounded down after adding the halo.
     pub(super) fn query_bounds(
         &self,
         query: super::Aabb,
     ) -> Result<[[i32; 3]; 2], super::WorldQueryError> {
-        let min: [f64; 3] = std::array::from_fn(|axis| self.collision_halo[axis].0.min(-1) as f64);
-        let max: [f64; 3] = std::array::from_fn(|axis| self.collision_halo[axis].1.max(1) as f64);
+        let halo = self.query_halo();
+        let min = halo.map(|(lo, _)| f64::from(lo));
+        let max = halo.map(|(_, hi)| f64::from(hi));
         Ok([
             super::block_floor(query.min + Vec3::new(min[0], min[1], min[2]))?,
             super::block_floor(query.max + Vec3::new(max[0], max[1], max[2]))?,

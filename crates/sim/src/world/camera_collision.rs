@@ -3,7 +3,10 @@
 use std::{
     collections::HashMap,
     hash::{BuildHasherDefault, Hash, Hasher},
+    sync::Arc,
 };
+
+use world::SubChunk;
 
 use super::{
     Aabb, BlockPhysics, LenientSkipCounts, PaletteWorld, SubChunkKey, Vec3, WorldQueryError,
@@ -13,6 +16,33 @@ use super::{
 };
 
 impl PaletteWorld<'_> {
+    /// The stored camera palette at sub-chunk coordinates, absent for unloaded or implicit air.
+    pub fn camera_section(&self, [x, y, z]: [i32; 3]) -> Option<Arc<SubChunk>> {
+        let key = SubChunkKey::new(self.dimension, x, y, z);
+        self.record_cell_read(key).ok()?;
+        let chunk = self.store.sub_chunk(key)?;
+        self.store.is_sub_chunk_loaded(key).then_some(chunk)
+    }
+
+    /// Camera shapes independent of position and neighbours. Missing storage uses registry air,
+    /// and unknown ids contribute no shapes to a lenient scan.
+    pub fn fixed_camera_shapes(&self, runtime_id: Option<u32>) -> Option<&[Aabb]> {
+        let id = runtime_id.unwrap_or(self.registry.air_runtime_id);
+        let Some(physics) = self.registry.physics(id) else {
+            return Some(&[]);
+        };
+        if physics.door.is_some() || (physics.random_offset.is_some() && !physics.shapes.is_empty())
+        {
+            return None;
+        }
+        Some(&physics.shapes)
+    }
+
+    /// Inclusive offsets of possible shape owners around a camera query.
+    pub fn camera_query_halo(&self) -> [(i32, i32); 3] {
+        self.registry.query_halo()
+    }
+
     /// Emits known solids in cell order without constructing identities or shape vectors.
     pub(super) fn visit_camera_colliders(
         &self,

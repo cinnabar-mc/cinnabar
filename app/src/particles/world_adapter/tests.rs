@@ -3,7 +3,7 @@
 use super::*;
 use particles::{DrawLists, EmptyWorld, ParticleSystem, ParticleView, SpawnRequest};
 use sim::SurfaceResponse;
-use world::{BlockUpdate, ChunkStore, SubChunkKey};
+use world::{BLOCKS_PER_SUB_CHUNK, BlockUpdate, ChunkStore, SubChunk, SubChunkKey};
 
 /// A loaded section with original air, water and lava movement facts.
 fn fixture() -> (ChunkStore, CollisionRegistry) {
@@ -150,6 +150,16 @@ fn direct(world: &PaletteWorld<'_>, min: [f32; 3], max: [f32; 3]) -> Vec<[f32; 6
     )
 }
 
+/// Frame identity for a fixture with unchanged registries.
+fn source(store: &ChunkStore) -> ShapeSource {
+    ShapeSource {
+        content: store.content_revision(),
+        dimension: 0,
+        mode: NetworkIdMode::Sequential,
+        registries: Tick::new(1),
+    }
+}
+
 /// Ends a frame as [`StreamParticleWorld::into_shapes`] does.
 fn next_frame(shapes: ParticleShapes) -> ParticleShapes {
     ParticleShapes {
@@ -211,6 +221,240 @@ fn reused_collision_boxes_match_direct_scans() {
     assert!(touched > 1000, "the queries reached only {touched} boxes");
 }
 
+/// Compare appended boxes, including order and the caller's existing output.
+fn check_scan(
+    shapes: &mut ParticleShapes,
+    world: &PaletteWorld<'_>,
+    min: [f32; 3],
+    max: [f32; 3],
+    count: usize,
+) {
+    let mut expected = vec![[42.0; 6]];
+    let mut actual = expected.clone();
+    read_boxes(
+        world,
+        Some(&mut CameraShapeCache::default()),
+        min,
+        max,
+        &mut expected,
+    )
+    .unwrap();
+    assert_eq!(expected.len(), 1 + count, "{min:?}..{max:?}");
+    shapes.collect(world, min, max, &mut actual);
+    assert_eq!(actual, expected, "{min:?}..{max:?}");
+}
+
+#[test]
+fn simple_spans_match_camera_scans_across_sections_and_storage_layers() {
+    let (mut store, mut registry) = terrain();
+    let uniform = SubChunkKey::new(0, 1, 0, 0);
+    store
+        .commit_sub_chunk(
+            uniform,
+            SubChunk::from_runtime_ids(&[0; BLOCKS_PER_SUB_CHUNK]),
+        )
+        .unwrap();
+    const PASSABLE: u32 = 35;
+    registry.register(PASSABLE, []).unwrap();
+    set(&mut store, 0, 1, CUBE);
+    set(&mut store, 1, 1, PASSABLE);
+    set(&mut store, 2, 1, u32::MAX);
+    set(&mut store, 2, 2, CUBE);
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let mut shapes = ParticleShapes::default();
+    for (min, max, count) in [
+        ([20.1, 4.1, 3.1], [20.9, 4.9, 3.9], 0), // Uniform air.
+        ([2.1, 4.1, -3.9], [2.9, 4.9, -3.1], 0), // Loaded without storage.
+        ([-40.9; 3], [-40.1; 3], 0),             // Unloaded.
+        ([1.1, 4.1, 2.1], [1.9, 4.9, 2.9], 0),   // Air in a mixed palette.
+        ([-1.5, 0.2, 0.2], [-1.0, 0.8, 0.8], 1), // Open maximum.
+        ([-0.5, 0.2, 0.2], [0.5, 0.8, 0.8], 3),  // Two sections, two layers.
+        ([0.5, 0.2, 0.2], [2.5, 0.8, 1.2], 8),   // Unknown layer before a cube.
+        ([15.5, 0.2, 0.2], [16.5, 0.8, 0.8], 1),
+    ] {
+        check_scan(&mut shapes, &world, min, max, count);
+    }
+    assert!(shapes.spans.is_empty() && shapes.boxes.is_empty());
+}
+
+#[test]
+fn mixed_spans_preserve_stairs_slabs_and_overhangs_into_empty_sections() {
+    use block_transform::random_offset::{RandomOffsetAxis, RandomOffsetComponent};
+
+    let (mut store, mut registry) = terrain();
+    const STAIRS: u32 = 6;
+    const SHIFTED: u32 = 7;
+    registry
+        .register(
+            STAIRS,
+            [
+                Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)),
+                Aabb::new(Vec3::new(0.5, 0.5, 0.0), Vec3::ONE),
+            ],
+        )
+        .unwrap();
+    registry
+        .register(SHIFTED, [Aabb::new(Vec3::ZERO, Vec3::new(2.0, 1.0, 1.0))])
+        .unwrap();
+    assert!(registry.set_random_offset(
+        SHIFTED,
+        RandomOffsetComponent {
+            axes: [
+                RandomOffsetAxis {
+                    range: [0.5; 2],
+                    steps: 0
+                },
+                Default::default(),
+                Default::default()
+            ],
+        }
+    ));
+    place(&mut store, 0, [2, 1, 1], STAIRS);
+    place(&mut store, -1, [15, 15, 0], FENCE);
+    place(&mut store, 0, [14, 5, 1], SHIFTED);
+    store
+        .mark_sub_chunk_loaded(SubChunkKey::new(0, -1, 1, 0))
+        .unwrap();
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let mut shapes = ParticleShapes::default();
+    for _ in 0..2 {
+        check_scan(&mut shapes, &world, [1.2, 0.8, 1.2], [2.9, 1.9, 1.8], 5);
+        check_scan(&mut shapes, &world, [2.1, 1.6, 1.2], [2.4, 1.9, 1.8], 0);
+        check_scan(&mut shapes, &world, [2.6, 1.6, 1.2], [2.9, 1.9, 1.8], 1);
+        check_scan(&mut shapes, &world, [-0.6, 16.1, 0.4], [-0.4, 16.4, 0.6], 1);
+        check_scan(&mut shapes, &world, [16.1, 5.1, 1.1], [16.4, 5.9, 1.9], 1);
+        assert_eq!(shapes.spans.len(), 4);
+        shapes = next_frame(shapes);
+    }
+}
+
+/// An empty registration can still resolve a door plane, and a registry edit can replace it.
+#[test]
+fn runtime_classes_follow_registry_changes() {
+    use sim::{DoorFacing, DoorState};
+
+    let (mut store, mut registry) = terrain();
+    const DOOR: u32 = 8;
+    registry.register(DOOR, []).unwrap();
+    place(&mut store, 0, [2, 3, 2], DOOR);
+    let mut shapes = ParticleShapes::default();
+    for (tick, count) in [(1, 0), (2, 1)] {
+        if tick == 2 {
+            assert!(registry.set_door_state(
+                DOOR,
+                DoorState {
+                    family: [1; 32],
+                    facing: DoorFacing::South,
+                    upper: false,
+                    open: false,
+                    hinge_right: false,
+                }
+            ));
+        }
+        shapes.retarget(ShapeSource {
+            registries: Tick::new(tick),
+            ..source(&store)
+        });
+        let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+        check_scan(
+            &mut shapes,
+            &world,
+            [2.01, 3.01, 2.01],
+            [2.99, 3.99, 2.99],
+            count,
+        );
+        assert_eq!(shapes.spans.len(), count);
+        shapes = next_frame(shapes);
+    }
+}
+
+/// Twelve thousand distinct cells must leave the one recurring complex span intact.
+#[test]
+fn scattered_air_and_cubes_do_not_displace_complex_spans() {
+    let (mut store, registry) = terrain();
+    let mixed =
+        SubChunk::from_runtime_ids(&std::array::from_fn(|i| if i & 1 == 0 { CUBE } else { 0 }));
+    for x in -2..2 {
+        for z in -2..2 {
+            let key = SubChunkKey::new(0, x, 0, z);
+            store.mark_sub_chunk_loaded(key).unwrap();
+            store.commit_sub_chunk(key, mixed.clone()).unwrap();
+        }
+    }
+    store
+        .mark_sub_chunk_loaded(SubChunkKey::new(0, 3, 0, 0))
+        .unwrap();
+    place(&mut store, 3, [1, 1, 1], SLAB);
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let mut shapes = ParticleShapes::default();
+    shapes.retarget(source(&store));
+    check_scan(&mut shapes, &world, [49.2, 1.2, 1.2], [49.8, 1.8, 1.8], 1);
+    let mut found = Vec::with_capacity(1);
+    let mut pass = |shapes: &mut ParticleShapes| {
+        for n in 0..12_000 {
+            // An odd stride permutes the 64 × 16 × 64 volume.
+            let i = (n * 40503) & 0xffff;
+            let x = ((i >> 10) - 32) as f32;
+            let y = (i & 15) as f32;
+            let z = (((i >> 4) & 63) - 32) as f32;
+            found.clear();
+            shapes.collect(
+                &world,
+                [x + 0.2, y + 0.2, z + 0.2],
+                [x + 0.8, y + 0.8, z + 0.8],
+                &mut found,
+            );
+            if i & 1 == 0 {
+                assert_eq!(found.as_slice(), &[[x, y, z, x + 1.0, y + 1.0, z + 1.0]]);
+            } else {
+                assert!(found.is_empty());
+            }
+        }
+    };
+    pass(&mut shapes);
+    assert_eq!(shapes.spans.len(), 1);
+    shapes = next_frame(shapes);
+    shapes.retarget(source(&store));
+    assert_eq!(shapes.spans.len(), 1);
+    let ((), allocations) = test_alloc::count(|| pass(&mut shapes));
+    assert_eq!(allocations, 0);
+    assert_eq!(shapes.spans.len(), 1);
+    assert_eq!(shapes.boxes.len(), 1);
+}
+
+#[test]
+fn complex_span_overflow_preserves_hits_and_scans_new_cells() {
+    let (mut store, registry) = terrain();
+    for x in 0..=1 {
+        store
+            .commit_sub_chunk(
+                SubChunkKey::new(0, x, 0, 0),
+                SubChunk::from_runtime_ids(&[SLAB; BLOCKS_PER_SUB_CHUNK]),
+            )
+            .unwrap();
+    }
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let mut shapes = ParticleShapes::default();
+    shapes.retarget(source(&store));
+    let mut found = Vec::with_capacity(1);
+    let mut pass = |shapes: &mut ParticleShapes| {
+        for i in 0..=ParticleShapes::MAX_SPANS {
+            let min = [(i >> 8) as f32, (i & 15) as f32, ((i >> 4) & 15) as f32];
+            found.clear();
+            shapes.collect(&world, min, min.map(|v| v + 0.25), &mut found);
+            assert_eq!(found.len(), 1);
+        }
+    };
+    pass(&mut shapes);
+    assert_eq!(shapes.spans.len(), ParticleShapes::MAX_SPANS);
+    shapes = next_frame(shapes);
+    shapes.retarget(source(&store));
+    assert_eq!(shapes.spans.len(), ParticleShapes::MAX_SPANS);
+    let ((), allocations) = test_alloc::count(|| pass(&mut shapes));
+    assert_eq!(allocations, 0);
+    assert_eq!(shapes.boxes.len(), ParticleShapes::MAX_SPANS);
+}
+
 /// Particles resting in known cells must cost no allocation, even on later frames.
 #[test]
 fn repeated_particle_collisions_allocate_nothing() {
@@ -247,14 +491,8 @@ fn repeated_particle_collisions_allocate_nothing() {
 fn collision_boxes_are_reread_when_their_source_changes() {
     let (mut store, registry) = terrain();
     let (min, max) = ([2.2, 1.2, 2.2], [2.8, 1.8, 2.8]);
-    let source = |store: &ChunkStore| ShapeSource {
-        content: store.content_revision(),
-        dimension: 0,
-        mode: NetworkIdMode::Sequential,
-        registries: Tick::new(1),
-    };
     let mut shapes = ParticleShapes::default();
-    for (id, expected) in [(0, 0), (CUBE, 1), (SLAB, 1), (0, 0)] {
+    for (id, expected) in [(0, 0), (CUBE, 1), (SLAB, 1), (0, 0), (SLAB, 1)] {
         place(&mut store, 0, [2, 1, 2], id);
         shapes.retarget(source(&store));
         let world = PaletteWorld::new(&store, &registry, 0, Default::default());
@@ -262,8 +500,9 @@ fn collision_boxes_are_reread_when_their_source_changes() {
         shapes.collect(&world, min, max, &mut found);
         assert_eq!(found.len(), expected, "block {id}");
         assert_eq!(found, direct(&world, min, max));
+        check_scan(&mut shapes, &world, min, max, expected);
         shapes.retarget(source(&store));
-        assert!(!shapes.spans.is_empty(), "an unchanged source keeps boxes");
+        assert_eq!(shapes.spans.len(), usize::from(id == SLAB), "block {id}");
         shapes = next_frame(shapes);
     }
     let kept = source(&store);
@@ -284,6 +523,7 @@ fn collision_boxes_are_reread_when_their_source_changes() {
         let world = PaletteWorld::new(&store, &registry, 0, Default::default());
         shapes.retarget(kept);
         shapes.collect(&world, min, max, &mut Vec::new());
+        assert_eq!(shapes.spans.len(), 1);
         shapes.retarget(changed);
         assert!(shapes.spans.is_empty() && shapes.boxes.is_empty());
     }

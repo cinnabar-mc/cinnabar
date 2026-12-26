@@ -13,6 +13,8 @@ use sim::{
 };
 use world::SubChunkKey;
 
+mod simple;
+
 /// Live-session world access for particle collision, lighting and fluid checks.
 pub(super) struct StreamParticleWorld<'a> {
     stream: &'a WorldStream,
@@ -35,12 +37,12 @@ struct ShapeSource {
 /// The block cells a query spans, lowest and highest.
 type CellSpan = [[i32; 3]; 2];
 
-/// Collision boxes by the cells a query spans, kept between frames while their source is
-/// unchanged. Particles crowd into few cells, so nearly every query repeats a span.
+/// Keeps section summaries and complex spans while their source is unchanged.
 #[derive(Default)]
 pub(super) struct ParticleShapes {
     source: Option<ShapeSource>,
-    /// Each span's run in `boxes`, usually empty.
+    simple: simple::SimpleShapes,
+    /// Each complex span's run in `boxes`.
     spans: HashMap<CellSpan, (u32, u32)>,
     boxes: Vec<[f32; 6]>,
     /// Cells read this frame. It borrows a palette section, so it never outlives the frame.
@@ -48,13 +50,15 @@ pub(super) struct ParticleShapes {
 }
 
 impl ParticleShapes {
-    /// Spans kept before a long-lived unchanged world starts over.
+    /// At capacity, new spans are scanned without displacing recurring ones.
     const MAX_SPANS: usize = 4096;
 
     /// Discards boxes read from anything but `source`, keeping their storage.
     fn retarget(&mut self, source: ShapeSource) {
-        if self.source != Some(source) || self.spans.len() > Self::MAX_SPANS {
+        if self.source != Some(source) {
             self.source = Some(source);
+            self.simple.clear();
+            self.cells = CameraShapeCache::default();
             self.spans.clear();
             self.boxes.clear();
         }
@@ -69,19 +73,26 @@ impl ParticleShapes {
         out: &mut Vec<[f32; 6]>,
     ) {
         let Some(span) = cell_span(min, max) else {
-            let _ = read_boxes(world, &mut self.cells, min, max, out);
+            let _ = read_boxes(world, Some(&mut self.cells), min, max, out);
             return;
         };
+        if self.simple.collect(world, span, min, max, out) {
+            return;
+        }
         let (start, end) = match self.spans.get(&span) {
             Some(run) => *run,
+            None if self.spans.len() == Self::MAX_SPANS => {
+                let _ = read_boxes(world, None, min, max, out);
+                return;
+            }
             None => {
                 let start = self.boxes.len();
                 let low = span[0].map(|cell| cell as f32);
                 // The last float inside the cell, so the read reaches no further cells.
                 let high = span[1].map(|cell| ((cell + 1) as f32).next_down());
-                if read_boxes(world, &mut self.cells, low, high, &mut self.boxes).is_err() {
+                if read_boxes(world, Some(&mut self.cells), low, high, &mut self.boxes).is_err() {
                     self.boxes.truncate(start);
-                    let _ = read_boxes(world, &mut self.cells, min, max, out);
+                    let _ = read_boxes(world, Some(&mut self.cells), min, max, out);
                     return;
                 }
                 let run = (start as u32, self.boxes.len() as u32);
@@ -115,10 +126,10 @@ fn cell_span(min: [f32; 3], max: [f32; 3]) -> Option<CellSpan> {
         .then(|| [min, max].map(|corner| corner.map(|value| value.floor() as i32)))
 }
 
-/// Appends the collision boxes touching `min..max`, reading each cell through `cells`.
+/// Unshared scans borrow the palette directly so overflow never grows either cache.
 fn read_boxes(
     world: &PaletteWorld<'_>,
-    cells: &mut CameraShapeCache,
+    cells: Option<&mut CameraShapeCache>,
     min: [f32; 3],
     max: [f32; 3],
     out: &mut Vec<[f32; 6]>,
@@ -127,7 +138,7 @@ fn read_boxes(
         Vec3::new(f64::from(min[0]), f64::from(min[1]), f64::from(min[2])),
         Vec3::new(f64::from(max[0]), f64::from(max[1]), f64::from(max[2])),
     );
-    world.visit_camera_colliders_cached(query, cells, &mut |shape| {
+    let mut append = |shape: Aabb| {
         out.push([
             shape.min.x as f32,
             shape.min.y as f32,
@@ -136,7 +147,13 @@ fn read_boxes(
             shape.max.y as f32,
             shape.max.z as f32,
         ]);
-    })
+    };
+    match cells {
+        Some(cache) => world.visit_camera_colliders_cached(query, cache, &mut append),
+        None => world
+            .visit_collision_boxes_camera_lenient(query, &mut append)
+            .map(|_| ()),
+    }
 }
 
 impl<'a> StreamParticleWorld<'a> {
