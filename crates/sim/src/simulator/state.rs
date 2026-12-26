@@ -320,7 +320,7 @@ pub enum SimulationError {
     InvalidSwimAmount,
     #[error("liquid contact height must be finite and positive")]
     InvalidLiquidContactHeight,
-    #[error("item-use movement modifier must be finite and within [0, 1]")]
+    #[error("item-use movement modifier must be finite and nonnegative")]
     InvalidItemUseMovementModifier,
     #[error(transparent)]
     World(#[from] WorldQueryError),
