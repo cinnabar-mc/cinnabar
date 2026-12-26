@@ -107,10 +107,10 @@ fn depth_smaa_prewarm_queues_and_reuses_every_sample_variant() {
     world.resource_scope(|world, mut pipelines: Mut<DepthSmaaPipelines>| {
         let cache = world.resource::<PipelineCache>();
         for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-            for hdr in [false, true] {
+            for format in render_scene::SCENE_FORMATS {
                 let view = WarmView {
                     msaa,
-                    hdr,
+                    format,
                     shader_pack: false,
                     output: None,
                 };
@@ -122,6 +122,9 @@ fn depth_smaa_prewarm_queues_and_reuses_every_sample_variant() {
                 assert_eq!(before, after);
             }
         }
-        assert_eq!(pipelines.variants_len(), 8);
+        assert_eq!(
+            pipelines.variants_len(),
+            4 * render_scene::SCENE_FORMATS.len()
+        );
     });
 }

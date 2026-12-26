@@ -185,17 +185,12 @@ impl UiBackdropPipeline {
     fn specialize(
         &mut self,
         cache: &PipelineCache,
-        hdr: bool,
+        format: wgpu::TextureFormat,
     ) -> (
         CachedRenderPipelineId,
         CachedRenderPipelineId,
         CachedRenderPipelineId,
     ) {
-        let format = if hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
         let downsample = match self.downsample {
             Some(id) => id,
             None => {
@@ -223,7 +218,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for UiBackdropPipeline {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), BevyError> {
-        let (downsample, copy, apply) = self.specialize(cache, view.hdr);
+        let (downsample, copy, apply) = self.specialize(cache, view.format);
         ids.extend([downsample, copy, apply, self.filter_composite(cache)]);
         Ok(())
     }
@@ -369,7 +364,7 @@ pub(crate) fn prepare_ui_backdrops(
     if !backdrops {
         return;
     }
-    for (entity, target, camera, native) in &views {
+    for (entity, target, _, native) in &views {
         let target = UiTarget::new(target, native);
         let size = target.main_texture().size();
         let scene = [size.width, size.height];
@@ -396,7 +391,7 @@ pub(crate) fn prepare_ui_backdrops(
         for main in mains {
             pyramid.bind_source(&device, [&filter, &shapes], &sampler, main);
         }
-        let (downsample, copy, apply) = pipeline.specialize(&cache, camera.hdr);
+        let (downsample, copy, apply) = pipeline.specialize(&cache, target.main_texture().format());
         store.pipelines.insert(entity, [downsample, copy, apply]);
     }
 }

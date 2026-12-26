@@ -76,11 +76,12 @@ pub(crate) fn ui_present(
                     // samples itself, so the frame encodes no resolve pass.
                     let fused = scene.filter(|_| scissor.is_none()).and_then(|scene| {
                         let samples = scene.pending_samples()?;
-                        let table =
-                            world.get_resource::<crate::scene_target::resolve_lut::ResolveLut>()?;
+                        let table = world
+                            .get_resource::<crate::scene_target::resolve_lut::ResolveLut>()?
+                            .get(scene.format())?;
                         let format = output.out_texture_view_format()?;
                         let fused = world.resource::<super::fused::FusedComposite>();
-                        let sources = (layer, samples, scene.color_view(false), &table.view);
+                        let sources = (layer, samples, scene.color_view(false), table);
                         Some((fused, sources, fused.pipeline(cache, format)?))
                     });
                     let mut pass = if let Some((fused, sources, pipeline)) = fused {

@@ -225,7 +225,7 @@ mod tests {
         });
         let key = Key {
             msaa: Msaa::Sample4,
-            hdr: false,
+            format: render_scene::SCENE_COLOR_FORMAT,
             always: false,
             additive: false,
             clipped: false,
@@ -339,7 +339,7 @@ mod tests {
         };
         let key = Key {
             msaa: Msaa::Off,
-            hdr: false,
+            format: render_scene::SCENE_COLOR_FORMAT,
             always: false,
             additive: false,
             clipped: false,

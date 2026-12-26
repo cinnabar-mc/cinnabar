@@ -496,6 +496,48 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
     (owned, view, schedule, RenderAdapter::new(adapter))
 }
 
+/// Changing VSync at the same resolution must replace the scene and both Bevy main textures.
+#[test]
+fn only_a_matching_metal_mailbox_switches_the_sdr_scene_to_bgra() {
+    use bevy::render::sync_world::MainEntity;
+    use render_scene::{SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
+
+    let (mut world, view, mut schedule) = msaa_view_fixture();
+    let window = world.spawn(MainEntity::from(Entity::PLACEHOLDER)).id();
+    let mut check = |active, msaa: Msaa, hdr, format: TextureFormat| {
+        if active {
+            world.entity_mut(window).insert(frame::MetalMailbox(
+                wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4,
+            ));
+        } else {
+            world.entity_mut(window).remove::<frame::MetalMailbox>();
+        }
+        world.get_mut::<ExtractedCamera>(view).unwrap().hdr = hdr;
+        world.entity_mut(view).insert(msaa);
+        schedule.run(&mut world);
+        let scene = world.get::<SceneTarget>(view).unwrap();
+        let target = world.get::<ViewTarget>(view).unwrap();
+        assert_eq!(
+            world.get::<ExtractedView>(view).unwrap().target_format,
+            format
+        );
+        assert_eq!(
+            world.resource::<CameraMainPassTextureFormats>().get(&view),
+            Some(&format)
+        );
+        assert_eq!(target.main_texture().format(), format);
+        assert_eq!(target.main_texture_other().format(), format);
+        assert_eq!(scene.format(), format);
+        assert_eq!(scene.texture.format(), format.remove_srgb_suffix());
+    };
+    check(false, Msaa::Off, false, SCENE_COLOR_FORMAT);
+    check(true, Msaa::Off, false, SCENE_BGRA_FORMAT);
+    check(true, Msaa::Sample4, false, SCENE_BGRA_FORMAT);
+    check(true, Msaa::Sample4, true, SCENE_HDR_FORMAT);
+    check(true, Msaa::Sample4, false, SCENE_BGRA_FORMAT);
+    check(false, Msaa::Sample4, false, SCENE_COLOR_FORMAT);
+}
+
 /// An MSAA view keeps exactly one multisampled colour texture: the shared scene attachment.
 #[test]
 fn msaa_view_allocates_one_multisampled_colour_target() {
@@ -774,7 +816,7 @@ fn only_plain_sdr_views_with_a_resolve_table_and_ui_output_resolve_lazily() {
         !super::nodes::resolves_lazily(&world, plain),
         "no table yet"
     );
-    world.insert_resource(super::resolve_lut::ResolveLut { view: table.into() });
+    world.insert_resource(super::resolve_lut::ResolveLut(vec![table.into()]));
     assert!(
         !super::nodes::resolves_lazily(&world, plain),
         "no UI output pass"

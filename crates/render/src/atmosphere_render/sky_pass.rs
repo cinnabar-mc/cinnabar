@@ -172,14 +172,14 @@ fn stock(
     if !drawn(world, view) {
         return None;
     }
-    let camera = world.get::<ExtractedCamera>(view)?;
+    let target = world.get::<ViewTarget>(view)?;
     let msaa = world.get::<Msaa>(view)?;
     let offset = world.get::<ViewUniformOffset>(view)?;
     let gpu = world.get_resource::<AtmosphereGpu>()?;
     let bind_group = gpu.bind_group.as_ref()?;
     let key = AtmospherePipelineKey {
         msaa: *msaa,
-        hdr: camera.hdr,
+        format: target.main_texture_format(),
         stars: false,
         skybox: false,
         opaque_alpha,

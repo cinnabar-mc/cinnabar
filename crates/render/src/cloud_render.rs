@@ -406,7 +406,7 @@ impl FromWorld for CloudPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct CloudPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
 }
 
 impl Specializer<RenderPipeline> for CloudPipelineSpecializer {
@@ -421,11 +421,7 @@ impl Specializer<RenderPipeline> for CloudPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -518,7 +514,7 @@ fn queue_clouds(
         return;
     }
     let draw_function = draw_functions.read().id::<DrawCloudCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         if pack.replaces(view_entity, |drawn| drawn.clouds) {
             continue;
         }
@@ -535,7 +531,7 @@ fn queue_clouds(
             &pipeline_cache,
             CloudPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
             },
         ) else {
             continue;
@@ -654,7 +650,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for CloudPipeline {
             cache,
             CloudPipelineKey {
                 msaa: view.msaa,
-                hdr: view.hdr,
+                format: view.format,
             },
         )?);
         Ok(())

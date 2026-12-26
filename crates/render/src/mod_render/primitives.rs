@@ -478,7 +478,7 @@ impl FromWorld for PrimitivePipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 pub(crate) struct PrimitiveKey {
     pub(crate) msaa: Msaa,
-    pub(crate) hdr: bool,
+    pub(crate) format: wgpu::TextureFormat,
     pub(crate) through_world: bool,
 }
 
@@ -504,11 +504,7 @@ impl Specializer<RenderPipeline> for PrimitiveSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -602,7 +598,7 @@ pub(crate) fn queue(
     let regular = !scene.vertices.is_empty() || !scene.debug_vertices.is_empty();
     let highlights = !scene.block_vertices.is_empty();
     let draw_functions = draw_functions.read();
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -624,7 +620,7 @@ pub(crate) fn queue(
                 &cache,
                 PrimitiveKey {
                     msaa: *msaa,
-                    hdr: extracted_camera.hdr,
+                    format: view.target_format,
                     through_world,
                 },
             ) else {
@@ -761,7 +757,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for PrimitivePipeline {
                 cache,
                 PrimitiveKey {
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                     through_world,
                 },
             )?);
