@@ -18,6 +18,7 @@ pub const fn is_cosmetic_layer(layer: u8) -> bool {
 
 pub struct HatRig {
     pub slot_layer: u8,
+    pub is_pet: bool,
     pub geometry: ActorRigGeometry,
     parents: Vec<Option<usize>>,
     flex: Vec<f32>,
