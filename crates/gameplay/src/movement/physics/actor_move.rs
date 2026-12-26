@@ -236,10 +236,9 @@ impl LocalPhysicsController {
     }
 
     pub(super) fn controller_frame_mut(&mut self, tick: u64) -> Option<&mut ControllerFrame> {
-        self.retained
-            .controller_history
-            .iter_mut()
-            .find(|frame| frame.tick == tick)
+        let frames = &mut self.retained.controller_history;
+        let index = sim::retained_tick_index(frames, tick, |frame| frame.tick)?;
+        frames.get_mut(index)
     }
 
     /// Adopts the ground flag of a server move that places nothing at once, and retains its
