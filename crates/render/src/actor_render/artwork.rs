@@ -30,6 +30,14 @@ pub(super) struct GpuArtworkPage {
 }
 
 impl GpuArtworkPage {
+    /// A pending replacement can still draw old pixels, and a reduced upload has different charts.
+    pub(super) fn matches_original(&self, page: &render_model::ActorTexturePage) -> bool {
+        !self.multitexture
+            && self.source.shares_pixels_with(page)
+            && self._texture.width() == u32::from(page.width)
+            && self._texture.height() == u32::from(page.height)
+    }
+
     /// The page's array texture, for single-layer raw views; `None` until it is recreated to
     /// allow them.
     pub fn raw_texture(&self) -> Option<&Texture> {

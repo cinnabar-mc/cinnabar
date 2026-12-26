@@ -9,6 +9,7 @@ use assets::EntityRenderMaterial;
 use bevy::prelude::Mut;
 use render_api::{SkinRgba8, render_state::RenderState};
 use render_model::{ActorMaterial, ActorRigGeometrySpan, ActorRigVertexSegments, ResidentSkin};
+use std::mem::size_of_val;
 
 const SIDE: usize = 64;
 const CHART: usize = 8;
@@ -91,13 +92,78 @@ fn players(generation: u64, skins: &[SkinRgba8], model: Vec<ActorRigVertex>) -> 
             ..Default::default()
         })
         .collect();
+    set_model(&mut frame, model);
+    frame
+}
+
+/// Replaces the single shared mesh and its published span.
+fn set_model(frame: &mut ActorRenderFrame, model: Vec<ActorRigVertex>) {
     frame.rig.geometry_spans = Arc::from([ActorRigGeometrySpan {
         first_vertex: 0,
         vertex_count: model.len() as u32,
     }]);
     frame.rig.maximum_vertex_count = model.len() as u32;
     frame.rig.geometry_vertices = ActorRigVertexSegments::from_vertices(model);
+}
+
+/// Each chart has just one texel with the requested alpha.
+fn armor(layers: &[[u8; 3]]) -> ActorRenderFrame {
+    let rasters: Vec<_> = layers
+        .iter()
+        .map(|&alphas| {
+            let mut pixels = vec![255; SIDE * SIDE / 2 * 4];
+            for (chart, alpha) in alphas.into_iter().enumerate() {
+                pixels[(chart * CHART + 1) * 4 + 3] = alpha;
+            }
+            render_model::EquipmentRaster {
+                width: SIDE as u16,
+                height: (SIDE / 2) as u16,
+                rgba8: pixels.into(),
+            }
+        })
+        .collect();
+    worn(&rasters, layers.len())
+}
+
+/// Native worn meshes cycling through the layers of a single equipment page.
+fn worn(rasters: &[render_model::EquipmentRaster], count: usize) -> ActorRenderFrame {
+    let (pages, locations) =
+        render_model::ActorArtworkPages::default().with_equipment_rasters(rasters);
+    let mut frame = publication(1, &vec![0; count], 1);
+    frame.artwork = Arc::new(pages);
+    let locations = locations
+        .iter()
+        .map(|location| location.unwrap())
+        .cycle()
+        .take(count);
+    frame.instance_pages = locations.clone().map(|location| location.page).collect();
+    let material = ActorMaterial::default().legacy_worn(false);
+    frame.rig.rasters = Arc::from([material.raster()]);
+    for entry in Arc::make_mut(&mut frame.rig.manifest) {
+        entry.rig = render_model::equipment_rig_id(0);
+    }
+    frame.rig.instances = locations
+        .map(|location| ActorGpuInstance {
+            texture_layer: location.layer,
+            material: material.gpu_word(),
+            glint: material.glint.parameters(),
+            uv_anim: render_model::IDENTITY_UV_ANIM,
+            multitexture_layers: [u32::MAX; 2],
+            ..Default::default()
+        })
+        .collect();
+    set_model(&mut frame, quads(1));
     frame
+}
+
+/// Two textures swap opaque and cutout charts but leave the same third chart empty.
+fn mixed_armor(count: usize) -> ActorRenderFrame {
+    let rasters = [[255, 128, 0], [128, 255, 0]].map(|alphas| render_model::EquipmentRaster {
+        width: SIDE as u16,
+        height: SIDE as u16,
+        rgba8: Arc::clone(skin(alphas, 0).pixels()),
+    });
+    worn(&rasters, count)
 }
 
 /// A later frame of the same players, skins and model.
@@ -132,7 +198,7 @@ impl Fixture {
         let span = ActorDrawSpan {
             material: instances[0].material,
             raster: frame.rig.rasters[0],
-            page: 0,
+            page: frame.instance_pages[0],
             first: 0,
             count: instances.len() as u32,
             vertex_count: frame.rig.maximum_vertex_count,
@@ -159,6 +225,194 @@ fn opaque_faces_skip_the_alpha_test_and_empty_faces_are_not_drawn() {
     assert!(cutout.is_empty(), "nothing is left for the alpha test");
 }
 
+/// A single hole or partial alpha on every chart keeps a chainmail-like layer alpha tested.
+#[test]
+fn only_fully_opaque_armor_layers_skip_the_alpha_test() {
+    let frame = armor(&[[255; 3], [0; 3], [254; 3], [255, 0, 128]]);
+    let mut fixture = Fixture::new();
+    let [solid, cutout] = fixture.prepare(&frame);
+    assert_eq!(solid, [(Some(0..18), 0..1)]);
+    assert_eq!(cutout, [(None, 1..4)]);
+    let mut hurt = next(&frame);
+    for instance in Arc::make_mut(&mut hurt.rig.instances) {
+        instance.overlay_rgba8 = render_model::pack_overlay_rgba8([1.0, 0.0, 0.0, 0.4]);
+    }
+    assert_eq!(fixture.prepare(&hurt), [solid, cutout]);
+    assert_eq!(fixture.faces.used, 18, "a flash reuses the same indices");
+}
+
+/// A baked trim adds a cutout to an otherwise opaque piece. Only the middle chart stays empty.
+#[test]
+fn trimmed_plain_armor_keeps_visible_faces_in_model_order() {
+    let sheet = |alphas| assets::EquipmentTexture {
+        identifier: "fixture".into(),
+        width: SIDE as u16,
+        height: (SIDE / 2) as u16,
+        rgba8: Arc::from(&skin(alphas, 0).pixels()[..SIDE * SIDE / 2 * 4]),
+    };
+    let base = sheet([0, 0, 255]);
+    let mask = sheet([128, 0, 0]);
+    let trimmed = assets::item::trim::compose(
+        &base,
+        None,
+        "gold",
+        "coast",
+        assets::ArmorSlot::Helmet,
+        false,
+        None,
+        None,
+        |_| Some(&mask), // Identical palettes leave the mask's colors unchanged.
+    )
+    .unwrap();
+    let rasters = [
+        trimmed,
+        base,
+        sheet([128, 0, 128]),
+        sheet([255, 0, 255]),
+        sheet([255, 255, 0]),
+        sheet([0; 3]),
+    ]
+    .map(|image| render_model::EquipmentRaster {
+        width: image.width,
+        height: image.height,
+        rgba8: image.rgba8,
+    });
+    let mut frame = worn(&rasters, rasters.len());
+    let model = quads(2);
+    let layer = frame.rig.instances[0].texture_layer;
+    let source = Source::resolve(&frame, 0, layer).unwrap();
+    let mixed = source.sort(&frame, layer, &model).unwrap();
+    assert!(mixed.solid.is_empty());
+    assert_eq!(
+        mixed.cutout,
+        (0..6).chain(12..24).chain(30..36).collect::<Vec<_>>()
+    );
+
+    set_model(&mut frame, model);
+    let [solid, cutout] = Fixture::new().prepare(&frame);
+    assert_eq!(
+        solid,
+        [
+            (Some(24..36), 1..2),
+            (Some(0..24), 3..4),
+            (Some(36..60), 4..5),
+        ]
+    );
+    assert_eq!(cutout, [(Some(0..24), 0..1), (Some(0..24), 2..3)]);
+}
+
+/// Rechecking a shared range must count it once and release it with its last owner.
+#[test]
+fn retire_counts_shared_armor_indices_once() {
+    let mut fixture = Fixture::new();
+    let mut frame = mixed_armor(2);
+    fixture.prepare(&frame);
+    assert_eq!(fixture.faces.used, 12);
+    frame.rig.geometry_revision += 1;
+    fixture.faces.retire(&frame);
+    assert_eq!(fixture.faces.sorted.len(), 2);
+    assert_eq!(fixture.faces.used, 12);
+
+    frame.rig.geometry_revision += 1;
+    set_model(&mut frame, quads(1));
+    let [solid, cutout] = fixture.prepare(&frame);
+    assert!(solid.is_empty());
+    assert_eq!(cutout, [(Some(12..24), 0..2)]);
+    assert_eq!(fixture.faces.used, 24);
+}
+
+#[test]
+fn armor_effects_and_custom_materials_keep_their_original_draws() {
+    let frame = armor(&[[255; 3]]);
+    let mut fixture = Fixture::new();
+    let mut splits = |material: ActorMaterial, edit: fn(&mut ActorGpuInstance)| {
+        let mut frame = frame.clone();
+        frame.rig.rasters = Arc::from([material.raster()]);
+        let instance = &mut Arc::make_mut(&mut frame.rig.instances)[0];
+        instance.material = material.gpu_word();
+        instance.glint = material.glint.parameters();
+        edit(instance);
+        fixture.prepare(&frame);
+        fixture.split() == 1
+    };
+    let plain = ActorMaterial::default().legacy_worn(false);
+    assert!(splits(plain, |_| {}));
+    assert!(!splits(plain.legacy_worn(true), |_| {}));
+    assert!(!splits(
+        ActorMaterial {
+            color_mask: true,
+            ..plain
+        },
+        |_| {}
+    ));
+    assert!(!splits(plain, |instance| instance.tint = u32::MAX));
+    assert!(!splits(plain, |instance| instance.glint[5] = 1.0));
+    assert!(!splits(plain, |instance| instance.mask_layers[0] = 0));
+    assert!(!splits(plain, |instance| instance.multitexture_layers[0] = 0));
+    assert!(!splits(plain, |instance| instance.uv_anim[1] = 0.5));
+    for additive in [false, true] {
+        let blend = TestMaterial {
+            alpha_test: true,
+            blend: true,
+            additive,
+            ..Default::default()
+        }
+        .material(EntityRenderMaterial::Default);
+        assert!(super::super::phase::sorted(
+            blend.gpu_word(),
+            &blend.raster()
+        ));
+        assert!(!splits(blend, |_| {}));
+    }
+    for flag in [
+        assets::EntityRenderMaterialState::GLINT,
+        assets::EntityRenderMaterialState::EMISSIVE,
+    ] {
+        let mut changed = frame.clone();
+        Arc::make_mut(&mut changed.rig.instances)[0].material |= flag;
+        assert!(fixture.prepare(&changed)[0].is_empty());
+    }
+    let mut pack = frame.clone();
+    Arc::make_mut(&mut pack.rig.manifest)[0].rig = render_model::pack_equipment_rig_id(0);
+    assert!(fixture.prepare(&pack)[0].is_empty());
+}
+
+/// Source pages may change under the same page, layer and geometry IDs.
+#[test]
+fn armor_indices_require_the_current_full_size_gpu_page() {
+    let mut fixture = Fixture::new();
+    let mut gpu = GpuArtwork::default();
+    let chain = armor(&[[0; 3]]);
+    assert!(gpu.prepare(&chain.artwork, &fixture.device, &fixture.queue));
+    assert!(fixture.prepare(&chain)[0].is_empty());
+    let mut plain = next(&chain);
+    plain.artwork = armor(&[[255; 3]]).artwork;
+    let span = ActorDrawSpan {
+        material: plain.rig.instances[0].material,
+        raster: plain.rig.rasters[0],
+        page: plain.instance_pages[0],
+        first: 0,
+        count: 1,
+        vertex_count: plain.rig.maximum_vertex_count,
+    };
+    assert_eq!(fixture.prepare(&plain)[0], [(Some(0..18), 0..1)]);
+    assert!(
+        !fixture.faces.splits(&span, &gpu),
+        "still drawing chainmail"
+    );
+    assert!(gpu.prepare(&plain.artwork, &fixture.device, &fixture.queue));
+    assert!(fixture.faces.splits(&span, &gpu));
+    let mut reduced = GpuArtwork::default();
+    let _shrink =
+        gpu_allocation::inject(|label, bytes| label == "immutable actor page" && bytes > 4);
+    assert!(reduced.prepare(&plain.artwork, &fixture.device, &fixture.queue));
+    assert!(!fixture.faces.splits(&span, &reduced));
+    assert!(
+        fixture.prepare(&chain)[0].is_empty(),
+        "replacing the opaque layer restores holes"
+    );
+}
+
 #[test]
 fn players_sharing_a_skin_share_its_draws() {
     let (shared, other) = (skin(DRESSED, 0), skin([255, 255, 128], 1));
@@ -166,6 +420,44 @@ fn players_sharing_a_skin_share_its_draws() {
     let [solid, cutout] = Fixture::new().prepare(&frame);
     assert_eq!(solid, [(Some(0..6), 0..2), (Some(12..24), 2..3)]);
     assert_eq!(cutout, [(Some(6..12), 0..2), (Some(24..30), 2..3)]);
+}
+
+/// The index stream must reproduce every vertex byte and the same per-triangle chart bounds.
+#[test]
+fn compact_indices_share_quad_corners_without_changing_vertex_inputs() {
+    let model = quads(1);
+    let sorted = SkinFaces::sort(&model, skin(DRESSED, 0).pixels()).unwrap();
+    let packed = pack_indices(&model, &sorted);
+    let original: Vec<_> = sorted.solid.iter().chain(&sorted.cutout).copied().collect();
+    let bytes = |index: usize| bytemuck::bytes_of(&model[index]);
+    assert_eq!(
+        size_of_val(packed.as_slice()) * 2,
+        size_of_val(original.as_slice())
+    );
+    assert_eq!(packed.iter().collect::<HashSet<_>>().len(), 8);
+    for (&before, &after) in original.iter().zip(&packed) {
+        assert_eq!(bytes(before as usize), bytes(usize::from(after)));
+    }
+    let mut different = model.clone();
+    different[4].back_uv[0] = 0.75;
+    let packed = pack_indices(&different, &sorted);
+    assert_eq!(&packed[..6], &[0, 1, 2, 3, 4, 5], "different back charts");
+    let mut signed = model.clone();
+    signed[3].position[0] = -0.0;
+    let packed = pack_indices(&signed, &sorted);
+    assert_eq!(packed[3], 3, "equal positions can have different bits");
+}
+
+/// An unpaired triangle pads only the upload, never the draw or its neighbor.
+#[test]
+fn odd_triangle_counts_keep_the_next_upload_aligned() {
+    let model = quads(1)[..3].to_vec();
+    let frame = players(1, &[skin([255; 3], 1), skin([255; 3], 2)], model);
+    let mut fixture = Fixture::new();
+    let [solid, cutout] = fixture.prepare(&frame);
+    assert!(cutout.is_empty());
+    assert_eq!(solid, [(Some(0..3), 0..1), (Some(4..7), 1..2)]);
+    assert_eq!(fixture.faces.used, 8);
 }
 
 /// A skin with nothing to gain keeps its instances in the ordinary batch.
@@ -370,7 +662,7 @@ fn only_plain_alpha_tested_skins_are_split() {
     }
 }
 
-/// The pipelines a player's draws use, compiled as loading would have compiled them.
+/// Compiles both prewarmed pipelines for this material.
 fn compile(app: &mut App, material: ActorMaterial) {
     let (word, raster) = (material.gpu_word(), material.raster());
     let world = app.sub_app_mut(RenderApp).world_mut();
@@ -389,6 +681,12 @@ fn compile(app: &mut App, material: ActorMaterial) {
     }
 }
 
+/// Draws recorded by the production render command since the previous call.
+fn drawn(app: &App) -> Vec<(bool, FaceDraw)> {
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    std::mem::take(&mut *gpu.skin_faces.drawn.lock().unwrap())
+}
+
 /// Every opaque face of the span draws before any face that needs the alpha test.
 #[test]
 fn queued_draws_put_opaque_faces_before_cutout_ones() {
@@ -397,10 +695,6 @@ fn queued_draws_put_opaque_faces_before_cutout_ones() {
     let frame = players(1, &skins, quads(1));
     draw_frame(&mut app, &frame);
     compile(&mut app, player_material());
-    let drawn = |app: &App| {
-        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
-        std::mem::take(&mut *gpu.skin_faces.drawn.lock().unwrap())
-    };
     drawn(&app);
     let spans = draw_frame(&mut app, &next(&frame));
     assert_eq!(spans.len(), 1);
@@ -415,6 +709,65 @@ fn queued_draws_put_opaque_faces_before_cutout_ones() {
             (false, (Some(30..36), 2..3)),
         ]
     );
+}
+
+/// A later piece's solid faces cannot jump ahead of earlier chainmail at the same depth.
+#[test]
+fn queued_worn_armor_keeps_opaque_armor_after_chainmail() {
+    let mut app = fixture();
+    let frame = armor(&[[0; 3], [255; 3]]);
+    draw_frame(&mut app, &frame);
+    compile(&mut app, ActorMaterial::default().legacy_worn(false));
+    drawn(&app);
+    let spans = draw_frame(&mut app, &next(&frame));
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].page, frame.instance_pages[0]);
+    assert_eq!(
+        drawn(&app),
+        [(false, (None, 0..1)), (true, (Some(0..18), 1..2))]
+    );
+}
+
+/// Equal-depth armor keeps instance order without splitting a crowd into individual draws.
+#[test]
+fn queued_worn_armor_keeps_shared_mixed_instances_in_order() {
+    let mut app = fixture();
+    let mut layers = [[255, 0, 254]; 66];
+    layers[64..].fill([255; 3]);
+    let mut frame = armor(&layers);
+    let instances = Arc::make_mut(&mut frame.rig.instances);
+    let mixed = instances[0].texture_layer;
+    for instance in &mut instances[..64] {
+        instance.texture_layer = mixed;
+    }
+    instances[65].texture_layer = instances[64].texture_layer;
+    draw_frame(&mut app, &frame);
+    compile(&mut app, ActorMaterial::default().legacy_worn(false));
+    drawn(&app);
+    let spans = draw_frame(&mut app, &next(&frame));
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].count, 66);
+    assert_eq!(
+        drawn(&app),
+        [(false, (None, 0..64)), (true, (Some(0..18), 64..66))]
+    );
+}
+
+/// Alternating armor textures with the same visible faces share one indexed draw.
+#[test]
+fn queued_mixed_armor_batches_across_texture_layers() {
+    let mut app = fixture();
+    let frame = mixed_armor(64);
+    assert_ne!(
+        frame.rig.instances[0].texture_layer,
+        frame.rig.instances[1].texture_layer
+    );
+    draw_frame(&mut app, &frame);
+    compile(&mut app, ActorMaterial::default().legacy_worn(false));
+    drawn(&app);
+    let spans = draw_frame(&mut app, &next(&frame));
+    assert_eq!(spans.len(), 1);
+    assert_eq!(drawn(&app), [(false, (Some(0..12), 0..64))]);
 }
 
 /// The split only helps while the opaque pipeline has neither `discard` nor alpha to coverage.

@@ -496,6 +496,14 @@ summary = "Cold and missed cloud windows still make the frame wait for geometry.
 closes_when = "No frame waits, and hardware captures pass."
 
 [[gap]]
+id = "rendering-opaque-equipment"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/actor_render/skin_faces.rs"]
+summary = "Opaque equipment faces and shared vertex indices lack matched close-up images and GPU timings on Apple Silicon."
+closes_when = "Before and after captures match for plain, cutout, dyed and enchanted armor and record opaque pass timings."
+
+[[gap]]
 id = "rendering-combined-frame-acceptance"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
