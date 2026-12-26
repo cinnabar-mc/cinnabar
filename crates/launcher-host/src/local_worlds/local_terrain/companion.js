@@ -39,7 +39,6 @@ function begin(query) {
 }
 
 function load(query) {
-    if (areas.size >= config.maxQueries) throw new Error('every ticking area is in use');
     const [x, y, z] = query.min;
     const [sx, sy, sz] = query.size;
     const area = { id: `cinnabar_terrain_${config.nonce}_${query.id}`, settled: false, wanted: true };
@@ -76,9 +75,8 @@ system.afterEvents.scriptEventReceive.subscribe(event => {
     for (const query of queries.values()) if (!listed.has(query.id)) end(query);
     for (const request of message.queries) {
         if (queries.has(request.id)) continue;
-        const query = { ...request, failed: false, sequence: 0, reported: tick };
-        queries.set(query.id, query);
-        begin(query);
+        // Counting from the clock keeps replies newer than any sent before a /reload.
+        queries.set(request.id, { ...request, failed: false, sequence: Date.now(), reported: tick });
     }
 });
 
@@ -137,10 +135,14 @@ system.runInterval(() => {
     for (const query of queries.values()) {
         const loading = query.area?.settled === false;
         if (tick - query.reported >= config.reportTicks) report(query, query.failed ? '"failed"' : '"working"');
-        if (query.failed && !loading && tick - query.tried >= config.reportTicks) begin(query);
+        const due = query.tried === undefined
+            || query.failed && !loading && tick - query.tried >= config.reportTicks;
+        // Ended queries can still hold every ticking area, so a new one waits its turn.
+        if (due && !(query.load && areas.size >= config.maxQueries)) begin(query);
     }
     // One budget, spread evenly over the queries that can be scanned.
-    const ready = [...queries.values()].filter(query => !query.failed && query.area?.settled !== false);
+    const ready = [...queries.values()].filter(query =>
+        query.tried !== undefined && !query.failed && query.area?.settled !== false);
     for (let left = config.cellsPerTick; left > 0 && ready.length > 0; --left) {
         const next = left % ready.length;
         if (advance(ready[next])) ready.splice(next, 1);

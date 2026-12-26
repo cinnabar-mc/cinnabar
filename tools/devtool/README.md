@@ -26,8 +26,8 @@ recorded external target. Each generated wrapper stores that target in its own
 file; different targets have different wrapper paths.
 
 `cargo run -p devtool --locked -- check-web` checks `web-client` and `web-transport`
-on `wasm32-unknown-unknown` and runs both browser JavaScript test suites. Install
-that Rust target and Node.js first.
+on `wasm32-unknown-unknown` and runs every JavaScript test suite under `web` and
+`crates`. Install that Rust target and Node.js first.
 
 `cargo run -p devtool --locked -- build-web --assets <compiled-carriers> --out <new-directory> [--release]`
 builds a static browser bundle from the workspace root. It uses the locked

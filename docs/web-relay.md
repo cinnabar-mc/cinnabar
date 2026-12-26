@@ -105,7 +105,7 @@ Serve the output through an HTTPS static server with JavaScript and wasm MIME ty
 (`text/javascript` and `application/wasm`). Enter its HTTPS `assets/` URL on the page.
 Allow the page origin through CORS when assets or the relay use a different origin.
 The relay serves no static files. The CI browser job runs the same `check-web`
-command, including both JavaScript suites and the actual wasm target checks.
+command, including every JavaScript suite and the actual wasm target checks.
 
 Enter an HTTPS asset directory and choose **Start client**. Startup validates the required
 carriers and opens the shared game renderer on the canvas. Connect the relay, sign in if the
