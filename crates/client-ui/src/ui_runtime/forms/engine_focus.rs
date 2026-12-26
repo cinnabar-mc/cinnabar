@@ -95,9 +95,15 @@ pub(super) fn follow_hover(
     let focused = view.focused.as_deref();
     let needs_default = action_menu
         && focused.is_none_or(|key| {
-            !hits
-                .iter()
-                .any(|r| r.key == key && r.takes_focus() && menu_focus_target(r, hits, viewport))
+            !hits.iter().any(|region| {
+                region.key == key
+                    && region.takes_focus()
+                    && if follow_pointer {
+                        menu_focus_target(region, hits, viewport)
+                    } else {
+                        visible(region, viewport)
+                    }
+            })
         });
     let target = if let Some(region) =
         hovered_control.filter(|region| follow_pointer && region.takes_focus())

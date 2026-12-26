@@ -66,6 +66,8 @@ fn restyled_backdrop_presentation(
                 {"dismiss": {
                     "type": "button", "size": size, "focus_enabled": true,
                     "default_focus_precedence": 2,
+                    "hover_control": "label",
+                    "controls": [{"label": {"type": "label", "text": "Cancel"}}],
                     "button_mappings": [
                         {"from_button_id": "button.menu_select", "to_button_id": dismiss,
                             "mapping_type": "pressed"},
@@ -77,6 +79,53 @@ fn restyled_backdrop_presentation(
             ]
         });
     })
+}
+
+#[test]
+fn action_menu_confirms_cancel_after_tabbing_to_it() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let cursor = UiPoint::new(1.0, 1.0).unwrap();
+    let mut presentation = backdrop_presentation(["90%", "90%"], "button.menu_exit");
+    presentation.set_form_pointer(Some(cursor));
+    let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    assert_eq!(
+        pack_harness::drawn_texts(&nodes),
+        ["First highlighted", "Rest"]
+    );
+    let frame = presentation.form_engine_frame(identity).unwrap().clone();
+    for now in [0.0, 0.1] {
+        assert!(
+            respond(
+                &mut runtime,
+                &frame,
+                cursor,
+                vec![],
+                Some(KeyboardKey::Tab),
+                now
+            )
+            .is_empty()
+        );
+    }
+    let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    assert!(
+        pack_harness::drawn_texts(&nodes)
+            .iter()
+            .any(|text| text == "Cancel")
+    );
+    let frame = presentation.form_engine_frame(identity).unwrap();
+    assert_eq!(
+        respond(
+            &mut runtime,
+            frame,
+            cursor,
+            vec![],
+            Some(KeyboardKey::Enter),
+            0.2
+        ),
+        [protocol::modal_form_cancel_response(identity.form_id)]
+    );
 }
 
 #[test]
