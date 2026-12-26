@@ -34,7 +34,7 @@ impl Pcm {
 #[derive(Debug)]
 enum VoiceSink {
     Hardware(Weak<()>),
-    Capture(Weak<()>, OnceLock<Arc<StopSignal>>),
+    Capture(Weak<()>),
 }
 
 /// Engine-to-mixer control block for one voice.
@@ -42,6 +42,8 @@ enum VoiceSink {
 pub struct VoiceShared {
     sink: OnceLock<VoiceSink>,
     replacement: OnceLock<Weak<()>>,
+    buffered: AtomicBool,
+    stop: OnceLock<Arc<StopSignal>>,
     cancel: AtomicBool,
     done: AtomicBool,
     gain: AtomicU32,
@@ -54,6 +56,8 @@ impl VoiceShared {
         Arc::new(Self {
             sink: OnceLock::new(),
             replacement: OnceLock::new(),
+            buffered: AtomicBool::new(false),
+            stop: OnceLock::new(),
             cancel: AtomicBool::new(false),
             done: AtomicBool::new(false),
             gain: AtomicU32::new(finite_or(gain, 0.0).to_bits()),
@@ -80,7 +84,12 @@ impl VoiceShared {
 
     /// Whether the source belongs to a recording that stopped receiving new sounds.
     pub(super) fn detached_capture(&self) -> bool {
-        matches!(self.sink.get(), Some(VoiceSink::Capture(owner, _)) if owner.strong_count() == 0)
+        matches!(self.sink.get(), Some(VoiceSink::Capture(owner)) if owner.strong_count() == 0)
+    }
+
+    /// A buffer without an explicit mixer route owns its playback independently.
+    pub(super) fn caller_buffered(&self) -> bool {
+        self.sink.get().is_none() && self.buffered.load(Ordering::Acquire)
     }
 
     /// Whether the source still plays on hardware or in the current capture.
@@ -92,7 +101,7 @@ impl VoiceShared {
     pub(crate) fn submit(&self, capture: Option<&Arc<()>>, slot: &Arc<()>) {
         let sink = capture.map_or_else(
             || VoiceSink::Hardware(Arc::downgrade(slot)),
-            |owner| VoiceSink::Capture(Arc::downgrade(owner), OnceLock::new()),
+            |owner| VoiceSink::Capture(Arc::downgrade(owner)),
         );
         self.sink.set(sink).expect("a voice is submitted once");
     }
@@ -122,16 +131,12 @@ impl VoiceShared {
 
     /// Keeps the last mix and shares only a stop signal once recording has ended.
     pub(super) fn detach(&self, stop: Arc<StopSignal>) {
-        if let Some(VoiceSink::Capture(_, signal)) = self.sink.get() {
-            signal.set(stop).expect("a recording is detached once");
-        }
+        self.stop.set(stop).expect("a voice is detached once");
     }
 
     /// Whether the engine has asked the mixer to end this voice.
     pub fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Acquire)
-            || matches!(self.sink.get(), Some(VoiceSink::Capture(_, signal))
-                if signal.get().is_some_and(|stop| stop.cancelled()))
+        self.cancel.load(Ordering::Acquire) || self.stop.get().is_some_and(|stop| stop.cancelled())
     }
 }
 
@@ -173,6 +178,12 @@ impl VoiceSource {
             gain,
             pending_right: None,
         }
+    }
+
+    /// Transfers playback to a cloneable buffer whose cached frames hide the original source.
+    pub fn buffered(self) -> rodio::source::Buffered<Self> {
+        self.shared.buffered.store(true, Ordering::Release);
+        Source::buffered(self)
     }
 
     /// Returns the control block shared with the engine for this source.

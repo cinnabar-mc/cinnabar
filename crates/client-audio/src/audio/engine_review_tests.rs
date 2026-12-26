@@ -608,3 +608,142 @@ fn review_managed_loops_finish_fading_in_stopped_recordings() {
         assert_eq!(recording.next(), None);
     }
 }
+
+#[test]
+fn mixed_audio_survives_unrelated_stop() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
+    let mut device = AudioDevice::disabled();
+    let mut capture = device.start_capture();
+    let settings = AudioSettings::default();
+    engine.enqueue(SoundRequest::new("low"));
+    let source = engine.pump(None, 0.0, &settings).pop().unwrap();
+    let independent =
+        rodio::buffer::SamplesBuffer::new(2, crate::audio::OUTPUT_RATE, vec![0.5f32; 32]);
+    assert!(device.play_source(source.mix(independent)));
+    engine.stop_named("low");
+    engine.enqueue(SoundRequest::new("high"));
+    let replacement = engine.pump(None, 0.0, &settings).pop().unwrap();
+    assert!(device.play_source(replacement));
+    engine.stop_named("high");
+    assert_eq!(capture.next(), Some(0.5));
+}
+
+#[test]
+fn buffered_loops_release_capture_budget() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("cue", "ui")]);
+    let mut device = AudioDevice::disabled();
+    let mut previous = device.start_capture();
+    let settings = AudioSettings::default();
+    for _ in 0..MAX_VOICES {
+        let mut sound = SoundRequest::new("cue");
+        sound.looping = true;
+        engine.enqueue(sound);
+    }
+    let sources = engine.pump(None, 0.0, &settings);
+    assert_eq!(sources.len(), MAX_VOICES);
+    for source in sources {
+        assert!(device.play_source(source.buffered()));
+    }
+    device.stop_capture();
+    let _current = device.start_capture();
+    engine.enqueue(SoundRequest::new("cue"));
+    assert!(previous.next().is_some_and(|v| v > 0.0));
+    assert_eq!(engine.pump(None, 0.0, &settings).len(), 1);
+}
+
+#[test]
+fn a_full_mixer_preserves_every_independent_sample_of_a_cancelled_mix() {
+    use crate::named_audio::AudioDevice;
+
+    for already_playing in [false, true] {
+        let mut engine = engine(&[("cue", "ui")]);
+        let mut device = AudioDevice::disabled();
+        let mut capture = device.start_capture();
+        engine.enqueue(SoundRequest::new("cue"));
+        let source = engine
+            .pump(None, 0.0, &AudioSettings::default())
+            .pop()
+            .unwrap();
+        let samples = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75];
+        let independent =
+            rodio::buffer::SamplesBuffer::new(2, crate::audio::OUTPUT_RATE, samples.to_vec());
+        assert!(device.play_source(source.mix(independent)));
+        let silent = || rodio::source::Zero::<f32>::new(2, crate::audio::OUTPUT_RATE);
+        for _ in 1..MAX_VOICES {
+            assert!(device.play_source(silent()));
+        }
+        let first = if already_playing {
+            assert_eq!(capture.by_ref().take(2).count(), 2);
+            2
+        } else {
+            0
+        };
+        engine.stop_named("cue");
+        assert!(!device.play_source(silent()));
+        for sample in &samples[first..] {
+            assert_eq!(capture.next(), Some(*sample));
+        }
+        assert_eq!(capture.next(), Some(0.0));
+        assert!(device.play_source(silent()));
+    }
+}
+
+#[test]
+fn active_adapters_admit_replacements_after_stop() {
+    use crate::named_audio::AudioDevice;
+
+    for converted in [false, true] {
+        let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
+        let mut device = AudioDevice::disabled();
+        let mut capture = device.start_capture();
+        let settings = AudioSettings::default();
+        for _ in 0..MAX_VOICES {
+            engine.enqueue(SoundRequest::new("low"));
+        }
+        for source in engine.pump(None, 0.0, &settings) {
+            if converted {
+                assert!(device.play_source(uniform(source)));
+            } else {
+                assert!(device.play_source(source.amplify(0.5)));
+            }
+        }
+        assert_eq!(capture.by_ref().take(2).count(), 2);
+        engine.stop_named("low");
+        for _ in 0..MAX_VOICES {
+            engine.enqueue(SoundRequest::new("high"));
+        }
+        let sources = engine.pump(None, 0.0, &settings);
+        assert_eq!(sources.len(), MAX_VOICES);
+        for source in sources {
+            assert!(device.play_source(source));
+        }
+        assert!(capture.next().is_some_and(|sample| sample > 0.0));
+    }
+}
+
+#[test]
+fn manually_pulled_voices_keep_live_controls_and_admission() {
+    let mut engine = engine(&[("cue", "ui")]);
+    let settings = AudioSettings::default();
+    for _ in 0..MAX_VOICES {
+        let mut request = SoundRequest::new("cue");
+        request.looping = true;
+        engine.enqueue(request);
+    }
+    let mut sources = engine.pump(None, 0.0, &settings);
+    for source in &mut sources {
+        assert!(source.next().is_some());
+    }
+    engine.enqueue(SoundRequest::new("cue"));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    assert!(engine.is_playing_category(AudioCategory::Ui));
+    engine.stop_named("cue");
+    for source in &mut sources {
+        assert!(source.next().is_some());
+        assert_eq!(source.next(), None);
+    }
+}
