@@ -51,10 +51,14 @@ impl Scene {
     /// frame of such scenes may repeat without being built. Other screens are built every frame.
     pub const fn repeats_from_inputs(self) -> bool {
         match self {
-            Self::Gameplay | Self::Crosshair | Self::Hud | Self::ServerForm => true,
-            Self::Bed
+            Self::Gameplay
+            | Self::Crosshair
+            | Self::Hud
+            | Self::ServerForm
             | Self::Container
             | Self::Chat
+            | Self::Menu(MenuScreen::Home | MenuScreen::Pause | MenuScreen::Settings) => true,
+            Self::Bed
             | Self::Emote
             | Self::MobEffects
             | Self::Loading

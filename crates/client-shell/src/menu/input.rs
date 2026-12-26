@@ -38,7 +38,7 @@ use bevy::{
 };
 use ui::{ChatEditor, UiPoint};
 
-use crate::ui_resources::{UiPresentationResource, UiRuntimeResource};
+use crate::ui_resources::{UiPresentationResource, UiRuntimeResource, update};
 use client_ui::ui_runtime::{presentation::UiPresentationRuntime, scene_stack::Scene};
 use launcher::menu::view::MenuCaret;
 use {super::MenuRuntime, launcher::menu::MenuField};
@@ -417,7 +417,7 @@ pub fn drive_menu_input(
     }
     if !menu.touch_editor_shown() {
         menu.nav.touch_editor_open = false;
-        crate::ui_resources::update(&mut presentation, |presentation| {
+        update(&mut presentation, |presentation| {
             presentation.close_touch_editor()
         });
     } else if gui_scale_drag.editor_mode {
@@ -554,34 +554,40 @@ pub fn drive_menu_input(
         gui_scale_drag.menu_touch = touches.iter_just_pressed().next().map(|touch| touch.id());
     }
     let touch_owner = gui_scale_drag.menu_touch;
-    let server_list_owns_pointer = server_list::drive(
-        &mut presentation,
-        &mut menu,
-        pointer,
-        pointer_pressed,
-        pointer_just_pressed,
-        &touches,
-        touch_owner,
-        &mut gui_scale_drag.server_list_touch,
-    );
-    let preview_owns_pointer = if menu.nav.dialog.is_some()
-        || (menu.is_connecting() && menu.catalog.feeds.server_trust.is_some())
-    {
-        gui_scale_drag.preview_touch = None;
-        presentation.menu_player_preview_pointer(Some(menu.screen()), pointer, false, false);
-        false
-    } else {
-        preview::drive(
-            &mut presentation,
-            menu.screen(),
+    let server_list_owns_pointer = update(&mut presentation, |presentation| {
+        server_list::drive(
+            presentation,
+            &mut menu,
             pointer,
             pointer_pressed,
             pointer_just_pressed,
             &touches,
             touch_owner,
-            &mut gui_scale_drag.preview_touch,
+            &mut gui_scale_drag.server_list_touch,
         )
-    };
+    });
+    let mut preview_owns_pointer = false;
+    update(&mut presentation, |presentation| {
+        let before = presentation.menu_player_preview_input();
+        if menu.nav.dialog.is_some()
+            || (menu.is_connecting() && menu.catalog.feeds.server_trust.is_some())
+        {
+            gui_scale_drag.preview_touch = None;
+            presentation.menu_player_preview_pointer(Some(menu.screen()), pointer, false, false);
+        } else {
+            preview_owns_pointer = preview::drive(
+                presentation,
+                menu.screen(),
+                pointer,
+                pointer_pressed,
+                pointer_just_pressed,
+                &touches,
+                touch_owner,
+                &mut gui_scale_drag.preview_touch,
+            );
+        }
+        before != presentation.menu_player_preview_input()
+    });
     if preview_owns_pointer {
         menu.nav.hovered = None;
     }
@@ -618,7 +624,8 @@ pub fn drive_menu_input(
     // A scrollbar press or drag scrolls instead of pressing what lies beneath.
     let on_scrollbar = server_list_owns_pointer
         || preview_owns_pointer
-        || presentation.drag_menu_scroll(pointer, pointer_pressed)
+        || (presentation.menu_scroll_dragging()
+            && presentation.drag_menu_scroll(pointer, pointer_pressed))
         || (pointer_just_pressed
             && pointer.is_some_and(|point| presentation.press_menu_scrollbar(point)));
     if on_scrollbar {

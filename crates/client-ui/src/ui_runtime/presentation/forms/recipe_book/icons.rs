@@ -13,6 +13,7 @@ use ui::IconRef;
 #[derive(Default)]
 pub(crate) struct BookIconCache {
     inputs: Option<Inputs>,
+    creative: Option<(Arc<[usize]>, std::collections::BTreeSet<u32>)>,
     icons: Arc<[Option<IconRef>]>,
     /// Icon resolutions run, for cache tests.
     #[cfg(test)]
@@ -53,6 +54,36 @@ impl std::fmt::Debug for BookIconCache {
 }
 
 impl BookIconCache {
+    /// Checks the filtered creative projection before constructing any owned stacks.
+    pub(super) fn creative_icons(
+        &mut self,
+        matches: Arc<[usize]>,
+        expanded: &std::collections::BTreeSet<u32>,
+        sources: BookIconSources,
+        entries: impl FnOnce() -> Vec<protocol::NetworkItemStack>,
+        icon: impl Fn(&protocol::NetworkItemStack) -> Option<IconRef>,
+    ) -> Arc<[Option<IconRef>]> {
+        if self
+            .creative
+            .as_ref()
+            .is_some_and(|(old, groups)| Arc::ptr_eq(old, &matches) && groups == expanded)
+            && let Some(inputs) = &mut self.inputs
+        {
+            if !inputs.sources.same(&sources) {
+                self.icons = inputs.stacks.iter().map(icon).collect();
+                inputs.sources = sources;
+                #[cfg(test)]
+                {
+                    self.resolutions += 1;
+                }
+            }
+            return self.icons.clone();
+        }
+        let icons = self.icons(entries(), sources, icon);
+        self.creative = Some((matches, expanded.clone()));
+        icons
+    }
+
     /// The icons of `stacks` in order, resolving them through `icon` only when an input changed.
     pub(crate) fn icons(
         &mut self,
@@ -60,6 +91,7 @@ impl BookIconCache {
         sources: BookIconSources,
         icon: impl Fn(&protocol::NetworkItemStack) -> Option<IconRef>,
     ) -> Arc<[Option<IconRef>]> {
+        self.creative = None;
         let reusable = self
             .inputs
             .as_ref()

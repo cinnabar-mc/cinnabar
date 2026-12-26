@@ -20,18 +20,18 @@ pub(crate) struct ChatCoordinateContext<'w> {
 }
 
 impl ChatCoordinateContext<'_> {
-    /// Refreshes both sources without generating inventory or network actions.
+    /// Returns whether either source changed.
     pub(super) fn publish(
         &self,
         player_runtime: &client_state::PlayerRuntime,
         runtime: &UiRuntime,
         presentation: &mut UiPresentationRuntime,
-    ) {
+    ) -> bool {
         let position = self
             .frame
             .snapshot()
             .map(|frame| frame.pose().translation.to_array());
-        presentation.set_chat_coordinates(position, self.target(player_runtime, runtime));
+        presentation.set_chat_coordinates(position, self.target(player_runtime, runtime))
     }
 
     /// Reuses block picking's validated ray and input-mode reach.

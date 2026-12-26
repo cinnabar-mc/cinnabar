@@ -31,6 +31,15 @@ impl FormEngine {
         prepare_with(self.art(), frame, art, draw, None)
     }
 
+    /// Measures embedded controls before their renderers and texture dependencies are known.
+    pub fn layout_only<R>(
+        &self,
+        frame: &mut PaintFrame<'_>,
+        draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
+    ) -> Option<R> {
+        layout_with(self.art(), frame, ScreenArt::default(), draw)
+    }
+
     /// The clock value, in seconds, until which `retained` would reuse its last paint while the
     /// paint's other inputs hold: when the first `wait` it drew ends, infinite once every
     /// animation settled. None when it kept no paint or an animation it drew still changes it.
@@ -75,31 +84,64 @@ pub(super) fn draw_reusing<R: Borrow<FormRender>>(
         return Ok(None);
     };
     let render = render.borrow();
+    let base = overlay_boundary(render, art);
     if reuse
-        && reusable(&art)
-        && let Some(painted) = retained.replay(textures, frame, art, render)
+        && (base.is_some() || reusable(&art))
+        && let Some(painted) = retained.replay(textures, frame, art, render, base)
     {
+        if let Some(end) = base {
+            return paint(
+                textures,
+                frame,
+                art,
+                render,
+                Some(retained),
+                Some(end),
+                Some(painted),
+            );
+        }
         return Ok(Some(painted));
     }
     retained.paints += 1;
-    paint(textures, frame, art, render, Some(retained))
+    paint(textures, frame, art, render, Some(retained), base, None)
 }
 
-/// Measures a screen and requests all textures its laid-out nodes and renderers use. A retained
-/// screen passes the keys it `required` last, reused while still current.
-fn prepare_with<R: Borrow<FormRender>>(
+/// Split only a static suffix. Interleaved or animated pack tooltips keep their authored order.
+fn overlay_boundary(render: &FormRender, art: ScreenArt<'_>) -> Option<usize> {
+    if (art.tooltip.is_none() && art.overlay.is_empty())
+        || !reusable(&ScreenArt {
+            tooltip: None,
+            overlay: &[],
+            ..art
+        })
+        || art.overlay.iter().any(|node| node.anim.is_some())
+    {
+        return None;
+    }
+    let tooltip = |node: &DrawNode| matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == tooltip::RENDERER);
+    let end = render
+        .nodes
+        .iter()
+        .position(tooltip)
+        .unwrap_or(render.nodes.len());
+    render.nodes[end..]
+        .iter()
+        .all(|node| tooltip(node) && node.anim.is_none())
+        .then_some(end)
+}
+
+fn layout_with<R>(
     textures: Art<'_>,
     frame: &mut PaintFrame<'_>,
     art: ScreenArt<'_>,
     draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
-    required: Option<&mut dependencies::RequiredKeys>,
 ) -> Option<R> {
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     let root = [
         f64::from(frame.content[0] / px),
         f64::from(frame.content[1] / px),
     ];
-    let render = {
+    {
         let cache = RefCell::new(&mut *frame.layouts);
         let mut atlas = textures.set.lock();
         // A layout omits images whose size is unknown, so finished reads must arrive before it.
@@ -122,8 +164,19 @@ fn prepare_with<R: Borrow<FormRender>>(
             textures: &view,
         };
         draw(&env, root)
-    };
-    let render = render?;
+    }
+}
+
+/// Measures a screen and requests all textures its laid-out nodes and renderers use. A retained
+/// screen passes the keys it `required` last, reused while still current.
+fn prepare_with<R: Borrow<FormRender>>(
+    textures: Art<'_>,
+    frame: &mut PaintFrame<'_>,
+    art: ScreenArt<'_>,
+    draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
+    required: Option<&mut dependencies::RequiredKeys>,
+) -> Option<R> {
+    let render = layout_with(textures, frame, art, draw)?;
     let laid_render = render.borrow();
     let base = textures
         .dependencies
@@ -173,7 +226,7 @@ pub(super) fn render_with<R: Borrow<FormRender>>(
     let Some(render) = prepare_with(textures, frame, art, draw, None) else {
         return Ok(None);
     };
-    paint(textures, frame, art, render.borrow(), None)
+    paint(textures, frame, art, render.borrow(), None, None, None)
 }
 
 /// Paints `render`, and records into `retained` what a later frame needs to reuse the paint.
@@ -183,25 +236,29 @@ fn paint(
     art: ScreenArt<'_>,
     render: &FormRender,
     mut retained: Option<&mut RetainedPaint>,
+    base: Option<usize>,
+    replayed: Option<EngineFrame>,
 ) -> Result<Option<EngineFrame>, PaintError> {
     // A paint that fails part-way leaves nothing to reuse.
-    if let Some(retained) = retained.as_deref_mut() {
+    if replayed.is_none()
+        && let Some(retained) = retained.as_deref_mut()
+    {
         retained.invalidate();
     }
-    let inputs = (retained.is_some() && reusable(&art)).then(|| PaintInputs::of(&*frame, &art));
+    let recording = replayed.is_none() && retained.is_some();
+    let inputs =
+        (recording && (base.is_some() || reusable(&art))).then(|| PaintInputs::of(&*frame, &art));
+    let clip = retained.as_deref().and_then(RetainedPaint::clip);
     let start = frame.nodes.len();
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     let atlas = textures.set.lock();
     let controls = retained
         .as_deref_mut()
-        .filter(|_| art.images.is_none())
+        .filter(|_| recording && art.images.is_none())
         .map(|retained| {
-            retained.controls.begin(
-                frame,
-                art,
-                textures.set.revision(&atlas),
-                render.nodes.len(),
-            );
+            retained
+                .controls
+                .begin(frame, art, textures.set.revision(&atlas));
             &mut retained.controls
         });
     let layouts = &mut *frame.layouts;
@@ -226,7 +283,7 @@ fn paint(
         translate: frame.translate,
         nodes: &mut *frame.nodes,
         next: &mut *frame.next,
-        clip: None,
+        clip,
         length_scale: 1.0,
         residual: None,
         paint_bounds: None,
@@ -236,13 +293,39 @@ fn paint(
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()),
     };
-    if inputs.is_some() {
+    let end = base.unwrap_or(render.nodes.len());
+    let overlay = |canvas: &mut Canvas<'_>, renderers: &mut [&mut dyn CustomRenderer]| {
+        paint_nodes(canvas, &render.nodes[end..], art, renderers, None)
+    };
+    if let Some(mut frame_data) = replayed {
+        frame_data.top = overlay(&mut canvas, frame.renderers)?;
+        return Ok(Some(frame_data));
+    }
+    if recording {
         canvas.animator.record();
     }
-    let painted = paint_nodes(&mut canvas, render, art, &mut *frame.renderers, controls);
+    let base_art = if base.is_some() {
+        ScreenArt {
+            overlay: &[],
+            ..art
+        }
+    } else {
+        art
+    };
+    let painted = paint_nodes(
+        &mut canvas,
+        &render.nodes[..end],
+        base_art,
+        &mut *frame.renderers,
+        controls,
+    );
     // Recording stops even when painting failed, so later samples are not collected.
-    let animation = inputs.is_some().then(|| canvas.animator.finish_record());
-    let top = painted?;
+    let animation = recording.then(|| canvas.animator.finish_record());
+    let mut top = painted?;
+    let (base_end, base_next, base_clip) = (canvas.nodes.len(), *canvas.next, canvas.clip);
+    if base.is_some() {
+        top = overlay(&mut canvas, frame.renderers)?;
+    }
     // Presses land where controls are drawn, not where a moving screen will settle.
     let hits = canvas.animator.drawn_hits(&render.hits);
     let edit_layout = canvas.edit_layout.take();
@@ -270,21 +353,28 @@ fn paint(
         ),
         top,
     };
-    if let (Some(retained), Some(inputs), Some(animation)) = (retained, inputs, animation)
+    if let (Some(retained), Some(animation)) = (retained, animation)
         && !animation.playing()
     {
+        let events_fired = textures
+            .animator
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .events_fired();
+        let Some(inputs) = inputs else {
+            retained.remember_transient(animation, events_fired);
+            return Ok(Some(painted));
+        };
         retained.remember(Painted {
             inputs,
             layout: Arc::downgrade(&render.nodes),
             textures: textures.set.revision(&atlas),
-            events_fired: textures
-                .animator
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .events_fired(),
+            events_fired,
             animation,
-            nodes: frame.nodes[start..].to_vec(),
-            next: *frame.next,
+            base,
+            clip: base_clip,
+            nodes: frame.nodes[start..base_end].to_vec(),
+            next: base_next,
             frame: painted.clone(),
         });
     }
@@ -295,15 +385,15 @@ fn paint(
 /// stay above anything drawn after the screen.
 fn paint_nodes(
     canvas: &mut Canvas<'_>,
-    render: &FormRender,
+    nodes: &[DrawNode],
     art: ScreenArt<'_>,
     renderers: &mut [&mut dyn CustomRenderer],
     mut controls: Option<&mut super::control_paint::Controls>,
 ) -> Result<Vec<Range<usize>>, PaintError> {
     let view = art.view;
     let mut top: Vec<Range<usize>> = Vec::new();
-    let overlay_start = render.nodes.len();
-    for (index, node) in render.nodes.iter().chain(art.overlay).enumerate() {
+    let overlay_start = nodes.len();
+    for (index, node) in nodes.iter().chain(art.overlay).enumerate() {
         if !art.omits(node) && view.is_none_or(|view| node.shown(view)) {
             canvas.enter_filter(node)?;
             let start = canvas.nodes.len();
@@ -320,7 +410,8 @@ fn paint_nodes(
             } else {
                 let slot = controls
                     .as_deref_mut()
-                    .and_then(|controls| controls.slot(index, node));
+                    .filter(|_| index < overlay_start)
+                    .and_then(|controls| controls.slot(node));
                 canvas.paint(node, renderers, slot)?;
             }
             let lifted = index >= overlay_start

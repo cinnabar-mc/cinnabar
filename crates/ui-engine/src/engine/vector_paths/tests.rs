@@ -12,7 +12,7 @@ fn key(paths: Value, stroke: Option<f32>, size: f32, dpi: f32) -> Key {
         data.insert("stroke_width".into(), json!(width));
     }
     Key {
-        path: parse(&data).unwrap(),
+        path: parse(&data).unwrap().into(),
         size: [size.to_bits(); 2],
         dpi: dpi.to_bits(),
         page: 0,
@@ -535,4 +535,18 @@ fn ring_and_arm_icons_stay_crisp_and_cached_at_small_sizes() {
         .get_or_create(key(icon(), Some(1.4), 16., 2.))
         .unwrap();
     assert!(Arc::ptr_eq(&first, &second), "repeat draws reuse the mesh");
+}
+
+#[test]
+fn parsed_geometry_survives_recolor_but_not_replacement() {
+    let mut cache = Cache::default();
+    let mut data: BTreeMap<String, Value> = serde_json::from_value(json!({
+        "view_box":[0,0,16,16],"paths":[[[0,0],[0,16],[16,16]]]
+    }))
+    .unwrap();
+    let first = cache.path("icon", &data).unwrap();
+    data.insert("color".into(), json!([0, 1, 0]));
+    assert!(Arc::ptr_eq(&first, &cache.path("icon", &data).unwrap()));
+    data.insert("closed".into(), json!(false));
+    assert!(cache.path("icon", &data).is_none());
 }

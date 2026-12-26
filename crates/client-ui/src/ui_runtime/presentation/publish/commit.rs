@@ -232,7 +232,9 @@ impl UiPresentationRuntime {
     ) -> UiRenderInput {
         if let Some(previous) = &self.publication.last_input {
             input.revision = previous.revision;
-            if *previous == input {
+            if (input.shares_draw_buffers(previous) && Arc::ptr_eq(&input.models, &previous.models))
+                || *previous == input
+            {
                 return previous.clone();
             }
         }

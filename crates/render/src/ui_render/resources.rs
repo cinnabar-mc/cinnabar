@@ -124,19 +124,37 @@ pub(crate) fn prepare_ui_resources(
         return;
     }
     let previous = gpu.last_admitted_publication.upgrade();
-    let retained_geometry = gpu.accepted_revision.is_some()
+    let resident = gpu.accepted_revision.is_some()
+        && previous
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(&old.textures, &input.textures))
+        && gpu.textures.shared_resident(&input.textures);
+    let retained_geometry = resident
         && previous
             .as_deref()
-            .is_some_and(|previous| input.shares_draw_buffers(previous))
-        && gpu.textures.shared_resident(&input.textures);
-    let animated = if gpu.accepted_revision == Some(input.revision) || retained_geometry {
-        gpu.animated
-    } else {
-        input
-            .vertices
+            .is_some_and(|old| input.shares_draw_buffers(old));
+    let dirty = previous
+        .as_ref()
+        .filter(|_| {
+            resident
+                && gpu.vertex_buffer.is_some()
+                && (input.indices.is_empty() || gpu.index_buffer.is_some())
+        })
+        .and_then(|old| scene.dirty_vertices(old));
+    let glints = |v: &UiRenderVertex| v.style_flags & render_model::UI_STYLE_GLINT != 0;
+    let same_glint = dirty.zip(previous.as_ref()).is_some_and(|(ranges, old)| {
+        ranges
             .iter()
-            .any(|vertex| vertex.style_flags & render_model::UI_STYLE_GLINT != 0)
-    };
+            .cloned()
+            .flatten()
+            .all(|i| glints(&input.vertices[i]) == glints(&old.vertices[i]))
+    });
+    let animated =
+        if gpu.accepted_revision == Some(input.revision) || retained_geometry || same_glint {
+            gpu.animated
+        } else {
+            input.vertices.iter().any(glints)
+        };
     let started = gpu.started;
     let UiGpu {
         viewport_uploads,
@@ -243,20 +261,24 @@ pub(crate) fn prepare_ui_resources(
         }
         return;
     }
-    if let Err(reason) = input.validate() {
+    if dirty.is_none()
+        && let Err(reason) = input.validate()
+    {
         gpu.accepted_revision = None;
         gpu.batches = Arc::from([]);
         gpu.animation_damage = Arc::from([]);
         record_render_rejection(&stats, input.revision, reason);
         return;
     }
-    if let Err(reason) = gpu.textures.prepare(
-        &input.textures,
-        &uploads.device,
-        &uploads.queue,
-        profile.as_deref(),
-        started.elapsed(),
-    ) && !matches!(reason, UiRenderRejectReason::TextureAllocationFailed { .. })
+    if !resident
+        && let Err(reason) = gpu.textures.prepare(
+            &input.textures,
+            &uploads.device,
+            &uploads.queue,
+            profile.as_deref(),
+            started.elapsed(),
+        )
+        && !matches!(reason, UiRenderRejectReason::TextureAllocationFailed { .. })
     {
         gpu.accepted_revision = None;
         gpu.batches = Arc::from([]);
@@ -265,13 +287,23 @@ pub(crate) fn prepare_ui_resources(
         return;
     }
 
-    if let Err(reason) = gpu.textures.prepare_fonts(
-        input,
-        &uploads.device,
-        &uploads.queue,
-        profile.as_deref(),
-        started.elapsed(),
-    ) && !matches!(reason, UiRenderRejectReason::TextureAllocationFailed { .. })
+    let patch = dirty
+        .zip(previous.as_ref())
+        .map(|(ranges, old)| gpu.uploads.touches.patch(old, input, ranges));
+    let patched = dirty.filter(|ranges| {
+        patch.as_ref().is_some_and(|patch| !patch.glyph_uv)
+            && gpu.textures.fonts.patch_vertices(input, ranges)
+    });
+    let patch = patch.filter(|_| patched.is_some());
+    if patched.is_none()
+        && let Err(reason) = gpu.textures.prepare_fonts(
+            input,
+            &uploads.device,
+            &uploads.queue,
+            profile.as_deref(),
+            started.elapsed(),
+        )
+        && !matches!(reason, UiRenderRejectReason::TextureAllocationFailed { .. })
     {
         gpu.accepted_revision = None;
         gpu.batches = Arc::from([]);
@@ -280,7 +312,7 @@ pub(crate) fn prepare_ui_resources(
         return;
     }
 
-    let upload = match prepare_geometry(&mut gpu, input, &uploads, profile.as_deref()) {
+    let upload = match prepare_geometry(&mut gpu, input, &uploads, profile.as_deref(), patched) {
         Ok(upload) => upload,
         Err(reason) => {
             // A replacement or queued write may have changed either arena before failure.
@@ -312,20 +344,34 @@ pub(crate) fn prepare_ui_resources(
     }
     gpu.viewport_size = input.viewport_size;
 
-    gpu.animation_damage = super::damage::animated_batches(input).into();
+    if patch.as_ref().is_none_or(|patch| patch.glint) || animated != gpu.animated {
+        gpu.animation_damage = super::damage::animated_batches(input).into();
+    } else if animated && !input.models.is_empty() {
+        super::damage::update_model_animation_damage(
+            input,
+            Arc::make_mut(&mut gpu.animation_damage),
+        );
+    }
     gpu.batches = Arc::clone(&input.batches);
     gpu.animated = animated;
     gpu.index_count = input.indices.len();
     gpu.accepted_revision = Some(input.revision);
     gpu.last_admitted_revision = Some(input.revision);
-    gpu.backdrop_blur = super::backdrop_levels::maximum(input);
+    if patch.as_ref().is_none_or(|patch| patch.backdrop) {
+        gpu.backdrop_blur = super::backdrop_levels::maximum(input);
+    }
+    gpu.uploads.patch = patch;
     gpu.last_admitted_publication = Arc::downgrade(input);
-    let draw_calls = draw_count(&input.batches, input.textures.resident_plan().locations());
+    let draw_calls = dirty
+        .is_none()
+        .then(|| draw_count(&input.batches, input.textures.resident_plan().locations()));
     stats.update(|stats| {
         stats.accepted_revision = Some(input.revision);
-        stats.uploaded_vertices = upload.vertices.len() as u32;
-        stats.uploaded_indices = upload.indices.len() as u32;
-        stats.draw_calls = draw_calls as u32;
+        stats.uploaded_vertices = upload.vertices.iter().map(|span| span.len() as u32).sum();
+        stats.uploaded_indices = upload.indices.iter().map(|span| span.len() as u32).sum();
+        if let Some(count) = draw_calls {
+            stats.draw_calls = count as u32;
+        }
         stats.drawn_vertices = input.vertices.len() as u32;
         stats.vertex_arena_capacity = gpu.vertex_capacity as u32;
         stats.index_arena_capacity = gpu.index_capacity as u32;
@@ -346,6 +392,7 @@ fn prepare_geometry(
     input: &UiRenderInput,
     uploads: &crate::upload_staging::FrameUploads<'_>,
     profile: Option<&profile::UiProfile>,
+    patched: Option<&[std::ops::Range<usize>]>,
 ) -> Result<uploads::UploadPlan, UiRenderRejectReason> {
     let fresh_vertices = gpu.vertex_capacity < input.vertices.len();
     let fresh_indices = gpu.index_capacity < input.indices.len();
@@ -399,67 +446,84 @@ fn prepare_geometry(
         gpu.index_capacity = capacity;
         gpu.index_arena_id = gpu.index_arena_id.saturating_add(1);
     }
-    let upload = gpu
-        .uploads
-        .plan(input, &gpu.textures.fonts, fresh_vertices, fresh_indices);
-    if let Some(buffer) = gpu.vertex_buffer.as_ref()
-        && !upload.vertices.is_empty()
-    {
-        #[cfg(feature = "tracy")]
-        let _span = bevy::log::info_span!(
-            "ui.vertex_write",
-            revision = input.revision,
-            vertices = upload.vertices.len(),
-            bytes = upload.vertices.len() * size_of::<FontAtlasVertex>(),
+    let (upload, vertices) = if let Some(ranges) = patched {
+        (
+            uploads::UploadPlan {
+                vertices: ranges.to_vec(),
+                indices: Vec::new(),
+            },
+            &gpu.textures.fonts.previous_vertices,
         )
+    } else {
+        (
+            gpu.uploads
+                .plan(input, &gpu.textures.fonts, fresh_vertices, fresh_indices),
+            &gpu.textures.fonts.vertices,
+        )
+    };
+    for (buffer, spans, data, stride, label, _index) in [
+        (
+            gpu.vertex_buffer.as_ref(),
+            &upload.vertices,
+            bytemuck::cast_slice::<_, u8>(vertices),
+            size_of::<FontAtlasVertex>(),
+            "UI vertex upload",
+            0usize,
+        ),
+        (
+            gpu.index_buffer.as_ref(),
+            &upload.indices,
+            bytemuck::cast_slice::<_, u8>(&input.indices),
+            size_of::<u32>(),
+            "UI index upload",
+            1usize,
+        ),
+    ] {
+        if spans.is_empty() {
+            continue;
+        }
+        let buffer = buffer.expect("allocated geometry buffer");
+        let bytes = spans.iter().map(|span| span.len() * stride).sum::<usize>() as u64;
+        #[cfg(feature = "tracy")]
+        let _span = if _index == 0 {
+            bevy::log::info_span!(
+                "ui.vertex_write",
+                revision = input.revision,
+                vertices = bytes / stride as u64,
+                bytes
+            )
+        } else {
+            bevy::log::info_span!(
+                "ui.index_write",
+                revision = input.revision,
+                indices = bytes / stride as u64,
+                bytes
+            )
+        }
         .entered();
-        let bytes = (upload.vertices.len() * size_of::<FontAtlasVertex>()) as u64;
-        crate::gpu_allocation::checked(&uploads.device, "UI vertex upload", bytes, || {
-            uploads.queue.profiled_write_buffer(
-                buffer,
-                (upload.vertices.start * size_of::<FontAtlasVertex>()) as u64,
-                bytemuck::cast_slice(&gpu.textures.fonts.vertices[upload.vertices.clone()]),
-            );
+        crate::gpu_allocation::checked(&uploads.device, label, bytes, || {
+            for span in spans {
+                let range = span.start * stride..span.end * stride;
+                uploads
+                    .queue
+                    .profiled_write_buffer(buffer, range.start as u64, &data[range]);
+            }
         })
         .ok_or(UiRenderRejectReason::GeometryAllocationFailed { bytes })?;
         if let Some(profile) = profile {
-            profile.record_upload(profile::UploadKind::Geometry, bytes);
+            for span in spans {
+                profile.record_upload(profile::UploadKind::Geometry, (span.len() * stride) as u64);
+            }
         }
         #[cfg(test)]
         {
-            gpu.geometry_writes[0] += 1;
+            gpu.geometry_writes[_index] += spans.len();
         }
     }
-    if let Some(buffer) = gpu.index_buffer.as_ref()
-        && !upload.indices.is_empty()
-    {
-        #[cfg(feature = "tracy")]
-        let _span = bevy::log::info_span!(
-            "ui.index_write",
-            revision = input.revision,
-            indices = upload.indices.len(),
-            bytes = upload.indices.len() * size_of::<u32>(),
-        )
-        .entered();
-        let bytes = (upload.indices.len() * size_of::<u32>()) as u64;
-        crate::gpu_allocation::checked(&uploads.device, "UI index upload", bytes, || {
-            uploads.queue.profiled_write_buffer(
-                buffer,
-                (upload.indices.start * size_of::<u32>()) as u64,
-                bytemuck::cast_slice(&input.indices[upload.indices.clone()]),
-            );
-        })
-        .ok_or(UiRenderRejectReason::GeometryAllocationFailed { bytes })?;
-        if let Some(profile) = profile {
-            profile.record_upload(profile::UploadKind::Geometry, bytes);
-        }
-        #[cfg(test)]
-        {
-            gpu.geometry_writes[1] += 1;
-        }
+    if patched.is_none() {
+        gpu.uploads.commit(input);
+        gpu.textures.fonts.commit_vertices();
     }
-    gpu.uploads.commit(input);
-    gpu.textures.fonts.commit_vertices();
     Ok(upload)
 }
 

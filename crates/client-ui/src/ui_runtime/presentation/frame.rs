@@ -82,15 +82,13 @@ impl UiPresentationRuntime {
         self.publish_local_player_identity(runtime.session_id());
         session_glyphs::observe(self, Some(runtime.session_glyphs()));
         // Install artwork before any screen resolves its pixel UVs.
-        if self.menu.menu_artwork_loader.poll() {
-            self.rebuild_dynamic_textures();
-        }
+        self.poll_menu_artwork();
         self.poll_server_ui_images();
         self.configure_oreui_settings();
         if let Some(view) = &self.menu.menu_view {
             self.menu.menu_scrolls.configure_motion(
                 view.settings_options.value(SettingId::ScreenAnimations) != 0,
-                self.time.clock.seconds(),
+                self.time.clock.menu_seconds(),
             );
         }
         let frame = (physical_size, dpi_scale.get(), self.safe_area);
@@ -272,12 +270,7 @@ impl UiPresentationRuntime {
                     }
                     Scene::Chat => {
                         self.append_chat_screen(
-                            runtime,
-                            nodes,
-                            next,
-                            metrics,
-                            content,
-                            self.time.clock.millis(),
+                            runtime, nodes, next, metrics, content, now_millis,
                         )?;
                     }
                     Scene::Emote => {

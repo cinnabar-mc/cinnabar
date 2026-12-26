@@ -839,3 +839,28 @@ fn changing_a_hud_timer_only_rebuilds_its_own_leaf() {
         assert_eq!(actual, fixture.frame(0.0, false, false));
     }
 }
+
+#[test]
+fn hiding_a_sibling_keeps_following_labels_cached() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture",
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"optional":{"type":"label","size":[50,20],"text":"extra",
+                  "bindings":[{"binding_name":"#show","binding_name_override":"#visible"}]}},
+                {"score":{"type":"label","size":[50,20],"text":"score"}},
+                {"time":{"type":"label","size":[50,20],"text":"time"}}
+            ]}
+        }),
+    );
+    for show in [true, false] {
+        Arc::make_mut(&mut fixture.data).set_global("#show", json_ui::Scalar::Bool(show));
+        let retained = fixture.frame(0.0, false, true);
+        assert_eq!(
+            fixture.retained.rebuilt_controls(),
+            if show { 3 } else { 0 }
+        );
+        assert_eq!(retained, fixture.frame(0.0, false, false));
+    }
+}

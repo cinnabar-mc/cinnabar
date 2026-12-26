@@ -237,13 +237,23 @@ impl UiPresentationRuntime {
                 metadata,
             )
         };
-        let now = self.seconds_if(self.screens.mod_ui.mod_panel_painting());
+        if !self.screens.mod_ui.mod_panel_painting() {
+            return;
+        }
+        let time = self.time.clock.engine();
+        let now = time.seconds();
         let mut paint = paint_frame!(
             self, runtime, nodes, next, metrics, content, &translate, now
         );
         self.screens
             .mod_ui
             .paint_mod_panel_with_icons(self.engine.as_deref(), &mut paint, &icon);
+        time.holds_until(
+            self.screens
+                .mod_ui
+                .retained_panel()
+                .and_then(|panel| self.engine.as_ref()?.retained_holds_until(panel)),
+        );
     }
 
     /// Draws the client part's modal over the gameplay scenes; trusted chrome draws after it.

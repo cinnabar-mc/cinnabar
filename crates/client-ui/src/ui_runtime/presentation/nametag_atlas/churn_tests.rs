@@ -158,3 +158,27 @@ fn fragmented_names_repack_before_publication_and_keep_every_changing_suffix() {
         assert!(scene.records.iter().all(|record| record.line_lift == 0.0));
     }
 }
+
+#[test]
+fn stable_order_reuses_pinned_lines_until_reset() {
+    let font = tests::stem_font();
+    let pages = |page| font_page(&font, page);
+    let mut atlas = NametagAtlas::default();
+    let mut layouts = TextLayoutCache::new(32, 1 << 20);
+    let texts: [Arc<str>; 2] = ["A".into(), "§lA".into()];
+    atlas.prepare_frame(&texts, false, &font, &mut layouts, &pages);
+    let first = atlas.prepared_lines.clone();
+    assert_eq!(first.len(), 2);
+    for _ in 0..2 {
+        for (index, text) in texts.iter().enumerate() {
+            assert_eq!(
+                atlas.line(text, &font, &mut layouts, &pages),
+                Some(first[index])
+            );
+        }
+        atlas.prepare_frame(&texts, false, &font, &mut layouts, &pages);
+        assert_eq!(atlas.prepared_lines, first);
+    }
+    atlas.reset();
+    assert!(atlas.prepared_lines.is_empty());
+}

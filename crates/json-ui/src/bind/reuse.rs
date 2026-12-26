@@ -33,7 +33,7 @@ pub(super) struct Below(Arc<[u64]>);
 
 /// The keys a refresh changed, as hashes.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Changes(Vec<u64>);
+pub(super) struct Changes(std::collections::HashSet<u64>);
 
 /// The data a key names.
 #[derive(Clone, Copy)]
@@ -84,12 +84,12 @@ impl Reads {
 
 impl Changes {
     fn add(&mut self, kind: Data, name: &str, index: Option<usize>) {
-        self.0.push(data_hash(kind, name, index));
+        self.0.insert(data_hash(kind, name, index));
     }
 
     /// Notes that the grid at bind key `grid` builds other cells.
     pub(super) fn add_window(&mut self, grid: u64) {
-        self.0.push(window_hash(grid));
+        self.0.insert(window_hash(grid));
     }
 
     /// Whether any of `names`, read as screen-controller globals, may have changed.
@@ -274,6 +274,9 @@ fn diff<K: Ord, V: PartialEq>(
     new: &BTreeMap<K, V>,
     mut changed: impl FnMut(&K),
 ) {
+    if std::ptr::eq(old, new) {
+        return;
+    }
     let (mut old, mut new) = (old.iter().peekable(), new.iter().peekable());
     loop {
         match (old.peek(), new.peek()) {

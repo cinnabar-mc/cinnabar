@@ -42,6 +42,13 @@ impl UiPresentationRuntime {
             next,
             renderers: &mut [],
         };
+        let time = self.time.clock.engine();
+        self.time
+            .clock
+            .steps_since(0, ui_screens::chat_screen::CARET_BLINK_MILLIS);
+        if let Some(end) = self.screens.chat.coordinates.feedback_until() {
+            self.time.clock.before(end);
+        }
         self.screens.chat.paint(
             renderer,
             ChatInput {
@@ -62,6 +69,13 @@ impl UiPresentationRuntime {
             },
             &mut paint_frame,
         )?;
+        self.projections.chat_painted = true;
+        time.holds_until(
+            self.screens
+                .chat
+                .retained_paint()
+                .and_then(|paint| renderer.retained_holds_until(paint)),
+        );
         Ok(true)
     }
 
@@ -183,9 +197,13 @@ impl UiPresentationRuntime {
         self.screens.chat.settings.is_open()
     }
 
-    /// Supplies current local feet and the same verified block target used by picking.
-    pub fn set_chat_coordinates(&mut self, position: Option<[f32; 3]>, block: Option<[i32; 3]>) {
-        self.screens.chat.coordinates.set(position, block);
+    /// Returns whether the local feet or picked block changed.
+    pub fn set_chat_coordinates(
+        &mut self,
+        position: Option<[f32; 3]>,
+        block: Option<[i32; 3]>,
+    ) -> bool {
+        self.screens.chat.coordinates.set(position, block)
     }
 
     /// Edits only the transient header selection; it never changes the chat draft.

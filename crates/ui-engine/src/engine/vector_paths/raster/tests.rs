@@ -36,7 +36,7 @@ fn key(paths: Value, stroke: Option<f32>, size: [f32; 2], dpi: f32) -> Key {
         data.insert("stroke_width".into(), json!(stroke));
     }
     Key {
-        path: super::super::parse(&data).unwrap(),
+        path: super::super::parse(&data).unwrap().into(),
         size: size.map(f32::to_bits),
         dpi: dpi.to_bits(),
         page: 0,
@@ -202,7 +202,7 @@ fn a_large_complex_silhouette_fits_without_coarsening_its_edges() {
         })
         .collect();
     let mut key = key(json!([contour]), None, [68.0, 60.0], 1.0);
-    key.path.view_box = [0.0, 0.0, 17.0, 15.0].map(f32::to_bits);
+    std::sync::Arc::make_mut(&mut key.path).view_box = [0.0, 0.0, 17.0, 15.0].map(f32::to_bits);
     let original = reference(&key);
     assert!(original.indices().len() > MAX_MESH_INDICES);
     let packed = mesh(&key).unwrap();

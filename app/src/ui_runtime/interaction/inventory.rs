@@ -278,6 +278,23 @@ pub(crate) fn drive_inventory_ui_actions(
         edges.primary_released |= primary_edge == Some(ButtonState::Released);
         edges.secondary_released |= secondary_edge == Some(ButtonState::Released);
     }
+    if edges == PointerEdges::default()
+        && presses.is_empty()
+        && notches.is_empty()
+        && mouse_buttons.get_just_pressed().next().is_none()
+        && mouse_buttons.get_just_released().next().is_none()
+        && !runtime.screen_state().holds_gesture()
+    {
+        mouse_buttons.reset_all();
+        client_shell::ui_resources::update(&mut runtime, |runtime| {
+            let (target, changed) =
+                observe_pointer(&player_runtime, runtime, &window, &presentation);
+            changed
+                | target
+                    .is_some_and(|target| update_hover(&player_runtime, runtime, target.hit, &[]))
+        });
+        return;
+    }
     apply_inventory_pointer(
         &mut player_runtime,
         &mut runtime,
@@ -339,6 +356,76 @@ pub(super) fn apply_screen_presses(
     );
 }
 
+/// The current hit may change under a stationary pointer as a container redraws.
+struct PointerTarget {
+    point: UiPoint,
+    gui: Option<[f32; 2]>,
+    mod_owned: bool,
+    hit: Option<InventoryCellHit>,
+}
+
+/// Refreshes the window and pointer without dispatching an inventory action.
+fn observe_pointer(
+    player: &player_state::PlayerState,
+    runtime: &mut UiRuntime,
+    window: &Window,
+    presentation: &UiPresentationRuntime,
+) -> (Option<PointerTarget>, bool) {
+    let mut changed = runtime.observe_inventory_window(player);
+    let focused = runtime.screen_state().search_focused;
+    runtime.observe_inventory_search_focus(player);
+    changed |= focused != runtime.screen_state().search_focused;
+    let physical_size = [window.physical_width(), window.physical_height()];
+    let point = match runtime.screen_state().controller.position() {
+        Some(gui) => presentation.inventory_window_point(gui, physical_size, window.scale_factor()),
+        None => window
+            .cursor_position()
+            .and_then(|at| UiPoint::new(at.x, at.y).ok()),
+    };
+    let Some(point) = point else {
+        // A cancelled touch withdraws the pointer, so its release closes nothing.
+        changed |= runtime.inventory_pointer_gui().is_some();
+        runtime.set_inventory_pointer_gui(None);
+        let state = runtime.screen_state_mut();
+        changed |= state.hover.is_some() || state.holds_gesture() || !state.pointer.is_idle();
+        state.set_hover(None);
+        state.end_gestures();
+        return (None, changed);
+    };
+    let gui = presentation.inventory_gui_point(point, physical_size, window.scale_factor());
+    changed |= gui != runtime.inventory_pointer_gui();
+    runtime.set_inventory_pointer_gui(gui);
+    let mod_owned = presentation
+        .mod_ui()
+        .mod_screens_own([point.x(), point.y()]);
+    let hit = gui
+        .filter(|_| !mod_owned)
+        .and_then(|gui| presentation.engine_container_hit(gui));
+    let target = PointerTarget {
+        point,
+        gui,
+        mod_owned,
+        hit,
+    };
+    (Some(target), changed)
+}
+
+/// A stack update can clear the bundle selection without moving the pointer.
+fn update_hover(
+    player: &player_state::PlayerState,
+    runtime: &mut UiRuntime,
+    hit: Option<InventoryCellHit>,
+    notches: &[(f32, MouseScrollUnit)],
+) -> bool {
+    let before = (
+        runtime.screen_state().hover,
+        runtime.screen_state().bundle_cell,
+    );
+    runtime.screen_state_mut().set_hover(hit);
+    runtime.scroll_bundle(player, notches.iter().map(|(turn, _)| *turn));
+    before != (hit, runtime.screen_state().bundle_cell)
+}
+
 /// Applies one frame's buttons, key presses and wheel notches to the open inventory screen.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_inventory_pointer(
@@ -370,40 +457,22 @@ pub(super) fn apply_inventory_pointer(
         .collect();
     // Resolve inventory pointer edges before clearing the buttons for gameplay.
     mouse_buttons.reset_all();
-    runtime.observe_inventory_window(player_runtime);
-    let screen = InventoryScreen::of_runtime(player_runtime, runtime);
-    runtime.observe_inventory_search_focus(player_runtime);
-    let physical_size = [window.physical_width(), window.physical_height()];
-    let point = match runtime.screen_state().controller.position() {
-        Some(gui) => presentation.inventory_window_point(gui, physical_size, window.scale_factor()),
-        None => window
-            .cursor_position()
-            .and_then(|at| UiPoint::new(at.x, at.y).ok()),
-    };
-    let Some(point) = point else {
-        // A cancelled touch withdraws the pointer, so its release closes nothing.
-        runtime.set_inventory_pointer_gui(None);
-        let state = runtime.screen_state_mut();
-        state.set_hover(None);
-        state.end_gestures();
+    let Some(PointerTarget {
+        point,
+        gui,
+        mod_owned,
+        hit,
+    }) = observe_pointer(player_runtime, runtime, window, presentation).0
+    else {
         return;
     };
-    let gui = presentation.inventory_gui_point(point, physical_size, window.scale_factor());
-    runtime.set_inventory_pointer_gui(gui);
-    // A player mod's view, or a control of its overlay, owns the pointer (`modding`).
-    let mod_owned = presentation
-        .mod_ui()
-        .mod_screens_own([point.x(), point.y()]);
+    let screen = InventoryScreen::of_runtime(player_runtime, runtime);
     if mod_owned || gui.is_none() || presentation.engine_container_frame().is_none() {
         runtime.screen_state_mut().container_scroll_drag = None;
     }
     if mod_owned || screen == InventoryScreen::Book {
         runtime.screen_state_mut().container_close_armed = false;
     }
-    // A mod's view hides the container, so its cells and close button take no press.
-    let hit = gui
-        .filter(|_| !mod_owned)
-        .and_then(|gui| presentation.engine_container_hit(gui));
     // The screen's close button closes it on a release over the button it was pressed on.
     let on_close = hit == Some(InventoryCellHit::Widget(Widget::Close));
     if primary_pressed {
@@ -429,9 +498,8 @@ pub(super) fn apply_inventory_pointer(
         }
         return;
     }
-    runtime.screen_state_mut().set_hover(hit);
     // A list under the bundle still scrolls too.
-    runtime.scroll_bundle(player_runtime, notches.iter().map(|(turn, _)| *turn));
+    update_hover(player_runtime, runtime, hit, notches);
     if primary_pressed || primary_released {
         // The book title, for example, is an edit box without a slot or button action.
         let book_field = !mod_owned

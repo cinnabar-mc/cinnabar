@@ -81,6 +81,12 @@ impl Laid {
 }
 
 impl CachedScreen {
+    /// Pending binding and grid feedback requires another layout even with unchanged inputs.
+    pub fn needs_feedback(&self) -> bool {
+        self.binding.has_pending_visibility()
+            || self.laid.as_ref().is_some_and(|laid| laid.grid_moved)
+    }
+
     /// Gate visual state at paint time while keeping the current view's hit regions.
     pub fn gate_interaction(&mut self) {
         if !self.gated {

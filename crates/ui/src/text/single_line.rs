@@ -41,17 +41,26 @@ impl TextLayoutCache {
         } else {
             let ends: Vec<_> = normalized.char_indices().map(|(at, _)| at).collect();
             let (mut low, mut high) = (0, ends.len());
-            let mut best = self.layout(TextLayoutRequest {
-                text: "",
-                ..request
-            })?;
+            let mut best = self.layout_inner(
+                TextLayoutRequest {
+                    text: "",
+                    ..request
+                },
+                false,
+            )?;
+            let mut shown = String::with_capacity(normalized.len() + 3);
             while low < high {
                 let mid = low + (high - low) / 2;
-                let shown = format!("{}…", normalized[..ends[mid]].trim_end());
-                let layout = self.layout(TextLayoutRequest {
-                    text: &shown,
-                    ..request
-                })?;
+                shown.clear();
+                shown.push_str(normalized[..ends[mid]].trim_end());
+                shown.push('…');
+                let layout = self.layout_inner(
+                    TextLayoutRequest {
+                        text: &shown,
+                        ..request
+                    },
+                    false,
+                )?;
                 if layout.size_64()[0] <= width_64 {
                     best = layout;
                     low = mid + 1;

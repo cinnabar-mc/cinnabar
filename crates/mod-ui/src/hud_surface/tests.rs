@@ -184,6 +184,9 @@ fn each_top_level_control_paints_once_and_steady_frames_replay() {
     harness.paint(&mut ui, false);
     assert_eq!(ui.hud_surface_paints(OWNER), [1, 1, 1, 1]);
     assert!(!harness.painted().is_empty());
+    let layer = ui.hud_surfaces.layer_mut(OWNER).unwrap();
+    assert_eq!(layer.projected_parts("#tag"), [3]);
+    assert!(layer.projected_parts("#unused").is_empty());
     let drawn = harness.nodes.len();
     for _ in 0..3 {
         ui.set_hud_projection(Some(camera()), &|_| None);

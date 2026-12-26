@@ -133,6 +133,7 @@ type Style = (json_ui::ChatText, f64, [usize; 3]);
 /// The last visible slice, keyed by stable message id and exact source content.
 #[derive(Default)]
 pub(super) struct Rows {
+    pub(super) completions: super::Completions,
     style: Option<Style>,
     first: u64,
     messages: Vec<ui::ChatMessage>,
