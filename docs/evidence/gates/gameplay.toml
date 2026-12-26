@@ -564,6 +564,14 @@ summary = "Signed books send no XUID, and book photos are not supported."
 closes_when = "Both match a retail packet."
 
 [[gap]]
+id = "gameplay-recipe-book-filter"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/screen_recipes.rs", "crates/ui-screens/src/recipe_book.rs"]
+summary = "Recipe visibility and red cells after spending the last ingredient lack a matched retail run."
+closes_when = "Both grids match retail rows, clicks and packet bodies, order and timing through filter and tab changes."
+
+[[gap]]
 id = "gameplay-recipe-panel-clicks"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

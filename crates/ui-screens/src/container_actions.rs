@@ -67,7 +67,7 @@ pub enum Widget {
     AnvilName,
     /// Opens or closes the recipe book.
     BookToggle,
-    /// Flips the survival recipe book between craftable-only and every recipe.
+    /// Toggles the recipe book's ingredient filter.
     RecipeFilter,
     /// Picks the inventory layout by its radio index: survival, recipe book, or
     /// the creative wide list.

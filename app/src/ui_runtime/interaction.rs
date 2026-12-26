@@ -533,6 +533,10 @@ pub(crate) fn drive_chat_keyboard_input(
                 continue;
             }
             if runtime.screen_state().text_focused() && !mod_view {
+                let screen = runtime.screen_state();
+                let recipe_search = (screen.search_focused
+                    && player_runtime.inventory.ledger().has_last_crafted_output())
+                .then(|| screen.search.clone());
                 // A text field owns typed text, including `e`.
                 match chat_modifiers::text_key(input) {
                     KeyCode::Escape if !input.repeat => {
@@ -563,6 +567,12 @@ pub(crate) fn drive_chat_keyboard_input(
                             runtime.screen_state_mut().type_text(text);
                         }
                     }
+                }
+                if recipe_search.is_some_and(|before| before != runtime.screen_state().search) {
+                    player_runtime
+                        .inventory
+                        .ledger_mut()
+                        .clear_last_crafted_output();
                 }
                 dismissed |= !runtime.inventory_open();
                 continue;

@@ -763,6 +763,89 @@ fn touch_recipe_search_requests_a_keyboard_until_tapping_outside() {
     assert_eq!(runtime.screen_state().search, "iron");
 }
 
+/// A new search forgets the last craft even when the query still matches its output.
+#[test]
+fn editing_recipe_search_forgets_the_last_craft() {
+    use bevy::input::keyboard::KeyboardInput;
+    use client_ui::ui_runtime::inventory_drag::PointerAction;
+    use protocol::test_support::recipes::{
+        CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+    };
+
+    let (mut player, mut runtime) = ordered::stone_session(1);
+    player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    player
+        .inventory
+        .set_inventory_options(protocol::InventoryOptions {
+            inventory_layout: protocol::InventoryLayout::RecipeBook,
+            filtering: true,
+            ..Default::default()
+        });
+    let registry = protocol::ItemRegistryEvent {
+        entries: protocol::vanilla_item_registry(),
+    };
+    let button = registry
+        .entries
+        .iter()
+        .find(|entry| entry.identifier.as_ref() == "minecraft:stone_button")
+        .unwrap();
+    let recipe = RecipeFixture {
+        net_id: 1,
+        ..RecipeFixture::shapeless(
+            "test:button",
+            vec![IngredientFixture::named("minecraft:stone", 0)],
+            vec![OutputFixture::new(button.network_id, 1)],
+        )
+    };
+    runtime.publish_crafting_bootstrap(
+        &mut player,
+        Some(&registry),
+        protocol::InventoryAuthority::Server,
+    );
+    runtime
+        .enqueue_inventory_event(
+            &mut player,
+            1,
+            1,
+            protocol::InventoryEvent::Recipes(CraftingDataFixture::clearing(vec![recipe]).update()),
+        )
+        .unwrap();
+    runtime.synchronize_crafting_frontier(&mut player, 1, Some((1, 0, Some(1))));
+    runtime.drain_pending_inventory(&mut player);
+    runtime.toggle_inventory(&mut player, None);
+    ordered::admit_personal(&mut player, &mut runtime);
+    runtime
+        .try_pointer_action(
+            &mut player,
+            PointerAction::SecondaryClick(InventoryCellHit::RecipeBook(0)),
+        )
+        .unwrap();
+    runtime
+        .try_pointer_action(
+            &mut player,
+            PointerAction::Click(InventoryCellHit::CreativeSearch),
+        )
+        .unwrap();
+    assert_eq!(runtime.book_recipes(&player, 0, 1).len(), 1);
+    let presentation = client_ui::test_support::drawn_container(None, SIZE);
+    let (mut app, window) = ordered::inventory_app(player, runtime, presentation, Vec2::ONE);
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::KeyB,
+        logical_key: Key::Character("b".into()),
+        state: ButtonState::Pressed,
+        text: Some("b".into()),
+        repeat: false,
+        window,
+    });
+    app.update();
+    let runtime = app.world().resource::<UiRuntimeResource>();
+    let player = app.world().resource::<client_state::PlayerRuntime>();
+    assert_eq!(runtime.screen_state().search, "b");
+    assert!(runtime.book_recipes(player, 0, 1).is_empty());
+}
+
 /// Clicking a slot or the background takes typing from the search box, so the inventory key closes
 /// the screen instead of typing its letter.
 #[test]
