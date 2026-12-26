@@ -145,6 +145,15 @@ impl ParticleSystem {
         self.emitters.len()
     }
 
+    /// Number of single-particle actor effects that can start on this step.
+    pub fn actor_tick_slots(&self, dt: f32) -> usize {
+        if !dt.is_finite() || dt <= 1e-6 {
+            return 0;
+        }
+        MAX_LIVE_PARTICLES
+            .saturating_sub(self.live_particles().max(self.bookkeeping.tick_emitters()))
+    }
+
     /// Whether the emitter slots shared by ordinary spawns are occupied.
     #[must_use]
     pub fn ordinary_emitters_full(&self) -> bool {

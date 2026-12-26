@@ -1,7 +1,10 @@
+use std::collections::VecDeque;
+
 use assets::facts::ParticleEffect;
 use protocol::{ParticleEvent, SpawnParticleEffectEvent};
 
 use super::{ActorStore, dragon_particles::next_unit};
+use crate::particle_queue::MAX_PENDING_ACTOR_EFFECTS;
 
 const SWIRL_DIRECTION: &str =
     r#"{"variable.direction.x":0.7,"variable.direction.y":0.7,"variable.direction.z":0.5}"#;
@@ -9,7 +12,7 @@ const SWIRL_DIRECTION: &str =
 impl ActorStore {
     /// Emits world-space particles from the pose at this simulation tick.
     pub(super) fn advance_wither_particles(&mut self) {
-        let mut effects = Vec::new();
+        let mut effects = VecDeque::new();
         for runtime in &self.effect_members.withers {
             let Some(actor) = self.actors.get(runtime) else {
                 continue;
@@ -28,7 +31,10 @@ impl ActorStore {
             let mut emit = |exact: [f64; 3], effect: ParticleEffect| {
                 let position = exact.map(|value| value as f32);
                 if position.iter().all(|value| value.is_finite()) {
-                    effects.push(crate::CommittedParticleEvent {
+                    if effects.len() == MAX_PENDING_ACTOR_EFFECTS {
+                        effects.pop_front();
+                    }
+                    effects.push_back(crate::CommittedParticleEvent {
                         sequence: self.latest_sequence,
                         dimension: self.dimension,
                         actor_origin: Some(crate::ActorParticleOrigin {
@@ -66,7 +72,9 @@ impl ActorStore {
                 }
             }
         }
-        self.notices.particle_effects.push_actor_tick(effects);
+        self.notices
+            .particle_effects
+            .push_actor_tick(effects.into());
     }
 }
 

@@ -4,6 +4,9 @@ use simulation_clock::MAX_TICKS_PER_FRAME;
 
 use crate::{COMMITTED_PARTICLE_CAPACITY, CommittedParticleEvent};
 
+/// Allow one live particle budget to wait while another enters the renderer.
+pub(crate) const MAX_PENDING_ACTOR_EFFECTS: usize = 2 * 8_192;
+
 #[derive(Debug)]
 enum Entry {
     Bounded(CommittedParticleEvent),
@@ -19,7 +22,7 @@ impl Entry {
     }
 }
 
-/// Preserves trigger order and reserves room for complete batches from one simulation frame.
+/// Preserves trigger order and keeps actor batches separate from packet effects.
 #[derive(Debug, Default)]
 pub struct ParticleQueue {
     entries: VecDeque<Entry>,
@@ -43,7 +46,7 @@ impl ParticleQueue {
         self.entries.push_back(Entry::Bounded(event));
     }
 
-    /// Queues a completed tick's effects. Only batches older than a full frame can lose effects.
+    /// Retain recent ticks within a fixed actor budget, independent of packet capacity.
     pub(crate) fn push_actor_tick(&mut self, events: Vec<CommittedParticleEvent>) {
         if events.is_empty() {
             return;
@@ -51,9 +54,15 @@ impl ParticleQueue {
         self.actor_ticks += 1;
         self.actor_effects += events.len();
         self.entries.push_back(Entry::ActorTick(events));
-        while self.actor_ticks > MAX_TICKS_PER_FRAME as usize
-            && self.actor_effects > COMMITTED_PARTICLE_CAPACITY
-        {
+        loop {
+            let capacity = if self.actor_ticks > MAX_TICKS_PER_FRAME as usize {
+                COMMITTED_PARTICLE_CAPACITY
+            } else {
+                MAX_PENDING_ACTOR_EFFECTS
+            };
+            if self.actor_effects <= capacity {
+                break;
+            }
             let (index, oldest) = self
                 .entries
                 .iter_mut()
@@ -63,7 +72,7 @@ impl ParticleQueue {
                     Entry::Bounded(_) => None,
                 })
                 .expect("actor tick count includes a queued batch");
-            let excess = self.actor_effects - COMMITTED_PARTICLE_CAPACITY;
+            let excess = self.actor_effects - capacity;
             if oldest.len() > excess {
                 oldest.drain(..excess);
                 self.actor_effects -= excess;
@@ -143,11 +152,37 @@ impl ParticleQueue {
         });
     }
 
+    /// Deliver packets immediately and keep actor effects that cannot start this frame.
+    pub fn take_ready(&mut self, slots: usize) -> Self {
+        let mut room = slots.saturating_sub(self.bounded);
+        if room >= self.actor_effects {
+            return std::mem::take(self);
+        }
+        let mut ready = Self::default();
+        if room == 0 && self.bounded == 0 {
+            return ready;
+        }
+        for entry in std::mem::take(self).entries {
+            match entry {
+                Entry::Bounded(event) => ready.push(event),
+                Entry::ActorTick(events) if room == 0 => self.push_actor_tick(events),
+                Entry::ActorTick(mut events) => {
+                    if events.len() > room {
+                        self.push_actor_tick(events.split_off(room));
+                    }
+                    room -= events.len();
+                    ready.push_actor_tick(events);
+                }
+            }
+        }
+        ready
+    }
+
     /// Drains all effects in delivery order.
     pub fn drain(&mut self) -> impl Iterator<Item = CommittedParticleEvent> + '_ {
-        self.bounded = 0;
         self.actor_ticks = 0;
         self.actor_effects = 0;
+        self.bounded = 0;
         self.entries.drain(..).flat_map(|entry| {
             let (event, batch) = match entry {
                 Entry::Bounded(event) => (Some(event), Vec::new()),

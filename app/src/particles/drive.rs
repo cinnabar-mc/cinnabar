@@ -830,7 +830,10 @@ fn drive_particles(
     for stroke in brush_strokes.read() {
         brush_dust::spawn_brush_dust(&mut system, &routing, stroke);
     }
-    for committed in inbox.events.drain() {
+    let mut ready = inbox
+        .events
+        .take_ready(system.actor_tick_slots(time.delta_secs()));
+    for committed in ready.drain() {
         match &committed.event {
             ParticleEvent::Level(level) => {
                 route_level_event(

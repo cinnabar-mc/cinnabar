@@ -259,3 +259,70 @@ fn unstarted_wither_effects_expire_with_their_actor_lifetime() {
         }
     }
 }
+
+#[test]
+fn paused_camera_recovery_drops_retired_sources_before_trimming_the_wave() {
+    let mut app = scene(92, 0.0);
+    for _ in 0..10 {
+        advance(&mut app, 1);
+        app.update();
+    }
+    camera(&mut app, 0.0);
+    app.world_mut().insert_resource(Time::<()>::default());
+    advance(&mut app, 0);
+    app.update();
+    assert_eq!(counts(&app), [0, 0, 0]);
+    let mut world = app.world_mut().resource_mut::<ClientWorld>();
+    let stream = world.stream_mut().unwrap();
+    for id in 3..=93 {
+        stream
+            .submit(
+                90 + id,
+                WorldEvent::Actor(ActorEvent::Remove(ActorRemoveEvent {
+                    dimension: 0,
+                    unique_id: id as i64,
+                })),
+            )
+            .unwrap();
+    }
+    app.world_mut()
+        .resource_mut::<Time<()>>()
+        .advance_by(Duration::from_millis(16));
+    advance(&mut app, 0);
+    app.update();
+    assert_eq!(counts(&app), [30, 60, 0]);
+}
+
+#[test]
+fn crowded_camera_recovery_delivers_overflow_when_the_first_wave_expires() {
+    let mut app = scene(92, 0.0);
+    for _ in 0..10 {
+        advance(&mut app, 1);
+        app.update();
+    }
+    camera(&mut app, 0.0);
+    advance(&mut app, 0);
+    app.update();
+    let first = counts(&app);
+    assert_eq!(first.iter().sum::<usize>(), particles::MAX_LIVE_PARTICLES);
+    for _ in 0..6 {
+        app.world_mut()
+            .resource_mut::<Time<()>>()
+            .advance_by(Duration::from_millis(250));
+        advance(&mut app, 0);
+        app.update();
+    }
+    let rest = counts(&app);
+    assert_eq!(
+        [first[0] + rest[0], first[1] + rest[1], first[2] + rest[2]],
+        [2760, 5520, 0]
+    );
+    assert_eq!(
+        app.world_mut()
+            .resource_mut::<ParticleInbox>()
+            .events
+            .drain()
+            .count(),
+        0
+    );
+}

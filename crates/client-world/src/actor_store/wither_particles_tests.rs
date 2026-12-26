@@ -267,6 +267,56 @@ fn wither_wave_publishes_every_smoke_and_swirl_from_both_ticks() {
 }
 
 #[test]
+fn oversized_wither_waves_keep_the_latest_effects_without_displacing_packet_events() {
+    for (count, ticks) in [(1_000, 1), (100, 10), (2_000, 1), (200, 10)] {
+        let mut wave = wither_wave(count);
+        let mut inbox = crate::ParticleQueue::default();
+        wave.advance_actor_interpolation_frame(1);
+        inbox.append(wave.take_committed_particle_queue());
+        for sequence in 0..crate::COMMITTED_PARTICLE_CAPACITY as u64 {
+            inbox.push(crate::CommittedParticleEvent {
+                sequence,
+                dimension: 0,
+                actor_origin: None,
+                event: ParticleEvent::ActorCritical {
+                    actor_runtime_id: 7,
+                    magic: false,
+                    particle_count: 1.0,
+                },
+            });
+        }
+        for _ in 1..ticks {
+            wave.advance_actor_interpolation_frame(1);
+            inbox.append(wave.take_committed_particle_queue());
+        }
+        assert!(
+            inbox
+                .take_ready(0)
+                .drain()
+                .map(|event| event.sequence)
+                .eq(0..crate::COMMITTED_PARTICLE_CAPACITY as u64)
+        );
+        let mut actors = Vec::new();
+        for _ in 0..2 {
+            let mut batch = inbox.take_ready(8_192);
+            let before = actors.len();
+            actors.extend(
+                batch
+                    .drain()
+                    .map(|event| event.actor_origin.unwrap().actor.runtime_id),
+            );
+            assert!(actors.len() - before <= 8_192);
+        }
+        assert_eq!(inbox.drain().count(), 0);
+        let expected: Vec<_> = (0..ticks)
+            .flat_map(|_| (7..7 + count).flat_map(|id| [id; 9]))
+            .collect();
+        assert_eq!(actors.len(), expected.len().min(16_384));
+        assert!(expected.ends_with(&actors));
+    }
+}
+
+#[test]
 fn a_frame_without_a_tick_keeps_unpresented_wither_effects() {
     let mut authority = wither_wave(1);
     let mut inbox = crate::ParticleQueue::default();
