@@ -73,7 +73,6 @@ fn nonbinary_primary_bits_and_captured_directions_survive_replay_replacement() {
     }
     ticker.pop_pending().unwrap();
     let before = ticker.pending_samples();
-    let confirmation = ticker.sent_confirmation(101);
     let plan = physics
         .clone()
         .apply_correction(
@@ -84,7 +83,6 @@ fn nonbinary_primary_bits_and_captured_directions_survive_replay_replacement() {
                 velocity: None,
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            confirmation.as_ref(),
             &VersionedFloor(1),
         )
         .unwrap();
@@ -216,7 +214,6 @@ fn correction_recomputes_pose_from_the_corrected_position() {
         .apply_correction(
             anchor,
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &LowRoof,
         )
         .unwrap();
@@ -231,7 +228,6 @@ fn correction_recomputes_pose_from_the_corrected_position() {
         .apply_correction(
             anchor,
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &LowRoof,
         )
         .unwrap();
@@ -288,7 +284,6 @@ fn correction_replays_controller_modes_against_current_blocks() {
                 velocity: Some(original[0].velocity),
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &sim::PaletteWorld::new(&store, &registry, 0, Default::default()),
         )
         .unwrap();
@@ -350,7 +345,6 @@ fn replayed_mount_closes_the_airborne_jump_arc() {
             .apply_correction(
                 anchor,
                 PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &VersionedFloor(1),
             )
             .unwrap();

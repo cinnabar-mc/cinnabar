@@ -379,7 +379,6 @@ fn mounted_sneak_and_jump_replay_without_crouching_or_moving_the_seat() {
                     .apply_correction(
                         anchor,
                         PhysicsCorrectionMode::ReplayIfRetained,
-                        None,
                         &VersionedFloor(1),
                     )
                     .unwrap();

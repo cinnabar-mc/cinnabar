@@ -52,7 +52,6 @@ fn correction_preserves_live_fall_distance_while_refreshing_history() {
                 velocity: Some([0.0, 0.5, 0.0]),
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &Air,
         )
         .unwrap();
@@ -116,7 +115,6 @@ fn a_preserved_live_fall_replays_the_same_powder_snow_landing() {
                 velocity: Some([0.0, 0.5, 0.0]),
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &Air,
         )
         .unwrap();
@@ -170,7 +168,6 @@ fn spatial_snap_preserves_live_fall_distance() {
                 velocity: None,
             },
             PhysicsCorrectionMode::Snap,
-            None,
             &Air,
         )
         .unwrap();

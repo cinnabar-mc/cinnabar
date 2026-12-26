@@ -528,7 +528,6 @@ fn flight_boundary_replay_enters_terrain_that_has_arrived() {
                 velocity: Some(old.velocity),
             },
             super::super::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &sim::PaletteWorld::for_movement(&store, &registry, 0),
         )
         .unwrap();

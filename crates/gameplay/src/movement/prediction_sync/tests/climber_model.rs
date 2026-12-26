@@ -463,7 +463,6 @@ fn a_late_climber_word_repeating_replayed_contact_changes_nothing() {
                         velocity: Some([0.0; 3]),
                     },
                     crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &world,
                 )
                 .unwrap();

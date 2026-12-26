@@ -193,7 +193,6 @@ fn loading_preserves_climber_authority_until_a_server_clear_or_contact_scan() {
                             velocity: None,
                         },
                         PhysicsCorrectionMode::Snap,
-                        None,
                         &EmptyWorld,
                     )
                     .unwrap();

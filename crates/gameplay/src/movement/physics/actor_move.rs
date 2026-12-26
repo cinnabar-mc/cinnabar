@@ -221,7 +221,6 @@ mod tests {
                         velocity: Some(anchor.velocity),
                     },
                     PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &Air,
                 )
                 .unwrap();
@@ -280,7 +279,6 @@ mod tests {
                             velocity: Some(anchor.velocity),
                         },
                         PhysicsCorrectionMode::ReplayIfRetained,
-                        None,
                         &Air,
                     )
                     .unwrap();
@@ -357,7 +355,6 @@ mod tests {
                     velocity: None,
                 },
                 PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &Air,
             )
             .unwrap();
@@ -397,7 +394,6 @@ mod tests {
                     velocity: None,
                 },
                 PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &Air,
             )
             .unwrap();

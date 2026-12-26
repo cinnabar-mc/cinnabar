@@ -405,7 +405,6 @@ fn sync_moving_flag_is_unchanged_when_a_placement_is_replayed() {
                 velocity: Some(first.velocity),
             },
             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &OpenWorld,
         )
         .expect("placement replay succeeds");
@@ -723,7 +722,6 @@ fn a_snapped_correction_keeps_the_climber_contact() {
                 velocity: None,
             },
             crate::movement::PhysicsCorrectionMode::Snap,
-            None,
             &ScaffoldOverAir,
         )
         .unwrap();
@@ -764,7 +762,6 @@ fn a_snapped_freeze_over_unreadable_terrain_reports_the_kept_contact() {
                 velocity: None,
             },
             crate::movement::PhysicsCorrectionMode::Snap,
-            None,
             &Unreadable,
         )
         .unwrap();
@@ -987,7 +984,6 @@ fn only_replayed_corrections_schedule_a_sync() {
                     velocity: Some(first.velocity),
                 },
                 mode,
-                None,
                 &OpenWorld,
             )
             .expect("correction applies");

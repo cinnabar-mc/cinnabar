@@ -75,7 +75,6 @@ pub use outbox::{
     flush_player_auth_inputs_guarded,
 };
 pub(crate) use physics::Edit;
-use physics::PhysicsCorrectionConfirmation;
 pub use physics::{
     LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,
     MovementEffectSource, PhysicsCorrectionMode, PhysicsCorrectionOutcome, PhysicsMotionSample,
@@ -580,20 +579,6 @@ impl MovementTicker {
     #[must_use]
     fn pop_pending(&mut self) -> Option<QueuedPhysicsSample> {
         self.queues.outbox.pop_front()
-    }
-
-    fn sent_confirmation(&self, tick: u64) -> Option<PhysicsCorrectionConfirmation> {
-        self.queues
-            .sent_history
-            .iter()
-            .rev()
-            .find(|sample| {
-                sample.session_generation == self.session_generation && sample.tick == tick
-            })
-            .map(|sample| PhysicsCorrectionConfirmation {
-                position: sample.position,
-                world_identity: sample.world_identity.clone(),
-            })
     }
 
     fn next_send_identity(&self, sample: &QueuedPhysicsSample) -> PhysicsSendIdentity {

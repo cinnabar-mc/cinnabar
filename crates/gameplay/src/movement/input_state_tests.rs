@@ -325,7 +325,6 @@ fn double_tap_sprint_uses_fixed_ticks_and_retains_its_latch_during_replay() {
                 velocity: Some(first.velocity),
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &floor,
         )
         .unwrap();
@@ -399,7 +398,6 @@ fn item_and_crouch_slowdown_end_a_sprint() {
                     velocity: Some(first.velocity),
                 },
                 PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &floor,
             )
             .unwrap();

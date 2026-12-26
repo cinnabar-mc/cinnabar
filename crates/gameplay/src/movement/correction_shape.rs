@@ -443,7 +443,6 @@ fn reconcile_anchor(
                 .discard_riptide_release_after(tick, world)
                 .map_err(|_| PhysicsAuthorityFault::CorrectionReplayFailed)?;
         }
-        let confirmation = candidate_ticker.sent_confirmation(aligned_tick);
         let plan = physics
             .apply_correction(
                 PhysicsAnchor {
@@ -451,7 +450,6 @@ fn reconcile_anchor(
                     ..anchor
                 },
                 mode,
-                confirmation.as_ref(),
                 world,
             )
             .map_err(correction_fault)?;

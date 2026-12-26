@@ -559,7 +559,6 @@ mod tests {
                         velocity: Some(anchor.velocity),
                     },
                     crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &OpenWorld,
                 )
                 .unwrap();
@@ -645,7 +644,6 @@ mod tests {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();
@@ -695,7 +693,6 @@ mod tests {
                                 velocity: Some(anchor.velocity),
                             },
                             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                            None,
                             &OpenWorld,
                         )
                         .unwrap();
@@ -744,7 +741,6 @@ mod tests {
                             velocity: Some(anchor.velocity),
                         },
                         crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                        None,
                         &OpenWorld,
                     )
                     .unwrap();
@@ -772,7 +768,6 @@ mod tests {
                                 velocity: Some(anchor.velocity),
                             },
                             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                            None,
                             &OpenWorld,
                         )
                         .unwrap();
@@ -850,7 +845,6 @@ mod tests {
                         velocity: Some(anchor.velocity),
                     },
                     crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &OpenWorld,
                 )
                 .unwrap();

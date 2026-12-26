@@ -229,7 +229,6 @@ fn pending_sneak_and_explicit_size_survive_replay() {
                 velocity: Some(anchor.velocity),
             },
             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &OpenWorld,
         )
         .unwrap();
@@ -435,7 +434,6 @@ fn replacement_sneak_and_dimensions_survive_replay() {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();

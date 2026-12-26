@@ -384,7 +384,6 @@ fn sync_mount_cache_survives_server_updates_and_corrections() {
                     velocity: Some(first.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();

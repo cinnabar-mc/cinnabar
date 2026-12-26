@@ -101,7 +101,6 @@ fn late_climber_writes_apply_live_and_join_a_later_replay() {
                 velocity: Some(anchor.velocity),
             },
             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &OpenWorld,
         )
         .unwrap();

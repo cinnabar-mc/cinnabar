@@ -197,12 +197,6 @@ impl PhysicsMovementSample {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct PhysicsCorrectionConfirmation {
-    pub position: [f32; 3],
-    pub world_identity: WorldCollisionIdentity,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhysicsCorrectionMode {
     ReplayIfRetained,

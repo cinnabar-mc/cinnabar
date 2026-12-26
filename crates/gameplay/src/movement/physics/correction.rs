@@ -165,7 +165,6 @@ impl LocalPhysicsController {
         &mut self,
         anchor: crate::movement::PhysicsAnchor,
         mode: PhysicsCorrectionMode,
-        _confirmation: Option<&PhysicsCorrectionConfirmation>,
         world: &impl CollisionWorld,
     ) -> Result<PhysicsCorrectionPlan, PhysicsCorrectionError> {
         let crate::movement::PhysicsAnchor {

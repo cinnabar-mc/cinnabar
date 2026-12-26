@@ -57,7 +57,6 @@ fn pose_size_regression_current_correction_keeps_live_resize() {
                     velocity: Some(sample.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();
@@ -123,7 +122,6 @@ fn pose_size_regression_current_correction_keeps_dimension_owner() {
                             velocity: Some(sample.velocity),
                         },
                         crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                        None,
                         &OpenWorld,
                     )
                     .unwrap();
@@ -185,7 +183,6 @@ fn server_pose_resize_and_replay_keep_the_level_sneak_profile() {
                         velocity: Some(anchor.velocity),
                     },
                     crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &OpenWorld,
                 )
                 .unwrap();

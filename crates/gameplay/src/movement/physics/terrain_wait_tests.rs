@@ -131,7 +131,6 @@ fn correct(
                 velocity: None,
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             world,
         )
         .unwrap();
@@ -563,7 +562,7 @@ fn corrections_keep_the_sprint_a_respawn_let_go() {
         velocity: None,
     };
     physics
-        .apply_correction(respawn, PhysicsCorrectionMode::Snap, None, &world)
+        .apply_correction(respawn, PhysicsCorrectionMode::Snap, &world)
         .unwrap();
     // The first frame after a snap runs no tick.
     assert!(tick(&mut physics, (input, context), &world).is_none());
