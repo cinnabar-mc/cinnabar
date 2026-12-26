@@ -541,11 +541,19 @@ closes_when = "Matched retail tooltips pass per family."
 
 [[gap]]
 id = "gameplay-potion-tooltips"
-kind = "provisional"
+kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["docs/reference/potion-tooltips.md", "crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs"]
-summary = "Lingering durations are divided by four, and base potions, tipped arrows and attribute lines omit native text."
-closes_when = "Native tooltip captures match."
+summary = "Bottles omit level I and the No Effects line, and potion tooltips omit attribute modifiers."
+closes_when = "Bottles show the expected level and empty-effect text, and tooltips list applicable attribute modifiers."
+
+[[gap]]
+id = "gameplay-potion-tooltip-captures"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["docs/reference/potion-tooltips.md", "crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs"]
+summary = "Potion tooltips lack matched retail captures, including confirmation that lingering potions show a quarter of the drinkable duration."
+closes_when = "Retail captures match the effect text, colours and durations for each item form."
 
 [[gap]]
 id = "gameplay-durability-corrections"

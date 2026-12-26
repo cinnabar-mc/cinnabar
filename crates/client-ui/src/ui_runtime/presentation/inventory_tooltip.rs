@@ -47,19 +47,28 @@ fn duration_text(ticks: u32) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+enum PotionSource {
+    Bottle(PotionForm),
+    TippedArrow,
+}
+
 /// One line per potion effect: name, potency numeral and duration, blue for
 /// beneficial and red for harmful effects (`Speed II (1:30)`).
 fn potion_effect_lines(
     runtime: &UiRuntime,
     descriptor: &assets::potion::PotionDescriptor,
-    form: &PotionForm,
+    source: PotionSource,
 ) -> impl Iterator<Item = TooltipLine> {
-    descriptor.effects.iter().map(move |effect| {
+    let (duration_divisor, tipped) = match source {
+        PotionSource::Bottle(form) => (form.duration_divisor(), false),
+        PotionSource::TippedArrow => (8, true),
+    };
+    let effects = descriptor.effects.iter().map(move |effect| {
         let facts = assets::effect_descriptor_by_identifier(effect.effect);
         let mut text = facts
             .and_then(|facts| runtime.translation(facts.name_key))
             .map_or_else(|| effect.effect.to_owned(), |name| name.to_string());
-        if effect.amplifier > 0 {
+        if effect.amplifier > 0 || (tipped && effect.has_amplified_variant()) {
             let potency = runtime
                 .translation(&format!("potion.potency.{}", effect.amplifier))
                 .map_or_else(
@@ -70,10 +79,7 @@ fn potion_effect_lines(
             text.push_str(&potency);
         }
         if let Some(ticks) = effect.duration_ticks {
-            text.push_str(&format!(
-                " ({})",
-                duration_text(ticks / form.duration_divisor())
-            ));
+            text.push_str(&format!(" ({})", duration_text(ticks / duration_divisor)));
         }
         let harmful = facts.is_some_and(|facts| facts.harmful);
         TooltipLine {
@@ -84,7 +90,19 @@ fn potion_effect_lines(
                 BENEFICIAL_EFFECT_COLOR
             },
         }
-    })
+    });
+    let empty = (tipped && descriptor.effects.is_empty()).then(|| {
+        let key = "potion.empty";
+        TooltipLine {
+            text: runtime
+                .translation(key)
+                .as_deref()
+                .unwrap_or(key)
+                .to_owned(),
+            color: BLUE_TEXT_COLOR,
+        }
+    });
+    effects.chain(empty)
 }
 
 fn level_text(runtime: &UiRuntime, level: u8) -> String {
@@ -213,7 +231,11 @@ pub(super) fn tooltip_lines(
         }),
     ];
     if let Some((descriptor, form)) = potion(identifier, stack.metadata) {
-        lines.extend(potion_effect_lines(runtime, descriptor, &form));
+        lines.extend(potion_effect_lines(
+            runtime,
+            descriptor,
+            PotionSource::Bottle(form),
+        ));
     }
     for (id, level) in &display.enchantments {
         lines.push(TooltipLine {
@@ -222,6 +244,15 @@ pub(super) fn tooltip_lines(
         });
     }
     if let Some(identifier) = identifier {
+        if identifier == assets::facts::ARROW_IDENTIFIER
+            && let Some(descriptor) = assets::potion::tipped_arrow_potion(stack.metadata)
+        {
+            lines.extend(potion_effect_lines(
+                runtime,
+                descriptor,
+                PotionSource::TippedArrow,
+            ));
+        }
         lines.extend(equipment::lines(runtime, ledger, identifier, stack));
         lines.extend(fireworks::lines(runtime, identifier, &stack.extra_data));
         lines.extend(contents::lines(runtime, ledger, identifier, &facts));
