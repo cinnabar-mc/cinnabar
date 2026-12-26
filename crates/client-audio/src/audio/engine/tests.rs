@@ -216,6 +216,82 @@ const LISTENER: Listener = Listener {
     right: [1.0, 0.0, 0.0],
 };
 
+/// Every audio update samples the latest tick, even between physics steps.
+#[test]
+fn elytra_wind_follows_the_player_at_fixed_pitch_without_restarting() {
+    let mut engine = engine(&[("elytra.loop", "player")]);
+    let mut settings = AudioSettings::default();
+    let mut flight = ElytraMotion {
+        position: LISTENER.position,
+        displacement: [0.5, -1.0, 0.5],
+    };
+    engine.update_elytra(Some(flight));
+    let mut sources = engine.pump_filtered(Some(LISTENER), 0.0, &settings, |events| {
+        assert_eq!(events.len(), 1);
+        assert_eq!(&*events[0].name, "elytra.loop");
+        assert_eq!(events[0].position, Some(flight.position));
+        assert!(events[0].looping);
+        None
+    });
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].pitch(), 1.0);
+    assert!((engine.voices[0].gain - 0.01875).abs() < 1e-6);
+    assert!(sources[0].nth(10_000).is_some_and(|sample| sample > 0.0));
+
+    engine.update_elytra(Some(flight));
+    assert!(engine.pump(Some(LISTENER), 0.0, &settings).is_empty());
+    assert!((engine.voices[0].gain - 0.0365625).abs() < 1e-6);
+    flight.position = [8.0, 0.0, 0.0];
+    flight.displacement = [8.0, 0.0, 0.0];
+    settings.set(AudioCategory::Players, 0.5);
+    engine.update_elytra(Some(flight));
+    let listener = Listener {
+        position: flight.position,
+        ..LISTENER
+    };
+    assert!(engine.pump(Some(listener), 1.0, &settings).is_empty());
+    assert!((engine.voices[0].gain - 0.04236719).abs() < 1e-6);
+    flight.displacement = [0.0; 3];
+    engine.update_elytra(Some(flight));
+    assert!(engine.pump(Some(listener), 0.0, &settings).is_empty());
+    assert!((engine.voices[0].gain - 0.04024883).abs() < 1e-6);
+    assert_eq!(engine.stats.started, 1);
+}
+
+/// Ending a glide must also discard its envelope and any start still decoding.
+#[test]
+fn elytra_wind_stops_immediately_and_restarts_quietly() {
+    let settings = AudioSettings::default();
+    let flight = Some(ElytraMotion {
+        position: LISTENER.position,
+        displacement: [0.0, -2.0, 0.0],
+    });
+    let (mut pending, path) = engine_with_encoded("elytra.loop", "player");
+    pending.update_elytra(flight);
+    assert!(pending.pump(Some(LISTENER), 0.0, &settings).is_empty());
+    assert_eq!(pending.pending.len(), 1);
+    pending.update_elytra(None);
+    assert!(pending.pending.is_empty());
+    assert!(pending.pump(Some(LISTENER), 0.0, &settings).is_empty());
+    drop(pending);
+    let _ = std::fs::remove_file(path);
+
+    let mut engine = engine(&[("elytra.loop", "player")]);
+    for stop in [false, true] {
+        engine.update_elytra(flight);
+        let mut sources = engine.pump(Some(LISTENER), 0.0, &settings);
+        assert_eq!(sources.len(), 1);
+        assert!((engine.voices[0].gain - 0.05).abs() < 1e-6);
+        if stop {
+            engine.stop_world_sounds();
+        } else {
+            engine.update_elytra(None);
+        }
+        assert!(engine.pump(Some(LISTENER), 0.0, &settings).is_empty());
+        assert!(sources[0].next().is_none());
+    }
+}
+
 #[test]
 fn unspecified_distances_roll_off_inversely_and_start_only_within_sixteen_blocks() {
     let mut engine = engine(&[("dig.stone", "block")]);
