@@ -473,7 +473,8 @@ pub struct DynamicCells {
 }
 
 impl DynamicCells {
-    /// Pins previously returned rects still referenced by visible submissions.
+    /// Protects visible cells for the current scan. At the page cap, cells last used in the
+    /// previous scan may be reclaimed in place.
     pub(super) fn protect_visible(
         &mut self,
         static_height: u32,

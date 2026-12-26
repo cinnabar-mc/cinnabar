@@ -4,8 +4,7 @@
 use crate::queue_writes::ProfiledQueue as _;
 use bevy::render::{
     render_resource::{
-        Buffer, BufferDescriptor, BufferInitDescriptor, BufferUsages, Origin3d,
-        TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor,
+        Buffer, BufferDescriptor, BufferInitDescriptor, BufferUsages, Texture, TextureDescriptor,
     },
     renderer::{RenderDevice, RenderQueue},
 };
@@ -402,38 +401,6 @@ pub(crate) fn texture(
         bytes,
         || device.create_texture(descriptor),
     )
-}
-
-/// Creates a single-mip texture, then uploads layer-major `data` only once creation succeeded.
-pub(crate) fn texture_with_data(
-    device: &RenderDevice,
-    queue: &RenderQueue,
-    descriptor: &TextureDescriptor<'_>,
-    data: &[u8],
-) -> Option<Texture> {
-    debug_assert_eq!(descriptor.mip_level_count, 1);
-    let texture = texture(device, descriptor)?;
-    let size = descriptor.size;
-    let block = descriptor.format.block_copy_size(None)?;
-    let label = format!("{} upload", descriptor.label.unwrap_or("unlabeled texture"));
-    checked(device, &label, data.len() as u64, || {
-        queue.profiled_write_texture(
-            TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: Origin3d::ZERO,
-                aspect: TextureAspect::All,
-            },
-            data,
-            TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(size.width * block),
-                rows_per_image: Some(size.height),
-            },
-            size,
-        );
-    })?;
-    Some(texture)
 }
 
 /// Checks creation before any mapping, copying, binding, or upload can use the buffer.
