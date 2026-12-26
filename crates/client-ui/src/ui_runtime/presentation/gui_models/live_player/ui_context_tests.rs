@@ -636,6 +636,8 @@ fn live_ui_ordinary_controller_keeps_only_the_primary_texture_sampler() {
     );
 }
 
+#[path = "armor_tests.rs"]
+mod armor;
 #[path = "elytra_tests.rs"]
 mod elytra;
 #[path = "equipment_tests.rs"]

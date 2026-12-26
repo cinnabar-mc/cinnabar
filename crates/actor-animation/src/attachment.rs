@@ -119,6 +119,17 @@ enum OwnerBone<'a> {
     Layer(&'a BoneTransform, &'a BoneTransform),
 }
 
+impl<'a> AttachableBoneParent<'a> {
+    /// The owner bone a root follows in `input`'s slot; `None` for the actor's own frame.
+    pub fn owner_bone(self, input: AttachableAnimationInput<'_>) -> Option<&'a str> {
+        match self {
+            Self::Actor => None,
+            Self::OwnerNamed(name) => Some(name),
+            Self::BindingExpression => Some(crate::attachable::slot_bone_name(input.item_slot())),
+        }
+    }
+}
+
 /// Resolves the sampled owner frame inherited by an authored attachable root.
 pub fn parent_for_root(
     owner: OwnerSkeleton<'_>,
@@ -126,14 +137,7 @@ pub fn parent_for_root(
     root: AttachableBoneParent<'_>,
     model_scale: [f32; 3],
 ) -> Option<RenderBoneTransform> {
-    let name = match root {
-        AttachableBoneParent::Actor => None,
-        AttachableBoneParent::OwnerNamed(name) => Some(name),
-        AttachableBoneParent::BindingExpression => {
-            Some(crate::attachable::slot_bone_name(input.item_slot()))
-        }
-    };
-    let mut parent = match name {
+    let mut parent = match root.owner_bone(input) {
         Some(name) => {
             let [previous, current] = owner.transforms(owner.find(name)?)?;
             interpolate_parent(previous, current, input.frame_alpha)?
@@ -248,6 +252,22 @@ mod tests {
             assert_eq!(placed.rotation, Quat::IDENTITY.to_array());
             assert_eq!(placed.axis_scale, [1.0, 2.0, 0.5, 1.0]);
         }
+    }
+
+    #[test]
+    fn a_worn_binding_expression_names_its_own_slots_bone() {
+        let bone = |worn_slot| {
+            AttachableBoneParent::BindingExpression.owner_bone(AttachableAnimationInput {
+                worn: true,
+                worn_slot,
+                ..Default::default()
+            })
+        };
+        assert_eq!([bone(0), bone(1)], [Some("head"), Some("torso")]);
+        assert_eq!(
+            AttachableBoneParent::Actor.owner_bone(Default::default()),
+            None
+        );
     }
 
     #[test]

@@ -304,8 +304,16 @@ id = "actors-preview-attachables"
 kind = "defect"
 gate = "P4.3-RIGS"
 paths = ["crates/client-ui/src/ui_runtime/presentation/player_preview/equipment.rs"]
-summary = "The UI player preview and paper doll paint worn attachables other than an elytra onto armour boxes instead of drawing their models."
-closes_when = "Previews draw the models."
+summary = "Dolls that pose no captured actor, such as the pause screen's, paint a custom worn model's texture onto armour boxes instead of drawing the model."
+closes_when = "Every doll that shows armour draws the models."
+
+[[gap]]
+id = "actors-preview-worn-models"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-ui/src/ui_runtime/presentation/gui_models/live_equipment.rs"]
+summary = "Custom worn models on the HUD doll and inventory player have no retail comparison."
+closes_when = "Matched captures pass for both views."
 
 [[gap]]
 id = "actors-worn-elytra"

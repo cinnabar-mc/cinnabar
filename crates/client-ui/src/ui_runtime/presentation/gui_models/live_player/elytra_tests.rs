@@ -3,11 +3,11 @@ use super::*;
 
 const WINGS: [u8; 4] = [200, 40, 40, 255];
 /// Two box-shaped wings.
-const WING_TRIANGLES: usize = 24;
+pub(super) const WING_TRIANGLES: usize = 24;
 const VIEWS: [PreviewView; 2] = [PreviewView::Hud, PreviewView::Live { offset: [0.0; 2] }];
 
 /// An original elytra with separate folded and sneaking poses, named as the stock one is.
-fn elytra() -> Vec<(Box<str>, Vec<u8>)> {
+pub(super) fn elytra() -> Vec<(Box<str>, Vec<u8>)> {
     let geometry = assets::ELYTRA_GEOMETRY_IDENTIFIER;
     let wing = |name: &str, x: i32, mirror: bool| {
         serde_json::json!({"name":name,"parent":"body","pivot":[0,24,0],"mirror":mirror,
@@ -58,7 +58,14 @@ fn elytra() -> Vec<(Box<str>, Vec<u8>)> {
 
 /// A captured player whose session pack defines the elytra, wearing nothing yet.
 fn fixture() -> (UiPresentationRuntime, chunk_pipeline::WorldStream) {
-    let pack = pack_with_files(false, elytra());
+    fixture_with(elytra())
+}
+
+/// A captured player whose session pack holds `files`, wearing nothing yet.
+pub(super) fn fixture_with(
+    files: Vec<(Box<str>, Vec<u8>)>,
+) -> (UiPresentationRuntime, chunk_pipeline::WorldStream) {
+    let pack = pack_with_files(false, files);
     let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
     equip(&mut stream, None);
     let mut ui = presentation(Arc::clone(&pack));

@@ -121,7 +121,7 @@ impl UiPresentationRuntime {
                         }
                     }),
                 icon,
-                None,
+                icon.color_mask,
                 layer.map_or(live.overlay_color, |layer| layer.overlay),
             )?;
             if let Some(layer) = layer {
@@ -179,6 +179,20 @@ impl UiPresentationRuntime {
                 .and_then(|key| self.menu_artwork_icon(key))
                 .map_or(draw.icon, |cape| cape.with_glint(draw.icon.glint));
             model(&draw.model, icon, &|_| false, Some(&draw.layer), None)?;
+        }
+        let gear = &self.preview.player_preview_gear;
+        let worn_models = &self.gui_models.live_equipment.armor;
+        for (texture, layers) in gear.armor.iter().zip(worn_models) {
+            for draw in layers.iter().flatten() {
+                // A trimmed piece draws its composed texture, which already holds any dye.
+                let icon = texture
+                    .as_ref()
+                    .filter(|_| draw.layer.trimmed)
+                    .and_then(|texture| self.gui_models.trim_icons.region(texture))
+                    .map_or(draw.icon, |trimmed| trimmed.with_glint(draw.icon.glint));
+                let turned = |bone: usize| draw.head_bones.get(bone).copied().unwrap_or(false);
+                model(&draw.model, icon, &turned, Some(&draw.layer), None)?;
+            }
         }
         for item in self
             .preview
@@ -255,8 +269,11 @@ impl UiPresentationRuntime {
                 live.overlay_color,
             )?;
         }
-        for slot in 0..4 {
-            let Some(texture) = &self.preview.player_preview_gear.armor[slot] else {
+        for (slot, model) in worn_models.iter().enumerate() {
+            if model.is_some() {
+                continue;
+            }
+            let Some(texture) = &gear.armor[slot] else {
                 continue;
             };
             let icon = self
@@ -280,7 +297,7 @@ impl UiPresentationRuntime {
                 &armor_source(slot),
                 frames.iter().map(|frame| frame.0),
                 frames.iter().map(|frame| normal_frame(frame.1, false)),
-                icon.with_glint(self.preview.player_preview_gear.armor_glint[slot]),
+                icon.with_glint(gear.armor_glint[slot]),
                 texture.tint,
                 live.overlay_color,
             )?;
@@ -371,11 +388,16 @@ impl HudModel {
     ) {
         let state = layer.material_state.unwrap_or_default();
         let raster = layer.render_state.unwrap_or_default();
+        let index = self.cursor - 1;
+        let dyed = self.sources[index].color_mask;
         for bone in &mut self.bones[start..] {
             bone.set_backface_culling(raster.cull == render_api::render_state::CullMode::Back);
             bone.uv_transform = layer.uv_anim;
             bone.styles[1] = 1;
-            bone.tint = layer.color;
+            // A controller's own color replaces the dye.
+            if !dyed || layer.color != [1.0; 4] {
+                bone.tint = layer.color;
+            }
             for channel in &mut bone.tint[..3] {
                 *channel *= layer.light_color_multiplier;
             }
@@ -384,11 +406,15 @@ impl HudModel {
             ui::UiBlendMode::Alpha,
             !raster.ignores_stored_depth(),
             raster.depth.write && raster.depth.compare.is_some(),
-            state
-                .alpha_test
-                .then_some(assets::ENTITY_ALPHA_TEST_THRESHOLD),
+            if dyed {
+                // A color mask's alpha weights the dye, so its layer keeps the cutoff it began with.
+                self.sources[index].material.3
+            } else {
+                state
+                    .alpha_test
+                    .then_some(assets::ENTITY_ALPHA_TEST_THRESHOLD)
+            },
         );
-        let index = self.cursor - 1;
         self.dirty |= self.sources[index].material != material;
         self.sources[index].material = material;
     }

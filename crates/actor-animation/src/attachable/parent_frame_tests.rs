@@ -100,6 +100,35 @@ fn selected_geometry_descendants_inherit_their_own_root_parent_frame() {
     assert_eq!(snapshot.bone_parent(2, 0), None);
 }
 
+/// A worn bone copies the body bone it is named after, whichever geometry draws; an extra bone
+/// and one bound to an owner bone keep their own place.
+#[test]
+fn worn_bones_copy_the_body_bone_they_are_named_after() {
+    let primary = skeleton(&[
+        ("head", None, false),
+        ("crest", Some(0), false),
+        ("rightitem", None, true),
+    ]);
+    let layers = BTreeMap::from([(1, Some(Arc::new(skeleton(&[("Head", None, false)]))))]);
+    let snapshot = AttachableRigSnapshot {
+        geometry: 0,
+        pose: &[],
+        bone_names: &primary.names,
+        render: &[],
+        visibility: Default::default(),
+        scale: 1.0,
+        axis_scale: [1.0; 3],
+        bones: &primary.bones,
+        layer_skeletons: &layers,
+        bound: &BoundBones::slot_only(AttachableAnimationInput::default()),
+    };
+    let names = ["rightitem", "head"].map(Box::<str>::from);
+    let owner = crate::attachment::OwnerSkeleton::body(&[], &[], &names);
+    let copied = [(0, 0), (0, 1), (0, 2), (1, 0), (2, 0)]
+        .map(|(geometry, bone)| snapshot.body_bone(geometry, bone, owner));
+    assert_eq!(copied, [Some(1), None, None, Some(1), None]);
+}
+
 /// `root > rightArm > rightItem > book`, the layout Blockbench exports for held models.
 #[test]
 fn nested_bones_leave_their_parents_for_the_owner_bones_they_match() {
