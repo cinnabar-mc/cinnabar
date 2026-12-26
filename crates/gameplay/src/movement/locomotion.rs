@@ -506,6 +506,7 @@ impl ModeTracker {
         let swimming = (self.poses.swimming || !held_flight)
             && swimming_trigger::select(
                 self.poses.swimming,
+                sprint.released,
                 self.contact_height(),
                 intent,
                 observed,

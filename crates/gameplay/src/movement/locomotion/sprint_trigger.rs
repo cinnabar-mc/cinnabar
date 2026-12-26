@@ -13,6 +13,8 @@ pub(super) struct SprintIntent {
     pub started: bool,
     /// The input and the preceding tick's motion let a running sprint continue.
     pub sustained: bool,
+    /// The touch button that started the sprint is up, which also ends a swim.
+    pub released: bool,
 }
 
 /// Sprint double taps count successful simulation ticks, including catch-up ticks.
@@ -81,7 +83,8 @@ impl SprintTrigger {
         if started {
             self.started_by_button = observed.sprint_down;
         }
-        let touch_release = observed.input_mode == protocol::PlayerInputMode::Touch
+        let released = (was_sprinting || start)
+            && observed.input_mode == protocol::PlayerInputMode::Touch
             && self.started_by_button
             && !observed.sprint_down;
         // A sprint that is on needs no request to go on, so a control released and pressed again
@@ -89,9 +92,13 @@ impl SprintTrigger {
         let sustained = (was_sprinting || start)
             && !intent.stop_sprinting
             && !intent.sprint_blocked
-            && !touch_release
+            && !released
             && can_sprint(was_sprinting, previous_feet, observed);
-        SprintIntent { started, sustained }
+        SprintIntent {
+            started,
+            sustained,
+            released,
+        }
     }
 }
 
