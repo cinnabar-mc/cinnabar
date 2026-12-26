@@ -124,3 +124,37 @@ fn page_slots_participate_in_the_content_identity() {
     let (second, _) = original.with_equipment_raster_page_updates(&[(1, raster(43))]);
     assert_ne!(first.identity(), second.identity());
 }
+
+#[test]
+fn packed_updates_hash_only_changed_layers_and_leave_old_snapshots_intact() {
+    let (first, slots) =
+        ActorArtworkPages::default().with_equipment_rasters(&[raster(7), raster(19)]);
+    let replacement = slots[1].unwrap();
+    let append = ActorArtworkLocation {
+        layer: 2,
+        ..replacement
+    };
+    take_hashed_bytes();
+    let second = first
+        .clone()
+        .with_equipment_layer_updates(&[(replacement, raster(43)), (append, raster(79))])
+        .unwrap();
+    assert_eq!(take_hashed_bytes(), raster(7).rgba8.len() * 2);
+    assert!(Arc::ptr_eq(
+        &first.pages()[0].rgba8.parts()[0],
+        &second.pages()[0].rgba8.parts()[0]
+    ));
+    assert_eq!(first.pages()[0].rgba8.parts()[1][0], 19);
+    assert_eq!(second.pages()[0].rgba8.parts()[1][0], 43);
+    assert_eq!(second.pages()[0].rgba8.parts()[2][0], 79);
+    assert!(second.valid(crate::equipment_rig_id(0), append));
+    let gap = ActorArtworkLocation {
+        layer: 3,
+        ..replacement
+    };
+    assert!(
+        first
+            .with_equipment_layer_updates(&[(gap, raster(31))])
+            .is_none()
+    );
+}

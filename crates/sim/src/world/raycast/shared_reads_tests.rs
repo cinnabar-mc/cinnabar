@@ -182,7 +182,13 @@ fn compare(scene: &Scene, space: CollisionIdSpace, random: &mut Random, rays: u3
         let reference = |world: &PaletteWorld<'_>| {
             trace_without_sharing(world, origin, direction, reach, expected, prefix)
         };
-        let traced = trace(&world());
+        let palette = world();
+        let traced = trace(&palette);
+        if !palette.liquid_sensitive() {
+            let mut alternate = world();
+            alternate.pick_context.liquids = !context.liquids;
+            assert_eq!(traced, trace(&alternate));
+        }
         assert_eq!(
             traced,
             reference(&world()),

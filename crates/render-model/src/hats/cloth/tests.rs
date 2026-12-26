@@ -497,3 +497,44 @@ fn sprinting_keeps_a_bounded_drape_and_settles_after_stopping() {
         "fabric did not settle after stopping"
     );
 }
+
+#[test]
+fn extra_solver_steps_use_no_extra_allocations_and_keep_the_same_drape() {
+    let item = crate::hats::fixture::cloth();
+    let root = RenderBoneTransform {
+        rotation: Quat::IDENTITY.to_array(),
+        translation_scale: [0.0, 1.5, 0.0, 1.0],
+        axis_scale: UNIT_AXIS_SCALE,
+    };
+    let base = rig(item).pose(root, Default::default());
+    let actor = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let (contacts, allocations) =
+        test_alloc::count(|| [Collider::biped("BoDy", root, Mat4::IDENTITY).unwrap()]);
+    assert_eq!(allocations, 0);
+    let advance = |state: &mut ClothState, delta| {
+        state
+            .pose(
+                item,
+                [base.clone(), base.clone()],
+                actor,
+                (delta, 1.0),
+                &contacts,
+            )
+            .unwrap()
+    };
+    let mut separate = ClothState::default();
+    let mut together = ClothState::default();
+    advance(&mut separate, 0.0);
+    advance(&mut together, 0.0);
+    let (_, single) = test_alloc::count(|| advance(&mut separate, STEP));
+    let reference = advance(&mut separate, STEP);
+    let (actual, double) = test_alloc::count(|| advance(&mut together, STEP * 2.0));
+    assert_eq!(double, single);
+    assert_eq!(reference, actual);
+    assert_eq!(separate.points, together.points);
+    assert_eq!(separate.old, together.old);
+}

@@ -56,7 +56,7 @@ impl PaletteWorld<'_> {
             let Some(physics) = self.registry.physics(*state) else {
                 continue;
             };
-            if !self.may_pick(physics) {
+            if !self.ray_may_pick(physics) {
                 continue;
             }
             let shapes = physics.pick_shapes.as_deref().unwrap_or(&physics.shapes);

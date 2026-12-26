@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 const STEP: f32 = 1.0 / 120.0;
 const ITERATIONS: usize = 9;
+const MAX_COLUMNS: usize = 16;
 /// Small fabric separation from the actual skin or worn geometry, in model blocks.
 const CONTACT_MARGIN: f32 = 0.0125;
 const CONTACT_SEPARATION: f32 = 0.001;
@@ -64,7 +65,7 @@ impl ClothRig {
     ) -> Option<Self> {
         let nx = definition.columns;
         let ny = definition.rows;
-        if !(2..=16).contains(&nx) || !(2..=32).contains(&ny) {
+        if !(2..=MAX_COLUMNS).contains(&nx) || !(2..=32).contains(&ny) {
             return None;
         }
         let source = names.iter().position(|name| *name == definition.bone)?;
@@ -202,17 +203,30 @@ impl Collider {
         bone: RenderBoneTransform,
         actor: Mat4,
     ) -> Option<Self> {
+        Self::from_geometry(name, geometry, index, bone, |scale| {
+            actor
+                * Mat4::from_scale_rotation_translation(
+                    scale,
+                    Quat::from_array(bone.rotation),
+                    Vec3::from_slice(&bone.translation_scale[..3]),
+                )
+        })
+    }
+
+    /// Rejects hidden bones before inverting the final contact transform.
+    fn from_geometry(
+        name: &str,
+        geometry: &ActorRigGeometry,
+        index: usize,
+        bone: RenderBoneTransform,
+        transform: impl FnOnce(Vec3) -> Mat4,
+    ) -> Option<Self> {
         let (min, max) = geometry.bone_bounds(index)?;
         let scale = Vec3::from_slice(&bone.axis_scale[..3]) * bone.translation_scale[3];
         if scale.min_element() <= 1e-5 {
             return None;
         }
-        let world = actor
-            * Mat4::from_scale_rotation_translation(
-                scale,
-                Quat::from_array(bone.rotation),
-                Vec3::from_slice(&bone.translation_scale[..3]),
-            );
+        let world = transform(scale);
         let margin = if name.eq_ignore_ascii_case("head") {
             HEAD_MARGIN
         } else {
@@ -249,21 +263,22 @@ impl Collider {
         if world.determinant().abs() < 1e-8 {
             return None;
         }
-        let mut collider = Self::geometry(name, geometry, index, bones[1], Mat4::IDENTITY)?;
-        collider.world = world;
-        collider.inverse = world.inverse();
-        Some(collider)
+        Self::from_geometry(name, geometry, index, bones[1], |_| world)
     }
 
     /// Build standard-avatar collision proxies from the evaluated head, body, arms and legs.
     pub fn biped(name: &str, bone: RenderBoneTransform, actor: Mat4) -> Option<Self> {
-        let name = name.to_ascii_lowercase();
-        let (min, max, back_only) = match name.as_str() {
-            "body" => ([-4.0, -12.0, -2.0], [4.0, 0.0, 2.0], true),
-            "head" => ([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], false),
-            "leftarm" | "rightarm" => ([-2.0, -10.0, -2.0], [2.0, 2.0, 2.0], false),
-            "leftleg" | "rightleg" => ([-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], false),
-            _ => return None,
+        let head = name.eq_ignore_ascii_case("head");
+        let (min, max, back_only) = if name.eq_ignore_ascii_case("body") {
+            ([-4.0, -12.0, -2.0], [4.0, 0.0, 2.0], true)
+        } else if head {
+            ([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], false)
+        } else if name.eq_ignore_ascii_case("leftarm") || name.eq_ignore_ascii_case("rightarm") {
+            ([-2.0, -10.0, -2.0], [2.0, 2.0, 2.0], false)
+        } else if name.eq_ignore_ascii_case("leftleg") || name.eq_ignore_ascii_case("rightleg") {
+            ([-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], false)
+        } else {
+            return None;
         };
         let scale = Vec3::from_slice(&bone.axis_scale[..3]) * bone.translation_scale[3];
         if scale.min_element() <= 1e-5 {
@@ -275,11 +290,7 @@ impl Collider {
                 Quat::from_array(bone.rotation),
                 Vec3::from_slice(&bone.translation_scale[..3]),
             );
-        let margin = if name == "head" {
-            HEAD_MARGIN
-        } else {
-            CONTACT_MARGIN
-        };
+        let margin = if head { HEAD_MARGIN } else { CONTACT_MARGIN };
         Some(Self {
             world,
             inverse: world.inverse(),
@@ -437,14 +448,13 @@ impl ClothState {
             || self
                 .previous_center
                 .is_none_or(|p| p.distance(center) > 4.0);
-        let pins: Vec<_> = cloth.rest[..=cloth.columns]
-            .iter()
-            .map(|p| {
-                let mut offset = *p - pivot;
-                offset.x *= 0.89;
-                transform.transform_point3(offset)
-            })
-            .collect();
+        let mut pins = [Vec3::ZERO; MAX_COLUMNS + 1];
+        let pins = &mut pins[..=cloth.columns];
+        for (pin, rest) in pins.iter_mut().zip(&cloth.rest) {
+            let mut offset = *rest - pivot;
+            offset.x *= 0.89;
+            *pin = transform.transform_point3(offset);
+        }
         if reset {
             self.points = cloth
                 .rest
@@ -454,7 +464,8 @@ impl ClothState {
             self.old = self.points.clone();
             self.normals = vec![Vec3::Z; self.points.len()];
             self.constraints = cloth.constraints.clone();
-            self.last_pins = pins.clone();
+            self.last_pins.resize(pins.len(), Vec3::ZERO);
+            self.last_pins.copy_from_slice(pins);
             self.accumulator = 0.0;
         } else if let Some(previous) = self.previous_center {
             if self.reanchor_pending
@@ -488,11 +499,6 @@ impl ClothState {
         self.previous_scale = Some(scale);
         self.previous_frame = (transform.determinant().abs() > 1e-8).then_some(transform);
         self.reanchor_pending = false;
-        for constraint in &mut self.constraints {
-            constraint.length = transform
-                .transform_vector3(cloth.rest[constraint.b] - cloth.rest[constraint.a])
-                .length();
-        }
         let delta = if delta.is_finite() {
             delta.clamp(0.0, 0.05)
         } else {
@@ -509,17 +515,27 @@ impl ClothState {
         };
         self.accumulator += delta;
         let steps = (self.accumulator / STEP) as usize;
+        if steps > 0 {
+            for constraint in &mut self.constraints {
+                constraint.length = transform
+                    .transform_vector3(cloth.rest[constraint.b] - cloth.rest[constraint.a])
+                    .length();
+            }
+        }
+        let mut current_pins = [Vec3::ZERO; MAX_COLUMNS + 1];
+        let current_pins = &mut current_pins[..pins.len().min(self.last_pins.len())];
         for substep in 0..steps {
             let alpha = (substep + 1) as f32 / steps as f32;
-            let current_pins: Vec<_> = self
-                .last_pins
-                .iter()
-                .zip(&pins)
-                .map(|(a, b)| a.lerp(*b, alpha))
-                .collect();
+            for ((pin, a), b) in current_pins
+                .iter_mut()
+                .zip(&self.last_pins)
+                .zip(pins.iter())
+            {
+                *pin = a.lerp(*b, alpha);
+            }
             self.step(
                 cloth,
-                &current_pins,
+                current_pins,
                 colliders,
                 original_world.transform_vector3(Vec3::Z) * 0.35,
                 anchor_velocity,
@@ -530,7 +546,8 @@ impl ClothState {
             self.points[i] = *pin;
             self.old[i] = *pin;
         }
-        self.last_pins = pins;
+        self.last_pins.clear();
+        self.last_pins.extend_from_slice(pins);
         // A reveal or equipment change may draw before the next fixed simulation step.
         for (point, old) in self
             .points

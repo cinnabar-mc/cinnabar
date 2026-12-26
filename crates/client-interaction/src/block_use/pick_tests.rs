@@ -121,7 +121,7 @@ fn frame_picks_are_consumed_once_in_arrival_order() {
         [0.5, 0.6, 0.7]
     );
     assert!(runtime.take_picks(&ticker).is_empty());
-    assert_eq!(runtime.pick(&ticker), picks.last().copied());
+    assert_eq!(runtime.pick(&ticker), picks.last().cloned());
 }
 
 /// A later unavailable query does not erase an earlier valid observation in the same batch.
