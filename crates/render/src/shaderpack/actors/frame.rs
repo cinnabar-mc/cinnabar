@@ -212,41 +212,37 @@ fn skin_page(
     let block_lists = sources
         .block_entities
         .map(|source| [source.solid, source.overlay]);
-    let mut groups = Vec::with_capacity(page.dispatches.len());
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some("shader-pack actor skinning"),
+        timestamp_writes: None,
+    });
     for (index, dispatch) in page.dispatches.iter().enumerate() {
-        let (counts, source_group) = match *dispatch {
-            Dispatch::Rig {
-                hand,
-                first,
-                count,
-                max_vertices,
-            } => {
+        let (pipeline, vertices, counts, source_group) = match *dispatch {
+            Dispatch::Rig { hand, first, count } => {
                 let source = if hand { sources.hand } else { sources.actors };
                 let Some(source) = source else {
-                    groups.push(None);
                     continue;
                 };
-                let buffers = source.buffers();
-                let entries: Vec<_> = [
-                    buffers.instances,
-                    buffers.vertices,
-                    buffers.spans,
-                    buffers.previous_bones,
-                    buffers.current_bones,
-                ]
-                .iter()
-                .enumerate()
-                .map(|(binding, buffer)| wgpu::BindGroupEntry {
-                    binding: binding as u32,
-                    resource: buffer.as_entire_binding(),
-                })
-                .collect();
-                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("shader-pack actor skinning sources"),
-                    layout: kernels.rig_layout,
-                    entries: &entries,
-                });
-                ([count, first, max_vertices, page.first as u32], group)
+                let rig = source.buffers();
+                let group = buffers.bindings.buffers(
+                    device,
+                    "shader-pack actor skinning sources",
+                    kernels.rig_layout,
+                    [
+                        (0, rig.instances.as_entire_buffer_binding()),
+                        (1, rig.vertices.as_entire_buffer_binding()),
+                        (2, rig.spans.as_entire_buffer_binding()),
+                        (3, rig.previous_bones.as_entire_buffer_binding()),
+                        (4, rig.current_bones.as_entire_buffer_binding()),
+                    ],
+                );
+                let vertices = rig_vertices(&page.jobs[first as usize..(first + count) as usize]);
+                (
+                    kernels.rig,
+                    vertices,
+                    [count, first, vertices, page.first as u32],
+                    group,
+                )
             }
             Dispatch::BlockEntities {
                 list,
@@ -254,18 +250,17 @@ fn skin_page(
                 count,
             } => {
                 let Some(list) = block_lists.and_then(|lists| lists[list]) else {
-                    groups.push(None);
                     continue;
                 };
-                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("shader-pack block-entity sources"),
-                    layout: kernels.block_entity_layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: list.buffer.as_entire_binding(),
-                    }],
-                });
+                let group = buffers.bindings.buffers(
+                    device,
+                    "shader-pack block-entity sources",
+                    kernels.block_entity_layout,
+                    [(5, list.buffer.as_entire_buffer_binding())],
+                );
                 (
+                    kernels.block_entities,
+                    count,
                     [
                         count,
                         first_output as u32,
@@ -282,62 +277,35 @@ fn skin_page(
             offset,
             bytemuck::bytes_of(&SkinParams { camera, counts }),
         );
-        let output_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shader-pack actor skinning output"),
-            layout: kernels.output_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: jobs.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: output_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+        let output_group = buffers.bindings.buffers(
+            device,
+            "shader-pack actor skinning output",
+            kernels.output_layout,
+            [
+                (0, jobs.as_entire_buffer_binding()),
+                (1, output_buffer.as_entire_buffer_binding()),
+                (
+                    2,
+                    wgpu::BufferBinding {
                         buffer: &params,
                         offset,
                         size: std::num::NonZeroU64::new(SKIN_PARAMS_BYTES),
-                    }),
-                },
+                    },
+                ),
             ],
-        });
-        groups.push(Some((source_group, output_group)));
-    }
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-        label: Some("shader-pack actor skinning"),
-        timestamp_writes: None,
-    });
-    for (dispatch, groups) in page.dispatches.iter().zip(&groups) {
-        let Some((source_group, output_group)) = groups else {
-            continue;
-        };
-        let (pipeline, [x, y, z]) = match *dispatch {
-            Dispatch::Rig {
-                count,
-                max_vertices,
-                ..
-            } => (kernels.rig, rig_workgroups(count, max_vertices)),
-            Dispatch::BlockEntities { count, .. } => {
-                (kernels.block_entities, linear_workgroups(count))
-            }
-        };
+        );
+        let [x, y, z] = linear_workgroups(vertices);
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, source_group, &[]);
-        pass.set_bind_group(1, output_group, &[]);
+        pass.set_bind_group(0, &source_group, &[]);
+        pass.set_bind_group(1, &output_group, &[]);
         pass.dispatch_workgroups(x, y, z);
     }
     Some(())
 }
 
-/// Workgroups of a rig dispatch: rig vertices in x, jobs in y, continuing in z.
-pub(crate) fn rig_workgroups(jobs: u32, max_vertices: u32) -> [u32; 3] {
-    let vertex_groups = max_vertices.div_ceil(SKIN_WORKGROUP_SIZE).max(1);
-    let x = vertex_groups.min(MAX_WORKGROUPS);
-    let y = jobs.clamp(1, MAX_WORKGROUPS);
-    [x, y, jobs.div_ceil(y).max(1) * vertex_groups.div_ceil(x)]
+/// Each invocation writes both sides of one vertex in a contiguous run of jobs.
+pub(super) fn rig_vertices(jobs: &[SkinJob]) -> u32 {
+    jobs.iter().map(|job| job.vertex_count).sum()
 }
 
 /// Workgroups covering `count` invocations, continuing in y past the x limit.

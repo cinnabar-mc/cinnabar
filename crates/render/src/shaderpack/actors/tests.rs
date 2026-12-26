@@ -2,7 +2,7 @@ use super::classify::{
     DrawValues, ENTITY_GLINT_SCALE, classify, entity_colour, glint_texture_matrix, hand_projection,
     vertex_colour,
 };
-use super::frame::{MAX_WORKGROUPS, linear_workgroups, rig_workgroups};
+use super::frame::{MAX_WORKGROUPS, linear_workgroups, rig_vertices};
 use super::skin::SKIN_WORKGROUP_SIZE;
 use crate::shaderpack::draws::DrawKind;
 use crate::shaderpack::uniforms::patch_block;
@@ -234,8 +234,16 @@ fn the_hand_projection_keeps_hand_depths_around_one_half() {
 
 #[test]
 fn dispatches_cover_every_job_and_vertex() {
-    assert_eq!(rig_workgroups(3, 130), [3, 3, 1]);
-    assert_eq!(rig_workgroups(70_000, 64), [1, MAX_WORKGROUPS, 2]);
+    let jobs = [3, 129, 6].map(|vertex_count| super::skin::SkinJob {
+        vertex_count,
+        ..Default::default()
+    });
+    assert_eq!(rig_vertices(&jobs), 138);
+    assert_eq!(linear_workgroups(rig_vertices(&jobs)), [3, 1, 1]);
+    assert_eq!(
+        linear_workgroups(70_000 * SKIN_WORKGROUP_SIZE),
+        [MAX_WORKGROUPS, 2, 1]
+    );
     assert_eq!(linear_workgroups(1), [1, 1, 1]);
     let big = linear_workgroups(MAX_WORKGROUPS * SKIN_WORKGROUP_SIZE + 1);
     assert_eq!(big, [MAX_WORKGROUPS, 2, 1]);

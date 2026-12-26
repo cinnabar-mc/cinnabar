@@ -112,12 +112,7 @@ impl Growable {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Dispatch {
     /// Rig jobs `first..first + count` of the actors (`hand == false`) or the hand.
-    Rig {
-        hand: bool,
-        first: u32,
-        count: u32,
-        max_vertices: u32,
-    },
+    Rig { hand: bool, first: u32, count: u32 },
     /// Block-entity list `list` (0 solid, 1 overlay, 2 additive) into `first_output`.
     BlockEntities {
         list: usize,
@@ -134,6 +129,7 @@ pub(super) struct PageBuffers {
     pub output: Growable,
     pub jobs: Growable,
     pub params: Growable,
+    pub bindings: crate::shaderpack::buffer_groups::BufferGroups,
 }
 
 /// A view's actor geometry: skinned vertices, draws and their bindings.
@@ -240,6 +236,9 @@ impl ViewActors {
 
     /// Drops this frame's work, keeping allocations.
     pub(super) fn begin(&mut self) {
+        for page in &mut self.pages {
+            page.bindings.finish();
+        }
         self.replaces_actors = false;
         self.replaces_hand = false;
         self.replaces_blocks = false;
@@ -370,7 +369,6 @@ impl ViewActors {
         output: &mut u64,
     ) {
         let first_job = self.jobs.len() as u32;
-        let mut max_vertices = 0;
         let glint_keys = [false, true].map(|item| {
             source.glint(item).map(|texture| {
                 self.view(LayerTexture {
@@ -423,7 +421,6 @@ impl ViewActors {
                 block_id: -1,
             };
             *output += u64::from(job.output_vertices());
-            max_vertices = max_vertices.max(vertex_count);
             self.jobs.push(job);
             let entity_id = instance
                 .runtime_id
@@ -523,7 +520,6 @@ impl ViewActors {
                 hand,
                 first: first_job,
                 count,
-                max_vertices,
             });
         }
     }

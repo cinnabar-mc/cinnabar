@@ -29,7 +29,7 @@ struct SkinJob {
 struct SkinParams {
     // World-space jobs are written relative to this camera position.
     camera: vec4<f32>,
-    // Rig dispatches: x = jobs. Block-entity dispatches: x = vertices to convert, y = their
+    // Rig: job count, first job, total vertices. Blocks: x = vertices to convert, y = their
     // first output vertex, z = their mc_Entity bits.
     counts: vec4<u32>,
 }
@@ -206,22 +206,29 @@ fn write_vertex(
     vertices[base + IRIS_WORD_MID_BLOCK] = 0u;
 }
 
-// Rig vertex x of the dispatch's job y (y continues in z past the dispatch limit).
+// Jobs are consecutive front/back pairs. Unsigned subtraction spans a low-word wrap.
 @compute @workgroup_size(SKIN_WORKGROUP_SIZE)
 fn skin_rig(
     @builtin(global_invocation_id) id: vec3<u32>,
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
-    let x_blocks = (params.counts.z + groups.x * SKIN_WORKGROUP_SIZE - 1u) / (groups.x * SKIN_WORKGROUP_SIZE);
-    let job_index = id.y + (id.z / x_blocks) * groups.y;
-    if (job_index >= params.counts.x) {
+    let linear = id.x + id.y * groups.x * SKIN_WORKGROUP_SIZE;
+    if (linear >= params.counts.z) {
         return;
     }
-    let job = jobs[params.counts.y + job_index];
-    let vertex = id.x + (id.z % x_blocks) * groups.x * SKIN_WORKGROUP_SIZE;
-    if (vertex >= job.vertex_count) {
-        return;
+    var lo = params.counts.y;
+    var hi = lo + params.counts.x;
+    let base = jobs[lo].first_output;
+    while (lo + 1u < hi) {
+        let mid = lo + (hi - lo) / 2u;
+        if ((jobs[mid].first_output - base) / 2u <= linear) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
     }
+    let job = jobs[lo];
+    let vertex = linear - (job.first_output - base) / 2u;
     let first = vertex - vertex % 3u;
     let corner_index = vertex - first;
     let corners = array(skin_corner(job, first), skin_corner(job, first + 1u), skin_corner(job, first + 2u));

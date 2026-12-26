@@ -28,6 +28,7 @@ pub(crate) struct Input<'a> {
 pub(crate) struct Pipelines {
     vertex: wgpu::ComputePipeline,
     geometry: wgpu::ComputePipeline,
+    vertex_layout: wgpu::BindGroupLayout,
     compute_layout: wgpu::BindGroupLayout,
     pub raster_layout: wgpu::BindGroupLayout,
     pub raster_pipeline_layout: wgpu::PipelineLayout,
@@ -44,7 +45,7 @@ pub(crate) struct Scratch {
     pub(super) indices: wgpu::Buffer,
     params: wgpu::Buffer,
     dummy: wgpu::Buffer,
-    pub(super) indirect: wgpu::Buffer,
+    bindings: super::buffer_groups::BufferGroups,
     belt: StagingBelt,
     pub capacity: u32,
 }
@@ -302,6 +303,7 @@ pub(crate) fn pipelines(
     Ok(Pipelines {
         vertex: pipeline(&vertex, &vertex_layout),
         geometry: pipeline(geometry, &compute_layout),
+        vertex_layout,
         compute_layout,
         raster_layout,
         raster_pipeline_layout,
@@ -369,11 +371,7 @@ impl Scratch {
                 storage | wgpu::BufferUsages::COPY_DST,
             ),
             dummy: buffer("geometry unused input", 16, storage),
-            indirect: buffer(
-                "geometry indirect draw",
-                20,
-                wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
-            ),
+            bindings: Default::default(),
             belt: StagingBelt::new(device.clone(), 64 * 1024),
             capacity,
         })
@@ -385,6 +383,7 @@ impl Scratch {
     }
     /// Unmaps this frame's staging chunks before command submission.
     pub(crate) fn finish(&mut self) {
+        self.bindings.finish();
         self.belt.finish();
     }
 
@@ -403,7 +402,7 @@ impl Scratch {
         first: u32,
         count: u32,
         between: &mut dyn FnMut(&mut wgpu::CommandEncoder),
-    ) -> wgpu::BindGroup {
+    ) -> (wgpu::BindGroup, u32) {
         let alignment = u64::from(device.limits().min_storage_buffer_offset_alignment);
         let first_element = u64::from(input.first) + u64::from(first) * 3;
         let end_element = first_element + u64::from(count) * 3;
@@ -454,31 +453,11 @@ impl Scratch {
             )
             .copy_from_slice(bytemuck::cast_slice(&params));
         let indices = count * (pipelines.contract.max_vertices - 2) * 3;
-        let indirect = [indices, 1, 0, 0, 0];
-        self.belt
-            .write_buffer(
-                encoder,
-                &self.indirect,
-                0,
-                std::num::NonZeroU64::new(20).unwrap(),
-            )
-            .copy_from_slice(bytemuck::cast_slice(&indirect));
-        let group = |layout: &wgpu::BindGroupLayout, buffers: &[(u32, wgpu::BufferBinding<'_>)]| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("geometry batch"),
-                layout,
-                entries: &buffers
-                    .iter()
-                    .map(|(binding, buffer)| wgpu::BindGroupEntry {
-                        binding: *binding,
-                        resource: wgpu::BindingResource::Buffer(buffer.clone()),
-                    })
-                    .collect::<Vec<_>>(),
-            })
-        };
-        let vertex = group(
-            &pipelines.vertex.get_bind_group_layout(3),
-            &[
+        let vertex = self.bindings.buffers(
+            device,
+            "geometry batch",
+            &pipelines.vertex_layout,
+            [
                 (0, vertices),
                 (
                     1,
@@ -492,9 +471,11 @@ impl Scratch {
                 (6, self.params.as_entire_buffer_binding()),
             ],
         );
-        let geometry = group(
+        let geometry = self.bindings.buffers(
+            device,
+            "geometry batch",
             &pipelines.compute_layout,
-            &[
+            [
                 (3, self.input.as_entire_buffer_binding()),
                 (4, self.output.as_entire_buffer_binding()),
                 (5, self.indices.as_entire_buffer_binding()),
@@ -525,10 +506,13 @@ impl Scratch {
                 between(encoder);
             }
         }
-        group(
+        let raster = self.bindings.buffers(
+            device,
+            "geometry batch",
             &pipelines.raster_layout,
-            &[(4, self.output.as_entire_buffer_binding())],
-        )
+            [(4, self.output.as_entire_buffer_binding())],
+        );
+        (raster, indices)
     }
 }
 
@@ -579,7 +563,7 @@ pub(crate) fn record(
         let program = &pack.programs[pack.draws[index].program];
         let alt = super::targets::draw_reads(&pack, &pack.draws[index]).alt;
         state.targets.take_snapshots(encoder, program, alt);
-        let output = scratch.expand(
+        let (output, indices) = scratch.expand(
             &device,
             encoder,
             pipelines,
@@ -602,7 +586,7 @@ pub(crate) fn record(
             }
             pass.set_bind_group(3, &output, &[]);
             pass.set_index_buffer(scratch.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed_indirect(&scratch.indirect, 0);
+            pass.draw_indexed(0..indices, 0, 0..1);
         }
     }
     state.geometry_shader = Some(scratch);

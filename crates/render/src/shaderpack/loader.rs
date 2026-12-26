@@ -152,7 +152,7 @@ pub(crate) struct PackGpu {
     /// Storage-buffer bindings with their byte sizes.
     pub shader_storage: Vec<(u32, u64)>,
     pub settings: PackSettings,
-    pub custom_uniforms: shaderpack::CustomUniforms,
+    pub(super) uniform_plans: super::uniforms::UniformPlans,
     /// One filtering sampler per [`SamplerClass`], in [`SamplerClass::ALL`] order.
     pub filtering: [wgpu::Sampler; SamplerClass::ALL.len()],
     pub comparison: wgpu::Sampler,
@@ -905,6 +905,12 @@ fn build_translation(
         let lightmap = constants.lightmap_slot();
         let constants = constants.finish();
         let loaded = PackGpu {
+            uniform_plans: super::uniforms::UniformPlans::new(
+                name,
+                &programs,
+                &draws,
+                custom_uniforms,
+            ),
             name: name.to_string(),
             warnings: translation
                 .programs
@@ -929,7 +935,6 @@ fn build_translation(
             atomic_images,
             shader_storage,
             settings,
-            custom_uniforms,
             filtering,
             comparison,
             zero_uniforms,

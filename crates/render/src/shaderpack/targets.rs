@@ -317,17 +317,29 @@ impl ViewTargets {
             geometry_depth,
             sky,
             screen,
+            image_clears: None,
             images,
-            image_clears: pack
-                .custom_images
-                .iter()
-                .any(|image| image.clear)
-                .then(|| image_clears::ImageClears::new(device)),
             storage,
             snapshots,
             image_snapshots,
             parity: 0,
         }
+    }
+
+    /// Allocate last so optional scratch cannot displace required view resources.
+    pub(super) fn prepare_image_clears(
+        &mut self,
+        device: &Device,
+        images: &[shaderpack::CustomImage],
+    ) -> Result<(), String> {
+        self.image_clears = image_clears::ImageClears::new(
+            device,
+            images
+                .iter()
+                .zip(&self.images)
+                .filter_map(|(image, (texture, _))| image.clear.then_some(texture)),
+        )?;
+        Ok(())
     }
 
     /// Clears only custom images that request per-frame clearing, before any programs run.
@@ -673,6 +685,9 @@ pub(crate) struct ViewBindings {
     pub shadowcomp: Vec<[Groups; 2]>,
     /// Parallel to `PackGpu::draws`; groups follow the atlas through [`Self::bind_draws`].
     pub draws: Vec<DrawBinding>,
+    /// Only this view's geometry and shadow depth are copied through these pipelines.
+    pub depth_copies:
+        bevy::platform::collections::HashMap<(wgpu::RenderPipeline, TextureView), wgpu::BindGroup>,
     /// Per mipmapped buffer and side.
     pub downsample: [Vec<Downsample>; 2],
     /// Per view target format, as `PackGpu::host.present`.
@@ -783,6 +798,7 @@ impl ViewBindings {
             post,
             shadowcomp,
             draws,
+            depth_copies: Default::default(),
             downsample,
             present,
         }

@@ -27,7 +27,13 @@ impl ShaderpackGeometry {
         geometry.views.insert(entity, ViewDraws::build(&inputs));
         geometry.shadows.insert(entity, ViewDraws::build(&inputs));
         let layout = device.create_bind_group_layout("empty expansion fixture", &[]);
-        let bindings = device.create_bind_group("empty expansion fixture", &layout, &[]);
+        let bindings = device
+            .wgpu_device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("empty expansion fixture"),
+                layout: &layout,
+                entries: &[],
+            });
         geometry.prepared.dispatches.push(Dispatch {
             kind: JobKind::Cube,
             sources: bindings.clone(),

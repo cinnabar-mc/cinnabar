@@ -40,15 +40,12 @@ pub(super) fn plan(
                     hand,
                     first: job_start,
                     count,
-                    ..
                 } => {
                     let start = page.jobs.len() as u32;
-                    let mut max_vertices = 0;
                     for job in &jobs[job_start as usize..(job_start + count) as usize] {
                         let output = job.output_start();
                         if output < end && first < output + u64::from(job.output_vertices()) {
                             page.jobs.push(*job);
-                            max_vertices = max_vertices.max(job.vertex_count);
                         }
                     }
                     let count = page.jobs.len() as u32 - start;
@@ -57,7 +54,6 @@ pub(super) fn plan(
                             hand,
                             first: start,
                             count,
-                            max_vertices,
                         });
                     }
                 }
@@ -115,7 +111,6 @@ mod tests {
                 hand: false,
                 first: 0,
                 count: 128,
-                max_vertices: 12_000,
             }],
             output,
             limit,
