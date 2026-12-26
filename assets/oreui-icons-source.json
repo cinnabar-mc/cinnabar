@@ -400,15 +400,6 @@
       ]
     },
     {
-      "key": "assets/party-cc4b74f40b6ecac45aaf.png",
-      "frames": [
-        {
-          "file": "oreui-icons/settings/party.png",
-          "sha256": "c65d38e0853afeedda71409cb7033ea01b2170cace3935d9f645c8e8300d2fcd"
-        }
-      ]
-    },
-    {
       "key": "assets/work-bench-e18a3804944464e2d854.png",
       "frames": [
         {
@@ -868,55 +859,55 @@
       ]
     },
     {
-      "key": "assets/sleep_steve-5b5b685f51e1ff074190.gif",
+      "key": "assets/sleep_lantern.gif",
       "frames": [
         {
-          "file": "oreui-icons/sleep/steve-00.png",
-          "sha256": "c1f520ad5d5b7414827d8bdc76474b607ab60c87b40ba68378fc37acc10ef5a0",
+          "file": "oreui-icons/sleep/lantern-00.png",
+          "sha256": "873da64e834044313597eb29eb9fdd99008540ac739f023fbe03c58ed547707d",
           "millis": 500
         },
         {
-          "file": "oreui-icons/sleep/steve-01.png",
-          "sha256": "f9cfdf78d98d13e0968725dd91ae86da5f4a467551c045698491b45b04b9baaf",
+          "file": "oreui-icons/sleep/lantern-01.png",
+          "sha256": "d04b65bfffc1a0fdf782a9ecc3e54db7c6679db1cf264972d931fd78df099178",
           "millis": 500
         }
       ]
     },
     {
-      "key": "assets/sleep_steve_still-2a5f77b5a8a28ee33767.png",
+      "key": "assets/sleep_lantern_still.png",
       "frames": [
         {
-          "file": "oreui-icons/sleep/steve-still.png",
-          "sha256": "c1f520ad5d5b7414827d8bdc76474b607ab60c87b40ba68378fc37acc10ef5a0"
+          "file": "oreui-icons/sleep/lantern-still.png",
+          "sha256": "873da64e834044313597eb29eb9fdd99008540ac739f023fbe03c58ed547707d"
         }
       ]
     },
     {
-      "key": "assets/sleep_alex-fc863dc2c2fab9e7bc28.gif",
+      "key": "assets/sleep_moon.gif",
       "frames": [
         {
-          "file": "oreui-icons/sleep/alex-00.png",
-          "sha256": "fe277b040761af52ce024ceee59804a07cb61dcacc7d55822fee6401072e3877",
+          "file": "oreui-icons/sleep/moon-00.png",
+          "sha256": "736450ce83d821543f36bfff9067bb33b8bf566b5940dde6c4b9911415335cee",
           "millis": 500
         },
         {
-          "file": "oreui-icons/sleep/alex-01.png",
-          "sha256": "c4190439dc4801456070f40453956ce127f72a0db4292bd618d1570756fc26b9",
+          "file": "oreui-icons/sleep/moon-01.png",
+          "sha256": "86c462800809f89113340d8fa133e2a0871d21ed3bf8b2d713bce6dd76a76b27",
           "millis": 500
         }
       ]
     },
     {
-      "key": "assets/sleep_alex_still-03a8457d32eafa1b1b05.png",
+      "key": "assets/sleep_moon_still.png",
       "frames": [
         {
-          "file": "oreui-icons/sleep/alex-still.png",
-          "sha256": "fe277b040761af52ce024ceee59804a07cb61dcacc7d55822fee6401072e3877"
+          "file": "oreui-icons/sleep/moon-still.png",
+          "sha256": "736450ce83d821543f36bfff9067bb33b8bf566b5940dde6c4b9911415335cee"
         }
       ]
     },
     {
-      "key": "assets/sleep_dream_apple-d5fc732fee97c54947d0.gif",
+      "key": "assets/sleep_apple.gif",
       "frames": [
         {
           "file": "oreui-icons/sleep/apple-00.png",
@@ -931,7 +922,7 @@
       ]
     },
     {
-      "key": "assets/sleep_dream_apple_still-326c4b99ab6651cfb463.png",
+      "key": "assets/sleep_apple_still.png",
       "frames": [
         {
           "file": "oreui-icons/sleep/apple-still.png",
@@ -940,79 +931,79 @@
       ]
     },
     {
-      "key": "assets/sleep_dream_creeper-40220c8f629d9c72a3d1.gif",
+      "key": "assets/sleep_cloud.gif",
       "frames": [
         {
-          "file": "oreui-icons/sleep/creeper-00.png",
-          "sha256": "97e3cc4421d2b45fd53237718dc8ad00eecd9ef7fa29554616ba7a57ed724aa1",
+          "file": "oreui-icons/sleep/cloud-00.png",
+          "sha256": "aafcea3d4bfb9bcedbebdd30d41df9dfcae452245a67d0713eeeaacb0c9971b3",
           "millis": 500
         },
         {
-          "file": "oreui-icons/sleep/creeper-01.png",
-          "sha256": "ad34b1c1af7f700ce81911e028971f925a0f095d60c11563d564e503530c1797",
+          "file": "oreui-icons/sleep/cloud-01.png",
+          "sha256": "1ee246ae231eed87888f5eaa11c7e2d9742de9b67444b9939126228930d1e78e",
           "millis": 500
         }
       ]
     },
     {
-      "key": "assets/sleep_dream_creeper_still-3769b288b3a9ec33dd2c.png",
+      "key": "assets/sleep_cloud_still.png",
       "frames": [
         {
-          "file": "oreui-icons/sleep/creeper-still.png",
-          "sha256": "97e3cc4421d2b45fd53237718dc8ad00eecd9ef7fa29554616ba7a57ed724aa1"
+          "file": "oreui-icons/sleep/cloud-still.png",
+          "sha256": "aafcea3d4bfb9bcedbebdd30d41df9dfcae452245a67d0713eeeaacb0c9971b3"
         }
       ]
     },
     {
-      "key": "assets/sleep_dream_diamond-638b3a14282031c9db66.gif",
+      "key": "assets/sleep_gem.gif",
       "frames": [
         {
-          "file": "oreui-icons/sleep/diamond-00.png",
+          "file": "oreui-icons/sleep/gem-00.png",
           "sha256": "75c9191d8a85d4734d74535297d8624e3fa97276b4245f20b1cabba6fd64e585",
           "millis": 500
         },
         {
-          "file": "oreui-icons/sleep/diamond-01.png",
+          "file": "oreui-icons/sleep/gem-01.png",
           "sha256": "af5e15d2f0ceb46489d47455acae5256024931e174cfd58be1e56cdd59f5ce30",
           "millis": 500
         }
       ]
     },
     {
-      "key": "assets/sleep_dream_diamond_still-2565c29be34f7c4e711c.png",
+      "key": "assets/sleep_gem_still.png",
       "frames": [
         {
-          "file": "oreui-icons/sleep/diamond-still.png",
+          "file": "oreui-icons/sleep/gem-still.png",
           "sha256": "75c9191d8a85d4734d74535297d8624e3fa97276b4245f20b1cabba6fd64e585"
         }
       ]
     },
     {
-      "key": "assets/sleep_dream_dirthut-88c2fdbcf83a4a1b272a.gif",
+      "key": "assets/sleep_cabin.gif",
       "frames": [
         {
-          "file": "oreui-icons/sleep/dirthut-00.png",
+          "file": "oreui-icons/sleep/cabin-00.png",
           "sha256": "2b47bf00de78aab673ca34caef51ed52ea39cbd1dc47830760a3d3a0cde6dc05",
           "millis": 500
         },
         {
-          "file": "oreui-icons/sleep/dirthut-01.png",
+          "file": "oreui-icons/sleep/cabin-01.png",
           "sha256": "1cd0e5c1f1b71ec4a4d73e19266e928a4106553ae21fed692d684707eb7f9b1d",
           "millis": 500
         }
       ]
     },
     {
-      "key": "assets/sleep_dream_dirthut_still-b48a2d94356013a9e4dd.png",
+      "key": "assets/sleep_cabin_still.png",
       "frames": [
         {
-          "file": "oreui-icons/sleep/dirthut-still.png",
+          "file": "oreui-icons/sleep/cabin-still.png",
           "sha256": "2b47bf00de78aab673ca34caef51ed52ea39cbd1dc47830760a3d3a0cde6dc05"
         }
       ]
     },
     {
-      "key": "assets/sleep_dream_pickaxe-52045d79bd091ad561e7.gif",
+      "key": "assets/sleep_pickaxe.gif",
       "frames": [
         {
           "file": "oreui-icons/sleep/pickaxe-00.png",
@@ -1027,7 +1018,7 @@
       ]
     },
     {
-      "key": "assets/sleep_dream_pickaxe_still-6613aa8d49affe4d26a8.png",
+      "key": "assets/sleep_pickaxe_still.png",
       "frames": [
         {
           "file": "oreui-icons/sleep/pickaxe-still.png",
@@ -1036,25 +1027,25 @@
       ]
     },
     {
-      "key": "assets/sleep_dream_poppy-30c798bd4883d33e12b0.gif",
+      "key": "assets/sleep_flower.gif",
       "frames": [
         {
-          "file": "oreui-icons/sleep/poppy-00.png",
+          "file": "oreui-icons/sleep/flower-00.png",
           "sha256": "a33a28447f2a5e7f120a51e0562b88a555b8f5e4b2673b31caaf3949cf2456d4",
           "millis": 500
         },
         {
-          "file": "oreui-icons/sleep/poppy-01.png",
+          "file": "oreui-icons/sleep/flower-01.png",
           "sha256": "86defe290f95d4ab4aa90bcd0db891afd6323d5ebd5f6ea5030214bf058fc2e2",
           "millis": 500
         }
       ]
     },
     {
-      "key": "assets/sleep_dream_poppy_still-3ca37e5ab78ed5b85b98.png",
+      "key": "assets/sleep_flower_still.png",
       "frames": [
         {
-          "file": "oreui-icons/sleep/poppy-still.png",
+          "file": "oreui-icons/sleep/flower-still.png",
           "sha256": "a33a28447f2a5e7f120a51e0562b88a555b8f5e4b2673b31caaf3949cf2456d4"
         }
       ]

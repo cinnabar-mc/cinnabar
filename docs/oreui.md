@@ -141,9 +141,10 @@ their native artwork. Live animation review remains open.
 
 ## Runtime artwork
 
-- Shipped original artwork supplies every OreUI icon, control face, animation and illustration at
-  its native key and dimensions. `tools/oreui_icons` generates the PNG sources and
-  `assets/oreui-icons-source.json`; `make oreui-icons-assets` compiles the hash-checked carrier.
+- Cinnabar ships original artwork for OreUI icons, control faces, animations and illustrations.
+  Sleep animations and stills use Cinnabar keys under `assets/sleep_`.
+  `tools/oreui_icons` generates the PNG sources and `assets/oreui-icons-source.json`.
+  `make oreui-icons-assets` compiles the hash-checked carrier.
   Button faces keep the native state-specific nine-slice insets. Switches, sliders, segmented
   controls and radio diamonds use their native role fills and bevel geometry.
 - Nothing is read from an installed game. The profile banner and Create New World preview show
