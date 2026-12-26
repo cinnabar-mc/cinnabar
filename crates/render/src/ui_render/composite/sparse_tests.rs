@@ -194,7 +194,7 @@ fn occupied_tiles_blend_encoded_premultiplied_bytes_at_partial_edges() {
         &output,
         0,
     );
-    for (index, pixel) in pixels.chunks_exact(4).enumerate() {
+    for (index, &pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
         let x = index as u32 % size.width;
         let y = index as u32 / size.width;
         let covered = (x < 64 && y < 64) || (x == 192 && y == 64);

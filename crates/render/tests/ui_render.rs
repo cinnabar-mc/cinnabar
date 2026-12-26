@@ -126,6 +126,64 @@ mod atmosphere_render {
     }
 }
 
+mod hand_rig_render {
+    pub(crate) mod node {
+        /// No hand layers constrain the fixture's output.
+        pub(crate) fn permits_direct(_: &bevy::prelude::World, _: u32) -> bool {
+            true
+        }
+    }
+}
+
+mod chunk {
+    pub(crate) mod transparent {
+        pub(crate) mod gamma_pass {
+            #[derive(bevy::prelude::Resource)]
+            pub(crate) struct TransparentInstalled;
+        }
+    }
+
+    pub(crate) mod blocks {
+        pub(crate) mod drawing {
+            /// The fixture has no block placements.
+            pub(crate) fn contains(
+                _: &bevy::prelude::World,
+                _: bevy::prelude::Entity,
+                _: Option<mod_api::drawing::DrawingHandle>,
+                _: Option<bool>,
+            ) -> bool {
+                false
+            }
+        }
+    }
+
+    /// The fixture has no direct occlusion capture.
+    pub(crate) fn direct_depth(_: &bevy::prelude::World, _: bevy::prelude::Entity) -> bool {
+        false
+    }
+
+    /// The fixture has no late terrain pass.
+    pub(crate) fn late_depth(_: &bevy::prelude::World, _: bevy::prelude::Entity) -> bool {
+        false
+    }
+}
+
+mod entity_shadow_render {
+    /// The fixture prepares no entity shadows.
+    pub(crate) fn reads_depth(_: &bevy::prelude::World, _: bevy::prelude::Entity) -> bool {
+        false
+    }
+}
+
+mod far_terrain {
+    pub(crate) mod node {
+        /// The fixture prepares no far terrain.
+        pub(crate) fn reads_depth(_: &bevy::prelude::World, _: bevy::prelude::Entity) -> bool {
+            false
+        }
+    }
+}
+
 mod shaderpack {
     /// Standalone UI views use the ordinary scene boundary without a shader pack.
     pub(crate) fn native_pass_enabled(
@@ -138,6 +196,11 @@ mod shaderpack {
 }
 
 mod gpu_timing {
+    /// Category profiling is disabled in the fixture.
+    pub(crate) fn splits_opaque_pass(_: &bevy::prelude::World) -> bool {
+        false
+    }
+
     /// Runs the UI fixture's draw system with profiling disabled.
     pub(crate) fn profiled<S, M>(
         system: S,
