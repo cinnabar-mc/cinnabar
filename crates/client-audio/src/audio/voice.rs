@@ -69,15 +69,19 @@ impl VoiceShared {
         self.cancel.store(true, Ordering::Release);
     }
 
-    /// Whether the source ended or its recording no longer owns the output.
+    /// A detached recording only needs its controls until the caller stops or drains it.
     pub fn finished(&self) -> bool {
-        self.done.load(Ordering::Acquire)
-            || matches!(self.sink.get(), Some(VoiceSink::Capture(owner)) if owner.strong_count() == 0)
+        self.done.load(Ordering::Acquire) || (self.cancelled() && self.detached_capture())
     }
 
-    /// Logical playback ends on cancellation, even before the mixer drains its slot.
+    /// Whether the source belongs to a recording that stopped receiving new sounds.
+    pub(super) fn detached_capture(&self) -> bool {
+        matches!(self.sink.get(), Some(VoiceSink::Capture(owner)) if owner.strong_count() == 0)
+    }
+
+    /// Whether the source still plays on hardware or in the current capture.
     pub(super) fn playing(&self) -> bool {
-        !self.cancelled() && !self.finished()
+        !self.cancelled() && !self.finished() && !self.detached_capture()
     }
 
     /// Associates the submitted source with the destination that consumes it.
@@ -193,14 +197,18 @@ impl VoiceSource {
         }
     }
 
-    fn finish(&self) {
-        self.shared.done.store(true, Ordering::Release);
+    /// A hardware resampler can reach EOF while its mixer still holds this source.
+    fn exhausted(&self) -> Option<f32> {
+        if !self.shared.on_hardware() {
+            self.shared.done.store(true, Ordering::Release);
+        }
+        None
     }
 }
 
 impl Drop for VoiceSource {
     fn drop(&mut self) {
-        self.finish();
+        self.shared.done.store(true, Ordering::Release);
     }
 }
 
@@ -212,14 +220,12 @@ impl Iterator for VoiceSource {
             return Some(right);
         }
         if self.shared.cancel.load(Ordering::Acquire) {
-            self.finish();
-            return None;
+            return self.exhausted();
         }
         if self.cursor == self.filled {
             self.refill();
             if self.filled == 0 {
-                self.finish();
-                return None;
+                return self.exhausted();
             }
         }
         self.gain += (load(&self.shared.gain) - self.gain) * GAIN_SLEW;

@@ -620,17 +620,25 @@ impl AudioEngine {
     /// Admits a stronger voice without freeing a slot still owned by stalled hardware.
     fn reserve_voice(&mut self, priority: u8, gain: f32) -> bool {
         let capturing = self.output.capturing;
-        let candidates = self.voices.iter().enumerate().filter(|(_, voice)| {
-            !capturing || !voice.shared.on_hardware() || !voice.shared.cancelled()
-        });
-        if capturing && candidates.clone().count() < MAX_VOICES {
+        let mut count = 0;
+        let victim = self
+            .voices
+            .iter()
+            .enumerate()
+            .filter(|(_, voice)| {
+                !voice.shared.detached_capture()
+                    && (!capturing || !voice.shared.on_hardware() || !voice.shared.cancelled())
+            })
+            .inspect(|_| count += 1)
+            .min_by(|(_, a), (_, b)| {
+                (a.priority, a.gain)
+                    .partial_cmp(&(b.priority, b.gain))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        if count < MAX_VOICES {
             return true;
         }
-        let Some((index, victim)) = candidates.min_by(|(_, a), (_, b)| {
-            (a.priority, a.gain)
-                .partial_cmp(&(b.priority, b.gain))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }) else {
+        let Some((index, victim)) = victim else {
             return false;
         };
         if (priority, gain) > (victim.priority, victim.gain) {

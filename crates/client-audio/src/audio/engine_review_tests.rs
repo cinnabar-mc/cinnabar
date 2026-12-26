@@ -89,3 +89,39 @@ fn cancelled_voices_do_not_mask_new_pending_playback() {
     assert!(!engine.is_jukebox_active(cell));
     assert!(!engine.is_playing_category(AudioCategory::Records));
 }
+
+#[test]
+fn stopped_or_dropped_recordings_release_their_controls() {
+    use crate::named_audio::AudioDevice;
+
+    let mut engine = engine(&[("loop", "ui")]);
+    let (mut device, _hardware) = AudioDevice::memory_mixer();
+    let mut retained = Vec::new();
+    let settings = AudioSettings::default();
+    for _ in 0..2 * MAX_VOICES {
+        retained.push(device.start_capture());
+        engine.prepare_output(Some(&device));
+        let mut sound = SoundRequest::new("loop");
+        sound.looping = true;
+        engine.enqueue(sound);
+        let sources = engine.pump(None, 0.0, &settings);
+        engine.submit_sources(sources, Some(&mut device));
+        device.stop_capture();
+        engine.stop_named("loop");
+    }
+    engine.prepare_output(Some(&device));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    assert!(engine.voices.is_empty());
+    assert!(retained.iter_mut().all(|mixer| mixer.next().is_none()));
+
+    let mixer = device.start_capture();
+    engine.prepare_output(Some(&device));
+    engine.enqueue(SoundRequest::new("loop"));
+    let sources = engine.pump(None, 0.0, &settings);
+    engine.submit_sources(sources, Some(&mut device));
+    device.stop_capture();
+    drop(mixer);
+    engine.prepare_output(Some(&device));
+    assert!(engine.pump(None, 0.0, &settings).is_empty());
+    assert!(engine.voices.is_empty());
+}

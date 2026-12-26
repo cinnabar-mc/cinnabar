@@ -209,10 +209,11 @@ impl AudioDevice {
     pub(crate) fn is_capturing(&self) -> bool {
         self.capture.is_some()
     }
+    /// Stops routing new sources to the returned mixer, which the caller can continue to pull.
     pub fn stop_capture(&mut self) {
         self.capture = None;
     }
-    /// Leaves excess voices staged until hardware consumes the sources they replace.
+    /// Leaves excess voices staged until the hardware mixer releases submitted sources.
     pub(crate) fn submit_voices(&mut self, staged: &mut Vec<VoiceSource>) -> bool {
         let count = if self.capture.is_none() {
             self.hardware_voices.retain(|voice| !voice.finished());

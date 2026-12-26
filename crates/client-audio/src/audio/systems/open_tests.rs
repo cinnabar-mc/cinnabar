@@ -76,6 +76,42 @@ fn capture_restart_ignores_retained_recording_voices() {
 }
 
 #[test]
+fn retained_capture_can_drain_and_then_stop_after_the_next_pump() {
+    for restart in [false, true] {
+        let (device, _idle_mixer) = AudioDevice::memory_mixer();
+        let mut world = audio_world(device);
+        let mut previous = world.non_send_mut::<AudioDevice>().start_capture();
+        let mut request = SoundRequest::new("first");
+        request.looping = true;
+        world.resource_mut::<AudioEngine>().enqueue(request);
+        frame(&mut world);
+
+        let mut current = if restart {
+            Some(world.non_send_mut::<AudioDevice>().start_capture())
+        } else {
+            world.non_send_mut::<AudioDevice>().stop_capture();
+            None
+        };
+        for _ in 0..MAX_VOICES {
+            world
+                .resource_mut::<AudioEngine>()
+                .enqueue(SoundRequest::new("first"));
+        }
+        frame(&mut world);
+        assert_eq!(world.resource::<AudioEngine>().stats.voice_limit, 0);
+        if let Some(mixer) = &mut current {
+            assert!(mixer.next().is_some_and(|sample| sample > 0.0));
+        }
+        for _ in 0..crate::named_audio::CAPTURE_CHANNELS {
+            assert!(previous.next().is_some_and(|sample| sample > 0.0));
+        }
+
+        world.resource_mut::<AudioEngine>().stop_all();
+        assert_eq!(previous.next(), None);
+    }
+}
+
+#[test]
 fn capture_restarts_a_managed_loop_evicted_from_idle_hardware() {
     use super::super::engine::LoopSpec;
 
