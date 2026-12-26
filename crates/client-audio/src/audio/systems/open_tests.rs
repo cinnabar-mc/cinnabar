@@ -183,6 +183,38 @@ fn capture_eviction_releases_the_record_and_category_before_the_hardware_pulls()
 }
 
 #[test]
+fn capture_keeps_waiting_hardware_voices_on_hardware() {
+    let (device, mut hardware) = AudioDevice::memory_mixer();
+    let mut world = audio_world(device);
+    for _ in 0..MAX_VOICES {
+        world
+            .resource_mut::<AudioEngine>()
+            .enqueue(SoundRequest::new("ambience"));
+    }
+    frame(&mut world);
+    world
+        .resource_mut::<AudioEngine>()
+        .enqueue(SoundRequest::new("first"));
+    frame(&mut world);
+    assert_eq!(
+        world.resource::<AudioEngine>().stats.started,
+        (MAX_VOICES + 1) as u64
+    );
+
+    let mut capture = world.non_send_mut::<AudioDevice>().start_capture();
+    frame(&mut world);
+    assert_eq!(capture.next(), None);
+
+    world.resource_mut::<AudioEngine>().stop_named("ambience");
+    for _ in 0..crate::named_audio::CAPTURE_CHANNELS {
+        assert_eq!(hardware.next(), None);
+    }
+    frame(&mut world);
+    assert!(hardware.next().is_some_and(|sample| sample > 0.0));
+    assert_eq!(capture.next(), None);
+}
+
+#[test]
 fn capture_stop_keeps_priority_replacements_out_of_a_full_hardware_queue() {
     let (device, mut hardware) = AudioDevice::memory_mixer();
     let mut world = audio_world(device);

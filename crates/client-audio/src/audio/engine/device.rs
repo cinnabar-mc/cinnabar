@@ -7,6 +7,7 @@ use crate::named_audio::AudioDevice;
 #[derive(Default)]
 pub(super) struct VoiceOutput {
     pub(super) staged: Vec<VoiceSource>,
+    pub(super) hardware_staged: Vec<VoiceSource>,
     pub(super) capturing: bool,
 }
 
@@ -16,24 +17,32 @@ impl AudioEngine {
         self.output.capturing = device.is_some_and(AudioDevice::is_capturing);
     }
 
-    /// Retains live sources during opening; cancellation and voice admission bound the queue.
-    /// Ready transports consume each source once; absence or failure drops the remaining sources.
+    /// Retains unrouted voices during opening and keeps voices waiting for hardware on that route.
     pub(in crate::audio) fn submit_sources(
         &mut self,
         sources: Vec<VoiceSource>,
         device: Option<&mut AudioDevice>,
     ) {
-        self.output.staged.extend(sources);
-        self.output.staged.retain(|source| !source.cancelled());
         let Some(device) = device else {
             self.output.staged.clear();
+            self.output.hardware_staged.clear();
             return;
         };
-        if device.is_opening() {
-            return;
+        let hardware = &mut self.output.hardware_staged;
+        if device.is_capturing() || device.is_opening() {
+            let staged = &mut self.output.staged;
+            staged.extend(sources);
+            staged.retain(|source| !source.cancelled());
+            if !device.submit_capture_voices(staged) {
+                return;
+            }
+        } else {
+            hardware.append(&mut self.output.staged);
+            hardware.extend(sources);
         }
-        if !device.submit_voices(&mut self.output.staged) {
-            self.output.staged.clear();
+        hardware.retain(|source| !source.cancelled());
+        if !device.submit_hardware_voices(hardware) {
+            hardware.clear();
             self.stats.backend_failed += 1;
         }
     }

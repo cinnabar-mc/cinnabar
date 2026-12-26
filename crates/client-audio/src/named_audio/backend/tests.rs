@@ -12,6 +12,7 @@ fn short_resampled_voices_hold_hardware_slots_until_the_mixer_pulls() {
     };
     let _capture = device.start_capture();
     device.stop_capture();
+    assert!(!device.is_capturing());
 
     let pcm = Arc::new(Pcm {
         channels: 1,
@@ -25,7 +26,7 @@ fn short_resampled_voices_hold_hardware_slots_until_the_mixer_pulls() {
                 VoiceSource::new(Arc::clone(&pcm), VoiceShared::new(1.0, 0.0, 1.0), false)
             }),
         );
-        assert!(device.submit_voices(&mut staged));
+        assert!(device.submit_hardware_voices(&mut staged));
         assert_eq!(staged.len(), batch * MAX_VOICES);
     }
 
@@ -34,7 +35,7 @@ fn short_resampled_voices_hold_hardware_slots_until_the_mixer_pulls() {
     assert_eq!(hardware.next(), Some(expected));
     assert_eq!(hardware.next(), None);
     assert_eq!(hardware.next(), None);
-    assert!(device.submit_voices(&mut staged));
+    assert!(device.submit_hardware_voices(&mut staged));
     assert_eq!(staged.len(), 2 * MAX_VOICES);
     assert_eq!(hardware.next(), Some(expected));
 }

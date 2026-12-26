@@ -193,9 +193,9 @@ impl AudioDevice {
             mixer,
         )
     }
-    /// Diverts every later source into the returned stereo mixer at
+    /// Diverts new sources into the returned stereo mixer at
     /// [`crate::audio::OUTPUT_RATE`], which the caller pulls at its own pace, until
-    /// [`Self::stop_capture`]; sources already playing stay on the device.
+    /// [`Self::stop_capture`]. Voices bound for hardware keep their destination.
     pub fn start_capture(&mut self) -> CaptureMixer {
         let (controller, mixer) =
             rodio::dynamic_mixer::mixer::<f32>(CAPTURE_CHANNELS, crate::audio::OUTPUT_RATE);
@@ -213,23 +213,29 @@ impl AudioDevice {
     pub fn stop_capture(&mut self) {
         self.capture = None;
     }
-    /// Leaves excess voices staged until the hardware mixer releases submitted sources.
-    pub(crate) fn submit_voices(&mut self, staged: &mut Vec<VoiceSource>) -> bool {
-        let count = if self.capture.is_none() {
-            self.hardware_voices.retain(|voice| !voice.finished());
-            staged.len().min(MAX_VOICES - self.hardware_voices.len())
-        } else {
-            staged.len()
+    /// Submits unrouted voices to the active recording, if there is one.
+    pub(crate) fn submit_capture_voices(&self, staged: &mut Vec<VoiceSource>) -> bool {
+        let Some(capture) = &self.capture else {
+            return false;
         };
+        for source in staged.drain(..) {
+            source.shared().submit(Some(&capture.owner));
+            capture.controller.add(source);
+        }
+        true
+    }
+
+    /// Leaves excess hardware voices staged until the hardware mixer releases submitted sources.
+    pub(crate) fn submit_hardware_voices(&mut self, staged: &mut Vec<VoiceSource>) -> bool {
+        self.hardware_voices.retain(|voice| !voice.finished());
+        let count = staged.len().min(MAX_VOICES - self.hardware_voices.len());
         for source in staged.drain(..count) {
             let voice = Arc::clone(source.shared());
-            voice.submit(self.capture.as_ref().map(|capture| &capture.owner));
-            if !self.play_source(source) {
+            voice.submit(None);
+            if !self.play_on_hardware(source) {
                 return false;
             }
-            if self.capture.is_none() {
-                self.hardware_voices.push(voice);
-            }
+            self.hardware_voices.push(voice);
         }
         true
     }
@@ -240,6 +246,11 @@ impl AudioDevice {
             capture.controller.add(source);
             return true;
         }
+        self.play_on_hardware(source)
+    }
+
+    /// Submits to the device mixer regardless of recording state.
+    fn play_on_hardware(&mut self, source: impl Source<Item = f32> + Send + 'static) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(controller) = &self.test_output {
             controller.add(source);

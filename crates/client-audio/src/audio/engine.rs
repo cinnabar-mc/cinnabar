@@ -428,6 +428,9 @@ impl AudioEngine {
         filter: Option<impl FnMut(&[SoundEvent]) -> Option<Vec<bool>>>,
     ) -> Vec<VoiceSource> {
         self.output.staged.retain(|source| !source.cancelled());
+        self.output
+            .hardware_staged
+            .retain(|source| !source.cancelled());
         self.voices.retain(|voice| !voice.shared.finished());
         self.clock += f64::from(dt.max(0.0));
         let mut started = Vec::new();
