@@ -45,8 +45,8 @@ use bevy::{
     },
 };
 use render_model::{
-    EntityShadow, EntityShadowParams, SHADOW_VOLUME_VERTICES, entity_shadow_colour,
-    shadow_screen_rect, shadow_volume_mesh,
+    EntityShadow, EntityShadowParams, SHADOW_VOLUME_INDICES, entity_shadow_colour,
+    shadow_volume_mesh, visible_shadows,
 };
 
 use {crate::scene_target::SceneTarget, render_scene::SkyKind};
@@ -89,6 +89,7 @@ impl Plugin for EntityShadowRenderPlugin {
                 (
                     prepare_shadow_buffers.in_set(RenderSystems::PrepareResources),
                     prepare_shadow_views
+                        .after(prepare_shadow_buffers)
                         .in_set(RenderSystems::PrepareResources)
                         .after(bevy::render::view::prepare_view_targets)
                         .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
@@ -104,11 +105,9 @@ impl Plugin for EntityShadowRenderPlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 struct EntityShadowSystems;
 
-/// Whether the shadow prepare systems have anything to do: casters to upload and draw, or a
-/// caster list not yet uploaded, such as the empty one that clears the last casters' count and
-/// view rectangles. Without either, the shadow node finds no count and draws nothing.
+/// Runs through the first empty publication to retire the last visible batches.
 fn has_shadow_work(scene: Res<EntityShadowScene>, gpu: Res<EntityShadowGpu>) -> bool {
-    !scene.0.shadows.is_empty() || gpu.count != 0 || gpu.uploaded_revision != Some(scene.0.revision)
+    !scene.0.shadows.is_empty() || !gpu.views.is_empty() || gpu.params_value.is_none()
 }
 
 /// Orders shadows after all opaque terrain and before transparent geometry.
@@ -140,7 +139,7 @@ struct ShadowPassInstalled;
 
 /// Encodes the shadow pass only when casters were uploaded; the pass draws nothing otherwise.
 fn shadows_uploaded(gpu: Option<Res<EntityShadowGpu>>) -> bool {
-    gpu.is_some_and(|gpu| gpu.count != 0)
+    gpu.is_some_and(|gpu| gpu.views.values().any(|batch| batch.rect.is_some()))
 }
 
 mod gpu;

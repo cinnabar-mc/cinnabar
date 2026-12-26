@@ -358,7 +358,7 @@ pub(crate) fn draw(
         pass.set_render_pipeline(pipeline);
         pass.set_bind_group(0, frame, &[offset.offset]);
         pass.set_bind_group(2, artwork, &[]);
-        pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+        gpu.draw_model(&mut pass, span);
     }
     true
 }

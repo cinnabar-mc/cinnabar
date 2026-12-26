@@ -73,9 +73,9 @@ pub use dropped_item::{DroppedItemBlock, DroppedItemCube, DroppedItemSprite, OPA
 pub use dynamic_resolution::{DynamicResolution, FrameEvidence, ResolutionLimits};
 pub use entity_shadow::{
     EntityShadow, EntityShadowFrame, EntityShadowParams, MAX_ENTITY_SHADOWS,
-    SHADOW_VOLUME_BOTTOM_RADIUS, SHADOW_VOLUME_BOTTOM_Y, SHADOW_VOLUME_SIDES,
-    SHADOW_VOLUME_TOP_RADIUS, SHADOW_VOLUME_TOP_Y, SHADOW_VOLUME_VERTICES, entity_shadow_colour,
-    shadow_screen_rect, shadow_volume_mesh, unit_volume_contains,
+    SHADOW_VOLUME_BOTTOM_RADIUS, SHADOW_VOLUME_BOTTOM_Y, SHADOW_VOLUME_INDICES,
+    SHADOW_VOLUME_SIDES, SHADOW_VOLUME_TOP_RADIUS, SHADOW_VOLUME_TOP_Y, SHADOW_VOLUME_VERTICES,
+    entity_shadow_colour, shadow_volume_mesh, unit_volume_contains, visible_shadows,
 };
 pub use frame_latency::{FrameLatencyPolicy, FrameWorkSample};
 pub use frame_pacing::{

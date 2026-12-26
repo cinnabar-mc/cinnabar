@@ -42,7 +42,29 @@ fn noop_world() -> World {
     world.insert_resource(RenderQueue::new(queue));
     world.init_resource::<EntityShadowScene>();
     world.insert_resource(AtmosphereFrame::default());
+    add_view(&mut world, 0.0);
     world
+}
+
+/// An orthographic view spanning 256 blocks, centred on the caster height.
+fn add_view(world: &mut World, x: f32) -> Entity {
+    use bevy::{
+        math::{Mat4, UVec4, Vec3},
+        prelude::GlobalTransform,
+        render::view::RetainedViewEntity,
+    };
+    let entity = world.spawn(Camera3d::default()).id();
+    world.entity_mut(entity).insert(ExtractedView {
+        retained_view_entity: RetainedViewEntity::new(entity.into(), None, 0),
+        clip_from_view: Mat4::from_scale(Vec3::splat(1.0 / 128.0)),
+        world_from_view: GlobalTransform::from_xyz(x, 64.0, -64.0),
+        clip_from_world: None,
+        target_format: render_scene::SCENE_COLOR_FORMAT,
+        viewport: UVec4::new(0, 0, 640, 480),
+        color_grading: default(),
+        invert_culling: false,
+    });
+    entity
 }
 
 fn publish(world: &mut World, casters: &[EntityShadow]) {
@@ -74,7 +96,16 @@ fn unchanged_frames_upload_and_allocate_nothing() {
     publish(&mut world, &[caster(1.0), caster(2.0)]);
     system.run((), &mut world).unwrap();
     assert_eq!(world.resource::<EntityShadowGpu>().uploads, first + 1);
-    assert_eq!(world.resource::<EntityShadowGpu>().count, 2);
+    assert_eq!(
+        world
+            .resource::<EntityShadowGpu>()
+            .views
+            .values()
+            .next()
+            .unwrap()
+            .uploaded,
+        [caster(1.0), caster(2.0)]
+    );
 }
 
 #[test]
@@ -84,10 +115,53 @@ fn the_instance_buffer_grows_to_fit_and_an_empty_frame_draws_nothing() {
     publish(&mut world, &many);
     world.run_system_once(prepare_shadow_buffers).unwrap();
     let gpu = world.resource::<EntityShadowGpu>();
-    assert_eq!((gpu.count, gpu.capacity), (100, 128));
+    let batch = gpu.views.values().next().unwrap();
+    assert_eq!(batch.uploaded, many);
+    assert_eq!(batch.instances.size(), 128 * INSTANCE_BYTES);
     publish(&mut world, &[]);
     world.run_system_once(prepare_shadow_buffers).unwrap();
-    assert_eq!(world.resource::<EntityShadowGpu>().count, 0);
+    assert!(world.resource::<EntityShadowGpu>().views.is_empty());
+}
+
+/// Each camera uploads only its visible casters, even when the scene revision is unchanged.
+#[test]
+fn moving_one_view_changes_only_its_batch() {
+    let mut world = noop_world();
+    let first = world
+        .query::<(Entity, &ExtractedView)>()
+        .single(&world)
+        .unwrap()
+        .0;
+    let second = add_view(&mut world, 500.0);
+    publish(&mut world, &[caster(0.0), caster(500.0), caster(1000.0)]);
+    let mut prepare = IntoSystem::into_system(prepare_shadow_buffers);
+    prepare.initialize(&mut world);
+    prepare.run((), &mut world).unwrap();
+    let gpu = world.resource::<EntityShadowGpu>();
+    assert_eq!(gpu.views[&first].uploaded, [caster(0.0)]);
+    assert_eq!(gpu.views[&second].uploaded, [caster(500.0)]);
+    assert_ne!(
+        gpu.views[&first].instances.id(),
+        gpu.views[&second].instances.id()
+    );
+    let uploads = gpu.uploads;
+    world
+        .get_mut::<ExtractedView>(second)
+        .unwrap()
+        .world_from_view = bevy::prelude::GlobalTransform::from_xyz(1000.0, 64.0, -64.0);
+    prepare.run((), &mut world).unwrap();
+    let gpu = world.resource::<EntityShadowGpu>();
+    assert_eq!(gpu.views[&second].uploaded, [caster(1000.0)]);
+    assert_eq!(gpu.uploads, uploads + 1);
+    world.despawn(first);
+    publish(&mut world, &[caster(20.0), caster(1000.0)]);
+    prepare.run((), &mut world).unwrap();
+    let gpu = world.resource::<EntityShadowGpu>();
+    assert!(!gpu.views.contains_key(&first));
+    assert_eq!(gpu.uploads, uploads + 1);
+    publish(&mut world, &[caster(20.0)]);
+    prepare.run((), &mut world).unwrap();
+    assert!(!world.run_system_once(shadows_uploaded).unwrap());
 }
 
 /// The prepare systems stop once an empty caster list has been uploaded, and resume with casters.
@@ -111,7 +185,7 @@ fn shadow_systems_idle_once_the_last_casters_are_cleared() {
     publish(&mut world, &[]);
     assert!(has_work(&mut world));
     world.run_system_once(prepare_shadow_buffers).unwrap();
-    assert_eq!(world.resource::<EntityShadowGpu>().count, 0);
+    assert!(world.resource::<EntityShadowGpu>().views.is_empty());
     assert!(!has_work(&mut world));
 }
 

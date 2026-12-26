@@ -748,7 +748,7 @@ fn draw(
                     pass.set_bind_group(0, frame, &[offset.offset]);
                     pass.set_bind_group(2, artwork, &[]);
                     pass.set_bind_group(3, mask, &[]);
-                    pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+                    gpu.draw_model(&mut pass, span);
                 }
             }
         }

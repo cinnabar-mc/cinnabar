@@ -328,7 +328,7 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
                 gpu.skin_faces.draw(pass, span, solid, variant);
             } else {
                 pass.set_render_pipeline(variant);
-                pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+                gpu.draw_model(pass, span);
             }
             #[cfg(any(test, feature = "publication-test-support"))]
             gpu.executed_instances

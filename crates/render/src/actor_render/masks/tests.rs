@@ -131,9 +131,49 @@ fn mask_selection_leaves_out_a_closing_depth_only_layer() {
     );
 }
 
+/// The companion depth and colour passes must project the same displaced vertex.
+#[test]
+fn dissolve_pairs_share_the_scene_vertex_path() {
+    use assets::EntityRenderMaterial::{DissolveColor, DissolveDepth};
+    for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4] {
+        let [depth, colour] = [DissolveDepth, DissolveColor].map(|kind| {
+            let actor = ActorPipelineKey {
+                msaa,
+                hdr: false,
+                material: kind as u32,
+                raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
+            };
+            let mut scene = actor_pipeline_descriptor(actor_bind_group_layout());
+            ActorPipelineSpecializer
+                .specialize(actor, &mut scene)
+                .unwrap();
+            let mut mask = actor_pipeline_descriptor(actor_bind_group_layout());
+            MaskSpecializer
+                .specialize(
+                    Key {
+                        actor,
+                        depth: MaskDepth::Test,
+                    },
+                    &mut mask,
+                )
+                .unwrap();
+            assert_eq!(mask.vertex.shader, scene.vertex.shader);
+            assert_eq!(mask.vertex.entry_point, scene.vertex.entry_point);
+            scene.vertex.shader_defs.push("ACTOR_MASK".into());
+            assert_eq!(mask.vertex.shader_defs, scene.vertex.shader_defs);
+            (
+                mask.vertex.shader,
+                mask.vertex.entry_point,
+                mask.vertex.shader_defs,
+            )
+        });
+        assert_eq!(depth, colour);
+    }
+}
+
 #[test]
 fn mask_dissolve_prepass_writes_only_private_depth() {
-    for msaa in [Msaa::Off, Msaa::Sample4] {
+    for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4] {
         for depth in [MaskDepth::Test, MaskDepth::Always] {
             let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
             MaskSpecializer
