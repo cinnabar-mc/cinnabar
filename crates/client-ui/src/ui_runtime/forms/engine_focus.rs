@@ -17,7 +17,7 @@ pub(crate) fn is_action_menu(model: &ServerFormModel) -> bool {
     )
 }
 
-/// Follows a focusable hover before considering the default, and shows focus as hover off controls.
+/// Follows pointer focus and uses retained focus for the highlight off interactive controls.
 pub(super) fn follow_hover(
     view: &mut ViewState,
     hits: &[HitRegion],
@@ -27,9 +27,12 @@ pub(super) fn follow_hover(
     let hovered_control = view
         .hovered
         .as_deref()
-        .and_then(|key| hits.iter().find(|region| region.key == key))
-        .filter(|region| region.takes_focus());
-    let use_focus = view.hovered.is_none() || (action_menu && hovered_control.is_none());
+        .and_then(|key| hits.iter().find(|region| region.key == key));
+    let use_focus = view.hovered.is_none()
+        || (action_menu
+            && !hovered_control
+                .is_some_and(|region| region.takes_focus() || region.widget.hover_without_focus));
+    let hovered_control = hovered_control.filter(|region| region.takes_focus());
     let target = hovered_control.filter(|_| follow_pointer).or_else(|| {
         if action_menu && view.focused.is_none() {
             json_ui::default_focus(hits, screen(hits).w)

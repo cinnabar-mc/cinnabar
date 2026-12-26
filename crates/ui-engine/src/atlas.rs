@@ -375,6 +375,17 @@ impl Decodes {
 }
 
 impl ServerAtlas {
+    #[cfg(test)]
+    pub(crate) fn local_image_completion(
+        &self,
+        key: &str,
+        bytes: Arc<[u8]>,
+    ) -> impl FnOnce() + use<> {
+        self.fallbacks
+            .local_reads
+            .completion(key.to_owned(), source(bytes).unwrap())
+    }
+
     /// Index up-front files' images (by path stem) and sidecars, and the pack
     /// stack's texture paths; nothing decodes.
     pub fn new(

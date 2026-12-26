@@ -78,12 +78,32 @@ pub(super) fn draw_reusing<R: Borrow<FormRender>>(
     frame: &mut PaintFrame<'_>,
     draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
 ) -> Result<Option<EngineFrame>, PaintError> {
-    let required = reusable(&art).then_some(&mut retained.required);
-    let Some(render) = prepare_with(textures, frame, art, draw, required) else {
+    let render = layout_with(textures, frame, art, draw);
+    draw_laid_reusing(
+        textures,
+        retained,
+        reuse,
+        art,
+        frame,
+        render.as_ref().map(Borrow::borrow),
+    )
+}
+
+/// Requests textures and paints an already laid-out screen, with retained paint when valid.
+pub(super) fn draw_laid_reusing(
+    textures: Art<'_>,
+    retained: &mut RetainedPaint,
+    reuse: bool,
+    art: ScreenArt<'_>,
+    frame: &mut PaintFrame<'_>,
+    render: Option<&FormRender>,
+) -> Result<Option<EngineFrame>, PaintError> {
+    let Some(render) = render else {
         retained.forget();
         return Ok(None);
     };
-    let render = render.borrow();
+    let required = reusable(&art).then_some(&mut retained.required);
+    require_textures(textures, frame, art, render, required);
     let base = overlay_boundary(render, art);
     if reuse
         && (base.is_some() || reusable(&art))
@@ -177,12 +197,23 @@ pub(super) fn prepare_with<R: Borrow<FormRender>>(
     required: Option<&mut dependencies::RequiredKeys>,
 ) -> Option<R> {
     let render = layout_with(textures, frame, art, draw)?;
-    let laid_render = render.borrow();
+    require_textures(textures, frame, art, render.borrow(), required);
+    Some(render)
+}
+
+/// Requests the texture dependencies of the current layout.
+fn require_textures(
+    textures: Art<'_>,
+    frame: &PaintFrame<'_>,
+    art: ScreenArt<'_>,
+    render: &FormRender,
+    required: Option<&mut dependencies::RequiredKeys>,
+) {
     let base = textures
         .dependencies
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
-        .get(&laid_render.nodes, art);
+        .get(&render.nodes, art);
     let mut atlas = textures.set.lock();
     let view = |atlas| Textures {
         assets: textures.assets,
@@ -195,7 +226,7 @@ pub(super) fn prepare_with<R: Borrow<FormRender>>(
         Some(required) => {
             let rendered = dependencies::renderer_paths(&base, frame.renderers);
             let sources = dependencies::KeySources {
-                layout: Arc::as_ptr(&laid_render.nodes).cast::<DrawNode>().addr(),
+                layout: Arc::as_ptr(&render.nodes).cast::<DrawNode>().addr(),
                 carrier: std::ptr::from_ref(textures.assets).addr(),
                 revision: textures.set.revision(&atlas),
             };
@@ -212,8 +243,6 @@ pub(super) fn prepare_with<R: Borrow<FormRender>>(
             atlas.require(drawn.iter().map(std::ops::Deref::deref));
         }
     }
-    drop(base);
-    Some(render)
 }
 
 /// Paints a prepared screen and publishes its input geometry.

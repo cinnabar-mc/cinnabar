@@ -19,7 +19,8 @@ pub use scroll_motion::ScrollMotion;
 mod states;
 
 pub(crate) use states::{
-    descendant, has_state_targets, rest_hidden_children, state_index, state_targets,
+    changes_on_hover, descendant, has_state_targets, rest_hidden_children, state_index,
+    state_targets,
 };
 
 /// The slider bag value holding its box's selected (indent) state.

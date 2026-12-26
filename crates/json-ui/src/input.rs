@@ -327,7 +327,7 @@ pub(crate) fn region(
         .pressed_target("button.menu_select")
         .map(str::to_owned);
     let sound = ControlSound::of(control, pressed.as_deref());
-    let widget = crate::component::Widget::read(node);
+    let mut widget = crate::component::Widget::read(node);
     let named_collection = match kind {
         HitKind::Toggle | HitKind::Dropdown => widget
             .toggle
@@ -366,6 +366,11 @@ pub(crate) fn region(
         .map(str::to_owned)
         .or_else(|| inner.collection.clone());
     let containers = &inner.containers[..inner.containers.len() - usize::from(opened)];
+    let focus = FocusMeta::read(control, containers);
+    widget.hover_without_focus = node.enabled
+        && input.hover_enabled
+        && !focus.as_ref().is_some_and(|focus| focus.enabled)
+        && widgets::changes_on_hover(control);
     let region = HitRegion {
         key: node.key.clone(),
         name: control.name.clone(),
@@ -403,7 +408,7 @@ pub(crate) fn region(
             .flatten(),
         drag_axes: crate::layout::draggable_axes(control),
         sound,
-        focus: FocusMeta::read(control, containers),
+        focus,
         widget,
         collections: inner.chain.clone(),
         input,

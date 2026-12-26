@@ -164,6 +164,19 @@ fn set(mask: u8, index: u8, shown: bool) -> u8 {
     }
 }
 
+/// Whether hover changes which visual descendants the control shows.
+pub(crate) fn changes_on_hover(control: &ResolvedControl) -> bool {
+    let mut targets = Vec::new();
+    let identity = |(target, shown): (&ResolvedControl, bool)| (std::ptr::from_ref(target), shown);
+    let resting = writes(control, 0, false, &mut targets)
+        .into_iter()
+        .map(identity);
+    let hovered = writes(control, 1, false, &mut targets)
+        .into_iter()
+        .map(identity);
+    !resting.eq(hovered)
+}
+
 /// The ordered visibility writes for interaction `bits`, resolved so the
 /// last write to a shared target wins, as in vanilla.
 fn writes<'a>(

@@ -9,7 +9,7 @@ use json_ui::{
 
 use super::{
     Art, FormEngine, ScreenArt,
-    render::{draw_reusing, layout_with, prepare_with},
+    render::{draw_laid_reusing, layout_with, prepare_with},
     screen::{PaintError, PaintFrame},
 };
 use crate::frame::EngineFrame;
@@ -308,35 +308,40 @@ impl FormEngine {
                 .layout(measure(env, root), env, root, view, passes)?
                 .frame(art.animator, now, env, view)
         };
-        let initial_view = initialize.and_then(|initialize| {
-            let prepare = ScreenArt::default();
+        let prepare = ScreenArt::default();
+        if initialize.is_some() {
             prepare_with(
                 art,
                 frame,
                 prepare,
                 |env, root| layout(env, root, view),
                 Some(&mut retained.required),
-            )?;
-            layout_with(art, frame, prepare, |env, root| {
-                let geometry = layout(env, root, view)?;
-                let hits = art
-                    .animator
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .sample_hits(&geometry.hits, now, env.textures);
-                let mut initial = view.clone();
-                initialize(&hits, &mut initial);
-                Some(initial)
-            })
+            );
+        }
+        let mut initial_view = None;
+        let render = layout_with(art, frame, prepare, |env, root| {
+            let geometry = layout(env, root, view)?;
+            let Some(initialize) = initialize else {
+                return Some(geometry);
+            };
+            let hits = art
+                .animator
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .sample_hits(&geometry.hits, now, env.textures);
+            drop(geometry);
+            let mut initial = view.clone();
+            initialize(&hits, &mut initial);
+            let render = layout(env, root, &initial);
+            initial_view = Some(initial);
+            render
         });
         let view = initial_view.as_ref().unwrap_or(view);
         let screen_art = ScreenArt {
             view: Some(view),
             ..ScreenArt::default()
         };
-        let drawn = draw_reusing(art, retained, reuse, screen_art, frame, |env, root| {
-            layout(env, root, view)
-        });
+        let drawn = draw_laid_reusing(art, retained, reuse, screen_art, frame, render.as_deref());
         if initial_view.is_some() {
             art.animator
                 .lock()

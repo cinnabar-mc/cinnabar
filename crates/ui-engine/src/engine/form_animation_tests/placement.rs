@@ -1,6 +1,86 @@
 use super::*;
 
 #[test]
+fn initial_highlight_matches_hits_when_artwork_changes_intrinsic_size() {
+    const ART: &str = "textures/form_art";
+    let mut image = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(40, 10, image::Rgba([255; 4]))
+        .write_to(&mut image, image::ImageFormat::Png)
+        .unwrap();
+    let mut engine = engine(catalog(
+        json!({
+            "type":"stack_panel","size":[40,90],"anchor_from":"top_left","anchor_to":"top_left",
+            "controls":[
+                {"art":{"type":"image","texture":ART,"default_size_scales_to_ratio":true,"max_size":[40,40]}},
+                {"first":{"type":"button","size":[40,20],"hover_control":"highlight","controls":[
+                    {"highlight":{"type":"image","color":[0,1,0]}}
+                ]}},
+                {"second":{"type":"button","size":[40,20],"hover_control":"highlight","controls":[
+                    {"highlight":{"type":"image","color":[1,0,0]}}
+                ]}}
+            ]
+        }),
+        json!({}),
+    ));
+    engine.set_server_atlas(crate::atlas::ServerAtlas::new(&[], None, 1), 7);
+    let complete = std::cell::Cell::new(Some(
+        engine
+            .textures
+            .lock()
+            .local_image_completion(ART, image.into_inner().into()),
+    ));
+    let pointer = [10.0, 65.0];
+    let select = |hits: &[json_ui::HitRegion], view: &mut ViewState| {
+        let target = json_ui::hit_test(hits, pointer)
+            .or_else(|| hits.iter().find(|hit| hit.name == "first"))
+            .unwrap();
+        view.hovered = Some(target.key.clone());
+        if let Some(complete) = complete.take() {
+            assert_eq!(target.name, "second");
+            complete();
+        }
+    };
+    for now in [0.0, 0.1] {
+        let (frame, nodes) = paint(&mut engine, now, |engine, frame| {
+            engine.render_retained_with_initial_view(
+                true,
+                &model(),
+                &ViewState::default(),
+                frame,
+                Some(&select),
+            )
+        });
+        let pointed = json_ui::hit_test(&frame.hits, pointer);
+        let expected = if pointed.is_some_and(|hit| hit.name == "second") {
+            [255, 0, 0, 255]
+        } else {
+            [0, 255, 0, 255]
+        };
+        let highlights: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                UiVisual::Solid { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(highlights, [expected], "paint at {now}");
+        if now > 0.0 {
+            assert!(pointed.is_none());
+            assert_eq!(
+                frame
+                    .hits
+                    .iter()
+                    .find(|hit| hit.name == "first")
+                    .unwrap()
+                    .rect
+                    .y,
+                10.0
+            );
+        }
+    }
+}
+
+#[test]
 fn initial_view_uses_hit_positions_after_inline_artwork_loads() {
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(40, 40, image::Rgba([255; 4]))

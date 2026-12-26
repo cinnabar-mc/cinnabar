@@ -132,7 +132,9 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
             })
     });
     let frame = survivors.as_ref().unwrap_or(frame);
-    let action_menu = !input.touch && engine_focus::is_action_menu(&entry.model);
+    let action_menu = !input.touch
+        && engine_mode(runtime.input_mode()) != InputMode::Touch
+        && engine_focus::is_action_menu(&entry.model);
     let engine = runtime.server_forms_mut().engine_mut();
     let dispatched = dispatch_frame(engine, frame, input, action_menu);
     let Some(entry) = runtime
