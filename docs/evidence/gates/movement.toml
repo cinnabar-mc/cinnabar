@@ -111,7 +111,7 @@ id = "movement-retail-packet-comparison"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/encoding.rs", "crates/gameplay/src/movement/evidence.rs"]
-summary = "No retail comparison covers the attack and mining packets, gliding, riptide, climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air drag and bounciness, raw jump and sneak flags under an input lock, or a full session of input packets."
+summary = "No retail comparison covers the attack and mining packets, touch, gamepad, server friction, air drag and bounciness, raw jump and sneak flags under an input lock, or a full session of input packets."
 closes_when = "Matched recordings agree byte for byte, with order and timing compared separately."
 
 [[gap]]
@@ -151,7 +151,7 @@ id = "movement-tick-order-corrections"
 kind = "defect"
 gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/physics/fixed_ticks.rs"]
-summary = "Against BDS, retail enters a 1.5-block opening one tick earlier when sneak is pressed; the riptide release tick, open flowing water and the tick powder snow or soul speed changes speed also draw small corrections."
+summary = "Against BDS, the riptide release tick, open flowing water and the tick powder snow or soul speed changes speed draw small corrections."
 closes_when = "Those cases run on BDS without corrections."
 
 [[gap]]
@@ -179,12 +179,36 @@ summary = "Water currents ignore a custom block's minecraft:liquid_detection and
 closes_when = "Both follow their native property."
 
 [[gap]]
-id = "movement-resize-tick-order"
+id = "movement-piston-replay-block"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/pistons.rs"]
+summary = "A replay meets a piston's moving block that arrived in the same tick as the correction, while retail falls through it."
+closes_when = "The replay follows the shapes retail records for each tick."
+
+[[gap]]
+id = "movement-refused-sprint-speed"
 kind = "unverified"
 gate = "P3-MOVEMENT"
-paths = ["crates/gameplay/src/movement/physics/posture.rs"]
-summary = "Unverified: the tick a crawl resizes the player, lifts by a piston whose arm block arrives a tick late, and the position change when farmland is trampled."
-closes_when = "A retail recording settles each."
+paths = ["crates/gameplay/src/movement/speed_authority.rs"]
+summary = "In one recording, retail keeps the walking speed after a tick that started and stopped a sprint, although the server's sprint flag and boosted speed follow."
+closes_when = "The native rule is read and a recording in the open matches."
+
+[[gap]]
+id = "movement-hunger-flight"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/local_facts.rs"]
+summary = "Whether a survival player allowed to fly may sprint and swim without food is unverified."
+closes_when = "A retail recording settles it."
+
+[[gap]]
+id = "movement-turned-teleport-rounding"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/rewind.rs"]
+summary = "A correction after a teleport that turned the player from 90 degrees differs from retail by up to 0.000001 blocks, and turns are recorded per tick instead of per rendered frame."
+closes_when = "Recordings of turning teleports match exactly."
 
 [[gap]]
 id = "movement-sprint-stop-acceptance"
@@ -219,14 +243,6 @@ summary = "First-tick terrain seeding, coordinate and query recovery, custom col
 closes_when = "Each is handled as native does, with fixtures."
 
 [[gap]]
-id = "movement-block-contact-coefficients"
-kind = "unverified"
-gate = "P3-MOVEMENT"
-paths = ["crates/sim/src/simulator/environment.rs", "crates/sim/src/fluid.rs"]
-summary = "Honey slides, soul speed, depth strider, berry bushes and lava strata use coefficients without a matched recording."
-closes_when = "Recordings on each block match."
-
-[[gap]]
 id = "movement-teleport-acknowledgement"
 kind = "provisional"
 gate = "P3-MOVEMENT"
@@ -241,14 +257,6 @@ gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/bootstrap.rs"]
 summary = "The first input tick after StartGame is a local anchor, not a measured native value."
 closes_when = "A retail capture sets it."
-
-[[gap]]
-id = "movement-correction-collision-flags"
-kind = "provisional"
-gate = "P3-MOVEMENT"
-paths = ["crates/gameplay/src/movement/physics/correction.rs"]
-summary = "A correction equal to the sent position keeps that tick's collision flags; the rule is a client policy, not established native behaviour."
-closes_when = "A retail recording confirms or replaces it."
 
 [[gap]]
 id = "movement-correction-bounds"
