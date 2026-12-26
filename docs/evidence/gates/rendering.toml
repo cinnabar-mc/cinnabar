@@ -574,6 +574,13 @@ summary = "Android startup, resume and terrain rendering on physical devices are
 closes_when = "Physical devices start, resume and draw water."
 
 [[gap]]
+id = "rendering-android-world-entry"
+kind = "unverified"
+paths = ["crates/render/src/actor_render/pipeline.rs", "app/src/ui_runtime/presentation/publish/loading.rs"]
+summary = "World entry after actor shader failure remains unverified on the Huawei JNY-LX1 with Android 10 and Mali graphics."
+closes_when = "A device trace identifies the stalled gate and a paired retail join confirms terrain presentation and loading completion timing."
+
+[[gap]]
 id = "rendering-gles-robustness"
 kind = "defect"
 paths = ["crates/render/src/device_settings.rs"]
