@@ -1,4 +1,4 @@
-//! Splits player skins by opacity and batches equipment in model order.
+//! Shares quad corners across actor draws and splits plain skins by opacity.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -32,12 +32,14 @@ struct Faces {
 /// Skin allocations can change slots. Equipment layers share immutable page storage.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
+    /// Every triangle in its original order, independent of the texture.
+    Model,
     Skin(usize),
     Equipment(usize, u32),
 }
 
 impl Source {
-    /// Pack rigs and generated items keep their original draws.
+    /// Only resident skins and native equipment can skip faces by texture alpha.
     fn resolve(frame: &ActorRenderFrame, index: usize, layer: u32) -> Option<Self> {
         let Some(page) = usize::from(*frame.instance_pages.get(index)?).checked_sub(1) else {
             let skin = frame.skins.resident(layer)?;
@@ -58,6 +60,12 @@ impl Source {
         model: &[ActorRigVertex],
     ) -> Option<SkinFaces> {
         let mut faces = match self {
+            Self::Model => {
+                return Some(SkinFaces {
+                    solid: Vec::new(),
+                    cutout: (0..model.len() as u32).collect(),
+                });
+            }
             Self::Skin(_) => SkinFaces::sort(model, &frame.skins.resident(layer)?.texels),
             Self::Equipment(page, layer) => {
                 let page = &frame.artwork.pages[page];
@@ -200,16 +208,15 @@ impl SkinFaceDraws {
         let mut budget = SORTED_PER_FRAME;
         for (index, instance) in instances.iter().enumerate() {
             let source = Source::resolve(frame, index, instance.texture_layer)
-                .filter(|_| shows_plain_texture(instance, &frame.rig.rasters));
-            let faces = source.and_then(|source| {
-                let key = (instance.geometry_id, source);
-                if let Some(sorted) = self.sorted.get(&key) {
-                    return sorted.faces;
-                }
-                if budget == 0 {
-                    return None;
-                }
-                let model = Arc::clone(model(&frame.rig, instance.geometry_id)?);
+                .filter(|_| shows_plain_texture(instance, &frame.rig.rasters))
+                .unwrap_or(Source::Model);
+            let key = (instance.geometry_id, source);
+            let faces = if let Some(sorted) = self.sorted.get(&key) {
+                sorted.faces
+            } else if budget > 0
+                && let Some(model) = model(&frame.rig, instance.geometry_id)
+            {
+                let model = Arc::clone(model);
                 budget -= 1;
                 let can_sort = model.len() <= MAX_SORTED_VERTICES
                     && (matches!(source, Source::Equipment(..))
@@ -220,8 +227,11 @@ impl SkinFaceDraws {
                     .and_then(|sorted| self.upload(key, &model, &sorted, device, queue));
                 self.sorted.insert(key, Sorted { model, faces });
                 faces
-            });
-            self.instances.push(faces);
+            } else {
+                None
+            };
+            self.instances
+                .push(faces.filter(|_| source != Source::Model));
         }
     }
 
@@ -248,6 +258,7 @@ impl SkinFaceDraws {
         });
         self.sorted.retain(|&(geometry, source), sorted| {
             let current = match source {
+                Source::Model => true,
                 Source::Skin(texels) => resident
                     .as_ref()
                     .is_none_or(|skins| skins.contains(&texels)),
@@ -273,7 +284,7 @@ impl SkinFaceDraws {
         for ((_, source), sorted) in &self.sorted {
             if let Some(faces) = sorted.faces
                 && faces.solid != faces.end
-                && (matches!(source, Source::Skin(_)) || live_equipment.insert(faces.solid))
+                && (!matches!(source, Source::Equipment(..)) || live_equipment.insert(faces.solid))
             {
                 live += ((faces.end - faces.solid) as usize).next_multiple_of(INDEX_ALIGNMENT);
             }
@@ -298,6 +309,14 @@ impl SkinFaceDraws {
         queue: &RenderQueue,
     ) -> Option<Faces> {
         let indices = pack_indices(model, sorted);
+        if source == Source::Model
+            && indices[..model.len()]
+                .iter()
+                .copied()
+                .eq(0..model.len() as u16)
+        {
+            return None;
+        }
         let first = if matches!(source, Source::Equipment(..)) && !indices.is_empty() {
             let key = (geometry, indices);
             if let Some(&first) = self.equipment.get(&key) {
@@ -347,6 +366,16 @@ impl SkinFaceDraws {
         })?;
         self.used += indices.len();
         Some(first as u32)
+    }
+
+    /// Equal vertex counts can batch different models. Keep such spans in one ordinary draw.
+    fn whole_indices(&self, instances: &[ActorGpuInstance]) -> Option<Range<u32>> {
+        let geometry = instances.first()?.geometry_id;
+        let faces = self.sorted.get(&(geometry, Source::Model))?.faces?;
+        instances
+            .iter()
+            .all(|instance| instance.geometry_id == geometry)
+            .then_some(faces.cutout..faces.end)
     }
 
     /// The prepared faces of a span's instances.
@@ -428,6 +457,23 @@ impl SkinFaceDraws {
             part.count = run.len() as u32;
             batch(&part);
             part.first += part.count;
+        }
+    }
+}
+
+impl ActorGpu {
+    /// Scene, mask, motion and hand passes pull the same corners in the same triangle order.
+    pub(super) fn draw_model<'w>(&'w self, pass: &mut TrackedRenderPass<'w>, span: &ActorDrawSpan) {
+        let range = span.first..span.first + span.count;
+        if let Some(buffer) = &self.skin_faces.buffer
+            && let Some(instances) = self.instances.get(range.start as usize..range.end as usize)
+            && let Some(indices) = self.skin_faces.whole_indices(instances)
+            && indices.len() == span.vertex_count as usize
+        {
+            pass.set_index_buffer(buffer.slice(..), IndexFormat::Uint16);
+            pass.draw_indexed(indices, 0, range);
+        } else {
+            pass.draw(0..span.vertex_count, range);
         }
     }
 }

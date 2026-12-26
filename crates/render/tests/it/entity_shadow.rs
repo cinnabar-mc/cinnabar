@@ -4,7 +4,7 @@ use crate::gpu_snapshot::Gpu;
 use crate::shader_source;
 use bevy::math::{Mat4, Vec3};
 use render_model::{
-    EntityShadow, EntityShadowParams, SHADOW_VOLUME_TOP_Y, SHADOW_VOLUME_VERTICES,
+    EntityShadow, EntityShadowParams, SHADOW_VOLUME_INDICES, SHADOW_VOLUME_TOP_Y,
     shadow_volume_mesh,
 };
 use wgpu::util::DeviceExt;
@@ -324,10 +324,9 @@ fn render(gpu: &Gpu, scene: &Scene, casters: &[EntityShadow], samples: u32) -> V
     );
     let params = EntityShadowParams::new([0.7, 0.7, 0.7, 1.0]);
     let params = init(bytemuck::bytes_of(&params), wgpu::BufferUsages::UNIFORM);
-    let mesh = init(
-        bytemuck::cast_slice(&shadow_volume_mesh()),
-        wgpu::BufferUsages::VERTEX,
-    );
+    let (vertices, indices) = shadow_volume_mesh();
+    let mesh = init(bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX);
+    let indices = init(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX);
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &shadow.get_bind_group_layout(0),
@@ -413,7 +412,8 @@ fn render(gpu: &Gpu, scene: &Scene, casters: &[EntityShadow], samples: u32) -> V
         pass.set_stencil_reference(1);
         pass.set_bind_group(0, &group, &[]);
         pass.set_vertex_buffer(0, mesh.slice(..));
-        pass.draw(0..SHADOW_VOLUME_VERTICES as u32, 0..casters.len() as u32);
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+        pass.draw_indexed(0..SHADOW_VOLUME_INDICES as u32, 0, 0..casters.len() as u32);
     }
     if samples > 1 {
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

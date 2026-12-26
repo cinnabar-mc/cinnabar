@@ -59,9 +59,48 @@ fn zero_radius_casts_nothing() {
     assert!(!shadow(f32::NAN).contains([10.5, 64.0, -3.5]));
 }
 
+/// Reconstruct the original triangle stream, including the wrap seam and signed zeroes.
+#[test]
+fn indexed_rings_preserve_each_triangle_corner_bit_for_bit() {
+    let (vertices, indices) = shadow_volume_mesh();
+    let mut expected = Vec::new();
+    for i in 0..SHADOW_VOLUME_SIDES {
+        let a = ring_point(i, false);
+        let b = ring_point(i + 1, false);
+        let c = ring_point(i + 1, true);
+        let d = ring_point(i, true);
+        expected.extend([a, b, c, a, c, d]);
+    }
+    for i in 1..SHADOW_VOLUME_SIDES - 1 {
+        expected.extend([
+            ring_point(0, true),
+            ring_point(i, true),
+            ring_point(i + 1, true),
+        ]);
+        expected.extend([
+            ring_point(0, false),
+            ring_point(i + 1, false),
+            ring_point(i, false),
+        ]);
+    }
+    let expanded = indices.map(|i| vertices[usize::from(i)]);
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&expanded),
+        bytemuck::cast_slice::<_, u8>(&expected)
+    );
+    assert_eq!(
+        indices
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        vertices.len()
+    );
+}
+
 #[test]
 fn mesh_is_closed_and_wound_outward() {
-    let mesh = shadow_volume_mesh();
+    let (vertices, indices) = shadow_volume_mesh();
+    let mesh = indices.map(|i| vertices[usize::from(i)]);
     let centre = [
         0.0,
         (SHADOW_VOLUME_TOP_Y + SHADOW_VOLUME_BOTTOM_Y) * 0.5,
@@ -97,7 +136,7 @@ fn mesh_is_closed_and_wound_outward() {
 
 #[test]
 fn mesh_vertices_lie_on_the_volume_surface() {
-    for corner in shadow_volume_mesh() {
+    for corner in shadow_volume_mesh().0 {
         let scaled = |factor: f32| [corner[0] * factor, corner[1], corner[2] * factor];
         assert!(unit_volume_contains(scaled(0.999)));
         assert!(!unit_volume_contains(scaled(1.01)));
@@ -148,13 +187,15 @@ fn screen_rect_bounds_visible_volumes_and_covers_the_viewport_at_the_camera() {
         glam::Vec3::new(0.0, 64.0, 0.0),
         glam::Vec3::Y,
     );
-    let clip_from_world = clip_from_view * view_from_world;
+    let mut clip = clip_from_view * view_from_world;
+    clip.w_axis = clip_from_view.w_axis;
+    let camera = glam::Vec3::new(0.0, 70.0, 10.0);
     let viewport = [0, 0, 640, 640];
     let centre = EntityShadow {
         feet: [0.0, 64.0, 0.0],
         radius: 0.5,
     };
-    let rect = shadow_screen_rect(clip_from_world, &[centre], viewport).unwrap();
+    let rect = visible_shadows(clip, camera, &[centre], viewport, &mut Vec::new()).unwrap();
     assert!(rect[0] < 320 && rect[2] > 320 && rect[1] < 320 && rect[3] > 320);
     assert!(rect[2] - rect[0] < 200);
     let behind = EntityShadow {
@@ -162,7 +203,7 @@ fn screen_rect_bounds_visible_volumes_and_covers_the_viewport_at_the_camera() {
         radius: 0.5,
     };
     assert_eq!(
-        shadow_screen_rect(clip_from_world, &[behind], viewport),
+        visible_shadows(clip, camera, &[behind], viewport, &mut Vec::new()),
         None
     );
     let at_camera = EntityShadow {
@@ -170,10 +211,77 @@ fn screen_rect_bounds_visible_volumes_and_covers_the_viewport_at_the_camera() {
         radius: 0.6,
     };
     assert_eq!(
-        shadow_screen_rect(clip_from_world, &[at_camera], viewport),
+        visible_shadows(clip, camera, &[at_camera], viewport, &mut Vec::new()),
         Some([0, 0, 640, 640])
     );
-    assert_eq!(shadow_screen_rect(clip_from_world, &[], viewport), None);
+    assert_eq!(
+        visible_shadows(clip, camera, &[], viewport, &mut Vec::new()),
+        None
+    );
+}
+
+/// Feet outside a plane can still cast into the view, including from above the viewport.
+#[test]
+fn visibility_keeps_overlapping_and_tangent_volumes_in_order() {
+    let caster = |x, y, z| EntityShadow {
+        feet: [x, y, z],
+        radius: 0.5,
+    };
+    let inside = caster(0.0, 0.0, 0.5);
+    let left = caster(-1.375, 0.0, 0.5);
+    let right = caster(1.374, 0.0, 0.5);
+    let above = caster(0.0, 2.499, 0.5);
+    let below = caster(0.0, -1.004, 0.5);
+    let near = caster(0.0, 0.0, 1.374);
+    let far = caster(0.0, 0.0, -0.374);
+    let outside = [
+        caster(-1.376, 0.0, 0.5),
+        caster(1.376, 0.0, 0.5),
+        caster(0.0, 2.501, 0.5),
+        caster(0.0, -1.006, 0.5),
+        caster(0.0, 0.0, 1.376),
+        caster(0.0, 0.0, -0.376),
+    ];
+    let viewport = [10, 20, 100, 80];
+    let mut visible = Vec::new();
+    let mut collect = |shadows: &[EntityShadow]| {
+        visible_shadows(
+            glam::Mat4::IDENTITY,
+            glam::Vec3::ZERO,
+            shadows,
+            viewport,
+            &mut visible,
+        )
+    };
+    assert_eq!(collect(&outside), None);
+    let expected = [left, inside, right, above, below, near, far];
+    let all = [outside.as_slice(), &expected, &outside].concat();
+    assert_eq!(collect(&all), Some([10, 20, 110, 100]));
+    assert_eq!(visible, expected);
+}
+
+/// A camera crossing expands the scissor but must not stop filtering the remaining casters.
+#[test]
+fn camera_crossings_keep_later_casters_and_preserve_far_origin_detail() {
+    let clip = glam::camera::rh::proj::directx::perspective_infinite_reverse(1.2, 1.0, 0.05);
+    let eye = glam::Vec3::new(16_777_216.0, 64.0, 0.0);
+    let caster = |z| EntityShadow {
+        feet: [eye.x, eye.y, z],
+        radius: 0.5,
+    };
+    let mut visible = Vec::new();
+    let rect = visible_shadows(
+        clip,
+        eye,
+        &[caster(0.0), caster(4.0), caster(-4.0)],
+        [0, 0, 640, 480],
+        &mut visible,
+    );
+    assert_eq!(rect, Some([0, 0, 640, 480]));
+    assert_eq!(visible, [caster(0.0), caster(-4.0)]);
+    let rect = visible_shadows(clip, eye, &[caster(-4.0)], [0, 0, 640, 480], &mut visible).unwrap();
+    assert!(rect[0] < 320 && rect[2] > 320);
+    assert_eq!(visible, [caster(-4.0)]);
 }
 
 #[test]

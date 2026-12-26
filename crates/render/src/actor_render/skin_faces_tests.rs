@@ -448,6 +448,38 @@ fn compact_indices_share_quad_corners_without_changing_vertex_inputs() {
     assert_eq!(packed[3], 3, "equal positions can have different bits");
 }
 
+/// Non-split draws share only the original model, even when different rigs batch together.
+#[test]
+fn whole_models_share_indices_across_textures_until_geometry_changes() {
+    let mut frame = players(1, &[skin(DRESSED, 1), skin(DRESSED, 2)], quads(1));
+    for instance in Arc::make_mut(&mut frame.rig.instances) {
+        instance.tint = u32::MAX;
+    }
+    let mut fixture = Fixture::new();
+    fixture.prepare(&frame);
+    let instances = &frame.rig.instances;
+    assert_eq!(fixture.faces.whole_indices(instances), Some(0..18));
+    assert_eq!(fixture.split(), 0);
+    fixture.prepare(&next(&frame));
+    assert_eq!(fixture.faces.used, 18);
+    let mut mixed = instances.to_vec();
+    mixed[1].geometry_id += 1;
+    assert_eq!(fixture.faces.whole_indices(&mixed), None);
+
+    let mut distinct = quads(1);
+    for (i, vertex) in distinct.iter_mut().enumerate() {
+        vertex.bone_index = i as u32;
+    }
+    frame.rig.geometry_revision += 1;
+    set_model(&mut frame, distinct);
+    fixture.prepare(&frame);
+    assert_eq!(fixture.faces.whole_indices(&frame.rig.instances), None);
+    assert_eq!(
+        fixture.faces.used, 18,
+        "identity indices waste buffer space"
+    );
+}
+
 /// An unpaired triangle pads only the upload, never the draw or its neighbor.
 #[test]
 fn odd_triangle_counts_keep_the_next_upload_aligned() {

@@ -14,11 +14,15 @@ pub(crate) fn entity_shadows(
     query: bevy::render::renderer::ViewQuery<EntityShadowQuery>,
     mut context: RenderContext,
 ) -> bevy::ecs::error::Result {
+    let entity = query.entity();
     let (camera, target, scene, offset, state) = query.into_inner();
     let context = &mut context;
     let gpu = world.resource::<EntityShadowGpu>();
+    let Some(batch) = gpu.views.get(&entity) else {
+        return Ok(());
+    };
     let (Some([x0, y0, x1, y1]), Some((_, bind_group)), Some(pipeline)) = (
-        state.rect,
+        batch.rect,
         state.bind_group.as_ref(),
         world
             .resource::<PipelineCache>()
@@ -26,10 +30,9 @@ pub(crate) fn entity_shadows(
     ) else {
         return Ok(());
     };
-    if gpu.count == 0
-        || world
-            .get_resource::<render_scene::PanoramaScene>()
-            .is_some_and(|panorama| !panorama.game_visible())
+    if world
+        .get_resource::<render_scene::PanoramaScene>()
+        .is_some_and(|panorama| !panorama.game_visible())
     {
         return Ok(());
     }
@@ -70,7 +73,15 @@ pub(crate) fn entity_shadows(
     pass.set_stencil_reference(1);
     pass.set_bind_group(0, bind_group, &[offset.offset]);
     pass.set_vertex_buffer(0, gpu.mesh.slice(..));
-    pass.draw(0..SHADOW_VOLUME_VERTICES as u32, 0..gpu.count);
+    pass.set_index_buffer(
+        gpu.indices.slice(..),
+        bevy::render::render_resource::IndexFormat::Uint16,
+    );
+    pass.draw_indexed(
+        0..SHADOW_VOLUME_INDICES as u32,
+        0,
+        0..batch.uploaded.len() as u32,
+    );
 
     Ok(())
 }

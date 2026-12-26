@@ -713,19 +713,9 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
     atmosphere[36..39].copy_from_slice(&fog);
     atmosphere[20] = 100.0;
     let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);
-    // The fragment reads instance words and the glint image only for glint materials.
 
     let mut failures = Vec::new();
     for case in cases {
-        let mut instance_words = [0.0; render_model::ACTOR_GPU_INSTANCE_WORDS];
-        instance_words[30] = case.offsets[0];
-        instance_words[31] = case.offsets[1];
-        instance_words[32] = case.strength;
-        instance_words[33..35].fill(1.0);
-        instance_words[37] = f32::from_bits(case.masks[0]);
-        instance_words[38] = f32::from_bits(case.masks[1]);
-        instance_words[39] = case.mask_strength;
-        let instance = gpu.buffer(&instance_words, wgpu::BufferUsages::STORAGE);
         let glint = glint_view(gpu, case.glint_texel, false);
         let item_glint = glint_view(gpu, case.item_glint_texel, case.foil_pattern);
         let table = table(case);
@@ -738,16 +728,44 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
         } else {
             render_model::pack_actor_light(case.sample.0, case.sample.1)
         };
+        let mut layers = if case.material[2] != 0 {
+            [2, 3]
+        } else {
+            [u32::MAX; 2]
+        };
+        if case.material_word & assets::EntityRenderMaterialState::KIND_MASK
+            == assets::EntityRenderMaterial::Glint as u32
+        {
+            layers[0] = 0;
+        }
+        let storage = |instance: render_model::ActorGpuInstance| {
+            gpu.words(
+                bytemuck::cast_slice(std::slice::from_ref(&instance)),
+                wgpu::BufferUsages::STORAGE,
+            )
+        };
+        let instance = storage(render_model::ActorGpuInstance {
+            texture_layer: case.texture,
+            tint: case.tint,
+            overlay_rgba8: case.overlay,
+            light,
+            multitexture_layers: layers,
+            material: case.material_word,
+            glint: [
+                case.offsets[0],
+                case.offsets[1],
+                case.strength,
+                1.0,
+                1.0,
+                0.0,
+            ],
+            mask_layers: case.masks,
+            mask_strength: case.mask_strength,
+            ..Default::default()
+        });
         let mut words = case.normal.to_vec();
         words.push(f32::from(case.interpolate_normals));
-        words.extend([case.texture, case.tint, case.overlay, light].map(f32::from_bits));
-        words.extend([
-            case.fog_amount * 100.0,
-            f32::from_bits(u32::from(case.material[2] != 0)),
-            f32::from_bits(case.material_word),
-            0.5,
-        ]);
-        words.extend([case.uv[0], case.uv[1], 0.0, 0.0]);
+        words.extend([case.uv[0], case.uv[1], case.fog_amount * 100.0, 0.5]);
         let fixture = gpu.buffer(&words, wgpu::BufferUsages::UNIFORM);
         let bindings = [
             wgpu::BindGroupEntry {
@@ -807,17 +825,21 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
                 resource: fixture.as_entire_binding(),
             },
         ];
-        let mut behind_words = words.clone();
-        behind_words[4] = f32::from_bits(7);
-        behind_words[5] = 0.0;
-        behind_words[6] = f32::from_bits(render_model::pack_overlay_rgba8([0.0, 0.0, 1.0, 1.0]));
-        behind_words[7] = 0.0;
-        behind_words[8] = 0.0;
-        behind_words[9] = 0.0;
-        behind_words[10] = 0.0;
-        behind_words[11] = 0.25;
-        let behind_fixture = gpu.buffer(&behind_words, wgpu::BufferUsages::UNIFORM);
+        let behind_instance = storage(render_model::ActorGpuInstance {
+            texture_layer: 7,
+            overlay_rgba8: render_model::pack_overlay_rgba8([0.0, 0.0, 1.0, 1.0]),
+            multitexture_layers: [u32::MAX; 2],
+            ..Default::default()
+        });
+        words[6] = 0.0;
+        words[7] = 0.25;
+        let behind_fixture = gpu.buffer(&words, wgpu::BufferUsages::UNIFORM);
         let mut behind_bindings = bindings.to_vec();
+        behind_bindings
+            .iter_mut()
+            .find(|entry| entry.binding == 1)
+            .unwrap()
+            .resource = behind_instance.as_entire_binding();
         behind_bindings
             .iter_mut()
             .find(|entry| entry.binding == 22)
@@ -891,28 +913,21 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
 }
 
 const VERTEX: &str = r#"
-struct ActorWitnessCase { normal: vec4<f32>, words: vec4<u32>, distance_multi: vec4<f32>, glint_uv: vec4<f32> }
+struct ActorWitnessCase { normal: vec4<f32>, uv_distance_depth: vec4<f32> }
 @group(0) @binding(22) var<uniform> actor_witness: ActorWitnessCase;
 @vertex fn actor_witness_vertex(@builtin(vertex_index) index: u32) -> VertexOutput {
     let corners = array(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
-    var out: VertexOutput;
-    out.skin_info.z = select(0xffffffffu, 0u, (bitcast<u32>(actor_witness.distance_multi.z) & ACTOR_MATERIAL_KIND_MASK) == ACTOR_MATERIAL_GLINT || (bitcast<u32>(actor_witness.distance_multi.z) & ACTOR_GLINT_DEFINE_FLAG) != 0u || instance_words[37u] != 0xffffffffu || instance_words[38u] != 0xffffffffu);
-    out.position = vec4(corners[index], actor_witness.distance_multi.w, 1.0);
-    out.uv = vec4(actor_witness.glint_uv.xy, vec2(0.0));
-    out.skin_info.x = actor_witness.words.x;
-    out.skin_info.y = 1u;
     let normals = array(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(0.0, -1.0, 0.0));
-    out.world_normal = select(actor_witness.normal.xyz, normals[index], actor_witness.normal.w != 0.0);
-    out.back_uv = actor_witness.glint_uv.xy;
-    out.tint = actor_witness.words.y;
-    out.overlay = unpack4x8unorm(actor_witness.words.z);
-    out.skin_info.w = 0u;
-    out.light = actor_witness.words.w;
-    out.world_position = vec3(actor_witness.distance_multi.x, 0.0, 0.0);
-    out.multitexture_layers = select(vec2(0xffffffffu), vec2(2u, 3u), bitcast<u32>(actor_witness.distance_multi.y) != 0u);
-    out.material_parameters.z = bitcast<u32>(actor_witness.distance_multi.z);
-    if ((out.material_parameters.z & ACTOR_MATERIAL_KIND_MASK) == ACTOR_MATERIAL_GLINT) { out.multitexture_layers.x = 0u; }
-    out.native_lighting = actor_lighting(out.light, out.world_normal, out.overlay.a);
+    let normal = select(actor_witness.normal.xyz, normals[index], actor_witness.normal.w != 0.0);
+    let material_word = instance_words[27u];
+    var out: VertexOutput;
+    out.instance_index = 0u;
+    out.surface_flags = actor_surface_flags(0u, material_word, false, false);
+    out.position = vec4(corners[index], actor_witness.uv_distance_depth.w, 1.0);
+    out.uv = vec4(actor_witness.uv_distance_depth.xy, vec2(0.0));
+    out.back_uv = actor_witness.uv_distance_depth.xy;
+    out.world_position = vec3(actor_witness.uv_distance_depth.z, 0.0, 0.0);
+    out.native_lighting = actor_lighting(instance_words[24u], normal, actor_overlay(0u, material_word).a);
     return out;
 }
 "#;
