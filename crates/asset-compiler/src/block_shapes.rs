@@ -65,7 +65,12 @@ pub fn compile(record: &RegistryRecord, input: &BlockPhysicsRecord) -> BlockPhys
     let mut output = input.clone();
     let collision = connected::shapes(record)
         .or_else(|| stairs::shapes(record))
-        .or_else(|| scaffolding::shapes(record));
+        .or_else(|| scaffolding::shapes(record))
+        .or_else(|| {
+            shapes
+                .contains(ShapeTraits::END_PORTAL_FRAME)
+                .then(|| vec![visual::END_PORTAL_FRAME])
+        });
     let bamboo = assets::bamboo::BambooState::from_record(record);
     if let Some(state) = bamboo {
         output.boxes = Box::new([collision_box(visual::bamboo_stalk(state))]);

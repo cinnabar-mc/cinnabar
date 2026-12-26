@@ -1,8 +1,8 @@
-use super::{UNIT, compile, selection};
+use super::{UNIT, collision_box, compile, selection};
 use assets::facts::BlockProperty;
 use assets::{
     PhysicsRegistry, RegistryRecord,
-    block_shapes::{PickRule, SelectionContext, ShapeFlags},
+    block_shapes::{PickRule, SelectionContext, ShapeBox, ShapeFlags},
 };
 use std::sync::OnceLock;
 
@@ -438,7 +438,7 @@ fn top_support_is_compiled_independently_of_collision_height() {
 }
 
 #[test]
-fn end_portal_eye_has_collision_without_extending_the_visual_shape() {
+fn an_end_portal_eye_extends_neither_collision_nor_selection() {
     for record in fixture()
         .0
         .iter()
@@ -446,14 +446,9 @@ fn end_portal_eye_has_collision_without_extending_the_visual_shape() {
     {
         let input = fixture().1.by_sequential_id(record.sequential_id).unwrap();
         let output = compile(record, input);
-        assert_eq!(output.boxes, input.boxes);
-        assert_eq!(
-            output.shapes.unwrap().selection.as_ref(),
-            [assets::block_shapes::ShapeBox::new(
-                [0.0; 3],
-                [1.0, 0.8125, 1.0]
-            )]
-        );
+        let frame = ShapeBox::new([0.0; 3], [1.0, 0.8125, 1.0]);
+        assert_eq!(output.boxes.as_ref(), [collision_box(frame)]);
+        assert_eq!(output.shapes.unwrap().selection.as_ref(), [frame]);
     }
 }
 
