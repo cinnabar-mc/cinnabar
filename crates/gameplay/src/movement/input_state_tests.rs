@@ -472,3 +472,17 @@ fn pose_actions_use_the_state_left_by_metadata_before_the_tick() {
         }
     }
 }
+
+/// The stride scale follows held jump on the ground and in the air, but never ability flight.
+#[test]
+fn held_jump_is_the_jumping_state_except_in_flight() {
+    let mut sample = settle_tests::settled_sample(1, [0.0; 3]);
+    assert!(!sample.jumping_state());
+    sample.jumping = true;
+    for grounded in [true, false] {
+        sample.grounded_after_tick = grounded;
+        assert!(sample.jumping_state(), "grounded {grounded}");
+    }
+    sample.processed.mode = sim::MovementMode::Flying;
+    assert!(!sample.jumping_state());
+}

@@ -253,8 +253,7 @@ fn a_correction_replays_on_the_blocks_behind_it_in_the_batch() {
             on_ground: true,
             velocity: Some([0.0, -0.0784, 0.0]),
         };
-        crate::movement::record_prediction_correction(&mut ticker, &mut physics, correction)
-            .unwrap();
+        crate::movement::record_prediction_correction(&ticker, &mut physics, correction).unwrap();
         world.0.set(true);
         crate::movement::settle_server_writes(&mut ticker, &mut physics, &world);
         physics.network_position().unwrap()
