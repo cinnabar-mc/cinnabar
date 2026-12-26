@@ -9,8 +9,9 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::bag::Bag;
+use super::data::SharedCollection;
 use super::spec::{Binding, Kind};
-use super::{Binder, CollectionItem, Node, Scope, Src, with_index};
+use super::{Binder, Node, Scope, Src, with_index};
 use crate::predicate::Scalar;
 use crate::tree::{ControlRef, Factory, ResolvedControl};
 
@@ -245,14 +246,11 @@ impl<'a> Binder<'a> {
         let collection = collection_name(control);
         let key = collection.map(|collection| self.collection_key(collection, scope));
         let data = self.data;
-        let supplied: Option<&[CollectionItem]> = key
-            .as_ref()
-            .and_then(|key| data.collections.get(key))
-            .map(|items| &**items);
+        let supplied = key.as_ref().and_then(|key| data.collections.get(key));
         let roles = match (&node.native.collection_length, supplied) {
             // A bound count takes each instance's role from its supplied item.
-            (Some(length), _) => Roles::bound(length, supplied.unwrap_or_default()),
-            (None, Some(items)) => Roles::supplied(items),
+            (Some(length), _) => Roles::bound(length, supplied),
+            (None, Some(items)) => Roles::supplied(Some(items)),
             (None, None) => Roles::unsupplied(factory, &node.own),
         };
         let mut made = Creations::new();
@@ -397,22 +395,22 @@ struct Roles<'a> {
     /// Control ids an array `#collection_length` lists.
     ids: &'a [Value],
     /// Supplied items, whose roles fill in where `ids` has none.
-    items: &'a [CollectionItem],
+    items: Option<&'a SharedCollection>,
     count: usize,
 }
 
 impl<'a> Roles<'a> {
     /// One instance per supplied item.
-    fn supplied(items: &'a [CollectionItem]) -> Self {
+    fn supplied(items: Option<&'a SharedCollection>) -> Self {
         Self {
             ids: &[],
             items,
-            count: items.len(),
+            count: items.map_or(0, SharedCollection::len),
         }
     }
 
     /// One instance per listed control id.
-    fn ids(ids: &'a [Value], items: &'a [CollectionItem]) -> Self {
+    fn ids(ids: &'a [Value], items: Option<&'a SharedCollection>) -> Self {
         Self {
             ids,
             items,
@@ -421,7 +419,7 @@ impl<'a> Roles<'a> {
     }
 
     /// Roles for a bound `#collection_length`: one per control id, or that many instances.
-    fn bound(length: &'a Value, items: &'a [CollectionItem]) -> Self {
+    fn bound(length: &'a Value, items: Option<&'a SharedCollection>) -> Self {
         match length {
             Value::Array(ids) => Self::ids(ids, items),
             other => Self {
@@ -437,23 +435,26 @@ impl<'a> Roles<'a> {
     /// number makes that many only for a `control_name` template.
     fn unsupplied(factory: &Factory, own: &'a Bag) -> Self {
         match own.get("#collection_length") {
-            Some(Scalar::Json(Value::Array(ids))) => Self::ids(ids, &[]),
+            Some(Scalar::Json(Value::Array(ids))) => Self::ids(ids, None),
             Some(length) if factory.control_name.is_some() => Self {
                 ids: &[],
-                items: &[],
+                items: None,
                 count: length.as_number().unwrap_or(0.0).max(0.0) as usize,
             },
-            _ => Self::supplied(&[]),
+            _ => Self::supplied(None),
         }
     }
 
     /// Instances whose role can differ; every later one has none.
     fn listed(&self) -> usize {
-        self.ids.len().max(self.items.len()).min(self.count)
+        self.ids
+            .len()
+            .max(self.items.map_or(0, SharedCollection::len))
+            .min(self.count)
     }
 
     fn get(&self, index: usize) -> Option<&'a str> {
-        let item = self.items.get(index);
+        let item = self.items.and_then(|items| items.get(index));
         self.ids
             .get(index)
             .and_then(Value::as_str)

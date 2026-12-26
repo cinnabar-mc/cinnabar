@@ -10,6 +10,63 @@ use super::{Axis, LayoutEnv, Rect, ResolvedControl, axis_index, geometry, grid, 
 use crate::anim::{AnimGraph, AnimKind, ControlAnims, GRAPH_KEY, Inherited, Motion, NodeAnim};
 use crate::expr::{self, AxisContext, Length};
 
+/// `parent/name`, with `[index]` on factory instances and `~n` on the nth sibling sharing
+/// both, so anonymous array entries keep their own hover and press state.
+pub fn child_key(parent: &str, control: &ResolvedControl, repeat: usize) -> String {
+    instance_key(parent, &control.name, collection_index(control), repeat)
+}
+
+/// The shared identity of an instance, including patched names and collection indices.
+pub(crate) fn instance_key(parent: &str, name: &str, index: Option<u64>, repeat: usize) -> String {
+    let mut key = String::with_capacity(parent.len() + name.len() + 6);
+    key.push_str(parent);
+    key.push('/');
+    key.push_str(name);
+    if let Some(index) = index {
+        key.push('[');
+        key.push_str(&index.to_string());
+        key.push(']');
+    }
+    if repeat > 0 {
+        key.push('~');
+        key.push_str(&(repeat + 1).to_string());
+    }
+    key
+}
+
+pub(super) fn collection_index(control: &ResolvedControl) -> Option<u64> {
+    control
+        .properties
+        .get("collection_index")
+        .and_then(Value::as_u64)
+}
+
+/// Counts siblings by name and collection index for [`child_key`]'s repeat, keyed by a hash of
+/// both so counting a long list allocates nothing.
+#[derive(Default)]
+pub struct SiblingKeys(crate::bind::KeyMap<usize>);
+
+impl SiblingKeys {
+    /// Earlier siblings sharing `name` and `index`.
+    pub(crate) fn repeat(&mut self, name: &str, index: Option<u64>) -> usize {
+        let named = crate::bind::key_hash(crate::bind::KEY_ROOT, name.as_bytes());
+        let key = match index {
+            Some(index) => {
+                crate::bind::key_hash(crate::bind::key_hash(named, &[1]), &index.to_le_bytes())
+            }
+            None => crate::bind::key_hash(named, &[0]),
+        };
+        let count = self.0.entry(key).or_default();
+        *count += 1;
+        *count - 1
+    }
+
+    /// Counts earlier siblings with this control's name and collection index.
+    pub fn of(&mut self, control: &ResolvedControl) -> usize {
+        self.repeat(&control.name, collection_index(control))
+    }
+}
+
 /// Resolve the rects of `parent`'s direct children within `parent_rect`.
 pub(super) fn layout_children<'a>(
     parent: &'a ResolvedControl,

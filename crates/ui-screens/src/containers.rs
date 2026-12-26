@@ -28,6 +28,7 @@ use inventory::inventory_ledger::InventoryTarget;
 /// First UI inventory slot of the personal 2x2 and the workbench 3x3 grids.
 const PERSONAL_CRAFT_SLOT: u8 = 28;
 const WORKBENCH_CRAFT_SLOT: u8 = 32;
+mod bindings;
 mod cells;
 mod held_stack;
 #[cfg(test)]
@@ -41,7 +42,7 @@ mod storage_radio;
 use held_stack::{controller_cursor, held_stack};
 
 /// Which screen the engine drew, for mapping its cells back to ledger targets.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenLayout {
     /// The survival inventory (and the creative one); `book` shows the recipe book.
     Personal {
@@ -158,6 +159,8 @@ pub struct ContainerScreen {
     failed: pack_fallback::FailedScreens,
     /// Screens resolved from the catalog, for cache tests.
     resolves: usize,
+    bindings: bindings::Projection,
+    paint: bindings::Paint,
     /// Immutable creative rows reused across hover and scroll frames.
     book: Option<recipe_book::BookCache>,
     furnace: Option<furnace_book::FurnaceBookCache>,
@@ -179,6 +182,8 @@ pub struct ContainerInput<'a> {
     pub tooltip: Option<&'a str>,
     /// The scene's animation clocks.
     pub clocks: &'a BTreeMap<String, f64>,
+    /// Caller renderers whose pixels or side effects cannot be replayed.
+    pub dynamic_renderer: fn(&str) -> bool,
     /// Icons `#item_id_aux` renderers name, from [`container_data::id_aux_icons`].
     pub id_aux: &'a [(i64, IconRef)],
 }
@@ -204,6 +209,7 @@ impl ContainerScreen {
             tooltip,
             clocks,
             id_aux,
+            dynamic_renderer,
         } = input;
         let (reference, _) = layout.screen();
         let mut context = engine
@@ -236,18 +242,16 @@ impl ContainerScreen {
             ScreenLayout::Book => context = book_screen::context(context),
             _ => context = recipe_book::context(context),
         }
-        let mut icons = Vec::new();
-        let mut data = screen_data(
+        let mut data = self.bindings.project(
             source,
             items,
-            layout,
-            title,
-            &mut icons,
+            input,
+            frame.language,
             (&mut self.book, &mut self.furnace),
         );
         let screen = source.screen();
-        if let Some(frame) = previous {
-            storage_radio::select(&mut data, &frame.hits, screen.storage_radios);
+        if let Some(frame) = previous.filter(|_| !screen.storage_radios.is_empty()) {
+            storage_radio::select(Arc::make_mut(&mut data), &frame.hits, screen.storage_radios);
         }
         let view = ViewState {
             hovered: previous
@@ -274,15 +278,24 @@ impl ContainerScreen {
             ..ViewState::default()
         };
         if let Some(resources) = prepare {
-            self.start_preparing(engine, context, data, view, frame, resources);
+            self.start_preparing(
+                engine,
+                context,
+                Arc::unwrap_or_clone(data),
+                view,
+                frame,
+                resources,
+            );
             return Ok(None);
         }
+        let icons = &mut self.bindings.icons;
+        let base_icons = icons.len();
         let mut overlay = held_stack(
             source.player().inventory.ledger().cursor_stack(),
             items.cursor_icon,
             items.cursor_durability,
             pointer,
-            &mut icons,
+            icons,
         );
         overlay.extend(pointer.filter(|_| controller).map(controller_cursor));
         // The search box, anvil name box or book field draws its caret or selection.
@@ -301,10 +314,7 @@ impl ContainerScreen {
             edit,
             ..ScreenArt::default()
         };
-        let mut item_renderer = ItemRenderer {
-            icons: &icons,
-            id_aux,
-        };
+        let mut item_renderer = ItemRenderer { icons, id_aux };
         let rollback = (frame.nodes.len(), *frame.next);
         let text = (frame.metrics.scale.get(), frame.language);
         let caller = std::mem::take(&mut frame.renderers);
@@ -318,6 +328,10 @@ impl ContainerScreen {
             cache.as_ref().map(|cached| Arc::as_ptr(&cached.resolved))
         };
         let before = resolved(cache);
+        let stationary =
+            pointer.is_none() && tooltip.is_none() && overlay.is_empty() && edit.is_none();
+        let reusable = stationary && self.paint.matches(icons, id_aux, dynamic_renderer);
+        let paints = self.paint.retained.paints;
         let baseline = engine.base_catalog();
         let drawn = {
             let mut renderers: Vec<&mut dyn CustomRenderer> = Vec::with_capacity(caller.len() + 1);
@@ -331,9 +345,25 @@ impl ContainerScreen {
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
                 )
             };
-            engine.draw(art, &mut paint_frame, draw)
+            if stationary {
+                engine.draw_retained(
+                    &mut self.paint.retained,
+                    reusable,
+                    art,
+                    &mut paint_frame,
+                    draw,
+                )
+            } else {
+                self.paint.retained.forget();
+                engine.draw(art, &mut paint_frame, draw)
+            }
         };
         frame.renderers = caller;
+        icons.truncate(base_icons);
+        if self.paint.retained.paints != paints {
+            self.paint
+                .remember(cache.as_ref(), icons, id_aux, dynamic_renderer);
+        }
         if resolved(cache) != before {
             self.resolves += 1;
         }
@@ -631,6 +661,16 @@ struct Cells<'a> {
 }
 
 impl Cells<'_> {
+    /// Empty cells reserve their index so later slots keep the same bindings.
+    fn reserve_icon(&mut self, icon: Option<IconRef>) {
+        self.icons.push(icon.unwrap_or(IconRef {
+            color_mask: None,
+            page: 0,
+            uv: [0; 4],
+            glint: false,
+        }));
+    }
+
     fn cell(
         &mut self,
         stack: Option<&NetworkItemStack>,
@@ -638,13 +678,7 @@ impl Cells<'_> {
         durability: Option<f32>,
     ) -> CollectionItem {
         let index = self.icons.len();
-        // Empty cells reserve an entry but never address it: their binding is Null.
-        self.icons.push(icon.unwrap_or(IconRef {
-            color_mask: None,
-            page: 0,
-            uv: [0; 4],
-            glint: false,
-        }));
+        self.reserve_icon(icon);
         let mut item =
             CollectionItem::default().with("#item_renderer_data", Scalar::Json(Value::Null));
         if stack.is_some() && icon.is_some() {
@@ -701,32 +735,39 @@ pub fn player_rows(
     frame: &ContainerFrame<'_>,
     icons: &mut Vec<IconRef>,
 ) -> [Vec<CollectionItem>; 2] {
-    let ledger = player_runtime.inventory.ledger();
     let mut cells = Cells {
         names: frame.item_names,
-        facts: ledger.item_facts(),
+        facts: player_runtime.inventory.ledger().item_facts(),
         icons,
     };
-    let player_icon = |index: usize| frame.inventory_icons.get(index).copied().flatten();
-    let inventory = (9..36)
-        .map(|index| {
-            cells.cell(
-                ledger.displayed_stack(index as u8),
-                player_icon(index),
-                frame.player_durability[index],
-            )
-        })
-        .collect();
-    let hotbar = (0..9)
-        .map(|index| {
-            cells.cell(
-                ledger.displayed_stack(index as u8),
-                player_icon(index),
-                frame.hotbar_durability[index],
-            )
-        })
-        .collect();
-    [inventory, hotbar]
+    player_slots(player_runtime, frame, |stack, icon, bar| {
+        cells.cell(stack, icon, bar)
+    })
+}
+
+/// The main and hotbar rows in their stable icon-table order.
+fn player_slots<T>(
+    player: &player_state::PlayerState,
+    frame: &ContainerFrame<'_>,
+    mut make: impl FnMut(Option<&NetworkItemStack>, Option<IconRef>, Option<f32>) -> T,
+) -> [Vec<T>; 2] {
+    let ledger = player.inventory.ledger();
+    [9..36, 0..9].map(|range| {
+        range
+            .map(|index| {
+                let bar = if index < 9 {
+                    frame.hotbar_durability[index]
+                } else {
+                    frame.player_durability[index]
+                };
+                make(
+                    ledger.displayed_stack(index as u8),
+                    frame.inventory_icons[index],
+                    bar,
+                )
+            })
+            .collect()
+    })
 }
 
 /// The bindings `layout` reads; icons the cells name append to `icons`.
@@ -741,116 +782,7 @@ pub fn screen_data(
         &mut Option<furnace_book::FurnaceBookCache>,
     ),
 ) -> DataSource {
-    let (book_cache, furnace_cache) = caches;
-    let player_runtime = source.player();
-    let ledger = player_runtime.inventory.ledger();
-    let mut data = DataSource::new();
-    // Bindings the controller does not answer read as false, as in vanilla.
-    data.set_strict(true);
-    // The survival defaults go first, so the recipe book's layout globals override them.
-    survival_globals(&mut data, title);
-    // The recipe book's icons go first: its rows name icons by table index, so behind the
-    // inventory's icons a moved item would shift every row and rebind the whole book.
-    if let ScreenLayout::Personal { book } | ScreenLayout::Workbench { book } = layout {
-        recipe_book::book_data(source, &mut data, frame, icons, book, book_cache);
-    }
-    let [inventory, hotbar] = player_rows(player_runtime, frame, icons);
-    data.set_collection("inventory_items", inventory);
-    data.set_collection("hotbar_items", hotbar);
-    let mut cells = Cells {
-        names: frame.item_names,
-        facts: ledger.item_facts(),
-        icons,
-    };
-    match layout {
-        ScreenLayout::Personal { .. } | ScreenLayout::Workbench { .. } => {
-            let width = if matches!(layout, ScreenLayout::Workbench { .. }) {
-                3
-            } else {
-                2
-            };
-            let first = layout.craft_slot();
-            let icon = |index: usize| frame.crafting.icons.get(index).copied().flatten();
-            let grid = (0..width * width)
-                .map(|index| {
-                    let slot = first + index as u8;
-                    match ledger.target_stack(InventoryTarget::Craft(slot)) {
-                        Some(stack) => {
-                            let bar = frame
-                                .ui_durability
-                                .get(usize::from(slot))
-                                .copied()
-                                .flatten();
-                            cells.cell(Some(stack), icon(index), bar)
-                        }
-                        None => match ledger.crafting_ghost_stack(slot) {
-                            Some(ghost) => ghost_cell(cells.cell(Some(ghost), icon(index), None)),
-                            None => cells.cell(None, icon(index), None),
-                        },
-                    }
-                })
-                .collect();
-            data.set_collection("crafting_input_items", grid);
-            let output = match frame.crafting.output.as_ref() {
-                // An unfilled recipe-book selection shows its result as a ghost too.
-                Some((icon, stack)) if frame.crafting.output_is_ghost => {
-                    ghost_cell(cells.cell(Some(stack), *icon, None))
-                }
-                Some((icon, stack)) => cells.cell(Some(stack), *icon, None),
-                None => cells.cell(None, None, None),
-            };
-            data.set_collection("crafting_output_items", vec![output]);
-            let armor = (0..4u8)
-                .map(|slot| {
-                    let stack = ledger.target_stack(InventoryTarget::Armor(slot));
-                    cells
-                        .cell(
-                            stack,
-                            frame.armor_icons[usize::from(slot)],
-                            frame.armor_durability[usize::from(slot)],
-                        )
-                        .with("#empty_armor_image_visible", Scalar::Bool(stack.is_none()))
-                })
-                .collect();
-            data.set_collection("armor_items", armor);
-            let offhand = ledger.target_stack(InventoryTarget::Offhand);
-            let offhand = cells
-                .cell(offhand, frame.offhand_icon, frame.offhand_durability)
-                .with(
-                    "#empty_offhand_image_visible",
-                    Scalar::Bool(offhand.is_none()),
-                );
-            data.set_collection("offhand_items", vec![offhand]);
-        }
-        ScreenLayout::Station(kind) => {
-            if furnace_book::active(player_runtime) {
-                furnace_book::data(source, frame, &mut data, cells.icons, furnace_cache);
-            }
-            for (collection, addressed) in kind.collections {
-                let shown =
-                    container_data::collection_len(player_runtime, collection, addressed.len());
-                let items = addressed[..shown]
-                    .iter()
-                    .map(|cell| {
-                        let (stack, icon, durability) = station_cell(player_runtime, frame, *cell);
-                        let item = cells.cell(stack, icon, durability);
-                        container_data::decorate(source, collection, stack.is_none(), item)
-                    })
-                    .collect();
-                data.set_collection(*collection, items);
-            }
-            if let Some(window) = ledger.window_kind() {
-                container_data::station_globals(source, &mut data, window);
-                container_data::station_controls(source, &mut data, frame, window);
-            }
-        }
-        ScreenLayout::Book => {
-            if let Some(book) = &source.screen().book {
-                book_screen::book_data(&mut data, book);
-            }
-        }
-    }
-    data
+    bindings::Rows::default().build(source, frame, layout, title, icons, caches)
 }
 
 #[cfg(test)]

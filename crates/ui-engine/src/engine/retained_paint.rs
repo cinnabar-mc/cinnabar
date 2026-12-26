@@ -1,7 +1,10 @@
 //! Reuses a screen's last paint while everything it read is unchanged and its animations settled
 //! or only wait, repeating only the paint's bookkeeping: animation clocks and destroyed roots.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
 
 use json_ui::{AnimationRecord, DrawNode, FormRender, ViewState};
 use ui::{SafeArea, UiNode};
@@ -25,8 +28,8 @@ pub struct RetainedPaint {
 /// A completed paint and everything it read that a later frame compares.
 pub(super) struct Painted {
     pub(super) inputs: PaintInputs,
-    /// The painted layout; holding it keeps a later layout from reusing its identity.
-    pub(super) layout: Arc<[DrawNode]>,
+    /// Reserves the allocation identity without forcing a copy on incremental layout.
+    pub(super) layout: Weak<[DrawNode]>,
     pub(super) textures: TextureRevision,
     pub(super) events_fired: u64,
     pub(super) animation: AnimationRecord,
@@ -154,7 +157,8 @@ impl RetainedPaint {
         render: &FormRender,
     ) -> Option<EngineFrame> {
         let last = self.last.as_ref()?;
-        if !Arc::ptr_eq(&last.layout, &render.nodes) || !last.inputs.matches(frame, &art) {
+        if !last.layout.ptr_eq(&Arc::downgrade(&render.nodes)) || !last.inputs.matches(frame, &art)
+        {
             return None;
         }
         let atlas = textures.set.lock();

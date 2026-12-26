@@ -181,9 +181,7 @@ fn bind_with(
     state.views_run = 0;
     state.expire_grid_cells(data);
     let mut changes = match &state.data {
-        Some(previous) if incremental && !truncated && data.components.is_empty() => {
-            reuse::changes(previous, data)
-        }
+        Some(previous) if incremental && !truncated => reuse::changes(previous, data),
         _ => None,
     };
     for grid in std::mem::take(&mut state.moved_windows) {
@@ -438,7 +436,7 @@ impl<'a> Binder<'a> {
         let mut scope = scope.clone();
         let selection = self.attach_item(&src, &mut scope);
         let control = src.get();
-        if !self.data.components.is_empty() {
+        if self.data.track_components || !self.data.components.is_empty() {
             scope.layout_key = crate::layout::instance_key(
                 &scope.layout_key,
                 src.name(),
@@ -524,7 +522,8 @@ impl<'a> Binder<'a> {
             .any(|name| native.props.contains_key(*name))
             .then(|| src.clone());
         let src = native_grid(src, &native);
-        let track = reuse::Track::built(reads, declaration.observes_scroll, origin, prior);
+        let mut track = reuse::Track::built(reads, declaration.observes_scroll, origin, prior);
+        track.repeat = repeat;
         let control = src.get();
         if let Some(capacity) = grid_capacity(&src) {
             own.insert("#grid_number_size".to_owned(), Scalar::Int(capacity as i64));
@@ -826,56 +825,6 @@ impl<'a> Binder<'a> {
         }
         name.to_owned()
     }
-
-    /// Keep the tree for the next refresh, and the memory of dropped controls
-    /// inside subtrees still hidden.
-    fn retain(&mut self, node: Node) {
-        self.state.rebuilt_total = self
-            .state
-            .rebuilt_total
-            .saturating_add(self.state.built.len());
-        self.state.generation += 1;
-        let generation = self.state.generation;
-        let mut leftover = std::mem::take(&mut self.state.controls);
-        for (_, dropped) in self.pool.drain() {
-            reuse::dormant(dropped, generation, &mut leftover);
-        }
-        if !leftover.is_empty() {
-            let mut built: state::KeyMap<_> = leftover
-                .values()
-                .map(|memory| (memory.parent, None))
-                .collect();
-            reuse::live(&node, &mut built);
-            // A control not built this refresh stays only under a still-hidden one.
-            let kept: Vec<u64> = leftover
-                .iter()
-                .filter(|(_, memory)| {
-                    let mut parent = memory.parent;
-                    let mut expected = memory.parent_incarnation;
-                    for _ in 0..MAX_KEEP_DEPTH {
-                        if let Some(&Some((deferred, incarnation))) = built.get(&parent) {
-                            return deferred && incarnation == expected;
-                        }
-                        match leftover.get(&parent) {
-                            Some(above) if above.incarnation == expected => {
-                                parent = above.parent;
-                                expected = above.parent_incarnation;
-                            }
-                            _ => return false,
-                        }
-                    }
-                    false
-                })
-                .map(|(key, _)| *key)
-                .collect();
-            for key in kept {
-                if let Some(memory) = leftover.remove(&key) {
-                    self.state.controls.insert(key, memory);
-                }
-            }
-        }
-        self.state.tree = Some(Box::new(node));
-    }
 }
 
 /// The key same-named siblings under `parent` share.
@@ -919,9 +868,6 @@ fn bake_output(node: &Node, components: &crate::component::Components) -> crate:
     feed::display_label(node, &mut properties);
     properties.into()
 }
-
-/// Ancestors a hidden control's memory is traced through.
-const MAX_KEEP_DEPTH: usize = 256;
 
 /// A grid's bound dimensions and item cap as the literals its expansion reads.
 fn native_grid(src: Src, native: &Native) -> Src {

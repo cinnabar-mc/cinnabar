@@ -12,6 +12,9 @@ use protocol::{CustomFormElement, FormButtonImage, MenuElement, ServerFormModel}
 use crate::ui_runtime::forms::{FormEngineState, FormValue, values::slider_fraction};
 use ui_engine::sources::RemoteImage;
 
+mod cache;
+pub(super) use cache::ModelCache;
+
 /// `None` for a form the engine cannot draw (unsupported controls).
 pub(super) fn engine_model(
     model: &ServerFormModel,

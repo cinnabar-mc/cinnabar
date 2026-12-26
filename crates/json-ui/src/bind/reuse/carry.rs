@@ -42,6 +42,7 @@ impl Binder<'_> {
             // A factory's creations are hoisted to its parent, which rebuilds them.
             !node.track.hoisted
                 && node.track.source(&node.src).same(&src)
+                && node.track.repeat == repeat
                 && node.scope.same(scope)
                 && self.carry(node)
         });
@@ -176,6 +177,12 @@ impl Binder<'_> {
     fn rebuild(&mut self, previous: Node) -> Node {
         let src = previous.track.source(&previous.src).clone();
         let scope = previous.scope.clone();
-        self.create(previous.key, src, &scope, 0, Some(previous))
+        self.create(
+            previous.key,
+            src,
+            &scope,
+            previous.track.repeat,
+            Some(previous),
+        )
     }
 }

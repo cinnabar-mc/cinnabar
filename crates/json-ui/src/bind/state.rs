@@ -492,3 +492,58 @@ impl BindState {
         super::reuse::bake_full(tree, components)
     }
 }
+
+/// Ancestors a hidden control's memory is traced through.
+const MAX_KEEP_DEPTH: usize = 256;
+
+impl super::Binder<'_> {
+    /// Keep the tree for the next refresh, and the memory of dropped controls
+    /// inside subtrees still hidden.
+    pub(super) fn retain(&mut self, node: super::Node) {
+        self.state.rebuilt_total = self
+            .state
+            .rebuilt_total
+            .saturating_add(self.state.built.len());
+        self.state.generation += 1;
+        let generation = self.state.generation;
+        let mut leftover = std::mem::take(&mut self.state.controls);
+        for (_, dropped) in self.pool.drain() {
+            super::reuse::dormant(dropped, generation, &mut leftover);
+        }
+        if !leftover.is_empty() {
+            let mut built: KeyMap<_> = leftover
+                .values()
+                .map(|memory| (memory.parent, None))
+                .collect();
+            super::reuse::live(&node, &mut built);
+            // A control not built this refresh stays only under a still-hidden one.
+            let kept: Vec<u64> = leftover
+                .iter()
+                .filter(|(_, memory)| {
+                    let mut parent = memory.parent;
+                    let mut expected = memory.parent_incarnation;
+                    for _ in 0..MAX_KEEP_DEPTH {
+                        if let Some(&Some((deferred, incarnation))) = built.get(&parent) {
+                            return deferred && incarnation == expected;
+                        }
+                        match leftover.get(&parent) {
+                            Some(above) if above.incarnation == expected => {
+                                parent = above.parent;
+                                expected = above.parent_incarnation;
+                            }
+                            _ => return false,
+                        }
+                    }
+                    false
+                })
+                .map(|(key, _)| *key)
+                .collect();
+            for key in kept {
+                if let Some(memory) = leftover.remove(&key) {
+                    self.state.controls.insert(key, memory);
+                }
+            }
+        }
+        self.state.tree = Some(Box::new(node));
+    }
+}
