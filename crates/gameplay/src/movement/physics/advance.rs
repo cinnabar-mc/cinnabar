@@ -220,7 +220,7 @@ impl LocalPhysicsController {
                 sneaking: sneak_request,
                 pitch: context.pitch,
                 yaw: input.yaw_degrees as f32,
-                liquid_attach_height: self.view.eye_offset.height(1.0),
+                liquid_attach_height: self.view.eye_offset.height(0.0),
                 liquid_contact_height: input.liquid_contact_height,
                 jump_edge: self.jump.jump_edge_pending,
                 jump_down: context.input.jump_down() || self.jump.jump_pulse_pending,
@@ -378,11 +378,14 @@ impl LocalPhysicsController {
                     }
                     flags.climber_write = std::mem::take(&mut self.posture.pending_climber);
                     let (spatial, edited) = self.corrections.writes.complete_frame();
+                    let view = [input.yaw_degrees as f32, input.pitch_degrees as f32];
                     let mut controller = ControllerFrame {
                         tick: state.tick,
                         entry,
                         spatial,
                         overtaking: Vec::new(),
+                        turn: self.corrections.writes.record_turn(view),
+                        teleported_view: None,
                         edited,
                         speed: movement_speed,
                         start_sprinting,
@@ -623,7 +626,7 @@ fn turn(input: &mut MovementInput, context: &mut PhysicsSampleContext, [yaw, pit
     input.yaw_degrees = f64::from(yaw);
     input.pitch_degrees = f64::from(pitch);
     context.pitch = pitch;
-    context.head_yaw = crate::movement::wire_head_yaw(yaw);
+    context.head_yaw = yaw;
     let (yaw_sin, yaw_cos) = yaw.to_radians().sin_cos();
     let (pitch_sin, pitch_cos) = pitch.to_radians().sin_cos();
     context.camera_orientation = [-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos];

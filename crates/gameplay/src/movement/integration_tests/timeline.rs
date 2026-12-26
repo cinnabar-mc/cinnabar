@@ -746,3 +746,43 @@ fn delayed_liquid_movement_speeds_rewrite_retained_inputs_once() {
         "a current stamp applies live"
     );
 }
+
+/// A replay turns with the view its first tick recorded: camera jitter between the ticks that
+/// follow is too small to have been recorded, so they replay as if the view had held still.
+#[test]
+fn a_replay_keeps_its_first_view_through_camera_jitter() {
+    const STEADY: f64 = -31.003_433;
+    const JITTER: f64 = -31.003_418;
+    let walk = |yaws: [f64; 5]| {
+        let (mut physics, mut ticker) = walked_physics(0);
+        let samples: Vec<_> = yaws
+            .into_iter()
+            .map(|yaw_degrees| {
+                let input = MovementInput {
+                    yaw_degrees,
+                    ..forward_physics_input()
+                };
+                let frame = physics.advance(Duration::from_millis(50), input, &VersionedFloor(1));
+                let sample = frame.samples[0].clone();
+                ticker.enqueue_completed_physics(sample.clone()).unwrap();
+                sample
+            })
+            .collect();
+        // Both walks replay from the same anchor, which rounds the first tick to the wire.
+        reconcile_candidate_physics_correction(
+            &mut ticker,
+            &mut physics,
+            samples[0].position,
+            samples[0].tick,
+            samples[0].grounded_after_tick,
+            PhysicsCorrectionMode::ReplayIfRetained,
+            &VersionedFloor(1),
+        )
+        .unwrap();
+        physics.state().unwrap().clone()
+    };
+    let held = walk([STEADY, JITTER, JITTER, JITTER, JITTER]);
+    let jittered = walk([STEADY, JITTER, STEADY, JITTER, STEADY]);
+    assert_eq!(jittered.position, held.position);
+    assert_eq!(jittered.velocity, held.velocity);
+}

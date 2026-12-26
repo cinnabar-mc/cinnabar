@@ -417,6 +417,12 @@ impl CommittedGameplayState<'_> {
                             world,
                         )
                         .ok()
+                        .inspect(|_| {
+                            let view = [correction.yaw, correction.pitch];
+                            if view.into_iter().all(f32::is_finite) {
+                                self.physics.note_teleport_view(view, tick);
+                            }
+                        })
                     } else if correction.mode == protocol::MovePlayerMode::Reset
                         && !riding_actor_resolved
                     {

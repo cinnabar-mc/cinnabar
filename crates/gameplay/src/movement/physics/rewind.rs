@@ -65,6 +65,41 @@ impl SpatialEdit {
     }
 }
 
+/// The view a rewind turns its replayed ticks with.
+///
+/// The first replayed tick looks where it did when it ran. Each later one starts from the
+/// replayed view and repeats the turn recorded before it. A tick during which a teleport
+/// arrived looks where that teleport faces.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct ReplayedLook {
+    /// Replayed `[yaw, pitch]` of the preceding tick.
+    view: Option<[f32; 2]>,
+}
+
+impl ReplayedLook {
+    /// Replaces the view `input` recorded with the one the replay reaches at its tick.
+    pub(super) fn enter(
+        &mut self,
+        input: &mut MovementInput,
+        teleported: Option<[f32; 2]>,
+        turn: Option<[f32; 2]>,
+    ) {
+        let recorded = [input.yaw_degrees as f32, input.pitch_degrees as f32];
+        let [yaw, pitch] = teleported.unwrap_or(match (self.view, turn) {
+            (None, _) => recorded,
+            (Some(view), None) => view,
+            // Both angles wrap once more after the turn, which can round them again.
+            (Some([yaw, pitch]), Some(turn)) => [
+                sim::wrap_degrees(sim::wrap_degrees(yaw + turn[0])),
+                sim::wrap_degrees((pitch + turn[1]).clamp(-90.0, 90.0)),
+            ],
+        });
+        self.view = Some([yaw, pitch]);
+        input.yaw_degrees = f64::from(yaw);
+        input.pitch_degrees = f64::from(pitch);
+    }
+}
+
 /// Actor flags and sizes that wait for the next tick, which applies them after its rewind.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::movement) struct ActorData {
@@ -85,9 +120,28 @@ pub(super) struct PendingWrites {
     /// A speed attribute joined a retained frame since the last rewind. Until the next one,
     /// vanilla takes every attribute as received instead of comparing it with its frame.
     attributes_unsettled: bool,
+    /// Live `[yaw, pitch]` of the last tick, or where the server has turned the player since.
+    view: Option<[f32; 2]>,
 }
 
 impl PendingWrites {
+    /// Squared degrees a turn has to exceed to be recorded.
+    const RECORDED_TURN: f32 = 0.001;
+
+    /// Records how far the player turned to the view of the tick that just completed.
+    ///
+    /// Vanilla subtracts the player's wrapped yaw from the camera's, which lies in `(-270, 90]`.
+    /// Facing beyond 90 degrees therefore records a turn on every tick, while elsewhere camera
+    /// jitter is too small to be recorded and never reaches a replay.
+    pub(super) fn record_turn(&mut self, view: [f32; 2]) -> Option<[f32; 2]> {
+        let before = self.view.replace(view)?;
+        let turn = [
+            crate::movement::camera_yaw(view[0]) - before[0],
+            view[1] - before[1],
+        ];
+        (turn[1] * turn[1] + turn[0] * turn[0] > Self::RECORDED_TURN).then_some(turn)
+    }
+
     /// Hands the frame that just completed the writes that waited for it, and whether it has any.
     pub(super) fn complete_frame(&mut self) -> (Vec<SpatialEdit>, bool) {
         let asked = self.next.take();
@@ -179,6 +233,20 @@ impl LocalPhysicsController {
             self.corrections.writes.next_spatial.push(write);
         }
         self.note_edit(tick, edit);
+    }
+
+    /// Turns the player to the `[yaw, pitch]` of a teleport stamped `tick`.
+    ///
+    /// Vanilla records the view with the tick that is current when the teleport arrives, not
+    /// with the one the stamp names, and a replay of that tick already moves along it.
+    pub(crate) fn note_teleport_view(&mut self, view: [f32; 2], tick: u64) {
+        self.corrections.writes.view = Some(view);
+        if self.names_a_frame(tick)
+            && self.modes.mode() != sim::MovementMode::Riding
+            && let Some(frame) = self.retained.controller_history.back_mut()
+        {
+            frame.teleported_view = Some(view);
+        }
     }
 
     /// Keeps a prediction correction with the frame after its tick when it differs from what that
@@ -277,34 +345,42 @@ impl LocalPhysicsController {
     }
 
     /// Where the newest position write left the player, for a rewind that cannot replay to it.
+    /// A placement keeps the velocity of the motion write before it.
     pub(in crate::movement) fn latest_position_write(&self) -> Option<PhysicsAnchor> {
-        fn follow(latest: &mut Option<PhysicsAnchor>, writes: &[SpatialEdit]) {
+        /// The newest position write and the velocity the player has after it.
+        #[derive(Default)]
+        struct Written {
+            anchor: Option<PhysicsAnchor>,
+            velocity: Option<[f32; 3]>,
+        }
+        fn follow(latest: &mut Written, writes: &[SpatialEdit]) {
             for write in writes {
-                match *write {
-                    SpatialEdit::Correction(anchor) => *latest = Some(anchor),
-                    SpatialEdit::Teleport(update) => *latest = Some(update.anchor()),
+                let anchor = match *write {
+                    SpatialEdit::Correction(anchor) => anchor,
+                    SpatialEdit::Teleport(update) => update.anchor(),
                     SpatialEdit::Motion(velocity) => {
-                        if let Some(anchor) = latest {
-                            let axes = [velocity.x, velocity.y, velocity.z];
-                            anchor.velocity = Some(axes.map(|axis| axis as f32));
-                        }
+                        let axes = [velocity.x, velocity.y, velocity.z];
+                        latest.velocity = Some(axes.map(|axis| axis as f32));
+                        continue;
                     }
-                }
+                };
+                latest.velocity = anchor.velocity.or(latest.velocity);
+                latest.anchor = Some(anchor);
             }
         }
         fn place(
-            latest: &mut Option<PhysicsAnchor>,
+            latest: &mut Written,
             placed: Option<actor_move::ActorPositionUpdate>,
             on_ground: Option<bool>,
         ) {
             if let Some(placed) = placed {
-                *latest = Some(placed.anchor());
+                latest.anchor = Some(placed.anchor());
             }
-            if let (Some(on_ground), Some(anchor)) = (on_ground, latest) {
+            if let (Some(on_ground), Some(anchor)) = (on_ground, &mut latest.anchor) {
                 anchor.on_ground = on_ground;
             }
         }
-        let mut latest = None;
+        let mut latest = Written::default();
         for frame in &self.retained.controller_history {
             follow(&mut latest, &frame.spatial);
             place(&mut latest, frame.actor_position, frame.server_ground);
@@ -317,6 +393,75 @@ impl LocalPhysicsController {
             pending.actor_position_pending,
             pending.server_ground_pending,
         );
-        latest
+        let mut anchor = latest.anchor?;
+        anchor.velocity = latest.velocity;
+        Some(anchor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn replayed(views: &[[f32; 2]]) -> Vec<[f32; 2]> {
+        let mut writes = PendingWrites::default();
+        let mut look = ReplayedLook::default();
+        views
+            .iter()
+            .map(|&[yaw, pitch]| {
+                let turn = writes.record_turn([yaw, pitch]);
+                let mut input = MovementInput {
+                    yaw_degrees: f64::from(yaw),
+                    pitch_degrees: f64::from(pitch),
+                    ..MovementInput::default()
+                };
+                look.enter(&mut input, None, turn);
+                [input.yaw_degrees as f32, input.pitch_degrees as f32]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_replay_keeps_its_first_view_through_turns_too_small_to_record() {
+        let jitter = [
+            [-31.003_433, 15.0],
+            [-31.003_418, 15.0],
+            [-31.003_448, 15.02],
+            [-31.003_433, 15.0],
+        ];
+        assert_eq!(replayed(&jitter), [[-31.003_433, 15.0]; 4]);
+    }
+
+    #[test]
+    fn a_replay_repeats_recorded_turns_from_its_own_view() {
+        // The second tick drifts by less than a recorded turn, so the replay stays
+        // that far behind while it repeats the two turns that follow.
+        let views = [[10.0, 0.0], [10.02, 0.0], [12.02, -5.0], [14.02, -5.0]];
+        let second = 10.0 + (12.02_f32 - 10.02);
+        assert_eq!(
+            replayed(&views),
+            [
+                [10.0, 0.0],
+                [10.0, 0.0],
+                [second, -5.0],
+                [second + (14.02_f32 - 12.02), -5.0]
+            ]
+        );
+    }
+
+    #[test]
+    fn a_replay_follows_camera_jitter_beyond_a_quarter_turn() {
+        let views = [[143.700_01, 0.0], [143.695_68, 0.0], [143.695_7, 0.0]];
+        let turned = replayed(&views);
+        for (turned, recorded) in turned.iter().zip(views) {
+            assert!((turned[0] - recorded[0]).abs() < 3.1e-5, "{turned:?}");
+        }
+        assert!(turned[1][0] < 143.697);
+    }
+
+    #[test]
+    fn a_replayed_turn_stops_pitch_at_straight_down() {
+        let down = replayed(&[[0.0, 89.0], [0.0, 89.02], [0.0, 95.0]]);
+        assert_eq!(down[2], [0.0, 90.0]);
     }
 }

@@ -72,7 +72,7 @@ fn liquid_stop_uses_the_effective_walking_speed_in_the_movement_frame() {
             Duration::from_millis(100),
             MovementInput {
                 movement_speed: Some(f64::from(walking_speed)),
-                ..physics_movement_input([0.0, 1.0], 180.0, true, false, false, false, None)
+                ..physics_movement_input([0.0, 1.0], -180.0, true, false, false, false, None)
             },
             wet_speed_context(),
             &ShallowWater,
@@ -125,7 +125,7 @@ fn a_liquid_stop_and_restart_update_speed_within_one_movement_frame() {
     assert!(speed.apply(7, 1, 0, attribute(f64::from(0.26_f32), 0.1, None)));
     physics.apply_server_movement_flags(0, flags(|flags| flags.sprinting = Some(true)));
     let mut expected = physics.clone();
-    let input = physics_movement_input([0.0, 1.0], 180.0, true, false, false, false, None);
+    let input = physics_movement_input([0.0, 1.0], -180.0, true, false, false, false, None);
     expected.advance_with_context(
         Duration::from_millis(50),
         MovementInput {
@@ -202,7 +202,7 @@ fn a_delayed_attribute_reaches_the_liquid_speed_edge_through_a_later_rewind() {
     let mut expected = physics.clone();
     let expected_input = MovementInput {
         movement_speed: Some(f64::from(0.1_f32)),
-        ..physics_movement_input([0.0, 1.0], 180.0, true, false, false, false, None)
+        ..physics_movement_input([0.0, 1.0], -180.0, true, false, false, false, None)
     };
     expected.advance_with_context(
         Duration::from_millis(50),
@@ -292,7 +292,7 @@ fn a_same_tick_sprint_start_and_liquid_stop_apply_both_speed_edges() {
         Duration::from_millis(50),
         MovementInput {
             movement_speed: Some(f64::from(0.1_f32)),
-            ..physics_movement_input([0.0, 1.0], 180.0, true, false, false, false, None)
+            ..physics_movement_input([0.0, 1.0], -180.0, true, false, false, false, None)
         },
         wet_speed_context(),
         &ShallowWater,

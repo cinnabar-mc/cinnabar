@@ -287,6 +287,7 @@ fn unrecorded_failed_replayed_sprint_still_overlays_the_completed_posture() {
         let rewind = physics
             .apply_server_movement_flags(101, flags(|flags| flags.sprinting = Some(true)))
             .unwrap();
+        physics.note_edit(rewind, crate::movement::Edit::Noted);
         assert!(
             reconcile_timeline_rewind(&mut ticker, &mut physics, rewind, &VersionedFloor(2))
                 .is_err()
@@ -306,9 +307,8 @@ fn unrecorded_failed_replayed_sprint_still_overlays_the_completed_posture() {
             )
             .unwrap();
         } else {
-            let rewind = physics.queue_server_motion([0.1, 0.0, 0.0], 102).unwrap();
-            reconcile_timeline_rewind(&mut ticker, &mut physics, rewind, &VersionedFloor(1))
-                .unwrap();
+            physics.queue_server_motion([0.1, 0.0, 0.0], 102).unwrap();
+            crate::movement::settle_server_writes(&mut ticker, &mut physics, &VersionedFloor(1));
         }
         assert_eq!(physics.latest_sneak_sprint(), Some((false, true)));
         assert_eq!(physics.prediction_sync_posture(), Some((false, true)));
@@ -616,4 +616,119 @@ fn touch_crouch_does_not_toggle_in_water() {
         );
         assert_eq!(locals.latched_buttons(), (false, toggles), "tick {tick}");
     }
+}
+
+/// Water three blocks deep for `z < 3` and a single block deep beyond.
+struct Shelf;
+
+impl Shelf {
+    fn water(block: [i32; 3]) -> bool {
+        block[1] == 1 || SidePool::water(block)
+    }
+}
+
+impl CollisionWorld for Shelf {
+    fn registry_identity(&self) -> CollisionRegistryIdentity {
+        VersionedFloor(1).registry_identity()
+    }
+
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        VersionedFloor(1).collision_boxes(query)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<sim::BlockPhysicsSample, WorldQueryError> {
+        let mut sample = VersionedFloor(1).block_physics(block)?;
+        if Self::water(block) {
+            sample.layers[0].flags = sim::BlockPhysicsFlags::from_bits(
+                sample.layers[0].flags.bits() | sim::BlockPhysicsFlags::WATER.bits(),
+            )
+            .unwrap();
+            sample.layers[0].fluid_height_blocks = 1.0;
+        }
+        Ok(sample)
+    }
+
+    fn primary_is_air(
+        &self,
+        block: [i32; 3],
+    ) -> Result<Option<CollisionQuery<bool>>, WorldQueryError> {
+        Ok(Some(CollisionQuery {
+            value: block[1] >= 1 && !Self::water(block),
+            identity: self.block_physics(block)?.identity,
+        }))
+    }
+}
+
+/// The swim start senses water at the head height of the tick before last. A swimmer who
+/// stands up in water one block deep still has the lowered head of the swim on the next tick,
+/// so that tick can start swimming again, live and when a rewind replays it.
+#[test]
+fn a_swim_restarts_in_shallow_water_while_the_head_is_still_low() {
+    let mut physics = LocalPhysicsController::default();
+    let mut ticker = MovementTicker::default();
+    physics.reanchor_network_position([0.5, 2.620_01, 2.4], 100, true);
+    ticker.reset(7, 100, [0.5, 2.620_01, 2.4]);
+    ticker.set_source(MovementSource::Physics);
+    let mut tick = |physics: &mut LocalPhysicsController, input: MovementInput| {
+        // The sprint control is down on every tick that asks for a sprint.
+        let context = PhysicsSampleContext {
+            input: crate::movement::TickInput {
+                sprint_down: input.sprinting,
+                ..Default::default()
+            },
+            ..PhysicsSampleContext::default()
+        };
+        let frame = physics.advance_with_context(Duration::from_millis(50), input, context, &Shelf);
+        assert!(frame.blocked.is_none(), "blocked: {:?}", frame.blocked);
+        let sample = frame.samples[0].clone();
+        ticker.enqueue_completed_physics(sample.clone()).unwrap();
+        sample
+    };
+    let swim = MovementInput {
+        forward: 1.0,
+        movement_speed: Some(0.1),
+        ..MovementInput::default()
+    };
+    let start = MovementInput {
+        sprinting: true,
+        ..swim
+    };
+    tick(
+        &mut physics,
+        MovementInput {
+            jumping: true,
+            ..MovementInput::default()
+        },
+    );
+    let started = tick(
+        &mut physics,
+        MovementInput {
+            jumping: true,
+            ..start
+        },
+    );
+    assert_eq!(started.processed.mode, sim::MovementMode::Swimming);
+    let mut last = started;
+    while last.position[2] < 4.0 {
+        last = tick(&mut physics, swim);
+        assert_eq!(last.processed.mode, sim::MovementMode::Swimming);
+    }
+    let stood = tick(&mut physics, MovementInput::default());
+    assert_eq!(stood.processed.mode, sim::MovementMode::Walking);
+    let restarted = tick(&mut physics, start);
+    assert_eq!(restarted.processed.mode, sim::MovementMode::Swimming);
+    reconcile_candidate_physics_correction(
+        &mut ticker,
+        &mut physics,
+        last.position,
+        last.tick,
+        last.grounded_after_tick,
+        PhysicsCorrectionMode::ReplayIfRetained,
+        &Shelf,
+    )
+    .unwrap();
+    assert_eq!(
+        physics.sample_at(restarted.tick).unwrap().processed.mode,
+        sim::MovementMode::Swimming
+    );
 }

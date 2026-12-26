@@ -239,6 +239,7 @@ impl LocalPhysicsController {
         let mut effective_climber = start.climber;
         let mut environment = start.environment;
         let mut network_height = start.network_height;
+        let mut look = rewind::ReplayedLook::default();
         let (replay, replayed_ticks) = self
             .retained
             .history
@@ -290,6 +291,9 @@ impl LocalPhysicsController {
                         frame.snapshot_sprinting = modes.sprinting();
                         frame.entered_by_teleport = false;
                     }
+                    let mut writes = frame.spatial.iter().chain(&frame.overtaking);
+                    let teleported = writes.any(|write| write.holds_travel());
+                    look.enter(input, frame.teleported_view, frame.turn);
                     for write in &frame.spatial {
                         write.apply(state, &mut network_height);
                     }
@@ -327,9 +331,8 @@ impl LocalPhysicsController {
                     }
                     // Ticks without terrain pass a teleport's skipped travel on to the first one
                     // that has it.
-                    frame.input.skip_travel = travel_still_skipped
-                        || frame.entered_by_teleport
-                        || frame.spatial.iter().any(|write| write.holds_travel());
+                    frame.input.skip_travel =
+                        travel_still_skipped || frame.entered_by_teleport || teleported;
                     frame.prepare_speed(&mut movement_speed, modes.sprinting());
                     frame.network_height = network_height;
                     frame.prepare(

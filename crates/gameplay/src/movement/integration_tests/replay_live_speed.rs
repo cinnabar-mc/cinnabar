@@ -139,7 +139,7 @@ fn check_pending_speed(update: CommittedControlEvent, expected: f32, trigger: Re
         Duration::from_millis(50),
         MovementInput {
             movement_speed: Some(f64::from(expected)),
-            ..physics_movement_input([0.0, 1.0], 180.0, true, false, false, false, None)
+            ..physics_movement_input([0.0, 1.0], -180.0, true, false, false, false, None)
         },
         PhysicsSampleContext {
             movement_speed_attribute: speed.attribute(),

@@ -35,6 +35,10 @@ pub(super) struct ControllerFrame {
     /// Such writes from the first one stamped past this frame, which outrank the placement it
     /// started with.
     pub overtaking: Vec<rewind::SpatialEdit>,
+    /// The recorded turn that led from the preceding tick's view to this one's.
+    pub turn: Option<[f32; 2]>,
+    /// The view of a teleport that arrived while this was the newest frame.
+    pub teleported_view: Option<[f32; 2]>,
     /// Whether a server write changed how this frame starts since the last rewind.
     pub edited: bool,
     /// Modifier state and actor flag after this tick, including ticks before an attribute arrives.
@@ -209,9 +213,7 @@ impl ControllerFrame {
             sneaking: self.requested_sneak,
             pitch: input.pitch_degrees as f32,
             yaw: input.yaw_degrees as f32,
-            liquid_attach_height: input
-                .liquid_attach_height
-                .map_or(protocol::PLAYER_NETWORK_OFFSET, |height| height as f32),
+            liquid_attach_height: self.entry.eye.height(0.0),
             liquid_contact_height: input.liquid_contact_height,
             jump_edge: self.jump_edge,
             jump_down: self.jump_down,

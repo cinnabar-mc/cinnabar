@@ -11,9 +11,10 @@ use semantic_input::ActionPhase;
 use std::time::Duration;
 use tracing::debug;
 
-/// Vanilla head yaw keeps the unwrapped camera angle, which lies in `(-270, 90]`.
+/// The camera's own yaw for a wrapped player yaw. Vanilla never wraps it, so it lies in
+/// `(-270, 90]`.
 #[must_use]
-pub fn wire_head_yaw(yaw: f32) -> f32 {
+pub(super) fn camera_yaw(yaw: f32) -> f32 {
     if yaw > 90.0 { yaw - 360.0 } else { yaw }
 }
 
@@ -476,7 +477,8 @@ impl LocomotionState {
         } else {
             semantic_input::clamp_movement_vector(facts.input_locks.movement(raw_movement))
         };
-        let head_yaw = wire_head_yaw(yaw);
+        // Vanilla turns the head and the body together and wraps both.
+        let head_yaw = yaw;
         let delta = frame.delta;
         let withhold_input = frame.hold.is_some_and(|hold| hold.withhold_input);
         let has_speed_history = physics.latest_movement_speed().is_some();
