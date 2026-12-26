@@ -76,14 +76,13 @@ impl Lighting {
         workers::detach(move || drop(retired));
     }
 
-    /// Forgets one source in every index without invalidating dependent meshes; stale scan
-    /// and lane entries fall away against the pending map.
+    /// Forgets one source in every index without invalidating dependent meshes.
     pub(in crate::stream) fn remove_key(&mut self, key: SubChunkKey) {
         self.store.remove(key);
         self.sections.retire(key);
         self.forget_failure(key);
         self.revisions.entries.remove(&key);
-        self.jobs.pending.remove(&key);
+        self.jobs.remove_pending(&key);
         self.remove_in_flight(key, None);
         self.remove_waiters_for(key);
     }
@@ -334,7 +333,7 @@ impl WorldStream {
         let revision = self.lighting.revisions.mark_dirty(key, queued_at);
         if let Some(profile) = &mut self.mesh.wait_profile {
             for dependent in key.mesh_neighbourhood_dependents() {
-                profile.light_changed(dependent, key, queued_at, false);
+                profile.invalidate_light(dependent, key, queued_at);
             }
         }
         let startup = self.is_startup_dependency(key);

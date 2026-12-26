@@ -1,5 +1,80 @@
 use super::*;
 
+/// One outstanding neighbour and no capacity for a dispatch-time readiness check.
+fn saturated_mesh_stream() -> (WorldStream, SubChunkKey, SubChunkKey) {
+    let mut stream = lit_stream(1);
+    let center = SubChunkKey::new(1, 0, 5, 0);
+    let missing = SubChunkKey::new(1, 1, 5, 0);
+    stream
+        .authority
+        .commit_sub_chunk(center, super::uniform_sub_chunk(2))
+        .unwrap();
+    install_current_light(&mut stream, center, 0, 0, false);
+    stream.enqueue_request(missing.chunk(), missing.y, 1, None);
+    stream
+        .mesh
+        .admitted_mesh_jobs
+        .store(meshing::admission::mesh_worker_cap(), Ordering::Release);
+    (stream, center, missing)
+}
+
+/// Neighbours can finish arriving while every mesh worker is occupied.
+#[test]
+fn merged_arrival_starts_ready_queue_wait_before_worker_admission() {
+    let (mut stream, center, missing) = saturated_mesh_stream();
+    let (tx, rx) = std::sync::mpsc::channel();
+    stream.observe_mesh_waits(move |dependency, ready, worker| {
+        tx.send([dependency, ready, worker]).unwrap();
+    });
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    let revision = stream.mark_dirty_exact(center, start);
+    assert!(!stream.mesh.wait_profile.as_ref().unwrap().ready(center));
+    assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 0);
+
+    install_current_light(&mut stream, missing, 0, 0, false);
+    stream.complete_requested_sub_chunk(missing, true);
+    meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
+    stream.mark_inline_changed_sources(
+        BTreeSet::from([missing]),
+        [],
+        &BTreeSet::new(),
+        start + ms(7),
+    );
+    assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 0);
+    assert_eq!(meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get), 0);
+    assert_eq!(stream.mesh.mesh_jobs.pending[&center].revision, revision);
+    let profile = stream.mesh.wait_profile.as_mut().unwrap();
+    assert!(profile.ready(center));
+    profile.dispatch(center, revision, start + ms(20));
+    profile.complete(center, revision, ms(23), ms(3));
+    assert_eq!(rx.try_recv().unwrap(), [ms(7), ms(13), ms(3)]);
+}
+
+/// A settled column may leave only a light completion to wake the waiting mesh.
+#[test]
+fn last_light_rechecks_missing_terrain_while_mesh_workers_are_full() {
+    let (mut stream, center, missing) = saturated_mesh_stream();
+    let completion = synthetic_light_completion(
+        &mut stream,
+        center,
+        DirectSkyMask::Uniform(false),
+        false,
+        false,
+        [false; 6],
+    );
+    stream.observe_mesh_waits(|_, _, _| {});
+    stream.mark_dirty_exact(center, Instant::now());
+    install_current_light(&mut stream, missing, 0, 0, false);
+    stream.complete_requested_sub_chunk(missing, true);
+    assert!(!stream.mesh.wait_profile.as_ref().unwrap().ready(center));
+    meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
+    stream.accept_light_completion(completion);
+    assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 0);
+    assert_eq!(meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get), 0);
+    assert!(stream.mesh.wait_profile.as_ref().unwrap().ready(center));
+}
+
 /// A completed halo starts ready-queue time even when no worker can take the job.
 #[test]
 fn mesh_waits_split_before_worker_admission_only_when_enabled() {

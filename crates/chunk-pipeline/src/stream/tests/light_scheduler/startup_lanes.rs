@@ -333,6 +333,71 @@ fn fresh_light_overtakes_a_distant_ready_backlog() {
     assert!(stream.lighting.jobs.in_flight.contains_key(&near));
 }
 
+/// A gap stops the upper batch before the lower section that lent it priority.
+#[test]
+fn skipped_lower_light_rejoins_continuous_ready_work() {
+    let (mut stream, view) = stationary_lighting(false);
+    let lower = SubChunkKey::new(1, 12, 5, 0);
+    let upper = SubChunkKey::new(1, 12, 8, 0);
+    for key in [lower, upper, SubChunkKey::new(1, 32, 5, 0)] {
+        install_current_light(&mut stream, key, 0, 0, false);
+        stream.mark_light_dirty_exact(key).unwrap();
+    }
+    let pending = stream.lighting.jobs.pending[&lower];
+    complete_one_light(&mut stream, view.position);
+    assert!(stream.light_is_current(upper));
+    assert!(!stream.light_is_current(lower));
+    assert!(!stream.lighting.jobs.lanes[0].ready.is_empty());
+
+    let fresh = SubChunkKey::new(1, 34, 5, 0);
+    install_current_light(&mut stream, fresh, 0, 0, false);
+    stream.mark_light_dirty_exact(fresh).unwrap();
+    assert_eq!(stream.dispatch_light_jobs(view.position, 1), 1);
+    assert_eq!(
+        stream.lighting.jobs.in_flight[&lower].revision,
+        pending.revision
+    );
+    assert!(stream.lighting.jobs.pending.contains_key(&fresh));
+}
+
+/// A stale result releases the successor already passed over by dispatch.
+#[test]
+fn stale_light_wakes_its_deferred_successor_through_ready_backlog() {
+    let (mut stream, view) = stationary_lighting(false);
+    let key = SubChunkKey::new(1, 12, 5, 0);
+    install_current_light(&mut stream, key, 0, 0, false);
+    let completion = synthetic_light_completion(
+        &mut stream,
+        key,
+        DirectSkyMask::Uniform(false),
+        false,
+        false,
+        [false; 6],
+    );
+    stream.mark_light_dirty_exact(key).unwrap();
+    let successor = stream.lighting.jobs.pending[&key];
+    for x in [32, 34] {
+        let distant = SubChunkKey::new(1, x, 5, 0);
+        install_current_light(&mut stream, distant, 0, 0, false);
+        stream.mark_light_dirty_exact(distant).unwrap();
+    }
+    complete_one_light(&mut stream, view.position);
+    assert!(stream.lighting.jobs.lanes[0].deferred.get(&key).is_some());
+    assert!(!stream.lighting.jobs.lanes[0].ready.is_empty());
+
+    stream.accept_light_completion(completion);
+    assert_eq!(stream.stats.stale_light_jobs, 1);
+    assert_eq!(
+        stream.lighting.jobs.pending[&key].queued_at,
+        successor.queued_at
+    );
+    assert_eq!(stream.dispatch_light_jobs(view.position, 1), 1);
+    assert_eq!(
+        stream.lighting.jobs.in_flight[&key].revision,
+        successor.revision
+    );
+}
+
 /// Only the last missing column releases the waiting revision ahead of farther ready work.
 #[test]
 fn column_settlement_promotes_light_through_ready_backlog() {

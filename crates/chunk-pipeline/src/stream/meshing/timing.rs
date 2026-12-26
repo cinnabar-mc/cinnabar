@@ -56,27 +56,17 @@ impl MeshWaitProfile {
             .insert(key, PendingWait::new(queued, terrain_ready, stale_light));
     }
 
-    /// Updates just the changed slot, even if several invalidations share one revision.
-    pub(in crate::stream) fn light_changed(
+    /// A single stale slot ends ready time even when several changes share one revision.
+    pub(in crate::stream) fn invalidate_light(
         &mut self,
         key: SubChunkKey,
         source: SubChunkKey,
         now: Instant,
-        current: bool,
     ) {
-        let Some(wait) = self.pending.get_mut(&key) else {
-            return;
-        };
-        let bit = light_bit(key, source);
-        if current {
-            if wait.stale_light & bit == 0 {
-                return;
-            }
-            wait.stale_light &= !bit;
-        } else {
-            wait.stale_light |= bit;
+        if let Some(wait) = self.pending.get_mut(&key) {
+            wait.stale_light |= light_bit(key, source);
+            wait.observe(now, false);
         }
-        wait.observe(now, wait.terrain_ready && wait.stale_light == 0);
     }
 
     #[cfg(test)]
@@ -178,6 +168,42 @@ impl WorldStream {
         let terrain_ready = geometry && !self.mesh_neighbour_is_due(key, queued);
         if let Some(profile) = &mut self.mesh.wait_profile {
             profile.enqueue(key, queued, terrain_ready, stale_light);
+        }
+    }
+
+    /// A merged terrain arrival or the last stale light can unblock a mesh before dispatch.
+    pub(in crate::stream) fn observe_mesh_arrival(
+        &mut self,
+        key: SubChunkKey,
+        now: Instant,
+        settled_light: Option<SubChunkKey>,
+    ) {
+        let Some(wait) = self
+            .mesh
+            .wait_profile
+            .as_mut()
+            .and_then(|p| p.pending.get_mut(&key))
+        else {
+            return;
+        };
+        if let Some(source) = settled_light {
+            let bit = light_bit(key, source);
+            if wait.stale_light & bit == 0 {
+                return;
+            }
+            wait.stale_light &= !bit;
+            if wait.stale_light != 0 {
+                return;
+            }
+        }
+        let light_ready = wait.stale_light == 0;
+        if wait.terrain_ready {
+            wait.observe(now, light_ready);
+        } else if self.authority.terrain().contains_sub_chunk(key)
+            && !self.mesh_neighbour_is_due(key, now)
+            && let Some(profile) = &mut self.mesh.wait_profile
+        {
+            profile.observe(key, now, true, light_ready);
         }
     }
 }

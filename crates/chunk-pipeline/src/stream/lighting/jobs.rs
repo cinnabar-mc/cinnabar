@@ -1,5 +1,28 @@
 use super::super::*;
-use super::waiters::SourceWaiters;
+use super::{Lighting, waiters::SourceWaiters};
+
+/// Leave most of the scan window for new work even when old columns stay blocked.
+const LIGHT_RETRIES_PER_DISPATCH: usize = 4;
+
+impl Lighting {
+    /// A higher batch can stop short of the section whose priority it borrowed.
+    fn defer_lower_section(&mut self, candidate: PendingSchedulerCandidate) {
+        self.jobs.lanes[0].deferred.push(candidate);
+        self.jobs.retries.enqueue(candidate.key, candidate.revision);
+    }
+
+    /// FIFO prevents the same blocked columns from consuming every retry.
+    fn promote_deferred_light(&mut self, view: SchedulerView) {
+        for _ in 0..LIGHT_RETRIES_PER_DISPATCH {
+            let Some(retry) = self.jobs.retries.pop() else {
+                break;
+            };
+            if self.revisions.is_current(retry.key, retry.revision) {
+                self.jobs.wake_deferred(0, retry.key, view);
+            }
+        }
+    }
+}
 
 impl WorldStream {
     /// Keeps nearby pending work's priority while executing its highest light dependency.
@@ -92,6 +115,7 @@ impl WorldStream {
                     local_ingress |= scheduler::light_column_is_near(view, key);
                     (0, true)
                 });
+        self.lighting.promote_deferred_light(view);
 
         let mut near = self.transfer_light_candidates();
         if probe_near || local_ingress {
@@ -135,7 +159,7 @@ impl WorldStream {
                 && highest_key != candidate.key
             {
                 if queued {
-                    self.lighting.jobs.lanes[0].deferred.push(candidate);
+                    self.lighting.defer_lower_section(candidate);
                 }
                 queued = false;
                 let priority = candidate;
@@ -217,7 +241,7 @@ impl WorldStream {
                 continue;
             };
             let Some(bounds) = light_bounds(key) else {
-                self.lighting.jobs.pending.remove(&key);
+                self.lighting.jobs.remove_pending(&key);
                 continue;
             };
 
@@ -258,7 +282,7 @@ impl WorldStream {
                     break;
                 };
                 let Some(next_bounds) = light_bounds(next) else {
-                    self.lighting.jobs.pending.remove(&next);
+                    self.lighting.jobs.remove_pending(&next);
                     break;
                 };
                 batch_keys.insert(next);
@@ -429,7 +453,8 @@ impl WorldStream {
             .light_jobs_completed
             .saturating_add(1);
         self.stats.observe_light_queue_wait(completion.queue_wait);
-        self.lighting
+        let released = self
+            .lighting
             .remove_in_flight(completion.key, Some(completion.identity));
         if self.lighting.fatal_failure {
             self.lighting.remove_waiters_for(completion.key);
@@ -450,6 +475,10 @@ impl WorldStream {
                 .map(|light| light.generation())
                 == completion.identity.previous_light_generation;
         if !current {
+            if released {
+                let view = self.scheduler_view(self.priority.last_camera_position);
+                self.lighting.jobs.wake_deferred(0, completion.key, view);
+            }
             self.record_stale_light();
             return;
         }
@@ -716,8 +745,8 @@ impl WorldStream {
                     .mesh_jobs
                     .notify_deferred(RESIDENT_MESH_LANE, dependent);
                 self.mesh.mesh_jobs.refresh.wake_near(dependent);
-                if let (Some(profile), Some(now)) = (&mut self.mesh.wait_profile, observed) {
-                    profile.light_changed(dependent, key, now, true);
+                if let Some(now) = observed {
+                    self.observe_mesh_arrival(dependent, now, Some(key));
                 }
             }
         }

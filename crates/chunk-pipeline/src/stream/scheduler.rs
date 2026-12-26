@@ -206,8 +206,8 @@ impl<const L: usize> SchedulerRefresh<L> {
 
 /// A queued record superseded by a newer revision of its key.
 pub(super) trait PendingJob: Copy {
-    /// Whether pending revisions join the ordinary deferred retry rotation.
-    const RECHECK_DEFERRED: bool;
+    /// Mesh retries start at enqueue. Light retries start when a higher section takes the slot.
+    const RETRY_ON_ENQUEUE: bool;
     /// Bound new arrivals so older candidates can progress through a blocked window.
     const INGRESS_LIMIT: usize;
 
@@ -216,7 +216,7 @@ pub(super) trait PendingJob: Copy {
 }
 
 impl PendingJob for PendingLight {
-    const RECHECK_DEFERRED: bool = false;
+    const RETRY_ON_ENQUEUE: bool = false;
     const INGRESS_LIMIT: usize = MAX_PENDING_SCHEDULER_SCANS_PER_POLL;
 
     fn revision(&self) -> u64 {
@@ -228,7 +228,7 @@ impl PendingJob for PendingLight {
 }
 
 impl PendingJob for PendingMesh {
-    const RECHECK_DEFERRED: bool = true;
+    const RETRY_ON_ENQUEUE: bool = true;
     const INGRESS_LIMIT: usize = MAX_PENDING_MESH_QUEUE_WORK_PER_POLL;
 
     fn revision(&self) -> u64 {
@@ -320,8 +320,7 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
             .copied()
     }
 
-    /// Returns proven-ready work at the checked view's rank without replacing pending age
-    /// or ordinary retry history. Unrouted work keeps its existing ingress.
+    /// Restores the current candidate at the new rank, preserving its age and retry history.
     pub(super) fn wake_deferred(&mut self, lane: usize, key: SubChunkKey, view: SchedulerView) {
         let Some(mut candidate) = self.deferred_candidate(lane, key) else {
             return;
@@ -377,7 +376,7 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
         } else {
             self.rescan(key, pending.revision(), pending.urgent());
         }
-        if P::RECHECK_DEFERRED {
+        if P::RETRY_ON_ENQUEUE {
             self.retries.enqueue(key, pending.revision());
         }
         self.pending.insert(key, pending);
