@@ -149,7 +149,10 @@ impl EntityCache {
             if let Some(dependencies) = view.dependencies() {
                 dependencies.extend(files);
             }
-            self.reuse_pixels(pack)
+            self.reuse_pixels(pack.map(|mut pack| {
+                super::bind_parent_setups(Arc::make_mut(&mut pack), view);
+                pack
+            }))
         } else {
             let (pack, blob) = compile(
                 view,

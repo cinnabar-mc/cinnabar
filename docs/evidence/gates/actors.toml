@@ -220,6 +220,30 @@ closes_when = "Conformance cases from the version-matched client pass."
 
 # Equipment and attachables
 [[gap]]
+id = "actors-worn-parent-setup"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/evaluation/parent_setup.rs", "crates/actor-animation/src/query.rs"]
+summary = "Skin layer visibility under armor, elytra, pumpkins, mob heads and pack overrides lacks a matched retail comparison."
+closes_when = "Matched player frames agree through equipping and removing each piece."
+
+[[gap]]
+id = "actors-parent-setup-coverage"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/evaluation/parent_setup.rs"]
+summary = "Main-hand and off-hand parent_setup scripts do not run, and writes to variables absent from the owner's catalog are lost."
+closes_when = "Both hands run after worn items and later scripts can read newly introduced variables."
+
+[[gap]]
+id = "actors-hidden-armor"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/query.rs", "crates/actor-animation/src/tick/equip.rs"]
+summary = "Headgear and worn setup use occupied slots without the newer client's timed armor visibility filter."
+closes_when = "Both follow the visibility state through its transitions on versions that support it."
+
+[[gap]]
 id = "actors-trim-icon-masks"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"

@@ -99,15 +99,9 @@ pub(super) fn query_at(
         })
     };
     match name {
-        Q::IsSpectator => MolangValue::Number(truth(match evaluator.actor.player_game_mode() {
-            Some(protocol::GameModeUpdate::Explicit(mode)) => {
-                mode == protocol::PlayerGameMode::Spectator
-            }
-            Some(protocol::GameModeUpdate::WorldDefault) => {
-                evaluator.context.world_game_mode == Some(protocol::PlayerGameMode::Spectator)
-            }
-            _ => false,
-        })),
+        Q::IsSpectator => {
+            MolangValue::Number(truth(is_spectator(evaluator.actor, evaluator.context)))
+        }
         Q::GetEquippedItemName => {
             text(hand_item(evaluator.context, arguments.first()).map(item_name))
         }
@@ -464,6 +458,7 @@ fn number(
         Q::ArmorTextureSlot => argument(0).map_or(0.0, |slot| armor_texture_slot(context, slot)),
         Q::ArmorColorSlot => armor_color_slot(context, argument(0), argument(1)),
         Q::EquipmentCount => f32::from(context.equipment_count),
+        Q::HasHeadGear => truth(context.worn_item(0).is_some()),
         Q::HasArmorSlot => truth(match arguments {
             [slot] => {
                 let slot = slot.number().floor();
@@ -573,6 +568,19 @@ pub(super) fn has_zero_body_yaw(actor: &dyn AnimatedActor) -> bool {
     is_arrow(actor) || super::shulker::is_shulker(actor)
 }
 
+/// Resolves a player's effective game mode, including the level default.
+pub(super) fn is_spectator(actor: &dyn AnimatedActor, context: &ActorTickContext) -> bool {
+    match actor.player_game_mode() {
+        Some(protocol::GameModeUpdate::Explicit(mode)) => {
+            mode == protocol::PlayerGameMode::Spectator
+        }
+        Some(protocol::GameModeUpdate::WorldDefault) => {
+            context.world_game_mode == Some(protocol::PlayerGameMode::Spectator)
+        }
+        _ => false,
+    }
+}
+
 fn worn_armor(context: &ActorTickContext, slot: f32) -> Option<&super::tick::WornArmor> {
     if !(0.0..5.0).contains(&slot) {
         return None;
@@ -580,7 +588,7 @@ fn worn_armor(context: &ActorTickContext, slot: f32) -> Option<&super::tick::Wor
     context.armor[slot as usize].as_ref()
 }
 
-/// Elytra suppresses the player's cape and outer chest skin layer while equipped.
+/// Gliders use a distinct chest texture index.
 pub(super) fn wearing_elytra(context: &ActorTickContext) -> bool {
     worn_armor(context, 1.0).is_some_and(|armor| {
         armor
@@ -674,12 +682,6 @@ fn slot_item<'a>(
     slot: &str,
     index: Option<usize>,
 ) -> Option<&'a str> {
-    let worn = |slot: usize| match &context.slot_items {
-        Some(items) => items.armor[slot].as_deref(),
-        None => context.armor[slot]
-            .as_ref()
-            .map(|armor| armor.item.as_ref()),
-    };
     let own = |slots: fn(&crate::SlotItems) -> &[Option<Arc<str>>]| {
         slots(context.slot_items.as_deref()?)
             .get(index?)?
@@ -688,11 +690,11 @@ fn slot_item<'a>(
     match slot {
         "slot.weapon.mainhand" => context.main_hand.as_deref(),
         "slot.weapon.offhand" => context.off_hand.as_deref(),
-        "slot.armor.head" => worn(0),
-        "slot.armor.chest" => worn(1),
-        "slot.armor.legs" => worn(2),
-        "slot.armor.feet" => worn(3),
-        "slot.armor.body" => worn(4),
+        "slot.armor.head" => context.worn_item(0),
+        "slot.armor.chest" => context.worn_item(1),
+        "slot.armor.legs" => context.worn_item(2),
+        "slot.armor.feet" => context.worn_item(3),
+        "slot.armor.body" => context.worn_item(4),
         "slot.hotbar" => own(|items| &items.hotbar),
         "slot.inventory" => own(|items| &items.inventory),
         _ => None,

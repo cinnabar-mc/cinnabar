@@ -74,40 +74,6 @@ fn worn_attachables_read_owner_movement_delta_for_glide_wings() {
     );
 }
 
-#[test]
-fn elytra_equipment_hides_and_restores_the_outer_chest_layer() {
-    let mut compiled = crate::test_support::compiled_fixture();
-    compiled.molang_symbols[7].identifier = "variable.chest_layer_visible".into();
-    let assets = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
-    let layout = VariableLayout::new(&assets);
-    let owner = crate::tests::actor_with_metadata(HashMap::new());
-    let mut values = layout.fresh(1);
-    let mut context = ActorTickContext::default();
-    context.armor[1] = Some(WornArmor {
-        item: "minecraft:elytra".into(),
-        fact: *assets::facts::ItemFacts::builtin()
-            .unwrap()
-            .by_identifier("minecraft:elytra")
-            .unwrap(),
-        dye_rgb: None,
-    });
-    let refresh = |values: &mut MolangVariables, context: &ActorTickContext| {
-        tick::apply_engine_variables(
-            &layout.engine,
-            values,
-            &owner,
-            context,
-            &ActorTickInput::default(),
-            &MotionState::default(),
-        );
-    };
-    refresh(&mut values, &context);
-    assert_eq!(values.get(layout.engine.chest_layer_visible), Some(0.0));
-    context.armor[1] = None;
-    refresh(&mut values, &context);
-    assert_eq!(values.get(layout.engine.chest_layer_visible), Some(1.0));
-}
-
 /// Worn armour authored as stock armour is: an always playing clip whose offset reads a locator
 /// and, here, the trim input. `keyframes` past one make the clip move with time.
 fn offset_armour(keyframes: u32) -> Arc<RuntimeEntityAssets> {

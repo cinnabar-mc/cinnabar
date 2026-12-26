@@ -132,3 +132,54 @@ fn selected_geometry_camera_inputs_follow_the_frame_during_swelling() {
         }
     }
 }
+
+#[test]
+fn selected_geometry_reads_each_endpoints_worn_setup_without_controller_writes() {
+    use crate::test_support::scalar;
+    use MolangOp::*;
+    use assets::entity::EngineVariable as V;
+    let mut compiled = swelling_geometry(true);
+    let chest = symbol(
+        &mut compiled,
+        MolangSymbolKind::Variable,
+        V::ChestLayerVisible.name(),
+    );
+    let reset = expression(
+        &mut compiled,
+        &[Push(scalar(1.0)), StoreVariable(chest), Push(scalar(0.0))],
+        1,
+    );
+    compiled.rig_bindings[0].pre_animation = Some(reset);
+    compiled.render.layers[0].color = None;
+    let key = compiled.animation_channels[compiled.animation_clips[1].first_channel as usize]
+        .first_keyframe as usize;
+    let camera = compiled.animation_keyframes[key].expressions[1].unwrap();
+    let height = extend(&mut compiled, camera, &[LoadVariable(chest), Add]);
+    compiled.animation_keyframes[key].expressions[1] = Some(height);
+    let assets = RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+    let mut store = ActorAnimationStore::with_assets(Arc::new(assets));
+    let mut actor = TestActor {
+        kind: ActorKind::Entity {
+            identifier: "minecraft:creeper".into(),
+        },
+        ..Default::default()
+    };
+    actor.status.creeper_swell = [0.0, 1.0];
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(actor.runtime_id, actor.clone())]);
+    for worn in [false, true, false] {
+        let mut items = SlotItems::default();
+        items.armor[1] = worn.then(|| "minecraft:elytra".into());
+        store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+            slot_items: Some(Arc::new(items.clone())),
+            ..Default::default()
+        });
+    }
+    let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
+    let frame = store
+        .render_layers(&actor, 0.5, [35.0, 0.0], [0.0; 3], &mut budget, false)
+        .unwrap();
+    let layer = &frame.render[0];
+    assert_eq!(layer.previous_pose[0].translation_scale[1], 35.0);
+    assert_eq!(layer.pose[0].translation_scale[1], 36.0);
+}

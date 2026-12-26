@@ -12,6 +12,7 @@ pub(super) mod selection_work;
 mod vm;
 pub(super) use observed::ObservedInputs;
 mod owner_variables;
+pub(super) mod parent_setup;
 mod presentation;
 pub(super) mod variables;
 
@@ -120,7 +121,7 @@ pub(super) struct EngineSlots {
     pub(super) is_holding_right: Option<usize>,
     pub(super) is_holding_left: Option<usize>,
     pub(super) is_sneaking: Option<usize>,
-    pub(super) chest_layer_visible: Option<usize>,
+    pub(super) armor_layers: [Option<usize>; 4],
     pub(super) is_blocking: Option<usize>,
     /// The native brandish pose and the charge it raises the held spear by.
     pub(super) is_brandishing_spear: Option<usize>,
@@ -255,7 +256,13 @@ impl VariableLayout {
                 is_holding_right: slot(V::IsHoldingRight.name()),
                 is_holding_left: slot(V::IsHoldingLeft.name()),
                 is_sneaking: slot(V::IsSneaking.name()),
-                chest_layer_visible: slot(V::ChestLayerVisible.name()),
+                armor_layers: [
+                    V::HelmetLayerVisible,
+                    V::ChestLayerVisible,
+                    V::LegLayerVisible,
+                    V::BootLayerVisible,
+                ]
+                .map(|variable| slot(variable.name())),
                 is_blocking: slot(V::IsBlocking.name()),
                 is_brandishing_spear: slot(V::IsBrandishingSpear.name()),
                 charge_amount: slot(V::ChargeAmount.name()),

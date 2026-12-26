@@ -121,6 +121,13 @@ fn plan(
     if variables.is_empty() {
         return Some(Mode::Queries);
     }
+    if variables
+        .iter()
+        .filter_map(|&symbol| layout.variable_slot(symbol))
+        .any(|slot| layout.engine.armor_layers.contains(&Some(slot)))
+    {
+        return None;
+    }
     let clips: Vec<_> = frame.motion.clips.iter().map(|clip| clip.clip).collect();
     let mut skipped = sampling::animation_expressions(
         assets,
@@ -325,7 +332,7 @@ pub(super) fn reads_frame(state: &ActorRigState, actor: &dyn AnimatedActor, budg
                 previous == current && current == frame.motion.input.attack_time
             });
     // The sampler's own early return: such a rig always draws its completed tick layers.
-    if !state.samples_layers(actor)
+    if !state.samples_layers(actor, &frame.motion.context)
         && swing_still
         && !frame.needs_swell_sampling(actor)
         && !frame.needs_rotation_sampling()
@@ -334,7 +341,7 @@ pub(super) fn reads_frame(state: &ActorRigState, actor: &dyn AnimatedActor, budg
     {
         return false;
     }
-    if frame.motion.has_script_writes() {
+    if frame.motion.has_script_writes() || state.has_worn_setup(&frame.motion.context) {
         return true;
     }
     let scratch = frame.cache.lock().unwrap();
@@ -359,6 +366,9 @@ pub(super) fn sample(
     let rig = assets.rig_bindings().get(state.rig_binding)?;
     let layers = assets.render_layers(state.rig_binding);
     let frame = state.render_frame.as_ref()?;
+    if state.has_worn_setup(evaluator.context) {
+        return None;
+    }
     let mut scratch = frame.cache.lock().unwrap();
     if scratch
         .visibility
