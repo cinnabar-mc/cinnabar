@@ -18,8 +18,7 @@ impl WorldStream {
             .max(1);
     }
 
-    /// Lays the cave graph out for the retained view before it fills, so loading the view never
-    /// re-lays it out part way, which would rebuild every cave traversal.
+    /// Reserve dense slots for full detail and its hysteresis band. Overflow stays traversable.
     pub(super) fn reserve_connectivity_for_view(&mut self) {
         let (Some(radius), Some(range)) = (
             self.retained_radius(),
@@ -27,6 +26,9 @@ impl WorldStream {
         ) else {
             return;
         };
+        let radius = self.full_detail_radius().map_or(radius, |detail| {
+            radius.min(detail.saturating_add(FULL_DETAIL_HYSTERESIS_CHUNKS))
+        });
         self.residency.connectivity.reserve_view(
             radius.max(0).unsigned_abs(),
             u32::try_from(range.sub_chunk_count).unwrap_or(u32::MAX),

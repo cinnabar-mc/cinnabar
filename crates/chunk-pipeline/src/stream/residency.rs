@@ -63,6 +63,7 @@ impl WorldStream {
             self.residency.loaded_columns.remove(&column);
             self.requests.collision_failures.remove(&column);
             self.retention.unmarked_neighbours.remove(&column);
+            self.retention.edge_meshes.remove(&column);
         }
         self.requests.purge_columns(&columns);
         // A sorted, deduplicated Vec visits keys in the same ascending order a BTreeSet
@@ -157,7 +158,7 @@ impl WorldStream {
             self.mark_light_dirty_exact_with_priority(key, false);
         }
         for key in mesh_dirty {
-            self.invalidate_mesh_with_priority(key, now, false);
+            self.invalidate_retirement_neighbour(key, now);
         }
         if !retired.is_empty() || retired_indexes.is_some() {
             #[cfg(feature = "tracy")]
@@ -197,6 +198,65 @@ impl WorldStream {
             || self.mesh.revisions.dirty(key).is_some()
             || self.mesh.sections.applied_generation(key).is_some()
             || self.mesh.mesh_jobs.in_flight.contains_key(&key)
+    }
+
+    /// Even the closest points in the two columns are farther apart than draw distance.
+    fn beyond_draw_distance(&self, column: ChunkKey) -> bool {
+        let player = self.player_chunk();
+        let dx = column.x.abs_diff(player.x).saturating_sub(1);
+        let dz = column.z.abs_diff(player.z).saturating_sub(1);
+        let radius = self
+            .retention
+            .requested_radius
+            .or(self.retention.chunk_radius);
+        radius.is_some_and(|radius| {
+            let r = radius.unsigned_abs();
+            dx > r || dz > r || dx * dx + dz * dz > r * r
+        })
+    }
+
+    /// Leave published geometry in the retention margin alone until it can be drawn again.
+    fn invalidate_retirement_neighbour(&mut self, key: SubChunkKey, now: Instant) {
+        if self.retention.retention_due
+            && self.retention.chunk_radius.is_some()
+            && self.beyond_draw_distance(key.chunk())
+            && self.mesh.sections.is_presented(key)
+            && self.is_mesh_clean(key)
+            && self.mesh_requires_geometry(key)
+        {
+            self.retention
+                .edge_meshes
+                .entry(key.chunk())
+                .or_default()
+                .insert(key.y);
+        } else {
+            self.invalidate_mesh_with_priority(key, now, false);
+        }
+    }
+
+    /// Recheck one deferred column after retirements, including on a reversed crossing.
+    fn revisit_edge_meshes(&mut self, now: Instant) -> bool {
+        let Some((&column, _)) = self
+            .retention
+            .edge_meshes
+            .range(column_scan::after(self.retention.edge_cursor))
+            .next()
+        else {
+            self.retention.edge_cursor = None;
+            return false;
+        };
+        self.retention.edge_cursor = Some(column);
+        if !self.beyond_draw_distance(column)
+            && let Some(heights) = self.retention.edge_meshes.remove(&column)
+        {
+            for y in heights {
+                let key = SubChunkKey::from_chunk(column, y);
+                if self.residency.resident.contains(&key) && self.mesh_requires_geometry(key) {
+                    self.invalidate_mesh_with_priority(key, now, false);
+                }
+            }
+        }
+        true
     }
 
     /// Resident keys outside the removed columns that sample a removed key: face neighbours
@@ -300,6 +360,10 @@ impl WorldStream {
         let chunks = chunks.clamp(0, MAX_VIEW_RADIUS_CHUNKS);
         if self.retention.requested_radius != Some(chunks) {
             self.retention.requested_radius = Some(chunks);
+            if self.retention.chunk_radius.is_some() && !self.retention.edge_meshes.is_empty() {
+                self.retention.edge_cursor = None;
+                self.retention.retention_due = true;
+            }
             self.reserve_connectivity_for_view();
             self.request_chunk_retention();
         }
@@ -364,6 +428,7 @@ impl WorldStream {
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("stream.retention").entered();
         if changed {
+            self.retention.edge_cursor = None;
             self.retention.last_retention_center = Some(center);
             self.retention.last_retention_radius = grid_radius;
             self.retention.retention_cursor = None;
@@ -378,6 +443,11 @@ impl WorldStream {
             let Some(column) = self.next_retention_column() else {
                 if let Some(kept) = self.retention.unmarked_neighbours.pop_first() {
                     self.mark_kept_neighbour(kept, started);
+                    self.finish_maintenance_item(started);
+                    items += 1;
+                    continue;
+                }
+                if self.revisit_edge_meshes(started) {
                     self.finish_maintenance_item(started);
                     items += 1;
                     continue;

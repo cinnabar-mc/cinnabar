@@ -1,5 +1,4 @@
-//! Full connectivity searches: inline whenever the current proof is invalid, and on a worker
-//! over an immutable, revision-tagged snapshot when only a still-safe superset is due a rebuild.
+//! Exact searches on revision-tagged snapshots, with conservative coverage while they run.
 
 use std::sync::{
     Mutex,
@@ -8,8 +7,9 @@ use std::sync::{
 
 use super::{
     CaveVisibilityScratch, CaveVisibilityWork, CaveVisibleSet, ConnectivityGrid, SubChunkKey,
-    fill_visible,
-    incremental::{RetainedUpdate, SUPERSET_UPDATE_LIMIT, update_incrementally},
+    camera::CAMERA_PROOF_BUDGET,
+    fill_visible, fill_visible_with_limit,
+    incremental::{RetainedUpdate, SUPERSET_UPDATE_LIMIT, extend_unproven, update_incrementally},
 };
 
 #[cfg(test)]
@@ -33,10 +33,8 @@ pub struct CaveRebuildStats {
     pub failed: bool,
 }
 
-/// Schedules full searches. An invalid proof is replaced at once by an inline search, so
-/// nothing is ever drawn on a stale result. A still-safe superset that is due a rebuild keeps
-/// being drawn while a worker searches a snapshot, unless the retained reach shows the search
-/// would cost less than the snapshot copy. Where no worker can run, rebuilds stay inline.
+/// Keeps one search in flight. A move can retain a proven superset while the worker catches up.
+/// Missing workers and the first traversal use the synchronous path.
 pub struct CaveVisibilityRebuild {
     worker: Option<Worker>,
     spawn: fn() -> Option<Worker>,
@@ -90,15 +88,26 @@ impl CaveVisibilityRebuild {
         if self.publish(camera, grid, scratch, replacement) {
             return true;
         }
+        if scratch.unproven && self.pending && extend_unproven(grid, scratch, visible) {
+            return false;
+        }
         let rebuild_due = scratch
             .superset_updates
             .is_some_and(|updates| updates.saturating_add(1) >= SUPERSET_UPDATE_LIMIT);
-        if rebuild_due && !self.pending && self.rebuilds_inline(grid, scratch) {
+        if rebuild_due
+            && !self.pending
+            && (self.synchronous
+                || (!scratch.unproven
+                    && scratch.camera == Some(camera)
+                    && scratch.checkpoint == grid.checkpoint()
+                    && scratch.built_outward_only == scratch.outward_only
+                    && self.rebuilds_inline(grid, scratch)))
+        {
             // Search before applying changes, so `visible` still holds the published set.
             self.search_inline(camera, grid, scratch, replacement);
             return true;
         }
-        match update_incrementally(camera, grid, scratch, visible) {
+        match update_incrementally(camera, grid, scratch, visible, !self.synchronous) {
             RetainedUpdate::Updated => false,
             RetainedUpdate::Invalid => {
                 self.search_inline(camera, grid, scratch, replacement);
@@ -117,12 +126,10 @@ impl CaveVisibilityRebuild {
     /// A rebuild explores at most six exits per node the retained superset reached, so it
     /// runs inline when that bound costs no more than copying the grid.
     fn rebuilds_inline(&self, grid: &ConnectivityGrid, scratch: &CaveVisibilityScratch) -> bool {
-        self.synchronous
-            || scratch.touched.len().saturating_mul(6)
-                <= grid.cell_count() / self.cells_per_inline_exit
+        scratch.touched.len().saturating_mul(6) <= grid.cell_count() / self.cells_per_inline_exit
     }
 
-    /// Fills `replacement` on the caller; the failed incremental attempt stays in the counters.
+    /// First use and worker failure need an exact result. Otherwise the probe budget is a floor.
     fn search_inline(
         &mut self,
         camera: SubChunkKey,
@@ -131,11 +138,20 @@ impl CaveVisibilityRebuild {
         replacement: &mut CaveVisibleSet,
     ) {
         let attempted = scratch.work;
-        fill_visible(camera, grid, scratch, replacement);
+        let limit = if self.synchronous || scratch.camera.is_none() {
+            usize::MAX
+        } else {
+            (grid.cell_count() / self.cells_per_inline_exit).max(CAMERA_PROOF_BUDGET)
+        };
+        fill_visible_with_limit(camera, grid, scratch, replacement, limit);
         scratch.work.explored_exits += attempted.explored_exits;
         scratch.work.proof_exits = attempted.proof_exits;
         scratch.work.additions = attempted.additions;
-        self.stats.inline += 1;
+        if !scratch.unproven {
+            self.stats.inline += 1;
+        } else if !self.pending {
+            self.dispatch(camera, grid, scratch.outward_only);
+        }
     }
 
     /// Swaps in a worker result once it catches up with the current graph and camera.
@@ -168,8 +184,9 @@ impl CaveVisibilityRebuild {
         self.pending = false;
         self.stats.completed += 1;
         done.scratch.outward_only = scratch.outward_only;
-        if update_incrementally(camera, grid, &mut done.scratch, &mut done.visible)
-            == RetainedUpdate::Invalid
+        if done.scratch.camera != Some(camera)
+            || update_incrementally(camera, grid, &mut done.scratch, &mut done.visible, true)
+                == RetainedUpdate::Invalid
         {
             self.stats.discarded += 1;
             self.spare = (done.scratch, done.visible);

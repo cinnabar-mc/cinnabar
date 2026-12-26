@@ -169,6 +169,8 @@ impl WorldStream {
                 retention_due: false,
                 retention_cursor: None,
                 unmarked_neighbours: BTreeSet::new(),
+                edge_meshes: BTreeMap::new(),
+                edge_cursor: None,
                 chunk_radius: None,
                 requested_radius: None,
                 last_retention_center: None,

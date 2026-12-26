@@ -941,3 +941,26 @@ fn a_game_mode_update_keeps_wire_order_with_control_events() {
     assert_eq!(commit_one(&mut state), Some(1));
     assert_eq!(commit_one(&mut state), Some(2));
 }
+
+/// Independent events cross a waiting prefix once, then a decoded prefix entry wins immediately.
+#[test]
+fn waiting_prefix_is_folded_once_per_budget() {
+    let mut state = OrderedCommitState::new(1);
+    for sequence in 1..=16 {
+        admit(&mut state, sequence, level_chunk(sequence as i32), false);
+    }
+    for sequence in 17..=144 {
+        admit(&mut state, sequence, actor_move(9), true);
+        assert_eq!(commit_one(&mut state), Some(sequence));
+    }
+    assert_eq!(state.scanned_entries, 144);
+    state
+        .insert_ready(7, PreparedWorldEvent::CommitOnly)
+        .unwrap();
+    assert_eq!(commit_one(&mut state), Some(7));
+    state.cancel_admission(5);
+    admit(&mut state, 145, actor_move(9), true);
+    assert_eq!(commit_one(&mut state), None);
+    admit(&mut state, 5, level_chunk(5), false);
+    assert_eq!(commit_one(&mut state), Some(145));
+}

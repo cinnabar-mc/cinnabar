@@ -133,3 +133,38 @@ fn mesh_output_bounds_cover_displaced_compounds_and_hashed_ids() {
         assert_eq!(*sequential_bound.get_or_insert(reserved), reserved);
     }
 }
+
+/// A single connected model adds one cell's worst case, even with unused palette entries.
+#[test]
+fn sparse_stairs_and_fences_pay_per_cell() {
+    let stairs = compiled_stair_fixture();
+    let fences = compiled_connected_fixture();
+    for (assets, air, cube, model) in [
+        (&stairs.assets, stairs.air, stairs.cube, stairs.ids[0][0]),
+        (&fences.assets, fences.air, fences.cube, fences.wood_fence),
+    ] {
+        let bounds = meshing::MeshOutputBounds::new(assets);
+        let charge =
+            |source: &SubChunk| bounds.for_sub_chunk(source, assets, NetworkIdMode::Sequential);
+        let plain = charge(&uniform(cube));
+        let sparse = sub_chunk(vec![packed_storage(1, &[cube, model], &[([8, 8, 8], 1)])]);
+        let unused = sub_chunk(vec![packed_storage(1, &[cube, model], &[])]);
+        assert_eq!(charge(&unused), plain);
+        let single = charge(&sparse);
+        assert!(single > plain);
+        assert_eq!(
+            (single - plain) * world::BLOCKS_PER_SUB_CHUNK as u64,
+            charge(&uniform(model)) - plain
+        );
+        let mesh = mesh_sub_chunk(
+            &BlockClassifier::new(air),
+            assets,
+            NetworkIdMode::Sequential,
+            &Neighbourhood::empty(),
+            &sparse,
+        );
+        assert!(
+            meshing::mesh_output_byte_len(&mesh, &meshing::PackedBiomeRecord::fallback()) <= single
+        );
+    }
+}

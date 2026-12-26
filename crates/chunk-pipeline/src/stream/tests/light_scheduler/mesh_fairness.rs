@@ -719,3 +719,37 @@ fn expired_retry_rotation_stops_after_a_cooling_entry() {
     );
     assert_eq!(stream.mesh.mesh_jobs.retries.pop().unwrap().key, backlog);
 }
+
+/// A light completion before the first geometry slice must survive a full worker pool.
+#[test]
+fn unranked_notification_survives_saturation_and_an_unspent_probe() {
+    let (mut stream, view, visible, _) = deferred_mesh_stream();
+    let jobs = &mut stream.mesh.mesh_jobs;
+    let pending = jobs.remove_pending(&visible).unwrap();
+    jobs.enqueue_prioritized(visible, pending, false);
+    stream
+        .mesh
+        .admitted_mesh_jobs
+        .store(meshing::admission::mesh_worker_cap(), Ordering::Release);
+    assert_eq!(stream.dispatch_mesh_jobs(view.position, 1), 0);
+    let jobs = &mut stream.mesh.mesh_jobs;
+    jobs.notify_deferred(RESIDENT_MESH_LANE, visible);
+    jobs.notify_deferred(RESIDENT_MESH_LANE, visible);
+    jobs.ingress(view, None, |_, _, _| (RESIDENT_MESH_LANE, false));
+    assert!(jobs.has_dependency_notification(RESIDENT_MESH_LANE, visible, pending.revision));
+    let mut budget = 1;
+    stream.promote_mesh_dependency_wakeups(view, &HashSet::from([visible]), None, &mut budget);
+    assert!(stream.mesh.mesh_jobs.has_dependency_notification(
+        RESIDENT_MESH_LANE,
+        visible,
+        pending.revision
+    ));
+    stream.mesh.admitted_mesh_jobs.store(0, Ordering::Release);
+    assert_eq!(stream.dispatch_mesh_jobs(view.position, 1), 1);
+    assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&visible));
+    assert!(!stream.mesh.mesh_jobs.has_dependency_notification(
+        RESIDENT_MESH_LANE,
+        visible,
+        pending.revision
+    ));
+}

@@ -248,6 +248,8 @@ pub(super) struct KeyedJobs<P, J, const L: usize> {
     /// Startup dependencies, ingressed after urgent records and before ordinary ones.
     pub(super) startup_scan: VecDeque<(SubChunkKey, u64)>,
     pub(super) lanes: [Lane; L],
+    /// Changes observed before a saturated scheduler has assigned the revision a rank.
+    unranked_notifications: HashMap<SubChunkKey, usize>,
     pub(super) refresh: SchedulerRefresh<L>,
     /// Ordinary retries keep their order and cooldown across camera refreshes.
     pub(super) retries: rechecks::RecheckQueue,
@@ -261,6 +263,7 @@ impl<P, J, const L: usize> Default for KeyedJobs<P, J, L> {
             scan: VecDeque::new(),
             startup_scan: VecDeque::new(),
             lanes: std::array::from_fn(|_| Lane::default()),
+            unranked_notifications: HashMap::new(),
             refresh: SchedulerRefresh::default(),
             retries: rechecks::RecheckQueue::default(),
             in_flight: HashMap::new(),
@@ -331,37 +334,6 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
         self.lanes[lane].ready.push(candidate);
     }
 
-    /// Reports a revision's pending dependency check in either refresh generation.
-    pub(super) fn has_dependency_notification(
-        &self,
-        lane: usize,
-        key: SubChunkKey,
-        revision: u64,
-    ) -> bool {
-        [&self.lanes[lane], &self.refresh.previous[lane]]
-            .into_iter()
-            .any(|lane| {
-                lane.notified
-                    .get(&key)
-                    .is_some_and(|queued| queued.revision == revision)
-            })
-    }
-
-    /// Coalesces dependency changes across generations while preserving the deferred owner.
-    /// Readiness is checked only when this notification competes for geometry dispatch.
-    pub(super) fn notify_deferred(&mut self, lane: usize, key: SubChunkKey) {
-        let Some(mut candidate) = self.deferred_candidate(lane, key) else {
-            return;
-        };
-        if self.has_dependency_notification(lane, key, candidate.revision) {
-            return;
-        }
-        if let Some(view) = self.refresh.view {
-            candidate.refresh_rank(view);
-        }
-        self.requeue_dependency_notification(lane, candidate);
-    }
-
     /// Startup dependencies enter ingress ahead of ordinary work but behind urgent records.
     pub(super) fn enqueue_prioritized(&mut self, key: SubChunkKey, pending: P, startup: bool) {
         if self
@@ -404,6 +376,7 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
 
     /// Retires a key from both lane generations without scanning unrelated candidates.
     fn retire_lane_ownership(&mut self, key: &SubChunkKey) {
+        self.unranked_notifications.remove(key);
         for lane in self.lanes.iter_mut().chain(&mut self.refresh.previous) {
             for kind in QueueKind::all() {
                 lane.heap_mut(kind).remove(key);
@@ -415,6 +388,7 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
     /// Drops queued work; dispatched jobs keep their records.
     pub(super) fn clear_queued(&mut self) {
         self.pending.clear();
+        self.unranked_notifications.clear();
         self.scan.clear();
         self.startup_scan.clear();
         self.retries.clear();
@@ -493,6 +467,9 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
                 QueueKind::Deferred
             };
             self.lanes[lane].heap_mut(kind).push(candidate);
+            if self.unranked_notifications.remove(&key) == Some(lane) && !ready {
+                self.lanes[lane].notified.push(candidate);
+            }
         }
         let mut deferred_budget = MAX_PENDING_SCHEDULER_SCANS_PER_POLL;
         for lane in &mut self.lanes {

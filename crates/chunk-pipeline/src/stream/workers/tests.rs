@@ -245,9 +245,13 @@ fn only_light_and_summary_jobs_run_below_frame_priority() {
     );
 }
 
-/// Windows priorities are strict, so decode or mesh on a lowered background worker would wait
-/// behind every busy normal-priority thread; only light and summaries run lowered there.
-#[cfg(windows)]
+/// A shared background worker must never carry a priority penalty into streaming jobs.
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos"
+))]
 #[test]
 fn background_workers_run_mesh_decode_and_urgent_work_at_normal_priority() {
     const JOBS: usize = 32;

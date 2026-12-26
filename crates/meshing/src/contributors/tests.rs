@@ -40,6 +40,11 @@ fn covered_snow_cannot_accumulate_a_third_primary() {
 
 /// A two-layer section: a three-bit layer, whose words hold ten indices, over a one-bit layer.
 fn mixed_section() -> world::SubChunk {
+    layered_section(3, 5)
+}
+
+/// Packs a variable-width primary palette over the same one-bit extra layer.
+fn layered_section(bits: u32, len: u32) -> world::SubChunk {
     fn var_i32(out: &mut Vec<u8>, value: i32) {
         let mut encoded = ((value << 1) ^ (value >> 31)) as u32;
         loop {
@@ -78,7 +83,8 @@ fn mixed_section() -> world::SubChunk {
         seed
     };
     let mut bytes = vec![8, 2];
-    layer(&mut bytes, 3, &[0, 1, 2, 3, 4], |_| next() % 5);
+    let palette = (0..len as i32).collect::<Vec<_>>();
+    layer(&mut bytes, bits, &palette, |_| next() % len);
     layer(&mut bytes, 1, &[0, 2], |linear| u32::from(linear % 7 == 0));
     world::SubChunk::decode(&bytes, &world::RawBlockIds { air: 0 })
 }
@@ -355,6 +361,40 @@ fn occluding_rows_match_each_voxels_answer() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Sixteen-bit indices and sparse layer products keep the decoded path and packed answers.
+#[test]
+fn wide_palette_decodes_only_observed_combinations() {
+    let visuals = assets::RuntimeAssets::diagnostic();
+    for len in [257, 3000] {
+        let section = layered_section(16, len);
+        let facts = || {
+            PaletteFacts::new(
+                BlockClassifier::new(0),
+                &visuals,
+                NetworkIdMode::Sequential,
+                &section,
+            )
+        };
+        let packed = facts();
+        let mut decoded = facts();
+        decoded.decode_voxels();
+        assert!(decoded.decoded);
+        assert!(decoded.scratch.decoded.entries.len() > 256);
+        assert!(decoded.scratch.answer_of.len() <= MAX_DECODED_COMBINATIONS);
+        for i in 0..world::BLOCKS_PER_SUB_CHUNK {
+            let (x, y, z) = (i >> 8, i & 15, (i >> 4) & 15);
+            assert_eq!(
+                decoded.at(x, y, z).network_value,
+                packed.at(x, y, z).network_value
+            );
+            assert_eq!(
+                decoded.seasonal_shelters_at(x, y, z),
+                packed.seasonal_shelters_at(x, y, z)
+            );
         }
     }
 }

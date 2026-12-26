@@ -1,7 +1,7 @@
 //! The disk cache: one IO thread owns every file, enforces the caps and evicts by recency.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -139,6 +139,7 @@ impl DiskCache {
                     root,
                     bounds,
                     index: None,
+                    early_reads: Default::default(),
                     claimed: HashSet::new(),
                     visits: HashMap::new(),
                     observed_version: worker_version,
@@ -285,6 +286,16 @@ struct FileEntry {
 struct FileIndex {
     files: HashMap<PathBuf, FileEntry>,
     next_stamp: u64,
+    total: u64,
+    by_age: BTreeMap<u64, PathBuf>,
+    servers: HashMap<ServerKey, ServerUsage>,
+    by_size: BTreeSet<(u64, ServerKey)>,
+}
+
+#[derive(Default)]
+struct ServerUsage {
+    bytes: u64,
+    stamps: BTreeSet<u64>,
 }
 
 struct Worker {
@@ -292,6 +303,8 @@ struct Worker {
     bounds: DiskBounds,
     /// Built on first use, so a session that only reads never walks the whole cache.
     index: Option<FileIndex>,
+    /// Read-only visits need no directory scan. Replay their latest touches on first write.
+    early_reads: (u64, HashMap<PathBuf, u64>),
     /// Namespaces handed out by this run, so two worlds resolved before either writes
     /// never share one.
     claimed: HashSet<NamespaceKey>,
@@ -410,11 +423,11 @@ impl Worker {
         }
         match read_region(&path) {
             Some(columns) => {
-                if let Ok(file) = fs::File::options().append(true).open(&path) {
-                    let _ = file.set_modified(SystemTime::now());
-                }
                 if let Some(index) = &mut self.index {
                     index.touch(&path);
+                } else {
+                    self.early_reads.0 += 1;
+                    self.early_reads.1.insert(path, self.early_reads.0);
                 }
                 columns
                     .into_iter()
@@ -425,7 +438,7 @@ impl Worker {
                 if remove_cached_file(&path)
                     && let Some(index) = &mut self.index
                 {
-                    index.files.remove(&path);
+                    index.remove(&path);
                 }
                 Vec::new()
             }
@@ -503,9 +516,10 @@ impl Worker {
                 continue;
             }
             if kept.is_empty() {
-                let _ = fs::remove_file(&path);
-                if let Some(index) = &mut self.index {
-                    index.files.remove(&path);
+                if remove_cached_file(&path)
+                    && let Some(index) = &mut self.index
+                {
+                    index.remove(&path);
                 }
             } else {
                 let bytes = encode_region(&kept);
@@ -579,8 +593,17 @@ impl Worker {
     }
 
     fn index(&mut self) -> &mut FileIndex {
-        let root = &self.root;
-        self.index.get_or_insert_with(|| FileIndex::scan(root))
+        self.index.get_or_insert_with(|| {
+            let mut index = FileIndex::scan(&self.root);
+            let mut reads: Vec<_> = std::mem::take(&mut self.early_reads.1)
+                .into_iter()
+                .collect();
+            reads.sort_unstable_by_key(|(_, stamp)| *stamp);
+            for (path, _) in reads {
+                index.touch(&path);
+            }
+            index
+        })
     }
 
     /// Removes the least recently used regions until every server and the total fit.
@@ -592,47 +615,63 @@ impl Worker {
     fn enforce_caps_with(&mut self, mut remove: impl FnMut(&Path) -> bool) {
         let bounds = self.bounds;
         let index = self.index();
-        let mut by_age: Vec<(PathBuf, FileEntry)> = index
-            .files
+        let mut next = 0;
+        while index.total > bounds.global_cap_bytes {
+            let Some((&stamp, _)) = index.by_age.range(next..).next() else {
+                break;
+            };
+            next = stamp + 1;
+            index.evict(stamp, &mut remove);
+        }
+        // Global eviction has already tried every older file, including failed unlinks.
+        let over: Vec<_> = index
+            .by_size
             .iter()
-            .map(|(path, entry)| (path.clone(), *entry))
+            .rev()
+            .take_while(|(bytes, _)| *bytes > bounds.server_cap_bytes)
+            .map(|(_, server)| *server)
             .collect();
-        by_age.sort_unstable_by_key(|(_, entry)| entry.stamp);
-        let mut per_server = HashMap::<ServerKey, u64>::new();
-        let mut total = 0;
-        for (_, entry) in &by_age {
-            *per_server.entry(entry.server).or_default() += entry.bytes;
-            total += entry.bytes;
-        }
-        for (path, entry) in by_age {
-            let server_total = per_server[&entry.server];
-            if server_total <= bounds.server_cap_bytes && total <= bounds.global_cap_bytes {
-                continue;
-            }
-            if !remove(&path) {
-                continue;
-            }
-            index.files.remove(&path);
-            *per_server.get_mut(&entry.server).expect("counted above") -= entry.bytes;
-            total -= entry.bytes;
-            if let Some(namespace) = path.parent() {
-                let _ = fs::remove_dir(namespace);
-                if let Some(server) = namespace.parent() {
-                    let _ = fs::remove_dir(server);
-                }
+        for server in over {
+            let mut cursor = next;
+            while let Some(usage) = index.servers.get(&server)
+                && usage.bytes > bounds.server_cap_bytes
+                && let Some(&stamp) = usage.stamps.range(cursor..).next()
+            {
+                cursor = stamp + 1;
+                index.evict(stamp, &mut remove);
             }
         }
-        if total > bounds.global_cap_bytes
-            || per_server
-                .values()
-                .any(|bytes| *bytes > bounds.server_cap_bytes)
+        if index.total > bounds.global_cap_bytes
+            || index
+                .by_size
+                .last()
+                .is_some_and(|&(size, _)| size > bounds.server_cap_bytes)
         {
-            tracing::warn!(total, "far-terrain cache could not meet its disk quota");
+            tracing::warn!(
+                total = index.total,
+                "far-terrain cache could not meet its disk quota"
+            );
         }
     }
 }
 
 impl FileIndex {
+    /// Only successful unlinks release capacity. A failed file remains oldest for the next pass.
+    fn evict(&mut self, stamp: u64, remove: &mut impl FnMut(&Path) -> bool) {
+        let path = &self.by_age[&stamp];
+        if !remove(path) {
+            return;
+        }
+        if let Some(namespace) = path.parent() {
+            let _ = fs::remove_dir(namespace);
+            if let Some(server) = namespace.parent() {
+                let _ = fs::remove_dir(server);
+            }
+        }
+        let entry = self.files.remove(path).expect("indexed region");
+        self.uncharge(entry);
+    }
+
     /// Lists `root/<server>/<namespace>/<region>` files, oldest modification first, deleting
     /// those of an older format, which nothing reads or replaces any more.
     fn scan(root: &Path) -> Self {
@@ -687,23 +726,69 @@ impl FileIndex {
         index
     }
 
+    /// Replaces a region's previous charge and makes it newest in both orders.
     fn record(&mut self, path: PathBuf, server: ServerKey, bytes: u64) {
+        self.remove(&path);
         self.next_stamp += 1;
+        let stamp = self.next_stamp;
+        self.total += bytes;
+        let usage = self.servers.entry(server).or_default();
+        self.by_size.remove(&(usage.bytes, server));
+        usage.bytes += bytes;
+        usage.stamps.insert(stamp);
+        self.by_size.insert((usage.bytes, server));
+        self.by_age.insert(stamp, path.clone());
         self.files.insert(
             path,
             FileEntry {
                 server,
                 bytes,
-                stamp: self.next_stamp,
+                stamp,
             },
         );
     }
 
-    fn touch(&mut self, path: &Path) {
-        self.next_stamp += 1;
-        if let Some(entry) = self.files.get_mut(path) {
-            entry.stamp = self.next_stamp;
+    /// Releases a region's global and server charges together.
+    fn remove(&mut self, path: &Path) {
+        if let Some(entry) = self.files.remove(path) {
+            self.uncharge(entry);
         }
+    }
+
+    /// Both eviction orders must agree with the remaining file charges.
+    fn uncharge(
+        &mut self,
+        FileEntry {
+            server,
+            bytes,
+            stamp,
+        }: FileEntry,
+    ) {
+        self.by_age.remove(&stamp);
+        self.total -= bytes;
+        let usage = self.servers.get_mut(&server).expect("indexed server");
+        self.by_size.remove(&(usage.bytes, server));
+        usage.bytes -= bytes;
+        usage.stamps.remove(&stamp);
+        if usage.stamps.is_empty() {
+            self.servers.remove(&server);
+        } else {
+            self.by_size.insert((usage.bytes, server));
+        }
+    }
+
+    /// Reads change only the in-memory recency order.
+    fn touch(&mut self, path: &Path) {
+        let Some(entry) = self.files.get_mut(path) else {
+            return;
+        };
+        self.next_stamp += 1;
+        let old = std::mem::replace(&mut entry.stamp, self.next_stamp);
+        let path = self.by_age.remove(&old).expect("indexed region");
+        self.by_age.insert(entry.stamp, path);
+        let usage = self.servers.get_mut(&entry.server).expect("indexed server");
+        usage.stamps.remove(&old);
+        usage.stamps.insert(entry.stamp);
     }
 }
 

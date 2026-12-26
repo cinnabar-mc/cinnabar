@@ -305,3 +305,26 @@ fn interrupting_the_marking_of_kept_neighbours_loses_none() {
         assert_survivors_marked(&stream, &dependents, name);
     }
 }
+
+/// A published rear row waits outside draw distance and refreshes if the player turns back.
+#[test]
+fn crossing_defers_only_published_geometry_beyond_draw_distance() {
+    for reverse in [false, true] {
+        let mut stream = settled_view();
+        let edge = SubChunkKey::new(0, -3, SOLID_Y, 0);
+        let now = Instant::now();
+        let revision = stream.mark_dirty_exact(edge, now);
+        stream.mesh.mesh_jobs.remove_pending(&edge);
+        stream.acknowledge_mesh_upload(edge, revision, now, now);
+        assert!(stream.retain_local(block_position([1, 0])));
+        assert!(stream.residency.resident.contains(&edge));
+        assert!(!stream.mesh.mesh_jobs.pending.contains_key(&edge));
+        stream.mark_changed_light_mesh_dependents(edge, [true; 6], now, false);
+        assert!(!stream.mesh.mesh_jobs.pending.contains_key(&edge));
+        assert!(stream.retain_local(block_position([if reverse { 0 } else { 2 }, 0])));
+        assert_eq!(stream.residency.resident.contains(&edge), reverse);
+        assert!(stream.mesh.mesh_jobs.pending.contains_key(&edge));
+        assert_eq!(stream.mesh_requires_geometry(edge), reverse);
+        assert!(!stream.retention.edge_meshes.contains_key(&edge.chunk()));
+    }
+}
