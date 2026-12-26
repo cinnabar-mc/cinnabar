@@ -21,12 +21,12 @@ impl ActorStore {
             let Some(actor) = self.actors.get_mut(runtime) else {
                 continue;
             };
-            if !actor.status.dead || actor.status.dragon_death_time >= DRAGON_DEATH_TICKS {
+            if !actor.status.dead || actor.status.boss_death_time >= DRAGON_DEATH_TICKS {
                 continue;
             }
-            actor.status.dragon_death_time += 1;
+            actor.status.boss_death_time += 1;
             let mut seed = actor.runtime_id ^ u64::from(actor.status.age_ticks).rotate_left(32);
-            if actor.status.dragon_death_time >= FINAL_EXPLOSION_START
+            if actor.status.boss_death_time >= FINAL_EXPLOSION_START
                 && let Some(dimension) = dimension
             {
                 let offset = death_offset(&mut seed);

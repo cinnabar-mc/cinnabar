@@ -164,7 +164,7 @@ impl ActorStore {
                 self.effect_members.collidable.update(actor);
             }
             actor.advance_creeper_swell();
-            actor.status.tick();
+            actor.tick_status();
             actor.advance_loyalty_return();
             actor.tick_boat_hurt();
             actor.finish_player_death(self.facts.world_default_game_mode);

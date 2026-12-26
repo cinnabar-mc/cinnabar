@@ -1,5 +1,7 @@
 use crate::actor_store::ActorStore;
+use assets::facts::VanillaEntity;
 use protocol::{ActorEvent, ActorSpawnEvent, ActorStatusEvent, ActorStatusKind};
+use std::sync::Arc;
 
 /// Spawns a stationary rig with assets authored by the test suite.
 fn store() -> ActorStore {
@@ -8,6 +10,12 @@ fn store() -> ActorStore {
         0,
         actor_animation::test_support::counting_random_assets(),
     );
+    spawn(&mut store, "minecraft:test");
+    store
+}
+
+/// Sends a spawn packet for the fixture's entity.
+fn spawn(store: &mut ActorStore, identifier: &str) {
     let actor = super::actor_with_metadata(Default::default());
     store.apply(
         1,
@@ -16,7 +24,9 @@ fn store() -> ActorStore {
             dimension: 0,
             unique_id: actor.unique_id,
             runtime_id: actor.runtime_id,
-            kind: actor.kind,
+            kind: protocol::ActorKind::Entity {
+                identifier: identifier.into(),
+            },
             position: actor.position,
             velocity: actor.velocity,
             pitch: actor.pitch,
@@ -30,7 +40,6 @@ fn store() -> ActorStore {
             links: Default::default(),
         }),
     );
-    store
 }
 
 /// Sends the same status packet path used for local and remote actors.
@@ -83,4 +92,32 @@ fn death_without_a_hurt_event_does_not_accelerate_limb_swing() {
     let motion = store.actor_rig(1).unwrap().java;
     assert_eq!(motion.limb_amount, [0.0; 2]);
     assert_eq!(motion.limb_swing, [0.0; 2]);
+}
+
+#[test]
+fn wither_death_overlay_keeps_building_after_the_ordinary_death_duration() {
+    let identifier = VanillaEntity::Wither.identifier();
+    let mut compiled = actor_animation::test_support::counting_random_compiled(identifier);
+    compiled.molang_symbols[4].identifier = "query.overlay_alpha".into();
+    compiled.molang_ops[11] = assets::MolangOp::LoadQuery(4);
+    compiled.render.layers[0].color = None;
+    compiled.render.layers[0].overlay_color = Some([3; 4]);
+    let assets =
+        assets::RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+    let mut store = ActorStore::new_with_entity_assets(1, 0, Arc::new(assets));
+    spawn(&mut store, identifier);
+    status(&mut store, 2, ActorStatusKind::Death);
+
+    for (ticks, expected) in [(20, 0.1), (80, 0.5), (100, 1.0), (1, 1.0)] {
+        store.advance_interpolation_frame(ticks);
+        let alpha = store.render_frame(0.5).layers(1).unwrap()[0].overlay[3];
+        assert!((alpha - expected).abs() < 1e-6, "{alpha} != {expected}");
+    }
+
+    status(&mut store, 3, ActorStatusKind::SpawnAlive);
+    store.advance_interpolation_frame(1);
+    assert_eq!(
+        store.render_frame(0.5).layers(1).unwrap()[0].overlay[3],
+        0.0
+    );
 }

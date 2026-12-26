@@ -1,4 +1,4 @@
-use assets::facts::entity::NativeEntityClass;
+use assets::facts::{VanillaEntity, entity::NativeEntityClass};
 use std::sync::Arc;
 
 use protocol::{
@@ -105,7 +105,7 @@ pub struct ActorStatus {
     pub(crate) native_death_ticks: i16,
     /// Whether this death has completed its one-time player visibility transition.
     pub(super) player_death_completed: bool,
-    pub(crate) dragon_death_time: u16,
+    pub(crate) boss_death_time: u16,
     pub(crate) cloud_start_tick: Option<u32>,
     pub(crate) cloud_particles_expired: bool,
     pub dead: bool,
@@ -141,11 +141,11 @@ impl ActorStatus {
         self.native_death_ticks
     }
 
-    /// Death ticks presented to animations, including the dragon's longer sequence.
+    /// Death ticks presented to animations, including the longer boss sequences.
     #[must_use]
     pub fn death_ticks(&self) -> u16 {
-        if self.dragon_death_time != 0 {
-            self.dragon_death_time
+        if self.boss_death_time != 0 {
+            self.boss_death_time
         } else {
             u16::from(self.death_time)
         }
@@ -207,12 +207,23 @@ impl ActorStatus {
         self.hurt_direction = None;
         self.death_time = 0;
         self.native_death_ticks = 0;
-        self.dragon_death_time = 0;
+        self.boss_death_time = 0;
         self.dead = false;
     }
 }
 
 impl ActorSnapshot {
+    /// Advances the ordinary actor clocks and the Wither's longer death animation.
+    pub(super) fn tick_status(&mut self) {
+        self.status.tick();
+        if self.status.dead
+            && matches!(&self.kind, ActorKind::Entity { identifier } if identifier.as_ref() == VanillaEntity::Wither.identifier())
+        {
+            self.status.boss_death_time =
+                (self.status.boss_death_time + 1).min(actor_animation::WITHER_DEATH_TICKS);
+        }
+    }
+
     /// Restores depleted health on an alive notice without resetting a living actor's clocks.
     fn apply_spawn_alive(&mut self) {
         if let Some(health) = self.attributes.get_mut(Attribute::Health.wire_name()) {
@@ -324,7 +335,7 @@ impl ActorStore {
                 }
                 if actor.entity_fact.native_class == NativeEntityClass::EnderDragon {
                     actor.status.dead = true;
-                    actor.status.dragon_death_time = 1;
+                    actor.status.boss_death_time = 1;
                 } else if !actor.status.dead {
                     actor.status.die();
                 }

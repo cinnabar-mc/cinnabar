@@ -638,6 +638,14 @@ summary = "Player death visibility has no acceptance on the original Zeqa scenar
 closes_when = "That scenario passes."
 
 [[gap]]
+id = "actors-wither-death-overlay"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/hurt.rs", "crates/actor-animation/src/query.rs"]
+summary = "The Wither death overlay curve lacks a version-matched retail capture."
+closes_when = "Matched frames confirm the full death overlay sequence."
+
+[[gap]]
 id = "actors-wither-smoke"
 kind = "defect"
 gate = "P4.4-LIVE-ACTOR"
@@ -933,7 +941,7 @@ id = "actors-depth-ties"
 kind = "unverified"
 gate = "P4.3-RIGS"
 paths = ["crates/render/src/actor_render.rs"]
-summary = "The first of two actor layers at one depth stays. In the first-person hand the later layer wins. A grounded wither shows both shield colors, but flat planes and equal-depth layer order remain unverified."
+summary = "Flat planes and equal-depth layer order remain unverified for actors (first layer wins) and first-person hands (last layer wins)."
 closes_when = "A native side-by-side settles each."
 
 [[gap]]
