@@ -309,7 +309,8 @@ fn descriptors_preserve_every_validated_stream_and_facing_class() {
                 .collect(),
         ];
         for (stream, commands) in expected.into_iter().enumerate() {
-            let descriptors = sources::allocation_units(&allocation, stream, true);
+            let descriptors =
+                sources::allocation_units(&allocation, stream, &contacts::Demotions::None);
             assert!(
                 descriptors
                     .iter()
@@ -348,6 +349,17 @@ fn source_snapshot(
     previous: Option<&UnitSources>,
     changed: &[Entity],
 ) -> UnitSources {
+    snapshot_with_contacts(world, entities, previous, changed, &mut default())
+}
+
+/// Keeps a view's spatial index alive across publications.
+fn snapshot_with_contacts(
+    world: &mut World,
+    entities: &[Entity],
+    previous: Option<&UnitSources>,
+    changed: &[Entity],
+    contacts: &mut contacts::ModelContacts,
+) -> UnitSources {
     let mut changes = crate::chunk::pipeline::batches::TerrainBatchChanges::default();
     for &entity in changed {
         changes.record(entity, Some(MainEntity::from(entity)));
@@ -365,7 +377,7 @@ fn source_snapshot(
             )
         })
         .collect::<Vec<_>>();
-    UnitSources::build(&drawable, &allocations, previous, &changes)
+    UnitSources::build(&drawable, &allocations, previous, &changes, contacts)
 }
 
 #[test]
@@ -460,7 +472,7 @@ fn opaque_streams_draw_solid_before_cutout_whichever_section_comes_first() {
     drawable[0].model = false;
     drawable[0].depth_liquid = false;
     assert!(drawable[0].cutout && drawable[1].solid);
-    let sources = UnitSources::build(&drawable, &allocations, None, &default());
+    let sources = UnitSources::build(&drawable, &allocations, None, &default(), &mut default());
     assert_eq!(sources.order, [0, 1, 2, 3]);
 }
 
@@ -674,4 +686,124 @@ fn only_a_cutout_can_start_a_chain_of_boundary_ties() {
     let all = source_snapshot(&mut world, &sections, Some(&pair), &[]);
     assert_eq!(all.streams[MODEL_SOLID].len(), 1);
     assert!(all.section(MODEL_SOLID, sections[0]).is_some());
+}
+
+#[test]
+fn near_order_reuses_four_block_cells_across_small_camera_steps() {
+    let cell = prepare::near_cell;
+    assert_eq!(cell([0.1, -3.9, 4.0]), cell([3.9, -0.1, 7.99]));
+    assert_ne!(cell([-0.1; 3]), cell([0.0; 3]));
+    assert_ne!(cell([3.99; 3]), cell([4.0; 3]));
+    assert_ne!(
+        meshing::facing_cell([0.0; 3]),
+        meshing::facing_cell([0.1; 3])
+    );
+    assert_eq!(cell([0.0; 3]), cell([0.1; 3]));
+}
+
+#[test]
+fn rewriting_a_single_stream_keeps_its_order_and_the_other_streams_clean() {
+    let mut world = World::new();
+    let entity = world.spawn_empty().id();
+    let view = world.spawn_empty().id();
+    let sections = || UnitSources::fixture(&[sources::SectionUnits::fixture(entity, Vec::new())]);
+    let mut batches = TerrainUnitBatches::default();
+    let eye = [1.0; 3];
+    batches.queue(view, sections(), Some(eye));
+    let first = batches.views.get_mut(&view).unwrap();
+    first.stale.fill(false);
+    first.streams[0].near_eye = Some(prepare::near_cell(eye));
+    batches.queue(view, sections(), Some(eye));
+    let refreshed = &batches.views[&view];
+    assert!(refreshed.stale[0]);
+    assert!(refreshed.stale[1..].iter().all(|&stale| !stale));
+    assert_eq!(refreshed.streams[0].near_eye, Some(prepare::near_cell(eye)));
+    batches.queue(view, UnitSources::fixture(&[]), Some(eye));
+    assert!(batches.views[&view].streams[0].near_eye.is_none());
+}
+
+#[test]
+fn a_cutout_cannot_bridge_disjoint_solid_units_in_one_section() {
+    let mut world = World::new();
+    let mut centre = split_allocation();
+    let layout = Arc::get_mut(centre.model_layout.as_mut().unwrap()).unwrap();
+    layout.solid = 2 * QUADS_PER_UNIT;
+    layout.bounds[0].push([[15, 0, 0], [16, 1, 1]]);
+    layout.bounds[1].pop();
+    let centre = world.spawn(centre).id();
+    let mut right = split_allocation();
+    right.key = SubChunkKey::new(0, 1, 0, 0);
+    let right = world.spawn(right).id();
+    let mut left = split_allocation();
+    left.key = SubChunkKey::new(0, -1, 0, 0);
+    Arc::get_mut(left.model_layout.as_mut().unwrap())
+        .unwrap()
+        .bounds[1][0] = [[15, 0, 0], [16, 1, 1]];
+    let left = world.spawn(left).id();
+    let mut contacts = contacts::ModelContacts::default();
+    let pair = [centre, right];
+    let all = [centre, right, left];
+    let before = snapshot_with_contacts(&mut world, &pair, None, &[], &mut contacts);
+    let tied = snapshot_with_contacts(&mut world, &all, Some(&before), &[], &mut contacts);
+    assert_eq!(tied.section(MODEL_SOLID, centre).unwrap().units.len(), 1);
+    assert_eq!(tied.section(MODEL_CUTOUT, centre).unwrap().units.len(), 4);
+    assert!(Arc::ptr_eq(
+        before.section(MODEL_SOLID, right).unwrap(),
+        tied.section(MODEL_SOLID, right).unwrap()
+    ));
+    let after = snapshot_with_contacts(&mut world, &pair, Some(&tied), &[], &mut contacts);
+    assert_eq!(after.section(MODEL_SOLID, centre).unwrap().units.len(), 2);
+    assert_eq!(after.section(MODEL_CUTOUT, centre).unwrap().units.len(), 3);
+}
+
+#[test]
+fn incremental_ties_match_fresh_views_through_changes_and_removals() {
+    let mut world = World::new();
+    let sections = (-2..=2)
+        .map(|x| {
+            let mut allocation = split_allocation();
+            allocation.key = SubChunkKey::new(0, x, 0, 0);
+            let layout = Arc::get_mut(allocation.model_layout.as_mut().unwrap()).unwrap();
+            layout.bounds[0][0] = [[0, 0, 0], [16, 1, 1]];
+            world.spawn(allocation).id()
+        })
+        .collect::<Vec<_>>();
+    let mut contacts = contacts::ModelContacts::default();
+    let mut previous = None;
+    for (count, cutout) in [
+        (5, true),
+        (4, true),
+        (5, false),
+        (5, true),
+        (2, false),
+        (5, false),
+    ] {
+        let mut allocation = world.get_mut::<GpuChunkAllocation>(sections[0]).unwrap();
+        let layout = Arc::get_mut(allocation.model_layout.as_mut().unwrap()).unwrap();
+        layout.bounds[1][0] = if cutout {
+            [[15, 0, 0], [16, 1, 1]]
+        } else {
+            [[3; 3], [4; 3]]
+        };
+        let visible = &sections[..count];
+        let next = snapshot_with_contacts(
+            &mut world,
+            visible,
+            previous.as_ref(),
+            &sections[..1],
+            &mut contacts,
+        );
+        let fresh = source_snapshot(&mut world, visible, None, &[]);
+        for stream in [MODEL_SOLID, MODEL_CUTOUT] {
+            for &entity in visible {
+                let units = |source: &UnitSources| {
+                    source
+                        .section(stream, entity)
+                        .map(|s| s.units.iter().map(|u| u.descriptor()).collect::<Vec<_>>())
+                };
+                assert_eq!(units(&next), units(&fresh));
+            }
+        }
+        previous = Some(next);
+    }
 }

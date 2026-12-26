@@ -366,7 +366,7 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
     }
 }
 
-/// The cached cube and model programs require a complete cache.
+/// Only a bound cache enables reads, even when some entries still need baking.
 #[test]
 fn tint_cache_key_selects_cached_terrain_only_when_bound() {
     let (mut app, _) = crate::queue_review_support::app();
@@ -391,7 +391,7 @@ fn tint_cache_key_selects_cached_terrain_only_when_bound() {
         let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, uncached);
         assert!(
             !descriptor.vertex.shader_defs.contains(&def.into()),
-            "without a complete cache the terrain program computes the blend"
+            "without a cache binding the terrain program computes the blend"
         );
     }
     let mut liquid = Variants::new(ChunkPipelineSpecializer, cached_descriptors[4].clone());

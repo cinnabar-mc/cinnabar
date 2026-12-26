@@ -31,6 +31,7 @@ fn queued(entities: &[u32]) -> HashMap<Target, Owed> {
 /// A noop device with every table a bake binds, and a cache prepared over them.
 struct BakeFixture {
     device: RenderDevice,
+    queue: RenderQueue,
     layouts: (BindGroupLayout, BindGroupLayout),
     tables: [Buffer; 7],
     query_tables: Buffer,
@@ -38,7 +39,7 @@ struct BakeFixture {
 
 impl BakeFixture {
     fn new() -> Self {
-        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
             required_limits: wgpu::Limits {
                 max_storage_buffers_per_shader_stage: 10,
                 ..Default::default()
@@ -68,6 +69,7 @@ impl BakeFixture {
         );
         Self {
             device,
+            queue: RenderQueue::new(queue),
             layouts,
             tables,
             query_tables,
@@ -165,12 +167,9 @@ fn bakes_reuse_buffers_and_bind_groups_until_one_is_replaced() {
     state.wanted_jobs = plan::INITIAL_JOB_CAPACITY as usize + 1;
     fixture.prepare(&mut state, false, None);
     assert_eq!(
-        identity(&state),
-        first,
-        "stable terrain groups defer growth"
+        state.wanted_jobs, 0,
+        "stable terrain bindings allow job growth"
     );
-    assert_eq!(state.wanted_jobs, plan::INITIAL_JOB_CAPACITY as usize + 1);
-    fixture.prepare(&mut state, true, None);
     let grown = identity(&state);
     assert_ne!(grown.0, first.0, "an overflowing bake grows the job buffer");
     assert_eq!(grown.1, first.1, "the source tables were not replaced");
@@ -233,7 +232,7 @@ fn owed_work_drops_departed_empty_and_uncached_allocations_without_a_dispatch() 
 
 #[test]
 fn deferred_work_advances_every_frame_and_retires_when_baked() {
-    // Two workgroups per axis: at most four 128-quad pieces per dispatch.
+    // Four workgroups per dispatch, including one partial tail per allocation.
     let mut pending = queued(&[1, 2]);
     let resident = |e: Target| match e.entity.index_u32() {
         1 => Some((0..600, 0)),
@@ -247,7 +246,7 @@ fn deferred_work_advances_every_frame_and_retires_when_baked() {
         }
         let batch = plan_owed(&mut pending, resident, 4096, 2, plan::reach(2));
         assert!(!batch.jobs.is_empty() && batch.jobs.len() <= 4);
-        assert!(batch.jobs.iter().all(|job| job[1] <= 128));
+        assert!(batch.jobs.iter().all(|job| job[1] <= plan::WORKGROUP_SIZE));
         for &[start, count, metadata, _] in &batch.jobs {
             baked.extend((start..start + count).map(|quad| (quad, metadata)));
         }
@@ -307,26 +306,39 @@ fn growth_is_owed_only_while_the_backlog_exceeds_the_job_buffer() {
 }
 
 #[test]
-fn cached_draws_require_a_completed_bake_over_the_current_sources() {
+fn a_single_upload_keeps_the_cache_enabled_only_for_matching_sources() {
     let fixture = BakeFixture::new();
     let mut state = fixture.state();
     let inputs = state.cache.as_ref().unwrap().inputs;
     let table = inputs.biome_tint_table;
     let sources = fixture.sources(None);
     fixture.prepare(&mut state, true, None);
-    assert!(!state.covers(64, table, &sources));
+    assert!(state.covers(64, table, &sources));
     state.bake_all = false;
     assert!(state.covers(64, table, &sources));
-    assert!(!state.covers(65, table, &sources));
+    assert!(
+        state.covers(65, table, &sources),
+        "growth preserves the baked prefix"
+    );
+    assert!(!state.covers(32, table, &sources));
     let refreshed = ChunkBiomeTintResourceIdentity {
         pointer: 2,
         ..table
     };
     assert!(!state.covers(64, refreshed, &sources));
     let quads = create(&fixture.device, "new quads", 64).unwrap();
-    assert!(!state.covers(64, table, &fixture.sources(Some(&quads))));
+    let mut moved = fixture.sources(Some(&quads));
+    assert!(
+        state.covers(64, table, &moved),
+        "migrated arena streams retain their slots"
+    );
+    moved.materials = &quads;
+    assert!(
+        !state.covers(64, table, &moved),
+        "new materials invalidate every tint"
+    );
     state.queue_bake(entity(1), true, false);
-    assert!(!state.covers(64, table, &sources));
+    assert!(state.has_work() && state.covers(64, table, &sources));
     state.queue_bake(entity(1), false, false);
     assert!(
         state.covers(64, table, &sources),
@@ -382,7 +394,100 @@ fn model_uploads_invalidate_and_resume_separately_from_cube_lighting() {
     );
     assert!(state.covers(64, table, &fixture.sources(None)));
     state.queue_bake(entity(1), false, true);
-    assert!(!state.covers(64, table, &fixture.sources(None)));
+    assert!(state.has_work() && state.covers(64, table, &fixture.sources(None)));
     state.queue_bake(entity(1), false, false);
     assert!(state.covers(64, table, &fixture.sources(None)));
+}
+
+#[test]
+fn fresh_storage_skips_deferred_clears_and_grows_jobs_on_the_next_frame() {
+    let fixture = BakeFixture::new();
+    let mut state = fixture.state();
+    let inputs = state.cache.as_ref().unwrap().inputs;
+    let capacity = plan::INITIAL_JOB_CAPACITY;
+    let count = (capacity + 1) * plan::WORKGROUP_SIZE;
+    state.prepare(&fixture.device, count as usize, inputs);
+    fixture.prepare(&mut state, true, None);
+    let mut allocation = crate::chunk::tests::retirement_test_allocation();
+    allocation.gpu.cube_lighting_range = Some(0..count * SLOT_WORDS);
+    let allocations = HashMap::from([(entity(1), allocation)]);
+    let first = state.plan_batch(&allocations, 65_535);
+    assert_eq!(first.jobs.len(), capacity as usize);
+    assert_eq!(first.deferred, 1);
+    assert!(first.waiting.is_empty() && first.on_failure.is_empty());
+    state.commit(&first);
+    state.owe_growth(first.jobs.len() + first.deferred, capacity);
+    fixture.prepare(&mut state, false, None);
+    assert!(state.cache.as_ref().unwrap().job_capacity > capacity);
+    let last = state.plan_batch(&allocations, 65_535);
+    assert_eq!(last.jobs.len(), 1);
+    assert_eq!(last.jobs[0][0], capacity * plan::WORKGROUP_SIZE);
+    state.commit(&last);
+    assert!(!state.has_work());
+}
+
+#[test]
+fn a_failed_write_invalidates_only_reused_records_and_preserves_progress() {
+    let mut pending = queued(&[1]);
+    let resident = |_| Some((8..208, 2));
+    let batch = plan_owed(&mut pending, resident, 256, 1, 1);
+    assert_eq!(batch.on_failure, [[8, 64, 2, 0]]);
+    assert_eq!(batch.waiting, [[72, 136, 2, 0]]);
+    let retry = plan_owed(&mut pending, resident, 256, 1, 1);
+    assert_eq!(retry.jobs, batch.jobs);
+    assert!(retry.on_failure.is_empty() && retry.waiting.is_empty());
+}
+
+#[test]
+fn cache_growth_keeps_the_old_prefix_and_the_outstanding_streams() {
+    let fixture = BakeFixture::new();
+    let mut state = fixture.state();
+    fixture.prepare(&mut state, true, None);
+    state.bake_all = false;
+    state.queue_bake(entity(1), false, true);
+    let cache = state.cache.as_ref().unwrap();
+    let (old, jobs, inputs) = (cache.buffer.id(), cache.jobs.id(), cache.inputs);
+    let prefix = vec![0x5a; cache.buffer.size() as usize];
+    fixture.queue.write_buffer(&cache.buffer, 0, &prefix);
+    for capacity in [128, 256] {
+        state.prepare(&fixture.device, capacity, inputs);
+        fixture.prepare(&mut state, true, None);
+        let cache = state.cache.as_ref().unwrap();
+        assert_eq!(cache.copy_from.as_ref().unwrap().id(), old);
+        assert!(cache.buffer.usage().contains(BufferUsages::COPY_SRC));
+        assert_eq!(cache.jobs.id(), jobs);
+        assert!(!state.bake_all);
+        assert_eq!(state.pending.len(), 1);
+        assert!(state.pending.contains_key(&Target::streams(entity(1))[1]));
+    }
+    let cache = state.cache.as_mut().unwrap();
+    let mut encoder = fixture.device.create_command_encoder(&Default::default());
+    cache.copy_prefix(&mut encoder);
+    fixture.queue.submit([encoder.finish()]);
+    let bytes = crate::render_test_support::read_buffer(
+        &fixture.device,
+        &fixture.queue,
+        &cache.buffer,
+        0,
+        cache.buffer.size(),
+    );
+    assert_eq!(&bytes[..prefix.len()], &prefix);
+    assert!(bytes[prefix.len()..].iter().all(|&b| b == 0));
+    assert!(cache.copy_from.is_none());
+    let mut changed = inputs;
+    changed.biome_tint_table.pointer += 1;
+    state.prepare(&fixture.device, 512, changed);
+    assert!(state.bake_all && state.cache.as_ref().unwrap().copy_from.is_none());
+}
+
+#[test]
+fn mixed_cache_vertices_validate_for_direct_and_indexed_terrain() {
+    for source in [
+        include_str!("../../chunk.wesl"),
+        include_str!("../../model.wesl"),
+    ] {
+        for defs in [&[SHADER_DEF][..], &[SHADER_DEF, "TERRAIN_UNITS"][..]] {
+            crate::shader_source::composed(source, defs);
+        }
+    }
 }

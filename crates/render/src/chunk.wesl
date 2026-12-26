@@ -389,14 +389,13 @@ fn tint_cache_entry(quad_index: u32, metadata_index: u32) -> vec4<u32> {
     return vec4(bitcast<vec3<u32>>(one_block_blend(material.flags, record, cube.local_origin, cube.chunk_origin.xyz)), 1u);
 }
 
-/// Pending bakes use the uncached program for the entire frame.
+/// A recycled slot uses the original blend until its bake lands.
 fn one_block_tint_gamma(lighting_record_index: u32, material_flags: u32, record: u32, local_origin: vec3<f32>, chunk_origin: vec3<i32>) -> vec3<f32> {
     @if(TERRAIN_TINT_CACHE) {
         if (lighting_record_index < arrayLength(&tint_cache)) {
             let entry = tint_cache[lighting_record_index];
             if (entry.w == 1u) { return bitcast<vec3<f32>>(entry.xyz); }
         }
-        return vec3(1.0);
     }
     return one_block_blend(material_flags, record, local_origin, chunk_origin);
 }
