@@ -6,6 +6,7 @@ pub(super) fn resident_transparent_allocation(
     tint_identity: ChunkBiomeTintIdentity,
 ) -> GpuChunkAllocation {
     GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key: identity.key,
         generation: identity.mesh_generation,

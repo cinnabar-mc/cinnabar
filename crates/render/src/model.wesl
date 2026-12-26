@@ -480,6 +480,23 @@ fn model_ambient_occlusion(light_sample: u32, material_flags: u32) -> f32 {
     return material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material_flags);
 }
 
+@if(TERRAIN_TINT_CACHE)
+@group(0) @binding(TERRAIN_TINT_CACHE_BINDING) var<storage, read> model_tints: array<vec4<u32>>;
+
+// Models query at the placed block corner, independent of offsets and surface patches.
+fn model_blend(quad: ModelQuad, flags: u32) -> vec3<f32> {
+    return blended_biome_tint_gamma(flags & 0x30u, flags, u32(quad.chunk_origin.w),
+        quad.block_position, vec3<f32>(quad.chunk_origin.xyz)).rgb;
+}
+
+fn model_tint_entry(draw: u32, origin: u32) -> vec4<u32> {
+    let quad = model_quad(draw, origin);
+    if (quad.valid == 0u) { return vec4(0u); }
+    let flags = materials(quad.selected_material_id).flags;
+    if ((flags & 0x30u) == 0u) { return vec4(0u); }
+    return vec4(bitcast<vec3<u32>>(model_blend(quad, flags)), 1u);
+}
+
 fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     let corner = vertex_index & 3u;
     let quad = model_quad(instance_index, vertex_index / 4u);
@@ -550,7 +567,10 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     let tint_kind = material.flags & 0x30u;
     @if(!OPAQUE_OVERDRAW)
     if (tint_kind != 0u) {
-        out.tint_gamma = blended_biome_tint_gamma(tint_kind, material.flags, out.biome_record, block_position, out.world_origin).rgb;
+        @if(TERRAIN_TINT_CACHE)
+        out.tint_gamma = bitcast<vec3<f32>>(model_tints[instance_index].xyz);
+        @if(!TERRAIN_TINT_CACHE)
+        out.tint_gamma = model_blend(quad, material.flags);
     }
     return out;
 }
@@ -689,6 +709,27 @@ fn ordinary_world_model_colour(in: VertexOutput, sampled_gamma: vec4<f32>, dx: v
     return tint_to_linear(ordinary_world_model_gamma_colour(in, sampled_gamma, dx, dy));
 }
 
+fn model_sample(in: VertexOutput, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    var sampled = sample_model_ref(in, in.textures.x, dx, dy);
+    if (in.frame_blend > 0.0) {
+        sampled = mix(sampled, sample_model_ref(in, in.textures.y, dx, dy), in.frame_blend);
+    }
+    return sampled;
+}
+
+// Invalid draws and unit padding collapse in the vertex stage. Hardware culls the back side.
+@fragment
+fn fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
+    @if(OPAQUE_OVERDRAW)
+    return vec4(1.0);
+    @if(!OPAQUE_OVERDRAW) {
+        let dx = dpdx(in.uv);
+        let dy = dpdy(in.uv);
+        let colour = ordinary_world_model_colour(in, model_sample(in, dx, dy), dx, dy);
+        return vec4(colour.rgb, 1.0);
+    }
+}
+
 @fragment
 fn fragment(
     in: VertexOutput,
@@ -701,10 +742,7 @@ fn fragment(
     if (in.visibility.x == 0u) { discard; return vec4(0.0); }
     if (!front_facing && (in.visibility.x & MODEL_TWO_SIDED) == 0u) { discard; return vec4(0.0); }
     // Both views already hold the working colour space, so frames blend before the alpha test.
-    var sampled = sample_model_ref(in, in.textures.x, dx, dy);
-    if (in.frame_blend > 0.0) {
-        sampled = mix(sampled, sample_model_ref(in, in.textures.y, dx, dy), in.frame_blend);
-    }
+    var sampled = model_sample(in, dx, dy);
     let alpha_cutout = (in.material_flags & MATERIAL_ALPHA_CUTOUT_FLAG) != 0u;
     @if(!ALPHA_TO_COVERAGE)
     if (alpha_cutout && sampled.a < MODEL_ALPHA_THRESHOLD) { discard; return vec4(0.0); }
@@ -741,10 +779,7 @@ fn fragment_blend(
 fn shade_blend(in: VertexOutput, front_facing: bool, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     if (in.visibility.x == 0u) { discard; return vec4(0.0); }
     if (!front_facing && (in.visibility.x & MODEL_TWO_SIDED) == 0u) { discard; return vec4(0.0); }
-    var sampled = sample_model_ref(in, in.textures.x, dx, dy);
-    if (in.frame_blend > 0.0) {
-        sampled = mix(sampled, sample_model_ref(in, in.textures.y, dx, dy), in.frame_blend);
-    }
+    var sampled = model_sample(in, dx, dy);
     if ((in.material_flags & MATERIAL_CAULDRON_WATER_FLAG) != 0u) {
         sampled *= CAULDRON_WATER_COLOUR;
     }

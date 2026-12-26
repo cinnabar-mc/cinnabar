@@ -264,6 +264,7 @@ mod tests {
             generation: 1,
             tint_identity: ChunkBiomeTintIdentity::default(),
             quad_range: 100..112,
+            model_layout: None,
             cube_layout: layout,
             cube_lighting_range: Some(200..224),
             model_range: None,

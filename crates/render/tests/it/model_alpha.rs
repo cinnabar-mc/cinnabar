@@ -124,46 +124,27 @@ fn displaced_models_preserve_opaque_texels_and_cutout_thresholds() {
                 &format!("{}u", assets::TextureRef::new(1, 0).unwrap().raw())
             )
     );
-    let actual = gpu.render(
-        &source,
-        "alpha_vertex",
-        &[Draw {
-            fragment: "fragment",
-            vertices: 0..48,
-            bindings: &[
-                wgpu::BindGroupEntry {
-                    binding: material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[0],
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[1],
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[2],
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[3],
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[4],
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: material_shader::NATIVE_LEAF_SAMPLER_BINDING,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-            blend: None,
-            write_depth: true,
-        }],
-    );
+    let raster = |fragment, vertices| {
+        gpu.render(
+            &source,
+            "alpha_vertex",
+            &[Draw {
+                fragment,
+                vertices,
+                bindings: &entries,
+                blend: None,
+                write_depth: true,
+            }],
+        )
+    };
+    let actual = raster("fragment", 0..48);
+    let solid = raster("fragment_solid", 0..24);
+    for (old, new) in actual
+        .chunks_exact(SNAPSHOT_SIDE as usize * 4)
+        .zip(solid.chunks_exact(SNAPSHOT_SIDE as usize * 4))
+    {
+        assert_eq!(&old[..old.len() / 2], &new[..new.len() / 2]);
+    }
     for case in [0, 1, 2, 3, 6, 7] {
         let offset = ((SNAPSHOT_SIDE as usize / 2) * SNAPSHOT_SIDE as usize
             + (case * 2 + 1) * SNAPSHOT_SIDE as usize / 16)

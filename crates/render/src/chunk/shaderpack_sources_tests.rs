@@ -30,6 +30,7 @@ fn section(tint: ChunkBiomeTintIdentity) -> (ChunkRenderInstance, GpuChunkAlloca
         origin: [16, 32, 48],
     };
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: instance.cube_layout,
         key,
         generation: instance.generation,

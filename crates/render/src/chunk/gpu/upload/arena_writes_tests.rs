@@ -196,10 +196,24 @@ fn warm_mixed_terrain_collection_reuses_storage_and_borrows_unchanged_streams() 
         staging: None,
     };
     let mut writes = ArenaWrites::default();
-    writes.collect_chunk(&instance, &plan, 7, instance.biome.words(), origin);
+    writes.collect_chunk(
+        &instance,
+        &instance.model_draw_refs,
+        &plan,
+        7,
+        instance.biome.words(),
+        origin,
+    );
     writes.issue(&arena, uploads).unwrap();
     let (_, allocations) = test_alloc::measure(|| {
-        writes.collect_chunk(&instance, &plan, 7, instance.biome.words(), origin);
+        writes.collect_chunk(
+            &instance,
+            &instance.model_draw_refs,
+            &plan,
+            7,
+            instance.biome.words(),
+            origin,
+        );
     });
     let materialized = materialized_bytes(&writes);
     let mesh_bytes = super::super::chunk_instance_upload_byte_len(&instance) as usize;
@@ -376,7 +390,14 @@ fn mixed_streams_match_word_encoder_with_and_without_migration_and_staging() {
                 advance_arena_migration(&mut arena, uploads, 128);
             }
             let mut writes = ArenaWrites::default();
-            writes.collect_chunk(&instance, &plan, 7, instance.biome.words(), origin);
+            writes.collect_chunk(
+                &instance,
+                &instance.model_draw_refs,
+                &plan,
+                7,
+                instance.biome.words(),
+                origin,
+            );
             writes.issue(&arena, uploads).unwrap();
             assert!(writes.is_empty());
             end_frame(&device, &queue, &staging);

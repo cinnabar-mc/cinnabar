@@ -56,6 +56,7 @@ fn allocation(
         generation,
         tint_identity,
         quad_range: base / 2..base / 2 + quads,
+        model_layout: None,
         cube_layout: CubeQuadLayout::from_solid_counts(counts),
         cube_lighting_range: Some(lighting..lighting + 2 * quads),
         model_range: some(models, model..model_lighting),

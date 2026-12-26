@@ -117,6 +117,7 @@ fn missing_or_empty_indirect_batch_has_no_draw_arguments() {
 #[test]
 fn depth_liquid_direct_and_mdi_draws_share_exact_addresses() {
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key: SubChunkKey::new(0, 1, 2, 3),
         generation: 4,

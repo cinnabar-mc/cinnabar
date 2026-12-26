@@ -8,12 +8,12 @@ pub(crate) const WORKGROUP_SIZE: u32 = 64;
 /// Bytes of one cache entry: gamma RGB bits and the valid flag.
 pub(crate) const ENTRY_BYTES: u64 = 16;
 /// Storage bindings of group 0, at the chunk layout's numbers: quads, origins, materials, biome
-/// records and biome tints. The biome query tables uniform follows.
-pub(crate) const SOURCE_STORAGE_BINDINGS: [u32; 5] = [1, 2, 3, 7, 8];
+/// records, biome tints, model templates and geometry. The biome query tables uniform follows.
+pub(crate) const SOURCE_STORAGE_BINDINGS: [u32; 7] = [1, 2, 3, 7, 8, 12, 13];
 /// Storage buffers in group 1: the jobs and the cache.
 const OUTPUT_STORAGE_BINDINGS: u32 = 2;
 
-/// One bake job: first packed quad, quad count, origin slot and padding.
+/// One bake job: first geometry slot, count, origin slot and model flag.
 pub(crate) type Job = [u32; 4];
 /// Jobs the first job buffer of a cache holds; it doubles when a bake needs more.
 pub(crate) const INITIAL_JOB_CAPACITY: u32 = 256;
@@ -135,11 +135,11 @@ pub(crate) fn job(quads: Range<u32>, metadata: u32, entries: u64) -> Option<Job>
 
 /// Pieces of `job` that each span at most `limit` workgroups along `x`.
 pub(crate) fn split(job: Job, limit: u32) -> impl Iterator<Item = Job> {
-    let [start, count, metadata, _] = job;
+    let [start, count, metadata, model] = job;
     let span = limit.max(1).saturating_mul(WORKGROUP_SIZE);
     (0..count.div_ceil(span)).map(move |piece| {
         let offset = piece * span;
-        [start + offset, (count - offset).min(span), metadata, 0]
+        [start + offset, (count - offset).min(span), metadata, model]
     })
 }
 
@@ -208,7 +208,11 @@ mod tests {
     #[test]
     fn kernel_admission_requires_compute_and_every_limit() {
         let compute = wgpu::DownlevelFlags::COMPUTE_SHADERS;
-        let limits = wgpu::Limits::default();
+        let limits = wgpu::Limits {
+            max_storage_buffers_per_shader_stage: SOURCE_STORAGE_BINDINGS.len() as u32
+                + OUTPUT_STORAGE_BINDINGS,
+            ..Default::default()
+        };
         assert!(kernel_supported(compute, &limits));
         assert!(!kernel_supported(wgpu::DownlevelFlags::empty(), &limits));
         for narrowed in [
@@ -221,7 +225,8 @@ mod tests {
                 ..limits.clone()
             },
             wgpu::Limits {
-                max_storage_buffers_per_shader_stage: 6,
+                max_storage_buffers_per_shader_stage: limits.max_storage_buffers_per_shader_stage
+                    - 1,
                 ..limits.clone()
             },
             wgpu::Limits {

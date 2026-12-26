@@ -28,7 +28,8 @@ pub(in crate::chunk) struct ChunkPipelineSpecializer;
 #[derive(Resource)]
 pub(crate) struct ChunkPipeline {
     pub(in crate::chunk) variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
-    pub(in crate::chunk) unit_variants: [Variants<RenderPipeline, ChunkPipelineSpecializer>; 4],
+    pub(in crate::chunk) unit_variants:
+        [Variants<RenderPipeline, ChunkPipelineSpecializer>; super::units::STREAM_COUNT],
     pub(in crate::chunk) unit_supported: bool,
     pub(in crate::chunk) compact: bool,
     /// Whether the opaque layout binds the per-quad tint cache; see
@@ -72,11 +73,13 @@ impl FromWorld for ChunkPipeline {
         ] = descriptors::build(compact, tint_cache);
         let bind_group_layout = descriptor.layout[0].clone();
         let transparent_bind_group_layout = transparent_descriptor.layout[0].clone();
+        let model_solid = descriptors::solid(&model_descriptor, "packed solid model pipeline");
         let unit_variants = [
             &solid_descriptor,
             &descriptor,
             &model_descriptor,
             &depth_liquid_descriptor,
+            &model_solid,
         ]
         .map(|descriptor| Variants::new(ChunkPipelineSpecializer, unit_descriptor(descriptor)));
         Self {
@@ -116,7 +119,7 @@ pub(in crate::chunk) struct ChunkPipelineKey {
     pub(in crate::chunk) msaa: Msaa,
     pub(in crate::chunk) hdr: bool,
     /// Whether this frame binds a complete per-quad tint cache (see
-    /// [`crate::chunk::gpu::tint_cache::TintCacheState::covers`]). Only cube programs
+    /// [`crate::chunk::gpu::tint_cache::TintCacheState::covers`]). Only cube and model programs
     /// carry the cache definition; callers pass false for every other program.
     pub(in crate::chunk) tint_cache: bool,
 }
@@ -129,11 +132,7 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
         key: Self::Key,
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Self::Key>, BevyError> {
-        // The cached cube vertex program draws a cache miss untinted (see `chunk.wesl`), so
-        // it may be selected only while a complete cache is bound: with no cache, a failed
-        // allocation or quads past the cache's entries, the uncached program computes the
-        // blend instead. Only cube descriptors carry the definition, so stripping it is a
-        // no-op for every other program.
+        // Until all entries are baked, the original vertex programs compute the blend.
         if !key.tint_cache {
             let cache_def = crate::chunk::gpu::tint_cache::SHADER_DEF.into();
             descriptor
@@ -596,13 +595,15 @@ impl crate::pipeline_warmup::PrewarmPipelines for ChunkPipeline {
             }
         }
         // A supported cache can still be absent or incomplete on a frame, which draws the
-        // uncached program, so warm the cached cube programs too.
+        // uncached program, so warm both variants.
         if self.tint_cache {
             ids.push(self.variants.specialize(cache, key(true))?);
             ids.push(self.solid_variants.specialize(cache, key(true))?);
+            ids.push(self.model_variants.specialize(cache, key(true))?);
             if self.unit_supported {
-                ids.push(self.unit_variants[0].specialize(cache, key(true))?);
-                ids.push(self.unit_variants[1].specialize(cache, key(true))?);
+                for stream in super::units::OPAQUE_ORDER {
+                    ids.push(self.unit_variants[stream].specialize(cache, key(true))?);
+                }
             }
         }
         Ok(())

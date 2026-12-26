@@ -197,7 +197,7 @@ pub(in crate::chunk) fn queue_chunks(
             .zip(gpu_tints.prepared.as_ref())
             .is_some_and(|(textures, tints)| {
                 arena.tint_cache.covers(
-                    arena.quad_capacity,
+                    gpu::tint_cache::slots(arena.geometry_stream_capacity),
                     tints.identity,
                     &gpu::tint_cache::BakeSources {
                         quads: &arena.quad_buffer,
@@ -205,6 +205,8 @@ pub(in crate::chunk) fn queue_chunks(
                         materials: &textures.material_buffer,
                         biome_records: &arena.biome_buffer,
                         biome_tints: &tints.buffer,
+                        templates: &textures.model_template_buffer,
+                        geometry: &arena.geometry_stream_buffer,
                         query_tables: &tints.query_tables,
                     },
                 )
@@ -221,7 +223,7 @@ pub(in crate::chunk) fn queue_chunks(
             hdr: extracted_camera.hdr,
             tint_cache,
         };
-        // Model and liquid programs never read the cache and keep one pipeline either way.
+        // Liquid programs never read the cache and keep one pipeline either way.
         let plain_key = ChunkPipelineKey {
             tint_cache: false,
             ..key
@@ -232,10 +234,7 @@ pub(in crate::chunk) fn queue_chunks(
         let Ok(solid_pipeline_id) = pipeline.solid_variants.specialize(&pipeline_cache, key) else {
             continue;
         };
-        let Ok(model_pipeline_id) = pipeline
-            .model_variants
-            .specialize(&pipeline_cache, plain_key)
-        else {
+        let Ok(model_pipeline_id) = pipeline.model_variants.specialize(&pipeline_cache, key) else {
             continue;
         };
         let Ok(depth_liquid_pipeline_id) = pipeline
@@ -433,27 +432,37 @@ pub(in crate::chunk) fn queue_chunks(
         if use_units {
             lists.drawable(admit);
             let sources = lists.units(&allocations, &changes);
-            let draws = [
-                draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<0>>(),
-                draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<1>>(),
-                draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<2>>(),
-                draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<3>>(),
-            ];
-            // The solid and cutout streams are cube programs; model and liquid are not.
+            let draws =
+                [
+                    draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<0>>(),
+                    draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<1>>(),
+                    draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<2>>(),
+                    draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<3>>(),
+                    draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<
+                        { pipeline::units::MODEL_SOLID },
+                    >>(),
+                ];
             let Ok(solid) = pipeline.unit_variants[0].specialize(&pipeline_cache, key) else {
                 continue;
             };
             let Ok(cutout) = pipeline.unit_variants[1].specialize(&pipeline_cache, key) else {
                 continue;
             };
-            let Ok(model) = pipeline.unit_variants[2].specialize(&pipeline_cache, plain_key) else {
+            let Ok(model_cutout) = pipeline.unit_variants[pipeline::units::MODEL_CUTOUT]
+                .specialize(&pipeline_cache, key)
+            else {
                 continue;
             };
             let Ok(liquid) = pipeline.unit_variants[3].specialize(&pipeline_cache, plain_key)
             else {
                 continue;
             };
-            let pipelines = [solid, cutout, model, liquid];
+            let Ok(model_solid) = pipeline.unit_variants[pipeline::units::MODEL_SOLID]
+                .specialize(&pipeline_cache, key)
+            else {
+                continue;
+            };
+            let pipelines = [solid, cutout, model_cutout, liquid, model_solid];
             let terrain_pass = if direct_view == Some(view_entity) {
                 gpu_culling.begin_direct(view_entity, view, *msaa, (pipelines[0], draws[0]))
             } else {

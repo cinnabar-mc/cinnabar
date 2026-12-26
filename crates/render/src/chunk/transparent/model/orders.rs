@@ -487,6 +487,7 @@ mod tests {
         let model_range = models.then_some(base..base + 4);
         let draw_range = models.then_some(base + 4..base + 4 + 2 * refs);
         let gpu = GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key: SubChunkKey::new(0, slot as i32, 0, 0),
             generation,

@@ -205,3 +205,50 @@ fn upload_spans_do_not_copy_unchanged_slots_between_changed_sections() {
     );
     assert!(super::super::buffers::dirty_ranges(&[]).next().is_none());
 }
+
+#[test]
+fn all_camera_octants_select_nearest_model_units_with_stable_distance_ties() {
+    let mut world = World::new();
+    let entity = world.spawn_empty().id();
+    let mut source = section(entity, 0, 8 * QUADS_PER_UNIT, 1);
+    let section = Arc::get_mut(&mut source).unwrap();
+    section.model = true;
+    for (index, unit) in section.units.iter_mut().enumerate() {
+        let low = std::array::from_fn(|axis| if index & (1 << axis) == 0 { 1 } else { 14 });
+        unit.bounds = [low, low.map(|v| v + 1)];
+    }
+    let mut cache = Descriptors::default();
+    assert!(sync(&mut cache, std::slice::from_ref(&source), 8));
+    let records = cache.records.clone();
+    for octant in 0usize..8 {
+        let eye = std::array::from_fn(|axis| if octant & (1 << axis) == 0 { 7.9 } else { 8.0 });
+        let mut expected: Vec<_> = (0usize..8).collect();
+        expected.sort_by_key(|&i| (i ^ octant).count_ones());
+        for _ in 0..2 {
+            let mut slots = Vec::new();
+            assert_eq!(cache.select(&[entity], Some(eye), &mut slots), 0);
+            assert_eq!(
+                slots,
+                expected.iter().map(|&i| i as u32).collect::<Vec<_>>()
+            );
+            let mut paged = Vec::new();
+            source.visit(Some(eye), |i, _| paged.push(i));
+            assert_eq!(paged, expected);
+            assert_eq!(cache.records, records);
+        }
+    }
+    assert_ne!(octant_cell(Some([7.9; 3])), octant_cell(Some([8.0; 3])));
+    assert_ne!(octant_cell(Some([-8.1; 3])), octant_cell(Some([-8.0; 3])));
+}
+
+#[test]
+fn nearer_models_never_cross_intersecting_or_touching_unit_bounds() {
+    let mut units =
+        TerrainUnit::build(0..3 * QUADS_PER_UNIT, 1, [[0; 3]; 2], None, 1).collect::<Vec<_>>();
+    units[0].bounds = [[0; 3], [6; 3]];
+    units[1].bounds = [[6; 3], [9; 3]];
+    units[2].bounds = [[10; 3], [12; 3]];
+    let mut order = Vec::new();
+    visit_models(&units, [16; 3], |i, _| order.push(i));
+    assert_eq!(order, [2, 0, 1]);
+}

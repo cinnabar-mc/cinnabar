@@ -68,6 +68,7 @@ fn allocation(
     );
     let water = matches!(content, Content::Water | Content::ModelsAndWater);
     GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key,
         generation,

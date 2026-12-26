@@ -244,6 +244,7 @@ mod tests {
     fn allocation(key: SubChunkKey, generation: u64, independent: bool) -> GpuChunkAllocation {
         let start = (key.x.unsigned_abs() + key.z.unsigned_abs() * 64) * 64;
         GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key,
             generation,

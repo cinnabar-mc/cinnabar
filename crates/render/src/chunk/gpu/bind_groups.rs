@@ -405,12 +405,13 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
         tint_cache: None,
     };
     if pipeline.tint_cache {
-        let quad_capacity = arena.quad_capacity;
+        let quad_capacity = super::tint_cache::slots(arena.geometry_stream_capacity);
         arena.tint_cache.prepare(
             &render_device,
             quad_capacity,
             super::tint_cache::TintInputs {
                 materials: buffers.materials,
+                templates: buffers.model_templates,
                 biome_tints: buffers.biome_tints,
                 biome_tint_table: buffers.biome_tint_table,
             },
@@ -443,6 +444,8 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
                 materials: &texture_assets.material_buffer,
                 biome_records: &arena.biome_buffer,
                 biome_tints: &biome_tints.buffer,
+                templates: &texture_assets.model_template_buffer,
+                geometry: &arena.geometry_stream_buffer,
                 query_tables: &biome_tints.query_tables,
             },
         );

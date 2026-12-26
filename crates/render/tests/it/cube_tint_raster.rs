@@ -324,6 +324,11 @@ fn uniform_cube_cache_admits_only_position_independent_descriptors() {
     render_fixture(true);
 }
 
+/// Move each lighting record away from its cube index within the same biome row.
+fn lighting_slot(index: u32) -> u32 {
+    index ^ 1
+}
+
 /// Production-encoded terrain buffers drawing one independently visible cell per case.
 struct Fixture {
     gpu: Gpu,
@@ -378,8 +383,8 @@ impl Fixture {
                     64,
                     (-480_i32) as u32,
                     offsets[index / COLUMNS],
-                    0,
-                    0,
+                    index as u32,
+                    lighting_slot(index as u32),
                     0,
                     0,
                 ]
@@ -634,18 +639,10 @@ fn match_fragment_reference(fixture: &Fixture, wide: bool) {
     }
 }
 
-/// One-block faces of mixed, swamp and invalid records take the vertex blend. The production
-/// bake kernel fills their cache entries, and reading them must draw exactly the uncached
-/// pixels; the cached vertex shader carries no blend, so a zeroed or cleared entry draws
-/// those faces untinted until its bake lands, and a valid entry is what the face draws.
-#[test]
-fn baked_one_block_tints_draw_the_uncached_blend() {
-    let name = "one-block tint cache raster";
-    let Some((_, adapter)) =
-        Gpu::for_fixture_with_adapter(name, wgpu::Features::empty(), Default::default())
-    else {
-        return;
-    };
+/// Requests the storage slots used by both cached terrain programs.
+pub(super) fn tint_gpu(name: &str) -> Option<Gpu> {
+    let (_, adapter) =
+        Gpu::for_fixture_with_adapter(name, wgpu::Features::empty(), Default::default())?;
     // The cached layout takes a vertex storage slot beyond `required_vertex_storage_buffers`,
     // as `tint_cache::supported` requires; production devices take the adapter's limit.
     let adapter_storage = adapter.limits().max_storage_buffers_per_shader_stage;
@@ -654,13 +651,23 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
             "missing fixture: {name}: the adapter exposes {adapter_storage} storage buffers per \
              stage, too few for the tint cache layout"
         );
-        return;
+        return None;
     }
     let limits = wgpu::Limits {
         max_storage_buffers_per_shader_stage: adapter_storage,
         ..Default::default()
     };
-    let Some(gpu) = Gpu::for_fixture_with_limits(name, wgpu::Features::empty(), limits) else {
+    Gpu::for_fixture_with_limits(name, wgpu::Features::empty(), limits)
+}
+
+/// One-block faces of mixed, swamp and invalid records take the vertex blend. The production
+/// bake kernel fills their cache entries, and reading them must draw exactly the uncached
+/// pixels; the cached vertex shader carries no blend, so a zeroed or cleared entry draws
+/// those faces untinted until its bake lands, and a valid entry is what the face draws.
+#[test]
+fn baked_one_block_tints_draw_the_uncached_blend() {
+    let name = "one-block tint cache raster";
+    let Some(gpu) = tint_gpu(name) else {
         return;
     };
     let fixture = Fixture::new(gpu, [1, 1]);
@@ -692,7 +699,13 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
     });
     let cached_source = source_with(false, &["TERRAIN_TINT_CACHE"], CACHED_LIGHTMAP_BINDING);
     let render = || gpu.render_srgb(&cached_source, "tint_cube_vertex", &[draw(&cached)]);
-    bake(&fixture, &cache);
+    let empty_templates = gpu.words(&[0], wgpu::BufferUsages::STORAGE);
+    let mut sources = fixture.bindings(LIGHTMAP_BINDING);
+    sources.push(wgpu::BindGroupEntry {
+        binding: 12,
+        resource: empty_templates.as_entire_binding(),
+    });
+    bake(gpu, &cache, sources, fixture_jobs(&cache));
     let entries = read_words(gpu, &cache);
     let entries = entries.as_chunks::<4>().0;
     let baked = entries.iter().filter(|entry| entry[3] == 1).count();
@@ -768,13 +781,20 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
 fn fixture_jobs(cache: &wgpu::Buffer) -> Vec<tint_bake_plan::Job> {
     let entries = cache.size() / tint_bake_plan::ENTRY_BYTES;
     (0..CASES as u32)
-        .filter_map(|quad| tint_bake_plan::job(quad..quad + 1, quad, entries))
+        .filter_map(|quad| {
+            let slot = lighting_slot(quad);
+            tint_bake_plan::job(slot..slot + 1, quad, entries)
+        })
         .collect()
 }
 
 /// Runs the production bake kernel, layouts and dispatch over every fixture quad into `cache`.
-fn bake(fixture: &Fixture, cache: &wgpu::Buffer) {
-    let gpu = &fixture.gpu;
+pub(super) fn bake(
+    gpu: &Gpu,
+    cache: &wgpu::Buffer,
+    bindings: Vec<wgpu::BindGroupEntry<'_>>,
+    jobs: Vec<tint_bake_plan::Job>,
+) {
     let source = shader_source::composed_prepared_with(
         &tint_bake_plan::shader_source(include_str!("../../src/terrain_tint_bake.wesl")),
         &[],
@@ -815,7 +835,7 @@ fn bake(fixture: &Fixture, cache: &wgpu::Buffer) {
     // Seven workgroups per axis: six layers of seven rows reach 42 job slots for 36 jobs, so
     // the overshooting slots must stop at the header's count instead of baking stale jobs.
     let limit = 7;
-    let jobs: Vec<_> = fixture_jobs(cache)
+    let jobs: Vec<_> = jobs
         .into_iter()
         .flat_map(|job| tint_bake_plan::split(job, limit))
         .collect();
@@ -840,8 +860,7 @@ fn bake(fixture: &Fixture, cache: &wgpu::Buffer) {
     let sources = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &sources_layout,
-        entries: &fixture
-            .bindings(LIGHTMAP_BINDING)
+        entries: &bindings
             .into_iter()
             .filter(|entry| {
                 tint_bake_plan::SOURCE_STORAGE_BINDINGS.contains(&entry.binding)
@@ -1018,7 +1037,7 @@ fn witness(@builtin(global_invocation_id) id: vec3<u32>) {
 "#;
 
 /// Copies `buffer` back as words.
-fn read_words(gpu: &Gpu, buffer: &wgpu::Buffer) -> Vec<u32> {
+pub(super) fn read_words(gpu: &Gpu, buffer: &wgpu::Buffer) -> Vec<u32> {
     let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("tint cache readback"),
         size: buffer.size(),
