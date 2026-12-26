@@ -1,7 +1,7 @@
 use assets::{NetworkIdMode, RuntimeAssets};
 use world::MeshNeighbourhood;
 
-use super::{DirectInputs, MeshLightSampler, bake_template};
+use super::{DirectInputs, MeshLightSampler, TemplateLighting, bake_template};
 use crate::{BlockClassifier, CellOverlay, PackedQuadLighting, overlays::overlay_quad_mask};
 
 /// Source of a quad when a model can cover a stored cube exactly.
@@ -70,7 +70,7 @@ pub fn bake_template_lighting_for_contributor<S: MeshLightSampler + ?Sized>(
                 template_id,
                 rotation,
                 u32::MAX,
-                inputs.emits(network_value),
+                TemplateLighting::Stored(inputs.emits(network_value)),
             )
         }
         TemplateContributor::Overlay(overlay) => {
@@ -82,7 +82,7 @@ pub fn bake_template_lighting_for_contributor<S: MeshLightSampler + ?Sized>(
                 template_id,
                 model.turn,
                 overlay_quad_mask(template),
-                model.emitting,
+                TemplateLighting::Authored(model.emitting),
             )
         }
     }
@@ -101,7 +101,26 @@ impl<S: MeshLightSampler + ?Sized> DirectInputs<'_, '_, S> {
             .into_iter()
             .flatten()
             .filter(move |entry| {
-                let first = entry.model_template;
+                let stored = entry.model_template;
+                let Some(template) = templates.get(stored as usize) else {
+                    return false;
+                };
+                let first = if template.flags == assets::MODEL_TEMPLATE_FLAG_DOOR {
+                    if !templates
+                        .get(template_id as usize)
+                        .is_some_and(|part| part.flags == assets::MODEL_TEMPLATE_FLAG_DOOR)
+                    {
+                        return false;
+                    }
+                    let Some(base) = assets::door::DoorPose::from_variant(entry.variant)
+                        .and_then(|pose| stored.checked_sub(pose.offset()))
+                    else {
+                        return false;
+                    };
+                    base
+                } else {
+                    stored
+                };
                 template_id.checked_sub(first).is_some_and(|offset| {
                     assets::model_template_span(templates, first).is_some_and(|span| offset < span)
                 })
@@ -116,7 +135,7 @@ impl<S: MeshLightSampler + ?Sized> DirectInputs<'_, '_, S> {
         template_id: u32,
         rotation: u32,
         visible: u32,
-        emitting: bool,
+        source: TemplateLighting,
     ) -> Option<Vec<PackedQuadLighting>> {
         let mut lighting = Vec::new();
         bake_template(
@@ -126,7 +145,7 @@ impl<S: MeshLightSampler + ?Sized> DirectInputs<'_, '_, S> {
             template_id,
             rotation,
             visible,
-            emitting,
+            source,
             &mut lighting,
         )
         .then_some(lighting)

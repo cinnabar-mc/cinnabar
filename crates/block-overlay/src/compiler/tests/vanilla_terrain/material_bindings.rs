@@ -406,6 +406,168 @@ fn zero_offset_full_blocks_keep_ground_ao_only_for_non_emitters() {
 }
 
 #[test]
+fn lighting_regression_displaced_model_leaves_the_stored_cube_fully_lit() {
+    use block_transform::random_offset::{RandomOffsetAxis, RandomOffsetComponent};
+
+    let mut offset = RandomOffsetComponent::default();
+    offset.axes[0] = RandomOffsetAxis::from_pixels([4.0; 2], 1);
+    let blocks = CustomBlocks {
+        blocks: vec![block(
+            "test:offset_model",
+            1,
+            CustomBlockVisuals {
+                base: CustomVisualComponents {
+                    geometry: Some("minecraft:geometry.full_block".into()),
+                    materials: materials("lucky"),
+                    random_offset: Some(offset),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    let mut compiled = compile_block_overlay(&view(), &blocks, false, None).unwrap();
+    compiled.overlay.hashes.clear();
+    let runtime = base_with_emissions([9, 0])
+        .with_block_overlay(2, &compiled.overlay)
+        .unwrap();
+    let mut models = [3; world::BLOCKS_PER_SUB_CHUNK];
+    models[(8 * world::SUB_CHUNK_SIDE + 8) * world::SUB_CHUNK_SIDE + 8] = 2;
+    let section = world::SubChunk::from_runtime_layers(&[grounded_blocks(3, 0), models]);
+    let neighbourhood = world::MeshNeighbourhood::new(&section);
+    let classifier = meshing::BlockClassifier::new(3);
+    let mode = NetworkIdMode::Sequential;
+    let mesh =
+        meshing::mesh_sub_chunk_in_neighbourhood(&classifier, &runtime, mode, &neighbourhood);
+    let [transform, _, _, _] = mesh.model_refs()[0].words();
+    assert_ne!(transform & meshing::MODEL_REF_FLAG_RANDOM_OFFSET, 0);
+    let cube = mesh
+        .cube_quads()
+        .iter()
+        .position(|quad| quad.origin() == [8, 8, 8] && quad.face() == meshing::Face::PositiveX)
+        .unwrap();
+    let positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
+    let bake = |geometry| {
+        meshing::bake_quad_lighting(
+            &classifier,
+            &runtime,
+            mode,
+            &neighbourhood,
+            [8, 8, 8],
+            meshing::Face::PositiveX,
+            geometry,
+        )
+    };
+    assert_eq!(
+        bake(meshing::QuadGeometry::Stored(positions)),
+        mesh.cube_lighting()[cube]
+    );
+    assert_eq!(
+        bake(positions.into()).samples(),
+        [0x0af0, 0x08f0, 0x08f0, 0x0af0]
+    );
+}
+
+#[test]
+fn lighting_regression_blended_cube_overlay_keeps_ground_ao() {
+    let base = base_with_emissions([9, 0]);
+    let pack = model_binding(json!({"material":{"states":["Blending"]}}));
+    let runtime = base
+        .with_block_overlay(2, &compile(&pack, &base, &keys()).overlay)
+        .unwrap();
+    let classifier = meshing::BlockClassifier::new(2);
+    let mode = NetworkIdMode::Sequential;
+    let section = world::SubChunk::from_runtime_layers(&[grounded_blocks(2, 0)]);
+    let neighbourhood = world::MeshNeighbourhood::new(&section);
+    let overlay = meshing::CellOverlay {
+        local: [8, 8, 8],
+        face: 2,
+        network_value: 0,
+    };
+    let sampler = meshing::FullBrightLightSampler;
+    let mesh = meshing::mesh_sub_chunk_in_neighbourhood_with_options(
+        &classifier,
+        &runtime,
+        mode,
+        &neighbourhood,
+        &sampler,
+        meshing::MeshOptions {
+            overlays: &[overlay],
+            ..Default::default()
+        },
+    );
+    let [_, template, overlay_start, _] = mesh.model_refs()[1].words();
+    let east = BlockFace::East as usize;
+    let positions = template_quads(&runtime, template)[east].positions;
+    let overlay_lighting = mesh.model_lighting()[overlay_start as usize + east];
+    assert_eq!(mesh.model_lighting()[east].samples(), [0x08f0; 4]);
+    assert_eq!(
+        overlay_lighting.samples(),
+        positions.map(|[_, y, _]| if y == 0 { 0x0af0 } else { 0x08f0 })
+    );
+    let direct = meshing::bake_template_lighting_for_contributor(
+        &classifier,
+        &runtime,
+        mode,
+        &neighbourhood,
+        &sampler,
+        meshing::TemplateContributor::Overlay(overlay),
+        template,
+    )
+    .unwrap();
+    assert_eq!(direct[east], overlay_lighting);
+}
+
+#[test]
+fn lighting_regression_standalone_blended_template_uses_the_cells_emission() {
+    let base = base_with_emissions([0, 9]);
+    let pack = model_binding(json!({"material":{"states":["Blending"]}}));
+    let runtime = base
+        .with_block_overlay(2, &compile(&pack, &base, &keys()).overlay)
+        .unwrap();
+    let classifier = meshing::BlockClassifier::new(2);
+    let mode = NetworkIdMode::Sequential;
+    let section = world::SubChunk::from_runtime_layers(&[grounded_blocks(2, 1)]);
+    let neighbourhood = world::MeshNeighbourhood::new(&section);
+    let block = [8, 8, 8];
+    let template = runtime.resolve(mode, 0).model_template().unwrap();
+    let east = BlockFace::East as usize;
+    let positions = template_quads(&runtime, template)[east].positions;
+    let bake = meshing::bake_template_lighting(
+        &classifier,
+        &runtime,
+        mode,
+        &neighbourhood,
+        block,
+        template,
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        bake[east].samples(),
+        positions.map(|[_, y, _]| if y == 0 { 0x0af0 } else { 0x08f0 })
+    );
+    let sampler = |_| meshing::MeshLightSample::try_new(7, 4).unwrap();
+    let sampled = meshing::bake_template_lighting_with_sampler(
+        &classifier,
+        &runtime,
+        mode,
+        &neighbourhood,
+        &sampler,
+        block,
+        template,
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        sampled[east].samples(),
+        bake[east].samples().map(|sample| (sample & 0xff00) | 0x47)
+    );
+}
+
+#[test]
 fn shared_cube_template_requires_the_emission_of_each_contributor() {
     let base = base_with_emissions([9, 0]);
     let pack = model_binding(json!({"material":{"states":["Blending"]}}));

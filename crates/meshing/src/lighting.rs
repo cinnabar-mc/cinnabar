@@ -130,10 +130,15 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     let positions = match geometry {
         QuadGeometry::Stored(points) | QuadGeometry::Authored(points) => points,
     };
+    let origin = neighbourhood.block_origin();
     let path = if emits
         && matches!(geometry, QuadGeometry::Stored(_))
-        && cell.unique_cube_face(assets, face, positions)
-    {
+        && cell.unique_cube_face(
+            assets,
+            std::array::from_fn(|axis| origin[axis].wrapping_add(block[axis])),
+            face,
+            positions,
+        ) {
         QuadLightingPath::Cube
     } else {
         QuadLightingPath::Direct
@@ -600,9 +605,9 @@ pub fn bake_template_lighting(
 }
 
 /// Bakes one sampler-driven sidecar for every immutable template quad.
-/// Generated cubes without a matching stored contributor keep AO. If matching cube
-/// contributors disagree on emission, returns `None`. Other templates use the primary
-/// surface's emission. Use [`bake_template_lighting_for_contributor`] for a specific
+/// Generated cubes without a matching stored contributor keep AO and use the primary
+/// surface's emission, as other templates do. If matching cube contributors disagree on
+/// emission, returns `None`. Use [`bake_template_lighting_for_contributor`] for a specific
 /// contributor or an overlay supplied separately from storage.
 #[must_use]
 #[allow(
@@ -627,22 +632,26 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         sampler: light_sampler,
     };
     let (_, quads) = template_geometry(assets, template_id)?;
-    let emitting = if quads
+    let source = if quads
         .iter()
         .any(|quad| quad.flags & assets::MODEL_QUAD_FLAG_CUBE_LIGHTING != 0)
     {
         let mut emissions = inputs
             .template_contributors(block, template_id)
             .map(|id| inputs.emits(id));
-        let emitting = emissions.next().unwrap_or(false);
-        if emissions.any(|other| other != emitting) {
-            return None;
+        match emissions.next() {
+            Some(emitting) => {
+                if emissions.any(|other| other != emitting) {
+                    return None;
+                }
+                TemplateLighting::Stored(emitting)
+            }
+            None => TemplateLighting::Authored(inputs.surface_emits(block)),
         }
-        emitting
     } else {
-        inputs.surface_emits(block)
+        TemplateLighting::Authored(inputs.surface_emits(block))
     };
-    inputs.bake_part(block, template_id, rotation, u32::MAX, emitting)
+    inputs.bake_part(block, template_id, rotation, u32::MAX, source)
 }
 
 mod contributor;
@@ -659,6 +668,12 @@ fn template_geometry(
     Some((template, assets.model_quads().get(start..end)?))
 }
 
+/// Model lighting provenance and the contributor's emission flag.
+pub(crate) enum TemplateLighting {
+    Stored(bool),
+    Authored(bool),
+}
+
 /// Appends one record per template quad. A quad outside `visible` is never drawn, so its record
 /// only keeps the later quads at their index.
 #[expect(
@@ -672,7 +687,7 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     template_id: u32,
     rotation: u32,
     visible: u32,
-    emitting_block: bool,
+    source: TemplateLighting,
     output: &mut Vec<PackedQuadLighting>,
 ) -> bool {
     let Some((template, quads)) = template_geometry(assets, template_id) else {
@@ -694,6 +709,10 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     }
     let base = output.len();
     output.reserve(quads.len());
+    let emitting_block = match source {
+        TemplateLighting::Stored(emitting) | TemplateLighting::Authored(emitting) => emitting,
+    };
+    let emitting_stored = matches!(source, TemplateLighting::Stored(true));
     let mut surroundings = None;
     for (index, quad) in quads.iter().enumerate() {
         if !detail::quad_is_drawn(visible, index) {
@@ -705,7 +724,7 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
         let flags = assets.material(quad.material).flags;
         let component = flags & assets::MATERIAL_FLAG_NORMAL_DIMMING != 0;
         let emitting_cube =
-            emitting_block && quad.flags & assets::MODEL_QUAD_FLAG_CUBE_LIGHTING != 0;
+            emitting_stored && quad.flags & assets::MODEL_QUAD_FLAG_CUBE_LIGHTING != 0;
         output.push(if component && inputs.smooth_lighting() {
             let lighting = component::bake_quad(inputs, block, positions, flags, &mut surroundings);
             if emitting_cube {

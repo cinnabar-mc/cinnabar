@@ -9,8 +9,9 @@ use assets::{
 use block_transform::overlay_face::FaceTurn;
 
 use crate::{
-    PackedModelDrawRef, PackedModelRef, PackedQuadLighting, contributors::pack_model_transform,
-    lighting::LightingInputs,
+    PackedModelDrawRef, PackedModelRef, PackedQuadLighting,
+    contributors::pack_model_transform,
+    lighting::{LightingInputs, TemplateLighting},
 };
 
 /// One overlay of a cell, resolved for meshing: the cell within its sub-chunk, the face its
@@ -146,7 +147,7 @@ pub(crate) fn mesh_overlays<I: LightingInputs + ?Sized>(
                 part_template,
                 turn,
                 visible,
-                emitting,
+                TemplateLighting::Authored(emitting),
                 output.lighting,
             ) {
                 continue;

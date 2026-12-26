@@ -104,6 +104,7 @@ impl ResolvedContributors {
     pub(crate) fn unique_cube_face(
         self,
         assets: &RuntimeAssets,
+        world_block: [i32; 3],
         face: Face,
         positions: [[i16; 3]; 4],
     ) -> bool {
@@ -121,14 +122,28 @@ impl ResolvedContributors {
         else {
             return false;
         };
-        let turn = |p| crate::overlays::turn_model_position(p, entry.variant & 3);
-        parts.iter().all(|template| {
+        let placed_corners = corners.map(|corner| corner.map(f32::from));
+        let rotation = if entry.kind == VisualKind::Cross {
+            0
+        } else {
+            entry.variant & 3
+        };
+        parts.iter().enumerate().all(|(part, template)| {
+            let displacement = assets
+                .model_random_offset(entry.model_template + part as u32)
+                .map_or([0.0; 3], |component| component.offset(world_block))
+                .map(|axis| axis * f32::from(assets::MODEL_POSITION_SCALE));
             let start = template.quad_start as usize;
             let end = start.saturating_add(template.quad_count as usize);
-            assets
-                .model_quads()
-                .get(start..end)
-                .is_some_and(|quads| !quads.iter().any(|quad| full_face(quad.positions.map(turn))))
+            assets.model_quads().get(start..end).is_some_and(|quads| {
+                !quads.iter().any(|quad| {
+                    let points = quad.positions.map(|point| {
+                        let point = crate::overlays::turn_model_position(point, rotation);
+                        std::array::from_fn(|axis| f32::from(point[axis]) + displacement[axis])
+                    });
+                    placed_corners.iter().all(|corner| points.contains(corner))
+                })
+            })
         })
     }
 

@@ -171,6 +171,56 @@ fn door_pairs_require_the_same_class_even_when_textures_match() {
 }
 
 #[test]
+fn lighting_regression_door_contributor_accepts_its_group_from_the_base_pose() {
+    let fixture = door_render_fixture();
+    let assets = &fixture.assets;
+    let mode = NetworkIdMode::Sequential;
+    let name = fixture.doors[0].name.as_ref();
+    let lower = door_render_id(name, 0, 1, 1, false);
+    let upper = door_render_id(name, 0, 1, 0, true);
+    let block = [8, 8, 8];
+    let mesh = mesh_door_cells(
+        &[(block, lower), ([8, 9, 8], upper)],
+        &Neighbourhood::empty(),
+    );
+    let [_, selected, light_start, _] = mesh.model_refs()[0].words();
+    let lower_visual = assets.resolve(mode, lower);
+    let first = lower_visual.model_template().unwrap();
+    let pose = assets::door::DoorPose::from_variant(lower_visual.variant()).unwrap();
+    assert!(selected < first);
+    let unrelated = first - pose.offset() + assets::door::TEMPLATE_COUNT;
+    assert!(assets.model_templates().get(unrelated as usize).is_some());
+    let section = sub_chunk(vec![packed_storage(
+        2,
+        &[fixture.air, lower, upper],
+        &[(block, 1), ([8, 9, 8], 2)],
+    )]);
+    let neighbourhood = world::MeshNeighbourhood::new(&section);
+    let classifier = BlockClassifier::new(fixture.air);
+    let bake = |template| {
+        meshing::bake_template_lighting_for_contributor(
+            &classifier,
+            assets,
+            mode,
+            &neighbourhood,
+            &meshing::FullBrightLightSampler,
+            meshing::TemplateContributor::Block {
+                block: block.map(i32::from),
+                network_value: lower,
+                rotation: 0,
+            },
+            template,
+        )
+    };
+    assert!(bake(unrelated).is_none());
+    let actual = bake(selected).expect("the mesh selected a template in the door group");
+    assert_eq!(
+        actual,
+        mesh.model_lighting()[light_start as usize..][..actual.len()]
+    );
+}
+
+#[test]
 fn door_half_tracks_loaded_vertical_neighbor_and_changed_hinge() {
     let fixture = door_render_fixture();
     let name = fixture.doors[0].name.as_ref();

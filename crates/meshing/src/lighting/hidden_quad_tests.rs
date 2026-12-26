@@ -142,7 +142,7 @@ fn drawn_quads_keep_their_light_and_hidden_quads_read_none() {
                 template,
                 rotation,
                 visible,
-                true,
+                TemplateLighting::Authored(true),
                 &mut actual,
             ));
             assert_eq!(actual.len(), 1 + quads.len());
