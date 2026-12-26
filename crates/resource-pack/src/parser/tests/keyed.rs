@@ -252,6 +252,8 @@ fn wrapped_plaintext_archive_ignores_index_outside_its_root() {
     let archive = zip_files(&[
         ("bundle/contents.json", b"not an index"),
         ("bundle/CONTENTS.JSON", b"also not an index"),
+        ("bundle/docs/contents.json", b"first ZIP entry"),
+        ("Bundle/docs/contents.json", b"duplicate ZIP entry"),
         ("Bundle/manifest.json", manifest.as_bytes()),
         ("Bundle/texts/en_US.lang", b"fixture.name=Plain resource"),
     ]);
@@ -273,9 +275,10 @@ fn wrapped_plaintext_archive_ignores_index_outside_its_root() {
         None,
     )
     .unwrap();
-    assert_eq!(pack.skipped_entries(), 1);
+    assert_eq!(pack.skipped_entries(), 2);
     assert_eq!(pack.compile_identity(), unkeyed.compile_identity());
     assert!(pack.read_file("contents.json").unwrap().is_none());
+    assert!(pack.read_file("docs/contents.json").unwrap().is_none());
     assert_eq!(
         pack.read_file("texts/en_US.lang").unwrap().as_deref(),
         Some(b"fixture.name=Plain resource".as_slice()),

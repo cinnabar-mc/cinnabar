@@ -303,19 +303,19 @@ fn index_archive(
             key: None,
             cached: files.entry(),
         };
+        // Resolve index candidates within the mounted root without changing ZIP file visibility.
+        let mut index_entry = None;
+        if keyed
+            && let Some(path) = &path
+            && path
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(CONTENTS_INDEX_NAME))
+        {
+            index_entry = usable.then(entry);
+            contents_paths.push((path.clone(), index_entry.clone()));
+        }
         match path {
-            Some(path)
-                if keyed
-                    && path
-                        .rsplit('/')
-                        .next()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(CONTENTS_INDEX_NAME)) =>
-            {
-                // Count duplicates across the ZIP even when lookup excludes a sibling root.
-                let first = usable && folded_seen.insert(path.to_ascii_lowercase());
-                skipped += usize::from(!first && !file.is_dir());
-                contents_paths.push((path, usable.then(entry)));
-            }
             Some(path) if usable && folded_seen.insert(path.to_ascii_lowercase()) => {
                 if brarchive_container(&path).is_some() {
                     containers.push(BrArchiveContainer {
@@ -325,7 +325,7 @@ fn index_archive(
                     });
                     continue;
                 }
-                physical.insert(path, entry());
+                physical.insert(path, index_entry.unwrap_or_else(entry));
             }
             _ => skipped += usize::from(!file.is_dir()),
         }
@@ -364,7 +364,7 @@ fn admit_index(
     let room = caches.room;
     room.check(expected_entries, declared)?;
     let root = pack_root(&physical);
-    let mut rooted: HashMap<Box<str>, EntryIndex> = physical
+    let rooted: HashMap<Box<str>, EntryIndex> = physical
         .into_iter()
         .filter_map(|(path, entry)| Some((path.strip_prefix(root.as_str())?.into(), entry)))
         .collect();
@@ -377,11 +377,8 @@ fn admit_index(
         let index = contents_indexes
             .entry(path.to_ascii_lowercase())
             .or_insert(None);
-        if index.is_none()
-            && let Some(entry) = entry
-        {
-            *index = Some(entry.clone());
-            rooted.insert(path.into(), entry);
+        if index.is_none() {
+            *index = entry;
         }
     }
     let manifest_path = MANIFEST_NAMES
