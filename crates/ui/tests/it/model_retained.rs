@@ -892,3 +892,20 @@ fn transformed_long_labels_keep_the_lines_moved_into_the_clip() {
     };
     assert!(tops().any(|top| top == 20.0) && tops().any(|top| top == 29.5));
 }
+
+#[test]
+fn two_separated_removals_preserve_the_rows_between_them() {
+    let mut rows: Vec<_> = (1..=50)
+        .map(|i| {
+            UiNode::new(id(i), None, rect(i as f32, 0.0, i as f32 + 1.0, 8.0))
+                .with_visual(sprite(0, [i as u8; 4]))
+        })
+        .collect();
+    let mut draw = retained(&rows);
+    rows.remove(40);
+    rows.remove(4);
+    let rows = numbered(&rows);
+    let update = redraw(&mut draw, &rows).unwrap();
+    assert_eq!(update.emitted, 0);
+    assert_equal(&draw, &rows);
+}

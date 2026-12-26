@@ -109,6 +109,43 @@ pub(crate) fn popup_visibility(control: &ResolvedControl) -> Vec<(&ResolvedContr
     popups
 }
 
+/// Resolves anchors found before any gap in breadth-first order, including hidden siblings.
+pub(crate) fn try_place_popups(root: &LaidOut, regions: &mut [HitRegion]) -> bool {
+    for hit in regions {
+        let Some(meta) = &mut hit.widget.tooltip else {
+            continue;
+        };
+        let (Some(area), Some(top)) = (&meta.area, &meta.top) else {
+            continue;
+        };
+        let Some(parent) = parent_of(root, &hit.key) else {
+            return false;
+        };
+        let (Some(area), Some(top)) = (known_y(root, area), known_y(parent, top)) else {
+            return false;
+        };
+        meta.popup = Some(choice(top, area));
+    }
+    true
+}
+
+/// A missing subtree could contain an earlier match, so stop before its first missing level.
+fn known_y(root: &LaidOut, name: &str) -> Option<f64> {
+    let mut queue = std::collections::VecDeque::from([Some(root)]);
+    while let Some(next) = queue.pop_front() {
+        let node = next?;
+        if node.control.name == name {
+            return Some(node.rect.y);
+        }
+        if node.children.len() != node.control.children.len() {
+            queue.push_back(None);
+        } else {
+            queue.extend(node.children.iter().map(Some));
+        }
+    }
+    None
+}
+
 /// Decide which popup each trigger among `regions` would show. `root` must place hidden
 /// controls and every control outside its viewport.
 pub(crate) fn place_popups(root: &LaidOut, regions: &mut [HitRegion]) {
@@ -122,11 +159,16 @@ pub(crate) fn place_popups(root: &LaidOut, regions: &mut [HitRegion]) {
 fn placed_popup(root: &LaidOut, key: &str, meta: &TooltipMeta) -> Option<TooltipPopup> {
     let area = named(root, meta.area.as_deref()?)?;
     let top = named(parent_of(root, key)?, meta.top.as_deref()?)?;
-    Some(if top.rect.y < area.rect.y {
+    Some(choice(top.rect.y, area.rect.y))
+}
+
+/// Only a popup crossing the top of its area flips below the trigger.
+fn choice(top: f64, area: f64) -> TooltipPopup {
+    if top < area {
         TooltipPopup::Bottom
     } else {
         TooltipPopup::Top
-    })
+    }
 }
 
 /// `node` or its first descendant named `name`, breadth first.

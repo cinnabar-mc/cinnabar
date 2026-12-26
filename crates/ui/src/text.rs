@@ -266,10 +266,14 @@ impl LineRows {
 pub struct TextLayout {
     id: u64,
     key: TextLayoutKey,
-    glyphs: Box<[GlyphQuad]>,
+    glyphs: Arc<[GlyphQuad]>,
     /// Some glyph is `§k` text, whose glyphs change every frame.
     obfuscated: bool,
-    source_indices: Box<[Option<usize>]>,
+    source_indices: Arc<[Option<usize>]>,
+    /// Unaligned advances in output units, kept for paint after measurement.
+    widths_64: Box<[i64]>,
+    /// An earlier shaping pass may have needed more lines than the final one.
+    lines_needed: usize,
     line_rows: LineRows,
     line_count: u16,
     size_64: [u32; 2],

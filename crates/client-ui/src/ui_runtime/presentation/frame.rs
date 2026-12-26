@@ -636,10 +636,7 @@ enum Redrawn {
 /// the last frame's viewport and lists its nodes in draw order; `None` asks for a full build.
 fn redraw_changed(
     last: Option<&mut BuiltFrame>,
-    (previous, buffers): (
-        Option<&UiRenderInput>,
-        &mut render_model::FrameBuffers<render_model::UiRenderVertex>,
-    ),
+    (previous, buffers): (Option<&UiRenderInput>, &mut render_model::UiVertexBuffers),
     textures: &Arc<UiRenderTextureArray>,
     nodes: &[UiNode],
     frame: ([u32; 2], f32, SafeArea),
@@ -699,7 +696,7 @@ fn redraw_changed(
             input.textures = Arc::clone(textures);
             input.models = model_poses;
             input
-                .validate_update(previous)
+                .validate_update_with(previous, Some(buffers))
                 .map_err(render_adapter::UiRenderAdapterError::RenderInputRejected)
                 .map_err(UiPresentationError::Adapter)?;
             Redrawn::Changed(input)

@@ -615,3 +615,145 @@ fn spliced_gated_layouts_match_over_random_scroll_changes() {
         replay(&steps);
     }
 }
+
+#[test]
+fn changing_hover_and_moving_a_cursor_keeps_unrelated_placements() {
+    let env = LayoutEnv {
+        text: &Fixed,
+        textures: &Fixed,
+    };
+    let mut cache = MeasureCache::default();
+    let mut rows: Vec<_> = (0..64)
+        .map(|i| button(&format!("button{i}"), "text"))
+        .collect();
+    rows.push(node(
+        "cursor",
+        "label",
+        json!({"follows_cursor":true, "text":"x"}),
+        vec![],
+    ));
+    let tree = node("root", "panel", json!({"size":[200,200]}), rows);
+    for step in 0..4 {
+        let view = ViewState {
+            hovered: Some(format!("/root/button{step}")),
+            pointer: Some([f64::from(step), 10.0]),
+            ..Default::default()
+        };
+        let (output, report) =
+            super::super::layout_reusing(&tree, [200.0; 2], &env, &view, &mut cache, false);
+        let (nodes, hits, cold) = placed_everywhere(&tree, &view, false);
+        assert_eq!(*output.nodes, *nodes);
+        assert_eq!(*output.hits, *hits);
+        assert_eq!(report, cold);
+        if step > 0 {
+            assert!(cache.placed() <= 10, "placed {} controls", cache.placed());
+        }
+    }
+}
+
+#[test]
+fn visible_tooltip_anchors_need_no_second_sweep_even_before_first_hover() {
+    let env = LayoutEnv {
+        text: &Fixed,
+        textures: &Fixed,
+    };
+    let mut cache = MeasureCache::default();
+    let tree = node(
+        "root",
+        "panel",
+        json!({"size":[200,200]}),
+        vec![
+            node(
+                "trigger",
+                "tooltip_trigger",
+                json!({"size":[20,20],
+            "tooltip_area":"root", "tooltip_top_content_control":"above"}),
+                vec![],
+            ),
+            node(
+                "above",
+                "panel",
+                json!({"visible":false, "size":[20,10]}),
+                vec![],
+            ),
+        ],
+    );
+    let view = ViewState::default();
+    let (_, hits, _) = placed_everywhere(&tree, &view, false);
+    assert!(hits.iter().any(|hit| {
+        hit.widget
+            .tooltip
+            .as_ref()
+            .is_some_and(|meta| meta.popup.is_some())
+    }));
+    for _ in 0..3 {
+        let (output, _) =
+            super::super::layout_reusing(&tree, [200.0; 2], &env, &view, &mut cache, true);
+        assert_eq!(*output.hits, *hits);
+        assert_eq!(cache.placements.popup_sweeps, 0);
+    }
+}
+
+#[test]
+fn a_clipped_vertical_stack_visits_only_intersecting_rows() {
+    let mut tree = screen(&Shape {
+        rows: 100,
+        ..Default::default()
+    });
+    let content = &mut tree.children[2].children[0].children[0];
+    for row in &mut content.children {
+        row.properties.insert("clips_children".into(), json!(true));
+    }
+    let env = LayoutEnv {
+        text: &Fixed,
+        textures: &Fixed,
+    };
+    let mut cache = MeasureCache::default();
+    for offset in [0.0, 400.5, 1900.0] {
+        let view = Scroll { offset, fade: None }.state();
+        let (output, report) =
+            super::super::layout_reusing(&tree, [200.0; 2], &env, &view, &mut cache, true);
+        let (nodes, hits, cold) = placed_everywhere(&tree, &view, true);
+        assert_eq!(*output.nodes, *nodes);
+        assert_eq!(*output.hits, *hits);
+        assert_eq!(report, cold);
+        assert!(cache.widest_placement_candidates() < 40);
+    }
+}
+
+#[test]
+fn an_anchor_inside_a_hidden_panel_needs_one_unculled_layout() {
+    let env = LayoutEnv {
+        text: &Fixed,
+        textures: &Fixed,
+    };
+    let mut cache = MeasureCache::default();
+    let tree = node(
+        "root",
+        "panel",
+        json!({"size":[200,200]}),
+        vec![
+            node(
+                "trigger",
+                "tooltip_trigger",
+                json!({"size":[20,20],
+            "tooltip_area":"root", "tooltip_top_content_control":"above"}),
+                vec![],
+            ),
+            node(
+                "hidden",
+                "panel",
+                json!({"visible":false}),
+                vec![node("above", "panel", json!({"size":[20,10]}), vec![])],
+            ),
+        ],
+    );
+    let view = ViewState::default();
+    let (_, hits, _) = placed_everywhere(&tree, &view, false);
+    for _ in 0..3 {
+        let (output, _) =
+            super::super::layout_reusing(&tree, [200.0; 2], &env, &view, &mut cache, true);
+        assert_eq!(*output.hits, *hits);
+        assert_eq!(cache.placements.popup_sweeps, 1);
+    }
+}

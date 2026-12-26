@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use json_ui::{
     Animator, BindState, CachedLibrary, Catalog, CatalogLibrary, Context, DataSource, FormRender,
     LayoutCacheKey, ResolveCache, ResolvedControl, ViewState, bind_incremental, rebind,
-    render_bound_cached, resolve_with_limits,
+    render_bound_cached, render_bound_interactive, resolve_with_limits,
 };
 
 /// One screen's resolved tree per catalog and its last layout per model.
@@ -28,6 +28,7 @@ pub struct CachedScreen {
     /// Fixed native grids retain their admission settings when the catalog changes.
     virtual_grids: BTreeMap<String, usize>,
     laid: Option<Laid>,
+    gated: bool,
     measures: json_ui::MeasureCache,
     /// Layout passes run after binding or display inputs change, for work regressions.
     pub passes: usize,
@@ -56,9 +57,38 @@ struct Laid {
     /// An animation brought grid cells into view that the next bind must build.
     grid_moved: bool,
     render: FormRender,
+    shown: std::sync::OnceLock<Vec<json_ui::DrawNode>>,
+}
+
+impl Laid {
+    /// Keep inspection of the visible controls in step with a reused layout.
+    fn update_view(&mut self, view: &ViewState) {
+        if self.view != *view {
+            self.shown.take();
+            self.view.clone_from(view);
+        }
+    }
+
+    /// Gated draws can change without layout unless the state also changes hit regions.
+    fn matches_view(&self, view: &ViewState, gated: bool) -> bool {
+        self.render.same_layout(&self.view, view)
+            && ((self.view.hovered == view.hovered
+                && self.view.pressed == view.pressed
+                && self.view.focused == view.focused
+                && self.view.focus_memory.held == view.focus_memory.held)
+                || (gated && self.render.same_hit_state(&self.view, view)))
+    }
 }
 
 impl CachedScreen {
+    /// Gate visual state at paint time while keeping the current view's hit regions.
+    pub fn gate_interaction(&mut self) {
+        if !self.gated {
+            self.gated = true;
+            self.laid = None;
+        }
+    }
+
     /// Restricts binding and factory prototype resolution, invalidating old layout.
     pub fn with_node_limit(mut self, limit: usize) -> Self {
         self.binding = self.binding.with_node_limit(limit);
@@ -190,8 +220,11 @@ impl CachedScreen {
                     .as_ref()
                     .is_some_and(|resolved| resolved.context == *context)
                 && (Arc::ptr_eq(&laid.data, &data) || laid.data == data)
-                && laid.view == *view
+                && laid.matches_view(view, self.gated)
         });
+        if fresh && self.gated {
+            self.laid.as_mut()?.update_view(view);
+        }
         if !fresh {
             let current = self.resolved.as_ref().is_some_and(|resolved| {
                 resolved.reference == reference
@@ -249,6 +282,7 @@ impl CachedScreen {
             });
             let bound = match previous {
                 Some(mut laid) => {
+                    let same_view = laid.matches_view(view, self.gated);
                     let mut bound = laid.render.bound;
                     if !same_frame {
                         self.measures = json_ui::MeasureCache::default();
@@ -261,8 +295,9 @@ impl CachedScreen {
                         &mut bound,
                         &mut self.measures,
                     );
-                    if !changed && same_frame && laid.view == *view {
+                    if !changed && same_frame && same_view {
                         laid.render.bound = bound;
+                        laid.update_view(view);
                         laid.data = data;
                         laid.grid_moved = false;
                         self.laid = Some(laid);
@@ -276,7 +311,12 @@ impl CachedScreen {
                 }
             };
             self.passes += 1;
-            let mut render = render_bound_cached(bound, root, env, view, &mut self.measures);
+            let layout_screen = if self.gated {
+                render_bound_interactive
+            } else {
+                render_bound_cached
+            };
+            let mut render = layout_screen(bound, root, env, view, &mut self.measures);
             let mut grid_passes = 0;
             while self.binding.show_grid_cells(&render.report) {
                 if grid_passes == 3 {
@@ -292,10 +332,11 @@ impl CachedScreen {
                     &mut bound,
                     &mut self.measures,
                 );
-                render = render_bound_cached(bound, root, env, view, &mut self.measures);
+                render = layout_screen(bound, root, env, view, &mut self.measures);
                 self.passes += 1;
             }
             self.laid = Some(Laid {
+                shown: Default::default(),
                 reference: reference.to_owned(),
                 catalog: Arc::clone(catalog),
                 render,
@@ -345,10 +386,16 @@ impl CachedScreen {
                 render: FormRender { bound, .. },
                 ..
             } = self.laid.take()?;
-            let render = render_bound_cached(bound, layout.root(), env, &view, &mut self.measures);
+            let layout_screen = if self.gated {
+                render_bound_interactive
+            } else {
+                render_bound_cached
+            };
+            let render = layout_screen(bound, layout.root(), env, &view, &mut self.measures);
             self.passes += 1;
             let grid_moved = self.binding.show_grid_cells(&render.report);
             self.laid = Some(Laid {
+                shown: Default::default(),
                 reference,
                 catalog,
                 data,
@@ -368,6 +415,21 @@ impl CachedScreen {
 mod tests;
 
 impl CachedScreen {
+    /// The current state's draws for inspection. Painting reads the gated layout directly.
+    pub fn shown_nodes(&self) -> &[json_ui::DrawNode] {
+        let Some(laid) = self.laid.as_ref().filter(|_| self.gated) else {
+            return self.nodes();
+        };
+        laid.shown.get_or_init(|| {
+            laid.render
+                .nodes
+                .iter()
+                .filter(|node| node.shown(&laid.view))
+                .cloned()
+                .collect()
+        })
+    }
+
     /// The last laid-out draw nodes, in virtual px.
     pub fn nodes(&self) -> &[json_ui::DrawNode] {
         self.laid

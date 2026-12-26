@@ -429,8 +429,9 @@ impl RetainedDraw {
             return None;
         }
         let scale = self.frame.scale.get();
-        // How far nodes after every inserted or removed one moved within the list.
+        // Track local shifts between edits as well as the final suffix displacement.
         let shift = last.len() as isize - nodes.len() as isize;
+        let mut cursor = 0usize;
         let mut reshaped: Vec<Reshaped> = Vec::with_capacity(nodes.len());
         // Nodes whose subtrees are still open, innermost last, with the clip and depth of clips
         // their children draw under.
@@ -460,14 +461,22 @@ impl RetainedDraw {
                 None => scale_rect(node.bounds, origin, scale).ok()?,
             };
             let clip = draw_clip(node, inherited).ok()?;
-            let keeps = [Some(position), position.checked_add_signed(shift)]
-                .into_iter()
-                .flatten()
-                .find(|&kept| {
-                    last.get(kept).is_some_and(|old| draws_alike(node, old))
-                        && self.placed[kept].bounds == bounds
-                        && self.placed[kept].inherited == inherited
-                });
+            let keeps = [
+                Some(cursor),
+                Some(cursor + 1),
+                Some(position),
+                position.checked_add_signed(shift),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|&kept| {
+                last.get(kept).is_some_and(|old| draws_alike(node, old))
+                    && self.placed[kept].bounds == bounds
+                    && self.placed[kept].inherited == inherited
+            });
+            if let Some(kept) = keeps {
+                cursor = kept + 1;
+            }
             let counts = match keeps {
                 Some(kept) => self.placed[kept].counts,
                 None => {

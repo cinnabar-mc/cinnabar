@@ -297,3 +297,34 @@ fn long_labels_never_retain_more_than_the_byte_cap() {
     assert_eq!(layout.glyphs().len(), giant.len());
     assert_eq!(cache.retained_bytes(), before);
 }
+
+#[test]
+fn fitting_measured_lines_share_shaping_and_preserve_paint_identity() {
+    let font = font();
+    let mut cache = TextLayoutCache::new(16, 1 << 20);
+    let mut paint = request("wide line\né", &font);
+    paint.wrap.chop = WordChop::Hyphen;
+    let measured = cache.layout(paint).unwrap();
+    for align in [
+        TextLineAlign::Left,
+        TextLineAlign::Right,
+        TextLineAlign::Center,
+    ] {
+        paint.wrap.align = align;
+        paint.wrap.align_grid_65536 = 90_000;
+        paint.wrap.max_lines = Some(2);
+        let painted = cache.layout(paint).unwrap();
+        assert_same_output(&painted, &TextLayoutCache::new(0, 0).layout(paint).unwrap());
+        assert!(painted.matches_request(paint));
+        assert!(Arc::ptr_eq(
+            &painted.source_indices,
+            &measured.source_indices
+        ));
+        assert_eq!(cache.built_layout_count(), 1);
+    }
+    paint.wrap.max_lines = Some(1);
+    let clipped = cache.layout(paint).unwrap();
+    assert!(clipped.ellipsized());
+    assert_same_output(&clipped, &TextLayoutCache::new(0, 0).layout(paint).unwrap());
+    assert_eq!(cache.built_layout_count(), 2);
+}

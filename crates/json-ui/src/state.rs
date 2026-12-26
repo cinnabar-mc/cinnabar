@@ -72,9 +72,14 @@ impl ViewState {
     /// Whether `other` lays out the same: hover, press, focus and component
     /// writes only gate what draws or binds.
     pub fn same_layout(&self, other: &ViewState) -> bool {
+        self.same_geometry(other, true)
+    }
+
+    /// A layout without pointer-following controls is independent of pointer motion.
+    pub(crate) fn same_geometry(&self, other: &ViewState, tracks_pointer: bool) -> bool {
         self.scroll == other.scroll
             && self.scroll_state == other.scroll_state
-            && self.pointer == other.pointer
+            && (!tracks_pointer || self.pointer == other.pointer)
             && self.drags == other.drags
     }
 

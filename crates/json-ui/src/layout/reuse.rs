@@ -12,7 +12,6 @@ use crate::anim::Inherited;
 use crate::emit::{DrawNode, RectOut, StateGate};
 use crate::input::{HitRegion, HitScope};
 use crate::state::ViewState;
-use crate::tree::ResolvedControl;
 
 #[cfg(test)]
 mod tests;
@@ -103,9 +102,12 @@ pub(crate) struct Reused {
 pub(super) struct Placements {
     records: Memo<usize, Record>,
     generation: u64,
-    /// The non-scroll view state, culling and geometry identity the records were made under.
-    /// Scroll state is captured in each control's inputs instead.
+    /// Scroll frames carry their own state. Pointer followers already taint their ancestors.
     view: Option<(ViewState, bool, crate::LayoutCacheKey)>,
+    changed_states: Vec<String>,
+    pointer_moved: bool,
+    #[cfg(test)]
+    popup_sweeps: usize,
     /// Largest child-placement set inspected by the latest layout before culling.
     widest_candidates: usize,
     /// Controls the last layout placed rather than spliced.
@@ -237,24 +239,44 @@ fn vacant_hit() -> HitRegion {
 }
 
 impl Placements {
-    /// Non-scroll view state, culling or geometry changes invalidate every record.
+    /// Only the paths to controls entering or leaving a visual state need fresh placement.
     pub(super) fn begin(&mut self, view: &ViewState, cull: bool, layout: crate::LayoutCacheKey) {
-        let mut view = view.clone();
-        view.scroll.clear();
-        view.scroll_state.clear();
+        self.changed_states.clear();
         if self
             .view
             .as_ref()
             .is_none_or(|(last, culled, last_layout)| {
-                *last != view || *culled != cull || *last_layout != layout
+                last.drags != view.drags || *culled != cull || *last_layout != layout
             })
         {
             *self = Self {
-                view: Some((view, cull, layout)),
+                view: Some((
+                    ViewState {
+                        drags: view.drags.clone(),
+                        ..Default::default()
+                    },
+                    cull,
+                    layout,
+                )),
                 generation: self.generation,
                 programs: std::mem::take(&mut self.programs),
                 ..Self::default()
             };
+        }
+        let last = &mut self.view.as_mut().expect("initialized above").0;
+        self.pointer_moved = last.pointer != view.pointer;
+        last.pointer = view.pointer;
+        for (old, new) in [
+            (&mut last.hovered, &view.hovered),
+            (&mut last.pressed, &view.pressed),
+            (&mut last.focused, &view.focused),
+            (&mut last.focus_memory.held, &view.focus_memory.held),
+        ] {
+            if *old != *new {
+                self.changed_states.extend(old.take());
+                self.changed_states.extend(new.iter().cloned());
+                old.clone_from(new);
+            }
         }
         self.generation += 1;
         self.placed = 0;
@@ -336,6 +358,12 @@ impl Placements {
     /// The last output of `address` at `old`, when its inputs still match.
     pub(super) fn reuse(&self, address: usize, old: Old, inputs: &Inputs) -> Option<Reused> {
         let record = self.records.get(&address)?;
+        if self.changed_states.iter().any(|key| {
+            key.strip_prefix(&inputs.key)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        }) {
+            return None;
+        }
         (record.cacheable && record.inputs.same(inputs)).then(|| Reused {
             draws: old.draws..old.draws + record.draws.1,
             hits: old.hits..old.hits + record.hits.1,
@@ -371,25 +399,33 @@ pub(crate) struct Output {
 }
 
 impl Output {
-    /// Decide the popup of each tooltip trigger. That compares controls a spliced or culled
-    /// layout may leave out, so a screen with a trigger is laid out again in full.
+    /// A hidden anchor may be absent from the first pass. Only then place the full tree.
     pub(super) fn place_popups(
         &mut self,
-        root: &ResolvedControl,
+        laid: &LaidOut,
         root_size: [f64; 2],
         env: &LayoutEnv,
         state: &ViewState,
         cache: &mut super::MeasureCache,
     ) {
-        if self.hits.iter().all(|hit| hit.widget.tooltip.is_none()) {
+        if (laid.reused.is_some() && !cache.placements.pointer_moved)
+            || self.hits.iter().all(|hit| hit.widget.tooltip.is_none())
+        {
             return;
         }
-        cache.enter(root);
-        let (whole, _) = super::lay_out(root, root_size, env, state, false, None);
-        cache.leave();
         let mut hits = self.hits.to_vec();
-        crate::component::place_popups(&whole, &mut hits);
+        if !crate::component::try_place_popups(laid, &mut hits) {
+            #[cfg(test)]
+            {
+                cache.placements.popup_sweeps += 1;
+            }
+            cache.enter(laid.control);
+            let (whole, _) = super::lay_out(laid.control, root_size, env, state, false, None);
+            cache.leave();
+            crate::component::place_popups(&whole, &mut hits);
+        }
         self.hits = hits.into();
+        cache.placements.hits.output = Arc::clone(&self.hits);
     }
 }
 
@@ -529,9 +565,7 @@ impl Walk<'_, '_, '_> {
         (cancel, root_panel)
     }
 
-    /// [`Self::place`] as [`crate::emit_gated`] emits: a state child the neutral
-    /// state hides still draws, gated, if any state shows it; hit regions stay
-    /// the neutral state's. `drawing` is whether every ancestor draws.
+    /// Draw every possible state, but collect hits only for the layout's active state.
     fn place_gated(
         &mut self,
         node: &LaidOut,

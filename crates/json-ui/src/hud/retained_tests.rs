@@ -163,10 +163,7 @@ fn status_updates_share_unaffected_collections_and_idle_data() {
     for name in ["hotbar_items", "chat_text_grid", "boss_bars"] {
         assert!(before.collections[name].shares(&after.collections[name]));
     }
-    assert!(Arc::ptr_eq(
-        &before.factories["chat_item_factory"],
-        &after.factories["chat_item_factory"]
-    ));
+    assert!(before.factories["chat_item_factory"].shares(&after.factories["chat_item_factory"]));
     let same = bindings.update(&model, HudChanges::default());
     assert!(Arc::ptr_eq(&after, &same));
 }

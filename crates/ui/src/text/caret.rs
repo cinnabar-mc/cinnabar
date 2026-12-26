@@ -375,7 +375,7 @@ impl TextLayout {
     /// The glyph drawn for each of `count` formatting-stripped characters.
     fn glyphs_by_source(&self, count: usize) -> Vec<Option<&GlyphQuad>> {
         let mut glyphs = vec![None; count];
-        for (glyph, source) in self.glyphs.iter().zip(&self.source_indices) {
+        for (glyph, source) in self.glyphs.iter().zip(self.source_indices.iter()) {
             if let Some(slot) = source.and_then(|source| glyphs.get_mut(source)) {
                 *slot = Some(glyph);
             }

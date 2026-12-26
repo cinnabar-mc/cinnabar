@@ -271,3 +271,36 @@ fn an_edit_label_reports_an_installed_default_face() {
         layout.carets("0/").stop(1).x_64
     );
 }
+
+#[test]
+fn a_measured_label_fitting_its_paint_rect_shapes_once() {
+    let font = fixture_font();
+    let metrics = TextMetrics::for_viewport([800, 600], DpiScale::new(1.0).unwrap(), Some(1));
+    let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+    let mut layouts = TextLayoutCache::new(4, 1 << 20);
+    let text = "00";
+    let extent = Measure {
+        layouts: &RefCell::new(&mut layouts),
+        font: &font,
+        metrics,
+        px,
+        translate: &|_| None,
+    }
+    .wrapped(text, 80.0);
+    let request = painted_label_request(
+        metrics,
+        text,
+        [0., 0., 80. * px, extent[1] as f32 * px],
+        &font,
+        1.,
+        &TextOptions::default(),
+        TextAlign::Center,
+        px,
+    );
+    let painted = layouts.layout(request).unwrap();
+    assert_eq!(layouts.built_layout_count(), 1);
+    let cold = TextLayoutCache::new(0, 0).layout(request).unwrap();
+    assert_eq!(painted.key(), cold.key());
+    assert_eq!(painted.glyphs(), cold.glyphs());
+    assert_eq!(painted.size_64(), cold.size_64());
+}

@@ -63,9 +63,9 @@ pub enum ChatHit {
     SettingsAction(launcher::menu::MenuAction),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 struct LinkGeneration {
-    passes: usize,
+    metrics: ui_engine::text_metrics::TextMetrics,
     scale: u32,
     origin: [u32; 2],
     font: assets::FontCatalogIdentity,
@@ -80,9 +80,13 @@ pub struct ChatScreen {
     pending_link: Option<String>,
     link_hits: Vec<(ChatHit, UiRect, String)>,
     link_generation: Option<LinkGeneration>,
+    link_annotations: Vec<ui::mod_presentation::ChatAction>,
+    link_labels: Vec<json_ui::DrawNode>,
+    rows: history::Rows,
     pub settings: ChatSettings,
     pub coordinates: ChatCoordinates,
     screen: CachedScreen,
+    paint: ui_engine::engine::RetainedPaint,
     /// Window-logical hit rects and their layout keys, from the last frame.
     hits: Vec<(ChatHit, UiRect, String)>,
     /// Message controls can own hover feedback without a native chat action.
@@ -135,7 +139,13 @@ impl ChatScreen {
         }
         self.open = true;
         let translate = frame.translate;
-        let mut data = chat_data(&input, &self.settings, translate);
+        let mut data = chat_data_with_history(
+            &input,
+            &self.settings,
+            translate,
+            &mut self.rows,
+            frame.language,
+        );
         crate::chat_coordinates::bind(self, &mut data, input.now_millis, &|key| {
             translate(key).map_or_else(|| key.to_owned(), |value| value.to_string())
         });
@@ -151,7 +161,12 @@ impl ChatScreen {
         let view = self.view_state(input.selected_suggestion);
         let revision = (input.first_message_id, input.messages.len());
         let anchors = if revision != self.history_revision {
-            history::anchors(self.screen.nodes(), self.scroll.as_ref(), self.from_bottom)
+            history::anchors(
+                self.screen.nodes(),
+                self.scroll.as_ref(),
+                self.from_bottom,
+                &view,
+            )
         } else {
             Vec::new()
         };
@@ -203,7 +218,7 @@ impl ChatScreen {
         };
         let screen = &mut self.screen;
         let data = Arc::new(data);
-        let drawn = engine.draw(art, frame, |env, root| {
+        let drawn = engine.draw_retained(&mut self.paint, false, art, frame, |env, root| {
             history::render(
                 screen,
                 CHAT_SCREEN,
@@ -251,16 +266,24 @@ impl ChatScreen {
         });
         if !self.settings.open && self.pending_link.is_none() {
             let generation = LinkGeneration {
-                passes: self.screen.passes,
+                metrics,
                 scale: drawn.scale.to_bits(),
                 origin: drawn.origin.map(f32::to_bits),
                 font: frame.font.identity(),
             };
-            if self.link_generation != Some(generation) || !input.annotations.is_empty() {
+            let labels = crate::chat_links::labels(self.screen.nodes(), &view);
+            if self.link_generation != Some(generation)
+                || self.link_annotations != input.annotations
+                || !labels.clone().eq(&self.link_labels)
+            {
+                self.link_labels.clear();
+                self.link_labels.extend(labels.cloned());
+                self.link_annotations.clear();
+                self.link_annotations.extend_from_slice(input.annotations);
                 self.links.clear();
                 self.link_hits.clear();
                 for (url, bounds, key) in crate::chat_links::hits(
-                    self.screen.nodes(),
+                    &self.link_labels,
                     &view,
                     metrics,
                     frame.font,
@@ -413,6 +436,8 @@ impl ChatScreen {
     /// Forget the open chat's scroll and hover once the screen closes.
     pub fn close(&mut self) {
         self.open = false;
+        self.paint.forget();
+        self.rows = history::Rows::default();
         self.history_bounds = None;
         self.settings.open = false;
         self.hits.clear();
@@ -422,6 +447,8 @@ impl ChatScreen {
         self.pending_link = None;
         self.link_hits.clear();
         self.link_generation = None;
+        self.link_annotations.clear();
+        self.link_labels.clear();
         self.pointer = None;
     }
 
@@ -566,13 +593,15 @@ impl ChatScreen {
     /// Drops link hits and pending extension events whose chat actions were withdrawn.
     pub fn forget_annotations(&mut self) {
         self.link_generation = None;
+        self.link_annotations.clear();
+        self.link_labels.clear();
         self.link_hits.clear();
         self.extension_events.clear();
     }
 
     /// The open chat's last laid-out draw nodes, in virtual px.
     pub fn nodes(&self) -> &[json_ui::DrawNode] {
-        self.screen.nodes()
+        self.screen.shown_nodes()
     }
 
     /// The open chat's hit rects from the last frame.
@@ -636,11 +665,28 @@ impl ChatScreen {
     }
 }
 
-/// What the chat controller binds, from the client's chat state.
+#[cfg(test)]
 fn chat_data(
     input: &ChatInput<'_>,
     settings: &ChatSettings,
     translate: &dyn Fn(&str) -> Option<Arc<str>>,
+) -> DataSource {
+    chat_data_with_history(
+        input,
+        settings,
+        translate,
+        &mut history::Rows::default(),
+        [0; 3],
+    )
+}
+
+/// The edit box and suggestions change independently of the message history.
+fn chat_data_with_history(
+    input: &ChatInput<'_>,
+    settings: &ChatSettings,
+    translate: &dyn Fn(&str) -> Option<Arc<str>>,
+    rows: &mut history::Rows,
+    language: [usize; 3],
 ) -> DataSource {
     let settings = &*settings.options;
     let mut data = DataSource::new();
@@ -680,32 +726,17 @@ fn chat_data(
         "#send_button_accessibility_text",
         text("accessibility.chat.tts.send", ""),
     );
-    let messages = input.messages;
-    let chat_text = crate::settings_chat::chat_text(settings);
-    let items = messages
-        .iter()
-        .enumerate()
-        .skip(messages.len().saturating_sub(MAX_MESSAGES))
-        .filter(|_| settings.value(SettingId::HideChat) == 0)
-        .map(|(index, line)| {
-            let text = original_chat_line(line, translate);
-            FactoryItem::new("chat_screen_messages", 0.0)
-                .named(format!(
-                    "{MESSAGE_ROW_PREFIX}{}",
-                    input.first_message_id + index as u64
-                ))
-                .value("#text", Scalar::Text(text.into_owned()))
-                .display_text(line.display_text.clone())
-                .var("chat_font_type", Value::from("default"))
-                .var("chat_font_scale_factor", Value::from(chat_text.font_scale))
-                .var("chat_line_spacing", Value::from(chat_text.line_spacing))
-                .var(
-                    "chat_background_opacity",
-                    Value::from(crate::settings_chat::background_opacity(settings)),
-                )
-        })
-        .collect();
-    data.set_factory("messages_factory", items);
+    rows.bind(
+        &mut data,
+        input,
+        settings.value(SettingId::HideChat) != 0,
+        (
+            crate::settings_chat::chat_text(settings),
+            crate::settings_chat::background_opacity(settings),
+            language,
+        ),
+        translate,
+    );
     let row = |text: &str, suggestion: bool| {
         CollectionItem::default()
             .with(

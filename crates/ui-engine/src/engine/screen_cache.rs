@@ -22,7 +22,7 @@ pub struct ScreenKey<'a> {
     pub catalog: &'a Arc<Catalog>,
     pub context: &'a Context,
     pub data: &'a DataSource,
-    /// Only its scroll offsets key the layout.
+    /// Only scroll, drag and tracked pointer positions affect gated layout.
     pub view: &'a ViewState,
     pub root: [f64; 2],
     pub px: f32,
@@ -52,7 +52,7 @@ impl Entry {
             && self.layout == LayoutCacheKey::from_dpi(key.root, key.px, key.dpi_scale)
             && self.text == key.text
             && self.texture_metadata == key.texture_metadata
-            && self.view.same_layout(key.view)
+            && self.render.same_layout(&self.view, key.view)
             && self.context == *key.context
             && self.data == *key.data
     }

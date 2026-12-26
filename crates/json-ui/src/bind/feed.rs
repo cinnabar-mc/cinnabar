@@ -117,9 +117,12 @@ type Creations<'c> = BTreeMap<&'c ControlRef, Option<Creation>>;
 
 impl<'a> Binder<'a> {
     /// The items a screen fed to this control's named factory.
-    pub(super) fn feed(&self, control: &ResolvedControl) -> Option<&'a [FactoryItem]> {
+    pub(super) fn feed(
+        &self,
+        control: &ResolvedControl,
+    ) -> Option<&'a SharedCollection<FactoryItem>> {
         let name = control.factory.as_ref()?.name.as_deref()?;
-        self.data.factories.get(name).map(AsRef::as_ref)
+        self.data.factories.get(name)
     }
 
     /// One control per fed item, oldest first: a `control_name` template as
@@ -129,12 +132,12 @@ impl<'a> Binder<'a> {
     pub(super) fn expand_feed(
         &mut self,
         control: &ResolvedControl,
-        items: &[FactoryItem],
+        items: &SharedCollection<FactoryItem>,
         scope: &Scope,
     ) -> Vec<Node> {
         let mut nodes = Vec::new();
         let mut siblings = crate::layout::SiblingKeys::default();
-        for item in items {
+        for item in (0..items.len()).filter_map(|index| items.get(index)) {
             if !self.can_create() {
                 break;
             }
