@@ -42,126 +42,28 @@ fn setup_test_app() -> App {
 }
 
 #[test]
-fn physical_mouse_arrival_overrules_gameplay_touch_in_same_frame() {
-    let mut app = setup_test_app();
-    // Simulate initial touch mode with 0 devices
-    app.world_mut()
-        .resource_mut::<DetectedGameplayInputMode>()
-        .0 = InputMode::Touch;
-    app.world_mut()
-        .resource_mut::<EffectiveGameplayInputMode>()
-        .0 = InputMode::Touch;
-
-    // In the same frame: mouse arrives AND a gameplay touch start is registered
+fn gameplay_touch_wins_over_same_frame_mouse_arrival() {
+    let mut app = scheduled_arbitration_app(0, 0);
     app.world_mut()
         .resource_mut::<ConnectedPhysicalDevices>()
         .mice = 1;
-    app.world_mut().write_message(TouchInput {
-        phase: TouchPhase::Started,
-        position: Vec2::new(100.0, 100.0),
-        force: None,
-        id: 1,
-        window: bevy::ecs::entity::Entity::PLACEHOLDER,
-    });
-
-    app.world_mut()
-        .run_system_once(arbitrate_gameplay_input_mode)
-        .unwrap();
-
-    let effective = app.world().resource::<EffectiveGameplayInputMode>().0;
+    app.world_mut().write_message(gameplay_touch_start(1));
+    app.update();
     assert_eq!(
-        effective,
-        InputMode::KeyboardMouse,
-        "Physical mouse connection must take precedence over simultaneous gameplay touch"
+        app.world().resource::<EffectiveGameplayInputMode>().0,
+        InputMode::Touch
     );
 }
 
 #[test]
-fn physical_keyboard_key_overrules_gameplay_touch_in_same_frame() {
-    let mut app = setup_test_app();
-    app.world_mut()
-        .resource_mut::<ConnectedPhysicalDevices>()
-        .keyboards = 1;
-    app.world_mut()
-        .resource_mut::<DetectedGameplayInputMode>()
-        .0 = InputMode::Touch;
-    app.world_mut()
-        .resource_mut::<EffectiveGameplayInputMode>()
-        .0 = InputMode::Touch;
-
-    // First frame settles previous counts
-    app.world_mut()
-        .run_system_once(arbitrate_gameplay_input_mode)
-        .unwrap();
-    // Reset to Touch to test same-frame activity priority
-    app.world_mut()
-        .resource_mut::<EffectiveGameplayInputMode>()
-        .0 = InputMode::Touch;
-
-    // In the same frame: physical key pressed AND gameplay touch started
-    app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::KeyW);
-    app.world_mut().write_message(TouchInput {
-        phase: TouchPhase::Started,
-        position: Vec2::new(100.0, 100.0),
-        force: None,
-        id: 2,
-        window: bevy::ecs::entity::Entity::PLACEHOLDER,
-    });
-
-    app.world_mut()
-        .run_system_once(arbitrate_gameplay_input_mode)
-        .unwrap();
-
-    let effective = app.world().resource::<EffectiveGameplayInputMode>().0;
-    assert_eq!(
-        effective,
-        InputMode::KeyboardMouse,
-        "Physical key press must take precedence over simultaneous gameplay touch"
-    );
-}
-
-#[test]
-fn physical_mouse_motion_overrules_gameplay_touch_in_same_frame() {
-    let mut app = setup_test_app();
-    app.world_mut()
-        .resource_mut::<ConnectedPhysicalDevices>()
-        .mice = 1;
-    app.world_mut()
-        .resource_mut::<DetectedGameplayInputMode>()
-        .0 = InputMode::Touch;
-    app.world_mut()
-        .resource_mut::<EffectiveGameplayInputMode>()
-        .0 = InputMode::Touch;
-
-    // Settle device count
-    app.world_mut()
-        .run_system_once(arbitrate_gameplay_input_mode)
-        .unwrap();
-    app.world_mut()
-        .resource_mut::<EffectiveGameplayInputMode>()
-        .0 = InputMode::Touch;
-
-    // Platform mouse movement + touch start in same frame
+fn gameplay_touch_wins_over_same_frame_mouse_motion() {
+    let mut app = scheduled_arbitration_app(1, 0);
     app.insert_resource(PlatformMouseActivity(true));
-    app.world_mut().write_message(TouchInput {
-        phase: TouchPhase::Started,
-        position: Vec2::new(100.0, 100.0),
-        force: None,
-        id: 3,
-        window: bevy::ecs::entity::Entity::PLACEHOLDER,
-    });
-
-    app.world_mut()
-        .run_system_once(arbitrate_gameplay_input_mode)
-        .unwrap();
-
-    let effective = app.world().resource::<EffectiveGameplayInputMode>().0;
+    app.world_mut().write_message(gameplay_touch_start(3));
+    app.update();
     assert_eq!(
-        effective,
-        InputMode::KeyboardMouse,
-        "Physical mouse motion must take precedence over simultaneous gameplay touch"
+        app.world().resource::<EffectiveGameplayInputMode>().0,
+        InputMode::Touch
     );
 }
 
@@ -245,7 +147,7 @@ fn touch_claimed_by_ui_touch_starts_never_switches_mode() {
 }
 
 #[test]
-fn gameplay_touch_switches_to_touch_when_no_higher_priority_physical_input() {
+fn gameplay_touch_switches_to_touch_with_a_mouse_connected() {
     let mut app = setup_test_app();
     let sys_id = app.register_system(arbitrate_gameplay_input_mode);
 
@@ -271,11 +173,9 @@ fn gameplay_touch_switches_to_touch_when_no_higher_priority_physical_input() {
 
     app.world_mut().run_system(sys_id).unwrap();
 
-    let effective = app.world().resource::<EffectiveGameplayInputMode>().0;
     assert_eq!(
-        effective,
-        InputMode::Touch,
-        "Valid gameplay touch when no higher priority physical input exists must switch to Touch"
+        app.world().resource::<EffectiveGameplayInputMode>().0,
+        InputMode::Touch
     );
 }
 
@@ -314,6 +214,7 @@ fn platform_mouse_input_survives_bevy_input_systems() {
     assert!(app.world().resource::<PlatformMouseActivity>().0);
 }
 
+/// Starts a finger at a fixed point in the window.
 fn gameplay_touch_start(id: u64) -> TouchInput {
     TouchInput {
         phase: TouchPhase::Started,
@@ -321,6 +222,14 @@ fn gameplay_touch_start(id: u64) -> TouchInput {
         force: None,
         id,
         window: bevy::ecs::entity::Entity::PLACEHOLDER,
+    }
+}
+
+/// Lifts the finger at its starting point.
+fn gameplay_touch_end(id: u64) -> TouchInput {
+    TouchInput {
+        phase: TouchPhase::Ended,
+        ..gameplay_touch_start(id)
     }
 }
 
@@ -338,25 +247,24 @@ fn scheduled_arbitration_app(mice: u32, keyboards: u32) -> App {
     app
 }
 
-/// A touch start that loses to a same-frame key press is consumed, so it cannot switch back to
-/// Touch on the next frame.
 #[test]
-fn touch_start_losing_to_physical_input_does_not_switch_later() {
+fn gameplay_tap_wins_over_a_same_frame_key_press_but_not_a_later_one() {
     let mut app = scheduled_arbitration_app(0, 1);
 
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyW);
     app.world_mut().write_message(gameplay_touch_start(4));
+    app.world_mut().write_message(gameplay_touch_end(4));
     app.update();
     assert_eq!(
         app.world().resource::<EffectiveGameplayInputMode>().0,
-        InputMode::KeyboardMouse
+        InputMode::Touch
     );
 
-    app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .clear();
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.clear();
+    keys.press(KeyCode::KeyD);
     app.update();
     assert_eq!(
         app.world().resource::<EffectiveGameplayInputMode>().0,
@@ -509,6 +417,8 @@ fn hybrid_input_app_in_touch_mode() -> App {
         InputMode::KeyboardMouse
     );
     app.world_mut().write_message(gameplay_touch_start(20));
+    app.update();
+    app.world_mut().write_message(gameplay_touch_end(20));
     app.update();
     assert_eq!(
         app.world().resource::<EffectiveGameplayInputMode>().0,
@@ -672,6 +582,125 @@ fn expect_mode(app: &mut App, mode: InputMode) {
     );
 }
 
+/// The release frame still belongs to touch.
+fn lift_gameplay_finger(app: &mut App, id: u64) {
+    app.world_mut().write_message(gameplay_touch_end(id));
+    expect_mode(app, InputMode::Touch);
+}
+
+#[test]
+fn held_gameplay_finger_keeps_its_control_through_gamepad_and_mouse_input() {
+    let (mut app, _) = mobile_app(false);
+    let pad = app.world_mut().spawn(Gamepad::default()).id();
+    expect_mode(&mut app, InputMode::GamePad);
+    let stick = |value| {
+        RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+            pad,
+            GamepadAxis::LeftStickX,
+            value,
+        ))
+    };
+    app.world_mut().write_message(gameplay_touch_start(1));
+    app.world_mut()
+        .resource_mut::<SemanticTouchTargets>()
+        .set(1, semantic_input::touch::JUMP);
+    expect_mode(&mut app, InputMode::Touch);
+
+    app.world_mut()
+        .write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+            pad,
+            GamepadButton::South,
+            1.0,
+        )));
+    expect_mode(&mut app, InputMode::Touch);
+    app.world_mut().write_message(stick(0.9));
+    expect_mode(&mut app, InputMode::Touch);
+    app.world_mut()
+        .write_message(MouseMotion { delta: Vec2::X });
+    expect_mode(&mut app, InputMode::Touch);
+    assert_eq!(
+        app.world().resource::<SemanticTouchTargets>().target(1),
+        Some(semantic_input::touch::JUMP)
+    );
+
+    app.world_mut().write_message(stick(0.5));
+    lift_gameplay_finger(&mut app, 1);
+    assert_eq!(
+        app.world().resource::<SemanticTouchTargets>().target(1),
+        None
+    );
+    expect_mode(&mut app, InputMode::Touch);
+    app.world_mut().write_message(stick(0.8));
+    expect_mode(&mut app, InputMode::GamePad);
+}
+
+#[test]
+fn mouse_can_take_over_only_after_the_last_gameplay_finger_lifts() {
+    let (mut app, _) = mobile_app(false);
+    let motion = MouseMotion { delta: Vec2::X };
+    app.world_mut().write_message(motion);
+    expect_mode(&mut app, InputMode::KeyboardMouse);
+    app.world_mut().write_message(gameplay_touch_start(1));
+    app.world_mut().write_message(gameplay_touch_start(2));
+    app.world_mut().write_message(motion);
+    expect_mode(&mut app, InputMode::Touch);
+    lift_gameplay_finger(&mut app, 1);
+    app.world_mut().write_message(motion);
+    expect_mode(&mut app, InputMode::Touch);
+    app.world_mut().write_message(motion);
+    lift_gameplay_finger(&mut app, 2);
+    app.world_mut().write_message(motion);
+    expect_mode(&mut app, InputMode::KeyboardMouse);
+}
+
+#[test]
+fn ui_finger_never_blocks_gamepad_or_mouse_after_the_start_claim_expires() {
+    let (mut app, _) = mobile_app(false);
+    app.world_mut().resource_mut::<UiTouchStarts>().0.push(1);
+    app.world_mut().write_message(gameplay_touch_start(1));
+    expect_mode(&mut app, InputMode::Touch);
+    app.world_mut().resource_mut::<UiTouchStarts>().0.clear();
+
+    app.world_mut().spawn(Gamepad::default());
+    expect_mode(&mut app, InputMode::GamePad);
+    app.world_mut()
+        .write_message(MouseMotion { delta: Vec2::X });
+    expect_mode(&mut app, InputMode::KeyboardMouse);
+    app.world_mut().write_message(gameplay_touch_end(1));
+    expect_mode(&mut app, InputMode::KeyboardMouse);
+}
+
+#[test]
+fn cancelled_gameplay_finger_does_not_block_mouse_motion() {
+    let (mut app, _) = mobile_app(false);
+    app.world_mut().write_message(gameplay_touch_start(1));
+    expect_mode(&mut app, InputMode::Touch);
+    app.world_mut().write_message(TouchInput {
+        phase: TouchPhase::Canceled,
+        ..gameplay_touch_start(1)
+    });
+    app.world_mut()
+        .write_message(MouseMotion { delta: Vec2::X });
+    expect_mode(&mut app, InputMode::KeyboardMouse);
+}
+
+#[test]
+fn closing_a_menu_does_not_reclaim_a_previous_gameplay_finger() {
+    let (mut app, _) = mobile_app(false);
+    app.world_mut().write_message(gameplay_touch_start(1));
+    expect_mode(&mut app, InputMode::Touch);
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .set_visible(true);
+    app.world_mut().spawn(Gamepad::default());
+    expect_mode(&mut app, InputMode::GamePad);
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .set_visible(false);
+    app.world_mut().write_message(gameplay_touch_end(1));
+    expect_mode(&mut app, InputMode::GamePad);
+}
+
 /// A paired controller yields to touch and can be used again without reconnecting.
 #[test]
 fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {
@@ -702,9 +731,10 @@ fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {
         app.world_mut().resource_mut::<UiTouchStarts>().0.push(30);
         app.world_mut().write_message(gameplay_touch_start(30));
         expect_mode(&mut app, InputMode::GamePad);
+        app.world_mut().resource_mut::<UiTouchStarts>().0.clear();
         app.world_mut().write_message(gameplay_touch_start(31));
         expect_mode(&mut app, InputMode::Touch);
-        expect_mode(&mut app, InputMode::Touch);
+        lift_gameplay_finger(&mut app, 31);
 
         let jump = |value| {
             RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
@@ -731,11 +761,13 @@ fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {
         );
         app.world_mut().write_message(jump(0.0));
         expect_mode(&mut app, InputMode::Touch);
+        lift_gameplay_finger(&mut app, 32);
         app.world_mut().write_message(jump(1.0));
         app.world_mut().write_message(gameplay_touch_start(36));
         expect_mode(&mut app, InputMode::Touch);
         app.world_mut().write_message(jump(0.0));
         expect_mode(&mut app, InputMode::Touch);
+        lift_gameplay_finger(&mut app, 36);
 
         for (id, axis) in [
             (33, GamepadAxis::LeftStickX),
@@ -749,6 +781,7 @@ fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {
             expect_mode(&mut app, InputMode::GamePad);
             app.world_mut().write_message(gameplay_touch_start(id));
             expect_mode(&mut app, InputMode::Touch);
+            lift_gameplay_finger(&mut app, id);
             app.world_mut().write_message(stick(0.0));
             expect_mode(&mut app, InputMode::Touch);
         }
@@ -762,6 +795,7 @@ fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {
         expect_mode(&mut app, InputMode::GamePad);
         app.world_mut().write_message(gameplay_touch_start(35));
         expect_mode(&mut app, InputMode::Touch);
+        lift_gameplay_finger(&mut app, 35);
         app.world_mut()
             .write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
                 pad,
@@ -801,6 +835,7 @@ fn physical_keys_and_relative_motion_hide_android_and_ios_touch_controls() {
             expect_mode(&mut app, InputMode::KeyboardMouse);
             app.world_mut().write_message(gameplay_touch_start(40));
             expect_mode(&mut app, InputMode::Touch);
+            lift_gameplay_finger(&mut app, 40);
         }
         let key = key_press(window, KeyCode::KeyW);
         app.world_mut().write_message(key.clone());
@@ -810,6 +845,7 @@ fn physical_keys_and_relative_motion_hide_android_and_ios_touch_controls() {
         expect_mode(&mut app, InputMode::KeyboardMouse);
         app.world_mut().write_message(gameplay_touch_start(41));
         expect_mode(&mut app, InputMode::Touch);
+        lift_gameplay_finger(&mut app, 41);
         app.world_mut()
             .write_message(MouseMotion { delta: Vec2::X });
         expect_mode(&mut app, InputMode::KeyboardMouse);

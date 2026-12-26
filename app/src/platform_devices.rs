@@ -3,6 +3,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::{
     app::App,
+    ecs::system::SystemParam,
     input::{
         ButtonInput, InputSystems,
         gamepad::{Gamepad, GamepadAxis, GamepadButton, GamepadEvent},
@@ -114,6 +115,42 @@ fn gamepad_used(pads: &Query<Ref<Gamepad>>, events: &mut MessageReader<GamepadEv
     used
 }
 
+/// UI claims last one frame, so remember which fingers began in gameplay until they lift.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(SystemParam)]
+pub(crate) struct GameplayTouches<'w, 's> {
+    input: MessageReader<'w, 's, TouchInput>,
+    claimed: Option<Res<'w, crate::ui_runtime::touch_pointer::UiTouchStarts>>,
+    held: Local<'s, std::collections::HashSet<u64>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl GameplayTouches<'_, '_> {
+    /// A release counts for its final frame. Cancellation and loss of gameplay ownership do not.
+    fn active(&mut self, gameplay_active: bool) -> bool {
+        if !gameplay_active {
+            self.input.clear();
+            self.held.clear();
+            return false;
+        }
+        let claimed: &[u64] = self.claimed.as_deref().map_or(&[], |starts| &starts.0);
+        let mut released = false;
+        for touch in self.input.read() {
+            match touch.phase {
+                TouchPhase::Started if !claimed.contains(&touch.id) => {
+                    self.held.insert(touch.id);
+                }
+                TouchPhase::Ended => released |= self.held.remove(&touch.id),
+                TouchPhase::Started | TouchPhase::Canceled => {
+                    self.held.remove(&touch.id);
+                }
+                TouchPhase::Moved => {}
+            }
+        }
+        released || !self.held.is_empty()
+    }
+}
+
 /// Switches on physical input or an unclaimed gameplay touch, keeping the mode on idle frames.
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
@@ -125,8 +162,7 @@ pub(crate) fn arbitrate_gameplay_input_mode(
     windows: Query<&Window, With<PrimaryWindow>>,
     pads: Query<Ref<Gamepad>>,
     mut pad_events: MessageReader<GamepadEvent>,
-    mut touch_input: MessageReader<TouchInput>,
-    claimed_touches: Option<Res<crate::ui_runtime::touch_pointer::UiTouchStarts>>,
+    mut touches: GameplayTouches,
     player: Option<Res<client_state::PlayerRuntime>>,
     ui: Option<Res<UiRuntimeResource>>,
     menu: Option<Res<MenuRuntime>>,
@@ -138,7 +174,8 @@ pub(crate) fn arbitrate_gameplay_input_mode(
     // iOS forwards hardware events without Android's device counts.
     let mouse_active = mouse_activity.is_some_and(|activity| activity.0)
         && devices.as_ref().is_none_or(|devices| devices.mice > 0);
-    let typed_backspace = devices.is_none() && windows.single().is_ok_and(|w| w.ime_enabled);
+    let window = windows.single().ok();
+    let typed_backspace = devices.is_none() && window.is_some_and(|w| w.ime_enabled);
     let keyboard_active = devices.as_ref().is_none_or(|devices| devices.keyboards > 0)
         && keys.as_ref().is_some_and(|keys| {
             keys.get_just_pressed()
@@ -156,10 +193,7 @@ pub(crate) fn arbitrate_gameplay_input_mode(
     prev_counts.mice = devices.mice;
     prev_counts.keyboards = devices.keyboards;
 
-    // Touch starts are read every frame, so a start that loses this frame's arbitration cannot
-    // switch modes on a later one.
-    // Evaluate live UI and menu visibility directly so arbitration never suffers
-    // from single-frame lag compared to the Update-phase ScreenFocus publication.
+    // ScreenFocus is published later in Update, so prefer live screen state.
     let gameplay_active = match (player.as_deref(), ui.as_deref(), menu.as_deref()) {
         (Some(player), Some(ui_res), menu_res) => {
             let absorbed = client_shell::screen_policy::absorbs_input(
@@ -168,35 +202,24 @@ pub(crate) fn arbitrate_gameplay_input_mode(
                 menu_res,
                 presentation.as_deref().map(|p| &*p.0),
             );
-            !absorbed
-                && !ui_res.ui_focused(player)
-                && !menu_res.is_some_and(MenuRuntime::is_visible)
+            !absorbed && !ui_res.ui_focused(player)
         }
         _ => screen_focus
             .as_ref()
             .is_none_or(|focus| !focus.absorbs_input && !focus.menu_visible && !focus.ui_focused),
     };
 
-    let mut gameplay_touch_started = false;
-    for touch in touch_input.read() {
-        if touch.phase == TouchPhase::Started {
-            let is_ui_touch = claimed_touches
-                .as_ref()
-                .is_some_and(|claimed| claimed.0.contains(&touch.id));
-            if !is_ui_touch && gameplay_active {
-                gameplay_touch_started = true;
-            }
-        }
-    }
+    let gameplay_active = gameplay_active
+        && !menu.as_deref().is_some_and(MenuRuntime::is_visible)
+        && window.is_none_or(|window| window.focused);
 
-    // A new gameplay touch wins over a pad event in the same frame.
-    let target_mode = if gamepad_active && !gameplay_touch_started {
+    let target_mode = if touches.active(gameplay_active) {
+        InputMode::Touch
+    } else if gamepad_active {
         InputMode::GamePad
     } else if mouse_active || keyboard_active || mice_arrived || keyboards_arrived {
         InputMode::KeyboardMouse
-    } else if gameplay_touch_started
-        || (effective.0 == InputMode::KeyboardMouse && disconnected_all_devices)
-    {
+    } else if effective.0 == InputMode::KeyboardMouse && disconnected_all_devices {
         InputMode::Touch
     } else if effective.0 == InputMode::GamePad && pads.is_empty() {
         if all_disconnected {
