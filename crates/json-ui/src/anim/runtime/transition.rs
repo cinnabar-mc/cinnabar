@@ -164,12 +164,13 @@ impl Animator {
         self.without_destroyed_hits(drawn)
     }
 
-    /// Samples motion for initial hit-testing. Paint uses the same readiness for these movers
-    /// until `finish_hit_sample`, even if later texture requests complete in this paint.
+    /// Samples motion for initial hit-testing with the same clocks as paint. Paint uses the same
+    /// readiness for these movers until `finish_hit_sample`, even if later texture requests complete.
     pub fn sample_hits(
         &mut self,
         hits: &Arc<[HitRegion]>,
         now: f64,
+        clocks: Option<&BTreeMap<String, f64>>,
         textures: &dyn TextureSource,
     ) -> Arc<[HitRegion]> {
         let drawn = place_hits(hits, |mover| {
@@ -177,7 +178,7 @@ impl Animator {
                 return Written::default();
             }
             let mut waiting = self.hit_render_waits.contains(&mover.key);
-            let written = self.sample_when(mover, now, None, || {
+            let written = self.sample_when(mover, now, clocks, || {
                 waiting |= !artwork_loaded(mover, Some(textures));
                 !waiting
             });

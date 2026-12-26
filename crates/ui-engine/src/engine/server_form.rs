@@ -328,7 +328,7 @@ impl FormEngine {
                 .animator
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
-                .sample_hits(&geometry.hits, now, env.textures);
+                .sample_hits(&geometry.hits, now, prepare.clocks, env.textures);
             let viewport = geometry.report.viewport;
             drop(geometry);
             let mut initial = view.clone();

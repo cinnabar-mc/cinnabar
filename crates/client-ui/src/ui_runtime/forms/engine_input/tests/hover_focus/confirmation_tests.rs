@@ -48,8 +48,17 @@ fn respond(
 }
 
 fn backdrop_presentation(size: [&str; 2], dismiss: &str) -> UiPresentationRuntime {
+    restyled_backdrop_presentation(size, dismiss, |_| {})
+}
+
+fn restyled_backdrop_presentation(
+    size: [&str; 2],
+    dismiss: &str,
+    restyle_menu: impl FnOnce(&mut Value),
+) -> UiPresentationRuntime {
     restyled_highlight_presentation(|pack| {
         pack["focus_button"]["button_mappings"] = json!([confirm_mapping()]);
+        restyle_menu(pack);
         let menu = pack["main_screen_content"].take();
         pack["main_screen_content"] = json!({
             "type": "panel", "size": ["100%", "100%"],
@@ -68,6 +77,104 @@ fn backdrop_presentation(size: [&str; 2], dismiss: &str) -> UiPresentationRuntim
             ]
         });
     })
+}
+
+#[test]
+fn action_menu_replaces_backdrop_focus_when_sliding_choices_arrive() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let cursor = UiPoint::new(1.0, 1.0).unwrap();
+    let mut presentation =
+        restyled_backdrop_presentation(["90%", "90%"], "button.menu_exit", slide_menu);
+    presentation.set_form_pointer(Some(cursor));
+    for now in [0.0, 1.1] {
+        presentation.set_menu_seconds(now);
+        pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+        let frame = presentation.form_engine_frame(identity).unwrap();
+        let first = frame.hits.iter().find(|hit| hit.name == "first").unwrap();
+        let [w, h] = frame.report.viewport;
+        assert_eq!(
+            super::super::super::engine_focus::visible(first, Rect::new(0.0, 0.0, w, h)),
+            now > 1.0
+        );
+        let enter = (now > 1.0).then_some(KeyboardKey::Enter);
+        let sent = respond(&mut runtime, frame, cursor, vec![], enter, now);
+        if enter.is_some() {
+            assert_eq!(
+                sent,
+                [protocol::modal_form_submit_response(
+                    identity.form_id,
+                    protocol::ModalFormResponseSelection::ButtonIndex(0),
+                )]
+            );
+        } else {
+            assert!(sent.is_empty());
+        }
+    }
+}
+
+#[test]
+fn action_menu_gamepad_can_confirm_after_a_touch_leaves_its_cursor_behind() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let cursor = UiPoint::new(1.0, 1.0).unwrap();
+    let mut presentation = restyled_highlight_presentation(|pack| {
+        pack["focus_button"]["button_mappings"] = json!([confirm_mapping()]);
+        pack["focus_button"]["focus_wrap_enabled"] = json!(false);
+    });
+    presentation.set_form_pointer(Some(cursor));
+    pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    let frame = presentation.form_engine_frame(identity).unwrap();
+    assert!(hit_test(&frame.hits, frame.to_virtual(cursor)).is_none());
+    let step = |runtime: &mut UiRuntime, now, pointer_edges, key: Option<KeyboardKey>| {
+        drive(
+            runtime,
+            frame,
+            EngineInput {
+                cursor: Some(cursor),
+                keys: &[],
+                pointer: PointerButtons::default(),
+                touch: true,
+                pointer_edges,
+                wheel: Vec::new(),
+                typed: key.into_iter().map(|key| (key, None, false)).collect(),
+                press_shortcuts: Vec::new(),
+                menu_cancel: None,
+                now,
+                animator: None,
+            },
+        );
+    };
+    runtime.set_input_mode(semantic_input::InputMode::Touch);
+    step(&mut runtime, 0.0, vec![true, false], None);
+    assert!(runtime.server_forms().engine().view.focused.is_none());
+    runtime.set_input_mode(semantic_input::InputMode::GamePad);
+    step(&mut runtime, 0.1, vec![], Some(KeyboardKey::ArrowUp));
+    let first = frame.hits.iter().find(|hit| hit.name == "first").unwrap();
+    assert_eq!(
+        runtime.server_forms().engine().view.focused.as_ref(),
+        Some(&first.key)
+    );
+    step(&mut runtime, 0.2, vec![], Some(KeyboardKey::Enter));
+    let mut sent = Vec::new();
+    crate::ui_runtime::flush_form_response(
+        &mut runtime,
+        |_| false,
+        |packet| {
+            sent.push(packet);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sent,
+        [protocol::modal_form_submit_response(
+            identity.form_id,
+            protocol::ModalFormResponseSelection::ButtonIndex(0),
+        )]
+    );
 }
 
 #[test]
@@ -208,18 +315,7 @@ fn action_menu_animated_clip_outside_the_viewport_cannot_confirm() {
     let identity = runtime.server_forms().active().unwrap().identity;
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
     let mut presentation = restyled_highlight_presentation(|pack| {
-        let menu = &mut pack["main_screen_content"];
-        menu["clips_children"] = json!(true);
-        menu["anchor_from"] = json!("top_left");
-        menu["anchor_to"] = json!("top_left");
-        menu["use_anchored_offset"] = json!(true);
-        menu["property_bag"] = json!({
-            "#anchored_offset_value_x": 0.5, "#anchored_offset_value_y": 0.5
-        });
-        menu["offset"] = json!("@server_form.entrance");
-        pack["entrance"] = json!({
-            "anim_type": "offset", "from": [2000, "50%"], "to": ["50%", "50%"], "duration": 1
-        });
+        slide_menu(pack);
         pack["focus_button"]["button_mappings"] = json!([confirm_mapping()]);
     });
     for (now, visible) in [(0.0, false), (1.1, true)] {
@@ -268,4 +364,19 @@ fn action_menu_animated_clip_outside_the_viewport_cannot_confirm() {
             assert!(!runtime.server_forms().handoff_pending());
         }
     }
+}
+
+fn slide_menu(pack: &mut Value) {
+    let menu = &mut pack["main_screen_content"];
+    menu["clips_children"] = json!(true);
+    menu["anchor_from"] = json!("top_left");
+    menu["anchor_to"] = json!("top_left");
+    menu["use_anchored_offset"] = json!(true);
+    menu["property_bag"] = json!({
+        "#anchored_offset_value_x": 0.5, "#anchored_offset_value_y": 0.5
+    });
+    menu["offset"] = json!("@server_form.entrance");
+    pack["entrance"] = json!({
+        "anim_type": "offset", "from": [2000, "50%"], "to": ["50%", "50%"], "duration": 1
+    });
 }

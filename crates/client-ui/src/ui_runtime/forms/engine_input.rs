@@ -134,13 +134,8 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
             })
     });
     let frame = survivors.as_ref().unwrap_or(frame);
-    let menu_mode = engine_focus::is_action_menu(&entry.model).then(|| {
-        if input.touch {
-            InputMode::Touch
-        } else {
-            engine_mode(runtime.input_mode())
-        }
-    });
+    let menu_mode =
+        engine_focus::is_action_menu(&entry.model).then(|| engine_mode(runtime.input_mode()));
     let engine = runtime.server_forms_mut().engine_mut();
     let dispatched = dispatch_frame(engine, frame, input, menu_mode);
     let Some(entry) = runtime
@@ -202,9 +197,21 @@ fn dispatch_frame(
 ) -> DispatchedInput {
     let [width, height] = frame.report.viewport;
     let viewport = Rect::new(0.0, 0.0, width, height);
+    let primary_active = input.pointer.pressed
+        || input.pointer.released
+        || input.pointer.held
+        || !input.pointer_edges.is_empty();
+    let menu_mode = menu_mode.map(|mode| {
+        if input.touch && primary_active {
+            InputMode::Touch
+        } else {
+            mode
+        }
+    });
     let action_focus = menu_mode.is_some_and(|mode| mode != InputMode::Touch);
     let point = input
         .cursor
+        .filter(|_| !(input.touch && menu_mode == Some(InputMode::Gamepad)))
         .map(|cursor| frame.to_virtual(cursor))
         .filter(|&point| !action_focus || point_in_viewport(point, frame.report.viewport));
     let control = is_chat_edit_shortcut(input.keys);
@@ -212,11 +219,7 @@ fn dispatch_frame(
     let delta = (input.now - engine.clock).max(0.0);
     engine.clock = input.now;
     let mut changed = engine.dispatcher.tick(&frame.hits, &mut engine.view, delta);
-    let pointer_acted = input.pointer.pressed
-        || input.pointer.released
-        || input.pointer.held
-        || !input.pointer_edges.is_empty()
-        || !input.wheel.is_empty();
+    let pointer_acted = primary_active || !input.wheel.is_empty();
     changed |= pointer_acted || !input.typed.is_empty();
     if let Some(rested) = engine.keyboard_hover
         && (pointer_acted || pointer_moved(rested, point))
