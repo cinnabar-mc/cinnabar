@@ -126,6 +126,7 @@ pub struct EngineStats {
 }
 
 struct Voice {
+    captured: bool,
     shared: Arc<VoiceShared>,
     name: Arc<str>,
     category: AudioCategory,
@@ -171,6 +172,7 @@ fn priority(category: AudioCategory) -> u8 {
 pub struct AudioEngine {
     bank: Option<SoundBank>,
     voices: Vec<Voice>,
+    pub(super) capturing: bool,
     staged: Vec<VoiceSource>,
     queue: Vec<SoundRequest>,
     loops: HashMap<&'static str, LoopSpec>,
@@ -197,6 +199,7 @@ impl AudioEngine {
         Self {
             bank,
             voices: Vec::new(),
+            capturing: false,
             staged: Vec::new(),
             queue: Vec::new(),
             loops: HashMap::new(),
@@ -428,7 +431,8 @@ impl AudioEngine {
         filter: Option<impl FnMut(&[SoundEvent]) -> Option<Vec<bool>>>,
     ) -> Vec<VoiceSource> {
         self.staged.retain(|source| !source.cancelled());
-        self.voices.retain(|voice| !voice.shared.finished());
+        self.voices
+            .retain(|voice| (self.capturing || !voice.captured) && !voice.shared.finished());
         self.clock += f64::from(dt.max(0.0));
         let mut started = Vec::new();
         self.resume_decoded(&mut started, listener, settings);
@@ -614,6 +618,33 @@ impl AudioEngine {
         self.start_rolled(request, listener, settings, managed, roll)
     }
 
+    fn reserve_voice(&mut self, priority: u8, gain: f32) -> bool {
+        // A stalled device may never pull a cancellation. Keep its slot reserved on
+        // that device while allowing the recording mixer to use the freed capacity.
+        let candidates =
+            self.voices.iter().enumerate().filter(|(_, voice)| {
+                !self.capturing || voice.captured || !voice.shared.cancelled()
+            });
+        if self.capturing && candidates.clone().count() < MAX_VOICES {
+            return true;
+        }
+        let Some((index, victim)) = candidates.min_by(|(_, a), (_, b)| {
+            (a.priority, a.gain)
+                .partial_cmp(&(b.priority, b.gain))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) else {
+            return false;
+        };
+        if (priority, gain) > (victim.priority, victim.gain) {
+            victim.shared.cancel();
+            if !self.capturing || victim.captured {
+                self.voices.swap_remove(index);
+            }
+            return true;
+        }
+        false
+    }
+
     fn start_rolled(
         &mut self,
         request: &SoundRequest,
@@ -720,29 +751,9 @@ impl AudioEngine {
         };
         let new_priority = priority(category);
         let new_gain = settings.effective(category) * volume * distance_gain;
-        if self.voices.len() >= MAX_VOICES {
-            let victim = self
-                .voices
-                .iter()
-                .enumerate()
-                .min_by(|(_, a), (_, b)| {
-                    (a.priority, a.gain)
-                        .partial_cmp(&(b.priority, b.gain))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(index, voice)| (index, voice.priority, voice.gain));
-            match victim {
-                Some((index, victim_priority, victim_gain))
-                    if (new_priority, new_gain) > (victim_priority, victim_gain) =>
-                {
-                    self.voices[index].shared.cancel();
-                    self.voices.swap_remove(index);
-                }
-                _ => {
-                    self.stats.voice_limit += 1;
-                    return None;
-                }
-            }
+        if self.voices.len() >= MAX_VOICES && !self.reserve_voice(new_priority, new_gain) {
+            self.stats.voice_limit += 1;
+            return None;
         }
         let (level, target_level, key) = match managed {
             Some((key, target)) => (0.0, target, Some(key)),
@@ -751,6 +762,7 @@ impl AudioEngine {
         let shared = VoiceShared::new(if managed.is_some() { 0.0 } else { new_gain }, 0.0, pitch);
         let source = VoiceSource::new(Arc::clone(&pcm), Arc::clone(&shared), request.looping);
         self.voices.push(Voice {
+            captured: self.capturing,
             shared,
             name: Arc::from(&*identifier),
             category,

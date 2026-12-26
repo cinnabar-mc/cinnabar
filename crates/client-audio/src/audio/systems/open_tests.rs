@@ -1,5 +1,6 @@
 //! Controlled device readiness through the real frame pump.
 
+use super::super::engine::MAX_VOICES;
 use super::*;
 use bevy::ecs::system::SystemState;
 use bevy::prelude::World;
@@ -34,6 +35,65 @@ fn audio_world(device: AudioDevice) -> World {
     world.insert_resource(super::super::engine::tests::engine(&[("first", "ui")]));
     world.insert_non_send(device);
     world
+}
+
+#[test]
+fn repeated_headless_captures_receive_new_plays_of_the_same_sound() {
+    let (device, _idle_mixer) = AudioDevice::memory_mixer();
+    let mut world = audio_world(device);
+    for _ in 0..MAX_VOICES {
+        world
+            .resource_mut::<AudioEngine>()
+            .enqueue(SoundRequest::new("first"));
+    }
+    frame(&mut world);
+    assert_eq!(world.resource::<AudioEngine>().stats.voice_limit, 0);
+    for _ in 0..2 {
+        world.resource_mut::<AudioEngine>().stop_all();
+        let mut mixer = world.non_send_mut::<AudioDevice>().start_capture();
+        for _ in 0..crate::named_audio::CAPTURE_CHANNELS {
+            assert_eq!(mixer.next(), None);
+        }
+        world
+            .resource_mut::<AudioEngine>()
+            .enqueue(SoundRequest::new("first"));
+        frame(&mut world);
+        assert_eq!(world.resource::<AudioEngine>().stats.voice_limit, 0);
+        assert!(mixer.by_ref().take(64).any(|sample| sample > 0.0));
+        world.non_send_mut::<AudioDevice>().stop_capture();
+    }
+    world
+        .resource_mut::<AudioEngine>()
+        .enqueue(SoundRequest::new("first"));
+    frame(&mut world);
+    assert_eq!(world.resource::<AudioEngine>().stats.voice_limit, 1);
+}
+
+#[test]
+fn capture_respects_live_hardware_slots_and_voice_priority() {
+    let (device, _idle_mixer) = AudioDevice::memory_mixer();
+    let mut world = audio_world(device);
+    for _ in 0..MAX_VOICES {
+        world
+            .resource_mut::<AudioEngine>()
+            .enqueue(SoundRequest::new("first").scaled(0.5, 1.0));
+    }
+    frame(&mut world);
+    let mut mixer = world.non_send_mut::<AudioDevice>().start_capture();
+    for gain in [0.5, 1.0, 0.5] {
+        world
+            .resource_mut::<AudioEngine>()
+            .enqueue(SoundRequest::new("first").scaled(gain, 1.0));
+    }
+    frame(&mut world);
+    assert_eq!(world.resource::<AudioEngine>().stats.voice_limit, 2);
+    assert!(mixer.by_ref().take(64).any(|sample| sample > 0.0));
+    world.non_send_mut::<AudioDevice>().stop_capture();
+    world
+        .resource_mut::<AudioEngine>()
+        .enqueue(SoundRequest::new("first").scaled(0.5, 1.0));
+    frame(&mut world);
+    assert_eq!(world.resource::<AudioEngine>().stats.voice_limit, 3);
 }
 
 #[test]

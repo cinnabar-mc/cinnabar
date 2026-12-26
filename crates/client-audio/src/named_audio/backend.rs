@@ -190,6 +190,9 @@ impl AudioDevice {
         self.capture = Some(controller);
         mixer
     }
+    pub(crate) fn is_capturing(&self) -> bool {
+        self.capture.is_some()
+    }
     pub fn stop_capture(&mut self) {
         self.capture = None;
     }
