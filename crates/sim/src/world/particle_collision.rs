@@ -4,7 +4,7 @@ use world::{PackedIndices, PalettedStorage, SUB_CHUNK_SIDE, SubChunk};
 
 use super::{
     Aabb, COLLISION_QUERY_COORDINATE_RANGE, CollisionRegistry, EXACT_COORDINATE,
-    MAX_COLLISION_QUERY_EXTENT, PaletteWorld, SubChunkKey, Vec3,
+    MAX_COLLISION_QUERY_EXTENT, PaletteWorld, SubChunkKey, Vec3, section::Reach,
 };
 
 const SIDE: i32 = SUB_CHUNK_SIDE as i32;
@@ -34,27 +34,6 @@ enum Shape {
     FullCube,
     Boxes(usize, usize),
     Positional(u32),
-}
-
-/// Which sides of the swept cells can have owners in this section.
-#[derive(Clone, Copy, Default)]
-struct Reach {
-    below: u8,
-    above: u8,
-}
-
-impl Reach {
-    /// A set bit admits owners on that side of the swept cells along one axis.
-    fn include(&mut self, axis: usize, below: bool, above: bool) {
-        self.below |= u8::from(below) << axis;
-        self.above |= u8::from(above) << axis;
-    }
-
-    /// All shapes stay inside their owner cells.
-    #[inline]
-    fn confined(self) -> bool {
-        self.below | self.above == 0
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -522,7 +501,7 @@ impl<'a> ParticleCollisionScan<'a> {
                 let _ = self.world.visit_camera_cell(
                     cell,
                     physics,
-                    &|shape| shape.intersects(query),
+                    &|shape| shape.intersects(query).then_some(shape),
                     &mut |shape| emit(faces(shape)),
                 );
             }

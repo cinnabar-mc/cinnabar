@@ -18,6 +18,9 @@ const CARRY_HEIGHT: f32 = 0.05;
 /// Blocks from a mover beyond which a moved block cannot meet it during one tick's pushes.
 const MOVED_BLOCK_REACH: i32 = 4;
 
+/// Maximum number of blocks in a piston push.
+const PISTON_PUSH_LIMIT: i32 = 12;
+
 /// A piston arm or moved block that advanced on the simulated tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PistonPush {
@@ -79,7 +82,7 @@ impl PaletteWorld<'_> {
         // An arm's cube lies at most one block from its piston along each axis.
         let min = floor.map(|value| value.saturating_sub(1));
         let max = ceiling.map(|value| value.saturating_add(1));
-        let mut pistons: BTreeMap<_, _> = self
+        let pistons: BTreeMap<_, _> = self
             .store
             .piston_actors_in(self.dimension, min, max)
             .chain(
@@ -88,24 +91,36 @@ impl PaletteWorld<'_> {
                     .filter(|(_, actor)| !actor.piston_attached().is_empty())
                     .filter_map(|(key, actor)| Some((key, *actor.piston_motion()?))),
             )
+            .filter_map(|(key, motion)| {
+                let step = motion.step_at(tick);
+                step.moved().then_some((key, step))
+            })
             .collect();
-        pistons.retain(|_, motion| motion.step_at(tick).moved());
-        let near = |cell: &[i32; 3]| {
+        let near = |cell: &[i32; 3], reach| {
             (0..3).all(|axis| {
-                (floor[axis].saturating_sub(MOVED_BLOCK_REACH)
-                    ..=ceiling[axis].saturating_add(MOVED_BLOCK_REACH))
+                (floor[axis].saturating_sub(reach)..=ceiling[axis].saturating_add(reach))
                     .contains(&cell[axis])
             })
         };
         let mut pushes = Vec::new();
         let mut columns = BTreeSet::new();
-        for (key, motion) in pistons {
+        let mut reachable = query;
+        let margin = (query.max - query.min).component_max(Vec3::ONE) + Vec3::ONE;
+        for (key, step) in pistons {
+            let position = [key.x, key.y, key.z];
+            let origin = Vec3::new(key.x.into(), key.y.into(), key.z.into());
+            // An earlier push can bring a later arm into range even outside the original search.
+            if !near(&position, PISTON_PUSH_LIMIT + MOVED_BLOCK_REACH)
+                && !Aabb::new(origin - Vec3::ONE, origin + Vec3::ONE * 2.0).intersects(reachable)
+            {
+                continue;
+            }
             let column = ChunkKey::new(self.dimension, key.x >> 4, key.z >> 4);
             if self.store.collision_revision(column).is_none() {
                 continue;
             }
             columns.insert(column);
-            let position = [key.x, key.y, key.z];
+            let first = pushes.len();
             let Some(facing) = self
                 .primary_runtime_id(position)
                 .ok()
@@ -115,7 +130,6 @@ impl PaletteWorld<'_> {
                 continue;
             };
             let direction = PISTON_DIRECTIONS[usize::from(facing)];
-            let step = motion.step_at(tick);
             let motion_direction = if step.progress > step.last_progress {
                 direction
             } else {
@@ -132,7 +146,7 @@ impl PaletteWorld<'_> {
                         attached[axis].saturating_add(motion_direction[axis])
                     })
                 })
-                .filter(near)
+                .filter(|cell| near(cell, MOVED_BLOCK_REACH))
                 .collect();
             cells.sort_by_key(|cell| std::cmp::Reverse(along(*cell, motion_direction)));
             for cell in cells {
@@ -155,6 +169,15 @@ impl PaletteWorld<'_> {
                 carry: None,
                 bounces: false,
             });
+            for push in &pushes[first..] {
+                if push.cube.intersects(reachable)
+                    || push.carry.is_some_and(|carry| carry.intersects(reachable))
+                {
+                    // Allow the body to clear any face, including a step up while moving sideways.
+                    reachable.min = reachable.min.component_min(push.cube.min - margin);
+                    reachable.max = reachable.max.component_max(push.cube.max + margin);
+                }
+            }
         }
         columns.retain(|column| self.store.collision_revision(*column).is_some());
         Ok(CollisionQuery {

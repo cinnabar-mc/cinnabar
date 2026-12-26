@@ -4,8 +4,8 @@ use assets::block_shapes::{
     CompiledBlockShapes, OutlineContext, PickRule, SelectionContext, ShapeBox, ShapeFlags,
 };
 use sim::{
-    Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, MovementInput, PaletteWorld,
-    PlayerState, Simulator, SurfaceResponse, Vec3,
+    Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, MAX_COLLISION_IDENTITY_CHUNKS,
+    MovementInput, PaletteWorld, PlayerState, Simulator, SurfaceResponse, Vec3,
 };
 use world::{
     BlockEntityKey, BlockEntityNbt, BlockUpdate, ChunkKey, ChunkStore, NbtCompound, NbtValue,
@@ -122,6 +122,12 @@ fn store(facing: u8) -> ChunkStore {
 
 /// Reports `state` for the piston, moving `attached` blocks named `name` by `offset`.
 fn report(store: &mut ChunkStore, state: i8, attached: &[[i32; 3]], offset: [i32; 3], name: &str) {
+    report_arm(store, [4, 4, 4], state, attached);
+    report_blocks(store, state, attached, offset, name);
+}
+
+/// Attaches absolute source cells to a piston at an arbitrary position.
+fn report_arm(store: &mut ChunkStore, owner: [i32; 3], state: i8, attached: &[[i32; 3]]) {
     let mut root = NbtCompound::default();
     root.insert("id", NbtValue::String("PistonArm".into()));
     root.insert("State", NbtValue::Byte(state));
@@ -136,7 +142,17 @@ fn report(store: &mut ChunkStore, state: i8, attached: &[[i32; 3]], offset: [i32
                 .collect(),
         ),
     );
-    set_actor(store, [4, 4, 4], &root);
+    set_actor(store, owner, &root);
+}
+
+/// Installs the moving blocks carried by the fixture piston.
+fn report_blocks(
+    store: &mut ChunkStore,
+    state: i8,
+    attached: &[[i32; 3]],
+    offset: [i32; 3],
+    name: &str,
+) {
     for block in attached {
         let mut carried = NbtCompound::default();
         carried.insert("name", NbtValue::String(name.into()));
@@ -288,4 +304,70 @@ fn only_a_moved_slime_block_reverses_the_player_s_fall() {
     };
     assert!((height("minecraft:stone") - 7.0).abs() < 1e-5);
     assert!((height("minecraft:slime") - 7.0784).abs() < 1e-5);
+}
+
+/// Unrelated moving columns cannot exhaust either the push identity or the tick's observation.
+#[test]
+fn distant_attached_pistons_leave_local_movement_and_revisions_unchanged() {
+    let registry = registry();
+    for nearby in [false, true] {
+        let mut terrain = store(EAST);
+        if nearby {
+            report(
+                &mut terrain,
+                EXPANDING,
+                &[[5, 4, 4]],
+                [1, 0, 0],
+                "minecraft:stone",
+            );
+        }
+        let feet = Vec3::new(5.5, 5.0, 4.5);
+        let pushes = |store: &ChunkStore| {
+            PaletteWorld::for_movement(store, &registry, 0)
+                .observe(|world| {
+                    world
+                        .piston_pushes(Aabb::player_at(feet), 1)
+                        .unwrap()
+                        .unwrap()
+                })
+                .unwrap()
+        };
+        let local = pushes(&terrain);
+        let players = ride(&mut terrain, &registry, feet, 3);
+        for index in 0..=MAX_COLLISION_IDENTITY_CHUNKS {
+            let column = 8 + i32::try_from(index).unwrap();
+            terrain
+                .mark_chunk_loaded(ChunkKey::new(0, column, 0))
+                .unwrap();
+            let x = column * 16 + 4;
+            set_block(&mut terrain, [x, 4, 4], body_id(EAST));
+            report_arm(&mut terrain, [x, 4, 4], EXPANDING, &[[x + 1, 4, 4]]);
+        }
+        assert!(terrain.moving_piston_actors(0).count() > MAX_COLLISION_IDENTITY_CHUNKS);
+        assert_eq!(pushes(&terrain), local);
+        assert_eq!(ride(&mut terrain, &registry, feet, 3), players);
+        let expected = if nearby { 6.5 } else { 5.5 };
+        assert!((players[1].position.x - expected).abs() < 1e-5);
+    }
+}
+
+/// Each arm reaches the mover only after the preceding arm has displaced it.
+#[test]
+fn ordered_pushes_can_reach_beyond_the_initial_piston_search() {
+    let registry = registry();
+    let mut terrain = store(EAST);
+    terrain.mark_chunk_loaded(ChunkKey::new(0, 1, 0)).unwrap();
+    for x in 4..=25 {
+        set_block(&mut terrain, [x, 4, 4], body_id(EAST));
+        report_arm(&mut terrain, [x, 4, 4], EXPANDING, &[[x + 1, 4, 4]]);
+    }
+    let mut mover = Aabb::player_at(Vec3::new(5.5, 4.0, 4.5));
+    let world = PaletteWorld::for_movement(&terrain, &registry, 0);
+    let pushes = world.piston_pushes(mover, 1).unwrap().unwrap();
+    assert_eq!(pushes.identity.chunks.len(), 2);
+    assert_eq!(pushes.value.len(), 22);
+    for push in pushes.value {
+        mover = mover.translated(push.delta(mover).unwrap());
+    }
+    assert_eq!(mover.min.x, 26.5);
 }

@@ -1,5 +1,8 @@
-use super::super::{super::section::SectionCache, crossing_order};
-use super::{CameraBlockHit, FloatRay, TraversalState, checked_offset, ray_box, validate_ray};
+use super::super::{super::section::SectionCache, crossing_order, simultaneous_crossing};
+use super::{
+    BlockLayers, CameraBlockHit, FloatRay, InspectedCells, RayReads, TraversalState, ray_box,
+    validate_ray,
+};
 use crate::{Aabb, BlockPhysicsFlags, PaletteWorld, Vec3, WorldQueryError};
 use world::SubChunkKey;
 
@@ -20,10 +23,70 @@ impl PaletteWorld<'_> {
         validate_ray(origin, direction, length)?;
         // Preserve the supplied endpoint instead of rebuilding it from a normalized ray.
         let mut state = TraversalState::new(origin, direction, 1.0)?;
+        let halo = self.registry.selection_ray_halo();
+        let mut inspected = outlines.then(|| InspectedCells::new(state.ray, halo));
+        let mut reads = RayReads::camera();
         let mut section = SectionCache::default();
-        if let Some(hit) =
-            self.camera_aim_halo(&state, origin, direction, outlines, liquids, &mut section)?
-        {
+        let mut pending = None;
+        let mut additional = Vec::new();
+        let mut inspect = |state: &TraversalState| -> Result<_, WorldQueryError> {
+            let Some(inspected) = &mut inspected else {
+                let layers = self.camera_aim_layers(state.cell, &mut section)?;
+                return Ok(self
+                    .camera_aim_cell(state.cell, layers, origin, direction, false, liquids)?
+                    .map(|(_, hit)| hit));
+            };
+            let cutoff = state.next_crossing().min(1.0);
+            let crossing = std::array::from_fn(|axis| {
+                if simultaneous_crossing(state.next[axis], cutoff) {
+                    state.step[axis]
+                } else {
+                    0
+                }
+            });
+            let mut best = None;
+            // A newly visible owner may have been clipped several steps before its intercept.
+            let mut waiting = |&(fraction, hit): &(f32, CameraBlockHit)| {
+                if !(0..3)
+                    .all(|i| (halo[i].0..=halo[i].1).contains(&(hit.block_pos[i] - state.cell[i])))
+                {
+                    return false;
+                }
+                if crossing_order(fraction, cutoff).is_gt() {
+                    return true;
+                }
+                offer(&mut best, hit);
+                false
+            };
+            pending = pending.filter(&mut waiting);
+            additional.retain(waiting);
+            inspected.visit(
+                self,
+                &mut reads,
+                state.cell,
+                crossing,
+                |block, section, _| {
+                    let layers =
+                        BlockLayers::new(section.blocks, block, self.registry.air_runtime_id);
+                    if let Some((fraction, hit)) =
+                        self.camera_aim_cell(block, layers, origin, direction, true, liquids)?
+                    {
+                        if crossing_order(fraction, cutoff).is_gt() {
+                            if pending.is_none() {
+                                pending = Some((fraction, hit));
+                            } else {
+                                additional.push((fraction, hit));
+                            }
+                        } else {
+                            offer(&mut best, hit);
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+            Ok(best)
+        };
+        if let Some(hit) = inspect(&state)? {
             return Ok(Some(hit));
         }
         let end_cell = [
@@ -46,62 +109,11 @@ impl PaletteWorld<'_> {
                 break;
             }
             state.advance_axis(axis)?;
-            if let Some(hit) =
-                self.camera_aim_halo(&state, origin, direction, outlines, liquids, &mut section)?
-            {
+            if let Some(hit) = inspect(&state)? {
                 return Ok(Some(hit));
             }
         }
         Ok(None)
-    }
-
-    /// Outline visibility includes displaced owners; cube sampling keeps its cell budget.
-    fn camera_aim_halo(
-        &self,
-        state: &TraversalState,
-        origin: Vec3,
-        direction: Vec3,
-        outlines: bool,
-        liquids: bool,
-        section: &mut SectionCache,
-    ) -> Result<Option<CameraBlockHit>, WorldQueryError> {
-        if !outlines {
-            return self
-                .camera_aim_cell(state.cell, origin, direction, 1.0, false, liquids, section);
-        }
-        let halo = self.registry.selection_ray_halo();
-        // Only intercepts in this traversed cell can finish the step-bounded scan.
-        let max_fraction = state.next_crossing().min(1.0);
-        let mut best: Option<CameraBlockHit> = None;
-        for x in halo[0].0..=halo[0].1 {
-            for y in halo[1].0..=halo[1].1 {
-                for z in halo[2].0..=halo[2].1 {
-                    let block = checked_offset(state.cell, [x, y, z])?;
-                    let Some(hit) = self.camera_aim_cell(
-                        block,
-                        origin,
-                        direction,
-                        max_fraction,
-                        true,
-                        liquids,
-                        section,
-                    )?
-                    else {
-                        continue;
-                    };
-                    if best.as_ref().is_none_or(|old| {
-                        crossing_order(hit.distance, old.distance)
-                            .then_with(|| hit.block_pos.cmp(&old.block_pos))
-                            .then_with(|| hit.runtime_id.cmp(&old.runtime_id))
-                            .then_with(|| hit.face.cmp(&old.face))
-                            .is_lt()
-                    }) {
-                        best = Some(hit);
-                    }
-                }
-            }
-        }
-        Ok(best)
     }
 
     /// Liquid targeting is disabled when the cached eye occupies a primary liquid block.
@@ -113,7 +125,10 @@ impl PaletteWorld<'_> {
             eye.y.floor() as i32,
             eye.z.floor() as i32,
         ];
-        let id = self.camera_aim_id(block, 0, &mut SectionCache::default())?;
+        let id = self
+            .camera_aim_layers(block, &mut SectionCache::default())?
+            .get(0)
+            .expect("a loaded cell has a primary layer");
         let physics = self
             .registry
             .physics(id)
@@ -124,42 +139,33 @@ impl PaletteWorld<'_> {
         Ok(is_liquid(physics.flags))
     }
 
-    /// A borrowed palette lookup keeps candidate and visibility scans allocation-free.
-    fn camera_aim_id(
+    /// Cube sampling and liquid probes read only the current cell, with strict availability.
+    fn camera_aim_layers<'a>(
         &self,
         block: [i32; 3],
-        layer: usize,
-        section: &mut SectionCache,
-    ) -> Result<u32, WorldQueryError> {
+        section: &'a mut SectionCache,
+    ) -> Result<BlockLayers<'a>, WorldQueryError> {
         let key = SubChunkKey::new(self.dimension, block[0] >> 4, block[1] >> 4, block[2] >> 4);
-        let Some(loaded) = section.get(self, key) else {
-            return Err(WorldQueryError::UnloadedChunk(key.chunk()));
-        };
-        Ok(loaded
-            .as_ref()
-            .and_then(|chunk| {
-                chunk.runtime_id(
-                    layer,
-                    block[0].rem_euclid(16) as u8,
-                    block[1].rem_euclid(16) as u8,
-                    block[2].rem_euclid(16) as u8,
-                )
-            })
-            .unwrap_or(self.registry.air_runtime_id))
+        let loaded = section
+            .get(self, key)
+            .ok_or(WorldQueryError::UnloadedChunk(key.chunk()))?;
+        Ok(BlockLayers::new(
+            loaded.as_deref(),
+            block,
+            self.registry.air_runtime_id,
+        ))
     }
 
     /// Extra liquid layers win after the origin cell; the initial cell only tests primary outline.
-    #[allow(clippy::too_many_arguments)]
     fn camera_aim_cell(
         &self,
         block: [i32; 3],
+        layers: BlockLayers<'_>,
         origin: Vec3,
         direction: Vec3,
-        max_fraction: f32,
         outlines: bool,
         liquids: bool,
-        section: &mut SectionCache,
-    ) -> Result<Option<CameraBlockHit>, WorldQueryError> {
+    ) -> Result<Option<(f32, CameraBlockHit)>, WorldQueryError> {
         let origin_cell = [
             origin.x.floor() as i32,
             origin.y.floor() as i32,
@@ -167,16 +173,15 @@ impl PaletteWorld<'_> {
         ];
         let initial = block == origin_cell;
         let extra = if liquids && !initial {
-            self.camera_aim_id(block, 1, section)?
+            layers
+                .get(1)
+                .filter(|&id| id != self.registry.air_runtime_id)
         } else {
-            self.registry.air_runtime_id
+            None
         };
-        let use_extra = extra != self.registry.air_runtime_id;
-        let id = if use_extra {
-            extra
-        } else {
-            self.camera_aim_id(block, 0, section)?
-        };
+        let id = extra
+            .or_else(|| layers.get(0))
+            .expect("a loaded cell has a primary layer");
         if id == self.registry.air_runtime_id {
             return Ok(None);
         }
@@ -230,27 +235,84 @@ impl PaletteWorld<'_> {
         ) else {
             return Ok(None);
         };
-        if crossing_order(fraction, max_fraction).is_gt() {
-            return Ok(None);
-        }
-        Ok(Some(CameraBlockHit {
-            block_pos: block,
-            face,
-            hit_local: point - offset,
-            runtime_id: id,
-            distance,
-            selection_bounds: outline,
-            targetable: initial
-                || use_extra
-                || !liquid
-                || physics
-                    .flow
-                    .is_some_and(|flow| flow.liquid_depth == Some(0)),
-        }))
+        Ok(Some((
+            fraction,
+            CameraBlockHit {
+                block_pos: block,
+                face,
+                hit_local: point - offset,
+                runtime_id: id,
+                distance,
+                selection_bounds: outline,
+                targetable: initial
+                    || extra.is_some()
+                    || !liquid
+                    || physics
+                        .flow
+                        .is_some_and(|flow| flow.liquid_depth == Some(0)),
+            },
+        )))
+    }
+}
+
+/// Resolves eligible outlines in the same distance and owner order on every step.
+fn offer(best: &mut Option<CameraBlockHit>, hit: CameraBlockHit) {
+    if best.as_ref().is_none_or(|old| {
+        crossing_order(hit.distance, old.distance)
+            .then_with(|| hit.block_pos.cmp(&old.block_pos))
+            .then_with(|| hit.runtime_id.cmp(&old.runtime_id))
+            .then_with(|| hit.face.cmp(&old.face))
+            .is_lt()
+    }) {
+        *best = Some(hit);
     }
 }
 
 /// Both liquid materials use a full-block outline independently of flow height.
 fn is_liquid(flags: BlockPhysicsFlags) -> bool {
     flags.contains(BlockPhysicsFlags::WATER) || flags.contains(BlockPhysicsFlags::LAVA)
+}
+
+#[cfg(test)]
+impl PaletteWorld<'_> {
+    /// Reclips every owner of every step with that step's cutoff, without sharing cells or hits.
+    pub(in crate::world) fn direct_outline(
+        &self,
+        origin: Vec3,
+        end: Vec3,
+        steps: u32,
+    ) -> Result<Option<CameraBlockHit>, WorldQueryError> {
+        let direction = end - origin;
+        let mut state = TraversalState::new(origin, direction, 1.0)?;
+        let [x, y, z] = self.registry.selection_ray_halo();
+        for step in 0..=steps {
+            let mut best = None;
+            let next = state.next_crossing();
+            for x in x.0..=x.1 {
+                for y in y.0..=y.1 {
+                    for z in z.0..=z.1 {
+                        let block = super::super::checked_offset(state.cell, [x, y, z])?;
+                        let mut section = SectionCache::default();
+                        let layers = self.camera_aim_layers(block, &mut section)?;
+                        if let Some((fraction, hit)) =
+                            self.camera_aim_cell(block, layers, origin, direction, true, false)?
+                            && !crossing_order(fraction, next.min(1.0)).is_gt()
+                        {
+                            offer(&mut best, hit);
+                        }
+                    }
+                }
+            }
+            if best.is_some()
+                || step == steps
+                || next > 1.0
+                || (0..3).all(|i| state.cell[i] == end[i].floor() as i32)
+            {
+                return Ok(best);
+            }
+            let axis = (0..3).rev().find(|&i| state.next[i] == next).unwrap();
+            state.advance_axis(axis)?;
+        }
+        unreachable!()
+    }
 }

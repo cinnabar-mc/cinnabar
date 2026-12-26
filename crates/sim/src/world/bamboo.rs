@@ -43,17 +43,19 @@ impl CollisionRegistry {
         };
         block.random_offset = Some((component, [0.0; 3]));
         block.include_offset_halo(&mut self.offset_halo);
-        for shape in block
-            .shapes
-            .iter()
-            .chain(block.pick_shapes.iter().flatten())
-        {
-            for (axis, halo) in self.collision_halo.iter_mut().enumerate() {
-                let min = shape.min[axis] + f64::from(component.axes[axis].range[0]);
-                let max = shape.max[axis] + f64::from(component.axes[axis].range[1]);
-                halo.0 = halo.0.min(1 - max.ceil() as i32);
-                halo.1 = halo.1.max(-(min.floor() as i32));
+        let include = |shapes: &[super::Aabb], halo: &mut [(i32, i32); 3]| {
+            for shape in shapes {
+                for (axis, range) in halo.iter_mut().enumerate() {
+                    let min = shape.min[axis] + f64::from(component.axes[axis].range[0]);
+                    let max = shape.max[axis] + f64::from(component.axes[axis].range[1]);
+                    range.0 = range.0.min(1 - max.ceil() as i32);
+                    range.1 = range.1.max(-(min.floor() as i32));
+                }
             }
+        };
+        include(&block.shapes, &mut self.collision_halo);
+        if let Some(pick) = &block.pick_shapes {
+            include(pick, &mut self.selection_halo.displaced);
         }
         true
     }
@@ -64,7 +66,7 @@ impl CollisionRegistry {
             .map(|physics| physics.shape_offset(position))
     }
 
-    /// Camera and movement scans include at least one neighbouring cell on each side.
+    /// Volume scans include at least one neighbouring cell on each side.
     pub(super) fn query_halo(&self) -> [(i32, i32); 3] {
         self.collision_halo.map(|(lo, hi)| (lo.min(-1), hi.max(1)))
     }

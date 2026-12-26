@@ -1,13 +1,162 @@
 //! Camera collision scans borrow palette layers and keep lenient skip counts.
 
 use super::{
-    Aabb, BlockPhysics, LenientSkipCounts, PaletteWorld, SubChunkKey, Vec3, WorldQueryError,
+    Aabb, BlockPhysics, CameraSegmentEntry, EXACT_COORDINATE, LenientSkipCounts, PaletteWorld,
+    SubChunkKey, Vec3, WorldQueryError,
     raycast::{TraversalState, checked_offset, strictly_precedes},
-    section::SectionCache,
+    section::{BlockLayers, section_ids, section_slot},
     validate_collision_query,
 };
 
-impl PaletteWorld<'_> {
+#[derive(Clone, Copy)]
+enum CameraBlock<'a> {
+    Unloaded,
+    Single(Option<&'a BlockPhysics>),
+    Layers(BlockLayers<'a>),
+}
+
+#[derive(Clone, Copy)]
+struct CameraSection<'a> {
+    key: SubChunkKey,
+    loaded: bool,
+    readable: Option<bool>,
+    chunk: Option<&'a world::SubChunk>,
+}
+
+#[derive(Default)]
+struct Sections<'a> {
+    slots: [Option<CameraSection<'a>>; 8],
+}
+
+impl<'a> Sections<'a> {
+    /// Borrows the palette once per section, including absent and unloaded sections.
+    fn section(&mut self, world: &PaletteWorld<'a>, key: SubChunkKey) -> &mut CameraSection<'a> {
+        let slot = &mut self.slots[section_slot(key)];
+        if slot.is_none_or(|entry| entry.key != key) {
+            let loaded =
+                world.record_cell_read(key).is_ok() && world.store.is_sub_chunk_loaded(key);
+            return slot.insert(CameraSection {
+                key,
+                loaded,
+                chunk: if loaded {
+                    world.store.sub_chunk_ref(key)
+                } else {
+                    None
+                },
+                readable: None,
+            });
+        }
+        slot.as_mut().expect("matching section")
+    }
+
+    /// Only a missing section or unknown layer needs the wider per-cell skip tally.
+    fn readable(
+        &mut self,
+        world: &PaletteWorld<'a>,
+        cell: [i32; 3],
+        halo: [(i32, i32); 3],
+    ) -> Result<bool, WorldQueryError> {
+        let min = checked_offset(cell, halo.map(|(lo, _)| lo))?.map(|v| v >> 4);
+        let max = checked_offset(cell, halo.map(|(_, hi)| hi))?.map(|v| v >> 4);
+        for x in min[0]..=max[0] {
+            for y in min[1]..=max[1] {
+                for z in min[2]..=max[2] {
+                    let section = self.section(world, SubChunkKey::new(world.dimension, x, y, z));
+                    if !section.loaded {
+                        return Ok(false);
+                    }
+                    if !*section.readable.get_or_insert_with(|| {
+                        section_ids(section.chunk, world.registry.air_runtime_id)
+                            .all(|id| world.registry.physics(id).is_some())
+                    }) {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Single-layer cells can retain the resolved physics directly.
+    fn block(&mut self, world: &PaletteWorld<'a>, block: [i32; 3]) -> CameraBlock<'a> {
+        let [x, y, z] = block.map(|v| v >> 4);
+        let section = self.section(world, SubChunkKey::new(world.dimension, x, y, z));
+        if !section.loaded {
+            return CameraBlock::Unloaded;
+        }
+        let layers = BlockLayers::new(section.chunk, block, world.registry.air_runtime_id);
+        if layers.len() == 1 {
+            CameraBlock::Single(layers.get(0).and_then(|id| world.registry.physics(id)))
+        } else {
+            CameraBlock::Layers(layers)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CachedBlock<'a> {
+    position: [i32; 3],
+    block: CameraBlock<'a>,
+    ray: usize,
+    skipped: LenientSkipCounts,
+}
+
+const BOOM_CELLS: usize = 128;
+
+/// A short boom usually fits entirely on the stack. Eviction only costs another lookup.
+struct Boom<'a> {
+    sections: Sections<'a>,
+    cells: [Option<CachedBlock<'a>>; BOOM_CELLS],
+}
+
+impl<'a> Boom<'a> {
+    /// Shared terrain stays immutable, but intersections and door skips belong to one ray.
+    fn visit(
+        &mut self,
+        world: &PaletteWorld<'a>,
+        position: [i32; 3],
+        ray: usize,
+        origin: Vec3,
+        delta: Vec3,
+        best: &mut Option<f64>,
+    ) -> Result<LenientSkipCounts, WorldQueryError> {
+        let [x, y, z] = position.map(|v| v as usize);
+        let index = (x ^ y.wrapping_mul(17) ^ z.wrapping_mul(37)) % self.cells.len();
+        let slot = &mut self.cells[index];
+        let block = match *slot {
+            Some(cached) if cached.position == position => {
+                if cached.ray == ray {
+                    return Ok(cached.skipped);
+                }
+                cached.block
+            }
+            _ => {
+                #[cfg(test)]
+                CELL_READS.update(|count| count + 1);
+                self.sections.block(world, position)
+            }
+        };
+        let mut skipped = LenientSkipCounts::default();
+        world.visit_camera_block(
+            position,
+            block,
+            &mut skipped,
+            &|shape| shape.segment_entry(origin, delta),
+            &mut |hit| {
+                *best = Some(best.map_or(hit, |previous| previous.min(hit)));
+            },
+        )?;
+        *slot = Some(CachedBlock {
+            position,
+            block,
+            ray,
+            skipped,
+        });
+        Ok(skipped)
+    }
+}
+
+impl<'a> PaletteWorld<'a> {
     /// Emits known solids in cell order without constructing identities or shape vectors.
     pub(super) fn visit_camera_colliders(
         &self,
@@ -20,16 +169,17 @@ impl PaletteWorld<'_> {
             return Ok(skipped);
         }
         let [min, max] = self.registry.query_bounds(query)?;
-        let mut section = SectionCache::default();
+        let mut sections = Sections::default();
         for x in min[0]..=max[0] {
             for z in min[2]..=max[2] {
                 for y in min[1]..=max[1] {
+                    let position = [x, y, z];
                     self.visit_camera_block(
-                        [x, y, z],
-                        &mut section,
+                        position,
+                        sections.block(self, position),
                         &mut skipped,
-                        &|shape| shape.intersects(query),
-                        &mut |shape| visitor(shape),
+                        &|shape| shape.intersects(query).then_some(shape),
+                        visitor,
                     )?;
                 }
             }
@@ -37,12 +187,27 @@ impl PaletteWorld<'_> {
         Ok(skipped)
     }
 
-    /// Walks the cells along one segment (plus the registry halo) and stops past its first hit.
-    pub(super) fn camera_segment_entry_lenient(
+    /// Shares section and cell reads until the last parallel ray finishes.
+    pub(super) fn trace_camera_segments<const N: usize>(
+        &self,
+        origins: [Vec3; N],
+        delta: Vec3,
+    ) -> [CameraSegmentEntry; N] {
+        let mut boom = Boom {
+            sections: Sections::default(),
+            cells: [None; BOOM_CELLS],
+        };
+        std::array::from_fn(|ray| self.camera_ray(origins[ray], delta, ray, &mut boom))
+    }
+
+    /// Stops only after the first hit and all simultaneous crossings.
+    fn camera_ray(
         &self,
         origin: Vec3,
         delta: Vec3,
-    ) -> Result<(Option<f64>, LenientSkipCounts), WorldQueryError> {
+        ray: usize,
+        boom: &mut Boom<'a>,
+    ) -> CameraSegmentEntry {
         let origin = origin.rounded();
         let end = origin + delta;
         let delta = end - origin;
@@ -53,132 +218,116 @@ impl PaletteWorld<'_> {
         let mut state = TraversalState::new(origin, delta, 1.0)?;
         let mut skipped = LenientSkipCounts::default();
         let mut best: Option<f64> = None;
-        let mut section = SectionCache::default();
+        let collision = self.registry.collision_halo;
+        let diagnostic = self.registry.selection_halo.with_displacement(collision);
+        // Closed faces can touch the origin from either side of an integer plane.
+        let boundary = (0..3).any(|i| {
+            collision[i] != diagnostic[i]
+                && (origin[i].fract() == 0.0 || end[i].abs() >= f64::from(EXACT_COORDINATE / 2))
+        });
+        let mut inspect = |cell, best: &mut Option<f64>| -> Result<(), WorldQueryError> {
+            let halo = if collision != diagnostic
+                && (boundary
+                    || self.read_observation.is_some()
+                    || !boom.sections.readable(self, cell, diagnostic)?)
+            {
+                diagnostic
+            } else {
+                collision
+            };
+            for x in halo[0].0..=halo[0].1 {
+                for y in halo[1].0..=halo[1].1 {
+                    for z in halo[2].0..=halo[2].1 {
+                        let position = checked_offset(cell, [x, y, z])?;
+                        let counts = boom.visit(self, position, ray, origin, delta, best)?;
+                        skipped.unloaded_chunk =
+                            skipped.unloaded_chunk.saturating_add(counts.unloaded_chunk);
+                        skipped.unknown_runtime_id = skipped
+                            .unknown_runtime_id
+                            .saturating_add(counts.unknown_runtime_id);
+                    }
+                }
+            }
+            Ok(())
+        };
         loop {
-            self.inspect_camera_segment_halo(
-                state.cell,
-                origin,
-                delta,
-                &mut best,
-                &mut section,
-                &mut skipped,
-            )?;
+            inspect(state.cell, &mut best)?;
             let next = state.next_crossing();
             if next > 1.0 || best.is_some_and(|hit| strictly_precedes(hit, f64::from(next))) {
                 return Ok((best, skipped));
             }
             for cell in state.advance(next)? {
-                self.inspect_camera_segment_halo(
-                    cell,
-                    origin,
-                    delta,
-                    &mut best,
-                    &mut section,
-                    &mut skipped,
-                )?;
+                inspect(cell, &mut best)?;
             }
         }
     }
 
-    fn inspect_camera_segment_halo(
+    /// Tallies unreadable layers and paired doors without losing the cell's known shapes.
+    fn visit_camera_block<T>(
         &self,
-        cell: [i32; 3],
-        origin: Vec3,
-        delta: Vec3,
-        best: &mut Option<f64>,
-        section: &mut SectionCache,
+        position: [i32; 3],
+        block: CameraBlock<'_>,
         skipped: &mut LenientSkipCounts,
+        clip: &impl Fn(Aabb) -> Option<T>,
+        visitor: &mut (impl FnMut(T) + ?Sized),
     ) -> Result<(), WorldQueryError> {
-        let halo = self.registry.collision_halo;
-        for x in halo[0].0..=halo[0].1 {
-            for y in halo[1].0..=halo[1].1 {
-                for z in halo[2].0..=halo[2].1 {
-                    self.visit_camera_block(
-                        checked_offset(cell, [x, y, z])?,
-                        section,
-                        skipped,
-                        &|shape| shape.segment_entry(origin, delta).is_some(),
-                        &mut |shape| {
-                            if let Some(hit) = shape.segment_entry(origin, delta) {
-                                *best = Some(best.map_or(hit, |previous| previous.min(hit)));
-                            }
-                        },
-                    )?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Emits one cell's camera shapes that `touches` accepts, tallying unreadable cells.
-    fn visit_camera_block(
-        &self,
-        block: [i32; 3],
-        section: &mut SectionCache,
-        skipped: &mut LenientSkipCounts,
-        touches: &impl Fn(Aabb) -> bool,
-        visitor: &mut impl FnMut(Aabb),
-    ) -> Result<(), WorldQueryError> {
-        let [x, y, z] = block;
-        let key = SubChunkKey::new(self.dimension, x >> 4, y >> 4, z >> 4);
-        let Some(chunk) = section.get(self, key) else {
-            skipped.unloaded_chunk = skipped.unloaded_chunk.saturating_add(1);
-            return Ok(());
-        };
-        let layers = chunk
-            .as_ref()
-            .map_or(1, |chunk| chunk.storages().len().max(1));
-        for layer in 0..layers {
-            let id = chunk
-                .as_ref()
-                .and_then(|chunk| {
-                    chunk.runtime_id(
-                        layer,
-                        x.rem_euclid(16) as u8,
-                        y.rem_euclid(16) as u8,
-                        z.rem_euclid(16) as u8,
-                    )
-                })
-                .unwrap_or(self.registry.air_runtime_id);
-            let Some(physics) = self.registry.physics(id) else {
+        let mut layer = |physics: Option<&BlockPhysics>| {
+            let Some(physics) = physics else {
                 skipped.unknown_runtime_id = skipped.unknown_runtime_id.saturating_add(1);
-                continue;
+                return Ok(());
             };
-            match self.visit_camera_cell(block, physics, touches, visitor) {
-                Ok(()) => {}
+            match self.visit_camera_cell(position, physics, clip, visitor) {
                 Err(WorldQueryError::UnloadedChunk(_)) => {
                     skipped.unloaded_chunk = skipped.unloaded_chunk.saturating_add(1);
+                    Ok(())
                 }
-                Err(error) => return Err(error),
+                result => result,
             }
+        };
+        match block {
+            CameraBlock::Unloaded => {
+                skipped.unloaded_chunk = skipped.unloaded_chunk.saturating_add(1);
+                Ok(())
+            }
+            CameraBlock::Single(physics) => layer(physics),
+            CameraBlock::Layers(layers) => layers
+                .iter()
+                .try_for_each(|id| layer(self.registry.physics(id))),
         }
-        Ok(())
     }
 
     /// Paired doors use one stack shape; other blocks borrow the registered shape slice.
-    pub(super) fn visit_camera_cell(
+    pub(super) fn visit_camera_cell<T>(
         &self,
         block: [i32; 3],
         physics: &BlockPhysics,
-        touches: &impl Fn(Aabb) -> bool,
-        visitor: &mut impl FnMut(Aabb),
+        clip: &impl Fn(Aabb) -> Option<T>,
+        visitor: &mut (impl FnMut(T) + ?Sized),
     ) -> Result<(), WorldQueryError> {
+        if physics.door.is_none() && physics.shapes.is_empty() {
+            return Ok(());
+        }
         let offset = physics.shape_offset(block);
-        if physics.door.is_some() && !touches(Aabb::new(Vec3::ZERO, Vec3::ONE).translated(offset)) {
+        if physics.door.is_some()
+            && clip(Aabb::new(Vec3::ZERO, Vec3::ONE).translated(offset)).is_none()
+        {
             return Ok(());
         }
         let door = self.resolved_door_shape(block, physics)?;
-        let shapes = door.as_slice();
-        for shape in if door.is_some() {
-            shapes
-        } else {
-            &physics.shapes
-        } {
-            let shape = shape.translated(offset);
-            if touches(shape) {
-                visitor(shape);
+        let shapes = door.as_ref().map_or(&*physics.shapes, std::slice::from_ref);
+        for shape in shapes {
+            if let Some(value) = clip(shape.translated(offset)) {
+                visitor(value);
             }
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    static CELL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests;
