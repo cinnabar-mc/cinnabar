@@ -65,8 +65,8 @@ struct UnitStream {
     fallback: Vec<VisibleTerrainUnit>,
     pages: Vec<UnitPage>,
     padded_quads: u64,
-    /// Solid and cutout sections nearest first, and the eye block they were ordered for. A frame
-    /// that does not use the order clears `near_eye`, so source changes it missed rebuild it.
+    /// Solid, cutout and model sections nearest first. Clearing `near_eye` when unused
+    /// forces a rebuild after any missed source changes.
     near: Vec<Entity>,
     near_eye: Option<[i64; 3]>,
 }

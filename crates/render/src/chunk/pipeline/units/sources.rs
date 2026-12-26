@@ -61,7 +61,7 @@ pub(super) struct SectionUnits {
 
 /// Each stream's sections, and the order the ordinary pass draws the streams in: solid, then
 /// cutout, model and depth-writing liquid, so the first draws need no discard to fill depth.
-/// Preparation orders the solid and cutout sections nearest first.
+/// Preparation orders solid, cutout and model sections nearest first.
 #[derive(Default)]
 pub(in crate::chunk) struct UnitSources {
     pub(super) streams: [Vec<Arc<SectionUnits>>; 4],

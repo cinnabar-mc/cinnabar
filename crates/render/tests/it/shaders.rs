@@ -508,6 +508,63 @@ fn review_render_world_actor_fragments_read_shared_fog() {
     }
 }
 
+/// Counts discards and checks their next instruction, including fallthrough out of an if arm.
+fn returning_discards(
+    block: &naga::Block,
+    kinds: &naga::proc::ExpressionKindTracker,
+    mut returns_next: bool,
+) -> usize {
+    use naga::Statement;
+
+    let mut count = 0;
+    for statement in block.iter().rev() {
+        match statement {
+            Statement::Kill => {
+                assert!(returns_next, "Metal continues shading after discard");
+                count += 1;
+            }
+            Statement::If { accept, reject, .. } => {
+                count += returning_discards(accept, kinds, returns_next);
+                count += returning_discards(reject, kinds, returns_next);
+            }
+            Statement::Block(inner) => count += returning_discards(inner, kinds, returns_next),
+            // Naga may emit the return value's vector constructor separately.
+            Statement::Emit(range) if range.clone().all(|expr| kinds.is_const(expr)) => continue,
+            _ => {}
+        }
+        returns_next =
+            matches!(statement, Statement::Return { value: Some(value) } if kinds.is_const(*value));
+    }
+    count
+}
+
+#[test]
+fn terrain_discards_return_before_shading() {
+    for (name, raw, guards) in [
+        ("cube", include_str!("../../src/chunk.wesl"), 2),
+        ("model", include_str!("../../src/model.wesl"), 5),
+    ] {
+        // Alpha-to-coverage replaces only the threshold discard.
+        for (definitions, expected) in [(&[][..], guards), (&["ALPHA_TO_COVERAGE"][..], guards - 1)]
+        {
+            let source = shader_source::composed(raw, definitions);
+            let module = naga::front::wgsl::parse_str(&source).unwrap();
+            let discards = module
+                .entry_points
+                .iter()
+                .map(|entry| &entry.function)
+                .chain(module.functions.iter().map(|(_, function)| function))
+                .map(|function| {
+                    let kinds =
+                        naga::proc::ExpressionKindTracker::from_arena(&function.expressions);
+                    returning_discards(&function.body, &kinds, false)
+                })
+                .sum::<usize>();
+            assert_eq!(discards, expected, "{name} {definitions:?}");
+        }
+    }
+}
+
 /// Validates every batched entry point, including those not covered by the cube pixel fixture.
 #[test]
 fn direct_terrain_unit_shaders_validate_with_and_without_msaa_cutout() {

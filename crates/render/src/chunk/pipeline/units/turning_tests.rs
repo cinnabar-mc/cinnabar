@@ -419,14 +419,29 @@ fn retained_sections_always_match_the_live_allocations() {
     assert!(frames > 300);
 }
 
-/// Turning must not re-read sections that stay in view, and must order them as before.
+/// Turning keeps models nearest first, liquids in source order and retained descriptors intact.
 #[test]
 fn turning_keeps_section_order_and_the_descriptors_that_stay_in_view() {
     let mut terrain = Terrain::new(6, 3);
     terrain.look();
     terrain_bookkeeping_frame(terrain.world());
-    let origins =
-        |stream: &[(u32, Vec<u32>)]| stream.iter().map(|(origin, _)| *origin).collect::<Vec<_>>();
+    // The eye and section centres stay on integer coordinates throughout the turn.
+    let world = terrain.app.sub_app(RenderApp).world();
+    let model_order = terrain
+        .sections
+        .iter()
+        .map(|&(entity, key)| {
+            let slot = world
+                .get::<GpuChunkAllocation>(entity)
+                .unwrap()
+                .metadata_index;
+            let centre = Vec3::from(chunk_origin(key).map(|axis| axis as f32 + 8.0));
+            (
+                slot,
+                ((centre - terrain.eye).as_ivec3().length_squared(), entity),
+            )
+        })
+        .collect::<HashMap<_, _>>();
     for _ in 0..40 {
         terrain.yaw += 7.0_f32.to_radians();
         let (view, eye) = (terrain.view, terrain.eye.to_array().map(f64::from));
@@ -436,12 +451,12 @@ fn turning_keeps_section_order_and_the_descriptors_that_stay_in_view() {
         terrain.look();
         terrain_bookkeeping_frame(terrain.world());
         terrain.finish_frame();
-        let expected = terrain.expected();
+        let mut expected = terrain.expected();
         let submitted = terrain.submitted();
         assert!(expected.iter().all(|stream| !stream.is_empty()));
-        for stream in [2, 3] {
-            assert_eq!(origins(&submitted[stream]), origins(&expected[stream]));
-        }
+        expected[2].sort_unstable_by_key(|(slot, _)| model_order[slot]);
+        assert_eq!(submitted[2], expected[2]);
+        assert_eq!(submitted[3], expected[3]);
         let after = &terrain.world().resource::<TerrainUnitBatches>().views[&view];
         for stream in 0..4 {
             let sections = &after.sources.streams[stream];
