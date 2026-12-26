@@ -306,6 +306,14 @@ summary = "Adventure and Creative edit rules lack immutable-world off, border bl
 closes_when = "Each matches a live server."
 
 [[gap]]
+id = "gameplay-denied-destroy-press"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/melee.rs"]
+summary = "Denied Adventure block presses lack a paired live capture against the matching retail client."
+closes_when = "Packet bodies, order and tick offsets match for denied and permitted presses."
+
+[[gap]]
 id = "gameplay-block-destruction-batches"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
