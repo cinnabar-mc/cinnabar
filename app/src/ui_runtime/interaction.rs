@@ -22,8 +22,8 @@ use bevy::{
     },
     math::Vec2,
     prelude::{
-        ButtonInput, KeyCode, Local, MessageReader, MouseButton, Query, Res, ResMut, Single, Time,
-        With,
+        ButtonInput, DetectChangesMut, KeyCode, Local, MessageReader, MouseButton, Query, Res,
+        ResMut, Single, Time, With,
     },
     time::Real,
     window::{CursorOptions, PrimaryWindow, Window, WindowEvent},
@@ -70,6 +70,17 @@ pub(crate) fn dispatch_bound_inventory_hotbar(
     matched
 }
 
+/// The inventory binding also exits an open reader.
+fn toggle_inventory(
+    player: &mut player_state::PlayerState,
+    runtime: &mut UiRuntime,
+    authority: Option<&client_world::WorldAuthority>,
+) {
+    if !runtime.inventory_open() || runtime.commit_book(false) {
+        runtime.toggle_inventory(player, authority.map(|world| world.inventory_ui()));
+    }
+}
+
 /// Routes one press against the screen in force now. A press bound to a screen toggle triggers
 /// that binding and is consumed by it; the flag reports an inventory toggle. A gameplay press
 /// marks no resource changed, so a fight's clicks leave the UI frame repeating.
@@ -110,7 +121,7 @@ fn route_press(
     if !runtime.chat_focused() && (!runtime.screen_state().text_focused() || mod_view) && !mod_text
     {
         if binding_mouse_button(menu, BindingId::Inventory, button) {
-            runtime.toggle_inventory(player_runtime, authority.map(|world| world.inventory_ui()));
+            toggle_inventory(player_runtime, runtime, authority);
             return (PressRoute::Binding, true);
         }
         if !runtime.inventory_open() {
@@ -173,10 +184,11 @@ pub(crate) fn drive_chat_keyboard_input(
     mut presentation: Option<ResMut<UiPresentationResource>>,
     mut clipboard: Option<ResMut<client_shell::menu::MenuClipboard>>,
     mut modifiers: Local<ButtonInput<KeyCode>>,
-    (owner, driven, world): (
+    (owner, driven, world, movement): (
         InputOwner,
         Option<Res<client_state::DrivenInput>>,
         Option<Res<session_world::ClientWorld>>,
+        Option<Res<client_interaction::movement::MovementTicker>>,
     ),
     mut focus: Option<ResMut<client_state::CursorFocus>>,
     (window_events, mut window_cursor, mut semantic): (
@@ -199,6 +211,19 @@ pub(crate) fn drive_chat_keyboard_input(
         .as_deref()
         .and_then(|world| world.stream())
         .map(|stream| stream.authority());
+    if runtime.inventory_open()
+        && let (Some(world), Some(movement)) = (authority, movement)
+        && runtime.bypass_change_detection().tick_lectern(
+            player_runtime.bypass_change_detection(),
+            world.inventory_ui(),
+            movement.completed_tick(),
+        )
+    {
+        runtime.set_changed();
+        if !runtime.inventory_open() {
+            player_runtime.set_changed();
+        }
+    }
     let input_available = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
@@ -396,10 +421,7 @@ pub(crate) fn drive_chat_keyboard_input(
             || ((!runtime.inventory_open() || mod_view)
                 && binding_gamepad(menu.as_deref(), BindingId::Inventory, &gamepads))
         {
-            runtime.toggle_inventory(
-                &mut player_runtime,
-                authority.map(|world| world.inventory_ui()),
-            );
+            toggle_inventory(&mut player_runtime, &mut runtime, authority);
             dismissed |= !runtime.inventory_open();
             inventory_ownership_changed = true;
             consumed_gameplay = true;
@@ -584,10 +606,7 @@ pub(crate) fn drive_chat_keyboard_input(
                         || menu_cancel_key(menu.as_deref(), key)
                         || binding_key(menu.as_deref(), BindingId::Inventory, key)) => {}
                 key if binding_key(menu.as_deref(), BindingId::Inventory, key) => {
-                    runtime.toggle_inventory(
-                        &mut player_runtime,
-                        authority.map(|world| world.inventory_ui()),
-                    );
+                    toggle_inventory(&mut player_runtime, &mut runtime, authority);
                     inventory_ownership_changed = true;
                 }
                 // Escape returns from a player mod's view to the container, and the hidden
@@ -595,8 +614,11 @@ pub(crate) fn drive_chat_keyboard_input(
                 KeyCode::Escape if mod_view => {}
                 _ if mod_view => {}
                 key if key == KeyCode::Escape || menu_cancel_key(menu.as_deref(), key) => {
-                    runtime.close_inventory(&mut player_runtime);
-                    inventory_ownership_changed = true;
+                    inventory_ownership_changed |= inventory::handle_menu_cancel(
+                        &mut player_runtime,
+                        &mut runtime,
+                        presentation.as_deref().map(|view| &*view.0),
+                    );
                 }
                 key => runtime.inventory_keys_mut().press(keyboard_key(key)),
             }
@@ -642,10 +664,7 @@ pub(crate) fn drive_chat_keyboard_input(
             }
             match input.key_code {
                 key if binding_key(menu.as_deref(), BindingId::Inventory, key) => {
-                    runtime.toggle_inventory(
-                        &mut player_runtime,
-                        authority.map(|world| world.inventory_ui()),
-                    );
+                    toggle_inventory(&mut player_runtime, &mut runtime, authority);
                     inventory_ownership_changed = true;
                     consumed_gameplay = true;
                 }

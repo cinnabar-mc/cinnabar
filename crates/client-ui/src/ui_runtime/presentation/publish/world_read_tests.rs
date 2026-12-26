@@ -152,46 +152,75 @@ fn lectern_close_writes_the_low_bytes_of_the_saved_spread_and_actual_page_count(
 }
 
 #[test]
-fn a_new_lectern_observation_supersedes_local_turns_without_echoing_the_server() {
-    let mut world = world();
+fn the_next_lectern_tick_restores_the_saved_spread_without_echoing_it() {
     let pages = ["First", "Second", "Third", "Fourth", "Fifth"];
-    commit(&mut world, &lectern(0, &pages));
-    let (mut player, mut runtime) = open(protocol::WINDOW_TYPE_LECTERN);
-    assert!(observe(&player, &mut runtime, &world));
-    assert!(runtime.book_key(&mut player, semantic_input::KeyboardKey::PageDown));
-    assert_eq!(
-        runtime.take_client_packet(),
-        Some(protocol::lectern_update_packet(1, 5, STATION))
-    );
-    assert!(!observe(&player, &mut runtime, &world));
-    assert_eq!(runtime.screen_state().book.as_ref().unwrap().page, 2);
+    for reply in [None, Some(0), Some(2)] {
+        let mut world = world();
+        commit(&mut world, &lectern(0, &pages));
+        let (mut player, mut runtime) = open(protocol::WINDOW_TYPE_LECTERN);
+        assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 10));
+        assert!(runtime.book_key(&mut player, semantic_input::KeyboardKey::PageDown));
+        assert_eq!(
+            runtime.take_client_packet(),
+            Some(protocol::lectern_update_packet(1, 5, STATION))
+        );
+        if let Some(spread) = reply {
+            commit(&mut world, &lectern(spread, &pages));
+        }
+        assert!(!observe(&player, &mut runtime, &world));
+        assert!(!runtime.tick_lectern(&mut player, world.inventory_ui(), 10));
+        assert_eq!(runtime.screen_state().book.as_ref().unwrap().page, 2);
 
-    commit(&mut world, &lectern(2, &pages));
-    assert!(observe(&player, &mut runtime, &world));
-    assert_eq!(runtime.screen_state().book.as_ref().unwrap().page, 4);
-    assert!(!runtime.has_client_packet());
-    assert!(runtime.commit_book(false));
-    assert_eq!(
-        runtime.take_client_packet(),
-        Some(protocol::lectern_update_packet(2, 5, STATION))
-    );
+        assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 11));
+        let saved = reply.unwrap_or(0);
+        assert_eq!(
+            runtime.screen_state().book.as_ref().unwrap().page,
+            saved as usize * 2
+        );
+        assert!(!runtime.has_client_packet());
+        runtime.finish_book(&mut player, false);
+        assert_eq!(
+            runtime.take_client_packet(),
+            Some(protocol::lectern_update_packet(saved as u8, 5, STATION))
+        );
+        assert!(!runtime.has_client_packet());
+        assert!(player.inventory.ledger().pending_batch().unwrap().is_none());
+    }
 }
 
 #[test]
-fn an_absent_book_or_invalid_lectern_does_not_send_a_close_update() {
+fn an_invalid_lectern_retires_its_window_even_before_the_first_page_opens() {
     let mut empty = lectern(0, &["Removed"]);
     empty.insert("hasBook", NbtValue::Byte(0));
     for root in [empty, lectern(-1, &["Invalid"]), NbtCompound::default()] {
-        let mut world = world();
-        let (player, mut runtime) = open(protocol::WINDOW_TYPE_LECTERN);
-        commit(&mut world, &lectern(0, &["Present"]));
-        assert!(observe(&player, &mut runtime, &world));
-        commit(&mut world, &root);
-        assert!(observe(&player, &mut runtime, &world));
-        assert!(runtime.screen_state().book.is_none());
-        assert!(!runtime.inventory_open());
-        assert!(runtime.commit_book(false));
-        assert!(!runtime.has_client_packet());
+        for opened in [false, true] {
+            let mut world = world();
+            let (mut player, mut runtime) = open(protocol::WINDOW_TYPE_LECTERN);
+            if opened {
+                commit(&mut world, &lectern(0, &["Present"]));
+                assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 1));
+                assert!(runtime.screen_state().book.is_some());
+            }
+            commit(&mut world, &root);
+            assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 2));
+            assert!(runtime.screen_state().book.is_none());
+            assert!(!runtime.inventory_open());
+            assert_eq!(player.inventory.ledger().window_kind(), None);
+            assert!(player.inventory.ledger().pending_batch().unwrap().is_none());
+            assert!(!runtime.has_client_packet());
+
+            runtime
+                .enqueue_inventory_event(
+                    &mut player,
+                    1,
+                    2,
+                    protocol::InventoryEvent::Options(protocol::InventoryOptions::default()),
+                )
+                .unwrap();
+            assert!(runtime.drain_pending_inventory(&mut player));
+            assert!(!runtime.inventory_open());
+            assert!(!runtime.has_client_packet());
+        }
     }
 }
 

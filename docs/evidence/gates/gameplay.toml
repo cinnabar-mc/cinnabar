@@ -575,9 +575,9 @@ closes_when = "Both match a retail packet."
 id = "gameplay-lectern-updates"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/client-ui/src/ui_runtime/book_screen.rs", "crates/client-ui/src/ui_runtime/presentation/publish/observations.rs"]
-summary = "Lectern opening, page turns and closing lack a matched retail packet capture."
-closes_when = "Reopening on a saved spread, turning to an odd final page and closing with or without a turn match retail packet bodies, order and tick offsets."
+paths = ["app/src/ui_runtime/interaction.rs", "crates/client-ui/src/ui_runtime/book_screen.rs", "crates/client-ui/src/ui_runtime/presentation/publish/observations.rs", "crates/inventory/src/inventory_ledger.rs"]
+summary = "Lectern opening, page turns, closing and book removal lack a matched retail packet capture."
+closes_when = "Restoring a saved spread, reaching an odd final page, closing with or without a turn or reply, and removing the book match retail packet bodies, order and tick offsets."
 
 [[gap]]
 id = "gameplay-recipe-book-filter"

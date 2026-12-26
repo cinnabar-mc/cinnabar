@@ -29,67 +29,128 @@ pub(super) fn armor(
         .map(|points| points.min(20) as u16)
 }
 
-/// Applies an authoritative lectern change before selecting the active screen.
+enum LecternObservation {
+    Unchanged,
+    Changed,
+    MissingBook,
+}
+
+/// Opens a newly admitted window in time for this frame, leaving turns to the game tick.
 pub(super) fn open_lectern(
-    player_runtime: &player_state::PlayerState,
+    player: &player_state::PlayerState,
     runtime: &mut UiRuntime,
     world: Option<client_world::ui_read::InventoryUi<'_>>,
 ) -> bool {
+    matches!(
+        observe_lectern(player, runtime, world, None),
+        LecternObservation::Changed
+    )
+}
+
+impl UiRuntime {
+    /// Restores the saved spread once per game tick before input, even without a server reply.
+    pub fn tick_lectern(
+        &mut self,
+        player: &mut player_state::PlayerState,
+        world: client_world::ui_read::InventoryUi<'_>,
+        tick: u64,
+    ) -> bool {
+        match observe_lectern(player, self, Some(world), Some(tick)) {
+            LecternObservation::Unchanged => false,
+            LecternObservation::Changed => true,
+            LecternObservation::MissingBook => {
+                // Losing the book dismisses the window without a user exit update.
+                self.screen_state_mut().book = None;
+                self.close_inventory(player);
+                true
+            }
+        }
+    }
+}
+
+/// Only the first observation of a tick can supersede a local page turn.
+fn observe_lectern(
+    player: &player_state::PlayerState,
+    runtime: &mut UiRuntime,
+    world: Option<client_world::ui_read::InventoryUi<'_>>,
+    tick: Option<u64>,
+) -> LecternObservation {
+    use LecternObservation::{Changed, MissingBook, Unchanged};
+
     if !runtime.inventory_open() {
-        return false;
+        return Unchanged;
     }
-    let current = runtime.screen_state().book.as_ref();
-    if current.is_some_and(|book| matches!(book.source, BookSource::Held(_))) {
-        return false;
+    let current = runtime.screen_state_mut().book.as_mut();
+    if current
+        .as_ref()
+        .is_some_and(|book| matches!(book.source, BookSource::Held(_)))
+    {
+        return Unchanged;
     }
-    let ledger = runtime.inventory_ledger(player_runtime);
+    let ledger = player.inventory.ledger();
     if ledger.window_kind() != Some(protocol::WindowKind::Lectern) {
         if current.is_none() {
-            return false;
+            return Unchanged;
         }
         runtime.screen_state_mut().book = None;
         runtime.session.inventory_open =
             ledger.personal_inventory_desired_open() || ledger.storage_inventory_desired_open();
-        return true;
+        return Changed;
     }
     let (Some(world), Some(position)) = (world, ledger.window_position()) else {
-        return false;
+        return Unchanged;
     };
-    let nbt = world.block_entity_compound(position.into());
-    if let (Some(book), Some(nbt)) = (current, &nbt)
-        && book.source == BookSource::Lectern(position)
+    let current = current.filter(|book| book.source == BookSource::Lectern(position));
+    if current
+        .as_ref()
+        .is_some_and(|book| tick.is_none() || book.lectern_tick == tick)
+    {
+        return Unchanged;
+    }
+    let Some(nbt) = world.block_entity_compound(position.into()) else {
+        return MissingBook;
+    };
+    let Some(page) = lectern_page(&nbt) else {
+        return MissingBook;
+    };
+    if let Some(book) = current
         && book
             .lectern_nbt
             .as_ref()
-            .is_some_and(|old| Arc::ptr_eq(old, nbt))
+            .is_some_and(|old| Arc::ptr_eq(old, &nbt))
     {
-        return false;
+        book.lectern_tick = tick;
+        if book.page == page {
+            return Unchanged;
+        }
+        book.page = page;
+        return Changed;
     }
-    if let Some(book) = nbt.and_then(|nbt| lectern_book(position, nbt)) {
-        runtime.open_book(book);
-        return true;
-    }
-    // Losing the book dismisses the reader without a user exit packet.
-    if runtime.screen_state_mut().book.take().is_some() {
-        runtime.session.inventory_open = false;
-        return true;
-    }
-    false
+    let mut book = lectern_book(position, nbt, page);
+    book.lectern_tick = tick;
+    runtime.open_book(book);
+    Changed
 }
 
 /// A present book can have zero pages. A saved spread of -1 invalidates the reader.
-fn lectern_book(position: [i32; 3], nbt: Arc<world::NbtCompound>) -> Option<BookState> {
+fn lectern_page(nbt: &world::NbtCompound) -> Option<usize> {
     if !matches!(nbt.get("hasBook"), Some(NbtValue::Byte(value)) if *value != 0) {
         return None;
     }
+    nbt.compound("book")?;
     let spread = match nbt.get("page") {
         Some(NbtValue::Int(-1)) => return None,
         Some(NbtValue::Int(page)) => *page,
         _ => 0,
     };
+    Some(usize::try_from(spread).unwrap_or_default() * 2)
+}
+
+/// Converts the saved book's individual pages for the two-page reader.
+fn lectern_book(position: [i32; 3], nbt: Arc<world::NbtCompound>, page: usize) -> BookState {
     let pages = nbt
-        .compound("book")?
-        .compound("tag")
+        .compound("book")
+        .and_then(|book| book.compound("tag"))
         .and_then(|tag| tag.list("pages"))
         .unwrap_or_default()
         .iter()
@@ -105,9 +166,9 @@ fn lectern_book(position: [i32; 3], nbt: Arc<world::NbtCompound>) -> Option<Book
         String::new(),
         String::new(),
     );
-    state.page = usize::try_from(spread).unwrap_or_default() * 2;
+    state.page = page;
     state.lectern_nbt = Some(nbt);
-    Some(state)
+    state
 }
 
 /// Logs changed HUD counters once after the frame has been captured.

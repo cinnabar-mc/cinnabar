@@ -5,7 +5,7 @@ use semantic_input::KeyboardKey;
 
 use super::UiRuntime;
 use super::screen_state::{FieldKind, FieldLimit};
-/// Client packets held for the network flush; extras are dropped.
+/// Regular screen packets held for the network flush, excluding one reserved lectern exit.
 pub(super) const MAX_QUEUED_CLIENT_PACKETS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,8 +21,9 @@ pub struct BookState {
     pub source: BookSource,
     pub pages: Vec<String>,
     baseline: Vec<String>,
-    /// Repeated observations of the same actor must not undo a local turn.
+    /// Reuse parsed pages while the block actor is unchanged.
     pub(super) lectern_nbt: Option<std::sync::Arc<world::NbtCompound>>,
+    pub(super) lectern_tick: Option<u64>,
     /// A lectern's left page may be beyond the last page of the book.
     pub page: usize,
     pub editable: bool,
@@ -49,6 +50,7 @@ impl BookState {
             source,
             baseline: pages.clone(),
             lectern_nbt: None,
+            lectern_tick: None,
             pages,
             page: 0,
             editable,
@@ -154,8 +156,8 @@ impl BookState {
 
     /// Shows the previous spread; whether it moved.
     pub fn prev_spread(&mut self) -> bool {
-        let spread = self.spread();
-        self.page = spread.saturating_sub(2);
+        let spread = self.page / 2;
+        self.page = spread.saturating_sub(1) * 2;
         spread > 0
     }
 
@@ -361,12 +363,12 @@ impl UiRuntime {
         let slot = match book.source {
             BookSource::Held(slot) => slot,
             BookSource::Lectern(position) => {
-                if !self.session.book_packets.is_empty() {
+                // Reserve one exit behind queued turns so a reopened reader cannot overtake it.
+                if self.session.client_packets.len() > MAX_QUEUED_CLIENT_PACKETS {
                     return false;
                 }
-                // Retain the exit update even if earlier turns filled the screen queue.
                 self.session
-                    .book_packets
+                    .client_packets
                     .push_back(book.lectern_packet(position));
                 self.session.screen.book = None;
                 return true;

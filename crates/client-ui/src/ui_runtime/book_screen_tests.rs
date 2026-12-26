@@ -65,6 +65,33 @@ fn a_two_page_lectern_only_sends_on_close_while_held_books_still_turn_one_page()
 }
 
 #[test]
+fn a_reopened_lectern_cannot_turn_ahead_of_the_previous_close() {
+    let position = [-1, 65, 0];
+    let (mut player, mut runtime) = reader(BookSource::Lectern(position), 3);
+    let reopen = runtime.screen_state().book.clone().unwrap();
+    runtime.finish_book(&mut player, false);
+    runtime.open_book(reopen);
+    assert!(runtime.book_key(&mut player, KeyboardKey::PageDown));
+    runtime.finish_book(&mut player, false);
+    for spread in [0, 1, 1] {
+        assert_eq!(
+            runtime.take_client_packet(),
+            Some(protocol::lectern_update_packet(spread, 3, position))
+        );
+    }
+    assert!(!runtime.has_client_packet());
+}
+
+#[test]
+fn previous_spread_steps_once_at_the_largest_even_page() {
+    let (_, mut runtime) = reader(BookSource::Lectern([0; 3]), 1);
+    let book = runtime.screen_state_mut().book.as_mut().unwrap();
+    book.page = usize::MAX - 1;
+    assert!(book.prev_spread());
+    assert_eq!(book.page, usize::MAX - 3);
+}
+
+#[test]
 fn lectern_exit_follows_all_turns_even_when_the_screen_packet_queue_is_full() {
     let position = [7, 8, 9];
     let (mut player, mut runtime) = reader(BookSource::Lectern(position), 3);

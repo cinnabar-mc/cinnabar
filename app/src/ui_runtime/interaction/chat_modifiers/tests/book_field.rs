@@ -33,6 +33,47 @@ fn book(h: &Harness) -> BookState {
         .expect("the book stays open")
 }
 
+#[test]
+fn escape_bound_menu_cancel_and_inventory_resend_the_lectern_spread_once() {
+    use launcher::menu::settings_options::BindingId;
+    use semantic_input::PhysicalControl;
+
+    let position = [-8, 70, 11];
+    for key in [KeyCode::Escape, KeyCode::KeyX, KeyCode::KeyE] {
+        let mut h = Harness::new();
+        let mut menu = client_shell::menu::MenuRuntime::new(false, 2, "Bindings".into());
+        assert!(client_shell::menu::test_support::remap_control(
+            &mut menu,
+            BindingId::MenuCancel.row(false).unwrap(),
+            PhysicalControl::KeyboardUsage(
+                client_shell::physical_input::keyboard_usage(KeyCode::KeyX).unwrap(),
+            ),
+        ));
+        h.app.insert_resource(menu);
+        let mut state = BookState::new(
+            BookSource::Lectern(position),
+            vec![String::new(); 3],
+            false,
+            String::new(),
+            String::new(),
+        );
+        state.page = 2;
+        h.app
+            .world_mut()
+            .resource_mut::<UiRuntimeResource>()
+            .open_book(state);
+        h.press(key, None);
+        let mut runtime = h.app.world_mut().resource_mut::<UiRuntimeResource>();
+        assert!(!runtime.inventory_open());
+        assert!(runtime.screen_state().book.is_none());
+        assert_eq!(
+            runtime.take_client_packet(),
+            Some(protocol::lectern_update_packet(1, 3, position))
+        );
+        assert!(!runtime.has_client_packet());
+    }
+}
+
 /// UIKit supplies Return as text without a physical key.
 #[test]
 fn software_return_breaks_a_book_line() {
