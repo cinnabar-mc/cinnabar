@@ -223,7 +223,8 @@ mod tests {
 
     /// The combined fixture with each `(from, to)` edit applied.
     fn combined(edits: &[(&str, &str)]) -> Vec<u8> {
-        let mut source = include_str!("packet_mod/tests/both.wat").to_owned();
+        // A Windows checkout may use CRLF, which the multi-line edits would not match.
+        let mut source = include_str!("packet_mod/tests/both.wat").replace("\r\n", "\n");
         for (from, to) in edits {
             assert_eq!(source.matches(from).count(), 1, "{from}");
             source = source.replace(from, to);

@@ -4,7 +4,6 @@ use std::{
     fs,
     path::PathBuf,
     process::{Child, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Starts an auth event script that exits after writing its lines.
@@ -19,15 +18,11 @@ pub fn event_child_holding(lines: &[&str]) -> (Child, PathBuf) {
 
 /// Creates an isolated script fixture with the requested lifetime.
 fn event_child_with_policy(lines: &[&str], hold_open: bool) -> (Child, PathBuf) {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    let directory = tempfile::Builder::new()
+        .prefix("cinnabar-auth-helper-")
+        .tempdir()
         .unwrap()
-        .as_nanos();
-    let directory = std::env::temp_dir().join(format!(
-        "cinnabar-auth-helper-{}-{unique}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&directory).unwrap();
+        .keep();
     let mut command = if cfg!(windows) {
         let script = directory.join("events.cmd");
         let hold = if hold_open { "set /p hold=\r\n" } else { "" };
