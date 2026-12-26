@@ -198,9 +198,10 @@ impl DisplayActorStore {
         self.store.set_camera_position(position);
     }
 
-    /// Advances ordinary actor visual state once for the elapsed simulation ticks.
+    /// Advances ordinary actor visual state without retaining triggers for the world particle drive.
     pub fn advance(&mut self, ticks: u32) {
         self.store.advance_interpolation_frame(ticks);
+        self.store.notices.particle_effects.clear();
     }
 
     /// Borrows the displayed snapshot for the normal presentation adapter.
@@ -222,6 +223,20 @@ impl DisplayActorStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wither_displays_do_not_retain_world_particle_triggers() {
+        let assets = actor_animation::test_support::counting_random_assets_for("minecraft:wither");
+        let mut display = DisplayActorStore::new(0, assets);
+        let runtime = display.resolve([0; 3], "minecraft:wither").unwrap();
+
+        for _ in 0..400 {
+            display.advance(1);
+        }
+
+        assert_eq!(display.actor(runtime).unwrap().status.age_ticks, 400);
+        assert!(display.store.take_particle_effects().is_empty());
+    }
 
     /// Removing unused item tables must preserve the ordinary display evaluator's visible pose.
     #[test]

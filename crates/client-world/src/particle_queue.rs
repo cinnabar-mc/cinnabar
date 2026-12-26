@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+use simulation_clock::MAX_TICKS_PER_FRAME;
+
 use crate::{COMMITTED_PARTICLE_CAPACITY, CommittedParticleEvent};
 
 #[derive(Debug)]
@@ -17,11 +19,13 @@ impl Entry {
     }
 }
 
-/// Preserves trigger order and applies backpressure only to individually queued effects.
+/// Preserves trigger order and reserves room for complete batches from one simulation frame.
 #[derive(Debug, Default)]
 pub struct ParticleQueue {
     entries: VecDeque<Entry>,
     bounded: usize,
+    actor_ticks: usize,
+    actor_effects: usize,
 }
 
 impl ParticleQueue {
@@ -39,10 +43,35 @@ impl ParticleQueue {
         self.entries.push_back(Entry::Bounded(event));
     }
 
-    /// Queues a completed tick's effects for delivery together in the next particle drive.
+    /// Queues a completed tick's effects. Only batches older than a full frame can lose effects.
     pub(crate) fn push_actor_tick(&mut self, events: Vec<CommittedParticleEvent>) {
-        if !events.is_empty() {
-            self.entries.push_back(Entry::ActorTick(events));
+        if events.is_empty() {
+            return;
+        }
+        self.actor_ticks += 1;
+        self.actor_effects += events.len();
+        self.entries.push_back(Entry::ActorTick(events));
+        while self.actor_ticks > MAX_TICKS_PER_FRAME as usize
+            && self.actor_effects > COMMITTED_PARTICLE_CAPACITY
+        {
+            let (index, oldest) = self
+                .entries
+                .iter_mut()
+                .enumerate()
+                .find_map(|(index, entry)| match entry {
+                    Entry::ActorTick(events) => Some((index, events)),
+                    Entry::Bounded(_) => None,
+                })
+                .expect("actor tick count includes a queued batch");
+            let excess = self.actor_effects - COMMITTED_PARTICLE_CAPACITY;
+            if oldest.len() > excess {
+                oldest.drain(..excess);
+                self.actor_effects -= excess;
+            } else {
+                self.actor_effects -= oldest.len();
+                self.actor_ticks -= 1;
+                self.entries.remove(index);
+            }
         }
     }
 
@@ -58,7 +87,7 @@ impl ParticleQueue {
         for entry in other.entries {
             match entry {
                 Entry::Bounded(event) => self.push(event),
-                Entry::ActorTick(events) => self.entries.push_back(Entry::ActorTick(events)),
+                Entry::ActorTick(events) => self.push_actor_tick(events),
             }
         }
     }
@@ -75,21 +104,32 @@ impl ParticleQueue {
     pub fn discard_actor_ticks(&mut self) {
         self.entries
             .retain(|entry| matches!(entry, Entry::Bounded(_)));
+        self.actor_ticks = 0;
+        self.actor_effects = 0;
     }
 
     /// Drops pending effects from other dimensions. A simulation tick occurs in one dimension.
     pub fn retain_dimension(&mut self, dimension: i32) {
-        self.entries.retain(|entry| entry.dimension() == dimension);
-        self.bounded = self
-            .entries
-            .iter()
-            .filter(|entry| matches!(entry, Entry::Bounded(_)))
-            .count();
+        self.entries.retain(|entry| {
+            if entry.dimension() == dimension {
+                return true;
+            }
+            match entry {
+                Entry::Bounded(_) => self.bounded -= 1,
+                Entry::ActorTick(events) => {
+                    self.actor_ticks -= 1;
+                    self.actor_effects -= events.len();
+                }
+            }
+            false
+        });
     }
 
     /// Drains all effects in delivery order.
     pub fn drain(&mut self) -> impl Iterator<Item = CommittedParticleEvent> + '_ {
         self.bounded = 0;
+        self.actor_ticks = 0;
+        self.actor_effects = 0;
         self.entries.drain(..).flat_map(|entry| {
             let (event, batch) = match entry {
                 Entry::Bounded(event) => (Some(event), Vec::new()),
@@ -100,7 +140,6 @@ impl ParticleQueue {
     }
 
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.bounded = 0;
+        drop(self.drain());
     }
 }

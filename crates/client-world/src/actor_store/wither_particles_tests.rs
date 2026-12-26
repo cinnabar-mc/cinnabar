@@ -212,33 +212,7 @@ fn wither_smoke_and_swirls_follow_metadata_scale_about_the_feet() {
 
 #[test]
 fn wither_wave_publishes_every_smoke_and_swirl_from_both_ticks() {
-    let wave = || {
-        let mut authority = crate::WorldAuthority::new(
-            protocol::WorldBootstrap {
-                dimension: 0,
-                local_player_runtime_id: 1,
-                local_player_unique_id: 1,
-                player_position: [0.0; 3],
-                world_spawn_position: [0; 3],
-                air_network_id: 0,
-                block_network_ids_are_hashes: true,
-            },
-            std::sync::Arc::new(assets::RuntimeAssets::diagnostic()),
-            None,
-            [0.0; 3],
-            None,
-        );
-        for runtime in 7..37 {
-            authority
-                .apply_ordered_event(
-                    protocol::WorldEvent::Actor(wither_spawn(runtime, 0, 0, 10)),
-                    Some(runtime),
-                )
-                .unwrap();
-        }
-        authority
-    };
-    let mut stepped = wave();
+    let mut stepped = wither_wave(30);
     let mut expected = Vec::new();
     for _ in 0..2 {
         stepped.advance_actor_interpolation_ticks(1);
@@ -246,17 +220,17 @@ fn wither_wave_publishes_every_smoke_and_swirl_from_both_ticks() {
         assert_eq!(effects.len(), 30 * 9);
         expected.extend(effects);
     }
-    let mut batched = wave();
+    let mut batched = wither_wave(30);
     batched.advance_actor_interpolation_frame(2);
     let effects = batched.take_committed_particles();
     assert_eq!(effects.len(), expected.len());
     assert_eq!(effects, expected);
-    let mut explicit = wave();
+    let mut explicit = wither_wave(30);
     explicit.advance_actor_interpolation_ticks(2);
     assert_eq!(explicit.take_committed_particles(), expected);
 
     let mut inbox = crate::ParticleQueue::default();
-    let mut mixed = wave();
+    let mut mixed = wither_wave(30);
     let packet = |sequence| crate::CommittedParticleEvent {
         sequence,
         dimension: 0,
@@ -277,6 +251,79 @@ fn wither_wave_publishes_every_smoke_and_swirl_from_both_ticks() {
     let mut effects = inbox.drain();
     assert!(effects.by_ref().take(expected.len()).eq(expected));
     assert!(effects.map(|event| event.sequence).eq(37..=last));
+}
+
+#[test]
+fn wither_backlog_retains_the_latest_complete_frame_when_the_consumer_stalls() {
+    let frame_ticks = simulation_clock::MAX_TICKS_PER_FRAME;
+    let mut expected = wither_wave(30);
+    let mut retained = Vec::new();
+    let mut unread = wither_wave(30);
+    let mut forwarded = wither_wave(30);
+    let mut inbox = crate::ParticleQueue::default();
+    for tick in 0..frame_ticks * 3 {
+        expected.advance_actor_interpolation_ticks(1);
+        let effects = expected.take_committed_particles();
+        assert_eq!(effects.len(), 30 * 9);
+        if tick >= frame_ticks * 2 {
+            retained.extend(effects);
+        }
+        unread.advance_actor_interpolation_ticks(1);
+        forwarded.advance_actor_interpolation_ticks(1);
+        inbox.append(forwarded.take_committed_particle_queue());
+    }
+    let mut batched = wither_wave(30);
+    batched.advance_actor_interpolation_ticks(frame_ticks * 3);
+    let unread = unread.take_committed_particles();
+    assert_eq!(unread.len(), retained.len());
+    assert_eq!(unread, retained);
+    let batched = batched.take_committed_particles();
+    assert_eq!(batched.len(), retained.len());
+    assert_eq!(batched, retained);
+    assert!(inbox.drain().eq(retained));
+}
+
+#[test]
+fn a_small_wither_wave_keeps_the_existing_effect_history_capacity() {
+    let mut reference = wither_wave(1);
+    let mut expected = Vec::new();
+    let mut unread = wither_wave(1);
+    for _ in 0..100 {
+        reference.advance_actor_interpolation_ticks(1);
+        expected.extend(reference.take_committed_particles());
+        unread.advance_actor_interpolation_ticks(1);
+    }
+    let effects = unread.take_committed_particles();
+    assert_eq!(effects.len(), crate::COMMITTED_PARTICLE_CAPACITY);
+    assert!(expected.ends_with(&effects));
+}
+
+/// Creates a wave whose bosses emit smoke, shield swirls and spawn swirls on every tick.
+fn wither_wave(count: u64) -> crate::WorldAuthority {
+    let mut authority = crate::WorldAuthority::new(
+        protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: true,
+        },
+        std::sync::Arc::new(assets::RuntimeAssets::diagnostic()),
+        None,
+        [0.0; 3],
+        None,
+    );
+    for runtime in 7..7 + count {
+        authority
+            .apply_ordered_event(
+                protocol::WorldEvent::Actor(wither_spawn(runtime, 0, 0, 10)),
+                Some(runtime),
+            )
+            .unwrap();
+    }
+    authority
 }
 
 #[test]
