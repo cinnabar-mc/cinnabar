@@ -42,9 +42,9 @@ python packaging/ios/add-assets.py path/to/Cinnabar-<version>-unsigned.ipa
 This writes `Cinnabar-<version>-assets.ipa` beside the input (`--out` picks another path,
 `--local` another `.local` directory). The assets stay on your machine and device.
 
-Run both from a checkout of the IPA's own commit, which starts the app's `client.log`. Assets from
-another commit can fail the startup checks, and the app then closes just after the menu appears;
-the log's `fatal runtime error` line names the file to rebuild.
+Run both from the IPA's own commit, listed at the start of `client.log`. If world data fails to
+load after the menu opens, the menu stays available but joins are blocked. Check the
+`World startup failed` line, rebuild the assets and sideload the corrected IPA.
 
 ### Recover a missing carrier
 
