@@ -46,9 +46,10 @@ space. The last ordinary hand-rig draw resolves color directly and discards its 
 without that draw resolve at the end of the main pass. No pass reconstructs MSAA color from a
 resolved image. Single sampling uses one final raw transfer into the post-processing image.
 
-Plain alpha-tested player skins and native equipment draw opaque faces without `discard` or
-alpha to coverage. Cutouts follow through the alpha test, and empty faces are skipped. Equipment
-keeps its original draw while its texture is being replaced or if the GPU uses a smaller copy.
+Plain alpha-tested player skins draw opaque faces without `discard` or alpha to coverage, then
+draw cutouts. Plain native equipment skips empty faces and batches the rest in model order.
+The batch skips the alpha test only if every visible face is opaque. Equipment keeps its
+original draw during texture replacement or when the GPU uses a smaller copy.
 
 Shadows read the original depth samples and use an overlap stencil to multiply each covered
 sample once. Hi-Z directly reduces the original depth samples to their conservative reverse-Z

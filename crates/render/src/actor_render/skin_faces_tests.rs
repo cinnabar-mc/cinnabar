@@ -106,7 +106,7 @@ fn set_model(frame: &mut ActorRenderFrame, model: Vec<ActorRigVertex>) {
     frame.rig.geometry_vertices = ActorRigVertexSegments::from_vertices(model);
 }
 
-/// One native worn mesh per layer of a single rectangular equipment page.
+/// Each chart has just one texel with the requested alpha.
 fn armor(layers: &[[u8; 3]]) -> ActorRenderFrame {
     let rasters: Vec<_> = layers
         .iter()
@@ -122,9 +122,14 @@ fn armor(layers: &[[u8; 3]]) -> ActorRenderFrame {
             }
         })
         .collect();
+    worn(&rasters)
+}
+
+/// One native worn mesh per layer of a single equipment page.
+fn worn(rasters: &[render_model::EquipmentRaster]) -> ActorRenderFrame {
     let (pages, locations) =
-        render_model::ActorArtworkPages::default().with_equipment_rasters(&rasters);
-    let mut frame = publication(1, &vec![0; layers.len()], 1);
+        render_model::ActorArtworkPages::default().with_equipment_rasters(rasters);
+    let mut frame = publication(1, &vec![0; rasters.len()], 1);
     frame.artwork = Arc::new(pages);
     frame.instance_pages = locations
         .iter()
@@ -211,18 +216,65 @@ fn opaque_faces_skip_the_alpha_test_and_empty_faces_are_not_drawn() {
 
 /// A single hole or partial alpha on every chart keeps a chainmail-like layer alpha tested.
 #[test]
-fn plain_armor_splits_only_fully_opaque_faces_of_the_selected_layer() {
+fn only_fully_opaque_armor_layers_skip_the_alpha_test() {
     let frame = armor(&[[255; 3], [0; 3], [254; 3], [255, 0, 128]]);
     let mut fixture = Fixture::new();
     let [solid, cutout] = fixture.prepare(&frame);
-    assert_eq!(solid, [(Some(0..18), 0..1), (Some(18..24), 3..4)]);
-    assert_eq!(cutout, [(None, 1..3), (Some(24..36), 3..4)]);
+    assert_eq!(solid, [(Some(0..18), 0..1)]);
+    assert_eq!(cutout, [(None, 1..3), (Some(18..36), 3..4)]);
     let mut hurt = next(&frame);
     for instance in Arc::make_mut(&mut hurt.rig.instances) {
         instance.overlay_rgba8 = render_model::pack_overlay_rgba8([1.0, 0.0, 0.0, 0.4]);
     }
     assert_eq!(fixture.prepare(&hurt), [solid, cutout]);
     assert_eq!(fixture.faces.used, 36, "a flash reuses the same indices");
+}
+
+/// A baked trim adds a cutout to an otherwise opaque piece. Only the middle chart stays empty.
+#[test]
+fn trimmed_plain_armor_keeps_visible_faces_in_model_order() {
+    let sheet = |alphas| assets::EquipmentTexture {
+        identifier: "fixture".into(),
+        width: SIDE as u16,
+        height: (SIDE / 2) as u16,
+        rgba8: Arc::from(&skin(alphas, 0).pixels()[..SIDE * SIDE / 2 * 4]),
+    };
+    let base = sheet([0, 0, 255]);
+    let mask = sheet([128, 0, 0]);
+    let trimmed = assets::item::trim::compose(
+        &base,
+        None,
+        "gold",
+        "coast",
+        assets::ArmorSlot::Helmet,
+        false,
+        None,
+        None,
+        |_| Some(&mask), // Identical palettes leave the mask's colors unchanged.
+    )
+    .unwrap();
+    let rasters = [trimmed, base, sheet([128, 0, 128]), sheet([0; 3])].map(|image| {
+        render_model::EquipmentRaster {
+            width: image.width,
+            height: image.height,
+            rgba8: image.rgba8,
+        }
+    });
+    let mut frame = worn(&rasters);
+    let model = quads(2);
+    let layer = frame.rig.instances[0].texture_layer;
+    let source = Source::resolve(&frame, 0, layer).unwrap();
+    let mixed = source.sort(&frame, layer, &model).unwrap();
+    assert!(mixed.solid.is_empty());
+    assert_eq!(
+        mixed.cutout,
+        (0..6).chain(12..24).chain(30..36).collect::<Vec<_>>()
+    );
+
+    set_model(&mut frame, model);
+    let [solid, cutout] = Fixture::new().prepare(&frame);
+    assert_eq!(solid, [(Some(24..36), 1..2)]);
+    assert_eq!(cutout, [(Some(0..24), 0..1), (Some(36..60), 2..3)]);
 }
 
 #[test]
@@ -617,9 +669,9 @@ fn queued_draws_put_opaque_faces_before_cutout_ones() {
 
 /// A later piece's solid faces cannot jump ahead of earlier chainmail at the same depth.
 #[test]
-fn queued_worn_armor_draws_opaque_then_cutout_charts() {
+fn queued_worn_armor_keeps_opaque_armor_after_chainmail() {
     let mut app = fixture();
-    let frame = armor(&[[0; 3], [255, 0, 254]]);
+    let frame = armor(&[[0; 3], [255; 3]]);
     draw_frame(&mut app, &frame);
     compile(&mut app, ActorMaterial::default().legacy_worn(false));
     drawn(&app);
@@ -628,37 +680,34 @@ fn queued_worn_armor_draws_opaque_then_cutout_charts() {
     assert_eq!(spans[0].page, frame.instance_pages[0]);
     assert_eq!(
         drawn(&app),
-        [
-            (false, (None, 0..1)),
-            (true, (Some(0..6), 1..2)),
-            (false, (Some(6..18), 1..2)),
-        ]
+        [(false, (None, 0..1)), (true, (Some(0..18), 1..2))]
     );
 }
 
-/// Equal-depth armor keeps instance order even when both instances share split indices.
+/// Equal-depth armor keeps instance order without splitting a crowd into individual draws.
 #[test]
 fn queued_worn_armor_keeps_shared_mixed_instances_in_order() {
     let mut app = fixture();
-    let mixed = [255, 0, 254];
-    let mut frame = armor(&[mixed, mixed, [255; 3], [255; 3]]);
+    let mut layers = [[255, 0, 254]; 66];
+    layers[64..].fill([255; 3]);
+    let mut frame = armor(&layers);
     let instances = Arc::make_mut(&mut frame.rig.instances);
-    instances[1].texture_layer = instances[0].texture_layer;
-    instances[3].texture_layer = instances[2].texture_layer;
+    let mixed = instances[0].texture_layer;
+    for instance in &mut instances[..64] {
+        instance.texture_layer = mixed;
+    }
+    instances[65].texture_layer = instances[64].texture_layer;
     draw_frame(&mut app, &frame);
     compile(&mut app, ActorMaterial::default().legacy_worn(false));
     drawn(&app);
     let spans = draw_frame(&mut app, &next(&frame));
     assert_eq!(spans.len(), 1);
-    assert_eq!(spans[0].count, 4);
+    assert_eq!(spans[0].count, 66);
     assert_eq!(
         drawn(&app),
         [
-            (true, (Some(0..6), 0..1)),
-            (false, (Some(6..18), 0..1)),
-            (true, (Some(0..6), 1..2)),
-            (false, (Some(6..18), 1..2)),
-            (true, (Some(18..36), 2..4)),
+            (false, (Some(0..18), 0..64)),
+            (true, (Some(18..36), 64..66)),
         ]
     );
 }

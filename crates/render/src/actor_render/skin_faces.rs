@@ -1,4 +1,4 @@
-//! Draws opaque skin and equipment faces without an alpha test, then the cutouts.
+//! Splits player skins by opacity and batches equipment in model order.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -57,7 +57,7 @@ impl Source {
         layer: u32,
         model: &[ActorRigVertex],
     ) -> Option<SkinFaces> {
-        match self {
+        let mut faces = match self {
             Self::Skin(_) => SkinFaces::sort(model, &frame.skins.resident(layer)?.texels),
             Self::Equipment(page, layer) => {
                 let page = &frame.artwork.pages[page];
@@ -69,7 +69,19 @@ impl Source {
                 let texels = page.rgba8.get(start..start.checked_add(bytes)?)?;
                 SkinFaces::sort_rgba8(model, &texels, [page.width, page.height])
             }
+        }?;
+        if faces.cutout.len() == model.len() {
+            return None;
         }
+        // Mixed equipment needs one draw in model order to batch equal-depth instances.
+        if matches!(self, Self::Equipment(..))
+            && !faces.solid.is_empty()
+            && !faces.cutout.is_empty()
+        {
+            faces.cutout.append(&mut faces.solid);
+            faces.cutout.sort_unstable();
+        }
+        Some(faces)
     }
 }
 
@@ -198,7 +210,6 @@ impl SkinFaceDraws {
                     && self.used + model.len() <= INDEX_CAPACITY)
                     .then(|| source.sort(frame, instance.texture_layer, &model))
                     .flatten()
-                    .filter(|sorted| sorted.cutout.len() != model.len())
                     .and_then(|sorted| self.upload(&model, &sorted, device, queue));
                 self.sorted.insert(key, Sorted { model, faces });
                 faces
@@ -341,7 +352,7 @@ impl SkinFaceDraws {
             })
     }
 
-    /// Draws solid faces before cutouts within each batch.
+    /// Skins draw solids first. Equipment keeps each run in instance order.
     pub(super) fn draw<'w>(
         &'w self,
         pass: &mut TrackedRenderPass<'w>,
@@ -372,11 +383,8 @@ impl SkinFaceDraws {
         if span.page == 0 {
             return batch(span);
         }
-        // A cutout at equal depth must stay ahead of the next instance's solids.
         let mut part = *span;
-        for run in self.span(span).chunk_by(|a, b| {
-            a == b && !a.is_some_and(|faces| faces.solid < faces.cutout && faces.cutout < faces.end)
-        }) {
+        for run in self.span(span).chunk_by(PartialEq::eq) {
             part.count = run.len() as u32;
             batch(&part);
             part.first += part.count;
