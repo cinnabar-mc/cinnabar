@@ -364,6 +364,114 @@ fn action_menu_highlight_uses_animated_hit_positions_on_first_paint() {
 }
 
 #[test]
+fn action_menu_recovers_focus_after_the_default_button_is_destroyed() {
+    for confirm_immediately in [false, true] {
+        let mut player = player_state::PlayerState::new(1);
+        let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+        let mut presentation = restyled_highlight_presentation(|pack| {
+            pack["main_screen_content"]["controls"][0]["first@server_form.focus_button"]["offset"] =
+                json!("@server_form.remove_first");
+            pack["remove_first"] = json!({
+                "anim_type": "offset", "from": [0, 0], "to": [20, 0], "duration": 1,
+                "destroy_at_end": "first"
+            });
+            pack["focus_button"]["button_mappings"] = json!([{
+                "from_button_id": "button.menu_ok",
+                "to_button_id": "button.form_button_click",
+                "mapping_type": "focused"
+            }]);
+        });
+        let cursor = UiPoint::new(1.0, 1.0).unwrap();
+        presentation.set_form_pointer(Some(cursor));
+        let identity = runtime.server_forms().active().unwrap().identity;
+        let paint = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime, now| {
+            presentation.set_menu_seconds(now);
+            pack_harness::drawn_texts(&pack_harness::render(
+                presentation,
+                runtime,
+                [1280, 720],
+                1.0,
+            ))
+        };
+        let step = |runtime: &mut UiRuntime,
+                    presentation: &UiPresentationRuntime,
+                    frame: &EngineFrame,
+                    now,
+                    key: Option<KeyboardKey>| {
+            drive(
+                runtime,
+                frame,
+                EngineInput {
+                    cursor: Some(cursor),
+                    keys: &[],
+                    pointer: PointerButtons::default(),
+                    touch: false,
+                    pointer_edges: Vec::new(),
+                    wheel: Vec::new(),
+                    typed: key.into_iter().map(|key| (key, None, false)).collect(),
+                    press_shortcuts: Vec::new(),
+                    menu_cancel: None,
+                    now,
+                    animator: presentation.form_animator(),
+                },
+            )
+        };
+
+        assert!(
+            paint(&mut presentation, &runtime, 0.0)
+                .iter()
+                .any(|text| text == "First highlighted")
+        );
+        let before = presentation.form_engine_frame(identity).unwrap().clone();
+        let first = before.hits.iter().find(|hit| hit.name == "first").unwrap();
+        let second = before.hits.iter().find(|hit| hit.name == "second").unwrap();
+        assert!(step(&mut runtime, &presentation, &before, 0.0, None));
+        assert_eq!(
+            runtime.server_forms().engine().view.focused.as_ref(),
+            Some(&first.key)
+        );
+
+        paint(&mut presentation, &runtime, 1.1);
+        let after = presentation.form_engine_frame(identity).unwrap();
+        assert!(after.hits.iter().all(|hit| hit.key != first.key));
+        assert!(after.hits.iter().any(|hit| hit.key == second.key));
+        if !confirm_immediately {
+            let changed = step(&mut runtime, &presentation, after, 1.1, None);
+            assert!(
+                paint(&mut presentation, &runtime, 1.2)
+                    .iter()
+                    .any(|text| text == "Second highlighted")
+            );
+            assert!(changed);
+        }
+        step(
+            &mut runtime,
+            &presentation,
+            &before,
+            1.2,
+            Some(KeyboardKey::Enter),
+        );
+        let mut sent = Vec::new();
+        super::super::super::flush_form_response(
+            &mut runtime,
+            |_| false,
+            |packet| {
+                sent.push(packet);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            sent,
+            [protocol::modal_form_submit_response(
+                identity.form_id,
+                protocol::ModalFormResponseSelection::ButtonIndex(1),
+            )]
+        );
+    }
+}
+
+#[test]
 fn action_menu_highlight_is_drawn_on_the_first_paint() {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);

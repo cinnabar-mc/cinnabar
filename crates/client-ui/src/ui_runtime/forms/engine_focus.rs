@@ -32,17 +32,22 @@ pub(super) fn follow_hover(
         || (action_menu
             && !hovered_control
                 .is_some_and(|region| region.takes_focus() || region.widget.hover_without_focus));
-    let hovered_control = hovered_control.filter(|region| region.takes_focus());
-    let target = hovered_control.filter(|_| follow_pointer).or_else(|| {
-        if action_menu && view.focused.is_none() {
-            json_ui::default_focus(hits, screen(hits).w)
-        } else {
-            None
-        }
-    });
-    let changed = target.is_some_and(|region| view.focused.as_deref() != Some(region.key.as_str()));
+    let focused = view.focused.as_deref();
+    let target = if let Some(region) =
+        hovered_control.filter(|region| follow_pointer && region.takes_focus())
+    {
+        Some(region.key.as_str())
+    } else if action_menu
+        && focused.is_none_or(|key| !hits.iter().any(|r| r.key == key && r.takes_focus()))
+    {
+        json_ui::default_focus(hits, screen(hits).w).map(|region| region.key.as_str())
+    } else {
+        focused
+    };
+    let changed = target != focused;
     if changed {
-        json_ui::set_focus(view, hits, target.map(|region| region.key.clone()));
+        let target = target.map(str::to_owned);
+        json_ui::set_focus(view, hits, target);
     }
     if use_focus && view.focused.is_some() {
         view.hovered.clone_from(&view.focused);

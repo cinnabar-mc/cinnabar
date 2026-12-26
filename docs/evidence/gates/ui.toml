@@ -628,7 +628,7 @@ id = "ui-form-acceptance"
 kind = "unverified"
 gate = "P5.6-FORMS"
 paths = ["crates/client-ui/src/ui_runtime/forms.rs", "crates/client-ui/src/ui_runtime/presentation/forms.rs"]
-summary = "Form navigation, validation, cancellation, responses, structured text, custom controls and scaling lack matched native views, including first-paint focus on restyled and touch forms, dismissal under reply backpressure and extreme live forms."
+summary = "Form navigation, validation, cancellation, responses, structured text, custom controls and scaling lack matched native views, including first-paint focus on restyled and touch forms, focus recovery after a button animates away, dismissal under reply backpressure and extreme live forms."
 closes_when = "Matched views and responses pass."
 
 [[gap]]
