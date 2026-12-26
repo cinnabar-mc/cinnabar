@@ -227,19 +227,201 @@ fn mixed_pack_builtin_entries_use_the_catalog_and_authored_overrides_stay_custom
     assert_eq!(parse_skin_pack(&bytes).unwrap()[0].model, SkinModel::Custom);
 }
 
-#[test]
-fn animated_skin_declarations_are_rejected_instead_of_losing_their_animation() {
-    let mut catalog: serde_json::Value =
+/// Makes a strip with a distinct first channel per frame, including transparent pixels.
+fn strip(side: u32, frames: u32) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    image::RgbaImage::from_fn(side, side * frames, |_, y| {
+        image::Rgba([(y / side) as u8, 20, 30, 0])
+    })
+    .write_to(&mut bytes, image::ImageFormat::Png)
+    .unwrap();
+    bytes.into_inner()
+}
+
+/// A wrapped skin pack exercises relative texture lookup and the built-in model fallback.
+fn animated(animations: Value, texture: &[u8]) -> Vec<u8> {
+    let mut catalog: Value =
         serde_json::from_slice(&catalog(SkinModel::Classic.geometry(), "skin.png")).unwrap();
-    catalog["skins"][0]["animations"] = serde_json::json!({"move":"animation.fixture"});
-    let catalog = catalog.to_string();
+    catalog["skins"][0]["animations"] = animations;
+    archive(&[
+        ("pack/manifest.json", &manifest()),
+        ("pack/skins.json", catalog.to_string().as_bytes()),
+        ("pack/skin.png", &strip(64, 1)),
+        ("pack/face.png", texture),
+        ("pack/textures/body.png", &strip(128, 2)),
+    ])
+}
+
+#[test]
+fn legacy_animation_charges_the_pack_once_at_the_archive_limit() {
+    let model = serde_json::json!({"geometry.fixture":{
+        "animationArmsOutFront":true,
+        "bones":[{"name":"body","cubes":[{"origin":[0,0,0],"size":[8,8,8],"uv":[0,0]}]}]
+    }});
     let bytes = archive(&[
         ("manifest.json", &manifest()),
-        ("skins.json", catalog.as_bytes()),
-        ("skin.png", b"fixture"),
+        ("skins.json", &catalog("geometry.fixture", "skin.png")),
+        ("geometry.json", model.to_string().as_bytes()),
+        ("skin.png", &strip(64, 1)),
     ]);
+    let entry = parse_skin_pack(&bytes).unwrap().pop().unwrap();
+    let remaining = entry.animated_pack.unwrap().len();
+    let mut reader = SkinPackReader::new(&bytes).unwrap();
+    reader.retained = resource_pack::MAX_ARCHIVE_BYTES - remaining;
+    reader.next().unwrap().unwrap();
+    let mut reader = SkinPackReader::new(&bytes).unwrap();
+    reader.retained = resource_pack::MAX_ARCHIVE_BYTES - remaining + 1;
     assert!(matches!(
-        parse_skin_pack(&bytes),
-        Err(SkinImportError::Unsupported)
+        reader.next(),
+        Some(Err(SkinImportError::TooLarge))
     ));
+}
+
+#[test]
+fn saved_animated_pack_keeps_uninterpreted_skin_fields() {
+    let mut catalog: Value =
+        serde_json::from_slice(&catalog(SkinModel::Classic.geometry(), "skin.png")).unwrap();
+    let skin = &mut catalog["skins"][0];
+    skin["animations"] = serde_json::json!({"move.arms":"animation.fixture"});
+    skin["hide_armor"] = true.into();
+    skin["enable_attachables"] = false.into();
+    skin["held_item_ignores_lighting"] = true.into();
+    let bytes = archive(&[
+        ("manifest.json", &manifest()),
+        ("skins.json", catalog.to_string().as_bytes()),
+        ("skin.png", &strip(64, 1)),
+    ]);
+    let entry = parse_skin_pack(&bytes).unwrap().pop().unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(entry.animated_pack.unwrap())).unwrap();
+    let saved: Value = serde_json::from_reader(zip.by_name("skins.json").unwrap()).unwrap();
+    assert_eq!(saved, catalog);
+}
+
+#[test]
+fn imported_clip_aliases_and_legacy_model_overrides_reach_the_resource_patch() {
+    let mut catalog: Value =
+        serde_json::from_slice(&catalog("geometry.fixture", "skin.png")).unwrap();
+    catalog["skins"][0]["animations"] = serde_json::json!({
+        "move.arms":"animation.fixture", "head":"animation.fixture.head"
+    });
+    let mut model = serde_json::json!({"geometry.fixture":{
+        "animationArmsOutFront":true,
+        "bones":[{"name":"body","cubes":[{"origin":[0,0,0],"size":[8,8,8],"uv":[0,0]}]}]
+    }});
+    for legacy in [true, false] {
+        model["geometry.fixture"]["animationArmsOutFront"] = legacy.into();
+        let bytes = archive(&[
+            ("manifest.json", &manifest()),
+            ("skins.json", catalog.to_string().as_bytes()),
+            ("geometry.json", model.to_string().as_bytes()),
+            ("skin.png", &strip(64, 1)),
+        ]);
+        let entry = parse_skin_pack(&bytes).unwrap().pop().unwrap();
+        let geometry = entry.geometry.unwrap();
+        let patch: Value = serde_json::from_str(&geometry.resource_patch).unwrap();
+        let clips = &patch["animations"];
+        assert_eq!(clips["head"], "animation.fixture.head");
+        if legacy {
+            assert_eq!(clips["move.arms"], "animation.player.move.arms.zombie");
+            assert_eq!(clips["holding"], "animation.player.holding.zombie");
+        } else {
+            assert_eq!(clips["move.arms"], "animation.fixture");
+        }
+        assert!(geometry.animations.is_empty());
+    }
+}
+
+#[test]
+fn all_three_texture_slots_keep_their_frames_expression_and_alpha() {
+    use render_api::SkinAnimationKind;
+    let bytes = animated(
+        serde_json::json!([
+            {"type":1,"image":"face.png","frames":2.0,"expression_type":1,"image_width":32,"image_height":64},
+            {"type":2,"image":"face.png","frames":2,"expression_type":"linear"},
+            {"type":3,"image":"textures/body.png","frames":2}
+        ]),
+        &strip(32, 2),
+    );
+    let entry = parse_skin_pack(&bytes).unwrap().pop().unwrap();
+    let source = entry.geometry.as_ref().unwrap();
+    let [head, body, large] = &source.animations[..] else {
+        panic!("missing layers")
+    };
+    assert_eq!(head.kind, SkinAnimationKind::Face);
+    assert!(head.blinking);
+    assert_eq!((head.width, head.height, head.frames), (32, 64, 2));
+    assert_eq!(&head.rgba8[32 * 32 * 4..][..4], &[1, 20, 30, 0]);
+    assert_eq!(body.kind, SkinAnimationKind::Body32);
+    assert_eq!(large.kind, SkinAnimationKind::Body128);
+    assert_eq!((large.width, large.height), (128, 256));
+    assert!(!body.blinking && !large.blinking);
+    let restored = parse_skin_pack(entry.animated_pack.as_ref().unwrap())
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(restored.geometry, entry.geometry);
+    assert_eq!(restored.animated_pack, entry.animated_pack);
+}
+
+#[test]
+fn invalid_animations_cannot_fall_back_to_a_static_skin() {
+    use serde_json::json;
+    let png = strip(32, 2);
+    let valid = json!({"type":1,"image":"face.png","frames":2});
+    for (field, value) in [
+        ("image", json!("../face.png")),
+        ("image", json!("absent.png")),
+        ("image", json!("skins.json")),
+        ("image_width", json!(31)),
+        ("image_height", json!(32)),
+        ("type", json!(0)),
+        ("type", json!(4)),
+        ("type", json!("unknown")),
+        ("expression_type", json!(2)),
+        ("expression_type", Value::Null),
+        ("image_width", Value::Null),
+        ("expression_type", json!("unknown")),
+        ("frames", json!(0)),
+        ("frames", json!(-1)),
+        ("frames", json!(2.25)),
+        ("frames", json!(4)),
+        ("frames", json!(u32::MAX)),
+        ("geometry", json!("geometry.absent")),
+    ] {
+        let mut descriptor = valid.clone();
+        descriptor[field] = value;
+        assert!(
+            parse_skin_pack(&animated(json!([descriptor]), &png)).is_err(),
+            "{field}"
+        );
+    }
+    for metadata in [
+        json!({"move":false}),
+        json!({"move":""}),
+        json!({"animated_face":{"image":"face.png","frames":2,"type":2}}),
+        json!([valid, valid]),
+        json!([{"image":"face.png","frames":2}]),
+        json!([{"type":1,"frames":2}]),
+        json!([{"type":1,"image":"face.png"}]),
+    ] {
+        assert!(parse_skin_pack(&animated(metadata, &png)).is_err());
+    }
+    for pixels in [vec![0, 1], strip(64, 2), strip(32, 1)] {
+        assert!(parse_skin_pack(&animated(json!([valid]), &pixels)).is_err());
+    }
+    let three = json!([{"type":"head","image":"face.png","frames":3}]);
+    assert!(parse_skin_pack(&animated(three, &strip(32, 3))).is_err());
+}
+
+#[test]
+fn static_entries_keep_their_original_png_and_no_extra_model() {
+    for metadata in [Value::Null, serde_json::json!({}), serde_json::json!([])] {
+        let entry = parse_skin_pack(&animated(metadata, b"unused"))
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(entry.model, SkinModel::Classic);
+        assert_eq!(entry.png, strip(64, 1));
+        assert!(entry.geometry.is_none() && entry.animated_pack.is_none());
+    }
 }

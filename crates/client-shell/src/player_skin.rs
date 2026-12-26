@@ -187,6 +187,7 @@ impl LocalPlayerSkin {
                 .geometry
                 .as_ref()
                 .map(|geometry| protocol::ClientSkinGeometry {
+                    animations: geometry.animations.clone(),
                     resource_patch: geometry.resource_patch.to_string(),
                     geometry_data: geometry.geometry_data.to_string(),
                     engine_version: self.engine_version.to_string(),

@@ -478,11 +478,11 @@ closes_when = "Each matches retail."
 
 [[gap]]
 id = "actors-skin-pack-animations"
-kind = "defect"
+kind = "unverified"
 gate = "P4.3-RIGS"
-paths = ["crates/launcher/src/skin_import.rs"]
-summary = "Importing a skin pack refuses skins that declare `animations` and ignores the legacy model flags, such as `animationArmsOutFront`, that retail turns into them."
-closes_when = "Both import, and other players receive the animations."
+paths = ["crates/launcher/src/skin_import.rs", "crates/protocol/src/skin_change.rs"]
+summary = "Imported clip bindings, legacy flags and animated textures lack a retail comparison. Strip descriptors and the menu blink timing are provisional."
+closes_when = "Pack admission, previews, login and skin updates match retail, including packet order and timing."
 
 [[gap]]
 id = "actors-skin-pack-limits"

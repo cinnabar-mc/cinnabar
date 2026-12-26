@@ -604,16 +604,14 @@ pub(super) fn render_body(
     bob: f32,
     gear: &PreviewEquipment,
 ) -> Vec<u8> {
-    render_body_with_cape(vertices, skin, pose, view, bob, gear, None)
+    let rig = Rig::new(pose, view, bob, [gear.held.is_some(), false]);
+    render_body_with_cape(vertices, skin, &rig, gear, None)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_body_with_cape(
     vertices: &[ActorVertex],
     skin: &[u8],
-    pose: PlayerPreviewPose,
-    view: PreviewView,
-    bob: f32,
+    rig: &Rig,
     gear: &PreviewEquipment,
     cape: Option<&render_api::CapeImage>,
 ) -> Vec<u8> {
@@ -621,7 +619,6 @@ pub(super) fn render_body_with_cape(
     let height = PREVIEW_HEIGHT as usize;
     let mut pixels = vec![0u8; width * height * 4];
     let mut depth = vec![f32::NEG_INFINITY; width * height];
-    let rig = Rig::new(pose, view, bob, [gear.held.is_some(), false]);
     let mut draw = |vertices: &[ActorVertex], sample: &dyn Fn([f32; 2]) -> Option<[u8; 4]>| {
         for triangle in vertices.as_chunks::<3>().0 {
             let projected = [0, 1, 2].map(|corner| rig.project(triangle[corner]));
@@ -648,6 +645,7 @@ pub(super) fn render_body_with_cape(
 /// A posed, viewer-facing biped.
 pub(super) struct Rig {
     pub(super) parts: [Option<glam::Affine3A>; 6],
+    arm_pose: model::ArmPose,
     body: f32,
     head_yaw: f32,
     head_pitch: f32,
@@ -676,6 +674,7 @@ impl Rig {
         );
         Self {
             parts: [None; 6],
+            arm_pose: model::ArmPose::default(),
             body: body.to_radians(),
             head_yaw: (head_yaw - body).to_radians(),
             head_pitch: head_pitch.to_radians(),
@@ -696,7 +695,7 @@ impl Rig {
     }
 
     pub(super) fn project(&self, vertex: ActorVertex) -> ProjectedVertex {
-        let mut local = vertex.position;
+        let mut local = self.arm_pose.position(vertex);
         if let Some(Some(transform)) = self.parts.get(vertex.part as usize) {
             local = transform
                 .transform_point3(glam::Vec3::from_array(local))

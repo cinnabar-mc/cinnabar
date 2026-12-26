@@ -36,6 +36,7 @@ pub struct ClientSkin {
 /// Client-authored model inputs; the strings are raw and encoded only into the claims.
 #[derive(Debug, Clone)]
 pub struct ClientSkinGeometry {
+    pub animations: std::sync::Arc<[render_api::SkinAnimation]>,
     pub resource_patch: String,
     pub geometry_data: String,
     pub engine_version: String,
@@ -173,8 +174,23 @@ pub(crate) fn login_client_data(
         "ThirdPartyName": display_name,
         "UIProfile": 0,
     });
+    let images: Vec<_> = geometry
+        .into_iter()
+        .flat_map(|source| source.animations.iter())
+        .map(|image| {
+            let (kind, expression) = crate::skin_change::animation_types(image);
+            json!({
+                "Image": STANDARD.encode(&image.rgba8),
+                "ImageWidth": image.width,
+                "ImageHeight": image.height,
+                "Type": kind.to_raw(),
+                "Frames": image.frames,
+                "AnimationExpression": expression.to_raw(),
+            })
+        })
+        .collect();
     let skin_claims = json!({
-        "AnimatedImageData": [],
+        "AnimatedImageData": images,
         "ArmSize": arm_size,
         "CapeData": cape.map_or_else(String::new, |cape| STANDARD.encode(&cape.rgba8)),
         "CapeId": cape.map_or_else(String::new, |cape| cape.id.clone()),
@@ -190,7 +206,7 @@ pub(crate) fn login_client_data(
         "SkinAnimationData": "",
         "SkinColor": "#b37b62",
         "SkinData": skin_data,
-        "SkinGeometryData": STANDARD.encode(geometry.map_or(crate::skin_change::ABSENT_GEOMETRY_DATA, |geometry| geometry.geometry_data.as_str())),
+        "SkinGeometryData": STANDARD.encode(geometry.map_or(render_api::ABSENT_GEOMETRY_DATA, |geometry| geometry.geometry_data.as_str())),
         "SkinGeometryDataEngineVersion": geometry.map_or_else(String::new, |geometry| STANDARD.encode(&geometry.engine_version)),
         "SkinId": skin.map_or_else(|| crate::skin_change::classic_skin_id(&arm_size), |skin| skin.id.clone()),
         "SkinImageHeight": skin_height,
@@ -419,6 +435,88 @@ mod tests {
         }
     }
 
+    #[test]
+    fn animated_login_and_skin_updates_deliver_the_same_layers() {
+        use render_api::{SkinAnimation, SkinAnimationKind, SkinGeometrySource};
+        use std::sync::Arc;
+        let animations: Arc<[SkinAnimation]> = [
+            (SkinAnimationKind::Face, 32, true),
+            (SkinAnimationKind::Body32, 32, false),
+            (SkinAnimationKind::Body128, 128, false),
+        ]
+        .map(|(kind, width, blinking)| SkinAnimation {
+            kind,
+            width,
+            height: 2 * width,
+            frames: 2,
+            blinking,
+            rgba8: [kind.slot() as u8, 50, 70, 100]
+                .repeat((width * width * 2) as usize)
+                .into(),
+        })
+        .into();
+        let source = Arc::new(SkinGeometrySource {
+            resource_patch: r#"{"geometry":{"default":"geometry.fixture"},"animations":{"move":"animation.fixture"}}"#.into(),
+            geometry_data: "null".into(),
+            animations,
+        });
+        let skin = render_api::StandardSkin {
+            width: 64,
+            height: 64,
+            rgba8: vec![255; 64 * 64 * 4].into(),
+            cape: None,
+            geometry: Some(Arc::clone(&source)),
+        };
+        let login = ClientSkin {
+            id: crate::custom_skin_id("animated"),
+            width: skin.width,
+            height: skin.height,
+            rgba8: skin.rgba8.to_vec(),
+            arm_size: "wide".into(),
+            cape: None,
+            geometry: Some(ClientSkinGeometry {
+                resource_patch: source.resource_patch.to_string(),
+                geometry_data: source.geometry_data.to_string(),
+                engine_version: "1.21.1".into(),
+                animations: source.animations.clone(),
+            }),
+        };
+        let claims = login_client_data(
+            "Fixture",
+            ClientRandomId::new(1).unwrap(),
+            Some(&login),
+            &LoginSettings::default(),
+        );
+        assert_eq!(
+            decoded(&claims, "SkinResourcePatch"),
+            source.resource_patch.as_bytes()
+        );
+        assert_eq!(claims["SkinAnimationData"], "");
+        let images = claims["AnimatedImageData"].as_array().unwrap();
+        assert_eq!(images.len(), source.animations.len());
+        for (claim, layer) in images.iter().zip(source.animations.iter()) {
+            assert_eq!(decoded(claim, "Image"), layer.rgba8.as_ref());
+            assert_eq!(claim["Type"], layer.kind.slot() + 1);
+            assert_eq!(claim["ImageWidth"], layer.width);
+            assert_eq!(claim["ImageHeight"], layer.height);
+            assert_eq!(claim["Frames"], layer.frames);
+            assert_eq!(claim["AnimationExpression"], u32::from(layer.blinking));
+        }
+        let packet = crate::player_skin_packet([7; 16], &skin, "wide", &login.id, "Animated");
+        let packet = crate::decode_batch(crate::encode(&packet).unwrap())
+            .unwrap()
+            .pop()
+            .unwrap();
+        let Some(crate::WorldEvent::Actor(crate::ActorEvent::Skin {
+            skin: crate::PlayerSkin::Standard(received),
+            ..
+        })) = crate::into_world_event(packet, 0).unwrap()
+        else {
+            panic!("skin update")
+        };
+        assert_eq!(received.geometry, skin.geometry);
+    }
+
     /// A re-vendored codec fails here until the target manifest records its pin.
     #[test]
     fn vendored_codec_matches_the_target_pin() {
@@ -483,6 +581,7 @@ mod tests {
                 id: "cape-id".into(),
             }),
             geometry: Some(ClientSkinGeometry {
+                animations: Default::default(),
                 resource_patch: "{\"patch\":1}".into(),
                 geometry_data: "{\"geometry\":2}".into(),
                 engine_version: "1.26.60".into(),

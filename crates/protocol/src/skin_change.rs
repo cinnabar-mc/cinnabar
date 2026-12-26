@@ -1,10 +1,12 @@
 //! Client-authored classic appearance updates.
 
-use render_api::DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION;
+use render_api::{ABSENT_GEOMETRY_DATA, DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION};
 
-use bedrock_protocol_1_26_70::enums::SkinArmSize;
+use bedrock_protocol_1_26_70::enums::{
+    SkinAnimatedTextureType, SkinAnimationExpression, SkinArmSize,
+};
 use bedrock_protocol_1_26_70::packets::{self, PlayerSkin};
-use bedrock_protocol_1_26_70::types::{SerializedSkin, SerializedSkinImage};
+use bedrock_protocol_1_26_70::types::{SerializedSkin, SerializedSkinImage, SkinAnimatedImage};
 use bedrock_protocol_1_26_70::wire;
 use sha2::{Digest, Sha256};
 
@@ -13,10 +15,6 @@ const CLASSIC_SKIN_PACK_ID: &str = "c18e65aa-7b21-4637-9b63-8ad63622ef01";
 
 /// The pack used for images imported by the player.
 const CUSTOM_SKIN_PACK_ID: &str = "aaaaaaaa-7b21-4637-9b63-8ad63622ef01";
-
-/// Geometry data for a skin without its own model: the styled JSON `null` that Bedrock writes for
-/// an empty geometry document. Servers parse this field as JSON, so it is never left empty.
-pub(crate) const ABSENT_GEOMETRY_DATA: &str = "null\n";
 
 /// The trusted-skin flag a client-authored skin carries. The server decides trust itself, but the
 /// flag must name a state: Bedrock Dedicated Server drops the connection when it is empty.
@@ -79,6 +77,39 @@ pub fn set_skin_packet_engine_version(packet: &mut crate::Packet, version: &str)
     }
 }
 
+/// Both login claims and appearance updates use the generated wire enums.
+pub(crate) fn animation_types(
+    image: &render_api::SkinAnimation,
+) -> (SkinAnimatedTextureType, SkinAnimationExpression) {
+    use render_api::SkinAnimationKind;
+    let kind = match image.kind {
+        SkinAnimationKind::Face => SkinAnimatedTextureType::Face,
+        SkinAnimationKind::Body32 => SkinAnimatedTextureType::Body32x32,
+        SkinAnimationKind::Body128 => SkinAnimatedTextureType::Body128x128,
+    };
+    let expression = if image.blinking {
+        SkinAnimationExpression::Blinking
+    } else {
+        SkinAnimationExpression::Linear
+    };
+    (kind, expression)
+}
+
+/// Keeps all frames in one unmodified RGBA strip.
+fn animated_image(image: &render_api::SkinAnimation) -> SkinAnimatedImage {
+    let (animated_texture_type, animation_expression) = animation_types(image);
+    SkinAnimatedImage {
+        skin_image: SerializedSkinImage {
+            width: wire::U32LE(image.width),
+            height: wire::U32LE(image.height),
+            image_bytes: image.rgba8.to_vec().into(),
+        },
+        frames: wire::F32LE(image.frames as f32),
+        animated_texture_type,
+        animation_expression,
+    }
+}
+
 /// Sends the same pixels and geometry used by the local preview.
 pub fn player_skin_packet(
     uuid: [u8; 16],
@@ -118,6 +149,10 @@ pub fn player_skin_packet(
                 height: wire::U32LE(skin.height),
                 image_bytes: skin.rgba8.to_vec().into(),
             },
+            animated_image_data: geometry
+                .into_iter()
+                .flat_map(|source| source.animations.iter().map(animated_image))
+                .collect(),
             geometry_data: geometry
                 .map_or(ABSENT_GEOMETRY_DATA, |source| &*source.geometry_data)
                 .into(),

@@ -187,14 +187,15 @@ fn prepare_model(
                 return (None, true);
             };
             let rest = compose_pose(&bones, &[]).map(Arc::from);
+            let geometry = Arc::new(geometry);
             (
                 Some(Arc::new(PreparedSkin {
                     mesh: render_model::skin_geometry(&geometry, render_model::DIAGNOSTIC_RIG_ID)
                         .ok(),
-                    geometry: Arc::new(geometry),
+                    geometry: Arc::clone(&geometry),
                     composition: super::super::pose::Composition::new(&bones),
                     bones,
-                    layers: skin_layers::parse(source, &names),
+                    layers: skin_layers::parse(source, &geometry, &names),
                     attachments: Arc::new(render_model::ActorAttachmentBindings::new(
                         assets, &names,
                     )),

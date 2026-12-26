@@ -35,7 +35,10 @@ async fn prepare(
 ) -> Option<PreparedModel> {
     checkpoint(cancelled).await?;
     let source = skin.geometry.clone();
-    let vertices = if let Some(source) = &source {
+    let vertices = if let Some(source) = source
+        .as_ref()
+        .filter(|source| source.geometry_data.trim() != "null")
+    {
         let geometry =
             assets::parse_skin_geometry(&source.resource_patch, &source.geometry_data).ok()??;
         checkpoint(cancelled).await?;
@@ -54,11 +57,5 @@ async fn prepare(
         model_vertices(&skin)?
     };
     checkpoint(cancelled).await?;
-    Some(PreparedModel {
-        bounds: source
-            .as_ref()
-            .map(|_| super::super::fitting::OrbitBounds::new(&vertices)),
-        source,
-        vertices,
-    })
+    Some(PreparedModel::new(source, vertices))
 }

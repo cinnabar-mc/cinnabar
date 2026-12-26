@@ -21,6 +21,7 @@ mod capes;
 mod custom;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod memory;
+pub(crate) use custom::change_model;
 pub use custom::import;
 mod default_capes;
 mod default_capes_loader;
@@ -130,6 +131,7 @@ fn read_library(
             skin,
         });
     }
+    let mut pixels = 0;
     for entry in preferences.imported.into_iter().take(MAX_IMPORTED_SKINS) {
         if equipped_only
             && preferences
@@ -140,6 +142,21 @@ fn read_library(
             continue;
         }
         if !single_filename(&entry.file) || !custom::valid_engine_version(&entry.engine_version) {
+            continue;
+        }
+        if custom::is_pack(&entry.file) {
+            let builtin = |model| match &geometries {
+                Some(catalog) => Ok(Some(catalog[usize::from(model == SkinModel::Slim)].clone())),
+                None if model == SkinModel::Classic => Ok(None),
+                None => Err("The selected model is unavailable.".into()),
+            };
+            if let Ok(restored) = custom::restore_pack(layout, entry, builtin)
+                && pixels + custom::pixel_bytes(&restored.skin)
+                    <= launcher::skin_import::MAX_IMPORTED_PIXEL_BYTES
+            {
+                pixels += custom::pixel_bytes(&restored.skin);
+                skins.push(restored);
+            }
             continue;
         }
         if (entry.model == SkinModel::Custom) != entry.geometry.is_some() {
@@ -169,6 +186,10 @@ fn read_library(
         };
         let engine_version: Arc<str> = entry.engine_version.into();
         skin.geometry = geometry;
+        if pixels + skin.rgba8.len() > launcher::skin_import::MAX_IMPORTED_PIXEL_BYTES {
+            continue;
+        }
+        pixels += skin.rgba8.len();
         skins.push(DressingRoomSkin {
             id: entry.id,
             name: entry.name,
@@ -265,8 +286,7 @@ pub fn set_model(
         return Err("Default skins keep their original model.".to_owned());
     }
     let source_geometry = geometry_for_view(layout, view, model)?;
-    entry.skin.geometry = source_geometry;
-    entry.model = model;
+    change_model(entry, model, source_geometry)?;
     let old = view.skins.clone();
     view.skins = skins.into();
     if let Err(error) = save(layout, view) {
@@ -288,20 +308,24 @@ fn save(layout: &InstallLayout, view: &DressingRoomView) -> Result<(), String> {
                 name: entry.name.clone(),
                 model: entry.model,
                 engine_version: entry.engine_version.to_string(),
-                geometry: (entry.model == SkinModel::Custom).then(|| ImportedGeometry {
-                    file: Path::new(&entry.path)
-                        .with_extension("json")
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    identifier: entry
-                        .skin
-                        .geometry
-                        .as_ref()
-                        .and_then(|geometry| assets::skin_geometry_name(&geometry.resource_patch))
-                        .unwrap_or_default(),
-                }),
+                geometry: (entry.model == SkinModel::Custom && !custom::is_pack(&entry.path)).then(
+                    || ImportedGeometry {
+                        file: Path::new(&entry.path)
+                            .with_extension("json")
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                        identifier: entry
+                            .skin
+                            .geometry
+                            .as_ref()
+                            .and_then(|geometry| {
+                                assets::skin_geometry_name(&geometry.resource_patch)
+                            })
+                            .unwrap_or_default(),
+                    },
+                ),
                 file: Path::new(&entry.path)
                     .file_name()
                     .unwrap_or_default()
@@ -405,7 +429,11 @@ fn geometry_for_view(
     if let Some(source) = view
         .skins
         .iter()
-        .find(|entry| entry.model == model && entry.model != SkinModel::Custom)
+        .find(|entry| {
+            entry.model == model
+                && entry.model != SkinModel::Custom
+                && !custom::is_pack(&entry.path)
+        })
         .and_then(|entry| entry.skin.geometry.as_ref())
     {
         return Ok(Some(source.clone()));

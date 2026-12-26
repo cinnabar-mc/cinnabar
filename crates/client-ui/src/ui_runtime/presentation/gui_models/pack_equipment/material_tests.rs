@@ -133,6 +133,85 @@ pub(super) fn armor_shading(presentation: &UiPresentationRuntime) -> (Vec<[u8; 4
 }
 
 #[test]
+fn inventory_sleeve_and_held_item_follow_the_skin_arm_pose() {
+    use launcher::dressing_room::{ARMS_OUT_FRONT_CLIP, RAISED_ARM_CLIP};
+    use player_preview::{PreviewHeldModel, PreviewHeldPlacement};
+
+    let mut ui = presentation(&vanilla());
+    ui.preview.player_preview_view = PreviewView::Live { offset: [0.0; 2] };
+    ui.set_player_preview_gear(
+        [
+            None,
+            Some(("minecraft:diamond_chestplate", None)),
+            None,
+            None,
+        ],
+        None,
+    );
+    // Mount a cube at the arm center so all three projected centers must coincide.
+    let placement = PreviewHeldPlacement::Authored {
+        bone: render_model::RenderBoneTransform {
+            rotation: glam::Quat::IDENTITY.to_array(),
+            translation_scale: [0.0, 0.0, 0.0, 0.125],
+            axis_scale: render_model::UNIT_AXIS_SCALE,
+        },
+        pivot: [0.0; 3],
+    };
+    let held = PreviewHeldModel {
+        alpha_mode: render_model::HandItemAlphaMode::Cutout,
+        source: player_preview::geometry::held::test_support::source(8),
+        vertices: render_model::textured_cube_vertices([[0.0, 0.0, 1.0, 1.0]; 6]).into(),
+        placements: [placement; 2],
+        hand_pivots: [[6.0 / 16.0, 18.0 / 16.0, 0.0]; 2],
+    };
+    let mut previous_y = f32::INFINITY;
+    for clip in [
+        "animation.fixture.rest",
+        ARMS_OUT_FRONT_CLIP,
+        RAISED_ARM_CLIP,
+    ] {
+        let skin = render_api::StandardSkin {
+            width: 64,
+            height: 64,
+            rgba8: vec![255; 64 * 64 * 4].into(),
+            cape: None,
+            geometry: Some(Arc::new(render_api::SkinGeometrySource {
+                resource_patch: serde_json::json!({"animations":{"move.arms":clip}})
+                    .to_string()
+                    .into(),
+                geometry_data: render_api::ABSENT_GEOMETRY_DATA.into(),
+                animations: Arc::from([]),
+            })),
+        };
+        test_time::eventually("inventory skin is ready", || {
+            ui.set_menu_preview_skin(&skin)
+        });
+        let mesh = ui
+            .gui_player_mesh_with_models([Some(held.clone()), None])
+            .unwrap();
+        let center = |batch: usize, source: &[render_model::ActorVertex]| {
+            let range = &mesh.batches()[batch].index_range;
+            let mut total = glam::Vec3::ZERO;
+            let mut count = 0;
+            for (i, index) in range.clone().enumerate() {
+                if source.is_empty() || source[i].part == 2 {
+                    let v = mesh.vertices()[index as usize];
+                    total += glam::Vec3::new(v.position[0], v.position[1], v.clip_z);
+                    count += 1;
+                }
+            }
+            total / count as f32
+        };
+        let arm = center(0, ui.preview.menu_preview_model.vertices.as_ref().unwrap());
+        let sleeve = center(1, &player_preview::equipment::armor_vertices(1));
+        assert!(arm.y < previous_y, "{clip}");
+        assert!(arm.distance(sleeve) < 1e-5, "{clip}");
+        assert!(arm.distance(center(2, &[])) < 1e-5, "{clip}");
+        previous_y = arm.y;
+    }
+}
+
+#[test]
 fn team_dyed_diamond_armor_keeps_its_untinted_diamond_art_in_every_preview() {
     let base = vanilla();
     let mut presentation = presentation(&base);

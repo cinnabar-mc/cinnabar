@@ -102,7 +102,7 @@ pub enum SkinGeometryError {
 /// The geometry the resource patch names as the skin's default model.
 #[must_use]
 pub fn skin_geometry_name(resource_patch: &str) -> Option<String> {
-    geometry_name(resource_patch, "default")
+    skin_geometry_layer_name(resource_patch, "default")
 }
 
 /// The player animations a skin's resource patch replaces, as `(alias, animation)` pairs in
@@ -122,7 +122,7 @@ pub fn skin_animations(resource_patch: &str) -> Vec<(Box<str>, Box<str>)> {
 }
 
 /// Reads one geometry alias from a serialized skin's patch.
-fn geometry_name(resource_patch: &str, key: &str) -> Option<String> {
+pub fn skin_geometry_layer_name(resource_patch: &str, key: &str) -> Option<String> {
     let patch: Value = serde_json::from_str(resource_patch).ok()?;
     patch
         .get("geometry")?
@@ -147,7 +147,7 @@ pub fn parse_skin_geometry_layer(
     geometry_data: &str,
     key: &str,
 ) -> Result<Option<SkinGeometry>, SkinGeometryError> {
-    let Some(name) = geometry_name(resource_patch, key) else {
+    let Some(name) = skin_geometry_layer_name(resource_patch, key) else {
         return Ok(None);
     };
     let data = geometry_data.trim();

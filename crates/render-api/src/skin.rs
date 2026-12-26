@@ -108,6 +108,20 @@ pub struct SkinAnimation {
     pub blinking: bool,
 }
 
+impl SkinAnimation {
+    /// Returns the vertical atlas offset for the pack scroll or the face controller's blink.
+    pub fn uv_offset(&self, life_seconds: f32, blinking: f32) -> f32 {
+        if self.kind == SkinAnimationKind::Face && self.blinking {
+            blinking * 0.5
+        } else {
+            (life_seconds * 7.0).floor().rem_euclid(self.frames as f32) / self.frames as f32
+        }
+    }
+}
+
+/// Servers parse the model document as JSON even for a skin with no geometry.
+pub const ABSENT_GEOMETRY_DATA: &str = "null\n";
+
 /// Minimum engine version for model inputs without a manifest requirement.
 pub const DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION: &str = "0.0.0";
 

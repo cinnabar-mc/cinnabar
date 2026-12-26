@@ -115,7 +115,7 @@ impl Import {
             };
             return Ok(self.input.is_none());
         };
-        if self.library.admit(&prepared.entry.id)? {
+        if self.library.admit(&prepared.entry)? {
             self.library.push(prepared.entry);
         }
         Ok(false)
@@ -135,7 +135,7 @@ pub(crate) fn geometry(
     match view
         .skins
         .iter()
-        .find(|entry| entry.model == model)
+        .find(|entry| entry.model == model && !custom::is_pack(&entry.path))
         .and_then(|entry| entry.skin.geometry.clone())
     {
         Some(source) => Ok(Some(source)),

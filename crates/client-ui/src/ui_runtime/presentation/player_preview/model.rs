@@ -2,6 +2,9 @@ use std::sync::Arc;
 
 use render_model::ActorVertex;
 
+mod layers;
+pub(in crate::ui_runtime::presentation) use layers::Layer;
+
 #[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(not(target_arch = "wasm32"))]
@@ -11,12 +14,52 @@ use browser::spawn as spawn_model;
 #[cfg(not(target_arch = "wasm32"))]
 use native::spawn as spawn_model;
 
-use super::{PlayerPreviewPose, PreviewEquipment, skin::validated_ui_skin};
+use super::{PlayerPreviewPose, PreviewEquipment, PreviewView, Rig, skin::validated_ui_skin};
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum ArmPose {
+    #[default]
+    Rest,
+    Forward,
+    Raised,
+}
+
+impl ArmPose {
+    /// Resolves the resting pose once when preparing the model.
+    fn from_patch(patch: &str) -> Self {
+        use launcher::dressing_room::{ARMS_OUT_FRONT_CLIP, RAISED_ARM_CLIP};
+        let clips = assets::skin_animations(patch);
+        match clips.iter().find(|(key, _)| key.as_ref() == "move.arms") {
+            Some((_, clip)) if clip.as_ref() == ARMS_OUT_FRONT_CLIP => Self::Forward,
+            Some((_, clip)) if clip.as_ref() == RAISED_ARM_CLIP => Self::Raised,
+            _ => Self::Rest,
+        }
+    }
+
+    /// Applies the skin's shoulder rotation before crouching, holding and idle sway.
+    pub(super) fn position(self, vertex: ActorVertex) -> [f32; 3] {
+        use super::{SHOULDER_PIVOTS, rotate_x, rotate_z};
+        match (self, vertex.part) {
+            (Self::Forward, part @ (2 | 3)) => {
+                let pivot = SHOULDER_PIVOTS[part as usize - 2];
+                rotate_x(vertex.position, -std::f32::consts::FRAC_PI_2, pivot)
+            }
+            (Self::Raised, 2) => {
+                let pivot = SHOULDER_PIVOTS[0];
+                let raised = rotate_x(vertex.position, std::f32::consts::PI, pivot);
+                rotate_z(raised, 17.2f32.to_radians(), pivot)
+            }
+            _ => vertex.position,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct MenuPreviewModel {
     source: Option<Arc<render_api::SkinGeometrySource>>,
+    arm_pose: ArmPose,
     pub(crate) vertices: Option<Arc<[ActorVertex]>>,
+    pub(in crate::ui_runtime::presentation) layers: Arc<[Layer]>,
     pub(crate) cape: Option<render_api::CapeImage>,
     pub(crate) cosmetics: Vec<cosmetics::Item>,
     pub(crate) cape_key: Option<String>,
@@ -43,6 +86,8 @@ impl Drop for PendingModel {
 }
 
 struct PreparedModel {
+    layers: Arc<[Layer]>,
+    arm_pose: ArmPose,
     source: Option<Arc<render_api::SkinGeometrySource>>,
     vertices: Arc<[ActorVertex]>,
     bounds: Option<super::fitting::OrbitBounds>,
@@ -61,6 +106,21 @@ fn same_source(
 }
 
 impl MenuPreviewModel {
+    /// Shares the menu pose with equipment while leaving the live HUD actor untouched.
+    pub(in crate::ui_runtime::presentation) fn rig(
+        &self,
+        pose: PlayerPreviewPose,
+        view: PreviewView,
+        bob: f32,
+        holding: [bool; 2],
+    ) -> Rig {
+        let mut rig = Rig::new(pose, view, bob, holding);
+        if view != PreviewView::Hud {
+            rig.arm_pose = self.arm_pose;
+        }
+        rig
+    }
+
     /// Keeps the current model while only texture or cape inputs change.
     fn body_matches(&self, skin: &render_api::StandardSkin) -> bool {
         same_source(self.source.as_ref(), skin.geometry.as_ref())
@@ -127,16 +187,23 @@ impl super::UiPresentationRuntime {
         if body_matches && cape_matches {
             return true;
         }
-        let (vertices, mut bounds) = if body_matches {
+        let (vertices, mut bounds, layers, arm_pose) = if body_matches {
             (
                 self.preview.menu_preview_model.vertices.clone(),
                 self.preview.menu_preview_model.body_bounds,
+                self.preview.menu_preview_model.layers.clone(),
+                self.preview.menu_preview_model.arm_pose,
             )
         } else {
             let Some(prepared) = self.preview.menu_preview_model.prepare(skin) else {
                 return false;
             };
-            (Some(prepared.vertices), prepared.bounds)
+            (
+                Some(prepared.vertices),
+                prepared.bounds,
+                prepared.layers,
+                prepared.arm_pose,
+            )
         };
         let body_bounds = bounds;
         if cape.is_some() {
@@ -156,7 +223,11 @@ impl super::UiPresentationRuntime {
                     .with_static_geometry(&render_model::hats::rig(hat).rest_vertices),
             );
         }
+        let update_layers = !body_matches
+            && (!layers.is_empty() || !self.preview.menu_preview_model.layers.is_empty());
         self.preview.menu_preview_model = MenuPreviewModel {
+            layers,
+            arm_pose,
             cosmetics: self.preview.menu_preview_model.cosmetics.clone(),
             source: skin.geometry.clone(),
             cape_key: if cape_matches {
@@ -172,6 +243,9 @@ impl super::UiPresentationRuntime {
             completed: None,
             rejected: None,
         };
+        if update_layers {
+            self.sync_artwork_set(self.menu.menu_artwork_set.clone());
+        }
         self.preview.player_preview_source_hash = None;
         self.publication.last_frame = None;
         true
@@ -230,7 +304,11 @@ impl MenuPreviewModel {
 fn model_vertices(skin: &render_api::StandardSkin) -> Option<Arc<[ActorVertex]>> {
     #[cfg(test)]
     BUILT_ON_THIS_THREAD.with(|built| built.set(built.get() + 1));
-    let Some(source) = &skin.geometry else {
+    let Some(source) = skin
+        .geometry
+        .as_ref()
+        .filter(|source| source.geometry_data.trim() != "null")
+    else {
         let mut vertices = render_model::standard_biped_vertices();
         vertices.extend(render_model::standard_biped_overlay_vertices());
         return Some(vertices.into());
@@ -292,9 +370,12 @@ pub fn render_skin_thumbnail(skin: &render_api::StandardSkin) -> Option<Vec<u8>>
     Some(super::render_body_with_cape(
         &model_vertices(skin)?,
         &pixels,
-        PlayerPreviewPose::default(),
-        super::MenuPreviewConfig::MENU.view([0.0; 2]),
-        0.0,
+        &Rig::new(
+            PlayerPreviewPose::default(),
+            super::MenuPreviewConfig::MENU.view([0.0; 2]),
+            0.0,
+            [false; 2],
+        ),
         &PreviewEquipment::default(),
         skin.cape.as_ref(),
     ))
@@ -345,6 +426,88 @@ mod tests {
             runtime.preview.menu_preview_model.completed = pending.receiver.recv().unwrap();
             assert!(runtime.set_menu_preview_skin(skin));
         }
+    }
+
+    #[test]
+    fn menu_layers_advance_independently_and_clear_with_the_skin() {
+        use render_api::{SkinAnimation, SkinAnimationKind};
+        let mut runtime =
+            super::super::UiPresentationRuntime::new(ui_engine::test_support::fixture_font())
+                .unwrap();
+        runtime.enable_player_preview();
+        let plain = skin(4.0);
+        let mut animated = plain.clone();
+        let source = Arc::make_mut(animated.geometry.as_mut().unwrap());
+        source.resource_patch = serde_json::json!({"geometry":{
+            "default":"geometry.preview.fixture",
+            "animated_face":"geometry.preview.fixture",
+            "animated_32x32":"geometry.preview.fixture"
+        }, "animations":{"move.arms":launcher::dressing_room::ARMS_OUT_FRONT_CLIP}})
+        .to_string()
+        .into();
+        let mut pixels = [20, 30, 40, 255].repeat(32 * 32);
+        pixels.extend([70, 80, 90, 255].repeat(32 * 32));
+        let face = SkinAnimation {
+            kind: SkinAnimationKind::Face,
+            width: 32,
+            height: 64,
+            rgba8: pixels.into(),
+            frames: 2,
+            blinking: true,
+        };
+        let body = SkinAnimation {
+            kind: SkinAnimationKind::Body32,
+            blinking: false,
+            ..face.clone()
+        };
+        source.animations = [face, body].into();
+        select(&mut runtime, &animated);
+        runtime.finish_menu_artwork();
+        let layers = &runtime.preview.menu_preview_model.layers;
+        assert_eq!(layers.len(), 2);
+        assert!(layers[0].vertices.iter().all(|v| v.part == 0));
+        let rig = runtime.preview.menu_preview_model.rig(
+            PlayerPreviewPose::default(),
+            PreviewView::default(),
+            0.0,
+            [false; 2],
+        );
+        for mesh in [
+            runtime
+                .preview
+                .menu_preview_model
+                .vertices
+                .as_deref()
+                .unwrap(),
+            layers[1].vertices.as_slice(),
+        ] {
+            for arm in [2, 3] {
+                assert!(
+                    mesh.iter()
+                        .any(|v| v.part == arm && rig.project(*v).world[2] > 0.5)
+                );
+            }
+        }
+        for (index, layer) in layers.iter().enumerate() {
+            let icon = runtime.menu_artwork_icon(&layer.key).unwrap();
+            let first = layer.frame(icon, 0.0);
+            let later = layer.frame(icon, 0.15);
+            let second = if index == 0 {
+                assert_eq!(first, later);
+                layer.frame(icon, 3.9)
+            } else {
+                later
+            };
+            let page = &runtime.images.textures.pages()[usize::from(icon.page)];
+            let sample = |frame: ui::IconRef| {
+                let x = usize::from(frame.uv[0]);
+                let y = usize::from(frame.uv[1]);
+                page.pixels()[(y * page.dimensions()[0] as usize + x) * 4]
+            };
+            assert_eq!((sample(first), sample(second)), (20, 70));
+        }
+        select(&mut runtime, &plain);
+        assert!(runtime.preview.menu_preview_model.layers.is_empty());
     }
 
     #[test]

@@ -112,20 +112,18 @@ pub fn mesh_with_cape(
     cape: Option<(&[ActorVertex], IconRef)>,
 ) -> Option<Arc<UiMesh>> {
     let sources = MeshSources::new(body, skin, gear, armor, fire, cape);
-    mesh_from_sources(&sources, pose, view, bob, hands, fancy, overlay_color)
+    let rig = Rig::new(pose, view, bob, hands.map(|model| model.is_some()));
+    mesh_from_sources(&sources, rig, hands, fancy, overlay_color)
 }
 
 /// Projects prepared source layers once after the caller has admitted held geometry.
 pub(in crate::ui_runtime::presentation) fn mesh_from_sources(
     sources: &MeshSources<'_>,
-    pose: PlayerPreviewPose,
-    view: PreviewView,
-    bob: f32,
+    mut rig: Rig,
     hands: [Option<&PreviewHeldModel>; 2],
     fancy: bool,
     overlay_color: [f32; 4],
 ) -> Option<Arc<UiMesh>> {
-    let mut rig = Rig::new(pose, view, bob, hands.map(|model| model.is_some()));
     rig.parts = sources.parts;
     let mut vertices = Vec::new();
     let mut batches = Vec::new();

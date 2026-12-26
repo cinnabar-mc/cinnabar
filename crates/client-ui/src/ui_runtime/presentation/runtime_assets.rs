@@ -71,9 +71,12 @@ impl UiPresentationRuntime {
                     Some(body) => player_preview::render_body_with_cape(
                         body,
                         skin,
-                        raster,
-                        drawn.0,
-                        drawn.1,
+                        &self.preview.menu_preview_model.rig(
+                            raster,
+                            drawn.0,
+                            drawn.1,
+                            [drawn.2.held.is_some(), false],
+                        ),
                         &drawn.2,
                         self.preview.menu_preview_model.cape.as_ref(),
                     ),
@@ -120,6 +123,7 @@ impl UiPresentationRuntime {
 
     /// Requests a changed artwork set and installs completed pages.
     pub(super) fn sync_artwork_set(&mut self, mut set: menu_artwork::ArtworkSet) {
+        set.layers = self.preview.menu_preview_model.layers.clone();
         set.logo = self
             .menu
             .mod_menu_branding
