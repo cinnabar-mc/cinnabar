@@ -131,6 +131,7 @@ fn paint(
         controller: false,
         tooltip: None,
         clocks: &clocks,
+        dynamic_renderer: |name| name == "broken_renderer",
         id_aux: &[],
     };
     let font = ui_engine::test_support::fixture_font();

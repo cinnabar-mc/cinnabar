@@ -107,7 +107,6 @@ use ui_engine::{
     engine::{FormEngine, PreparedCatalog, screen::PaintFrame},
     frame::EngineFrame,
     pages,
-    sources::RemoteImage,
     text_metrics::TextMetrics,
 };
 
@@ -133,6 +132,7 @@ pub(super) struct ScreenStates {
     paint_failures: PaintFailures,
     /// Whether the last form paint drew an item icon, which may since resolve differently.
     form_drew_item: bool,
+    form_model: model::ModelCache,
     /// The engine HUD's cached screens.
     hud: ui_screens::hud::HudScreens,
     /// Whether the HUD of this catalog can show a player model of its own.
@@ -492,6 +492,9 @@ impl UiPresentationRuntime {
     /// Retire animation state no paint touched this frame, so a control that
     /// comes back starts its animations afresh.
     pub(super) fn end_animation_frame(&mut self) {
+        if self.projections.form.frame.is_none() {
+            self.screens.form_model = model::ModelCache::default();
+        }
         if let Some(engine) = self.engine.as_ref() {
             engine.animator().end_frame();
         }
@@ -745,24 +748,12 @@ impl UiPresentationRuntime {
             Some(renderer) => {
                 let translate = |key: &str| runtime.translation(key);
                 let state = runtime.server_forms().engine();
-                let remote = renderer.textures.remote.clone();
-                let loading = std::cell::Cell::new(false);
-                let images = |url: &str| {
-                    let state = remote.state(url);
-                    loading.set(loading.get() || matches!(state, RemoteImage::Loading));
-                    state
-                };
                 renderer.set_form_input_mode(engine_input::engine_mode(runtime.input_mode));
-                match model::engine_model(
-                    &entry.model,
-                    state,
-                    runtime.session_id() != 0,
-                    &translate,
-                    &images,
-                    &|text, budget| runtime.resolve_form_text(text, budget),
-                ) {
+                match self.screens.form_model.get(runtime, entry, state, &|url| {
+                    renderer.textures.remote.state(url)
+                }) {
                     None => "form kind has no engine template".to_owned(),
-                    Some(form) => {
+                    Some((form, loading)) => {
                         let rollback = (nodes.len(), *next);
                         let time = self.time.clock.engine();
                         let mut frame = PaintFrame {
@@ -781,14 +772,14 @@ impl UiPresentationRuntime {
                         };
                         let catalog = renderer.catalog_label();
                         let reuse = !self.screens.form_drew_item;
-                        let drawn = renderer.render_retained(reuse, &form, &state.view, &mut frame);
+                        let drawn = renderer.render_retained(reuse, form, &state.view, &mut frame);
                         self.screens.form_drew_item = drew_item.get();
                         match drawn {
                             Ok(Some(frame)) => {
                                 // Only a build sees a download finish, and an edited box's caret
                                 // blinks.
-                                let live = loading.get()
-                                    || state.view.components.edit_activation().is_some();
+                                let live =
+                                    loading || state.view.components.edit_activation().is_some();
                                 time.holds_until(renderer.form_holds_until().filter(|_| !live));
                                 self.projections.form.frame = Some((entry.identity, frame));
                                 log_path(

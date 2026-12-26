@@ -28,8 +28,6 @@ const CRAFTER_ARROW_POWERED: &str = "textures/ui/redstone_arrow_powered";
 const CRAFTER_ARROW_UNPOWERED: &str = "textures/ui/redstone_arrow_unpowered";
 /// `$pressed_button_name` prefix of the crafter's disabled-slot buttons.
 const CRAFTER_DISABLED_BUTTON: &str = "disabled_slot_";
-const TOGGLABLE_SLOT_KEY: &str = "gui.togglable_slot";
-const CELL: &str = "textures/ui/cell_image";
 const CELL_NORMAL: &str = "textures/ui/cell_image_normal";
 const CELL_SELECTED: &str = "textures/ui/cell_image_invert";
 
@@ -612,43 +610,6 @@ pub(crate) fn collection_len(
             .map_or(0, |count| count.saturating_sub(2))
             .min(cells),
         _ => cells,
-    }
-}
-
-/// Empty-slot silhouettes and cell art the brewing stand and loom bind per cell.
-pub(crate) fn decorate(
-    source: &dyn ContainerSource,
-    collection: &str,
-    empty: bool,
-    item: CollectionItem,
-) -> CollectionItem {
-    if let Some(valid) = crate::trading::slot_valid(source.player().inventory.ledger(), collection)
-    {
-        return item.with(
-            json_ui::vanilla::Binding::ItemValid.as_str(),
-            Scalar::Bool(valid),
-        );
-    }
-    let crafter = source.player().inventory.ledger().window_kind() == Some(WindowKind::Crafter);
-    match collection {
-        // An empty crafter slot offers to disable itself.
-        "container_items" if crafter && empty => item.with(
-            "#hover_text",
-            Scalar::Text(
-                source
-                    .translation(TOGGLABLE_SLOT_KEY)
-                    .map_or_else(|| TOGGLABLE_SLOT_KEY.to_owned(), |text| text.to_string()),
-            ),
-        ),
-        "brewing_result_items" => item.with("#empty_bottle_image_visible", Scalar::Bool(empty)),
-        "brewing_fuel_item" => item.with("#empty_fuel_image_visible", Scalar::Bool(empty)),
-        "loom_input_items" | "loom_dye_items" | "loom_material_items" => {
-            item.with("#empty_image_visible", Scalar::Bool(empty)).with(
-                "#container_cell_background_texture",
-                Scalar::Text(CELL.to_owned()),
-            )
-        }
-        _ => item,
     }
 }
 

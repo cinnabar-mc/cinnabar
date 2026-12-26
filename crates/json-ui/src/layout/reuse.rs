@@ -237,25 +237,17 @@ fn vacant_hit() -> HitRegion {
 }
 
 impl Placements {
-    /// Starts a layout; non-scroll view state, culling or geometry changes invalidate every
-    /// record, as does a layout that will not `record` its own.
-    pub(super) fn begin(
-        &mut self,
-        view: &ViewState,
-        cull: bool,
-        layout: crate::LayoutCacheKey,
-        record: bool,
-    ) {
+    /// Non-scroll view state, culling or geometry changes invalidate every record.
+    pub(super) fn begin(&mut self, view: &ViewState, cull: bool, layout: crate::LayoutCacheKey) {
         let mut view = view.clone();
         view.scroll.clear();
         view.scroll_state.clear();
-        if !record
-            || self
-                .view
-                .as_ref()
-                .is_none_or(|(last, culled, last_layout)| {
-                    *last != view || *culled != cull || *last_layout != layout
-                })
+        if self
+            .view
+            .as_ref()
+            .is_none_or(|(last, culled, last_layout)| {
+                *last != view || *culled != cull || *last_layout != layout
+            })
         {
             *self = Self {
                 view: Some((view, cull, layout)),
@@ -308,7 +300,7 @@ impl Placements {
 
     /// Notes the role controls of the scroll view keyed `view`; whether they differ from
     /// the last layout's, or the view is new to it. Records made before a role moved can
-    /// enclose a control that now follows the view's state, so the caller splices nothing more.
+    /// enclose a control that now follows the view's state, so the caller places that view in full.
     pub(super) fn roles_moved(&mut self, view: usize, roles: [Option<usize>; 5]) -> bool {
         self.scroll_roles.insert(view, roles) != Some(roles)
     }

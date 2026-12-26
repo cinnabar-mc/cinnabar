@@ -12,6 +12,8 @@ use ui_engine::{engine::text_paint::Measure, text_metrics::TextMetrics};
 
 /// Shaped lines one measurer keeps.
 const CACHED_LAYOUTS: usize = 256;
+/// Includes the cache's conservative per-line shaping allowance.
+const CACHE_BYTES: usize = 8 << 20;
 
 /// The fonts and display metrics of the last painted HUD, with a private layout cache so
 /// measuring needs no access to the presenter's frame.
@@ -27,7 +29,7 @@ impl LabelMetrics {
         Self {
             font,
             metrics,
-            layouts: Mutex::new(TextLayoutCache::new(CACHED_LAYOUTS, 1 << 20)),
+            layouts: Mutex::new(TextLayoutCache::new(CACHED_LAYOUTS, CACHE_BYTES)),
         }
     }
 
@@ -62,6 +64,28 @@ impl LabelMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_batch_of_short_lines_hits_on_the_second_pass() {
+        let font = crate::fonts::install(ui_engine::test_support::fixture_font()).unwrap();
+        let metrics =
+            TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.).unwrap(), Some(2));
+        let label = LabelMetrics::new(font, metrics);
+        let batch = || {
+            (0..CACHED_LAYOUTS)
+                .map(|i| {
+                    label
+                        .width(&format!("Line {i}"), LabelFont::Native)
+                        .unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        let widths = batch();
+        let built = || label.layouts.lock().unwrap().built_layout_count();
+        assert_eq!(built(), CACHED_LAYOUTS as u64);
+        assert_eq!(batch(), widths);
+        assert_eq!(built(), CACHED_LAYOUTS as u64);
+    }
 
     #[test]
     fn widths_grow_with_text_and_differ_between_faces() {

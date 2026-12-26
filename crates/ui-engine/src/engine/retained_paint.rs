@@ -1,7 +1,10 @@
 //! Reuses a screen's last paint while everything it read is unchanged and its animations settled
 //! or only wait, repeating only the paint's bookkeeping: animation clocks and destroyed roots.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
 
 use json_ui::{AnimationRecord, DrawNode, FormRender, ViewState};
 use ui::{SafeArea, UiNode};
@@ -25,8 +28,8 @@ pub struct RetainedPaint {
 /// A completed paint and everything it read that a later frame compares.
 pub(super) struct Painted {
     pub(super) inputs: PaintInputs,
-    /// The painted layout; holding it keeps a later layout from reusing its identity.
-    pub(super) layout: Arc<[DrawNode]>,
+    /// Reserves the allocation identity without forcing a copy on incremental layout.
+    pub(super) layout: Weak<[DrawNode]>,
     pub(super) textures: TextureRevision,
     pub(super) events_fired: u64,
     pub(super) animation: AnimationRecord,
@@ -49,6 +52,8 @@ pub(super) struct PaintInputs {
     nearest_sampling: bool,
     opacity_scale: Option<f32>,
     pixel_snap_offset: [f64; 2],
+    // Pack-bound hover text can follow the pointer even without a tooltip override.
+    pointer: Option<[f32; 2]>,
     clocks: Option<BTreeMap<String, f64>>,
     view: Option<ViewState>,
 }
@@ -67,6 +72,7 @@ impl PaintInputs {
             nearest_sampling: art.nearest_sampling,
             opacity_scale: art.opacity_scale,
             pixel_snap_offset: art.pixel_snap_offset,
+            pointer: art.pointer,
             clocks: art.clocks.cloned(),
             view: art.view.cloned(),
         }
@@ -83,6 +89,7 @@ impl PaintInputs {
             && self.nearest_sampling == art.nearest_sampling
             && self.opacity_scale == art.opacity_scale
             && self.pixel_snap_offset == art.pixel_snap_offset
+            && self.pointer == art.pointer
             && self.clocks.as_ref() == art.clocks
             && match (&self.view, art.view) {
                 (Some(painted), Some(view)) => painted.same_drawing(view),
@@ -91,13 +98,11 @@ impl PaintInputs {
     }
 }
 
-/// Whether a paint under `art` reads only state a retained paint compares: no pointer, tooltip,
-/// edit feedback, caller overlay, omitted controls, downloaded images or bounds observer.
+/// Whether a paint under `art` reads only state a retained paint compares.
 pub(super) fn reusable(art: &ScreenArt<'_>) -> bool {
     art.paint_bounds.is_none()
         && art.omit_controls.is_empty()
         && art.tooltip.is_none()
-        && art.pointer.is_none()
         && art.images.is_none()
         && art.edit.is_none()
         && art.overlay.is_empty()
@@ -154,7 +159,8 @@ impl RetainedPaint {
         render: &FormRender,
     ) -> Option<EngineFrame> {
         let last = self.last.as_ref()?;
-        if !Arc::ptr_eq(&last.layout, &render.nodes) || !last.inputs.matches(frame, &art) {
+        if !last.layout.ptr_eq(&Arc::downgrade(&render.nodes)) || !last.inputs.matches(frame, &art)
+        {
             return None;
         }
         let atlas = textures.set.lock();

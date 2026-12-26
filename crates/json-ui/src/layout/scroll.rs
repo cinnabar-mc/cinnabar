@@ -125,6 +125,27 @@ pub(super) fn pin(root: &ResolvedControl, pinned: &mut measure::Memo<usize, ()>)
     }
 }
 
+/// Only parents on the panel's path can measure its visibility. Other sizes are keyed by extent.
+pub(super) fn panel_dependencies(
+    view: &ResolvedControl,
+    ancestors: &[(&ResolvedControl, Rect, Rect)],
+) -> measure::Addresses {
+    let mut affected: measure::Addresses =
+        ancestors.iter().map(|(node, ..)| address(node)).collect();
+    let mut node = view;
+    affected.insert(address(view));
+    if let Some(path) = &roles(view)[PANEL] {
+        for &index in path {
+            let Some(child) = node.children.get(index) else {
+                break;
+            };
+            node = child;
+            affected.insert(address(node));
+        }
+    }
+    affected
+}
+
 /// Forget only the moved root; descendant allocations remain stable.
 pub(super) fn forget(address: usize) {
     ROLES.with(|memo| {

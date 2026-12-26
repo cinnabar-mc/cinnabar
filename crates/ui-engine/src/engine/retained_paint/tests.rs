@@ -226,6 +226,58 @@ impl Fixture {
     }
 }
 
+/// A HUD binding change moves the unchanged draw out of the previous layout without cloning it.
+#[test]
+fn retained_relayout_moves_the_unchanged_draw() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture",
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"fixed":{"type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
+                    "color":[0.8,0.6,0.4,1],"radius":6}},
+                {"status":{"type":"label","size":[40,20],"text":"#text",
+                    "bindings":[{"binding_name":"#status","binding_name_override":"#text"}]}}
+            ]}
+        }),
+    );
+    let key = |fixture: &Fixture| {
+        fixture
+            .screen
+            .nodes()
+            .iter()
+            .find(|node| node.name == "fixed")
+            .unwrap()
+            .key
+            .as_ptr()
+    };
+    let mut previous = None;
+    for (index, text) in ["one", "two", "three"].into_iter().enumerate() {
+        Arc::make_mut(&mut fixture.data).set_global("#status", json_ui::Scalar::Text(text.into()));
+        let output = fixture.frame(index as f64, true, true);
+        assert!(fixture.screen.nodes().iter().any(|node| matches!(
+            &node.draw, json_ui::Draw::Text { text: value, .. } if value == text
+        )));
+        assert_eq!(fixture.screen.passes, index + 1);
+        assert_eq!(fixture.retained.paints, index + 1);
+        // Only the current layout and its splice records own the draws.
+        assert_eq!(
+            fixture
+                .retained
+                .last
+                .as_ref()
+                .unwrap()
+                .layout
+                .strong_count(),
+            2
+        );
+        if let Some(old) = previous.replace(key(&fixture)) {
+            assert_eq!(key(&fixture), old);
+        }
+        assert_eq!(fixture.frame(index as f64, false, false), output);
+    }
+}
+
 /// Settled, unchanged frames reuse the paint and match a full one; each kind of change paints
 /// exactly once before reuse resumes.
 #[test]
