@@ -32,7 +32,7 @@ fn dominated_lower_column_faces_do_not_redirty_current_upper_air() {
     solved.light_levels_changed = true;
     solved.direct_sky_changed = false;
     solved.boundary.changed = [false, false, false, true, false, false];
-    solved.boundary.meshes = dirty::test_face_mask(solved.boundary.changed);
+    solved.boundary.meshes = dirty::synthetic_face_mask(solved.boundary.changed);
     stream.accept_light_completion(completion);
 
     assert!(stream.light_is_current(upper));
@@ -75,7 +75,7 @@ fn dominated_face_does_not_redirty_current_resident_neighbour() {
     solved.light_levels_changed = true;
     solved.direct_sky_changed = false;
     solved.boundary.changed = [false, true, false, false, false, false];
-    solved.boundary.meshes = dirty::test_face_mask(solved.boundary.changed);
+    solved.boundary.meshes = dirty::synthetic_face_mask(solved.boundary.changed);
     stream.accept_light_completion(completion);
 
     assert!(stream.light_is_current(neighbour));

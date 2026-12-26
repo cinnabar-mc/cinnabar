@@ -117,7 +117,7 @@ impl MeshOutputBounds {
         plain_bound()
     }
 
-    /// Uses a palette ceiling when it fits, otherwise counts the referenced cells exactly.
+    /// Counts referenced cells when the palette ceiling exceeds credit or two plain sections.
     #[must_use]
     pub fn within_credit(
         &self,
@@ -166,8 +166,10 @@ impl MeshOutputBounds {
             count * (bound + extra)
         };
         // Each layer can supply a separate contributor, including a plant under snow.
-        let mut total = plain_bound();
-        if available >= total {
+        let mut total = Self::minimum_section_bytes();
+        // Avoid tying up other jobs' credit when only a few cells use expensive models.
+        let ceiling_limit = available.min(2 * total);
+        if ceiling_limit >= total {
             let mut ceiling = total;
             for storage in source.storages() {
                 let max = storage
@@ -179,11 +181,11 @@ impl MeshOutputBounds {
                     .max()
                     .unwrap_or(0);
                 ceiling += BLOCKS_PER_SUB_CHUNK as u64 * max;
-                if ceiling > available {
+                if ceiling > ceiling_limit {
                     break;
                 }
             }
-            if ceiling <= available {
+            if ceiling <= ceiling_limit {
                 return ceiling;
             }
         }

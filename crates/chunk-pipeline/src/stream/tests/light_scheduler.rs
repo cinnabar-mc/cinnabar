@@ -254,7 +254,7 @@ fn synthetic_light_completion(
             direct_sky_changed,
             boundary: lighting::LightBoundary {
                 changed: changed_faces,
-                meshes: dirty::test_face_mask(changed_faces),
+                meshes: dirty::synthetic_face_mask(changed_faces),
                 ..lighting::LightBoundary::UNCHANGED
             },
             boundary_prior: None,

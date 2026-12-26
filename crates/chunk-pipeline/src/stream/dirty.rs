@@ -511,7 +511,7 @@ impl WorldStream {
         urgent: bool,
     ) {
         let mut batch = LightFanout::default();
-        batch.add(self, source, test_face_mask(changed_faces), urgent);
+        batch.add(self, source, synthetic_face_mask(changed_faces), urgent);
         batch.flush(self, now, false);
     }
 
@@ -721,7 +721,7 @@ impl LightFanout {
 
 /// Legacy synthetic completions specify only faces, including every intersection.
 #[cfg(test)]
-pub(super) fn test_face_mask(faces: [bool; 6]) -> u32 {
+pub(super) fn synthetic_face_mask(faces: [bool; 6]) -> u32 {
     let mut mask = 0;
     for i in 0..27 {
         if [i / 9, i / 3 % 3, i % 3]

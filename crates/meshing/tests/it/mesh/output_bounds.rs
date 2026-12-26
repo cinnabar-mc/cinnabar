@@ -134,6 +134,40 @@ fn mesh_output_bounds_cover_displaced_compounds_and_hashed_ids() {
     }
 }
 
+/// Cheap palettes skip cell counting only while the full ceiling fits.
+#[test]
+fn small_model_ceiling_respects_available_credit() {
+    let assets = runtime_assets();
+    let bounds = meshing::MeshOutputBounds::new(assets);
+    let mode = NetworkIdMode::Sequential;
+    let sparse = blocks(CROSS, &[[1, 2, 3]]);
+    let single = bounds.for_sub_chunk(&sparse, assets, mode);
+    let ceiling = bounds.for_sub_chunk(&uniform(CROSS), assets, mode);
+    let reserve = |available| bounds.within_credit(&sparse, assets, mode, &[], available);
+    assert!(single < ceiling);
+    assert_eq!(reserve(ceiling), ceiling);
+    assert_eq!(reserve(ceiling - 1), single);
+}
+
+/// A few fences must leave credit for other sections even when a full fence section fits.
+#[test]
+fn sparse_fences_reserve_only_referenced_cells_with_spare_credit() {
+    let fixture = compiled_connected_fixture();
+    let assets = &fixture.assets;
+    let bounds = meshing::MeshOutputBounds::new(assets);
+    let mode = NetworkIdMode::Sequential;
+    let mut ids = [fixture.cube; world::BLOCKS_PER_SUB_CHUNK];
+    ids[1..4].fill(fixture.wood_fence);
+    let sparse = SubChunk::from_runtime_ids(&ids);
+    let exact = bounds.for_sub_chunk(&sparse, assets, mode);
+    let dense = uniform(fixture.wood_fence);
+    let available = bounds.for_sub_chunk(&dense, assets, mode);
+    let reserve = |source: &SubChunk| bounds.within_credit(source, assets, mode, &[], available);
+    assert!(exact < available);
+    assert_eq!(reserve(&sparse), exact);
+    assert_eq!(reserve(&dense), available);
+}
+
 /// A single connected model adds one cell's worst case, even with unused palette entries.
 #[test]
 fn sparse_stairs_and_fences_pay_per_cell() {
@@ -156,7 +190,6 @@ fn sparse_stairs_and_fences_pay_per_cell() {
         let reserve = |available| {
             bounds.within_credit(&sparse, assets, NetworkIdMode::Sequential, &[], available)
         };
-        assert_eq!(reserve(ceiling), ceiling);
         assert_eq!(reserve(ceiling - 1), single);
         assert_eq!(reserve(single - 1), single);
         assert_eq!(

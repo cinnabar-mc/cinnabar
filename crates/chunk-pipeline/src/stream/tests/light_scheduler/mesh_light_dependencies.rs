@@ -587,7 +587,12 @@ fn light_batch_unions_overlapping_heights_and_preserves_urgency() {
             .unwrap();
         stream.residency.resident.insert(key);
     }
-    batch.add(&mut stream, upper, dirty::test_face_mask([true; 6]), false);
+    batch.add(
+        &mut stream,
+        upper,
+        dirty::synthetic_face_mask([true; 6]),
+        false,
+    );
     batch.add(&mut stream, lower, 1 << 13, true);
     assert!(stream.mesh.mesh_jobs.pending.is_empty());
     batch.flush(&mut stream, Instant::now(), true);
