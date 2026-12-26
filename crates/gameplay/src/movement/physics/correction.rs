@@ -318,20 +318,23 @@ impl LocalPhysicsController {
         ];
         let corrected_collisions = corrected.collisions;
         let mut movement_lerp = self.easing.movement_lerp;
-        let controller_frames = &mut self.retained.controller_history;
-        let anchor_index = sim::retained_tick_index(controller_frames, tick, |frame| frame.tick)
+        let controllers = &self.retained.controller_history;
+        let anchor_index = sim::retained_tick_index(controllers, tick, |frame| frame.tick)
             .ok_or(PhysicsCorrectionError::NotRetained { tick })?;
-        let anchor_controller = &controller_frames[anchor_index];
+        let anchor_controller = &controllers[anchor_index];
         let samples = &mut self.retained.sample_history;
         let sample_index = sim::retained_tick_index(samples, tick, |sample| sample.tick)
             .ok_or(PhysicsCorrectionError::NotRetained { tick })?;
-        let count = controller_frames.len() - anchor_index - 1;
+        // Preparation can consume pending flags before a later terrain query fails.
+        let mut controller_frames: Vec<_> =
+            controllers.range(anchor_index + 1..).cloned().collect();
+        let count = controller_frames.len();
         // Only the suffix participates. Check alignment before advancing the three histories together.
         if samples.len() - sample_index - 1 != count
             || self.retained.history.newest_tick() != tick.checked_add(count as u64)
-            || self.retained.history.len() != controller_frames.len()
+            || self.retained.history.len() != controllers.len()
             || controller_frames
-                .range(anchor_index + 1..)
+                .iter()
                 .zip(samples.range(sample_index + 1..))
                 .enumerate()
                 .any(|(i, (frame, sample))| {
@@ -340,7 +343,7 @@ impl LocalPhysicsController {
         {
             return Err(PhysicsCorrectionError::ReplayFailed);
         }
-        let mut next = anchor_index + 1;
+        let mut next = 0;
         let mut modes = anchor_controller.modes;
         let mut movement_speed = anchor_controller.speed;
         let mut eye = anchor_controller.eye_offset;
@@ -511,7 +514,7 @@ impl LocalPhysicsController {
         {
             let result = output.tick_result;
             let retained = &mut samples[sample_index + 1 + offset];
-            let frame = &controller_frames[anchor_index + 1 + offset];
+            let frame = &controller_frames[offset];
             if retained.tick != result.tick {
                 return Err(PhysicsCorrectionError::NotRetained { tick: result.tick });
             }
@@ -589,6 +592,8 @@ impl LocalPhysicsController {
             retained.processed.jump_arc_active = arc_active;
             replayed_samples.push(retained.clone());
         }
+        self.retained.controller_history.truncate(anchor_index + 1);
+        self.retained.controller_history.extend(controller_frames);
         self.jump.processed_jump_arc_active = jump_fold.arc_active();
         // With no tick replayed, no flag word is rebuilt: the live pose and spin
         // stand, as vanilla's current-tick correction moves the actor without
