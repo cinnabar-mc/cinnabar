@@ -115,7 +115,17 @@ struct Harness {
 impl Harness {
     /// The simulated server sends `columns_per_frame` columns on every `frames_per_column`-th frame.
     fn new(columns_per_frame: usize, frames_per_column: u64) -> Self {
-        let mut stream = WorldStream::new(WorldBootstrap {
+        Self {
+            columns_per_frame,
+            frames_per_column,
+            frame_sleep: FRAME,
+            ..Self::for_tests()
+        }
+    }
+
+    /// Uses the diagnostic stream with short frames for convergence tests.
+    fn for_tests() -> Self {
+        Self::for_test_stream(WorldStream::new(WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -123,7 +133,11 @@ impl Harness {
             world_spawn_position: [8, 80, 8],
             air_network_id: AIR,
             block_network_ids_are_hashes: false,
-        });
+        }))
+    }
+
+    /// Tracks the longest mesh wait on the stream that the harness will poll.
+    fn for_test_stream(mut stream: WorldStream) -> Self {
         let longest = Arc::new(Mutex::new([Duration::ZERO; 3]));
         let sample = Arc::clone(&longest);
         stream.observe_mesh_waits(move |dependency, ready, worker| {
@@ -143,9 +157,9 @@ impl Harness {
             log: Vec::new(),
             camera: [8.0, 81.62, 8.0],
             yaw_degrees: 90.0,
-            columns_per_frame,
-            frames_per_column,
-            frame_sleep: FRAME,
+            columns_per_frame: 8,
+            frames_per_column: 1,
+            frame_sleep: Duration::from_millis(1),
             withheld: BTreeSet::new(),
             held: Vec::new(),
             poll_times: Vec::new(),
@@ -169,13 +183,6 @@ impl Harness {
         let spare = Self::new(0, 1).stream;
         self.service = Some((WorldStreamService::spawn().unwrap(), Some(spare)));
         self
-    }
-
-    fn for_tests() -> Self {
-        Self {
-            frame_sleep: Duration::from_millis(1),
-            ..Self::new(8, 1)
-        }
     }
 
     fn push_column(&mut self, column: ChunkKey) {
