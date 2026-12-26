@@ -296,7 +296,6 @@ fn direct_pumps_after_capture_stop_use_the_hardware_budget() {
         }
         assert!(capture.next().is_some_and(|sample| sample > 0.0));
         device.stop_capture();
-        drop(device);
         retained.push(capture);
     }
     assert!(retained.iter_mut().all(|mixer| mixer.next().is_some()));

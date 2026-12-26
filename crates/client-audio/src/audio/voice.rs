@@ -1,5 +1,6 @@
 //! One playing sound: a resampling stereo source driven by atomics the engine updates per frame.
 
+use super::recordings::StopSignal;
 use rodio::Source;
 use std::{
     sync::{
@@ -32,7 +33,7 @@ impl Pcm {
 #[derive(Debug)]
 enum VoiceSink {
     Hardware,
-    Capture(Weak<()>),
+    Capture(Weak<()>, OnceLock<Arc<StopSignal>>),
 }
 
 /// Engine-to-mixer control block for one voice.
@@ -76,7 +77,7 @@ impl VoiceShared {
 
     /// Whether the source belongs to a recording that stopped receiving new sounds.
     pub(super) fn detached_capture(&self) -> bool {
-        matches!(self.sink.get(), Some(VoiceSink::Capture(owner)) if owner.strong_count() == 0)
+        matches!(self.sink.get(), Some(VoiceSink::Capture(owner, _)) if owner.strong_count() == 0)
     }
 
     /// Whether the source still plays on hardware or in the current capture.
@@ -87,7 +88,7 @@ impl VoiceShared {
     /// Associates the submitted source with the destination that consumes it.
     pub(crate) fn submit(&self, capture: Option<&Arc<()>>) {
         let sink = capture.map_or(VoiceSink::Hardware, |owner| {
-            VoiceSink::Capture(Arc::downgrade(owner))
+            VoiceSink::Capture(Arc::downgrade(owner), OnceLock::new())
         });
         self.sink.set(sink).expect("a voice is submitted once");
     }
@@ -97,9 +98,18 @@ impl VoiceShared {
         matches!(self.sink.get(), Some(VoiceSink::Hardware))
     }
 
+    /// Keeps the last mix and shares only a stop signal once recording has ended.
+    pub(super) fn detach(&self, stop: Arc<StopSignal>) {
+        if let Some(VoiceSink::Capture(_, signal)) = self.sink.get() {
+            signal.set(stop).expect("a recording is detached once");
+        }
+    }
+
     /// Whether the engine has asked the mixer to end this voice.
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Acquire)
+            || matches!(self.sink.get(), Some(VoiceSink::Capture(_, signal))
+                if signal.get().is_some_and(|stop| stop.cancelled()))
     }
 }
 
@@ -150,7 +160,7 @@ impl VoiceSource {
 
     /// Whether a staged source can retire without advancing its sample position.
     pub(super) fn cancelled(&self) -> bool {
-        self.shared.cancel.load(Ordering::Acquire)
+        self.shared.cancelled()
     }
 
     /// The pitch consumed by the resampler, exposed only for playback regressions.
@@ -219,7 +229,7 @@ impl Iterator for VoiceSource {
         if let Some(right) = self.pending_right.take() {
             return Some(right);
         }
-        if self.shared.cancel.load(Ordering::Acquire) {
+        if self.shared.cancelled() {
             return self.exhausted();
         }
         if self.cursor == self.filled {

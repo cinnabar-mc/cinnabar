@@ -154,6 +154,7 @@ fn retained_recordings_keep_unread_audio_and_remain_stoppable() {
     let sources = engine.pump(None, 0.0, &settings);
     assert_eq!(sources.len(), MAX_VOICES);
     engine.submit_sources(sources, Some(&mut device));
+    assert_eq!(engine.voices.len(), MAX_VOICES);
     for mixer in &mut retained {
         for _ in 0..CAPTURE_CHANNELS {
             assert!(mixer.next().is_some_and(|sample| sample > 0.0));
@@ -164,6 +165,42 @@ fn retained_recordings_keep_unread_audio_and_remain_stoppable() {
     assert!(current.next().is_some_and(|sample| sample > 0.0));
     assert!(engine.pump(None, 0.0, &settings).is_empty());
     assert_eq!(engine.voices.len(), MAX_VOICES);
+}
+
+#[test]
+fn stopping_a_recording_does_not_cancel_other_cells_or_later_captures() {
+    use crate::named_audio::{AudioDevice, CAPTURE_CHANNELS};
+
+    let mut engine = engine(&[("disc", "record")]);
+    let (mut device, _hardware) = AudioDevice::memory_mixer();
+    let settings = AudioSettings::default();
+    let mut capture = |engine: &mut AudioEngine, cell| {
+        let mixer = device.start_capture();
+        engine.prepare_output(Some(&device));
+        let mut sound = SoundRequest::new("disc");
+        sound.looping = true;
+        sound.jukebox = Some(cell);
+        engine.enqueue(sound);
+        let sources = engine.pump(None, 0.0, &settings);
+        assert_eq!(sources.len(), 1);
+        engine.submit_sources(sources, Some(&mut device));
+        device.stop_capture();
+        assert!(engine.pump(None, 0.0, &settings).is_empty());
+        assert!(engine.voices.is_empty());
+        mixer
+    };
+    let mut first = capture(&mut engine, [1, 2, 3]);
+    let mut other = capture(&mut engine, [2, 2, 3]);
+    engine.stop_jukebox([1, 2, 3]);
+    let mut replacement = capture(&mut engine, [1, 2, 3]);
+    assert!(first.next().is_none());
+    for _ in 0..CAPTURE_CHANNELS {
+        assert!(replacement.next().is_some_and(|s| s > 0.0));
+        assert!(other.next().is_some_and(|s| s > 0.0));
+    }
+    engine.stop_category(AudioCategory::Records);
+    assert!(replacement.next().is_none());
+    assert!(other.next().is_none());
 }
 
 #[test]
@@ -226,4 +263,46 @@ fn fresh_capture_after_stopping_hardware_voices(selected: bool, adapted: bool) {
     assert!(device.play_source(source.amplify(0.5)));
     assert!(hardware.next().is_some_and(|sample| sample > 0.0));
     assert!(recording.next().is_some_and(|sample| sample > 0.0));
+}
+
+#[test]
+fn direct_batch_preserves_priority_winner() {
+    use crate::named_audio::AudioDevice;
+    let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
+    let (mut device, mut hardware) = AudioDevice::memory_mixer();
+    let _recording = device.start_capture();
+    device.stop_capture();
+    for _ in 0..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("low"));
+    }
+    engine.enqueue(SoundRequest::new("high"));
+    for source in engine.pump(None, 0.0, &AudioSettings::default()) {
+        assert!(device.play_source(source));
+    }
+    engine.stop_named("low");
+    assert!(hardware.next().is_some_and(|v| v > 0.0));
+}
+
+#[test]
+fn adapted_recording_retains_unread_audio() {
+    use crate::named_audio::AudioDevice;
+    let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
+    let (mut device, _hardware) = AudioDevice::memory_mixer();
+    let mut previous = device.start_capture();
+    engine.enqueue(SoundRequest::new("low"));
+    let settings = AudioSettings::default();
+    let source = engine.pump(None, 0.0, &settings).pop().unwrap();
+    assert!(device.play_source(source.amplify(0.5)));
+    device.stop_capture();
+    let mut current = device.start_capture();
+    for _ in 0..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("high"));
+    }
+    for source in engine.pump(None, 0.0, &settings) {
+        assert!(device.play_source(source));
+    }
+    assert!(current.next().is_some_and(|s| s > 0.0));
+    assert!(previous.next().is_some_and(|v| v > 0.0));
+    engine.stop_named("low");
+    assert!(previous.by_ref().take(3).count() < 3);
 }

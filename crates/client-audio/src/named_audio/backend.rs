@@ -287,9 +287,15 @@ impl AudioDevice {
 
     /// Plays an already-stereo f32 source. Returns false if hardware is full or cannot play it.
     pub fn play_source(&mut self, source: impl Source<Item = f32> + Send + 'static) -> bool {
-        let voice = (&source as &dyn Any).downcast_ref::<VoiceSource>();
+        let direct = &source as &dyn Any;
+        let voice = direct.downcast_ref::<VoiceSource>();
         if let Some(capture) = &self.capture {
-            if let Some(voice) = voice {
+            let recorded = voice.or_else(|| {
+                direct
+                    .downcast_ref::<rodio::source::Amplify<VoiceSource>>()
+                    .map(rodio::source::Amplify::inner)
+            });
+            if let Some(voice) = recorded {
                 voice.shared().submit(Some(&capture.owner));
             }
             capture.controller.add(source);

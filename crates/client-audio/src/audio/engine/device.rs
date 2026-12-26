@@ -13,6 +13,7 @@ use crate::named_audio::AudioDevice;
 pub(super) struct VoiceOutput {
     pub(super) staged: Vec<VoiceSource>,
     pub(super) hardware_staged: Vec<VoiceSource>,
+    pub(super) recordings: crate::audio::recordings::Recordings,
     capture_active: Weak<AtomicBool>,
 }
 

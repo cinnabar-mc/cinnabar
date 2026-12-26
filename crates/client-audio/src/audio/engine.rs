@@ -264,24 +264,26 @@ impl AudioEngine {
             || self.pending.iter().any(|start| start.category == category)
     }
 
+    /// Applies the same stop request to live voices and recordings still being drained.
+    fn stop_voices(&self, matches: impl Fn(&str, AudioCategory, Option<[i32; 3]>) -> bool) {
+        for voice in &self.voices {
+            if matches(&voice.name, voice.category, voice.jukebox) {
+                voice.shared.cancel();
+            }
+        }
+        self.output.recordings.stop(matches);
+    }
+
     /// Cancels every voice playing `name`, and starts of it requested earlier but not yet begun.
     pub fn stop_named(&mut self, name: &str) {
-        for voice in self.voices.iter().filter(|voice| &*voice.name == name) {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|sound, _, _| sound == name);
         self.queue.retain(|request| &*request.name != name);
         self.pending.retain(|start| &*start.request.name != name);
     }
 
     /// Cancels the record owned by the jukebox at `cell`, playing or not yet started.
     pub fn stop_jukebox(&mut self, cell: [i32; 3]) {
-        for voice in self
-            .voices
-            .iter()
-            .filter(|voice| voice.jukebox == Some(cell))
-        {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|_, _, jukebox| jukebox == Some(cell));
         self.queue.retain(|request| request.jukebox != Some(cell));
         self.pending
             .retain(|start| start.request.jukebox != Some(cell));
@@ -299,13 +301,7 @@ impl AudioEngine {
 
     /// Cancels every voice and not-yet-started sound of `category`.
     pub fn stop_category(&mut self, category: AudioCategory) {
-        for voice in self
-            .voices
-            .iter()
-            .filter(|voice| voice.category == category)
-        {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|_, bucket, _| bucket == category);
         self.pending.retain(|start| start.category != category);
         if let Some(bank) = self.bank.as_ref() {
             self.queue.retain(|request| {
@@ -321,9 +317,7 @@ impl AudioEngine {
         self.pending.clear();
         self.loops.clear();
         self.echoes.clear();
-        for voice in &self.voices {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|_, _, _| true);
     }
 
     /// Ends everything a world binding owned. Interface sounds keep playing, so the click of
@@ -343,13 +337,7 @@ impl AudioEngine {
         self.pending.retain(|start| interface(start.category));
         self.loops.clear();
         self.echoes.clear();
-        for voice in self
-            .voices
-            .iter()
-            .filter(|voice| !interface(voice.category))
-        {
-            voice.shared.cancel();
-        }
+        self.stop_voices(|_, category, _| !interface(category));
     }
 
     /// Declares (or clears) the looping ambience on `key`; reconciled on the next pump.
@@ -431,7 +419,21 @@ impl AudioEngine {
         self.output
             .hardware_staged
             .retain(|source| !source.cancelled());
-        self.voices.retain(|voice| !voice.shared.finished());
+        self.voices.retain(|voice| {
+            if voice.shared.finished() {
+                return false;
+            }
+            if voice.shared.detached_capture() {
+                let stop = self.output.recordings.signal(
+                    Arc::clone(&voice.name),
+                    voice.category,
+                    voice.jukebox,
+                );
+                voice.shared.detach(stop);
+                return false;
+            }
+            true
+        });
         self.clock += f64::from(dt.max(0.0));
         let mut started = Vec::new();
         self.resume_decoded(&mut started, listener, settings);
@@ -470,6 +472,7 @@ impl AudioEngine {
             }
         }
         self.refresh(listener, dt, settings);
+        started.retain(|source| !source.cancelled());
         if let Some(bank) = self.bank.as_mut() {
             bank.release_unclaimed_streams();
         }
