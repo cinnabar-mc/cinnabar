@@ -126,15 +126,5 @@ fn valid(texture: &ParticleTexture) -> bool {
             == u32::try_from(texture.rgba8.len()).ok()
 }
 
-/// Vanilla's inherited player overlay defaults; damage takes precedence over fire.
-pub(super) fn native_player_overlay(actor: &client_world::ActorSnapshot) -> [f32; 4] {
-    if actor.status.overlay_active() {
-        return [1.0, 0.0, 0.0, 0.25];
-    }
-    actor.status.on_fire_time().map_or([0.0; 4], |ticks| {
-        actor_animation::default_on_fire_color(actor.is_on_fire(), ticks)
-    })
-}
-
 #[cfg(test)]
 mod tests;

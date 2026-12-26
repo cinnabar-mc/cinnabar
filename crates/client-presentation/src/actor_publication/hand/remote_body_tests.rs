@@ -760,6 +760,16 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
         .iter()
         .map(|draw| (draw.input.rig, draw.input.current_bones.clone()))
         .collect();
+    stream
+        .submit(
+            stream.committed_sequence() + 1,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Status(protocol::ActorStatusEvent {
+                runtime_id: 2,
+                kind: protocol::ActorStatusKind::Hurt,
+                data: 0,
+            })),
+        )
+        .unwrap();
     let bodies = sample_shared_bodies(&stream, &artwork, &local_equipment, false, Vec::new());
     let mut next =
         crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes);
@@ -773,12 +783,24 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
         0.5,
         Default::default(),
     );
+    let hit = next.submissions[..bodies]
+        .iter()
+        .find(|draw| draw.input.identity.runtime_id == 2)
+        .unwrap()
+        .overlay_rgba8;
+    assert_ne!(hit, 0);
     for item in items {
         let model = render_model::hats::rig(item);
         let draw = next.submissions[bodies..]
             .iter()
             .find(|draw| draw.input.rig == model.geometry.id)
             .unwrap();
+        let expected = if item == render_model::hats::fixture::shoulder_parrot() {
+            0
+        } else {
+            hit
+        };
+        assert_eq!(draw.overlay_rgba8, expected, "{}", item.id());
         if ["back", "pet"].contains(&item.descriptor().slot.as_str()) {
             assert_ne!(
                 initial[&model.geometry.id], draw.input.current_bones,

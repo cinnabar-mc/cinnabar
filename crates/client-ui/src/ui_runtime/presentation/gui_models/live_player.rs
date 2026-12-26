@@ -15,6 +15,7 @@ pub(super) struct ModelGeometry {
     pub(super) texture_key: Option<String>,
     /// A cosmetic anchored to the head turns with it in a screen's live renderer.
     pub(super) follows_head: bool,
+    pub(super) is_pet: bool,
 }
 
 impl ModelGeometry {
@@ -104,6 +105,7 @@ pub(super) struct LivePlayer {
     /// Which body bones follow the head.
     pub(super) head_bones: Vec<bool>,
     pub(super) overlay_color: [f32; 4],
+    pub(super) hurt: bool,
     pub(super) fire: super::fire::FirePlayback,
     /// What the last capture of the pose and controller layers read; a capture with the same
     /// key repeats its output.
@@ -368,6 +370,7 @@ impl UiPresentationRuntime {
         live.fresh = false;
         live.fire_size = None;
         live.overlay_color = [0.0; 4];
+        live.hurt = false;
         let Some(local) = local else {
             live.fire = Default::default();
             return;
@@ -380,7 +383,14 @@ impl UiPresentationRuntime {
                 actor.is_on_fire(),
                 fire_frames,
             );
-            live.overlay_color = super::fire::native_player_overlay(actor);
+            live.hurt = actor.status.overlay_active();
+            live.overlay_color = if live.hurt {
+                [1.0, 0.0, 0.0, 0.25]
+            } else {
+                actor.status.on_fire_time().map_or([0.0; 4], |ticks| {
+                    actor_animation::default_on_fire_color(actor.is_on_fire(), ticks)
+                })
+            };
             if !actor.is_on_fire() {
                 return None;
             }
@@ -622,6 +632,7 @@ impl UiPresentationRuntime {
             }
             let model = live.hats.entry(hat).or_insert_with(|| ModelGeometry {
                 texture_key: Some(hat.texture_key()),
+                is_pet: render_model::hats::rig(hat).is_pet,
                 ..Default::default()
             });
             model.capture(&render_model::hats::rig(hat).geometry, &pose, frame);

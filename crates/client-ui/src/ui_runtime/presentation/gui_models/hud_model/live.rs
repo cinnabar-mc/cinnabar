@@ -122,7 +122,11 @@ impl UiPresentationRuntime {
                     }),
                 icon,
                 icon.color_mask,
-                layer.map_or(live.overlay_color, |layer| layer.overlay),
+                if model.is_pet && live.hurt {
+                    [0.0; 4]
+                } else {
+                    layer.map_or(live.overlay_color, |layer| layer.overlay)
+                },
             )?;
             if let Some(layer) = layer {
                 cache.style_last_layer(start, layer);
