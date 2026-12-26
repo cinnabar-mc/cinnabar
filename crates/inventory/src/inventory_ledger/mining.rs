@@ -96,6 +96,7 @@ impl PlayerInventoryLedger {
                 filter_strings: Vec::new(),
                 groups: Vec::new(),
                 state: InventoryPendingState::AwaitingResponse,
+                unsent: Default::default(),
                 transport_deadline_millis: None,
                 deadline_millis: None,
                 timed_out: false,

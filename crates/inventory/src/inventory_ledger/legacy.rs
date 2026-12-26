@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use protocol::{
     NetworkItemStack, NormalInventoryChange, NormalInventorySource, Packet, StackRequestAction,
     VerifiedNetworkItemStack, inventory_drop_transaction_packet,
@@ -28,9 +30,19 @@ impl PlayerInventoryLedger {
     }
 
     /// Retires obsolete transactions and rollback sources before a server writes this cell.
+    /// A started craft still finishes, but stops predicting what the server restated.
     pub(super) fn prepare_authoritative_cell(&mut self, cell: Cell) {
         self.retire_legacy_write(cell);
         self.invalidate_request_sources(cell, i32::MIN);
+        for prediction in self
+            .queue
+            .iter_mut()
+            .filter(|request| !request.unsent.is_empty())
+            .flat_map(|request| &mut request.predicted)
+            .filter(|prediction| !prediction.current)
+        {
+            prediction.active = false;
+        }
     }
 
     /// Writes backing authority and records which personal observation cells changed.
@@ -146,7 +158,7 @@ impl PlayerInventoryLedger {
     /// The transactions a craft leaves as. The native client sends each step as soon as it
     /// balances: one per consumed stack in grid order, one for the main result, then one for each
     /// place an extra result goes. A recipe-book craft names no grid cell and sends each result
-    /// whole.
+    /// whole. Legs go by ascending source, so the balancing one is last.
     fn craft_transactions(
         &self,
         request: &PendingRequest,
@@ -179,13 +191,13 @@ impl PlayerInventoryLedger {
             }
             let slot = if from_book { None } else { grid_index(*source) };
             transactions.push(vec![
+                self.apply_craft_step(group, &mut cells)?,
                 leg(
                     NormalInventorySource::CraftingIngredient,
                     slot.unwrap_or(0),
                     None,
                     used.as_ref(),
                 )?,
-                self.apply_craft_step(group, &mut cells)?,
             ]);
         }
         let results: Vec<_> = results.chunk_by(|_, next| !creates(next)).collect();
@@ -198,7 +210,7 @@ impl PlayerInventoryLedger {
             for step in placements.chunk_by(|left, right| {
                 whole || extra_destination(left) == extra_destination(right)
             }) {
-                let from = cells.get(Cell::CreatedOutput).cloned();
+                let created = cells.get(Cell::CreatedOutput).cloned();
                 let mut changes = step
                     .iter()
                     .map(|group| self.apply_craft_step(group, &mut cells))
@@ -213,15 +225,10 @@ impl PlayerInventoryLedger {
                 } else {
                     grid_index(extra_destination(&step[0]))
                 };
-                changes.insert(
-                    0,
-                    leg(
-                        source,
-                        slot.unwrap_or(0),
-                        from.as_ref(),
-                        cells.get(Cell::CreatedOutput),
-                    )?,
-                );
+                // Each place takes its own amount down to empty. The native client counts the
+                // rest down instead, which Nukkit refuses or reads as an ingredient.
+                let placed = taken(created, cells.get(Cell::CreatedOutput));
+                changes.push(leg(source, slot.unwrap_or(0), placed.as_ref(), None)?);
                 transactions.push(changes);
             }
         }
@@ -242,17 +249,14 @@ impl PlayerInventoryLedger {
                 return Err(InventoryGestureError::InvalidRequest);
             }
         };
-        let mut before = cells.get(changed).cloned();
+        let before = cells.get(changed).cloned();
         if !group.apply(cells) {
             return Err(InventoryGestureError::InvalidRequest);
         }
         let after = cells.get(changed);
         if changed == Cell::CreatedOutput {
-            if let Some(dropped) = &mut before {
-                dropped.stack.count -= after.map_or(0, |held| held.stack.count);
-            }
             let world = NormalInventorySource::World { randomly: false };
-            return leg(world, 0, None, before.as_ref());
+            return leg(world, 0, None, taken(before, after).as_ref());
         }
         let (window_id, slot) = self.legacy_cell_address(changed)?;
         let source = NormalInventorySource::Container(window_id as i8);
@@ -476,7 +480,30 @@ impl PlayerInventoryLedger {
         true
     }
 
-    /// Sent normal transactions become local truth; later slot/content pushes correct it.
+    /// The next transaction of a started craft.
+    pub(super) fn started_craft_packet(&self) -> Option<&Packet> {
+        self.queue.iter().find_map(|request| request.unsent.front())
+    }
+
+    /// Admits a started craft's next transaction; the last one settles the craft.
+    pub(super) fn mark_craft_packet_enqueued(&mut self) -> bool {
+        let Some(index) = self
+            .queue
+            .iter()
+            .position(|request| !request.unsent.is_empty())
+        else {
+            return false;
+        };
+        let unsent = &mut self.queue[index].unsent;
+        unsent.pop_front();
+        if unsent.is_empty() {
+            self.commit_legacy_request(index);
+        }
+        true
+    }
+
+    /// Admits the oldest unsent request's first transaction, which settles all but a craft with
+    /// more to send. That one finishes whatever the server restates before its last transaction.
     pub(super) fn commit_legacy_transport(&mut self) -> bool {
         let Some(index) = self.queue.iter().position(|request| {
             request.mining.is_none() && request.state == InventoryPendingState::AwaitingTransport
@@ -484,22 +511,36 @@ impl PlayerInventoryLedger {
             return false;
         };
         if self.crafts_items(&self.queue[index].actions) {
-            // A started craft finishes, whatever the server sends before its last transaction.
             let packets = self
                 .legacy_packets(&self.queue[index])
                 .expect("the ledger retains only validated protocol requests");
-            self.craft_outbox.extend(packets.into_iter().skip(1));
+            let rest: VecDeque<_> = packets.into_iter().skip(1).collect();
+            if !rest.is_empty() {
+                let request = &mut self.queue[index];
+                request.state = InventoryPendingState::AwaitingResponse;
+                request.transport_deadline_millis = None;
+                request.unsent = rest;
+                return true;
+            }
         }
+        self.commit_legacy_request(index);
+        true
+    }
+
+    /// Makes a fully sent request local truth, except where the server restated a cell since;
+    /// later slot/content pushes correct it.
+    fn commit_legacy_request(&mut self, index: usize) {
         let request: PendingRequest = self.queue.remove(index).expect("index observed");
         if self.request_is_current(&request) {
             self.accept_trade_purchase(&request);
-            for prediction in &request.predicted {
-                self.confirmed.set(prediction.cell, prediction.held.clone());
+            for prediction in request.predicted.iter().filter(|p| p.current) {
+                let held = request.transaction_result(prediction);
+                self.confirmed.set(prediction.cell, held.clone());
                 self.rebase_predictions(
                     request.request_id,
                     prediction.cell,
                     prediction.held.as_ref(),
-                    prediction.held.clone(),
+                    held,
                     RollbackAuthority::Known,
                 );
             }
@@ -508,7 +549,6 @@ impl PlayerInventoryLedger {
         self.refold();
         self.finish_closing();
         self.reconcile_personal();
-        true
     }
 }
 
@@ -531,6 +571,14 @@ fn extra_destination(group: &DeltaGroup) -> Cell {
         DeltaGroup::Transfer { .. } => Cell::Inventory(0),
         _ => Cell::CreatedOutput,
     }
+}
+
+/// What left a cell that held `before` and now holds `after`.
+fn taken(mut before: Option<Held>, after: Option<&Held>) -> Option<Held> {
+    if let Some(held) = &mut before {
+        held.stack.count -= after.map_or(0, |left| left.stack.count);
+    }
+    before
 }
 
 /// One transaction leg whose stacks keep their own ids.

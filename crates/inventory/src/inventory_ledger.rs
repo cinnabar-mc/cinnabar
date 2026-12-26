@@ -233,8 +233,6 @@ pub struct PlayerInventoryLedger {
     /// Bundle contents by dynamic container id.
     bundles: BTreeMap<u32, Vec<NetworkItemStack>>,
     queue: VecDeque<PendingRequest>,
-    /// The rest of a craft whose first transaction was sent; it leaves before anything else.
-    craft_outbox: VecDeque<Packet>,
     /// Admitted world-drop gestures waiting to deliver their immediate feedback.
     pending_world_drops: usize,
     /// Excess container opens awaiting a delivery acknowledgement, bounded like requests.
@@ -293,7 +291,6 @@ impl Default for PlayerInventoryLedger {
             trims: Default::default(),
             bundles: BTreeMap::new(),
             queue: VecDeque::new(),
-            craft_outbox: VecDeque::new(),
             pending_world_drops: 0,
             pending_open_warnings: 0,
             pending_virtual_closes: VecDeque::new(),
@@ -585,7 +582,7 @@ impl PlayerInventoryLedger {
     /// Whether a local backing mutation still needs transport admission for this player slot.
     #[must_use]
     pub fn slot_backing_transport_pending(&self, slot: u8) -> bool {
-        !self.craft_outbox.is_empty()
+        self.started_craft_packet().is_some()
             || self.queue.iter().any(|request| {
                 request.state == InventoryPendingState::AwaitingTransport
                     && (self.authority == Some(InventoryAuthority::Client)
@@ -645,7 +642,7 @@ impl PlayerInventoryLedger {
 
     /// Places ready requests in one packet; window controls keep their existing queue priority.
     pub fn pending_batch(&self) -> Result<Option<(Packet, usize)>, InventoryGestureError> {
-        if let Some(packet) = self.craft_outbox.front() {
+        if let Some(packet) = self.started_craft_packet() {
             return Ok(Some((packet.clone(), 1)));
         }
         if self.pending_open_warnings != 0 {
@@ -702,7 +699,7 @@ impl PlayerInventoryLedger {
     }
 
     pub fn mark_transport_enqueued(&mut self, now_millis: u64) -> bool {
-        if self.craft_outbox.pop_front().is_some() {
+        if self.mark_craft_packet_enqueued() {
             return true;
         }
         if self.pending_open_warnings != 0 {
@@ -790,7 +787,6 @@ impl PlayerInventoryLedger {
 
     pub fn transport_closed(&mut self) {
         self.controls = control::WindowControls::default();
-        self.craft_outbox.clear();
         self.pending_virtual_closes.clear();
         self.unconfirmed_virtual_closes.clear();
         self.personal = None;

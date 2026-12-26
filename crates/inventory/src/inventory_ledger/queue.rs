@@ -1,8 +1,10 @@
 //! Native sparse predictions: absolute cell values, request-id ownership, and
 //! historic snapshots for responses that arrive after a later local gesture.
 
+use std::collections::VecDeque;
+
 use protocol::{
-    CanonicalCell, ContainerIdentity, StackRequestAction, StackResponseContainer,
+    CanonicalCell, ContainerIdentity, Packet, StackRequestAction, StackResponseContainer,
     StackResponseSlot, project_container_cell,
 };
 
@@ -28,6 +30,9 @@ pub(super) struct PendingRequest {
     pub(super) filter_strings: Vec<String>,
     pub(super) groups: Vec<DeltaGroup>,
     pub(super) state: InventoryPendingState,
+    /// The rest of a started craft's transactions. They leave before anything else, or are
+    /// dropped with the request when its window goes.
+    pub(super) unsent: VecDeque<Packet>,
     pub(super) transport_deadline_millis: Option<u64>,
     pub(super) deadline_millis: Option<u64>,
     /// No response arrived in time: the prediction stays until a response or, unless it

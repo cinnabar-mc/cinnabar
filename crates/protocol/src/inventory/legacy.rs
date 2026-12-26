@@ -268,12 +268,25 @@ mod tests {
         assert_eq!(legs, [(1, 64, 0), (0, 0, 3)]);
     }
 
-    /// Crafting legs name their pseudo-window, which servers tell results from ingredients by.
+    /// Crafting legs name their pseudo-window, which servers tell results from ingredients by, and
+    /// follow the container and world legs they balance.
     #[test]
-    fn crafting_actions_carry_their_pseudo_window_on_the_wire() {
+    fn crafting_actions_carry_their_pseudo_window_after_real_sources_on_the_wire() {
         let empty = crate::NetworkItemStack::empty();
         let empty = VerifiedNetworkItemStack::try_new(empty.clone(), empty.nbt_digest).unwrap();
         let packet = normal_inventory_transaction_packet(vec![
+            NormalInventoryChange {
+                source: NormalInventorySource::Container(124),
+                slot: 40,
+                from: identified(2, 91),
+                to: empty.clone(),
+            },
+            NormalInventoryChange {
+                source: NormalInventorySource::World { randomly: false },
+                slot: 0,
+                from: empty.clone(),
+                to: identified(4, 91),
+            },
             NormalInventoryChange {
                 source: NormalInventorySource::CraftingIngredient,
                 slot: 8,
@@ -302,11 +315,12 @@ mod tests {
             .actions
             .iter()
             .map(|action| {
-                assert_eq!(action.source.source_type.to_raw(), 99_999);
-                assert_eq!(action.source.bit_flags, None);
+                let source_type = action.source.source_type.to_raw();
+                assert_eq!(action.source.bit_flags.is_some(), source_type == 2);
                 assert_eq!(action.from_item.net_id_variant, None);
                 assert_eq!(action.to_item.net_id_variant, None);
                 (
+                    source_type,
                     action.source.container_id.map(|id| id.0),
                     action.slot.0,
                     action.from_item.stack_size.0,
@@ -314,7 +328,15 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(legs, [(Some(-5), 8, 0, 2), (Some(-4), 0, 4, 0)]);
+        assert_eq!(
+            legs,
+            [
+                (0, Some(124), 40, 2, 0),
+                (2, None, 0, 0, 4),
+                (99_999, Some(-5), 8, 0, 2),
+                (99_999, Some(-4), 0, 4, 0),
+            ]
+        );
     }
 
     #[test]
