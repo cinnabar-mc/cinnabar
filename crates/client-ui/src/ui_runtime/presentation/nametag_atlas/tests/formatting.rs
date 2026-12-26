@@ -90,12 +90,25 @@ fn obfuscation_animates_in_place_without_churning_static_cells_or_layouts() {
     let line = atlas.line(&animated, &font, &mut layouts, &pages).unwrap();
     let first = atlas.publish().0;
     let mut changed = false;
+    let step = crate::ui_runtime::presentation::frame::OBFUSCATION_STEP_MILLIS;
     for seed in 1..32 {
-        atlas.set_animation_seed(seed);
+        let (retained, revision) = atlas.publish();
+        atlas.set_animation_time(seed * step - 1);
+        assert_eq!(
+            atlas.line(&animated, &font, &mut layouts, &|_| panic!(
+                "rerasterized within a step"
+            )),
+            Some(line)
+        );
+        let (same, same_revision) = atlas.publish();
+        assert!(Arc::ptr_eq(&retained, &same));
+        assert_eq!(revision, same_revision);
+        atlas.set_animation_time(seed * step);
         assert_eq!(
             atlas.line(&animated, &font, &mut layouts, &pages),
             Some(line)
         );
+        assert_eq!(atlas.cells[atlas.lines[&animated]].animation, Some(seed));
         let (published, revision) = atlas.publish();
         changed |= published[atlas.lines[&animated]].rgba8 != first[atlas.lines[&animated]].rgba8;
         assert_eq!(

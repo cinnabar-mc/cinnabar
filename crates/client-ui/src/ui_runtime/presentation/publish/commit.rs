@@ -41,7 +41,7 @@ pub fn render_prepared_ui(
     presentation
         .nametags
         .nametag_atlas
-        .set_animation_seed(prepared.now_millis);
+        .set_animation_time(prepared.now_millis);
     presentation.publication.last_publication = None;
     let inputs = CapturedInputs::of(&prepared);
     let reuse = if !changed.is_empty() {

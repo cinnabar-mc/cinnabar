@@ -54,12 +54,12 @@ pub(super) fn resolve_motion(
     }
     let ejection_limit = raised_ejection_limit(world, ActorMover::Player, start, ejection_limit);
     let mut colliders = bounded_collision_boxes(world, start.swept(velocity))?;
-    let mut identity = colliders.identity.clone();
+    let mut identity = colliders.identity;
     let (mut normal_box, mut normal, overlapped) =
         resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     if overlapped {
         colliders = bounded_collision_boxes(world, collision_volume(start, velocity))?;
-        identity = identity.merge(&colliders.identity)?;
+        identity.merge_in_place(&colliders.identity)?;
         (normal_box, normal, _) =
             resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     }
@@ -70,7 +70,7 @@ pub(super) fn resolve_motion(
     let (resolved_box, resolved, stepped, support) = if can_step && normal_horizontal_collision {
         if !overlapped {
             colliders = bounded_collision_boxes(world, collision_volume(start, velocity))?;
-            identity = identity.merge(&colliders.identity)?;
+            identity.merge_in_place(&colliders.identity)?;
         }
         let (step_box, step) = resolve_step(start, velocity, &colliders.value, ejection_limit);
         let step_blocked = colliders
@@ -241,7 +241,7 @@ pub(super) fn guard_sneak_edge(
     *retained_velocity = Some(retained);
     next.velocity = clipped;
     if let Some(edge_identity) = edge_identity {
-        *identity = identity.merge(&edge_identity)?;
+        identity.merge_in_place(&edge_identity)?;
     }
     Ok(())
 }
@@ -275,10 +275,7 @@ fn clip_sneak_edge(
             let mut probe = Vec3::new(0.0, -SNEAK_SUPPORT_DEPTH, 0.0);
             probe[axis] = clipped[axis];
             let query = bounded_collision_boxes(world, player.translated(probe))?;
-            identity = Some(match identity {
-                None => query.identity,
-                Some(previous) => previous.merge(&query.identity)?,
-            });
+            WorldCollisionIdentity::accumulate(&mut identity, query.identity)?;
             if !query.value.is_empty() {
                 break;
             }
@@ -290,10 +287,7 @@ fn clip_sneak_edge(
             world,
             player.translated(Vec3::new(clipped.x, -SNEAK_SUPPORT_DEPTH, clipped.z)),
         )?;
-        identity = Some(match identity {
-            None => query.identity,
-            Some(previous) => previous.merge(&query.identity)?,
-        });
+        WorldCollisionIdentity::accumulate(&mut identity, query.identity)?;
         if !query.value.is_empty() {
             break;
         }

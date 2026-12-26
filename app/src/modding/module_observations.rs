@@ -9,8 +9,8 @@ use mod_host::{
 use simulation_clock::identity::SessionGeneration;
 use std::{
     collections::{BinaryHeap, VecDeque},
-    path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -170,78 +170,122 @@ fn look_origin(
     }))
 }
 
-/// A status response retains the session that requested its optional connection.
-type PingResponse = (u64, Option<bridge::NetworkConnection>);
+/// The observer owns one worker. Dropping the request sender retires it after the current read.
+struct PingWorker {
+    requests: crossbeam_channel::Sender<PathBuf>,
+    responses: crossbeam_channel::Receiver<Option<bridge::NetworkConnection>>,
+    pending_session: Option<u64>,
+}
 
-/// One request in flight prevents an unavailable core from spawning unbounded workers.
+impl PingWorker {
+    /// Creates the runtime off the frame thread, once for all status reads.
+    fn start(
+        read: impl Fn(&tokio::runtime::Runtime, &Path) -> Option<bridge::NetworkConnection>
+        + Send
+        + 'static,
+    ) -> Option<Self> {
+        let (requests, paths) = crossbeam_channel::bounded::<PathBuf>(1);
+        let (results, responses) = crossbeam_channel::bounded(1);
+        std::thread::Builder::new()
+            .name("ping-poll".into())
+            .spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                for path in paths {
+                    if results.send(read(&runtime, &path)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            requests,
+            responses,
+            pending_session: None,
+        })
+    }
+}
+
+/// An unavailable core or transport has no latency sample.
+fn read_ping(
+    runtime: &tokio::runtime::Runtime,
+    directory: &Path,
+) -> Option<bridge::NetworkConnection> {
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), bridge::read_status(directory))
+            .await
+            .ok()?
+            .ok()?
+            .network
+    })
+}
+
 #[derive(Default)]
 struct PingPoll {
-    pending: Option<Mutex<mpsc::Receiver<PingResponse>>>,
+    worker: Option<PingWorker>,
     next_poll: Option<Instant>,
     session: u64,
     attempt: u64,
     value: Option<u32>,
 }
+
 impl PingPoll {
-    /// Clears stale samples and accepts only this session's retained local runtime identity.
-    fn sample(&mut self, session: u64, runtime_id: u64, directory: Option<PathBuf>) -> Option<u32> {
+    /// Accepts only the current session's result and keeps at most one read outstanding.
+    fn sample(
+        &mut self,
+        session: u64,
+        runtime_id: u64,
+        directory: Option<&Path>,
+        now: Instant,
+    ) -> Option<u32> {
         if session != self.session {
             self.session = session;
             self.attempt = 0;
             self.value = None;
             self.next_poll = None;
         }
-        let response = self.pending.as_ref().and_then(|pending| {
-            pending
-                .lock()
-                .ok()
-                .and_then(|receiver| match receiver.try_recv() {
-                    Ok(result) => Some(Some(result)),
-                    Err(mpsc::TryRecvError::Disconnected) => Some(None),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                })
-        });
-        if let Some(response) = response {
-            self.pending = None;
-            if let Some((response_session, connection)) = response {
-                if response_session == session {
-                    self.value = self.accept(runtime_id, connection);
+        if let Some(worker) = &mut self.worker
+            && let Some(request_session) = worker.pending_session
+        {
+            match worker.responses.try_recv() {
+                Ok(connection) => {
+                    worker.pending_session = None;
+                    if request_session == session {
+                        self.value = self.accept(runtime_id, connection);
+                    }
                 }
-            } else {
-                self.value = None;
+                Err(crossbeam_channel::TryRecvError::Empty) => return self.value,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.worker = None;
+                    self.value = None;
+                }
             }
         }
-        let now = Instant::now();
-        if self.pending.is_none() && self.next_poll.is_none_or(|deadline| now >= deadline) {
+        if self.next_poll.is_none_or(|deadline| now >= deadline) {
             self.next_poll = Some(now + Duration::from_secs(1));
-            if let Some(directory) = directory {
-                let (sender, receiver) = mpsc::sync_channel(1);
-                self.pending = Some(Mutex::new(receiver));
-                std::thread::spawn(move || {
-                    let result = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .ok()
-                        .and_then(|runtime| {
-                            runtime.block_on(async {
-                                tokio::time::timeout(
-                                    Duration::from_secs(2),
-                                    bridge::read_status(&directory),
-                                )
-                                .await
-                                .ok()
-                                .and_then(Result::ok)
-                                .and_then(|status| status.network)
-                            })
-                        });
-                    let _ = sender.send((session, result));
-                });
+            let Some(directory) = directory else {
+                self.value = None;
+                return None;
+            };
+            if self.worker.is_none() {
+                self.worker = PingWorker::start(read_ping);
+            }
+            if let Some(worker) = &mut self.worker
+                && worker.requests.try_send(directory.to_owned()).is_ok()
+            {
+                worker.pending_session = Some(session);
             } else {
+                self.worker = None;
                 self.value = None;
             }
         }
         self.value
     }
+
     /// Rejects stale attempts and mismatched local actors; absence means unknown, never zero.
     fn accept(
         &mut self,
@@ -519,7 +563,7 @@ impl ModuleObserver {
         let Some(world) = world else {
             self.scope = None;
             self.history.clear();
-            self.ping.sample(0, 0, None);
+            self.ping.sample(0, 0, None, Instant::now());
             return ModuleObservations::default();
         };
         let Some(authority) = gameplay
@@ -616,7 +660,8 @@ impl ModuleObserver {
         let ping_ms = self.ping.sample(
             world.session,
             authority.local_player_runtime_id(),
-            gameplay.core_socket_directory().map(PathBuf::from),
+            gameplay.core_socket_directory(),
+            Instant::now(),
         );
         ModuleObservations {
             world_time: gameplay.world_time(world),
@@ -874,6 +919,57 @@ mod tests {
     }
 
     #[test]
+    fn ping_reuses_one_worker_across_deadlines_and_rejects_a_late_session() {
+        let (seen, reads) = crossbeam_channel::unbounded();
+        let (release, wait) = crossbeam_channel::bounded(1);
+        let mut poll = PingPoll {
+            worker: PingWorker::start(move |runtime, directory| {
+                seen.send((
+                    std::thread::current().id(),
+                    runtime.handle().id(),
+                    directory.to_owned(),
+                ))
+                .unwrap();
+                Some(bridge::NetworkConnection {
+                    local_runtime_id: 7,
+                    attempt_id: 1,
+                    round_trip_ms: Some(wait.recv().ok()?),
+                })
+            }),
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let due = start + Duration::from_secs(1);
+        let path = Path::new("first");
+        assert_eq!(poll.sample(1, 7, Some(path), start), None);
+        let read = || reads.recv_timeout(test_time::DEFAULT_TIMEOUT).unwrap();
+        let (thread, runtime, first) = read();
+        assert_eq!(first, path);
+        release.send(31).unwrap();
+        test_time::eventually("first ping", || {
+            poll.sample(1, 7, Some(path), due - Duration::from_nanos(1)) == Some(31)
+        });
+        assert!(poll.worker.as_ref().unwrap().pending_session.is_none());
+        assert_eq!(poll.sample(1, 7, Some(path), due), Some(31));
+        assert_eq!(read(), (thread, runtime, first));
+        let next = Path::new("next");
+        let overdue = due + Duration::from_secs(1);
+        assert_eq!(poll.sample(1, 7, Some(path), overdue), Some(31));
+        assert!(poll.worker.as_ref().unwrap().requests.is_empty());
+        assert_eq!(poll.sample(2, 7, Some(next), overdue), None);
+        release.send(99).unwrap();
+        test_time::eventually("replacement ping", || {
+            assert_eq!(poll.sample(2, 7, Some(next), overdue), None);
+            !reads.is_empty()
+        });
+        assert_eq!(read(), (thread, runtime, next.to_owned()));
+        release.send(18).unwrap();
+        test_time::eventually("new session ping", || {
+            poll.sample(2, 7, Some(next), overdue) == Some(18)
+        });
+    }
+
+    #[test]
     fn ping_keeps_unknown_distinct_and_rejects_old_connections() {
         let mut poll = PingPoll::default();
         let connection = |attempt_id, local_runtime_id, round_trip_ms| bridge::NetworkConnection {
@@ -885,7 +981,7 @@ mod tests {
         assert_eq!(poll.accept(7, Some(connection(1, 7, Some(99)))), None);
         assert_eq!(poll.accept(7, Some(connection(3, 8, Some(99)))), None);
         assert_eq!(poll.accept(7, Some(connection(3, 7, None))), None);
-        assert_eq!(poll.sample(5, 7, None), None);
+        assert_eq!(poll.sample(5, 7, None, Instant::now()), None);
     }
 }
 

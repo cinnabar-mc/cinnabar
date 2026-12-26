@@ -50,6 +50,40 @@ impl SampledEnvironment {
         }
     }
 
+    /// Hands the initial reads to the move, which accumulates any later cache misses.
+    pub(super) fn take_identity(&mut self) -> WorldCollisionIdentity {
+        WorldCollisionIdentity {
+            registry: self.identity.registry,
+            chunks: std::mem::take(&mut self.identity.chunks),
+        }
+    }
+
+    /// A rounded probe can reach beyond the sampled body. Any missing cell requires a full read.
+    pub(super) fn current_known_dry(&self, body: Aabb) -> bool {
+        if self.movement.in_water || self.movement.in_lava {
+            return false;
+        }
+        for material in [BlockPhysicsFlags::LAVA, BlockPhysicsFlags::WATER] {
+            let Ok((min, max)) = body.current_cells(material == BlockPhysicsFlags::WATER) else {
+                return false;
+            };
+            for x in min[0]..=max[0] {
+                for y in min[1]..=max[1] {
+                    for z in min[2]..=max[2] {
+                        let Ok(index) = self.cells.binary_search_by_key(&[x, y, z], |cell| cell.0)
+                        else {
+                            return false;
+                        };
+                        if self.cells[index].1.liquids.contains(material) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// Reads primary physics without spending the shared budget twice on a cached cell.
     pub(super) fn primary(
         &mut self,
@@ -193,35 +227,29 @@ pub(super) fn sample(
     let (mut feet_honey, mut feet_carpet, mut support_honey) = (false, false, false);
     for block in blocks {
         let sample = world.block_physics(block)?;
-        cells.push((block, CachedPhysics::from_sample(&sample)));
-        identity = Some(match identity {
-            None => sample.identity.clone(),
-            Some(previous) => previous.merge(&sample.identity)?,
-        });
-        if block == friction_block && !probes_air(world, block, &mut identity)? {
-            friction = sample.primary().friction;
-            friction_surface = sample.primary().surface_response;
+        let cached = CachedPhysics::from_sample(&sample);
+        cells.push((block, cached));
+        let reads = WorldCollisionIdentity::accumulate(&mut identity, sample.identity)?;
+        if block == friction_block && !probes_air(world, block, reads)? {
+            friction = cached.primary.friction;
+            friction_surface = cached.primary.surface_response;
         }
         // Climbing reads only the block at the feet cell, never body contact.
         if block == feet {
-            movement.on_climbable = sample
-                .primary()
-                .flags
-                .contains(BlockPhysicsFlags::CLIMBABLE);
+            movement.on_climbable = cached.primary.flags.contains(BlockPhysicsFlags::CLIMBABLE);
         }
-        let honey = sample.primary().surface_response == SurfaceResponse::Honey;
+        let honey = cached.primary.surface_response == SurfaceResponse::Honey;
         feet_honey |= block == feet && honey;
-        feet_carpet |=
-            block == feet && sample.primary().surface_response == SurfaceResponse::Carpet;
+        feet_carpet |= block == feet && cached.primary.surface_response == SurfaceResponse::Carpet;
         support_honey |= block == support && honey;
         if block == support {
-            let response = active_surface_response(sample.primary(), player, block);
+            let response = active_surface_response(&cached.primary, player, block);
             if response != SurfaceResponse::None {
                 movement.surface_response = response;
             }
         }
         if contains(inside, block) {
-            stuck.merge(StuckContact::of(&sample));
+            stuck.merge(cached.stuck);
         }
         for facts in &sample.layers {
             let body_contact = fluid_intersects(player, block, 1.0);
@@ -284,15 +312,12 @@ pub(super) fn sample(
 fn probes_air(
     world: &(impl CollisionWorld + ?Sized),
     block: [i32; 3],
-    identity: &mut Option<WorldCollisionIdentity>,
+    identity: &mut WorldCollisionIdentity,
 ) -> Result<bool, WorldQueryError> {
     let Some(air) = world.primary_is_air(block)? else {
         return Ok(false);
     };
-    *identity = Some(match identity.take() {
-        None => air.identity,
-        Some(previous) => previous.merge(&air.identity)?,
-    });
+    identity.merge_in_place(&air.identity)?;
     Ok(air.value)
 }
 
@@ -308,12 +333,7 @@ pub(super) fn blocks_above_and_below(
     let half = f64::from(height as f32) * 0.5;
     for y in [centre + half, centre - half] {
         let block = block_at(Vec3::new(feet.x, f64::from(y as f32), feet.z))?;
-        let mut probed = Some(identity.clone());
-        let air = probes_air(world, block, &mut probed)?;
-        if let Some(probed) = probed {
-            *identity = probed;
-        }
-        if air {
+        if probes_air(world, block, identity)? {
             return Ok(false);
         }
     }
@@ -342,13 +362,10 @@ pub(super) fn contains_liquid(
                 *samples += 1;
                 let block = [x, y, z];
                 let sample = world.block_physics(block)?;
-                identity = Some(match identity {
-                    None => sample.identity.clone(),
-                    Some(previous) => previous.merge(&sample.identity)?,
-                });
                 // The raised exit probe asks whether its sampled block cells
                 // carry liquid, not whether the liquid surface reaches it.
                 contains |= sample.liquid().is_liquid();
+                WorldCollisionIdentity::accumulate(&mut identity, sample.identity)?;
             }
         }
     }
