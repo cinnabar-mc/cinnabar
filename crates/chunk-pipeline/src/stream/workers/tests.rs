@@ -228,7 +228,8 @@ fn only_light_and_summary_jobs_run_below_frame_priority() {
         .urgent
         .push_back((Lane::Light, Box::new(move |_| order_tx.send(None).unwrap())));
     let mut taken = Vec::new();
-    while let Some(Taken { job, below_frame }) = queues.take(true, Moment::default()) {
+    while let Some(Taken { job, below_frame }) = queues.take(Worker::Background, Moment::default())
+    {
         job(&mut WorkerScratch::default());
         taken.push((order_rx.try_recv().unwrap(), below_frame));
     }
@@ -271,7 +272,7 @@ fn background_workers_run_mesh_decode_and_urgent_work_at_normal_priority() {
 }
 
 /// Pushes `queued` lanes at `queued_at` and drains them at `now` in worker order.
-fn take_order(background: bool, queued: &[Lane], queued_at: Moment, now: Moment) -> Vec<Lane> {
+fn take_order(worker: Worker, queued: &[Lane], queued_at: Moment, now: Moment) -> Vec<Lane> {
     let mut queues = Queues::default();
     let (order_tx, order_rx) = crossbeam_channel::unbounded();
     for &lane in queued {
@@ -282,13 +283,13 @@ fn take_order(background: bool, queued: &[Lane], queued_at: Moment, now: Moment)
             Box::new(move |_| order.send(lane).unwrap()),
         );
     }
-    while let Some(Taken { job, .. }) = queues.take(background, now) {
+    while let Some(Taken { job, .. }) = queues.take(worker, now) {
         job(&mut WorkerScratch::default());
     }
     order_rx.try_iter().collect()
 }
 
-/// Fresh work runs mesh, then decode, then light; foreground workers never take light.
+/// Only one worker prefers fresh light. The rest keep mesh and decode priority.
 #[test]
 fn fresh_work_follows_lane_priority() {
     let queued = [
@@ -300,7 +301,17 @@ fn fresh_work_follows_lane_priority() {
     ];
     let at = Moment::default();
     assert_eq!(
-        take_order(true, &queued, at, at),
+        take_order(Worker::LightFirst, &queued, at, at),
+        [
+            Lane::Light,
+            Lane::Mesh,
+            Lane::Mesh,
+            Lane::Decode,
+            Lane::Summary
+        ]
+    );
+    assert_eq!(
+        take_order(Worker::Background, &queued, at, at),
         [
             Lane::Mesh,
             Lane::Mesh,
@@ -310,7 +321,7 @@ fn fresh_work_follows_lane_priority() {
         ]
     );
     assert_eq!(
-        take_order(false, &queued, at, at),
+        take_order(Worker::Foreground, &queued, at, at),
         [Lane::Mesh, Lane::Mesh, Lane::Decode]
     );
 }
@@ -328,7 +339,7 @@ fn overdue_lower_lanes_jump_a_mesh_flood() {
     let at = Moment::default();
     let decode_late = at.checked_add(DECODE_MAX_WAIT).unwrap();
     assert_eq!(
-        take_order(true, &queued, at, decode_late),
+        take_order(Worker::Background, &queued, at, decode_late),
         [
             Lane::Decode,
             Lane::Mesh,
@@ -339,7 +350,7 @@ fn overdue_lower_lanes_jump_a_mesh_flood() {
     );
     let light_late = at.checked_add(LIGHT_MAX_WAIT).unwrap();
     assert_eq!(
-        take_order(true, &queued, at, light_late),
+        take_order(Worker::Background, &queued, at, light_late),
         [
             Lane::Light,
             Lane::Decode,
@@ -349,7 +360,7 @@ fn overdue_lower_lanes_jump_a_mesh_flood() {
         ]
     );
     assert_eq!(
-        take_order(false, &queued, at, light_late),
+        take_order(Worker::Foreground, &queued, at, light_late),
         [Lane::Decode, Lane::Mesh, Lane::Mesh]
     );
 }
@@ -375,7 +386,7 @@ fn dispatch_batch_publishes_independent_jobs_together() {
     let mut queues = pool.shared.lock();
     assert_eq!(queues.mesh.len(), 16);
     let mut scratch = WorkerScratch::default();
-    while let Some(Taken { job, .. }) = queues.take(false, Moment::default()) {
+    while let Some(Taken { job, .. }) = queues.take(Worker::Foreground, Moment::default()) {
         job(&mut scratch);
     }
     assert_eq!(
@@ -473,7 +484,7 @@ fn summaries_never_jump_urgent_or_near_work() {
     ));
     let now = oldest.checked_add(Duration::from_secs(3600)).unwrap();
     let mut scratch = WorkerScratch::default();
-    while let Some(Taken { job, .. }) = queues.take(false, now) {
+    while let Some(Taken { job, .. }) = queues.take(Worker::Foreground, now) {
         job(&mut scratch);
     }
     assert_eq!(
@@ -481,7 +492,7 @@ fn summaries_never_jump_urgent_or_near_work() {
         [Lane::Mesh, Lane::Decode, Lane::Mesh]
     );
     assert_eq!(queues.summary.len(), 1);
-    while let Some(Taken { job, .. }) = queues.take(true, now) {
+    while let Some(Taken { job, .. }) = queues.take(Worker::Background, now) {
         job(&mut scratch);
     }
     assert_eq!(
@@ -504,7 +515,7 @@ fn summary_submission_wakes_background_waiters() {
     let (waiting, entered) = crossbeam_channel::unbounded();
     let (done, completed) = crossbeam_channel::unbounded();
     std::thread::scope(|scope| {
-        for background in [false, true] {
+        for worker in [Worker::Foreground, Worker::Background] {
             let shared = &pool.shared;
             let waiting = waiting.clone();
             scope.spawn(move || {
@@ -514,7 +525,7 @@ fn summary_submission_wakes_background_waiters() {
                     if queues.shutdown {
                         break;
                     }
-                    if let Some(Taken { job, .. }) = queues.take(background, Moment::default()) {
+                    if let Some(Taken { job, .. }) = queues.take(worker, Moment::default()) {
                         drop(queues);
                         job(&mut WorkerScratch::default());
                         queues = shared.lock();

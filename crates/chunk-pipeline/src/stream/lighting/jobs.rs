@@ -88,9 +88,9 @@ impl WorldStream {
         let probe_near =
             self.lighting
                 .jobs
-                .ingress(view, self.budget.poll_deadline, |key, _, pending| {
+                .ingress(view, self.budget.poll_deadline, |key, _, _| {
                     local_ingress |= scheduler::light_column_is_near(view, key);
-                    (0, pending.urgent || pending.woken)
+                    (0, true)
                 });
 
         let mut near = self.transfer_light_candidates();
@@ -183,7 +183,7 @@ impl WorldStream {
                 }
                 continue;
             }
-            if !self.original_light_column_context_ready(key) {
+            if self.wait_for_light_columns(key.chunk()) {
                 if queued {
                     self.lighting.jobs.lanes[0].deferred.push(candidate);
                 }
@@ -192,9 +192,6 @@ impl WorldStream {
             if !self.light_dispatch_ready(key) {
                 if let Some(above) = offset_sub_chunk_key(key, [0, 1, 0]) {
                     self.lighting.waiters.await_input(above, key);
-                }
-                if let Some(pending) = self.lighting.jobs.pending.get_mut(&key) {
-                    pending.woken = false;
                 }
                 continue;
             }
@@ -321,19 +318,21 @@ impl WorldStream {
                 drop(_zone);
                 // Release the worker slot before publishing: a drained completion means a free slot.
                 drop(running);
-                for entry in solved {
-                    let completion = LightCompletion {
+                let completions = solved
+                    .into_iter()
+                    .map(|entry| LightCompletion {
                         key: entry.key,
                         identity: entry.identity,
                         result: entry.result,
                         queue_wait: queue_wait(entry.queued_at, started),
                         duration,
-                    };
-                    #[cfg(feature = "tracy")]
-                    let _zone = tracing::info_span!("light.completion_send", key = ?completion.key)
+                    })
+                    .collect::<Vec<_>>();
+                #[cfg(feature = "tracy")]
+                let _zone =
+                    tracing::info_span!("light.completion_send", sections = completions.len())
                         .entered();
-                    workers::send_result(&tx, completion);
-                }
+                workers::send_result(&tx, completions);
             });
         }
         drop(dispatch);
@@ -694,7 +693,6 @@ impl WorldStream {
             if let Some(pending) = self.lighting.jobs.pending.get_mut(&neighbour) {
                 let revision = pending.revision;
                 let effective_urgent = urgent || pending.urgent;
-                pending.woken = true;
                 if effective_urgent {
                     pending.urgent = true;
                 }
@@ -706,12 +704,8 @@ impl WorldStream {
                     .rescan(neighbour, revision, effective_urgent);
                 continue;
             }
-            if invalidated.contains(&neighbour)
-                && self
-                    .mark_light_dirty_exact_with_priority(neighbour, urgent)
-                    .is_some()
-            {
-                self.lighting.wake_pending(neighbour);
+            if invalidated.contains(&neighbour) {
+                self.mark_light_dirty_exact_with_priority(neighbour, urgent);
             }
         }
         // Geometry dispatch checks each notified key after all accepted light invalidations.
@@ -722,8 +716,8 @@ impl WorldStream {
                     .mesh_jobs
                     .notify_deferred(RESIDENT_MESH_LANE, dependent);
                 self.mesh.mesh_jobs.refresh.wake_near(dependent);
-                if let Some(now) = observed {
-                    self.observe_mesh_inputs(dependent, now);
+                if let (Some(profile), Some(now)) = (&mut self.mesh.wait_profile, observed) {
+                    profile.light_changed(dependent, key, now, true);
                 }
             }
         }

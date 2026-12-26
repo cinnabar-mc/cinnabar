@@ -128,13 +128,6 @@ impl Lighting {
         self.waiters.take(key);
         self.waiters.remove_target(key);
     }
-
-    /// Makes `key`'s pending revision ready at its next ingress.
-    pub(in crate::stream) fn wake_pending(&mut self, key: SubChunkKey) {
-        if let Some(pending) = self.jobs.pending.get_mut(&key) {
-            pending.woken = true;
-        }
-    }
 }
 
 impl WorldStream {
@@ -189,6 +182,8 @@ impl WorldStream {
                 })
             })
             .filter(|(_, cells)| cells.len() <= MAX_SEEDED_LIGHT_CELLS);
+        let mut dependents = BTreeSet::new();
+        let mut raised_ceilings = BTreeSet::new();
         for key in &sources {
             if self.residency.resident.contains(key) {
                 self.lighting.next_block_generation =
@@ -203,11 +198,10 @@ impl WorldStream {
                 } else {
                     LightSubChunkKind::Unknown
                 };
+                let previous = self.lighting.store.kind(*key);
                 if expected_kind == LightSubChunkKind::Unknown {
                     self.remove_light_key(*key);
-                    continue;
-                }
-                if self.lighting.store.kind(*key) != expected_kind {
+                } else if previous != expected_kind {
                     seeded = None;
                     let retained = self
                         .lighting
@@ -224,25 +218,48 @@ impl WorldStream {
                         LightSubChunkKind::Unknown => unreachable!(),
                     }
                 }
+                // A new section never seeded its neighbours. Its first changed faces propagate
+                // after the solve, but raising the sky ceiling removes the old seed immediately.
+                if previous == LightSubChunkKind::Unknown
+                    && expected_kind != LightSubChunkKind::Unknown
+                {
+                    dependents.insert(*key);
+                    if key.dimension == 0
+                        && self
+                            .declared_light_top(key.dimension)
+                            .is_none_or(|top| key.y > top)
+                    {
+                        raised_ceilings.insert(key.chunk());
+                    }
+                    continue;
+                }
             } else {
                 self.remove_light_key(*key);
             }
+            dependents.extend(key.mesh_dependents().filter(|dependent| {
+                reach.light_reaches([
+                    i64::from(dependent.x) - i64::from(key.x),
+                    i64::from(dependent.y) - i64::from(key.y),
+                    i64::from(dependent.z) - i64::from(key.z),
+                ])
+            }));
         }
-        let dependents = sources
-            .iter()
-            .copied()
-            .flat_map(|source| {
-                source.mesh_dependents().filter(move |dependent| {
-                    reach.light_reaches([
-                        i64::from(dependent.x) - i64::from(source.x),
-                        i64::from(dependent.y) - i64::from(source.y),
-                        i64::from(dependent.z) - i64::from(source.z),
-                    ])
-                })
-            })
-            .filter(|key| self.residency.resident.contains(key))
-            .filter(|key| !self.air_fixed_point_survives_sources(*key, &sources))
-            .collect::<BTreeSet<_>>();
+        dependents.retain(|key| {
+            self.residency.resident.contains(key)
+                && !self.air_fixed_point_survives_sources(*key, &sources)
+        });
+        // A taller roof can remove direct sky without emitting any light across its lower face.
+        for column in raised_ceilings {
+            let loaded = || self.residency.resident.column(column).copied();
+            if let Some(top) = loaded().max_by_key(|key| key.y)
+                && sources.contains(&top)
+                && let Some(below) = loaded()
+                    .filter(|key| !sources.contains(key))
+                    .max_by_key(|key| key.y)
+            {
+                dependents.insert(below);
+            }
+        }
         for dependent in dependents {
             self.mark_light_dirty_exact_with_priority(dependent, urgent);
         }
@@ -295,7 +312,6 @@ impl WorldStream {
             if urgent && !pending.urgent {
                 let queued = self.lighting.jobs.pending.get_mut(&key).unwrap();
                 queued.urgent = true;
-                queued.woken = true;
                 self.lighting.jobs.rescan(key, pending.revision, true);
             }
             return Some(pending.revision);
@@ -318,7 +334,7 @@ impl WorldStream {
         let revision = self.lighting.revisions.mark_dirty(key, queued_at);
         if let Some(profile) = &mut self.mesh.wait_profile {
             for dependent in key.mesh_neighbourhood_dependents() {
-                profile.observe(dependent, queued_at, false);
+                profile.light_changed(dependent, key, queued_at, false);
             }
         }
         let startup = self.is_startup_dependency(key);
@@ -328,7 +344,6 @@ impl WorldStream {
                 revision,
                 queued_at,
                 urgent,
-                woken: false,
             },
             startup,
         );
@@ -484,31 +499,6 @@ impl WorldStream {
             trusted_boundaries,
         }
     }
-    pub(in crate::stream) fn original_light_column_context_ready(&self, key: SubChunkKey) -> bool {
-        let center = key.chunk();
-        if !self.publisher.required_columns.contains(&center) {
-            return true;
-        }
-        for dx in -1_i32..=1 {
-            for dz in -1_i32..=1 {
-                let Some(x) = center.x.checked_add(dx) else {
-                    continue;
-                };
-                let Some(z) = center.z.checked_add(dz) else {
-                    continue;
-                };
-                let neighbour = ChunkKey::new(center.dimension, x, z);
-                // Requests that ended without data still settle the column: its empty slots are air.
-                let settled = self.residency.loaded_columns.contains(&neighbour)
-                    || (self.requests.collision_failures.contains(&neighbour)
-                        && !self.requests.requested.contains_key(&neighbour));
-                if self.publisher.required_columns.contains(&neighbour) && !settled {
-                    return false;
-                }
-            }
-        }
-        true
-    }
     /// Registers stale boundary dependencies using the batch's shared column ceiling.
     pub(in crate::stream) fn register_untrusted_light_waiters(
         &mut self,
@@ -551,18 +541,19 @@ impl WorldStream {
         self.residency.resident.column(key.chunk()).copied()
     }
 
+    /// Default sky ceiling before taller sections arrive.
+    fn declared_light_top(&self, dimension: i32) -> Option<i32> {
+        self.authority.dimension_range(dimension).and_then(|range| {
+            range
+                .base_sub_chunk_y
+                .checked_add(i32::try_from(range.sub_chunk_count).ok()?)?
+                .checked_sub(1)
+        })
+    }
+
     /// Extends the admitted sky ceiling to include taller loaded columns.
     pub(in crate::stream) fn light_column_top_sub_chunk_y(&self, key: SubChunkKey) -> Option<i32> {
-        let declared_top = self
-            .authority
-            .dimension_range(key.dimension)
-            .and_then(|range| {
-                range
-                    .base_sub_chunk_y
-                    .checked_add(i32::try_from(range.sub_chunk_count).ok()?)?
-                    .checked_sub(1)
-            });
-        declared_top
+        self.declared_light_top(key.dimension)
             .into_iter()
             .chain(self.light_column_sources(key).map(|source| {
                 #[cfg(test)]

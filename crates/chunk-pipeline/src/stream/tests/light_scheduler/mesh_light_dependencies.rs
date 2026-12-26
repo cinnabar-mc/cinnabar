@@ -31,7 +31,7 @@ fn mesh_waits_split_before_worker_admission_only_when_enabled() {
         let direct = stream.lighting.sections.sky(key).clone();
         stream.finish_accepted_light_completion(key, 0, &direct, [false; 6], false);
         let probes = meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get);
-        assert_eq!(probes, if enabled { 2 } else { 0 });
+        assert_eq!(probes, usize::from(enabled));
         if let Some(profile) = &stream.mesh.wait_profile {
             assert!(profile.ready(key));
         }
@@ -345,7 +345,6 @@ fn changed_light_levels_dirty_a_renderable_mesh_generation() {
         .unwrap();
     stream.residency.resident.insert(target);
     stream.mark_changed(target, Instant::now());
-    complete_one_light(&mut stream, [-8.0, 8.0, 8.0]);
     assert_eq!(stream.dispatch_light_jobs([8.0, 8.0, 8.0], 1), 1);
     stream.mesh.mesh_jobs.pending.clear();
     stream.mesh.revisions.entries.clear();
@@ -451,4 +450,51 @@ fn light_snapshots_and_invalidation_exclude_diagonals() {
     stream.mark_light_changed_sources([center]);
     assert!(stream.lighting.jobs.pending.contains_key(&center));
     assert!(!stream.lighting.jobs.pending.contains_key(&diagonal));
+}
+
+/// Repeated light invalidations must not reclassify each pending mesh's halo.
+#[test]
+fn profiling_light_fanout_does_not_rescan_pending_halos() {
+    let mut stream = lit_stream(1);
+    let center = SubChunkKey::new(1, 0, 0, 0);
+    stream.observe_mesh_waits(|_, _, _| {});
+    for key in center.mesh_neighbourhood_dependents() {
+        stream
+            .authority
+            .commit_sub_chunk(key, super::uniform_sub_chunk(2))
+            .unwrap();
+        install_current_light(&mut stream, key, 0, 0, false);
+    }
+    for key in center.mesh_neighbourhood_dependents() {
+        stream.mark_dirty_exact(key, Instant::now());
+    }
+    let other = SubChunkKey::new(1, 1, 1, 1);
+    stream.mark_light_dirty_exact(other).unwrap();
+    meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
+    for level in 1..=8 {
+        let mut completion = synthetic_light_completion(
+            &mut stream,
+            center,
+            DirectSkyMask::Uniform(false),
+            true,
+            false,
+            [true; 6],
+        );
+        completion.result.as_mut().unwrap().replacement =
+            SubChunkLight::uniform(level, 0, completion.identity.revision).unwrap();
+        stream.accept_light_completion(completion);
+    }
+    assert_eq!(stream.stats().value_changed_light_jobs, 8);
+    assert_eq!(meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get), 0);
+    assert!(!stream.mesh.wait_profile.as_ref().unwrap().ready(center));
+    let completion = synthetic_light_completion(
+        &mut stream,
+        other,
+        DirectSkyMask::Uniform(false),
+        false,
+        false,
+        [false; 6],
+    );
+    stream.accept_light_completion(completion);
+    assert!(stream.mesh.wait_profile.as_ref().unwrap().ready(center));
 }

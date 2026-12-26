@@ -10,10 +10,11 @@ pub(in crate::stream) struct SourceWaiters {
     pub(in crate::stream) exclusions: BTreeSet<SubChunkKey>,
 }
 
-/// Wake-up edges by source; a source without waiters has no entry.
+/// Face dependencies by source and outstanding column dependencies by target.
 #[derive(Default)]
 pub(in crate::stream) struct LightWaiters {
     sources: HashMap<SubChunkKey, SourceWaiters>,
+    columns: HashMap<ChunkKey, u16>,
 }
 
 impl LightWaiters {
@@ -66,8 +67,14 @@ impl LightWaiters {
         probes
     }
 
+    /// Retiring the target cancels its wait without settling any neighbouring request.
+    pub(in crate::stream) fn remove_column(&mut self, target: ChunkKey) {
+        self.columns.remove(&target);
+    }
+
     pub(in crate::stream) fn clear(&mut self) {
         self.sources.clear();
+        self.columns.clear();
     }
 }
 
@@ -92,6 +99,91 @@ impl LightWaiters {
             .filter(|(_, waiters)| !side(waiters).is_empty())
             .map(|(&source, waiters)| (source, side(waiters).clone()))
             .collect()
+    }
+}
+
+/// Both a column's potential blockers and the columns it can unblock.
+fn light_context(center: ChunkKey) -> impl Iterator<Item = ChunkKey> {
+    (-1..=1).flat_map(move |dx| {
+        (-1..=1).filter_map(move |dz| {
+            Some(ChunkKey::new(
+                center.dimension,
+                center.x.checked_add(dx)?,
+                center.z.checked_add(dz)?,
+            ))
+        })
+    })
+}
+
+/// One of the nine required columns, including the target itself.
+fn column_bit(target: ChunkKey, source: ChunkKey) -> u16 {
+    1 << ((source.x - target.x + 1) * 3 + (source.z - target.z + 1))
+}
+
+impl WorldStream {
+    /// Requests that ran out of retries settle the context with empty slots.
+    fn missing_light_columns(&self, target: ChunkKey) -> u16 {
+        if !self.publisher.required_columns.contains(&target) {
+            return 0;
+        }
+        let mut missing = 0;
+        for source in light_context(target) {
+            if self.publisher.required_columns.contains(&source)
+                && !self.residency.loaded_columns.contains(&source)
+                && (!self.requests.collision_failures.contains(&source)
+                    || self.requests.requested.contains_key(&source))
+            {
+                missing |= column_bit(target, source);
+            }
+        }
+        missing
+    }
+
+    /// A near probe cannot reserve a worker before its column dependencies settle.
+    pub(in crate::stream) fn original_light_column_context_ready(&self, key: SubChunkKey) -> bool {
+        self.missing_light_columns(key.chunk()) == 0
+    }
+
+    /// Shares the outstanding context across every height in the same column.
+    pub(super) fn wait_for_light_columns(&mut self, target: ChunkKey) -> bool {
+        let missing = self.missing_light_columns(target);
+        if missing == 0 {
+            self.lighting.waiters.columns.remove(&target);
+            return false;
+        }
+        self.lighting.waiters.columns.insert(target, missing);
+        true
+    }
+
+    /// Releases just the columns whose last outstanding neighbour settled or left scope.
+    pub(in crate::stream) fn settle_light_column(&mut self, source: ChunkKey) {
+        if self.lighting.waiters.columns.is_empty() {
+            return;
+        }
+        for target in light_context(source) {
+            if let Entry::Occupied(mut entry) = self.lighting.waiters.columns.entry(target) {
+                *entry.get_mut() &= !column_bit(target, source);
+                if *entry.get() == 0 {
+                    entry.remove();
+                    self.wake_light_column(target);
+                }
+            }
+        }
+    }
+
+    /// The next dispatch checks the new publisher requirements before capturing any inputs.
+    pub(in crate::stream) fn reset_light_column_waits(&mut self) {
+        for target in std::mem::take(&mut self.lighting.waiters.columns).into_keys() {
+            self.wake_light_column(target);
+        }
+    }
+
+    /// Promotes the existing ranked records without replacing their revisions or queue ages.
+    fn wake_light_column(&mut self, target: ChunkKey) {
+        let view = self.scheduler_view(self.priority.last_camera_position);
+        for &key in self.residency.resident.column(target) {
+            self.lighting.jobs.wake_deferred(0, key, view);
+        }
     }
 }
 

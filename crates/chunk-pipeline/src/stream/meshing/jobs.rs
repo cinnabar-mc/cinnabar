@@ -52,6 +52,7 @@ impl WorldStream {
             return 0;
         }
         let mut woken = Vec::new();
+        let mut fresh = None;
         let probe_near = {
             let (resident, known_air) = (&self.residency.resident, &self.residency.known_air);
             let terrain = self.authority.terrain();
@@ -67,12 +68,22 @@ impl WorldStream {
                     } else {
                         MESH_REMOVAL_LANE
                     };
-                    if lane == RESIDENT_MESH_LANE && scheduler::mesh_is_near(view, key) {
-                        woken.push(key);
+                    if lane == RESIDENT_MESH_LANE {
+                        if scheduler::mesh_is_near(view, key) {
+                            woken.push(key);
+                        } else if !pending.urgent {
+                            fresh.get_or_insert(key);
+                        }
                     }
                     (lane, pending.urgent)
                 })
         };
+        // A spent poll cannot rotate through the FIFO to reach its fresh distant candidate.
+        if let Some(key) = fresh
+            && self.poll_budget_exhausted()
+        {
+            self.mesh.mesh_jobs.notify_deferred(RESIDENT_MESH_LANE, key);
+        }
         woken.append(&mut self.mesh.mesh_jobs.refresh.take_woken());
         let probe = |key| {
             let pending = self.mesh.mesh_jobs.pending.get(&key).copied()?;
@@ -241,7 +252,8 @@ impl WorldStream {
             }
             examined = true;
             self.mesh.mesh_jobs.retries.enqueue(key, pending.revision);
-            let inputs = if !self.mesh_neighbour_is_due(key, now)
+            let terrain_ready = !self.mesh_neighbour_is_due(key, now);
+            let inputs = if terrain_ready
                 && let Some(center) = self.authority.terrain().sub_chunk(key)
                 && let Some(halo) = self.mesh_light_halo(key)
             {
@@ -250,7 +262,7 @@ impl WorldStream {
                 None
             };
             if let Some(profile) = &mut self.mesh.wait_profile {
-                profile.observe(key, now, inputs.is_some());
+                profile.observe(key, now, terrain_ready, inputs.is_some());
             }
             let Some((center, light_halo)) = inputs else {
                 self.mesh.mesh_jobs.retries.block(key, pending.revision);

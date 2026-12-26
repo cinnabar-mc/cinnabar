@@ -116,12 +116,19 @@ impl WorldStream {
         while !self.service_yield_requested()
             && (report.light_results == 0 || !self.poll_budget_exhausted())
         {
-            let Ok(completion) = self.lighting.rx.try_recv() else {
+            // A solve owns one worker slot until its last section retires.
+            let Ok(batch) = self
+                .lighting
+                .rx
+                .try_recv_batch(|item| item.identity.batch_id)
+            else {
                 break;
             };
-            report.light_results += 1;
+            report.light_results += batch.len();
             self.service_item("light_result", |stream| {
-                stream.accept_light_completion(completion)
+                for completion in batch {
+                    stream.accept_light_completion(completion);
+                }
             });
         }
         if self.service_yield_requested() {
