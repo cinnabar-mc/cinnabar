@@ -50,7 +50,13 @@ pub(crate) fn link_varyings(
         .chain(inputs.keys())
         .any(|&loc| loc >= PORTABLE_LOCATIONS)
         || arguments.len() > PORTABLE_LOCATIONS as usize;
-    if !pack && outputs.keys().eq(inputs.keys()) {
+    // The fragment stage selects interpolation and sampling. wgpu requires both stages to agree.
+    if !pack
+        && outputs
+            .values()
+            .map(|&i| &members[i].binding)
+            .eq(inputs.values().map(|&i| &arguments[i].binding))
+    {
         return Ok(());
     }
     let prune = outputs.keys().any(|loc| !inputs.contains_key(loc));

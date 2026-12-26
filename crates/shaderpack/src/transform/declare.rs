@@ -663,8 +663,10 @@ fn varying(
         if is_integer(leaf_ty) && !q.contains(&"flat") {
             q.push("flat");
         }
-        // Without an interpolation mode naga defaults both mode and sampling to smooth/center.
-        if !q.is_empty() && q.iter().all(|s| matches!(*s, "centroid" | "sample")) {
+        if q.contains(&"flat") {
+            q.retain(|s| !matches!(*s, "centroid" | "sample"));
+        } else if !q.is_empty() && q.iter().all(|s| matches!(*s, "centroid" | "sample")) {
+            // Without an interpolation mode naga also resets sampling to center.
             q.push("smooth");
         }
         q.join(" ")

@@ -26,6 +26,79 @@ fn final_pass(vertex: &str, fragment: &str) -> (naga::Module, naga::Module) {
     (stage(0), stage(1))
 }
 
+/// Checks a single live location so neither pruning nor packing can mask a binding mismatch.
+fn check_qualifiers(
+    ty: &str,
+    output: &str,
+    input: &str,
+    interpolation: Interpolation,
+    sampling: Option<Sampling>,
+) {
+    let (vertex, fragment) = final_pass(
+        &format!(
+            "#version 450\n{output} out {ty} uv;
+            void main() {{ uv={ty}(1); gl_Position=vec4(1.); }}"
+        ),
+        &format!(
+            "#version 450\n{input} in {ty} uv; out vec4 color;
+            void main() {{ color=vec4(vec2(uv),0.,1.); }}"
+        ),
+    );
+    let expected = Binding::Location {
+        location: 0,
+        interpolation: Some(interpolation),
+        sampling,
+        blend_src: None,
+        per_primitive: false,
+    };
+    let result = vertex.entry_points[0].function.result.as_ref().unwrap();
+    let TypeInner::Struct { members, .. } = &vertex.types[result.ty].inner else {
+        panic!()
+    };
+    assert!(
+        members
+            .iter()
+            .any(|m| m.binding.as_ref() == Some(&expected))
+    );
+    let [arg] = fragment.entry_points[0].function.arguments.as_slice() else {
+        panic!()
+    };
+    assert_eq!(arg.binding.as_ref(), Some(&expected));
+}
+
+#[test]
+fn fragment_qualifiers_win_when_only_one_stage_specifies_them() {
+    for (qualifier, sampling) in [
+        ("centroid", Sampling::Centroid),
+        ("sample", Sampling::Sample),
+    ] {
+        check_qualifiers(
+            "vec2",
+            "",
+            qualifier,
+            Interpolation::Perspective,
+            Some(sampling),
+        );
+    }
+    check_qualifiers("vec2", "", "flat", Interpolation::Flat, None);
+    check_qualifiers(
+        "vec2",
+        "flat",
+        "",
+        Interpolation::Perspective,
+        Some(Sampling::Center),
+    );
+}
+
+#[test]
+fn flat_varyings_ignore_centroid_and_sample_even_when_flat_is_implicit() {
+    for qualifier in ["centroid", "sample"] {
+        let flat = format!("flat {qualifier}");
+        check_qualifiers("vec2", &flat, &flat, Interpolation::Flat, None);
+        check_qualifiers("ivec2", qualifier, qualifier, Interpolation::Flat, None);
+    }
+}
+
 #[test]
 fn final_removes_unread_outputs_and_closes_holes_below_the_last_live_varying() {
     let vertex = "#version 120
