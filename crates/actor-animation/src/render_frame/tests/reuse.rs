@@ -292,6 +292,7 @@ fn a_changed_key_skips_validation_and_discards_the_previous_query_values() {
         anim_tick: frame.motion.anim_tick,
         anim_time: None,
         swell_amount: None,
+        frame: None,
         presentation_alpha: None,
         query_history: None,
         life_tick: frame.motion.life_tick,
@@ -978,5 +979,69 @@ fn a_repeated_expression_order_is_never_searched() {
     for alpha in [0.4, 0.6, 0.8] {
         sample(&store, &actors[&1], alpha);
         assert_eq!(evaluation::frame_cache::take_searches(), 0);
+    }
+}
+
+#[test]
+fn idle_layers_share_one_pose_across_fractions_and_due_snapshot_frames() {
+    let (mut store, mut actors) = moving_fixture_with("query.frame_alpha", |compiled| {
+        compiled.render.layers[0].color = Some([1; 4]);
+        compiled.render.layers[0].hurt_color = Some([2; 4]);
+    });
+    for _ in 0..8 {
+        walk(&mut store, &mut actors, 0.0);
+    }
+    let camera = [3.0, 0.0, -5.0];
+    let sample = |alpha| {
+        ActorRenderFrame::new(&store, &actors, [0.0; 2], camera, alpha)
+            .layers_with_skin(1)
+            .unwrap()
+    };
+    let first = sample(0.05);
+    assert!(matches!(first.render, Cow::Owned(_)));
+    for index in 1..=11 {
+        let alpha = index as f32 / 12.0;
+        let hit = sample(alpha);
+        assert!(std::ptr::eq(&*first, &*hit));
+        assert_eq!(hit.render, cache::uncached(|| sample(alpha)).render);
+    }
+    let snapshots = [Snapshots(&actors, 7), Snapshots(&actors, 8)];
+    let due = |snapshot: usize, index, alpha| {
+        let mut frame =
+            ActorRenderFrame::new(&store, &snapshots[snapshot], [0.0; 2], camera, alpha);
+        frame.set_animation_lod(AnimationLod::at_fps(index, 1, 120));
+        frame.sample_remote_players(&[1]);
+        assert_eq!(frame.animation_work().high, 1);
+        assert_eq!(frame.animation_work().held, 0);
+        frame.layers_with_skin(1).unwrap()
+    };
+    let baseline = due(0, 1, 0.1);
+    evaluation::take_query_work();
+    let hit = due(0, 2, 0.8);
+    assert_eq!(evaluation::take_query_work(), 0);
+    assert!(std::ptr::eq(&*baseline, &*hit));
+    let miss = due(1, 3, 0.8);
+    assert!(!std::ptr::eq(&*hit, &*miss));
+    assert_eq!(miss.render, baseline.render);
+}
+
+#[test]
+fn lifetime_queries_invalidate_stationary_layers_between_ticks() {
+    let (mut store, mut actors) = moving_fixture_with("query.frame_alpha", |compiled| {
+        compiled.molang_symbols[2].identifier = "query.life_time".into();
+        compiled.molang_ops[11] = MolangOp::LoadQuery(2);
+    });
+    for _ in 0..3 {
+        walk(&mut store, &mut actors, 0.0);
+    }
+    let mut previous = None;
+    for alpha in [0.1, 0.5, 0.9, 0.1] {
+        let sampled = sample(&store, &actors[&1], alpha);
+        assert_eq!(
+            sampled,
+            cache::uncached(|| sample(&store, &actors[&1], alpha))
+        );
+        assert_ne!(previous, Some(sampled[0].color));
+        previous = Some(sampled[0].color);
     }
 }

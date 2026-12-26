@@ -119,6 +119,11 @@ impl RigPlans {
             .unwrap_or_else(|poison| poison.into_inner()) = Cache::default();
     }
 
+    /// Keeps a cross-catalog slot map from matching a recycled allocation.
+    pub(super) fn identity(&self) -> Weak<RuntimeEntityAssets> {
+        self.catalog.clone()
+    }
+
     /// Compares the supplied catalog while an owning upgrade protects its allocation identity.
     fn matches(&self, assets: &RuntimeEntityAssets) -> bool {
         self.catalog
@@ -513,8 +518,12 @@ impl render::LayerSkeleton {
             bones,
             names,
             channels,
+            composition,
         } = self;
         let bytes = size_of::<Self>()
+            .checked_add(arc_bytes::<pose::Composition>(
+                size_of::<pose::Composition>().checked_add(composition.heap_bytes())?,
+            )?)?
             .checked_add(bones.capacity().checked_mul(size_of::<RuntimeBone>())?)?
             .checked_add(names.capacity().checked_mul(size_of::<Box<str>>())?)?
             .checked_add(arc_bytes::<pose::ChannelBindings>(

@@ -104,6 +104,7 @@ fn playback(blending: bool) -> (Vec<WeightedClip>, f32) {
         anim_tick: 13,
         anim_time: None,
         swell_amount: None,
+        frame: None,
         presentation_alpha: None,
         query_history: None,
         life_tick: 13,

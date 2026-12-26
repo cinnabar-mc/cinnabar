@@ -4,7 +4,16 @@ impl VariableLayout {
     /// Binds immutable clip reads and controller weights once per runtime asset catalog.
     pub(super) fn bind_input_reads(&mut self, assets: &RuntimeEntityAssets) {
         self.plans = rig_plans::RigPlans::default();
+        self.owner_slots.take();
         self.bind_presentation_inputs(assets);
+        self.blink_controller = assets.controllers().iter().position(|controller| {
+            assets
+                .symbols()
+                .get(controller.symbol as usize)
+                .is_some_and(|symbol| {
+                    symbol.identifier.as_ref() == "controller.animation.persona.blink"
+                })
+        });
         self.clip_reads = assets
             .animation_clips()
             .iter()
@@ -105,6 +114,21 @@ impl VariableLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blink_index_belongs_to_the_bound_catalog() {
+        let mut compiled = crate::rig_plans::tests::controller_compiled();
+        let symbol = compiled.controllers[0].symbol as usize;
+        compiled.symbols[symbol].identifier = "controller.animation.persona.blink".into();
+        let assets = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
+        let mut layout = VariableLayout::new(&assets);
+        assert_eq!(layout.blink_controller, Some(0));
+        let ordinary =
+            RuntimeEntityAssets::from_compiled(crate::rig_plans::tests::controller_compiled())
+                .unwrap();
+        layout.bind_input_reads(&ordinary);
+        assert_eq!(layout.blink_controller, None);
+    }
 
     #[test]
     fn rebinding_input_reads_retires_rig_plans_and_disables_admission() {

@@ -38,7 +38,7 @@ impl Evaluator<'_> {
             && let Some(Some(program)) = self.layout.numeric.get(expression_index)
             && program.accepts(self, variables)
         {
-            match program.run(self, variables, this, budget, stack) {
+            match program.run(self, variables, this, budget, stack)? {
                 numeric::Outcome::Complete(value) => return Ok(MolangValue::Number(value)),
                 numeric::Outcome::Resume(offset) => pc = offset,
             }

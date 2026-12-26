@@ -1,4 +1,4 @@
-//! Typed lanes for pure numeric expressions. Budget tails resume the original bytecode.
+//! Typed lanes for numeric expressions. Budget tails resume the original bytecode.
 
 use super::*;
 use assets::{MolangFunction, MolangQuery, MolangQueryOutput};
@@ -12,12 +12,16 @@ pub(super) use compile::compile;
 /// Deepest program the typed lanes hold; a deeper one runs on the stack machine.
 const MAX_STACK_DEPTH: u8 = 32;
 
+const TEMP_COUNT: usize = u32::BITS as usize;
+const QUERY_ARGUMENTS: usize = 4;
+
 /// A value source bound once, without a runtime symbol or stack lookup.
 #[derive(Clone, Copy, Debug)]
 enum Source {
     Constant(f32),
     This,
     Variable(usize),
+    LoadTemp(u8),
     Query(u32, MolangQuery),
     Lane(u8),
 }
@@ -38,6 +42,10 @@ enum Op {
     Unary(Unary, Source),
     Binary(MolangOp, Source),
     Call(MolangFunction),
+    CallQuery(u32, MolangQuery, u8),
+    StoreVariable(usize),
+    StoreTemp(u8),
+    Coalesce { source: Source, target: usize },
     Pop,
     Jump(usize),
     Branch { target: usize, truthy: bool },
@@ -59,6 +67,7 @@ struct Instruction {
 pub(super) struct Program {
     instructions: Box<[Instruction]>,
     variables: Box<[usize]>,
+    temps: Box<[usize]>,
     queries: Box<[u32]>,
     final_height: u8,
 }
@@ -89,14 +98,20 @@ impl Program {
     pub(super) fn run(
         &self,
         evaluator: &Evaluator<'_>,
-        variables: &MolangVariables,
+        variables: &mut MolangVariables,
         this: f32,
         budget: &mut EvalBudget<'_>,
         stack: &mut Vec<MolangValue>,
-    ) -> Outcome {
+    ) -> Result<Outcome, EvalError> {
+        let mut temps = [0.0; TEMP_COUNT];
+        let mut live = 0u32;
         let mut lanes = [0.0; MAX_STACK_DEPTH as usize];
         let mut pc = 0;
-        while let Some(instruction) = self.instructions.get(pc) {
+        let outcome = loop {
+            let Some(instruction) = self.instructions.get(pc) else {
+                debug_assert_eq!(self.final_height, 1);
+                break Outcome::Complete(lanes[0]);
+            };
             let cost = usize::from(instruction.cost);
             if budget.actor_left < cost || *budget.world_left < cost {
                 stack.extend(
@@ -105,7 +120,7 @@ impl Program {
                         .copied()
                         .map(MolangValue::Number),
                 );
-                return Outcome::Resume(usize::from(instruction.pc));
+                break Outcome::Resume(usize::from(instruction.pc));
             }
             budget.actor_left -= cost;
             *budget.world_left -= cost;
@@ -115,6 +130,7 @@ impl Program {
                 Source::Constant(value) => value,
                 Source::This => this,
                 Source::Variable(slot) => variables.numeric_variable(slot).unwrap(),
+                Source::LoadTemp(slot) => temps[usize::from(slot)],
                 Source::Query(symbol, binding) => {
                     evaluator.bound_query(symbol, Some(binding), &[]).number()
                 }
@@ -144,6 +160,37 @@ impl Program {
                 Op::Call(function) => {
                     lanes[lane] = pure_call(function, &lanes[lane..lane + function.arity()]);
                 }
+                Op::StoreVariable(slot) => {
+                    variables.store(Place::Variable(slot), MolangValue::Number(lanes[lane]))?;
+                }
+                Op::StoreTemp(slot) => {
+                    live |= 1 << slot;
+                    temps[usize::from(slot)] = lanes[lane];
+                }
+                Op::Coalesce {
+                    source: input,
+                    target,
+                } => {
+                    let assigned = match input {
+                        Source::Variable(slot) => variables.get(Some(slot)),
+                        Source::LoadTemp(slot) => {
+                            (live & (1 << slot) != 0).then_some(temps[usize::from(slot)])
+                        }
+                        _ => unreachable!("coalesce reads a variable or temporary"),
+                    };
+                    if let Some(value) = assigned {
+                        lanes[lane] = value;
+                        pc = target;
+                    }
+                }
+                Op::CallQuery(symbol, binding, arity) => {
+                    let mut args = [const { MolangValue::Number(0.0) }; QUERY_ARGUMENTS];
+                    let args = &mut args[..usize::from(arity)];
+                    for (arg, &value) in args.iter_mut().zip(&lanes[lane..]) {
+                        *arg = MolangValue::Number(value);
+                    }
+                    lanes[lane] = evaluator.bound_query(symbol, Some(binding), args).number();
+                }
                 Op::Pop => {}
                 Op::Jump(target) => pc = target,
                 Op::Branch { target, truthy } => {
@@ -151,11 +198,19 @@ impl Program {
                         pc = target;
                     }
                 }
-                Op::Return => return Outcome::Complete(lanes[lane]),
+                Op::Return => break Outcome::Complete(lanes[lane]),
             }
+        };
+        // Expose final temporaries to effect capture and to a generic budget tail.
+        while live != 0 {
+            let index = live.trailing_zeros() as usize;
+            live &= live - 1;
+            variables.store(
+                Place::Temporary(self.temps[index]),
+                MolangValue::Number(temps[index]),
+            )?;
         }
-        debug_assert_eq!(self.final_height, 1);
-        Outcome::Complete(lanes[0])
+        Ok(outcome)
     }
 }
 
