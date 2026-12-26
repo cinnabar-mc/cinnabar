@@ -202,7 +202,9 @@ fn select_lowest_by_key<T>(
     limit: usize,
     key: impl Fn(&T) -> u64,
 ) -> BoundedSamples<T> {
-    let mut selected = Vec::with_capacity(limit);
+    let samples = samples.into_iter();
+    let capacity = samples.size_hint().1.unwrap_or(limit).min(limit);
+    let mut selected = Vec::with_capacity(capacity);
     let mut observed = 0_usize;
     for sample in samples {
         observed = observed.saturating_add(1);
