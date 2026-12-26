@@ -29,7 +29,6 @@ const MAX_END_EVENTS: usize = 64;
 pub(super) const SELECT: &str = "button.menu_select";
 const OK: &str = "button.menu_ok";
 pub(super) const FORM_BUTTON_CLICK: &str = "button.form_button_click";
-pub(super) const FORM_DISMISS: &str = "button.menu_exit";
 
 #[cfg(test)]
 mod idle_tests;
@@ -750,11 +749,17 @@ fn mapped_action(model: &ServerFormModel, button: &ButtonEvent) -> Option<LocalF
         "button.student_button" => Some(LocalFormAction::SubmitButton(index? as u32)),
         "popup_dialog.left_button" => Some(LocalFormAction::SubmitButton(0)),
         "popup_dialog.rightcancel_button" => Some(LocalFormAction::SubmitButton(1)),
-        FORM_DISMISS | "popup_dialog.escape" | "button.exit_student" => {
-            Some(LocalFormAction::Dismiss)
-        }
+        id if is_form_dismissal(id) => Some(LocalFormAction::Dismiss),
         _ => None,
     }
+}
+
+/// Whether a mapped button dismisses a server form.
+pub(super) fn is_form_dismissal(id: &str) -> bool {
+    matches!(
+        id,
+        "button.menu_exit" | "popup_dialog.escape" | "button.exit_student"
+    )
 }
 
 /// Finds the owning custom control, including for an option in its nested collection.

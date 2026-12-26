@@ -47,7 +47,7 @@ fn respond(
     sent
 }
 
-fn backdrop_presentation(size: &str) -> UiPresentationRuntime {
+fn backdrop_presentation(size: [&str; 2], dismiss: &str) -> UiPresentationRuntime {
     restyled_highlight_presentation(|pack| {
         pack["focus_button"]["button_mappings"] = json!([confirm_mapping()]);
         let menu = pack["main_screen_content"].take();
@@ -55,12 +55,12 @@ fn backdrop_presentation(size: &str) -> UiPresentationRuntime {
             "type": "panel", "size": ["100%", "100%"],
             "controls": [
                 {"dismiss": {
-                    "type": "button", "size": [size, size], "focus_enabled": true,
+                    "type": "button", "size": size, "focus_enabled": true,
                     "default_focus_precedence": 2,
                     "button_mappings": [
-                        {"from_button_id": "button.menu_select", "to_button_id": "button.menu_exit",
+                        {"from_button_id": "button.menu_select", "to_button_id": dismiss,
                             "mapping_type": "pressed"},
-                        {"from_button_id": "button.menu_ok", "to_button_id": "button.menu_exit",
+                        {"from_button_id": "button.menu_ok", "to_button_id": dismiss,
                             "mapping_type": "focused"}
                     ]
                 }},
@@ -72,11 +72,26 @@ fn backdrop_presentation(size: &str) -> UiPresentationRuntime {
 
 #[test]
 fn action_menu_inset_backdrop_leaves_the_default_highlighted_and_can_dismiss() {
+    check_inset_backdrop(["90%", "90%"], 128.0, "button.menu_exit");
+}
+
+#[test]
+fn action_menu_inset_backdrop_can_use_a_different_dismiss_action() {
+    check_inset_backdrop(["90%", "90%"], 128.0, "popup_dialog.escape");
+    check_inset_backdrop(["90%", "90%"], 128.0, "button.exit_student");
+}
+
+#[test]
+fn action_menu_inset_backdrop_can_be_narrower_than_the_choices() {
+    check_inset_backdrop(["10%", "90%"], 640.0, "button.menu_exit");
+}
+
+fn check_inset_backdrop(size: [&str; 2], cursor_x: f32, dismiss: &str) {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
     let identity = runtime.server_forms().active().unwrap().identity;
-    let cursor = UiPoint::new(128.0, 72.0).unwrap();
-    let mut presentation = backdrop_presentation("90%");
+    let cursor = UiPoint::new(cursor_x, 72.0).unwrap();
+    let mut presentation = backdrop_presentation(size, dismiss);
     presentation.set_form_pointer(Some(cursor));
     let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
     let frame = presentation.form_engine_frame(identity).unwrap();
@@ -84,6 +99,10 @@ fn action_menu_inset_backdrop_leaves_the_default_highlighted_and_can_dismiss() {
     assert_eq!(backdrop.name, "dismiss");
     assert!(backdrop.takes_focus());
     assert!(backdrop.rect.w < backdrop.clip.w);
+    if size[0] == "10%" {
+        let first = frame.hits.iter().find(|hit| hit.name == "first").unwrap();
+        assert!(backdrop.rect.w < first.rect.w);
+    }
     assert_eq!(
         pack_harness::drawn_texts(&nodes),
         ["First highlighted", "Rest"]
@@ -107,7 +126,7 @@ fn action_menu_confirmation_does_not_reach_the_hovered_dismiss_backdrop() {
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
     let identity = runtime.server_forms().active().unwrap().identity;
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
-    let mut presentation = backdrop_presentation("100%");
+    let mut presentation = backdrop_presentation(["100%", "100%"], "button.menu_exit");
     presentation.set_form_pointer(Some(cursor));
     let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
     let frame = presentation.form_engine_frame(identity).unwrap();

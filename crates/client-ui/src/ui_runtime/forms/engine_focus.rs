@@ -6,7 +6,7 @@ use json_ui::{FocusDirection, FocusMove, HitKind, HitRegion, Rect, RectOut, View
 use protocol::ServerFormModel;
 use semantic_input::KeyboardKey;
 
-use super::engine_input::{FORM_BUTTON_CLICK, FORM_DISMISS, SELECT};
+use super::engine_input::{FORM_BUTTON_CLICK, SELECT, is_form_dismissal};
 use super::values::FormEngineState;
 use ui_engine::frame::EngineFrame;
 
@@ -62,7 +62,7 @@ fn menu_focus_target(region: &HitRegion, hits: &[HitRegion], viewport: Rect) -> 
         .input
         .mappings
         .iter()
-        .any(|mapping| mapping.from == SELECT && mapping.to == FORM_DISMISS);
+        .any(|mapping| mapping.from == SELECT && is_form_dismissal(&mapping.to));
     !dismisses
         || !hits
             .iter()
@@ -70,8 +70,8 @@ fn menu_focus_target(region: &HitRegion, hits: &[HitRegion], viewport: Rect) -> 
             .take_while(|hit| hit.key != region.key)
             .filter(|hit| menu_choice(hit))
             .any(|hit| {
-                let choice = clipped_area(hit, viewport);
-                choice.w > 0.0 && choice.h > 0.0 && choice.intersect(area) == choice
+                let overlap = clipped_area(hit, viewport).intersect(area);
+                overlap.w > 0.0 && overlap.h > 0.0
             })
 }
 
