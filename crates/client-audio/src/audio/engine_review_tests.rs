@@ -646,10 +646,13 @@ fn buffered_loops_release_capture_budget() {
     let sources = engine.pump(None, 0.0, &settings);
     assert_eq!(sources.len(), MAX_VOICES);
     for (i, source) in sources.into_iter().enumerate() {
-        if i % 2 == 0 {
-            assert!(device.play_source(source.buffered()));
-        } else {
-            assert!(device.play_adapted_voice(source, |voice| voice.buffered()));
+        match i % 3 {
+            0 => assert!(device.play_source(source.buffered())),
+            1 => assert!(device.play_adapted_voice(source, |voice| voice.buffered())),
+            _ => {
+                let cursor = source.buffered();
+                assert!(device.play_source(cursor.clone().mix(cursor)));
+            }
         }
     }
     device.stop_capture();
@@ -817,56 +820,71 @@ fn finished_music_releases_its_category_while_the_mix_continues() {
 }
 
 #[test]
-fn a_buffered_loop_stays_live_when_a_clone_switches_to_hardware() {
-    use crate::named_audio::AudioDevice;
+fn a_buffered_clone_stays_live_when_switching_to_hardware() {
+    for mixed in [false, true] {
+        use crate::named_audio::AudioDevice;
 
-    let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
-    let (mut device, mut hardware) = AudioDevice::memory_mixer();
-    let settings = AudioSettings::default();
-    let _previous = device.start_capture();
-    let mut request = SoundRequest::new("high");
-    request.looping = true;
-    engine.enqueue(request);
-    let cursor = engine.pump(None, 0.0, &settings).pop().unwrap().buffered();
-    assert!(device.play_source(cursor.clone()));
-    device.stop_capture();
-    engine.pump(None, 0.0, &settings);
-    assert!(device.play_source(cursor));
-    assert!(hardware.next().is_some_and(|v| v > 0.0));
-    for _ in 1..MAX_VOICES {
-        engine.enqueue(SoundRequest::new("high"));
+        let mut engine = engine(&[("low", "ambient"), ("high", "ui")]);
+        let (mut device, mut hardware) = AudioDevice::memory_mixer();
+        let settings = AudioSettings::default();
+        let mut previous = device.start_capture();
+        let mut request = SoundRequest::new("high");
+        request.looping = !mixed;
+        engine.enqueue(request);
+        let cursor = engine.pump(None, 0.0, &settings).pop().unwrap().buffered();
+        if mixed {
+            let longer = rodio::source::Zero::<f32>::new(2, crate::audio::OUTPUT_RATE);
+            assert!(device.play_source(cursor.clone().mix(longer)));
+            assert_eq!(previous.by_ref().take(10_000).count(), 10_000);
+        } else {
+            assert!(device.play_source(cursor.clone()));
+        }
+        device.stop_capture();
+        engine.pump(None, 0.0, &settings);
+        assert!(device.play_source(cursor));
+        assert!(hardware.next().is_some_and(|v| v > 0.0));
+        for _ in 1..MAX_VOICES {
+            engine.enqueue(SoundRequest::new("high"));
+        }
+        for source in engine.pump(None, 0.0, &settings) {
+            assert!(device.play_source(source));
+        }
+        let _current = device.start_capture();
+        engine.enqueue(SoundRequest::new("low"));
+        assert!(engine.pump(None, 0.0, &settings).is_empty());
     }
-    for source in engine.pump(None, 0.0, &settings) {
-        assert!(device.play_source(source));
-    }
-    let _current = device.start_capture();
-    engine.enqueue(SoundRequest::new("low"));
-    assert!(engine.pump(None, 0.0, &settings).is_empty());
 }
 
 #[test]
 fn two_delayed_victims_do_not_block_the_last_winner() {
-    use crate::named_audio::AudioDevice;
+    for wrapped in [false, true] {
+        use crate::named_audio::AudioDevice;
 
-    let mut engine = engine(&[("low", "ambient"), ("mid", "player"), ("high", "ui")]);
-    let mut device = AudioDevice::disabled();
-    let mut capture = device.start_capture();
-    let settings = AudioSettings::default();
-    for _ in 1..MAX_VOICES {
+        let mut engine = engine(&[("low", "ambient"), ("mid", "player"), ("high", "ui")]);
+        let mut device = AudioDevice::disabled();
+        let mut capture = device.start_capture();
+        let settings = AudioSettings::default();
+        for _ in 1..MAX_VOICES {
+            engine.enqueue(SoundRequest::new("high"));
+        }
+        for source in engine.pump(None, 0.0, &settings) {
+            assert!(device.play_source(source));
+        }
+        for name in ["low", "mid"] {
+            engine.enqueue(SoundRequest::new(name));
+            let source = engine.pump(None, 0.0, &settings).pop().unwrap();
+            let delay = std::time::Duration::from_secs(1);
+            if wrapped {
+                assert!(device.play_source(source.amplify(0.5).delay(delay)));
+            } else {
+                assert!(device.play_source(source.delay(delay)));
+            }
+        }
         engine.enqueue(SoundRequest::new("high"));
+        let winner = engine.pump(None, 0.0, &settings).pop().unwrap();
+        assert!(device.play_source(winner));
+        assert!(capture.next().is_some_and(|v| v > 0.0));
     }
-    for source in engine.pump(None, 0.0, &settings) {
-        assert!(device.play_source(source));
-    }
-    for name in ["low", "mid"] {
-        engine.enqueue(SoundRequest::new(name));
-        let source = engine.pump(None, 0.0, &settings).pop().unwrap();
-        assert!(device.play_source(source.delay(std::time::Duration::from_secs(1))));
-    }
-    engine.enqueue(SoundRequest::new("high"));
-    let winner = engine.pump(None, 0.0, &settings).pop().unwrap();
-    assert!(device.play_source(winner));
-    assert!(capture.next().is_some_and(|v| v > 0.0));
 }
 
 #[test]

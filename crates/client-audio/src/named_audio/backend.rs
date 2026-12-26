@@ -264,8 +264,7 @@ impl AudioDevice {
         voice: VoiceSource,
         adapt: impl FnOnce(VoiceSource) -> S,
     ) -> bool {
-        let shared = Arc::clone(voice.shared());
-        self.route_source(voice.controlled(adapt), &[shared])
+        self.play_source(voice.controlled::<_, false>(adapt))
     }
 
     fn route_source(
