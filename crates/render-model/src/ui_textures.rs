@@ -88,6 +88,9 @@ const _: () = assert!(UI_LOCAL_ICON_FONT_PAGE_SIDE <= crate::FONT_ATLAS_SIDE);
 pub const MAX_UI_ART_PAGES: usize = 2;
 pub const UI_ART_PAGE_SIDE: u32 = 1024;
 const UI_ART_PAGE_TEXELS: usize = UI_ART_PAGE_SIDE.pow(2) as usize;
+const MAX_UI_ART_TEXTURE_BYTES: usize = MAX_UI_ART_PAGES
+    * terrain_atlas_texels(UI_ART_PAGE_SIDE)
+    * UiTextureFormat::Rgba8.bytes_per_texel();
 /// Original-resolution UI images occupy independent, bounded logical slots.
 pub const UI_NATIVE_SHEET_PAGE_OFFSET: usize = MAX_UI_DYNAMIC_PAGES + MAX_UI_ART_PAGES;
 const UI_ART_SLOTS: std::ops::Range<usize> = MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET;
@@ -139,9 +142,7 @@ pub const MAX_UI_NATIVE_TEXTURE_GROWTH_BYTES: usize = (render_api::MAX_STANDARD_
     + (MAX_UI_TEXTURE_SIDE as usize * MAX_UI_TEXTURE_SIDE as usize
         - UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize)
         * UiTextureFormat::Rgba8.bytes_per_texel()
-    + MAX_UI_ART_PAGES
-        * (terrain_atlas_texels(UI_ART_PAGE_SIDE) - UI_ART_PAGE_TEXELS)
-        * UiTextureFormat::Rgba8.bytes_per_texel();
+    + MAX_UI_ART_TEXTURE_BYTES;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Pixels {
@@ -420,12 +421,13 @@ impl UiTexturePlan {
             .iter()
             .map(|&(dimensions, format)| (dimensions, format, 1))
             .collect::<Vec<_>>();
-        Self::with_levels(&levels)
+        Self::with_levels(&levels, MAX_UI_TEXTURE_BYTES)
     }
 
     /// Groups only pages whose extents, format and complete mip storage agree.
     fn with_levels(
         pages: &[([u32; 2], UiTextureFormat, u32)],
+        byte_limit: usize,
     ) -> Result<Self, UiRenderRejectReason> {
         if pages.is_empty() || pages.len() > MAX_UI_TEXTURE_PAGES as usize {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
@@ -437,10 +439,10 @@ impl UiTexturePlan {
             bytes = bytes
                 .checked_add(storage_bytes(dimensions, format, mip_level_count)?)
                 .ok_or(UiRenderRejectReason::InvalidTextureExtent)?;
-            if bytes > MAX_UI_TEXTURE_BYTES {
+            if bytes > byte_limit {
                 return Err(UiRenderRejectReason::TextureByteLimitExceeded {
                     actual: bytes,
-                    limit: MAX_UI_TEXTURE_BYTES,
+                    limit: byte_limit,
                 });
             }
             let bucket = if let Some(index) = buckets.iter().position(|b| {
@@ -632,7 +634,15 @@ impl UiTextureCatalog {
                 )
             })
             .collect::<Vec<_>>();
-        let plan = UiTexturePlan::with_levels(&planned)?;
+        // Other pages cannot use the unused portion of the menu slots' allowance.
+        let art_bytes = dynamic
+            .iter()
+            .skip(UI_ART_SLOTS.start)
+            .take(UI_ART_SLOTS.len())
+            .map(UiTexturePage::byte_len)
+            .sum::<usize>();
+        let byte_limit = MAX_UI_TEXTURE_BYTES - MAX_UI_ART_TEXTURE_BYTES + art_bytes;
+        let plan = UiTexturePlan::with_levels(&planned, byte_limit)?;
         let fixed_bytes = fixed_budget_bytes(&pages, dynamic_start);
         if fixed_bytes > MAX_UI_FIXED_TEXTURE_BYTES {
             return Err(UiRenderRejectReason::TextureByteLimitExceeded {

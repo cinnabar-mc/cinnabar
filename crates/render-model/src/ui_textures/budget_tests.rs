@@ -14,7 +14,7 @@ fn sheet(dimensions: [u32; 2], value: u8) -> UiTexturePage {
     UiTexturePage::glyph_sheet(dimensions, vec![value; bytes].into()).unwrap()
 }
 
-fn near_fixed_limit() -> UiTextureCatalog {
+fn near_fixed_limit(selected_pages: usize) -> UiTextureCatalog {
     let small = rgba([UI_DYNAMIC_PAGE_SIDE; 2]);
     let local = rgba([UI_LOCAL_FONT_PAGE_SIDE; 2]);
     let mut dynamic = (0..MAX_UI_DYNAMIC_PAGES)
@@ -27,11 +27,22 @@ fn near_fixed_limit() -> UiTextureCatalog {
         rgba([UI_ART_PAGE_SIDE; 2]),
         MAX_UI_ART_PAGES,
     ));
-    dynamic.extend(std::iter::repeat_n(small, MAX_UI_NATIVE_SHEET_PAGES));
+    dynamic.extend(std::iter::repeat_n(
+        small.clone(),
+        MAX_UI_NATIVE_SHEET_PAGES,
+    ));
     let dynamic_bytes = dynamic
         .iter()
         .map(|page| page.pixels().len())
-        .sum::<usize>();
+        .sum::<usize>()
+        + selected_pages * small.byte_len();
+    if selected_pages > 0 {
+        dynamic.extend(std::iter::repeat_n(
+            UiTexturePage::empty_server_image(),
+            UI_SERVER_IMAGE_PAGES,
+        ));
+        dynamic.extend(std::iter::repeat_n(small, selected_pages));
+    }
     let mut bytes = MAX_UI_FIXED_TEXTURE_BYTES - dynamic_bytes - 4;
     let full_bytes = MAX_UI_TEXTURE_SIDE as usize * MAX_UI_TEXTURE_SIDE as usize * 4;
     let full = rgba([MAX_UI_TEXTURE_SIDE; 2]);
@@ -53,9 +64,8 @@ fn near_fixed_limit() -> UiTextureCatalog {
     UiTextureCatalog::new(pages, dynamic_start).unwrap()
 }
 
-#[test]
-fn native_slot_growth_cannot_displace_admitted_static_artwork() {
-    let base = near_fixed_limit();
+/// Fills the native slots alongside the catalog's existing reservations.
+fn grown_native_pages(base: &UiTextureCatalog) -> Vec<UiTexturePage> {
     let mut pages = base.pages()[base.dynamic_start()..].to_vec();
     pages[UI_PLAYER_SKIN_PAGE_OFFSET] = rgba([render_api::MAX_STANDARD_SKIN_SIDE; 2]);
     let model = rgba([UI_MODEL_ATLAS_SIDE; 2]).with_terrain_mips().unwrap();
@@ -64,25 +74,31 @@ fn native_slot_growth_cannot_displace_admitted_static_artwork() {
     {
         *page = model.clone();
     }
-    for page in &mut pages[UI_SESSION_MODEL_PAGES] {
-        *page = rgba([UI_MODEL_ATLAS_SIDE; 2]);
-    }
+    pages[UI_SESSION_MODEL_PAGES].fill(rgba([UI_MODEL_ATLAS_SIDE; 2]));
     for page in &mut pages
         [UI_PACK_EQUIPMENT_PAGE_OFFSET..UI_PACK_EQUIPMENT_PAGE_OFFSET + MAX_UI_PACK_EQUIPMENT_PAGES]
     {
         *page = model.clone();
     }
-    pages[UI_SESSION_ICON_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
-    pages[UI_PARTICLE_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
-    pages[UI_NATIVE_SHEET_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
+    let large = &base.pages()[0];
+    assert_eq!(large.dimensions(), [MAX_UI_TEXTURE_SIDE; 2]);
+    pages[UI_SESSION_ICON_PAGE_OFFSET] = large.clone();
+    pages[UI_PARTICLE_PAGE_OFFSET] = large.clone();
+    pages[UI_NATIVE_SHEET_PAGE_OFFSET] = large.clone();
     pages[UI_NATIVE_SHEET_PAGE_OFFSET + 1] = rgba([MAX_UI_TEXTURE_SIDE, MAX_UI_TEXTURE_SIDE / 2]);
     let glyph = sheet([MAX_UI_TEXTURE_SIDE, 2], 1);
     assert_eq!(glyph.resident_dimensions(), [UI_SESSION_GLYPH_PAGE_SIDE; 2]);
     for page in &mut pages[UI_SESSION_GLYPH_SLOTS] {
         *page = glyph.clone();
     }
+    pages
+}
+
+#[test]
+fn native_slot_growth_cannot_displace_admitted_static_artwork() {
+    let base = near_fixed_limit(0);
     let resized = base
-        .replace_dynamic(pages)
+        .replace_dynamic(grown_native_pages(&base))
         .expect("native slots have independent growth capacity");
     assert_eq!(resized.fixed_budget_bytes(), base.fixed_budget_bytes());
     assert_eq!(resized.static_identity(), base.static_identity());
@@ -95,7 +111,7 @@ fn native_slot_growth_cannot_displace_admitted_static_artwork() {
 
 #[test]
 fn optional_static_artwork_cannot_consume_native_slot_capacity() {
-    let base = near_fixed_limit();
+    let base = near_fixed_limit(0);
     let mut dynamic = base.pages()[base.dynamic_start()..].to_vec();
     dynamic[UI_PLAYER_SKIN_PAGE_OFFSET] = rgba([render_api::CLASSIC_SKIN_SIDE as u32; 2]);
     let small_skin = base.replace_dynamic(dynamic).unwrap();
@@ -112,7 +128,7 @@ fn optional_static_artwork_cannot_consume_native_slot_capacity() {
 
 #[test]
 fn original_ui_sheets_preserve_static_artwork_and_bound_aggregate_growth() {
-    let base = near_fixed_limit();
+    let base = near_fixed_limit(0);
     let mut pages = base.pages()[base.dynamic_start()..].to_vec();
     pages[UI_NATIVE_SHEET_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
     pages[UI_NATIVE_SHEET_PAGE_OFFSET + 1] = rgba([MAX_UI_TEXTURE_SIDE, MAX_UI_TEXTURE_SIDE / 2]);
@@ -180,22 +196,50 @@ fn menu_art_resizes_without_spending_the_reserved_budget() {
     }
 }
 
-/// Both menu slots can regrow with terrain mips after static artwork fills the fixed budget.
+/// Full native and server texture usage leaves capacity for both mipmapped menu pages.
 #[test]
 fn mipmapped_menu_art_regrows_at_the_fixed_limit() {
-    let base = near_fixed_limit();
-    let mut pages = base.pages().to_vec();
-    pages.insert(base.dynamic_start(), rgba([1; 2]));
-    let dynamic_start = base.dynamic_start() + 1;
-    let short = rgba([UI_ART_PAGE_SIDE, UI_ART_PAGE_SIDE / 2])
-        .with_terrain_mips()
-        .unwrap();
-    pages[dynamic_start..][UI_ART_SLOTS].fill(short.clone());
+    let base = near_fixed_limit(3);
+    let mut pages = base.pages()[..base.dynamic_start()].to_vec();
+    pages.push(rgba([1; 2]));
+    let dynamic_start = pages.len();
+
+    let mut dynamic = grown_native_pages(&base);
+    let model = dynamic[UI_MODEL_ATLAS_PAGE_OFFSET].clone();
+    dynamic[UI_SHIELD_PAGE_OFFSET..UI_PACK_EQUIPMENT_PAGE_OFFSET].fill(model);
+    let blank_bytes = page_bytes([UI_DYNAMIC_PAGE_SIDE; 2]).unwrap();
+    let sheet_bytes = dynamic[UI_NATIVE_SHEET_PAGE_OFFSET..UI_SERVER_IMAGE_PAGE_OFFSET]
+        .iter()
+        .map(|page| ui_native_sheet_growth(page.byte_len()))
+        .sum::<usize>();
+    let remaining = MAX_UI_NATIVE_SHEET_BYTES - sheet_bytes + blank_bytes;
+    let row_bytes = MAX_UI_TEXTURE_SIDE as usize * UiTextureFormat::Rgba8.bytes_per_texel();
+    assert_eq!(remaining % row_bytes, 0);
+    dynamic[UI_NATIVE_SHEET_PAGE_OFFSET + 2] =
+        rgba([MAX_UI_TEXTURE_SIDE, (remaining / row_bytes) as u32]);
+
+    let selected = dynamic[UI_NATIVE_SHEET_PAGE_OFFSET..][..3].to_vec();
+    for group in &UI_SERVER_IMAGE_GROUPS {
+        let dim = [group.page_side; 2];
+        let open = UiTexturePage::owned(dim, vec![7; page_bytes(dim).unwrap()].into()).unwrap();
+        dynamic[UI_SERVER_IMAGE_SLOTS][group.slots()].fill(open);
+    }
+    dynamic[UI_SELECTED_MODEL_PAGE_OFFSET..].clone_from_slice(&selected);
+
+    let mipmapped_art = |height| {
+        let dimensions = [UI_ART_PAGE_SIDE, height];
+        UiTexturePage::owned(dimensions, vec![13; page_bytes(dimensions).unwrap()].into())
+            .unwrap()
+            .with_terrain_mips()
+            .unwrap()
+    };
+    let short = mipmapped_art(UI_ART_PAGE_SIDE / 2);
+    dynamic[UI_ART_SLOTS].fill(short.clone());
+    pages.extend(dynamic.iter().cloned());
     let compact = UiTextureCatalog::new(pages, dynamic_start).unwrap();
     assert_eq!(compact.fixed_budget_bytes(), MAX_UI_FIXED_TEXTURE_BYTES);
 
-    let full = rgba([UI_ART_PAGE_SIDE; 2]).with_terrain_mips().unwrap();
-    let mut dynamic = compact.pages()[dynamic_start..].to_vec();
+    let full = mipmapped_art(UI_ART_PAGE_SIDE);
     dynamic[UI_ART_SLOTS].fill(full.clone());
     let grown = compact.replace_dynamic(dynamic).unwrap();
     assert_eq!(grown.fixed_budget_bytes(), MAX_UI_FIXED_TEXTURE_BYTES);
@@ -204,6 +248,15 @@ fn mipmapped_menu_art_regrows_at_the_fixed_limit() {
     assert_eq!(
         grown.plan().bytes() - compact.plan().bytes(),
         MAX_UI_ART_PAGES * (full.byte_len() - short.byte_len()),
+    );
+    assert_eq!(
+        grown.resident_plan().bytes() - compact.resident_plan().bytes(),
+        MAX_UI_ART_PAGES * (full.byte_len() - short.byte_len()),
+    );
+    assert!(grown.plan().bytes() <= MAX_UI_TEXTURE_BYTES);
+    assert_eq!(
+        grown.pages()[dynamic_start..][UI_SERVER_IMAGE_SLOTS],
+        compact.pages()[dynamic_start..][UI_SERVER_IMAGE_SLOTS],
     );
 }
 
