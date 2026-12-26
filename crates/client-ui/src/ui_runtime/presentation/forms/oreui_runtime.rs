@@ -442,7 +442,7 @@ impl UiPresentationRuntime {
     }
 
     /// The bed screen's hit rects from the last frame.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn bed_hits(&self) -> &[(BedHit, UiRect)] {
         self.screens.bed.hits()
     }

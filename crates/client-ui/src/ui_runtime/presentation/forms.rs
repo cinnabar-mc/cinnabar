@@ -588,11 +588,7 @@ impl UiPresentationRuntime {
         if self.engine.is_none() {
             return;
         }
-        let same = match (&self.engine_pack, pack) {
-            (Some(current), Some(next)) => Arc::ptr_eq(current, next),
-            (None, None) => true,
-            _ => false,
-        };
+        let same = self.server_ui_pack_is_current(pack);
         self.engine_pack = pack.cloned();
         if same {
             return;
@@ -601,6 +597,15 @@ impl UiPresentationRuntime {
         match pack {
             Some(pack) => self.set_server_ui_pack(&Arc::clone(pack)),
             None => self.set_server_ui_pack(&ServerUiPack::default()),
+        }
+    }
+
+    /// Whether the engine has already observed this runtime pack.
+    fn server_ui_pack_is_current(&self, pack: Option<&Arc<ServerUiPack>>) -> bool {
+        match (&self.engine_pack, pack) {
+            (Some(current), Some(next)) => Arc::ptr_eq(current, next),
+            (None, None) => true,
+            _ => false,
         }
     }
 

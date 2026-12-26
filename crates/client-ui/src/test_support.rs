@@ -68,8 +68,7 @@ pub(crate) fn mini_carrier_with_textures(textures: &[UiTexturePlacement]) -> Arc
 }
 
 /// The built-in chat pack needs a listed document and a root to host its editor.
-#[cfg(test)]
-pub(crate) fn frame_reuse_carrier() -> Arc<RuntimeUiAssets> {
+pub fn frame_reuse_carrier() -> Arc<RuntimeUiAssets> {
     let common = r#"{"namespace":"common","base_screen":{"type":"screen",
         "controls":[{"root_screen_panel@$screen_content":{}}]}}"#;
     carrier(

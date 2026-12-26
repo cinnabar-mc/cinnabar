@@ -284,4 +284,132 @@ mod tests {
         );
         assert_eq!(presentation.dial_icon_frames("minecraft:clock", 0), None);
     }
+
+    /// Only a dial in a displayed slot invalidates the HUD, even as all needles advance.
+    #[test]
+    fn dial_publication_tracks_hotbar_offhand_and_open_inventory_icons() {
+        use crate::ui_runtime::presentation::{
+            FrameReuse, ItemIconFrames, PendingUiPublication, PreviewCapture,
+            capture_hud_frame_if_changed, render_prepared_ui,
+        };
+        use protocol::{
+            ContainerIdentity, InventoryContentEvent, InventoryEvent, NetworkItemStack,
+            OFFHAND_WINDOW_ID, PLAYER_INVENTORY_WINDOW_ID,
+        };
+        use render_model::{UiPublication, UiRebuildCause};
+
+        let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+            local_player_unique_id: 1,
+            local_player_runtime_id: 1,
+            dimension: 0,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        let entries = protocol::vanilla_item_registry();
+        let compass = entries
+            .iter()
+            .find(|entry| entry.identifier.as_ref() == "minecraft:compass")
+            .unwrap()
+            .network_id;
+        assert!(stream.seed_item_registry(protocol::ItemRegistryEvent { entries }));
+        for (window, slot, open, redraw) in [
+            (PLAYER_INVENTORY_WINDOW_ID, 2, false, true),
+            (OFFHAND_WINDOW_ID, 0, false, true),
+            (PLAYER_INVENTORY_WINDOW_ID, 12, false, false),
+            (PLAYER_INVENTORY_WINDOW_ID, 12, true, true),
+        ] {
+            let mut presentation = presentation(inventory::COMPASS_FRAMES);
+            presentation.set_frame_reuse(FrameReuse::Skip);
+            if open {
+                presentation
+                    .enable_json_ui_inline(crate::test_support::container_carrier())
+                    .unwrap();
+            }
+            let mut runtime = UiRuntime::new(1);
+            runtime.session.inventory_open = open;
+            let mut player = player_state::PlayerState::new(1);
+            let mut slots = vec![NetworkItemStack::empty(); slot + 1];
+            slots[slot] = NetworkItemStack {
+                network_id: compass,
+                stack_network_id: 1,
+                count: 1,
+                ..NetworkItemStack::empty()
+            };
+            player
+                .inventory
+                .ledger_mut()
+                .apply(&InventoryEvent::Content(InventoryContentEvent {
+                    container: ContainerIdentity::window(window),
+                    slots: slots.into(),
+                    storage_item: Default::default(),
+                }));
+            for (step, (frame, changed)) in
+                [(1, true), (1, false), (2, redraw)].into_iter().enumerate()
+            {
+                presentation.set_dial_frames(inventory::DialFrames {
+                    compass: Some(frame),
+                    clock: Some(step as u32),
+                    recovery_compass: None,
+                });
+                let capture = capture_hud_frame_if_changed(
+                    &player,
+                    &mut runtime,
+                    &mut presentation,
+                    Some(stream.authority().inventory_ui()),
+                    true,
+                    1_000,
+                    ItemIconFrames::default(),
+                    step != 0,
+                );
+                assert_eq!(
+                    capture.presentation_changed, changed,
+                    "window {window}, slot {slot}, open {open}, frame {frame}"
+                );
+                let prepared = PendingUiPublication {
+                    inventory: runtime.capture_presentation_inventory(&player),
+                    preview: PreviewCapture {
+                        skin: None,
+                        ready: false,
+                        pose: Default::default(),
+                        shown: false,
+                        hands: false,
+                    },
+                    item_icons: capture.icons,
+                    now_millis: 1_000,
+                    physical_size: [1280, 720],
+                    dpi_scale: ui::DpiScale::new(1.0).unwrap(),
+                };
+                let causes = if capture.presentation_changed {
+                    UiRebuildCause::Presentation.into()
+                } else {
+                    Default::default()
+                };
+                let published =
+                    render_prepared_ui(&player, &mut runtime, &mut presentation, prepared, causes)
+                        .unwrap();
+                if changed {
+                    assert!(published.is_some());
+                    assert_eq!(
+                        presentation.last_publication(),
+                        Some(UiPublication::Built(causes))
+                    );
+                }
+                let expected = presentation
+                    .item_icon("minecraft:compass_atlas", frame)
+                    .unwrap();
+                let hud = presentation.hud_frame();
+                if window == OFFHAND_WINDOW_ID {
+                    assert_eq!(hud.offhand_icon, Some(expected));
+                    assert_eq!(capture.icons.1, Some(expected));
+                } else {
+                    assert_eq!(hud.inventory_icons.0[slot], Some(expected));
+                    if slot < hud.hotbar_icons.len() {
+                        assert_eq!(hud.hotbar_icons[slot], Some(expected));
+                    }
+                }
+            }
+        }
+    }
 }

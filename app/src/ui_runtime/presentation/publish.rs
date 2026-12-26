@@ -301,6 +301,12 @@ pub(crate) fn prepare_ui_runtime(
         )
     };
     let settings = Arc::clone(&settings_snapshot.0);
+    let hide_hud = settings.value(SettingId::HideHud) != 0;
+    let death_screen = menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death);
+    let gameplay_hud_enabled = !hide_hud
+        && !death_screen
+        && (!presentation.mod_ui().mod_panel_open()
+            || presentation.mod_ui().mod_panel_shows_gameplay_hud());
     let show_custom_item_models = settings.value(SettingId::ShowCustomItemModels) != 0;
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_preview_equipment_assets(
@@ -371,14 +377,19 @@ pub(crate) fn prepare_ui_runtime(
     let doll_state = client_world
         .stream()
         .and_then(|stream| observe_paper_doll(stream, &runtime, &player_runtime, &physics));
-    client_shell::ui_resources::update(&mut presentation, |presentation| {
-        presentation.observe_paper_doll(now_millis, doll_state)
-    });
+    let doll_requested = |view: &UiPresentationResource| {
+        view.hud_frame()
+            .paper_doll_requested(player_runtime.facts.player_game_mode(), &settings)
+    };
+    // The hold timer advances even when the player's settings hide the doll.
+    let was_requested = doll_requested(&presentation);
+    presentation
+        .bypass_change_detection()
+        .observe_paper_doll(now_millis, doll_state);
+    let requested = doll_requested(&presentation);
     // The HUD doll keeps animating under an open screen, beside that screen's own doll.
-    let hud_doll = presentation
-        .hud_frame()
-        .paper_doll_requested(player_runtime.facts.player_game_mode(), &settings)
-        && settings.value(SettingId::HideHud) == 0
+    let hud_doll = requested
+        && gameplay_hud_enabled
         && presentation.loading_stage().is_none()
         && !menu_visible;
     let emote_preview = runtime
@@ -431,7 +442,7 @@ pub(crate) fn prepare_ui_runtime(
         );
     }
     let overlays = client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
-        settings.value(SettingId::HideHud) != 0,
+        hide_hud,
         settings.value(SettingId::HideHand) != 0,
         player_runtime.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator),
     );
@@ -518,6 +529,18 @@ pub(crate) fn prepare_ui_runtime(
         [player_runtime.last_changed(), runtime.last_changed()],
         system_ticks.this_run(),
     );
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        presentation.set_chat_settings_snapshot(settings_snapshot)
+    });
+    let hud_scene_visible = |view: &mut UiPresentationRuntime, runtime: &UiRuntime| {
+        gameplay_hud_enabled && view.hud_scene_may_draw(&player_runtime, runtime, menu)
+    };
+    // A pack's crosshair can draw the preview independently of the main HUD.
+    if requested != was_requested
+        && hud_scene_visible(presentation.bypass_change_detection(), &runtime)
+    {
+        presentation.set_changed();
+    }
     let item_icons = capture.icons;
     let hotbar_cooldowns = cooldowns::hotbar_cooldowns(
         &player_runtime,
@@ -531,6 +554,7 @@ pub(crate) fn prepare_ui_runtime(
     // position changes with every block walked, so it is sampled only while its line may show.
     let shows_position =
         runtime.gameplay_hud().show_coordinates() || presentation.hud_frame().holding_filled_map;
+    let world_text_visible = gameplay_hud_enabled && runtime.local_player_alive() != Some(false);
     let player_block = local_frame
         .snapshot()
         .filter(|_| shows_position)
@@ -583,21 +607,27 @@ pub(crate) fn prepare_ui_runtime(
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         let frame = presentation.hud_frame_mut();
         let hotbar_cooldowns = hotbar_cooldowns.map(ui_screens::hud_renderers::drawn_cooldown);
-        let mut changed = store(&mut frame.hotbar_cooldowns, hotbar_cooldowns);
-        changed |= store(&mut frame.player_block, player_block);
-        changed |= store(&mut frame.thunderstorm, weather.lightning_level() > 0.0);
-        changed |= store(&mut frame.locator_view, locator_view);
+        let player_block_changed = store(&mut frame.player_block, player_block);
+        let day_changed = store(&mut frame.days_played, days_played);
+        let weather_changed = store(&mut frame.thunderstorm, weather.lightning_level() > 0.0);
         // Light still being solved keeps the last brightness instead of flashing. Publication
         // itself checks whether the vignette still draws alike under it.
         frame.ambient_brightness =
             ambient_brightness.or(frame.ambient_brightness.filter(|_| in_world));
-        changed |= store(
-            &mut frame.death_screen,
-            menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death),
-        );
-        changed |= store(&mut frame.dimension, dimension);
-        changed |= store(&mut frame.days_played, days_played);
-        changed | store(&mut frame.hand_rig_active, hand_rig.hand_is_active())
+        let changed = (player_block_changed && world_text_visible)
+            | store(&mut frame.hotbar_cooldowns, hotbar_cooldowns)
+            | store(&mut frame.locator_view, locator_view)
+            | store(&mut frame.death_screen, death_screen)
+            | store(&mut frame.dimension, dimension)
+            | store(&mut frame.hand_rig_active, hand_rig.hand_is_active());
+        changed
+            || (day_changed
+                && world_text_visible
+                && runtime.gameplay_hud().show_days_played()
+                && hud_scene_visible(presentation, &runtime))
+            || (weather_changed
+                && runtime.local_sleeping()
+                && presentation.bed_scene_draws(&player_runtime, &runtime, menu))
     });
     if hand_rig.hand_is_active() {
         hand.use_animated_rig();
@@ -765,9 +795,6 @@ pub(crate) fn prepare_ui_runtime(
             .map(|stream| stream.authority().local_player_runtime_id()),
     );
     nametag_cache.recycle_anchors(nametag_presentation.set_nametag_anchors(nametags));
-    client_shell::ui_resources::update(&mut presentation, |presentation| {
-        presentation.set_chat_settings_snapshot(settings_snapshot)
-    });
     #[cfg(not(target_arch = "wasm32"))]
     let menu_view = menu_visible.then(|| menu_runtime.view());
     #[cfg(target_arch = "wasm32")]
