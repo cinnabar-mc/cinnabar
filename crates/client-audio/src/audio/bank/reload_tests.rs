@@ -18,7 +18,10 @@ fn a_pack_switch_only_evicts_old_and_new_waveforms() {
     for path in ["sounds/first", "SOUNDS/OLD", "sounds/new", "sounds/last"] {
         bank.insert_test_pcm(path, pcm.clone());
     }
+    assert!(bank.pcm("sounds/missing", false).is_none());
+    assert!(bank.failed.contains("sounds/missing"));
     bank.install_server(pack("sounds/new"));
+    assert!(bank.failed.is_empty());
     assert_eq!(bank.cache_bytes, 2 * size_of_val(&*pcm.samples));
     assert!(
         bank.cache_order

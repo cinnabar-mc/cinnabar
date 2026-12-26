@@ -189,8 +189,8 @@ fn removing_an_override_rewarms_the_vanilla_combat_cue() {
         &serde_json::json!({}),
     );
     let vanilla = bank.pcm(hit, false).unwrap();
-    let mut pack = ServerSoundPack::default();
-    pack.files.insert(hit.into());
+    let view = resource_pack::test_support::pack_view(&[(format!("{hit}.fsb"), tone())]);
+    let pack = ServerSoundPack::from_view(&view).unwrap();
     bank.install_server(Some(Arc::new(pack)));
     assert!(bank.is_decoding(hit));
     bank.install_server(None);
@@ -198,6 +198,34 @@ fn removing_an_override_rewarms_the_vanilla_combat_cue() {
     let restored = bank.pcm(hit, false).unwrap();
     assert_eq!(restored.samples, vanilla.samples);
     assert!(!Arc::ptr_eq(&restored, &vanilla));
+    drop(bank);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn prewarming_charges_the_selected_combat_waveform() {
+    let definitions = [
+        definition("fixture.hit", "player", false),
+        definition("ui.click", "ui", false),
+    ];
+    let hit = "sounds/fixture.hit";
+    let click = "sounds/ui.click";
+    let mut large = tone();
+    large.resize(PREWARM_BYTES + 1, 0);
+    let files = [(hit.into(), tone()), (click.into(), large.clone())];
+    let (mut bank, path) = bank("overrides", &definitions, &files);
+    bank.tables = SoundEventTables::from_json(
+        &serde_json::json!({"individual_event_sounds": {"events": {"attack.strong": "fixture.hit"}}}),
+        &serde_json::json!({}),
+    );
+    let view = resource_pack::test_support::pack_view(&[
+        (format!("{hit}.FSB"), large),
+        (format!("{click}.fsb"), tone()),
+    ]);
+    bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    assert!(!bank.is_decoding(hit));
+    assert!(bank.is_decoding(click));
+    assert!(matches!(bank.lookup(hit, false), PcmLookup::Pending));
     drop(bank);
     std::fs::remove_file(path).unwrap();
 }

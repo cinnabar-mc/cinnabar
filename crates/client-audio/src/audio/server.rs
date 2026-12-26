@@ -220,6 +220,19 @@ impl ServerSoundPack {
         })
     }
 
+    /// Follows the decoder's extension and layer order without reading waveform bytes.
+    pub(super) fn encoded_size(&self, path: &str) -> Option<usize> {
+        let view = self.view.as_ref()?;
+        WAVEFORM_EXTENSIONS.into_iter().find_map(|extension| {
+            let file = format!("{path}.{extension}");
+            view.layers()
+                .rev()
+                .filter_map(|layer| layer.file_size(&file))
+                .find(|&size| size <= MAX_FILE_BYTES)
+                .map(|size| size as usize)
+        })
+    }
+
     /// Reads and decodes only the selected waveform on the bank's decoder worker.
     pub(super) fn decode(&self, path: &str) -> Option<Pcm> {
         load_file(self.view.as_ref()?, path)

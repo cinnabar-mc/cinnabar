@@ -363,7 +363,7 @@ impl SoundBank {
         let mut definitions: Vec<_> = catalog.definitions().iter().collect();
         definitions.sort_by_key(|definition| !combat.contains(&definition.identifier));
         let mut counts = [0; 3];
-        let mut bytes = 0;
+        let mut remaining = PREWARM_BYTES;
         let mut paths = Vec::new();
         for definition in definitions {
             let group = if combat.contains(&definition.identifier) {
@@ -389,12 +389,17 @@ impl SoundBank {
                 let Some(entry) = self.index.entry(&alternative.name) else {
                     continue;
                 };
-                let size = entry.len as usize;
-                if bytes + size > PREWARM_BYTES {
+                let size = match &self.server {
+                    Some(pack) if pack.contains(&alternative.name) => {
+                        pack.encoded_size(&alternative.name)
+                    }
+                    _ => Some(entry.len as usize),
+                };
+                let Some(size) = size.filter(|&size| size <= remaining) else {
                     continue;
-                }
+                };
                 paths.push(alternative.name.clone());
-                bytes += size;
+                remaining -= size;
                 if let Some(group) = group {
                     counts[group] += 1;
                 }
@@ -453,7 +458,7 @@ impl SoundBank {
             false
         });
         self.ready_streams.retain(|path, _| !overridden(path));
-        self.failed.retain(|path| !overridden(path));
+        self.failed.clear();
         self.server = pack;
         self.decode_generation = self.decode_generation.wrapping_add(1);
         if let Some(decoder) = &self.decoder {
