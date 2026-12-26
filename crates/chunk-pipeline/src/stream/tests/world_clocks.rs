@@ -78,3 +78,37 @@ fn named_clock_rows_keep_packet_fifo_and_survive_dimension_changes() {
         Some(CommittedControlEvent::WorldClocks { sequence: 5, update }) if *update == sync
     ));
 }
+
+/// A large clock packet uses one bounded slot even when a partial drain restores its tail.
+#[test]
+fn clock_packet_larger_than_control_capacity_round_trips_in_order() {
+    let mut stream = block_entity_visual_stream();
+    let updates = (0..=client_world::COMMITTED_CONTROL_CAPACITY as u64)
+        .map(|id| {
+            WorldClockUpdateEvent::Sync(WorldClockState {
+                id,
+                time: 0,
+                paused: false,
+            })
+        })
+        .collect::<Vec<_>>();
+    stream
+        .submit(1, WorldEvent::WorldClocks(updates.clone()))
+        .unwrap();
+    stream
+        .submit(2, WorldEvent::NetworkStackLatency(3))
+        .unwrap();
+    let rows = stream.take_committed_controls();
+    assert_eq!(rows.len(), updates.len() + 1);
+    for (row, update) in rows.iter().zip(updates) {
+        assert_eq!(
+            *row,
+            CommittedControlEvent::WorldClocks {
+                sequence: 1,
+                update
+            }
+        );
+    }
+    stream.restore_committed_controls(rows.iter().copied().skip(1));
+    assert_eq!(stream.take_committed_controls(), rows[1..]);
+}

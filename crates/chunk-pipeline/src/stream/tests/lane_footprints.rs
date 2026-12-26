@@ -611,9 +611,15 @@ fn commit_sample(event: WorldEvent, actors: bool) -> (Consumers, String) {
     let (mut stream, sequence) = fixture_with_actors(actors);
     let actors_before = stream.authority.actor_sequence_frontier();
     let label = format!("{event:?}");
+    let reserved = stream.ingress_footprint(&event).commits;
     stream.submit(sequence, event).unwrap();
     complete_pending_decode_jobs(&mut stream);
     assert!(stream.order.is_finished(sequence), "{label} did not commit");
+    let queued = stream.authority.committed_slots();
+    assert!(
+        reserved.covers(queued),
+        "{label} reserved {reserved:?} but produced {queued:?}"
+    );
     let (mut touched, contents) = drain(&mut stream);
     if stream.authority.actor_sequence_frontier() != actors_before {
         touched = touched.with(Consumers::ACTORS);

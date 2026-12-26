@@ -20,7 +20,9 @@ fn footprint(heavy: bool) -> Footprint {
 
 /// Admits one prepared event using the same bounded API as the coordinator.
 fn queue(state: &mut OrderedCommitState, sequence: u64, event: PreparedWorldEvent, heavy: bool) {
-    state.admit(sequence, footprint(heavy), 0).unwrap();
+    state
+        .admit(sequence, footprint(heavy), Default::default())
+        .unwrap();
     state.insert_ready(sequence, event).unwrap();
 }
 
@@ -134,7 +136,9 @@ fn async_block_batch_fences_later_events_until_matching_completion() {
     );
     assert_eq!(state.committed_sequence(), 0);
     assert!(state.next_commit().is_none());
-    state.admit(3, footprint(false), 0).unwrap();
+    state
+        .admit(3, footprint(false), Default::default())
+        .unwrap();
     assert!(matches!(
         state
             .complete_decode(3, PreparedWorldEvent::CommitOnly)
@@ -194,26 +198,42 @@ fn empty_effective_block_batch_finishes_without_a_worker() {
 }
 
 #[test]
-fn admission_counts_retained_consumers_and_independent_heavy_bound() {
+fn admission_enforces_independent_light_and_heavy_bounds() {
     let mut state = OrderedCommitState::new(1);
+    for sequence in 1..=MAX_ADMITTED_WORLD_EVENTS as u64 {
+        state
+            .admit(sequence, footprint(false), Default::default())
+            .unwrap();
+    }
     assert!(matches!(
-        state.admit(1, footprint(false), MAX_ADMITTED_WORLD_EVENTS),
+        state.admit(
+            MAX_ADMITTED_WORLD_EVENTS as u64 + 1,
+            footprint(false),
+            Default::default()
+        ),
         Err(WorldStreamError::AdmissionFull { .. })
     ));
+    let mut state = OrderedCommitState::new(1);
     for sequence in 1..=MAX_ADMITTED_HEAVY_EVENTS as u64 {
-        state.admit(sequence, footprint(true), 0).unwrap();
+        state
+            .admit(sequence, footprint(true), Default::default())
+            .unwrap();
     }
     let next = MAX_ADMITTED_HEAVY_EVENTS as u64 + 1;
     assert!(matches!(
-        state.admit(next, footprint(true), 0),
+        state.admit(next, footprint(true), Default::default()),
         Err(WorldStreamError::AdmissionFull { .. })
     ));
     assert_eq!(state.heavy_capacity(), 0);
-    assert_eq!(state.light_capacity(0), MAX_ADMITTED_WORLD_EVENTS);
-    assert!(state.admit(next, footprint(false), 0).is_ok());
-    assert_eq!(state.light_capacity(0), MAX_ADMITTED_WORLD_EVENTS - 1);
+    assert_eq!(state.light_capacity(), MAX_ADMITTED_WORLD_EVENTS);
+    assert!(
+        state
+            .admit(next, footprint(false), Default::default())
+            .is_ok()
+    );
+    assert_eq!(state.light_capacity(), MAX_ADMITTED_WORLD_EVENTS - 1);
     assert!(matches!(
-        state.admit(1, footprint(false), 0),
+        state.admit(1, footprint(false), Default::default()),
         Err(WorldStreamError::DuplicateOrPast { .. })
     ));
 }
@@ -221,7 +241,7 @@ fn admission_counts_retained_consumers_and_independent_heavy_bound() {
 #[test]
 fn normalized_terrain_keeps_heavy_admission_until_it_commits_as_light_work() {
     let mut state = OrderedCommitState::new(1);
-    state.admit(1, footprint(true), 0).unwrap();
+    state.admit(1, footprint(true), Default::default()).unwrap();
     state.normalize(1);
     state
         .insert_ready(1, PreparedWorldEvent::NormalizationFailure)
