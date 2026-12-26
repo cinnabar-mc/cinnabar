@@ -23,12 +23,10 @@ impl ActorStore {
         let Ok(dimension) = u8::try_from(self.dimension) else {
             return;
         };
-        for actor in self.actors.values_mut() {
-            if actor.entity_fact.native_class
-                != assets::facts::entity::NativeEntityClass::AreaEffectCloud
-            {
+        for runtime in &self.effect_members.clouds {
+            let Some(actor) = self.actors.get_mut(runtime) else {
                 continue;
-            }
+            };
             if actor.status.cloud_particles_expired {
                 continue;
             }

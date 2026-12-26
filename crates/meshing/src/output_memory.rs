@@ -108,6 +108,25 @@ impl MeshOutputBounds {
         mode: NetworkIdMode,
         rules: &[crate::surface::SurfaceRule],
     ) -> u64 {
+        self.within_credit(source, assets, mode, rules, 0)
+    }
+
+    /// Returns the charge shared by all sections before model and overlay costs.
+    #[must_use]
+    pub fn minimum_section_bytes() -> u64 {
+        plain_bound()
+    }
+
+    /// Uses a palette ceiling when it fits, otherwise counts the referenced cells exactly.
+    #[must_use]
+    pub fn within_credit(
+        &self,
+        source: &SubChunk,
+        assets: &RuntimeAssets,
+        mode: NetworkIdMode,
+        rules: &[crate::surface::SurfaceRule],
+        available: u64,
+    ) -> u64 {
         let model_bytes = |id: u32| {
             let visual = assets.resolve(mode, id);
             let Some(index) = visual.model_template().map(|id| id as usize) else {
@@ -148,6 +167,26 @@ impl MeshOutputBounds {
         };
         // Each layer can supply a separate contributor, including a plant under snow.
         let mut total = plain_bound();
+        if available >= total {
+            let mut ceiling = total;
+            for storage in source.storages() {
+                let max = storage
+                    .palette()
+                    .values()
+                    .iter()
+                    .copied()
+                    .map(model_bytes)
+                    .max()
+                    .unwrap_or(0);
+                ceiling += BLOCKS_PER_SUB_CHUNK as u64 * max;
+                if ceiling > available {
+                    break;
+                }
+            }
+            if ceiling <= available {
+                return ceiling;
+            }
+        }
         for storage in source.storages() {
             let palette = storage.palette().values();
             if let Some(id) = storage.uniform_runtime_id() {

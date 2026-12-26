@@ -372,31 +372,34 @@ fn overdue_lower_lanes_jump_a_mesh_flood() {
 /// A batch becomes visible together while each job retains the pool's lane ordering.
 #[test]
 fn dispatch_batch_publishes_independent_jobs_together() {
-    let pool = WorldPool {
-        shared: Arc::default(),
-        size: PoolSize {
-            foreground: 0,
-            background: 0,
-        },
-    };
-    let (done, completed) = crossbeam_channel::unbounded();
-    let mut batch = pool.batch(Lane::Mesh);
-    for index in 0..16 {
-        let done = done.clone();
-        batch.spawn(false, move || done.send(index).unwrap());
+    for lane in [Lane::Mesh, Lane::Decode] {
+        let pool = WorldPool {
+            shared: Arc::default(),
+            size: PoolSize {
+                foreground: 0,
+                background: 0,
+            },
+        };
+        let (done, completed) = crossbeam_channel::unbounded();
+        let mut batch = pool.batch(lane);
+        for index in 0..16 {
+            let done = done.clone();
+            batch.spawn(false, move || done.send(index).unwrap());
+        }
+        assert!(pool.shared.lock().queue(lane).is_empty());
+        drop(batch);
+        assert_eq!(pool.near_work_pending(), lane == Lane::Mesh);
+        let mut queues = pool.shared.lock();
+        assert_eq!(queues.queue(lane).len(), 16);
+        let mut scratch = WorkerScratch::default();
+        while let Some(Taken { job, .. }) = queues.take(Worker::Foreground, Moment::default()) {
+            job(&mut scratch);
+        }
+        assert_eq!(
+            completed.try_iter().collect::<Vec<_>>(),
+            (0..16).collect::<Vec<_>>()
+        );
     }
-    assert!(pool.shared.lock().mesh.is_empty());
-    drop(batch);
-    let mut queues = pool.shared.lock();
-    assert_eq!(queues.mesh.len(), 16);
-    let mut scratch = WorkerScratch::default();
-    while let Some(Taken { job, .. }) = queues.take(Worker::Foreground, Moment::default()) {
-        job(&mut scratch);
-    }
-    assert_eq!(
-        completed.try_iter().collect::<Vec<_>>(),
-        (0..16).collect::<Vec<_>>()
-    );
 }
 
 /// Work on the borrowed world cores runs as wide as the world pool, below frame priority, so a

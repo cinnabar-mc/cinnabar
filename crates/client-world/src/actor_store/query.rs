@@ -29,8 +29,10 @@ impl ActorStore {
         vehicle_unique_id: i64,
     ) -> impl Iterator<Item = i64> + Clone + '_ {
         self.riding
-            .rider_to_ridden
-            .keys()
+            .vehicle_riders
+            .get(&vehicle_unique_id)
+            .into_iter()
+            .flatten()
             .copied()
             .filter(move |rider| self.rides(*rider, vehicle_unique_id))
     }

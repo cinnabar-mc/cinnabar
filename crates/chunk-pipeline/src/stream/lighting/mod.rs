@@ -1,5 +1,6 @@
 mod air_fixed_point;
 mod boundary;
+pub(in crate::stream) use boundary::LightBoundary;
 mod dominance;
 mod edits;
 pub(in crate::stream) mod equality;

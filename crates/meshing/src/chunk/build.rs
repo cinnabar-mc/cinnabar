@@ -46,7 +46,7 @@ pub fn mesh_sub_chunk_with_lighting<S: crate::lighting::MeshLightSampler + ?Size
         network_id_mode,
         &neighbourhood,
         light_sampler,
-        MeshOptions::default(),
+        (MeshOptions::default(), || false),
         &mut crate::MeshScratch::default(),
     )
 }
@@ -147,6 +147,28 @@ pub fn mesh_sub_chunk_in_neighbourhood_with_scratch<
     options: MeshOptions<'_>,
     scratch: &mut crate::MeshScratch,
 ) -> ChunkMesh {
+    mesh_with_lazy_tint(
+        classifier,
+        visuals,
+        network_id_mode,
+        neighbourhood,
+        light_sampler,
+        (options, || false),
+        scratch,
+    )
+}
+
+/// Resolves the tinted-face split policy only when the first exposed cube plane needs it.
+#[must_use]
+pub fn mesh_with_lazy_tint<S: crate::lighting::MeshLightSampler + ?Sized>(
+    classifier: &BlockClassifier,
+    visuals: &RuntimeAssets,
+    network_id_mode: NetworkIdMode,
+    neighbourhood: &MeshNeighbourhood<'_>,
+    light_sampler: &S,
+    options: (MeshOptions<'_>, impl FnOnce() -> bool),
+    scratch: &mut crate::MeshScratch,
+) -> ChunkMesh {
     scratch.reset();
     let output = mesh_sub_chunk_core::<true, S>(
         classifier,
@@ -171,9 +193,10 @@ fn mesh_sub_chunk_core<
     network_id_mode: NetworkIdMode,
     neighbourhood: &MeshNeighbourhood<'_>,
     light_sampler: &S,
-    options: MeshOptions<'_>,
+    (options, split_tinted_faces): (MeshOptions<'_>, impl FnOnce() -> bool),
     scratch: &mut crate::MeshScratch,
 ) -> ChunkMesh {
+    let split_tinted_faces = std::cell::LazyCell::new(split_tinted_faces);
     let sub_chunk = neighbourhood
         .sub_chunk([0, 0, 0])
         .expect("MeshNeighbourhood always contains its center");
@@ -244,8 +267,11 @@ fn mesh_sub_chunk_core<
     // unregistered value is still resolved, and counted as missing, once per face.
     let mut known_emission: Option<(u32, bool)> = None;
     for face in Face::ALL {
-        let columns = exposed_columns(palette_context, face, &masks, &neighbour_facts, &leaves);
-        for slice in 0..SIDE {
+        let (columns, mut slices) =
+            exposed_columns(palette_context, face, &masks, &neighbour_facts, &leaves);
+        while slices != 0 {
+            let slice = slices.trailing_zeros() as usize;
+            slices &= slices - 1;
             let mut rows = [0_u64; SIDE];
             for (v, row) in rows.iter_mut().enumerate() {
                 for (u, column) in columns[v].iter().enumerate() {
@@ -277,9 +303,6 @@ fn mesh_sub_chunk_core<
                     );
                 }
             }
-            if rows.iter().all(|&row| row == 0) {
-                continue;
-            }
             greedy_slice(
                 &CubeMaterialResolver {
                     context: palette_context,
@@ -296,7 +319,7 @@ fn mesh_sub_chunk_core<
                     cube_streams,
                     &mut diagnostic_geometry,
                     visuals.materials(),
-                    options.split_tinted_faces,
+                    options.split_tinted_faces || *split_tinted_faces,
                 ),
             );
         }

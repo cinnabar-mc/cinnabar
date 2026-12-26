@@ -179,6 +179,7 @@ fn far_settled_halo_publishes_before_ready_backlog() {
     assert!(stream.mesh.mesh_jobs.scan.is_empty());
 
     assert_eq!(stream.dispatch_mesh_jobs(view.position, 1), 1);
+    assert_eq!(stream.mesh.mesh_memory.attempts.load(Ordering::Relaxed), 1);
     let completion = stream
         .mesh
         .mesh_rx
@@ -279,6 +280,7 @@ fn expired_far_retry_dispatches_once_before_ready_backlog() {
     let (mut stream, view, visible, backlog) = deferred_mesh_stream();
     stream.budget.poll_deadline = Some(Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs(view.position, 2), 1);
+    assert_eq!(stream.mesh.mesh_memory.attempts.load(Ordering::Relaxed), 1);
     let completion = stream
         .mesh
         .mesh_rx
@@ -738,7 +740,8 @@ fn unranked_notification_survives_saturation_and_an_unspent_probe() {
     jobs.ingress(view, None, |_, _, _| (RESIDENT_MESH_LANE, false));
     assert!(jobs.has_dependency_notification(RESIDENT_MESH_LANE, visible, pending.revision));
     let mut budget = 1;
-    stream.promote_mesh_dependency_wakeups(view, &HashSet::from([visible]), None, &mut budget);
+    let _ =
+        stream.promote_mesh_dependency_wakeups(view, &HashSet::from([visible]), None, &mut budget);
     assert!(stream.mesh.mesh_jobs.has_dependency_notification(
         RESIDENT_MESH_LANE,
         visible,

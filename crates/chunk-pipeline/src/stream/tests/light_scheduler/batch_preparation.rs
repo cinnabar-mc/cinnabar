@@ -147,7 +147,7 @@ fn assert_batch_matches_independent(stream: &mut WorldStream, keys: &[SubChunkKe
         );
         assert_eq!(actual.light_levels_changed, expected.light_levels_changed);
         assert_eq!(actual.direct_sky_changed, expected.direct_sky_changed);
-        assert_eq!(actual.changed_faces, expected.changed_faces);
+        assert_eq!(actual.boundary, expected.boundary);
     }
 }
 

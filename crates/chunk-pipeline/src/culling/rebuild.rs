@@ -18,13 +18,13 @@ mod tests;
 /// Each direction buffers one message; the owner permits only one outstanding search.
 const CHANNEL_CAPACITY: usize = 1;
 
-/// A search explores an exit in roughly the time a snapshot copies this many grid cells.
+/// The small-search threshold is based on the cost of an initial grid copy.
 const CELLS_PER_INLINE_EXIT: usize = 8;
 
 /// Full-search receipts, independent of the frame on which a result is published.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CaveRebuildStats {
-    /// Superset rebuilds handed to the worker as a grid snapshot.
+    /// Superset rebuilds handed to the worker.
     pub started: u64,
     pub completed: u64,
     /// Full searches run on the caller.
@@ -123,8 +123,7 @@ impl CaveVisibilityRebuild {
         }
     }
 
-    /// A rebuild explores at most six exits per node the retained superset reached, so it
-    /// runs inline when that bound costs no more than copying the grid.
+    /// A rebuild explores at most six exits per node reached in the retained superset.
     fn rebuilds_inline(&self, grid: &ConnectivityGrid, scratch: &CaveVisibilityScratch) -> bool {
         scratch.touched.len().saturating_mul(6) <= grid.cell_count() / self.cells_per_inline_exit
     }
@@ -200,21 +199,19 @@ impl CaveVisibilityRebuild {
         true
     }
 
-    /// Hands a snapshot to the worker; without one, the next due update rebuilds inline.
+    /// Only a successful send advances the replica checkpoint.
     fn dispatch(&mut self, camera: SubChunkKey, grid: &ConnectivityGrid, outward_only: bool) {
         if self.worker.is_none() {
             self.worker = (self.spawn)();
         }
-        let Some(worker) = &self.worker else {
+        let Some(worker) = &mut self.worker else {
             self.synchronous = true;
             return;
         };
         let (mut scratch, visible) = std::mem::take(&mut self.spare);
         scratch.outward_only = outward_only;
         let job = Job {
-            // Clones preserve revision identity only for this immutable snapshot. New live
-            // grids still receive independent identities through ConnectivityGrid::default.
-            grid: grid.clone(),
+            update: grid.worker_update(worker.checkpoint),
             camera,
             scratch,
             visible,
@@ -222,6 +219,7 @@ impl CaveVisibilityRebuild {
         if worker.jobs.try_send(job).is_err() {
             self.fail();
         } else {
+            worker.checkpoint = Some(grid.checkpoint());
             self.pending = true;
             self.stats.started += 1;
         }
@@ -238,21 +236,17 @@ impl CaveVisibilityRebuild {
 
 /// Owned matrices and reusable traversal storage for one full search.
 struct Job {
-    grid: ConnectivityGrid,
+    update: super::grid::GridUpdate,
     camera: SubChunkKey,
     scratch: CaveVisibilityScratch,
     visible: CaveVisibleSet,
 }
 
 impl Job {
-    /// Searches only the captured matrices; dropping them also happens on the worker.
-    fn run(mut self) -> Completed {
-        fill_visible(
-            self.camera,
-            &self.grid,
-            &mut self.scratch,
-            &mut self.visible,
-        );
+    /// Advances the replica before searching its new revision.
+    fn run(mut self, grid: &mut ConnectivityGrid) -> Completed {
+        self.update.apply(grid);
+        fill_visible(self.camera, grid, &mut self.scratch, &mut self.visible);
         Completed {
             scratch: self.scratch,
             visible: self.visible,
@@ -268,6 +262,7 @@ struct Completed {
 
 /// One bounded request and reply; dropping the sender lets the worker exit normally.
 struct Worker {
+    checkpoint: Option<(u64, u64, usize)>,
     jobs: SyncSender<Job>,
     /// Only the mutable owner reads this receiver. The mutex supplies Sync without locking.
     done: Mutex<Receiver<Completed>>,
@@ -281,14 +276,16 @@ impl Worker {
         std::thread::Builder::new()
             .name("cave-visibility".into())
             .spawn(move || {
+                let mut grid = ConnectivityGrid::default();
                 while let Ok(job) = requests.recv() {
-                    if replies.send(job.run()).is_err() {
+                    if replies.send(job.run(&mut grid)).is_err() {
                         break;
                     }
                 }
             })
             .ok()?;
         Some(Self {
+            checkpoint: None,
             jobs,
             done: Mutex::new(done),
         })

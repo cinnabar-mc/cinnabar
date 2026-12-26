@@ -152,6 +152,13 @@ fn sparse_stairs_and_fences_pay_per_cell() {
         assert_eq!(charge(&unused), plain);
         let single = charge(&sparse);
         assert!(single > plain);
+        let ceiling = charge(&uniform(model));
+        let reserve = |available| {
+            bounds.within_credit(&sparse, assets, NetworkIdMode::Sequential, &[], available)
+        };
+        assert_eq!(reserve(ceiling), ceiling);
+        assert_eq!(reserve(ceiling - 1), single);
+        assert_eq!(reserve(single - 1), single);
         assert_eq!(
             (single - plain) * world::BLOCKS_PER_SUB_CHUNK as u64,
             charge(&uniform(model)) - plain

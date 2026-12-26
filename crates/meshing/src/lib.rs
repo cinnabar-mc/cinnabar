@@ -41,6 +41,7 @@ pub use chunk::build::{
     MeshOptions, mesh_sub_chunk, mesh_sub_chunk_in_neighbourhood,
     mesh_sub_chunk_in_neighbourhood_with_lighting, mesh_sub_chunk_in_neighbourhood_with_options,
     mesh_sub_chunk_in_neighbourhood_with_scratch, mesh_sub_chunk_with_lighting,
+    mesh_with_lazy_tint,
 };
 pub use classifier::BlockClassifier;
 pub use cloud::{

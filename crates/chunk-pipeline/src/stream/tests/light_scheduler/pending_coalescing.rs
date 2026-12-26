@@ -198,7 +198,7 @@ fn unchanged_exclusion_completions_preserve_incremental_light_input() {
             let solved = completion.result.as_ref().unwrap();
             assert!(!solved.light_levels_changed);
             assert!(!solved.direct_sky_changed);
-            assert_eq!(solved.changed_faces, [false; 6]);
+            assert_eq!(solved.boundary.changed, [false; 6]);
             stream.accept_light_completion(completion);
             assert_eq!(
                 stream.stats.noop_light_jobs,

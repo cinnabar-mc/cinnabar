@@ -16,6 +16,8 @@ pub(super) struct EffectMembers {
     pub tridents: BTreeSet<u64>,
     pub crystals: BTreeSet<u64>,
     pub dragons: BTreeSet<u64>,
+    pub clouds: BTreeSet<u64>,
+    pub dragon_fireballs: BTreeSet<u64>,
     pub paintings: BTreeSet<u64>,
     /// Mobs and players the server lists visible status effects on.
     pub mob_effects: BTreeSet<u64>,
@@ -74,6 +76,16 @@ impl EffectMembers {
             class == NativeEntityClass::EnderDragon,
         );
         set(
+            &mut self.clouds,
+            runtime,
+            class == NativeEntityClass::AreaEffectCloud,
+        );
+        set(
+            &mut self.dragon_fireballs,
+            runtime,
+            class == NativeEntityClass::DragonFireball,
+        );
+        set(
             &mut self.ropes,
             runtime,
             class == NativeEntityClass::FishingHook
@@ -112,6 +124,8 @@ impl EffectMembers {
         self.tridents.remove(&runtime);
         self.crystals.remove(&runtime);
         self.dragons.remove(&runtime);
+        self.clouds.remove(&runtime);
+        self.dragon_fireballs.remove(&runtime);
         self.paintings.remove(&runtime);
         self.mob_effects.remove(&runtime);
         self.collidable.remove(runtime);

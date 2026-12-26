@@ -1,15 +1,15 @@
 use super::super::*;
 use std::sync::Weak;
 
-/// Identities of valid prior outputs proven exactly equal during worker finalization.
+/// Identities of the outputs the worker compared against.
 /// Weak handles prevent identity reuse without keeping the old payloads alive.
 #[derive(Debug)]
-pub(in crate::stream) struct EqualLightPrior {
+pub(in crate::stream) struct LightPriorIdentity {
     light: Weak<SubChunkLight>,
     direct: Weak<DirectSkyMask>,
 }
 
-impl EqualLightPrior {
+impl LightPriorIdentity {
     /// Records identities without retaining retired light or provenance payloads.
     pub(super) fn new(light: &Arc<SubChunkLight>, direct: &StoredDirectSky) -> Self {
         Self {
@@ -18,7 +18,7 @@ impl EqualLightPrior {
         }
     }
 
-    /// Reuses equality only while both immutable snapshots and valid provenance still match.
+    /// Reuses the comparison only while both immutable snapshots and valid provenance still match.
     pub(in crate::stream) fn matches(
         &self,
         light: Option<&Arc<SubChunkLight>>,

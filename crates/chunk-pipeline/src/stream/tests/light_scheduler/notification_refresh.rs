@@ -201,7 +201,7 @@ fn notified_mesh_retains_retry_history_until_queued_work_is_cleared() {
     meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
     stream.budget.poll_deadline = Some(Instant::now());
     let mut budget = MAX_PENDING_SCHEDULER_SCANS_PER_POLL;
-    stream.promote_mesh_dependency_wakeups(after, &HashSet::new(), None, &mut budget);
+    let _ = stream.promote_mesh_dependency_wakeups(after, &HashSet::new(), None, &mut budget);
     assert_eq!(meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get), 1);
     assert!(!stream.mesh.mesh_jobs.has_dependency_notification(
         RESIDENT_MESH_LANE,
@@ -495,5 +495,17 @@ fn queue_mesh(stream: &mut WorldStream, view: SchedulerView, key: SubChunkKey, r
         lane.ready.push(candidate);
     } else {
         lane.deferred.push(candidate);
+    }
+}
+
+#[test]
+fn wakeups_keep_first_arrival_order_across_duplicates_and_drains() {
+    let mut refresh = scheduler::SchedulerRefresh::<2>::default();
+    let keys = [7, 1, 5].map(|x| SubChunkKey::new(1, x, 0, 0));
+    for _ in 0..2 {
+        for index in [0, 1, 0, 2, 1] {
+            refresh.requeue_woken(keys[index]);
+        }
+        assert_eq!(refresh.take_woken(), keys);
     }
 }

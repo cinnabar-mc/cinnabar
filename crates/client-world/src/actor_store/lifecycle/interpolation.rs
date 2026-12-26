@@ -12,6 +12,25 @@ struct HeldLookups<'a> {
     attack: Option<&'a protocol::ItemAttackTiming>,
 }
 
+impl LocalHands {
+    /// Slot changes clear the cache. A registry replacement invalidates unchanged IDs too.
+    fn slot_items(
+        &mut self,
+        items: &crate::item::ItemStateStore,
+    ) -> std::sync::Arc<actor_animation::SlotItems> {
+        use std::sync::Arc;
+        let registry = items.presentation_generation();
+        if let Some((generation, slots)) = &self.local_slot_items
+            && Arc::ptr_eq(generation, registry)
+        {
+            return Arc::clone(slots);
+        }
+        let slots = Arc::new(slot_items(items, &self.local_slot_ids));
+        self.local_slot_items = Some((Arc::clone(registry), Arc::clone(&slots)));
+        slots
+    }
+}
+
 impl ActorStore {
     /// Local torso and leg ticks follow this simulation identity rather than the remote actor clock.
     pub(crate) fn set_local_motion_authority(
@@ -239,11 +258,7 @@ impl ActorStore {
             let air_block_network_id = self.facts.air_block_network_id;
             let local_hands = self.hands.local_hands.clone();
             let local_equipment_count = self.hands.local_equipment_count;
-            let slot_items = slot_items(&self.items, &self.hands.local_slot_ids);
-            if *self.hands.local_slot_items != slot_items {
-                self.hands.local_slot_items = std::sync::Arc::new(slot_items);
-            }
-            let local_slot_items = std::sync::Arc::clone(&self.hands.local_slot_items);
+            let local_slot_items = self.hands.slot_items(&self.items);
             let local_held_network_ids = self.hands.local_held_network_ids;
             let local_item_use = self.hands.local_item_use;
             let local_main_metadata = self.hands.local_main_metadata;
@@ -555,6 +570,17 @@ fn rider_contexts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unchanged_slots_reuse_resolved_names_until_the_registry_changes() {
+        let mut store = ActorStore::new(1, 0);
+        let first = store.hands.slot_items(&store.items);
+        let again = store.hands.slot_items(&store.items);
+        assert!(std::sync::Arc::ptr_eq(&first, &again));
+        store.items.clear();
+        let replaced = store.hands.slot_items(&store.items);
+        assert!(!std::sync::Arc::ptr_eq(&first, &replaced));
+    }
+
     #[test]
     fn review_riding_contexts_visit_each_link_once_and_retain_missing_riders() {
         let visits = std::cell::Cell::new(0);

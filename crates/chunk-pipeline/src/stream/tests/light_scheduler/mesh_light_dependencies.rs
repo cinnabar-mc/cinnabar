@@ -573,3 +573,54 @@ fn profiling_light_fanout_does_not_rescan_pending_halos() {
     stream.accept_light_completion(completion);
     assert!(stream.mesh.wait_profile.as_ref().unwrap().ready(center));
 }
+
+#[test]
+fn light_batch_unions_overlapping_heights_and_preserves_urgency() {
+    let mut stream = lit_stream(0);
+    let mut batch = dirty::LightFanout::default();
+    let upper = SubChunkKey::new(0, 4, 1, 6);
+    let lower = SubChunkKey { y: 0, ..upper };
+    for key in [upper, lower] {
+        stream
+            .authority
+            .commit_sub_chunk(key, super::uniform_sub_chunk(1))
+            .unwrap();
+        stream.residency.resident.insert(key);
+    }
+    batch.add(&mut stream, upper, dirty::test_face_mask([true; 6]), false);
+    batch.add(&mut stream, lower, 1 << 13, true);
+    assert!(stream.mesh.mesh_jobs.pending.is_empty());
+    batch.flush(&mut stream, Instant::now(), true);
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), 2);
+    assert!(stream.mesh.mesh_jobs.pending[&lower].urgent);
+    assert!(!stream.mesh.mesh_jobs.pending[&upper].urgent);
+}
+
+/// A settled but unchanged light batch offers each deferred mesh in first-arrival order.
+#[test]
+fn overlapping_light_notifications_preserve_source_order() {
+    let mut stream = lit_stream(1);
+    let view = stream.scheduler_view([8.0; 3]);
+    stream
+        .mesh
+        .mesh_jobs
+        .refresh
+        .refresh(view, &mut stream.mesh.mesh_jobs.lanes, None, |_, _| true);
+    let mut batch = dirty::LightFanout::default();
+    let mut expected = Vec::new();
+    let mut seen = BTreeSet::new();
+    let now = Instant::now();
+    for y in [1, 0, -2] {
+        let source = SubChunkKey::new(1, 0, y, 0);
+        batch.add(&mut stream, source, 0, false);
+        for target in source.mesh_neighbourhood_dependents() {
+            if seen.insert(target) {
+                stream.mark_dirty_exact(target, now);
+                expected.push(target);
+            }
+        }
+    }
+    let _ = stream.mesh.mesh_jobs.refresh.take_woken();
+    batch.flush(&mut stream, now, true);
+    assert_eq!(stream.mesh.mesh_jobs.refresh.take_woken(), expected);
+}

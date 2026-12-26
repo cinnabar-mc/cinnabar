@@ -29,10 +29,10 @@ fn relight_one(stream: &mut WorldStream, key: SubChunkKey, context: &str) -> boo
             [whole.light_levels_changed, whole.direct_sky_changed],
             "{context}"
         );
-        assert_eq!(solved.changed_faces, whole.changed_faces, "{context}");
+        assert_eq!(solved.boundary, whole.boundary, "{context}");
         assert_eq!(
-            solved.equal_prior.is_some(),
-            whole.equal_prior.is_some(),
+            solved.boundary_prior.is_some(),
+            whole.boundary_prior.is_some(),
             "{context}"
         );
     }

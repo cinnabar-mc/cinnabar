@@ -21,7 +21,7 @@ pub(super) enum GraphChange {
     /// The key joined the graph, or its matrix gained connections.
     Opened(SubChunkKey),
     /// A matrix lost connections, so reachability can only have shrunk.
-    Narrowed,
+    Narrowed(SubChunkKey),
     /// The key left the graph, from this cell when it occupied one.
     Removed(SubChunkKey, Option<u32>),
     /// An overflow key moved into its emptied home cell.
@@ -51,7 +51,7 @@ impl ChangeJournal {
 }
 
 #[derive(Clone, Copy)]
-struct Cell {
+pub(super) struct Cell {
     key: SubChunkKey,
     bits: u64, // `PRESENT` plus the connectivity matrix.
 }
@@ -120,7 +120,69 @@ impl Default for ConnectivityGrid {
     }
 }
 
+/// Final home cells and overflow entries since the last accepted worker request.
+pub(super) enum GridUpdate {
+    Reset(Box<ConnectivityGrid>),
+    Delta {
+        changes: Vec<(SubChunkKey, Cell, Option<FaceConnectivity>)>,
+        end: usize,
+        len: usize,
+    },
+}
+
+impl GridUpdate {
+    /// Mirrors the owner's exact slot choices, even when retain promoted a colliding key.
+    pub(super) fn apply(self, replica: &mut ConnectivityGrid) {
+        match self {
+            Self::Reset(grid) => *replica = *grid,
+            Self::Delta { changes, end, len } => {
+                for (key, cell, overflow) in changes {
+                    let index = replica.index(key);
+                    replica.cells[index] = cell;
+                    if let Some(value) = overflow {
+                        replica.overflow.insert(key, value);
+                        replica.overflow_homes.insert((index, key));
+                    } else if !replica.overflow.is_empty() {
+                        replica.remove_overflow(&key);
+                    }
+                }
+                replica.len = len;
+                replica.journal.changes.clear();
+                replica.journal.start = end;
+            }
+        }
+    }
+}
+
 impl ConnectivityGrid {
+    /// A layout change or a reader behind the journal needs a new baseline.
+    pub(super) fn worker_update(&self, previous: Option<(u64, u64, usize)>) -> GridUpdate {
+        let Some((_, _, offset)) = previous.filter(|&(id, epoch, offset)| {
+            id == self.identity && epoch == self.epoch && self.retains_changes(offset)
+        }) else {
+            return GridUpdate::Reset(Box::new(self.clone()));
+        };
+        let changes = self
+            .changes_since(offset)
+            .map(|change| {
+                let &(GraphChange::Opened(key)
+                | GraphChange::Narrowed(key)
+                | GraphChange::Removed(key, _)
+                | GraphChange::Promoted(key, _)) = change;
+                (
+                    key,
+                    self.cells[self.index(key)],
+                    self.overflow.get(&key).copied(),
+                )
+            })
+            .collect();
+        GridUpdate::Delta {
+            changes,
+            end: self.journal.end(),
+            len: self.len,
+        }
+    }
+
     /// Identifies this graph, its slot layout and the retained change history.
     pub(super) fn checkpoint(&self) -> (u64, u64, usize) {
         (self.identity, self.epoch, self.journal.end())
@@ -251,7 +313,7 @@ impl ConnectivityGrid {
             Some(previous) => {
                 let (old, new) = (previous.bits(), value.bits());
                 if old & !new != 0 {
-                    self.journal.record(GraphChange::Narrowed);
+                    self.journal.record(GraphChange::Narrowed(key));
                 }
                 if new & !old != 0 {
                     self.journal.record(GraphChange::Opened(key));
@@ -524,6 +586,44 @@ pub(super) fn cell_index(xz_bits: u32, y_bits: u32, key: SubChunkKey) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replica_tracks_narrowing_overflow_promotion_and_journal_loss() {
+        let mut grid = ConnectivityGrid::default();
+        let mut replica = ConnectivityGrid::default();
+        let home = SubChunkKey::new(1, 0, 0, 0);
+        let alias = SubChunkKey {
+            x: 1 << INITIAL_XZ_BITS,
+            ..home
+        };
+        grid.insert(home, FaceConnectivity::all());
+        grid.insert(alias, FaceConnectivity::all());
+        grid.worker_update(None).apply(&mut replica);
+        grid.insert(alias, FaceConnectivity::none());
+        grid.remove(&home);
+        let update = grid.worker_update(Some(replica.checkpoint()));
+        assert!(matches!(&update, GridUpdate::Delta { changes, .. } if changes.len() == 3));
+        update.apply(&mut replica);
+        assert_eq!(grid.checkpoint(), replica.checkpoint());
+        assert_eq!(replica.get(&alias), Some(FaceConnectivity::none()));
+        assert!(!replica.contains_key(&home));
+        assert_home_index(&replica);
+        assert!(
+            matches!(grid.worker_update(Some(replica.checkpoint())), GridUpdate::Delta { changes, .. } if changes.is_empty())
+        );
+        for _ in 0..=MAX_CHANGES {
+            grid.insert(home, FaceConnectivity::all());
+            grid.remove(&home);
+        }
+        assert!(matches!(
+            grid.worker_update(Some(replica.checkpoint())),
+            GridUpdate::Reset(_)
+        ));
+        ConnectivityGrid::default()
+            .worker_update(Some(replica.checkpoint()))
+            .apply(&mut replica);
+        assert_eq!(replica.cell_count(), 0);
+    }
 
     /// A wrapped plane includes its overflow occupants and excludes its toroidal aliases.
     #[test]

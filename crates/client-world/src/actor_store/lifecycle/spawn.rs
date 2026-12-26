@@ -47,6 +47,9 @@ impl ActorStore {
         actor.interaction_traits = interaction_traits;
         self.bind_actor_seat(&actor);
         self.effect_members.update(&mut actor);
+        if let ActorKind::Player { uuid, .. } = &actor.kind {
+            self.roster.ready_appearances.changed(*uuid);
+        }
         self.actors.insert(runtime_id, actor);
         self.queue_rocket_launch_audio(runtime_id);
         if self.remote_state_excluded_runtime_id == Some(runtime_id) {

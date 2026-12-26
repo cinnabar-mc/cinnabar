@@ -403,8 +403,8 @@ pub(in crate::stream) struct SolvedLightJob {
     pub(in crate::stream) used_uniform_fast_path: bool,
     pub(in crate::stream) light_levels_changed: bool,
     pub(in crate::stream) direct_sky_changed: bool,
-    pub(in crate::stream) changed_faces: [bool; 6],
-    pub(in crate::stream) equal_prior: Option<super::equality::EqualLightPrior>,
+    pub(in crate::stream) boundary: super::LightBoundary,
+    pub(in crate::stream) boundary_prior: Option<super::equality::LightPriorIdentity>,
 }
 
 pub(in crate::stream) struct PreparedLightJob {
@@ -703,7 +703,7 @@ fn failed_light_batch(
         .collect()
 }
 
-/// Classifies solved output and retains equality evidence only for valid unchanged snapshots.
+/// Classifies solved output and retains the identities used for the boundary comparison.
 pub(in crate::stream) fn finish_solved_light_job(
     target: LightBatchTarget,
     replacement: SubChunkLight,
@@ -718,30 +718,24 @@ pub(in crate::stream) fn finish_solved_light_job(
         .old_direct
         .as_ref()
         .is_none_or(|previous| previous.mask.as_ref() != direct_sky.as_ref());
-    let equal_prior = (!light_levels_changed && !direct_sky_changed).then(|| {
-        super::equality::EqualLightPrior::new(
-            target.old_light.as_ref().expect("equal light has a prior"),
+    let boundary_prior = target
+        .old_light
+        .as_ref()
+        .zip(target.old_direct.as_ref())
+        .map(|(light, direct)| super::equality::LightPriorIdentity::new(light, direct));
+    let boundary = if !light_levels_changed && !direct_sky_changed {
+        super::LightBoundary::UNCHANGED
+    } else {
+        super::LightBoundary::compare(
+            target.old_light.as_deref(),
+            &replacement,
             target
                 .old_direct
                 .as_ref()
-                .expect("equal provenance has a valid prior"),
+                .map(|direct| direct.mask.as_ref()),
+            direct_sky.as_ref(),
+            light_levels_changed,
         )
-    });
-    let changed_faces = if equal_prior.is_some() {
-        [false; 6]
-    } else {
-        std::array::from_fn(|index| {
-            light_face_changed(
-                target.old_light.as_deref(),
-                &replacement,
-                target
-                    .old_direct
-                    .as_ref()
-                    .map(|direct| direct.mask.as_ref()),
-                direct_sky.as_ref(),
-                LIGHT_NEIGHBOUR_OFFSETS[index],
-            )
-        })
     };
     SolvedLightJob {
         replacement,
@@ -749,8 +743,8 @@ pub(in crate::stream) fn finish_solved_light_job(
         used_uniform_fast_path,
         light_levels_changed,
         direct_sky_changed,
-        changed_faces,
-        equal_prior,
+        boundary,
+        boundary_prior,
     }
 }
 

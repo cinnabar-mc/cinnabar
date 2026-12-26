@@ -17,6 +17,7 @@ fn corridor(length: i32) -> ConnectivityGrid {
 /// Holds the worker's reply until the test has made its intervening world changes.
 struct Controlled {
     rebuild: CaveVisibilityRebuild,
+    replica: ConnectivityGrid,
     requests: Receiver<Job>,
     replies: SyncSender<Completed>,
     scratch: CaveVisibilityScratch,
@@ -36,12 +37,14 @@ impl Controlled {
         Self {
             rebuild: CaveVisibilityRebuild {
                 worker: Some(Worker {
+                    checkpoint: None,
                     jobs,
                     done: Mutex::new(done),
                 }),
                 cells_per_inline_exit: usize::MAX,
                 ..Default::default()
             },
+            replica: ConnectivityGrid::default(),
             requests,
             replies,
             scratch: CaveVisibilityScratch::default(),
@@ -99,12 +102,12 @@ impl Controlled {
     }
 
     /// Computes exactly the captured snapshot, not the subsequently edited live graph.
-    fn finish(&self) {
+    fn finish(&mut self) {
         let job = self
             .requests
             .try_recv()
             .expect("a full search was requested");
-        assert!(self.replies.send(job.run()).is_ok());
+        assert!(self.replies.send(job.run(&mut self.replica)).is_ok());
     }
 
     /// Whether the app would draw `section`.

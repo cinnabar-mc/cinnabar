@@ -87,12 +87,25 @@ fn light_neutral_summary_of_a_replaced_section_relights() {
 fn identical_resend_reuses_blocks_without_new_decode_work() {
     let (mut stream, key) = settled_column(7);
     let resident = stream.authority.terrain().sub_chunk(key).unwrap();
+    let air_revision = stream.residency.known_air.membership_revision();
+    assert!(
+        stream
+            .residency
+            .known_air
+            .column(key.chunk())
+            .next()
+            .is_some()
+    );
     let before = stream.stats();
     stream
         .submit(2, inline_block_entity_event(1, 7, Vec::new()))
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     let after = stream.stats();
+    assert_eq!(
+        stream.residency.known_air.membership_revision(),
+        air_revision
+    );
     assert_eq!(
         after.publication_stages.inline_sections_decoded,
         before.publication_stages.inline_sections_decoded

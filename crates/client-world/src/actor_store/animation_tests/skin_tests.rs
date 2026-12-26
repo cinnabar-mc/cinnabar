@@ -498,3 +498,25 @@ fn model_installed_between_ticks_advances_the_drawn_rig_generation() {
     // Cached pose conversions key on this; reused pose buffers must not keep the old skeleton.
     assert_ne!(rig.reset_generation, generation);
 }
+
+#[test]
+fn idle_frames_skip_published_players_and_one_replacement_waits_for_its_tick() {
+    let mut store = player_store();
+    for id in 1..=4 {
+        add_player(&mut store, id, ready_standard_skin(id));
+    }
+    store.prepare_appearances(false);
+    let visits = store.roster.ready_appearances.visits;
+    assert_eq!(visits, 4);
+    for _ in 0..8 {
+        store.prepare_appearances(false);
+    }
+    assert_eq!(store.roster.ready_appearances.visits, visits);
+    let replacement = ready_standard_skin(8);
+    store.apply_skin_update([2; 16], replacement.clone());
+    store.prepare_appearances(false);
+    assert_ne!(store.player_profile(2).unwrap().skin, replacement);
+    store.prepare_appearances(true);
+    assert_eq!(store.player_profile(2).unwrap().skin, replacement);
+    assert_eq!(store.roster.ready_appearances.visits, visits + 2);
+}
