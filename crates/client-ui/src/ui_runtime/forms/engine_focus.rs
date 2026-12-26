@@ -17,6 +17,14 @@ pub(crate) fn is_action_menu(model: &ServerFormModel) -> bool {
     )
 }
 
+/// A partially visible button can take focus while its entrance is playing.
+fn visible(region: &HitRegion) -> bool {
+    let clip = region.clip;
+    let area =
+        json_ui::region_rect(region).intersect(json_ui::Rect::new(clip.x, clip.y, clip.w, clip.h));
+    area.w > 0.0 && area.h > 0.0
+}
+
 /// Follows pointer focus and uses retained focus for the highlight off interactive controls.
 pub(super) fn follow_hover(
     view: &mut ViewState,
@@ -33,14 +41,19 @@ pub(super) fn follow_hover(
             && !hovered_control
                 .is_some_and(|region| region.takes_focus() || region.widget.hover_without_focus));
     let focused = view.focused.as_deref();
+    let needs_default = action_menu
+        && focused.is_none_or(|key| {
+            !hits
+                .iter()
+                .any(|r| r.key == key && r.takes_focus() && visible(r))
+        });
     let target = if let Some(region) =
         hovered_control.filter(|region| follow_pointer && region.takes_focus())
     {
         Some(region.key.as_str())
-    } else if action_menu
-        && focused.is_none_or(|key| !hits.iter().any(|r| r.key == key && r.takes_focus()))
-    {
-        json_ui::default_focus(hits, screen(hits).w).map(|region| region.key.as_str())
+    } else if needs_default {
+        json_ui::default_focus_where(hits, screen(hits).w, visible)
+            .map(|region| region.key.as_str())
     } else {
         focused
     };
@@ -48,6 +61,9 @@ pub(super) fn follow_hover(
     if changed {
         let target = target.map(str::to_owned);
         json_ui::set_focus(view, hits, target);
+        if needs_default {
+            view.focus_memory.held = None;
+        }
     }
     if use_focus && view.focused.is_some() {
         view.hovered.clone_from(&view.focused);

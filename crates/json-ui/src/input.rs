@@ -22,7 +22,8 @@ pub use mapping::{
     InputComponent, InputMode, InputModeCondition, Mapping, MappingScope, MappingType,
 };
 pub use navigate::{
-    FocusMove, controller_direction_claimed, default_focus, navigate, next_in_order, set_focus,
+    FocusMove, controller_direction_claimed, default_focus, default_focus_where, navigate,
+    next_in_order, set_focus,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

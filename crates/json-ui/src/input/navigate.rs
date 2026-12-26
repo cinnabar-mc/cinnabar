@@ -27,7 +27,17 @@ pub enum FocusMove {
 /// The default focus: highest `default_focus_precedence` (never below zero),
 /// ties to the first in reading order.
 pub fn default_focus(regions: &[HitRegion], screen_width: f64) -> Option<&HitRegion> {
-    let candidates = focus_order(regions);
+    default_focus_where(regions, screen_width, |_| true)
+}
+
+/// Chooses default focus among the eligible controls in the active modal.
+pub fn default_focus_where(
+    regions: &[HitRegion],
+    screen_width: f64,
+    eligible: impl Fn(&HitRegion) -> bool,
+) -> Option<&HitRegion> {
+    let mut candidates = focus_order(regions);
+    candidates.retain(|region| eligible(region));
     let precedence = |region: &HitRegion| region.focus.as_ref().map_or(0, |f| f.precedence);
     let best = candidates.iter().map(|r| precedence(r)).fold(0, i32::max);
     candidates

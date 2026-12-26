@@ -312,6 +312,163 @@ fn idle_touch_action_menu_does_not_highlight_after_input_dispatch() {
 }
 
 #[test]
+fn action_menu_clipped_default_cannot_submit_until_visible() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let mut presentation = restyled_highlight_presentation(|pack| {
+        let mut menu = pack["main_screen_content"].take();
+        menu["offset"] = json!("@server_form.entrance");
+        menu["controls"][1]["second@server_form.focus_button"]["focus_enabled"] = json!(false);
+        pack["main_screen_content"] = json!({
+            "type": "panel", "size": [200, 60], "clips_children": true,
+            "controls": [{"menu": menu}]
+        });
+        pack["entrance"] = json!({
+            "anim_type": "offset", "from": [-300, 0], "to": [0, 0], "duration": 1
+        });
+        pack["focus_button"]["button_mappings"] = json!([{
+            "from_button_id": "button.menu_ok",
+            "to_button_id": "button.form_button_click",
+            "mapping_type": "focused"
+        }]);
+    });
+    let cursor = UiPoint::new(1.0, 1.0).unwrap();
+    presentation.set_form_pointer(Some(cursor));
+    let identity = runtime.server_forms().active().unwrap().identity;
+    for (now, visible) in [(0.0, false), (1.1, true)] {
+        presentation.set_menu_seconds(now);
+        let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+        let frame = presentation.form_engine_frame(identity).unwrap();
+        let first = frame.hits.iter().find(|hit| hit.name == "first").unwrap();
+        assert_eq!(first.rect.x + first.rect.w > first.clip.x, visible);
+        assert_eq!(
+            pack_harness::drawn_texts(&nodes).contains(&"First highlighted".to_owned()),
+            visible
+        );
+        drive(
+            &mut runtime,
+            frame,
+            EngineInput {
+                cursor: Some(cursor),
+                keys: &[],
+                pointer: PointerButtons::default(),
+                touch: false,
+                pointer_edges: Vec::new(),
+                wheel: Vec::new(),
+                typed: vec![(KeyboardKey::Enter, None, false)],
+                press_shortcuts: Vec::new(),
+                menu_cancel: None,
+                now,
+                animator: presentation.form_animator(),
+            },
+        );
+        let mut sent = Vec::new();
+        super::super::super::flush_form_response(
+            &mut runtime,
+            |_| false,
+            |packet| {
+                sent.push(packet);
+                Ok(())
+            },
+        )
+        .unwrap();
+        if visible {
+            assert_eq!(
+                sent,
+                [protocol::modal_form_submit_response(
+                    identity.form_id,
+                    protocol::ModalFormResponseSelection::ButtonIndex(0),
+                )]
+            );
+        } else {
+            assert!(sent.is_empty(), "Enter submitted the fully clipped button");
+            assert!(runtime.server_forms().active().is_some());
+        }
+    }
+}
+
+#[test]
+fn action_menu_replaces_a_clipped_default_with_a_visible_button() {
+    let mut player = player_state::PlayerState::new(1);
+    let runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let mut presentation = highlight_presentation();
+    pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    let mut hits = presentation
+        .form_engine_frame(identity)
+        .unwrap()
+        .hits
+        .to_vec();
+    let mut view = ViewState::default();
+    initial_menu_view(&mut view, &hits, None, 0.0);
+    let first = hits.iter_mut().find(|hit| hit.name == "first").unwrap();
+    assert_eq!(view.focused.as_ref(), Some(&first.key));
+    first.rect.x = first.clip.x - first.rect.w;
+    view.hovered = None;
+    assert!(engine_focus::follow_hover(&mut view, &hits, true, true));
+    let second = hits.iter().find(|hit| hit.name == "second").unwrap();
+    assert_eq!(view.focused.as_ref(), Some(&second.key));
+    assert_eq!(view.hovered.as_ref(), Some(&second.key));
+    assert!(view.focus_memory.held.is_none());
+}
+
+#[test]
+fn action_menu_clears_mouse_highlight_when_touch_taps_blank_space() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let mut presentation = highlight_presentation();
+    let cursor = UiPoint::new(1.0, 1.0).unwrap();
+    presentation.set_form_pointer(Some(cursor));
+    let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
+        pack_harness::drawn_texts(&pack_harness::render(
+            presentation,
+            runtime,
+            [1280, 720],
+            1.0,
+        ))
+    };
+    let identity = runtime.server_forms().active().unwrap().identity;
+    assert_eq!(
+        draw(&mut presentation, &runtime),
+        ["First highlighted", "Rest"]
+    );
+    let frame = presentation.form_engine_frame(identity).unwrap().clone();
+    assert!(hit_test(&frame.hits, frame.to_virtual(cursor)).is_none());
+    let step = |runtime: &mut UiRuntime, now, touch, pointer_edges| {
+        drive(
+            runtime,
+            &frame,
+            EngineInput {
+                cursor: Some(cursor),
+                keys: &[],
+                pointer: PointerButtons::default(),
+                touch,
+                pointer_edges,
+                wheel: Vec::new(),
+                typed: Vec::new(),
+                press_shortcuts: Vec::new(),
+                menu_cancel: None,
+                now,
+                animator: None,
+            },
+        )
+    };
+    step(&mut runtime, 0.0, false, vec![]);
+    assert!(runtime.server_forms().engine().view.focused.is_some());
+    runtime.set_input_mode(semantic_input::InputMode::Touch);
+    assert!(step(&mut runtime, 0.1, true, vec![true, false]));
+    assert_eq!(draw(&mut presentation, &runtime), ["Rest", "Rest"]);
+    assert!(runtime.server_forms().engine().view.focused.is_none());
+    assert_eq!(runtime.server_forms().active().unwrap().identity, identity);
+    runtime.set_input_mode(semantic_input::InputMode::KeyboardMouse);
+    assert!(step(&mut runtime, 0.2, false, vec![]));
+    assert_eq!(
+        draw(&mut presentation, &runtime),
+        ["First highlighted", "Rest"]
+    );
+}
+
+#[test]
 fn action_menu_highlight_uses_animated_hit_positions_on_first_paint() {
     let mut player = player_state::PlayerState::new(1);
     let runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);

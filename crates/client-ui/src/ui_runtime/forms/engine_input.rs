@@ -132,11 +132,15 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
             })
     });
     let frame = survivors.as_ref().unwrap_or(frame);
-    let action_menu = !input.touch
-        && engine_mode(runtime.input_mode()) != InputMode::Touch
-        && engine_focus::is_action_menu(&entry.model);
+    let menu_mode = engine_focus::is_action_menu(&entry.model).then(|| {
+        if input.touch {
+            InputMode::Touch
+        } else {
+            engine_mode(runtime.input_mode())
+        }
+    });
     let engine = runtime.server_forms_mut().engine_mut();
-    let dispatched = dispatch_frame(engine, frame, input, action_menu);
+    let dispatched = dispatch_frame(engine, frame, input, menu_mode);
     let Some(entry) = runtime
         .server_forms()
         .active()
@@ -184,7 +188,7 @@ pub fn dispatch(
     frame: &EngineFrame,
     input: EngineInput<'_>,
 ) -> DispatchedInput {
-    dispatch_frame(engine, frame, input, false)
+    dispatch_frame(engine, frame, input, None)
 }
 
 /// Routes input, letting a newly opened action menu establish focus before the first key press.
@@ -192,7 +196,7 @@ fn dispatch_frame(
     engine: &mut FormEngineState,
     frame: &EngineFrame,
     mut input: EngineInput<'_>,
-    action_menu: bool,
+    menu_mode: Option<InputMode>,
 ) -> DispatchedInput {
     let point = input.cursor.map(|cursor| frame.to_virtual(cursor));
     let control = is_chat_edit_shortcut(input.keys);
@@ -229,12 +233,17 @@ fn dispatch_frame(
         .pointer(&frame.hits, &mut engine.view, pointer);
     changed |= pointed.pointer_changed;
     events.extend(pointed.events);
-    changed |= engine_focus::follow_hover(
-        &mut engine.view,
-        &frame.hits,
-        engine.keyboard_hover.is_none(),
-        action_menu,
-    );
+    if menu_mode == Some(InputMode::Touch) {
+        changed |= engine.view.focused.take().is_some();
+        changed |= engine.view.focus_memory.held.take().is_some();
+    } else {
+        changed |= engine_focus::follow_hover(
+            &mut engine.view,
+            &frame.hits,
+            engine.keyboard_hover.is_none(),
+            menu_mode.is_some(),
+        );
+    }
     changed |= engine.view.hovered != hovered;
     changed |= engine_scroll::step(engine, frame);
     let edges = if input.pointer_edges.is_empty() {

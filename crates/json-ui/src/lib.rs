@@ -96,8 +96,8 @@ pub use input::{
 };
 pub use input::{
     CustomRoute, FOCUS_OVERRIDE_STOP, FocusContainer, FocusDirection, FocusMeta, FocusMove,
-    NavigationMode, controller_direction_claimed, default_focus, navigate, next_in_order,
-    set_focus,
+    NavigationMode, controller_direction_claimed, default_focus, default_focus_where, navigate,
+    next_in_order, set_focus,
 };
 pub use label::{LabelShape, TextOptions};
 pub use layout::{
