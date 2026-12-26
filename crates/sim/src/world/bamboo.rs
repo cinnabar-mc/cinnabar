@@ -25,6 +25,7 @@ impl CollisionRegistry {
             return false;
         };
         block.random_offset = Some((component, component.offset([0; 3])));
+        self.has_shape_offsets = true;
         true
     }
 
@@ -41,6 +42,7 @@ impl CollisionRegistry {
             return false;
         };
         block.random_offset = Some((component, [0.0; 3]));
+        self.has_shape_offsets = true;
         for shape in block
             .shapes
             .iter()

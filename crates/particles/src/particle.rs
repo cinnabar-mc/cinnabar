@@ -6,7 +6,7 @@ use super::{
     def::{Curve, CurveKind, Motion},
     emitter::{Emitter, EventSource, Outputs, transform},
     molang::{Program, Queries, Rng, V_PARTICLE_AGE},
-    world::{Fluid, ParticleWorld},
+    world::{CollisionBoxes, Fluid, ParticleWorld},
 };
 
 pub struct Particle {
@@ -220,7 +220,7 @@ fn resolve_collision(
     radius: f32,
     restitution: f32,
     world: &dyn ParticleWorld,
-    boxes: &mut Vec<[f32; 6]>,
+    boxes: &mut CollisionBoxes<'_>,
 ) -> Option<f32> {
     boxes.clear();
     let end = exact(particle.pos, particle.remainder);
@@ -228,43 +228,52 @@ fn resolve_collision(
     // Round outward so that a box the particle only just reaches is not left out.
     let min = std::array::from_fn(|i| ((start[i].min(end[i]) - reach) as f32).next_down());
     let max = std::array::from_fn(|i| ((start[i].max(end[i]) + reach) as f32).next_up());
-    world.solid_boxes(min, max, boxes);
-    let inside = |b: &[f32; 6]| (0..3).all(|axis| overlaps(b, axis, start, radius));
-    if boxes.is_empty() || boxes.iter().any(inside) {
+    world.sweep_boxes(min, max, boxes);
+    let boxes = boxes.as_slice();
+    if boxes.is_empty() {
         return None;
     }
     let mut current = start;
     let mut impact: Option<f32> = None;
-    for axis in [1usize, 0, 2] {
-        let mut candidate = current;
-        candidate[axis] = end[axis];
-        let mut limit = candidate[axis];
-        for b in boxes.iter() {
-            let across = (0..3)
-                .filter(|&j| j != axis)
-                .all(|j| overlaps(b, j, candidate, radius));
-            if !across {
+    for [axis, u, v] in [[1, 0, 2], [0, 1, 2], [2, 0, 1]] {
+        let target = end[axis];
+        if axis != 1 && target == start[axis] {
+            current[axis] = target;
+            continue;
+        }
+        let mut limit = target;
+        for b in boxes {
+            if !overlaps(b, u, current, radius) || !overlaps(b, v, current, radius) {
                 continue;
             }
             let [near, far] = contacts(b, axis, radius);
-            if end[axis] > start[axis] {
-                if near < limit && near >= current[axis] - CONTACT_EPSILON {
+            // The first pass still has the complete starting position. Reject containment
+            // before committing any of the candidate floor contacts.
+            if axis == 1
+                && start[axis] > near + CONTACT_EPSILON
+                && start[axis] < far - CONTACT_EPSILON
+            {
+                return None;
+            }
+            if target > start[axis] {
+                if near < limit && near >= start[axis] - CONTACT_EPSILON {
                     limit = near;
                 }
-            } else if end[axis] < start[axis]
-                && far > limit
-                && far <= current[axis] + CONTACT_EPSILON
-            {
+            } else if target < start[axis] && far > limit && far <= start[axis] + CONTACT_EPSILON {
                 limit = far;
             }
         }
-        if limit != candidate[axis] {
-            candidate[axis] = limit;
+        current[axis] = limit;
+        if limit != target {
             let speed = particle.vel[axis].abs();
             impact = Some(impact.map_or(speed, |best| best.max(speed)));
             particle.vel[axis] = -particle.vel[axis] * restitution;
+            // No other axis can overlap the only box once Y lies on its face.
+            if axis == 1 && boxes.len() == 1 && end.iter().all(|v| v.is_finite()) {
+                current = [end[0], limit, end[2]];
+                break;
+            }
         }
-        current = candidate;
     }
     (particle.pos, particle.remainder) = split(current);
     impact
@@ -286,6 +295,7 @@ impl Emitter {
         boxes: &mut Vec<[f32; 6]>,
         output: &mut Outputs,
     ) {
+        let mut boxes = CollisionBoxes::new(boxes);
         let def = Arc::clone(&self.def);
         let local = def.emitter.local_position;
         // Actor-bound emitters keep the actor's water fact rather than their locator's cell.
@@ -385,7 +395,8 @@ impl Emitter {
                     .restitution
                     .eval(&mut p.vars, rng, &queries)
                     .clamp(0.0, 1.0);
-                if let Some(speed) = resolve_collision(p, start, radius, restitution, world, boxes)
+                if let Some(speed) =
+                    resolve_collision(p, start, radius, restitution, world, &mut boxes)
                 {
                     let drag = collision.drag.eval(&mut p.vars, rng, &queries).max(0.0);
                     let damp = (1.0 - drag * dt).max(0.0);
@@ -576,6 +587,43 @@ mod tests {
         }
     }
 
+    /// Containment in a later box cancels a pending floor hit before any velocity changes.
+    #[test]
+    fn inside_a_second_box_preserves_the_whole_step() {
+        struct Corner;
+        impl ParticleWorld for Corner {
+            fn solid_boxes(&self, min: [f32; 3], max: [f32; 3], out: &mut Vec<[f32; 6]>) {
+                Floor.solid_boxes(min, max, out);
+                out.push([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+            }
+
+            fn light(&self, _: [i32; 3]) -> (u8, u8) {
+                (0, 0)
+            }
+
+            fn fluid(&self, _: [i32; 3]) -> Fluid {
+                Fluid::None
+            }
+        }
+        let pos = [1.5, -0.25, 0.5];
+        let vel = [2.0, -1.5, -0.0];
+        let mut particle = Particle::new(pos, vel, 1.0, Vec::new());
+        let start = [0.5; 3];
+        let mut spill = Vec::new();
+        let mut boxes = CollisionBoxes::new(&mut spill);
+        let speed = resolve_collision(&mut particle, start, 0.1, 0.5, &Corner, &mut boxes);
+        assert_eq!(speed, None);
+        assert_eq!(particle.pos.map(f32::to_bits), pos.map(f32::to_bits));
+        assert_eq!(particle.vel.map(f32::to_bits), vel.map(f32::to_bits));
+        let speed = resolve_collision(&mut particle, start, 0.1, 0.5, &Floor, &mut boxes);
+        assert_eq!(speed, Some(1.5));
+        assert_eq!(particle.pos, [1.5, 0.1, 0.5]);
+        assert_eq!(
+            particle.vel.map(f32::to_bits),
+            [2.0, 0.75, -0.0].map(f32::to_bits)
+        );
+    }
+
     fn falling(collision: &str) -> Emitter {
         let json = format!(
             r#"{{"particle_effect":{{"description":{{"identifier":"t","basic_render_parameters":{{"material":"particles_alpha","texture":"x"}}}},
@@ -703,7 +751,14 @@ mod tests {
         let mut particle = Particle::new([0.0, -2.0, 0.0], [0.0, -4.0, 0.0], 1.0, Vec::new());
         let start = [0.0, 2.0, 0.0];
         assert_eq!(
-            resolve_collision(&mut particle, start, 0.1, 0.0, &Floor, &mut Vec::new()),
+            resolve_collision(
+                &mut particle,
+                start,
+                0.1,
+                0.0,
+                &Floor,
+                &mut CollisionBoxes::new(&mut Vec::new())
+            ),
             Some(4.0)
         );
         assert!((particle.pos[1] - 0.1).abs() < 1e-6);

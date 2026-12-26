@@ -238,3 +238,80 @@ fn rounded_owner_matches_the_camera_with_a_wide_registry_halo() {
         1
     );
 }
+
+/// A warmed table must reuse its allocation even when a frame outgrows the initial slots.
+#[test]
+fn scattered_packed_sections_reuse_storage_after_growth() {
+    use world::SubChunk;
+
+    let mut registry = CollisionRegistry::new();
+    registry.register(0, []).unwrap();
+    registry
+        .register(1, [Aabb::new(Vec3::ZERO, Vec3::ONE)])
+        .unwrap();
+    let mixed = SubChunk::from_runtime_ids(&std::array::from_fn(|i| (i & 1) as u32));
+    let mut store = ChunkStore::new();
+    let mut queries = Vec::new();
+    for x in -6..6 {
+        for z in -4..4 {
+            for y in -6..6 {
+                let key = SubChunkKey::new(0, x, y, z);
+                store.mark_sub_chunk_loaded(key).unwrap();
+                store.commit_sub_chunk(key, mixed.clone()).unwrap();
+                queries.push([x, y, z].map(|v| (v * 16 + 4) as f32));
+            }
+        }
+    }
+    let mut found = Vec::with_capacity(1);
+    let mut pass = |scratch: ParticleCollisionScratch| {
+        let mut scan = scratch.scan(PaletteWorld::new(&store, &registry, 0, Default::default()));
+        for &[x, y, z] in queries.iter().chain(queries.iter().rev()) {
+            found.clear();
+            scan.collect([x, y, z], [x + 0.5, y + 1.5, z + 0.5], &mut found);
+            assert_eq!(
+                found.as_slice(),
+                &[[x, y + 1.0, z, x + 1.0, y + 2.0, z + 1.0]]
+            );
+        }
+        scan.into_scratch()
+    };
+    let scratch = pass(ParticleCollisionScratch::default());
+    let (_, allocations) = test_alloc::count(|| pass(scratch));
+    assert_eq!(allocations, 0);
+}
+
+/// Camera order survives fast cubes, mixed layers, overhangs and open faces.
+#[test]
+fn direct_and_layered_cells_match_camera_order() {
+    use world::{BLOCKS_PER_SUB_CHUNK, SubChunk};
+
+    let (registry, mut store) = fixture();
+    let cubes = [1; BLOCKS_PER_SUB_CHUNK];
+    let mixed = std::array::from_fn(|i| (i & 1) as u32);
+    let fences = [2; BLOCKS_PER_SUB_CHUNK];
+    for (x, layers) in [
+        (-1, &[cubes][..]),
+        (0, &[mixed][..]),
+        (1, &[cubes, fences][..]),
+    ] {
+        store
+            .commit_sub_chunk(
+                SubChunkKey::new(0, x, 0, 0),
+                SubChunk::from_runtime_layers(layers),
+            )
+            .unwrap();
+    }
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let mut scan = ParticleCollisionScratch::default().scan(world);
+    for (lo, hi, count) in [
+        ([-4.0, 2.0, 3.0], [-3.0, 3.0, 4.0], 1),
+        ([-4.0, 2.0, 3.0], [-3.0, 2.0, 4.0], 0),
+        ([4.1, 2.2, 3.1], [4.5, 2.9, 3.5], 0),
+        ([4.1, 3.2, 3.1], [4.5, 3.9, 3.5], 1),
+        ([4.1, 2.2, 3.1], [5.5, 4.9, 4.5], 4),
+        ([15.5, 3.1, 3.1], [16.6, 3.3, 3.6], 4),
+        ([20.4, 3.1, 3.4], [20.6, 3.3, 3.6], 3),
+    ] {
+        assert_eq!(check(&mut scan, lo, hi).len(), count);
+    }
+}

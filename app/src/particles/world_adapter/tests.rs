@@ -459,6 +459,17 @@ impl ParticleWorld for Terrain<'_> {
         }
     }
 
+    fn sweep_boxes(&self, min: [f32; 3], max: [f32; 3], out: &mut CollisionBoxes<'_>) {
+        match &self.scan {
+            Some(scan) => scan.borrow_mut().visit(min, max, |b| out.push(b)),
+            None => {
+                for b in direct(self.world, min, max) {
+                    out.push(b);
+                }
+            }
+        }
+    }
+
     fn light(&self, _: [i32; 3]) -> (u8, u8) {
         (0, 15)
     }

@@ -183,6 +183,7 @@ pub struct CollisionRegistry {
     shape_state_ids: Arc<BTreeMap<[u8; 32], u32>>,
     air_runtime_id: u32,
     collision_halo: [(i32, i32); 3],
+    has_shape_offsets: bool,
     selection_halo: selection::halo::SelectionHalo,
 }
 
@@ -261,6 +262,7 @@ impl CollisionRegistry {
             shape_state_ids: Arc::new(BTreeMap::new()),
             air_runtime_id: 0,
             collision_halo: [(0, 0); 3],
+            has_shape_offsets: false,
             selection_halo: selection::halo::SelectionHalo::default(),
         }
     }
