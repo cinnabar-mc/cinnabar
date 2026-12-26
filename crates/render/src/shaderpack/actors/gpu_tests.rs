@@ -125,12 +125,28 @@ fn skin_corners(
         block_id: ENTITY_ID,
         first_output_high: 0,
     };
+    // Exercise a nonzero job slot and a second job crossing the low output word.
+    let base = u32::MAX - 2;
+    let rig_jobs = [
+        SkinJob::default(),
+        SkinJob {
+            first_output: base,
+            ..job
+        },
+        SkinJob {
+            first_output: base.wrapping_add(job.output_vertices()),
+            first_output_high: 1,
+            vertex_count: 3,
+            block_id: ENTITY_ID + 1,
+            ..job
+        },
+    ];
     let params = SkinParams {
         camera: [CAMERA.x, CAMERA.y, CAMERA.z, 0.0],
         counts: if blocks {
             [corners.len() as u32, 0, 0, 0]
         } else {
-            [1, 0, corners.len() as u32, 0]
+            [2, 1, super::frame::rig_vertices(&rig_jobs[1..]), base]
         },
     };
     let storage = |words: &[u32]| {
@@ -152,10 +168,10 @@ fn skin_corners(
         .device
         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
-            contents: bytemuck::bytes_of(&job),
+            contents: bytemuck::cast_slice(&rig_jobs),
             usage: wgpu::BufferUsages::STORAGE,
         });
-    let output_bytes = u64::from(job.output_vertices() * ACTOR_VERTEX_WORDS * 4);
+    let output_bytes = u64::from((job.output_vertices() + 6) * ACTOR_VERTEX_WORDS * 4);
     let output = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: output_bytes,
@@ -290,7 +306,17 @@ fn skin_corners(
         .get_mapped_range()
         .expect("readback buffer is mapped")
         .to_vec();
-    Some(bytemuck::cast_slice(&bytes).to_vec())
+    let words: &[u32] = bytemuck::cast_slice(&bytes);
+    let end = (job.output_vertices() * ACTOR_VERTEX_WORDS) as usize;
+    if !blocks {
+        for vertex in words[end..].chunks_exact(ACTOR_VERTEX_WORDS as usize) {
+            assert_eq!(
+                vertex[BLOCK_ID.word as usize] as u16,
+                (ENTITY_ID + 1) as u16
+            );
+        }
+    }
+    Some(words[..end].to_vec())
 }
 
 fn half(bits: u32) -> f32 {

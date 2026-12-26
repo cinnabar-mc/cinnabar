@@ -317,12 +317,14 @@ impl ViewTargets {
             geometry_depth,
             sky,
             screen,
+            image_clears: image_clears::ImageClears::new(
+                device,
+                pack.custom_images
+                    .iter()
+                    .zip(&images)
+                    .filter_map(|(image, (texture, _))| image.clear.then_some(texture)),
+            ),
             images,
-            image_clears: pack
-                .custom_images
-                .iter()
-                .any(|image| image.clear)
-                .then(|| image_clears::ImageClears::new(device)),
             storage,
             snapshots,
             image_snapshots,
@@ -673,6 +675,9 @@ pub(crate) struct ViewBindings {
     pub shadowcomp: Vec<[Groups; 2]>,
     /// Parallel to `PackGpu::draws`; groups follow the atlas through [`Self::bind_draws`].
     pub draws: Vec<DrawBinding>,
+    /// Only this view's geometry and shadow depth are copied through these pipelines.
+    pub depth_copies:
+        bevy::platform::collections::HashMap<(wgpu::RenderPipeline, TextureView), wgpu::BindGroup>,
     /// Per mipmapped buffer and side.
     pub downsample: [Vec<Downsample>; 2],
     /// Per view target format, as `PackGpu::host.present`.
@@ -783,6 +788,7 @@ impl ViewBindings {
             post,
             shadowcomp,
             draws,
+            depth_copies: Default::default(),
             downsample,
             present,
         }

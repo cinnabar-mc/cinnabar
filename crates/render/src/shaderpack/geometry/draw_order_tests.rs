@@ -71,8 +71,12 @@ fn advance(
     inputs: &DrawInputs<'_>,
     (device, queue): &(RenderDevice, RenderQueue),
 ) -> Range<usize> {
+    let key = inputs.key();
+    if let Some(written) = draws.refresh_indices(inputs, key, queue) {
+        return written;
+    }
     let next = draws.rebuild(inputs);
-    draws.replace(next, inputs.key(), device, queue, false)
+    draws.replace(next, key, device, queue, false)
 }
 
 /// Stamps of the sections a rebuild for `inputs` sorts instead of copying: every held index is
@@ -192,10 +196,39 @@ fn near_orders_follow_the_camera_within_its_quantum() {
     let mut draws = ViewDraws::default();
     advance(&mut draws, &inputs(&sections, before), &gpu);
     let moved = inputs(&sections, after);
-    if !draws.is_current(moved.key()) {
-        advance(&mut draws, &moved, &gpu);
-    }
+    assert_eq!(inputs(&sections, before).key(), moved.key());
+    assert!(!advance(&mut draws, &moved, &gpu).is_empty());
     assert_full_sort(&draws, &moved);
+}
+
+#[test]
+fn near_face_changes_retain_opaque_commands_and_indirect_storage() {
+    let solid = |stamp, z| {
+        let mut solid = section(stamp, [0, 0, z]);
+        solid.translucent.clear();
+        let end = solid.faces.end;
+        solid.categories = [solid.faces.clone(), end..end, end..end];
+        solid.facing[0][FACING_REST] = solid.faces.clone();
+        solid
+    };
+    let sections = [near_pair([7.5, 8.5]), solid(1, 1), solid(3, 2)];
+    let (device, queue) = noop_gpu();
+    let start = inputs(&sections, DVec3::new(7.0, 8.0, 8.0));
+    let mut draws = ViewDraws::default();
+    draws.replace(ViewDraws::build(&start), start.key(), &device, &queue, true);
+    let indirect = draws.indirect.as_ref().unwrap().id();
+    let moved = inputs(&sections, DVec3::new(9.0, 8.0, 8.0));
+    assert_ne!(start.key(), moved.key());
+    let written = draws.refresh_indices(&moved, moved.key(), &queue).unwrap();
+    assert_eq!(written, 0..2 * FACE_INDICES.len());
+    assert_eq!(draws.indirect.as_ref().unwrap().id(), indirect);
+    assert_full_sort(&draws, &moved);
+    let crossed = inputs(&sections, DVec3::new(17.0, 8.0, 8.0));
+    assert!(
+        draws
+            .refresh_indices(&crossed, crossed.key(), &queue)
+            .is_none()
+    );
 }
 
 /// A rebuild another section forces must not keep a near order sorted from elsewhere in the
@@ -254,7 +287,13 @@ fn unchanged_orders_are_not_uploaded_again() {
         section_indices..2 * section_indices
     );
 
-    // A longer list needs a new buffer, which starts empty even where the lists agree.
+    // The extension fits in the rounded capacity, so its shared prefix stays on the GPU.
+    let buffer = draws.translucent_buffer.as_ref().unwrap();
+    let original = buffer.id();
+    assert_eq!(
+        buffer.size(),
+        (2 * section_indices * size_of::<u32>()).next_power_of_two() as u64
+    );
     let held = draws.translucent_indices.clone();
     let mut nearest = sections[0].translucent[0].clone();
     nearest.index = 3;
@@ -264,13 +303,18 @@ fn unchanged_orders_are_not_uploaded_again() {
     sections[0].stamp = 3;
     let extended = inputs(&sections, at(15.0));
     let written = advance(&mut draws, &extended, &gpu);
-    assert_eq!(written, 0..2 * section_indices + FACE_INDICES.len());
+    assert_eq!(
+        written,
+        2 * section_indices..2 * section_indices + FACE_INDICES.len()
+    );
+    assert_eq!(draws.translucent_buffer.as_ref().unwrap().id(), original);
     assert!(draws.translucent_indices.starts_with(&held));
 
     sections.push(along_x(2, [8, 0, 0]));
     let grown = inputs(&sections, at(15.0));
     let written = advance(&mut draws, &grown, &gpu);
     assert_eq!(written, 0..3 * section_indices + FACE_INDICES.len());
+    assert_ne!(draws.translucent_buffer.as_ref().unwrap().id(), original);
 }
 
 /// Placing a section again must drop its old order, and leaving the list must free it.

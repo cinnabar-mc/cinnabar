@@ -10,12 +10,11 @@ use super::effects::Effect;
 use super::frame_geometry::{
     FrameGeometry, bind_geometry, record_opaque, record_shadow, record_translucent,
 };
+use super::host_pipelines::blit_attachment;
 use super::loader::{PackGpu, ProgramPipeline};
 use super::plan::PassStep;
 use super::targets::{Groups, ViewBindings, ViewTargets, is_compute};
-use super::uniforms::{
-    DrawUniforms, FAR_PLANE_SCALE, FrameUniforms, GL_NEAR, HostValue, pack_block,
-};
+use super::uniforms::{DrawUniforms, FAR_PLANE_SCALE, FrameUniforms, GL_NEAR, HostValue};
 use crate::gpu_timing::{GpuTimestamps, within_stage};
 use bevy::math::{Mat4, Vec3};
 use render_scene::RuntimeStage;
@@ -71,8 +70,6 @@ pub(crate) struct ViewState {
     pub geometry_shader: Option<super::geometry_shader::Scratch>,
     custom: CustomUniforms,
     scratch: Vec<u8>,
-    unknown: BTreeSet<String>,
-    unknown_logged: bool,
     /// The developer uniform dump, when [`super::uniform_audit::DUMP_ENV`] names a file.
     audit: Option<super::uniform_audit::UniformAudit>,
     /// Programs and draws already reported as skipped.
@@ -119,7 +116,7 @@ impl ViewState {
                 super::geometry_shader::SCRATCH_ALLOCATION
             )
         })?;
-        let custom = pack.custom_uniforms.clone();
+        let custom = pack.uniform_plans.custom.clone();
         let center_depth = pack.host.center_depth.as_ref().map(|pipeline| {
             CenterDepth::new(
                 device,
@@ -144,8 +141,6 @@ impl ViewState {
             actors: Default::default(),
             custom,
             scratch: vec![],
-            unknown: BTreeSet::new(),
-            unknown_logged: false,
             audit: super::uniform_audit::UniformAudit::from_env(),
             skipped: BTreeSet::new(),
             atlas_generation: None,
@@ -234,24 +229,7 @@ impl ViewState {
         frame_time: f32,
         context: &DrawContext,
     ) {
-        let builtin = |name: &str| -> Option<shaderpack::UniformValue> {
-            if let Some(value) = frame.value(name) {
-                return value.to_custom();
-            }
-            // `gbufferModelView.3.1`: a matrix element (column, row).
-            let (matrix, rest) = name.split_once('.')?;
-            let (column, row) = rest.split_once('.')?;
-            let (column, row): (usize, usize) = (column.parse().ok()?, row.parse().ok()?);
-            match frame.value(matrix)? {
-                HostValue::Mat4(m) if column < 4 && row < 4 => {
-                    Some(shaderpack::UniformValue::Float(m.col(column)[row]))
-                }
-                HostValue::Mat3(m) if column < 3 && row < 3 => {
-                    Some(shaderpack::UniformValue::Float(m.col(column)[row]))
-                }
-                _ => None,
-            }
-        };
+        let plans = &self.pack.uniform_plans;
         let auditing = self
             .audit
             .as_mut()
@@ -259,13 +237,16 @@ impl ViewState {
         let missing_inputs: Vec<String> = if auditing {
             self.custom
                 .inputs()
-                .filter(|name| builtin(name).is_none())
-                .map(str::to_owned)
+                .enumerate()
+                .filter(|(index, _)| plans.input(frame, *index).is_none())
+                .map(|(_, name)| name.to_owned())
                 .collect()
         } else {
             Vec::new()
         };
-        let custom = self.custom.evaluate(&builtin, frame_time);
+        let custom = self
+            .custom
+            .evaluate_indexed(|index, _| plans.input(frame, index), frame_time);
         if let Some(center_depth) = &self.center_depth {
             center_depth.write_share(queue, frame.center_depth_share());
         }
@@ -276,17 +257,29 @@ impl ViewState {
                 .map(|(_, v)| HostValue::from_custom(*v))
                 .or_else(|| frame.value(name))
         };
-        for (program, buffer) in self.pack.programs.iter().zip(&self.bindings.uniforms) {
+        for ((program, buffer), plan) in self
+            .pack
+            .programs
+            .iter()
+            .zip(&self.bindings.uniforms)
+            .zip(&plans.programs)
+        {
             let (Some(block), Some(buffer)) = (&program.reflection.uniforms, buffer) else {
                 continue;
             };
-            pack_block(block, &lookup, &mut self.scratch, &mut self.unknown);
+            plan.pack(frame, None, custom, &mut self.scratch);
             queue.write_buffer(buffer, 0, &self.scratch);
-            if let Some(audit) = &mut self.audit {
+            if auditing && let Some(audit) = &mut self.audit {
                 audit.block(&format!("program {}", program.name), block, &lookup);
             }
         }
-        for (draw, binding) in self.pack.draws.iter().zip(&mut self.bindings.draws) {
+        for ((draw, binding), plan) in self
+            .pack
+            .draws
+            .iter()
+            .zip(&mut self.bindings.draws)
+            .zip(&plans.draws)
+        {
             let program = &self.pack.programs[draw.program];
             let (Some(block), Some(buffer)) = (&program.reflection.uniforms, &binding.uniforms)
             else {
@@ -319,29 +312,19 @@ impl ViewState {
                 entity_id: effect.map_or(-1, |effect| self.pack.effects.entity_id(effect)),
                 alpha_test_ref: draw.alpha_test.map_or(0.0, |t| t.reference),
             };
-            let lookup = |name: &str| values.value(name).or_else(|| lookup(name));
-            pack_block(block, &lookup, &mut self.scratch, &mut self.unknown);
-            queue.write_buffer(buffer, 0, &self.scratch);
-            binding.base.clone_from(&self.scratch);
+            plan.pack(frame, Some(&values), custom, &mut binding.base);
+            queue.write_buffer(buffer, 0, &binding.base);
             binding.atlas_size = values.atlas_size;
-            if let Some(audit) = &mut self.audit {
+            if auditing && let Some(audit) = &mut self.audit {
                 audit.block(
                     &format!("draw {:?} with {}", draw.kind, program.name),
                     block,
-                    &lookup,
+                    &|name| values.value(name).or_else(|| lookup(name)),
                 );
             }
         }
         if let Some(audit) = &mut self.audit {
             audit.finish(custom, missing_inputs.iter().map(String::as_str));
-        }
-        if !self.unknown_logged && !self.unknown.is_empty() {
-            self.unknown_logged = true;
-            bevy::log::debug!(
-                target: "cinnabar::shaderpack",
-                pack = %self.pack.name, count = self.unknown.len(),
-                "uniforms without a host value are zero: {:?}", self.unknown
-            );
         }
     }
 }
@@ -609,7 +592,7 @@ fn record_composite(encoder: &mut CommandEncoder, state: &mut ViewState, io: &Fr
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack preserve viewport exterior",
-            &[load_attachment(io.destination)],
+            &[blit_attachment(io.destination, None)],
             None,
             io.timestamps.and_then(|timestamps| {
                 timestamps.shaderpack_render_pass(RuntimeStage::GpuShaderpackComposite)
@@ -631,7 +614,7 @@ fn record_composite(encoder: &mut CommandEncoder, state: &mut ViewState, io: &Fr
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack present",
-            &[load_attachment(io.destination)],
+            &[blit_attachment(io.destination, Some(io.viewport))],
             None,
             io.timestamps.and_then(|timestamps| {
                 timestamps.shaderpack_render_pass(RuntimeStage::GpuShaderpackComposite)
@@ -726,7 +709,7 @@ fn copy_scene(
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack scene colour",
-            &[load_attachment(view)],
+            &[blit_attachment(view, None)],
             None,
             io.timestamps.and_then(|timestamps| {
                 timestamps.shaderpack_render_pass(RuntimeStage::GpuShaderpackOpaque)
@@ -744,7 +727,7 @@ fn copy_scene(
         let attachments = targets
             .depth
             .each_ref()
-            .map(|d| d.as_ref().and_then(|d| load_attachment(&d.view)));
+            .map(|d| d.as_ref().and_then(|d| blit_attachment(&d.view, None)));
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack scene depth",
@@ -825,7 +808,7 @@ fn generate_mipmaps(
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack mipmap",
-            &[load_attachment(target)],
+            &[blit_attachment(target, None)],
             None,
             timestamps.and_then(|timestamps| timestamps.shaderpack_render_pass(stage)),
         );
@@ -891,6 +874,7 @@ fn run_step(
             debug_assert!(!is_compute(pack, step));
             let mut size = None;
             let mut consistent = true;
+            // Pack vertex stages can move the quad and fragment stages can discard.
             let attachments: Vec<_> = if matches!(program.pipeline, ProgramPipeline::StoreOnly(_)) {
                 size = Some(targets.screen_size);
                 vec![load_attachment(&targets.screen.view)]

@@ -17,6 +17,55 @@ pub(super) fn downsample_filterable(device: &wgpu::Device, format: TextureFormat
         == Some(wgpu::TextureSampleType::Float { filterable: true })
 }
 
+/// The colour state shared by every host blit.
+fn host_target(format: TextureFormat) -> wgpu::ColorTargetState {
+    wgpu::ColorTargetState {
+        format,
+        blend: None,
+        write_mask: wgpu::ColorWrites::ALL,
+    }
+}
+
+/// Only host blits have a known, unclipped fullscreen triangle and unconditional stores.
+fn blit_load(
+    target: &wgpu::ColorTargetState,
+    full_viewport: bool,
+    strict: bool,
+) -> wgpu::LoadOp<wgpu::Color> {
+    if !strict
+        && full_viewport
+        && target.blend.is_none()
+        && target.write_mask == wgpu::ColorWrites::ALL
+    {
+        // SAFETY: blit.wgsl writes every sample without discard, depth testing or scissoring.
+        wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() })
+    } else {
+        wgpu::LoadOp::Load
+    }
+}
+
+/// Attaches a host blit's destination, preserving pixels outside an explicit viewport.
+pub(super) fn blit_attachment(
+    view: &wgpu::TextureView,
+    viewport: Option<[u32; 4]>,
+) -> Option<wgpu::RenderPassColorAttachment<'_>> {
+    let texture = view.texture();
+    let full = viewport.is_none_or(|rect| rect == [0, 0, texture.width(), texture.height()]);
+    Some(wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: wgpu::Operations {
+            load: blit_load(
+                &host_target(texture.format()),
+                full,
+                crate::strict_webgpu::enabled(),
+            ),
+            store: wgpu::StoreOp::Store,
+        },
+    })
+}
+
 /// Host passes around the pack's programs.
 pub(crate) struct HostPipelines {
     pub scene_colour: wgpu::RenderPipeline,
@@ -104,13 +153,7 @@ pub(super) fn host_pipelines(
             cache: None,
         })
     };
-    let target = |format: TextureFormat| {
-        Some(wgpu::ColorTargetState {
-            format,
-            blend: None,
-            write_mask: wgpu::ColorWrites::ALL,
-        })
-    };
+    let target = |format| Some(host_target(format));
     let colour0 = buffer_formats[0].unwrap_or(TextureFormat::Rgba8Unorm);
     let mut formats: Vec<TextureFormat> = mipmap_formats.to_vec();
     formats.dedup();
@@ -183,20 +226,31 @@ fn depth_copy_targets(
     format: TextureFormat,
     allocated: [bool; 3],
 ) -> Option<[Option<wgpu::ColorTargetState>; 3]> {
-    allocated.contains(&true).then(|| {
-        allocated.map(|allocated| {
-            allocated.then_some(wgpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })
-        })
-    })
+    allocated
+        .contains(&true)
+        .then(|| allocated.map(|allocated| allocated.then(|| host_target(format))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unblended_full_colour_blits_discard_destination() {
+        use wgpu::LoadOp;
+        let mut target = host_target(TextureFormat::Rgba8Unorm);
+        assert!(matches!(
+            blit_load(&target, true, false),
+            LoadOp::DontCare(_)
+        ));
+        assert_eq!(blit_load(&target, false, false), LoadOp::Load);
+        assert_eq!(blit_load(&target, true, true), LoadOp::Load);
+        target.blend = Some(wgpu::BlendState::ALPHA_BLENDING);
+        assert_eq!(blit_load(&target, true, false), LoadOp::Load);
+        target.blend = None;
+        target.write_mask = wgpu::ColorWrites::RED;
+        assert_eq!(blit_load(&target, true, false), LoadOp::Load);
+    }
 
     #[test]
     fn host_shader_validates_with_viewport_preservation() {

@@ -78,7 +78,7 @@ pub(super) fn build_draws(
         let key = inputs.key();
         let draws = geometry.views.entry(entity).or_default();
         draws.set_source(source);
-        if draws.is_current(key) {
+        if draws.refresh_indices(&inputs, key, queue).is_some() {
             continue;
         }
         let built = draws.rebuild(&inputs);

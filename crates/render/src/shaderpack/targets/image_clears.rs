@@ -1,61 +1,125 @@
-//! Reuses a small zero buffer to clear storage images of every supported dimension.
+//! One zero buffer shared by all clearable images of a view.
 
-use wgpu::{Buffer, CommandEncoder, Device, Texture};
+use wgpu::{Buffer, CommandEncoder, Device, Extent3d, Texture};
 
-/// Scratch bytes reused across images and frames; larger images are copied in tiles.
-const CLEAR_BYTES: u64 = 64 * 1024;
+/// Fits a 4K RGBA32 image and bounds scratch for larger volumes.
+const MAX_CLEAR_BYTES: u64 = 128 << 20;
 
 pub(super) struct ImageClears {
     zero: Buffer,
 }
 
-impl ImageClears {
-    /// Allocates zero-initialized copy bytes without requiring optional device features.
-    pub(super) fn new(device: &Device) -> Self {
+/// Aligned copy layout for one uncompressed storage image.
+struct Layout {
+    size: Extent3d,
+    pitch: u32,
+}
+
+impl Layout {
+    /// Includes row padding so whole slices can share a copy.
+    fn new(size: Extent3d, texel_bytes: u32) -> Self {
         Self {
-            zero: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("shader pack image clear zeros"),
-                size: CLEAR_BYTES,
-                usage: wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
+            pitch: (size.width * texel_bytes).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
+            size,
         }
     }
 
-    /// Clears all texels, splitting wide rows and volume slices into bounded copies.
+    /// Storage images always have a single uncompressed texel per block.
+    fn of(image: &Texture) -> Self {
+        Self::new(
+            image.size(),
+            image
+                .format()
+                .block_copy_size(None)
+                .expect("storage image texel size"),
+        )
+    }
+
+    /// Scratch space for one copy of the entire image.
+    fn bytes(&self) -> u64 {
+        u64::from(self.pitch)
+            * u64::from(self.size.height)
+            * u64::from(self.size.depth_or_array_layers)
+    }
+
+    /// Splits copies only if the device or available memory limits the scratch buffer.
+    fn copies(&self, capacity: u64) -> impl Iterator<Item = (wgpu::Origin3d, Extent3d)> {
+        let rows = capacity / u64::from(self.pitch);
+        let size = self.size;
+        let height = rows.min(u64::from(size.height)) as u32;
+        let layers =
+            (rows / u64::from(size.height)).clamp(1, u64::from(size.depth_or_array_layers)) as u32;
+        (0..size.depth_or_array_layers)
+            .step_by(layers as usize)
+            .flat_map(move |z| {
+                (0..size.height).step_by(height as usize).map(move |y| {
+                    (
+                        wgpu::Origin3d { x: 0, y, z },
+                        Extent3d {
+                            width: size.width,
+                            height: height.min(size.height - y),
+                            depth_or_array_layers: layers.min(size.depth_or_array_layers - z),
+                        },
+                    )
+                })
+            })
+    }
+}
+
+impl ImageClears {
+    /// Sizes one zero-initialized source to the largest requested clear, falling back to rows on OOM.
+    pub(super) fn new<'a>(
+        device: &Device,
+        images: impl Iterator<Item = &'a Texture>,
+    ) -> Option<Self> {
+        const LABEL: &str = "shader pack image clear zeros";
+        let mut bytes = 0u64;
+        let mut row = 0u64;
+        for image in images {
+            let layout = Layout::of(image);
+            bytes = bytes.max(layout.bytes());
+            row = row.max(u64::from(layout.pitch));
+        }
+        if bytes == 0 {
+            return None;
+        }
+        let create = |size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(LABEL),
+                size,
+                usage: wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        };
+        let size = bytes
+            .min(device.limits().max_buffer_size)
+            .min(MAX_CLEAR_BYTES)
+            .max(row);
+        let render_device = bevy::render::renderer::RenderDevice::from(device.clone());
+        let zero = crate::gpu_allocation::checked(&render_device, LABEL, size, || create(size))
+            .unwrap_or_else(|| create(row));
+        Some(Self { zero })
+    }
+
+    /// Clears every slice before the first pack program reads the image.
     pub(super) fn record(&self, encoder: &mut CommandEncoder, image: &Texture) {
-        let bytes = image
-            .format()
-            .block_copy_size(None)
-            .expect("storage image texel size");
-        let tile_width = image.width().min(CLEAR_BYTES as u32 / bytes);
-        for x in (0..image.width()).step_by(tile_width as usize) {
-            let width = tile_width.min(image.width() - x);
-            let pitch = (width * bytes).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-            let tile_height = (CLEAR_BYTES as u32 / pitch).min(image.height());
-            for z in 0..image.depth_or_array_layers() {
-                for y in (0..image.height()).step_by(tile_height as usize) {
-                    encoder.copy_buffer_to_texture(
-                        wgpu::TexelCopyBufferInfo {
-                            buffer: &self.zero,
-                            layout: wgpu::TexelCopyBufferLayout {
-                                offset: 0,
-                                bytes_per_row: Some(pitch),
-                                rows_per_image: None,
-                            },
-                        },
-                        wgpu::TexelCopyTextureInfo {
-                            origin: wgpu::Origin3d { x, y, z },
-                            ..image.as_image_copy()
-                        },
-                        wgpu::Extent3d {
-                            width,
-                            height: tile_height.min(image.height() - y),
-                            depth_or_array_layers: 1,
-                        },
-                    );
-                }
-            }
+        let layout = Layout::of(image);
+        for (origin, size) in layout.copies(self.zero.size()) {
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.zero,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(layout.pitch),
+                        rows_per_image: Some(size.height),
+                    },
+                },
+                wgpu::TexelCopyTextureInfo {
+                    origin,
+                    ..image.as_image_copy()
+                },
+                size,
+            );
         }
     }
 }
@@ -65,13 +129,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_copy_for_4k_and_padded_volumes() {
+        for (width, height, depth_or_array_layers) in [(3840, 2160, 1), (17, 257, 3)] {
+            let size = Extent3d {
+                width,
+                height,
+                depth_or_array_layers,
+            };
+            let layout = Layout::new(size, 16);
+            assert_eq!(
+                layout
+                    .copies(layout.bytes().min(MAX_CLEAR_BYTES))
+                    .collect::<Vec<_>>(),
+                [(wgpu::Origin3d::ZERO, size)]
+            );
+        }
+    }
+
+    #[test]
+    fn limited_scratch_covers_partial_rows_and_slices() {
+        let layout = Layout::new(
+            Extent3d {
+                width: 17,
+                height: 5,
+                depth_or_array_layers: 3,
+            },
+            4,
+        );
+        for (rows, count) in [(2, 9), (5, 3), (12, 2)] {
+            let copies = layout
+                .copies(rows * u64::from(layout.pitch))
+                .collect::<Vec<_>>();
+            assert_eq!(copies.len(), count);
+            assert_eq!(
+                copies
+                    .iter()
+                    .map(|(_, size)| size.height * size.depth_or_array_layers)
+                    .sum::<u32>(),
+                15
+            );
+        }
+    }
+
+    #[test]
     fn clears_cover_wide_rows_and_every_volume_slice() {
         let Some(gpu) = crate::gpu_snapshot::Gpu::new() else {
             return;
         };
-        let clears = ImageClears::new(&gpu.device);
         let wide_format = wgpu::TextureFormat::Rgba32Uint;
-        let wide_texels = CLEAR_BYTES as u32 / wide_format.block_copy_size(None).unwrap() + 1;
+        let wide_texels = 4097;
         for (dimension, format, size, load) in [
             (
                 wgpu::TextureDimension::D1,
@@ -121,6 +227,7 @@ mod tests {
                 image.size(),
             );
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let clears = ImageClears::new(&gpu.device, std::iter::once(&image)).unwrap();
             clears.record(&mut encoder, &image);
             gpu.queue.submit([encoder.finish()]);
             let view = image.create_view(&Default::default());

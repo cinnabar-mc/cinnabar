@@ -13,8 +13,8 @@ use bevy::platform::hash::FixedHasher;
 use bevy::prelude::{Entity, FromWorld, Has, Query, Res, ResMut, Resource, Time, World, default};
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::render_resource::{
-    BindGroup, BindGroupEntry, Buffer, BufferDescriptor, BufferId, BufferInitDescriptor,
-    BufferUsages, ComputePassDescriptor, PipelineCache,
+    BindGroupEntry, Buffer, BufferDescriptor, BufferId, BufferInitDescriptor, BufferUsages,
+    ComputePassDescriptor, PipelineCache,
 };
 use bevy::render::renderer::{RenderAdapter, RenderContext, RenderDevice, RenderQueue};
 use bevy::render::view::{ExtractedView, RenderVisibleEntities};
@@ -38,8 +38,10 @@ use crate::chunk::shaderpack_sources::{
     PackedChunkBuffers, PackedChunkSources, ResidentSections, terrain_multi_draw_indirect,
 };
 use crate::shaderpack::atlas::ShaderpackAtlas;
+use crate::shaderpack::buffer_groups::BufferGroups;
+use wgpu::BindGroup;
 
-/// Faces expanded per frame outside an origin move, bounding the frame's expansion work: a
+/// Faces expanded per frame, including when a wide layout changes origin. A
 /// streaming burst spreads over frames instead of costing one frame its planning (~25 µs a
 /// section on the render thread) and dispatch. About 27 average sections, 2.3M faces a
 /// second at 140 fps, above the rate sections arrive from the server.
@@ -129,6 +131,7 @@ struct Dispatch {
 #[derive(Default)]
 struct PreparedExpansion {
     dispatches: Vec<Dispatch>,
+    bindings: BufferGroups,
 }
 
 /// Iris-ready terrain geometry for shader packs. See the module documentation for the host
@@ -487,7 +490,9 @@ impl ShaderpackGeometry {
     }
 }
 
+/// Binds only the packed streams read by this expansion kernel.
 fn source_group(
+    bindings: &mut BufferGroups,
     device: &RenderDevice,
     cache: &PipelineCache,
     kind: JobKind,
@@ -519,10 +524,13 @@ fn source_group(
             resource: buffers.biome_query_tables.as_entire_binding(),
         },
     ]);
-    device.create_bind_group(
-        "shader-pack expansion sources",
-        &cache.get_bind_group_layout(&source_layout(kind)),
-        &entries,
+    bindings.get(
+        device.wgpu_device(),
+        &wgpu::BindGroupDescriptor {
+            label: Some("shader-pack expansion sources"),
+            layout: &cache.get_bind_group_layout(&source_layout(kind)),
+            entries: &entries,
+        },
     )
 }
 
@@ -565,7 +573,7 @@ pub(crate) fn prepare_shaderpack_geometry(
     let Some(mut geometry) = geometry else {
         return;
     };
-    geometry.prepared = PreparedExpansion::default();
+    geometry.prepared.dispatches.clear();
     let settings = inputs.settings.as_deref().cloned().unwrap_or_default();
     if !settings.enabled || !geometry.supported {
         geometry.release_all();
@@ -673,16 +681,11 @@ pub(crate) fn prepare_shaderpack_geometry(
     }
     let mut expanded = 0;
     if kernels_ready && let Some(origin) = geometry.residency.origin {
-        let budget = if reexpand_rebased {
-            u32::MAX
-        } else {
-            FRAME_EXPANSION_FACES
-        };
         expanded = plan_frame(
-            geometry, &inputs, &buffers, &sections, textures, atlas, origin, &settings, budget,
-            camera,
+            geometry, &inputs, &buffers, &sections, textures, atlas, origin, &settings, camera,
         );
     }
+    geometry.prepared.bindings.finish();
     // A page whose sections fit in the others' free room drains, its sections moving, and
     // goes once empty; the draw lists name pages by index and are rebuilt.
     if let Some(page) = geometry.residency.finish_draining() {
@@ -733,7 +736,6 @@ fn plan_frame(
     atlas: &ShaderpackAtlas,
     origin: IVec3,
     settings: &ShaderpackGeometrySettings,
-    budget: u32,
     eye: Option<DVec3>,
 ) -> u32 {
     let Some(cache) = inputs.cache.as_deref().map(|kernels| &kernels.cache) else {
@@ -759,7 +761,7 @@ fn plan_frame(
     let mut eviction = Eviction::default();
     while let Some(Reverse(request)) = requests.pop() {
         let entity = request.entity;
-        if planned_faces >= budget {
+        if planned_faces >= FRAME_EXPANSION_FACES {
             requests.push(Reverse(request));
             geometry.residency.defer(requests);
             break;
@@ -865,30 +867,41 @@ fn plan_frame(
     let mut source_groups: [Option<BindGroup>; 3] = Default::default();
     for (index, (kind_index, page)) in keys.into_iter().enumerate() {
         let kind = JOB_KINDS[kind_index];
-        let output = device.create_bind_group(
-            "shader-pack expansion output",
-            &output_layout,
-            &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: job_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: geometry.pages[page].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: atlas.remap.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: geometry.expansion.params(index).expect("written above"),
-                },
-            ],
+        let output = geometry.prepared.bindings.get(
+            device.wgpu_device(),
+            &wgpu::BindGroupDescriptor {
+                label: Some("shader-pack expansion output"),
+                layout: &output_layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: job_buffer.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: geometry.pages[page].as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: atlas.remap.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: geometry.expansion.params(index).expect("written above"),
+                    },
+                ],
+            },
         );
         let sources = source_groups[kind_index]
-            .get_or_insert_with(|| source_group(device, cache, kind, buffers))
+            .get_or_insert_with(|| {
+                source_group(
+                    &mut geometry.prepared.bindings,
+                    device,
+                    cache,
+                    kind,
+                    buffers,
+                )
+            })
             .clone();
         geometry.prepared.dispatches.push(Dispatch {
             kind,
@@ -930,8 +943,7 @@ pub(crate) fn record_geometry_expansion(
         return;
     };
     let cache = &kernels.cache;
-    let prepared = std::mem::take(&mut geometry.prepared);
-    if prepared.dispatches.is_empty() {
+    if geometry.prepared.dispatches.is_empty() {
         return;
     }
     crate::gpu_timing::within_stage(
@@ -943,7 +955,7 @@ pub(crate) fn record_geometry_expansion(
                 label: Some("shader-pack terrain expansion"),
                 ..default()
             });
-            for dispatch in &prepared.dispatches {
+            for dispatch in geometry.prepared.dispatches.drain(..) {
                 let Some(pipeline) =
                     cache.get_compute_pipeline(pipelines.pipelines[dispatch.kind as usize])
                 else {

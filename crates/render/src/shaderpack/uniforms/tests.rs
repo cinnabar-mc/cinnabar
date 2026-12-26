@@ -125,6 +125,106 @@ fn members_pack_by_reflected_name_offset_and_type() {
 }
 
 #[test]
+fn compiled_slots_match_name_lookup_across_frames_and_draws() {
+    let float = ValueType::Scalar(ScalarType::Float);
+    let mat4 = ValueType::Matrix {
+        columns: 4,
+        rows: 4,
+        scalar: ScalarType::Float,
+    };
+    let block = UniformBlock {
+        name: "IrisUniforms".into(),
+        group: 0,
+        binding: 0,
+        size: 224,
+        members: vec![
+            member("iris_TextureMat", 0, mat4, Some((2, 64))),
+            member("iris_ModelViewMat", 128, mat4, None),
+            member("frameCounter", 192, float, None),
+            member("renderStage", 196, float, None),
+            member("viewWidth", 200, float, None),
+            member("missing", 204, float, None),
+            member("gain", 208, float, None),
+        ],
+        stages: StageMask::default(),
+    };
+    let names = ["renderStage", "gain", "viewWidth"];
+    let mut history = UniformHistory::default();
+    for lightmap in [None, Some(false), Some(true)] {
+        let mut unknown = BTreeSet::new();
+        let plan = plan::BlockPlan::compile(&block, &names, lightmap, &mut unknown);
+        let mut packed = vec![255; 256];
+        for step in 0..3 {
+            let frame = uniforms(&Default::default(), &mut history);
+            let custom = [
+                (names[0].to_owned(), UniformValue::Int(22)),
+                (names[1].to_owned(), UniformValue::Float(step as f32)),
+                (names[2].to_owned(), UniformValue::Float(27.0)),
+            ];
+            let draw = lightmap.map(|lightmap_matrix| DrawUniforms {
+                model_view: frame.model_view(),
+                projection: frame.projection(),
+                chunk_offset: Vec3::splat(step as f32),
+                render_stage: step,
+                lightmap_matrix,
+                atlas_size: [128, 256],
+                entity_id: -1,
+                alpha_test_ref: 0.1,
+            });
+            plan.pack(&frame, draw.as_ref(), &custom, &mut packed);
+            let mut expected = vec![];
+            let mut missing = BTreeSet::new();
+            pack_block(
+                &block,
+                &|name| {
+                    draw.as_ref()
+                        .and_then(|d| d.value(name))
+                        .or_else(|| {
+                            custom
+                                .iter()
+                                .find(|(n, _)| n == name)
+                                .map(|(_, v)| HostValue::from_custom(*v))
+                        })
+                        .or_else(|| frame.value(name))
+                },
+                &mut expected,
+                &mut missing,
+            );
+            assert_eq!(packed, expected);
+            assert_eq!(unknown, missing);
+        }
+    }
+}
+
+#[test]
+fn compiled_custom_inputs_preserve_matrix_elements_and_missing_values() {
+    let properties = shaderpack::ShaderProperties::parse(
+        "uniform.float.a = gbufferProjection.0.0 + viewWidth\nuniform.float.b = missing\n",
+        &Default::default(),
+    );
+    let (mut custom, errors) = shaderpack::CustomUniforms::new(&properties.custom_uniforms);
+    assert!(errors.is_empty(), "{errors:?}");
+    let plans = UniformPlans::new("fixture", &[], &[], custom.clone());
+    let frame = uniforms(&Default::default(), &mut UniformHistory::default());
+    let mut reference = custom.clone();
+    let expected = reference.evaluate(
+        &|name| match name {
+            "gbufferProjection.0.0" => Some(UniformValue::Float(frame.projection().x_axis.x)),
+            _ => frame.value(name)?.to_custom(),
+        },
+        0.0,
+    );
+    assert_eq!(
+        custom.result_names().collect::<Vec<_>>(),
+        expected.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        custom.evaluate_indexed(|i, _| plans.input(&frame, i), 0.0),
+        expected
+    );
+}
+
+#[test]
 fn translated_boolean_uniforms_pack_scalars_vectors_arrays_and_grid_elements() {
     let translated = shaderpack::ShaderPack::new(shaderpack::PackSource::from_files([
         (
