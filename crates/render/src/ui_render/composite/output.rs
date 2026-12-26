@@ -69,25 +69,17 @@ pub(crate) fn ui_present(
                     let extent = crate::render_bounds::extent(attachment.view);
                     // A full-output composite over a pending two-sample resolve resolves the
                     // samples itself, so the frame encodes no resolve pass.
-                    let fused = scissor
-                        .is_none()
-                        .then_some(())
-                        .and(scene.and_then(crate::scene_target::SceneTarget::pending_samples))
-                        .zip(world.get_resource::<crate::scene_target::resolve_lut::ResolveLut>())
-                        .zip(output.out_texture_view_format())
-                        .and_then(|((samples, table), format)| {
-                            let fused = world.resource::<super::fused::FusedComposite>();
-                            Some((fused, samples, table, fused.pipeline(cache, format)?))
-                        });
-                    let mut pass = if let Some((fused, samples, table, pipeline)) = fused {
-                        fused.encode(
-                            &mut context,
-                            world,
-                            entity,
-                            (layer, samples, &table.view),
-                            attachment,
-                            pipeline,
-                        )
+                    let fused = scene.filter(|_| scissor.is_none()).and_then(|scene| {
+                        let samples = scene.pending_samples()?;
+                        let table =
+                            world.get_resource::<crate::scene_target::resolve_lut::ResolveLut>()?;
+                        let format = output.out_texture_view_format()?;
+                        let fused = world.resource::<super::fused::FusedComposite>();
+                        let sources = (layer, samples, scene.color_view(false), &table.view);
+                        Some((fused, sources, fused.pipeline(cache, format)?))
+                    });
+                    let mut pass = if let Some((fused, sources, pipeline)) = fused {
+                        fused.encode(&mut context, world, entity, sources, attachment, pipeline)
                     } else {
                         crate::scene_target::ensure_resolved(world, entity, &mut context);
                         encode_composite(

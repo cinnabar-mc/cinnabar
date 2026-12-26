@@ -118,6 +118,38 @@ fn a_deferred_swap_chain_keeps_direct_output_for_its_only_camera() {
 }
 
 #[test]
+fn retained_masks_upload_only_when_coverage_or_projection_changes() {
+    use super::super::profile::UiProfile;
+    use crate::swap_chain::tests::surface;
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = layer_world();
+    let window = world.spawn_empty().id();
+    surface::open_window(&mut world, window, [800, 600], || {});
+    world.init_resource::<bevy::render::view::window::DeferSwapChainAcquisition>();
+    let entity = world.spawn(camera_view(window_target(window))).id();
+    surface::prepare_views(&mut world);
+    let mut publication = input();
+    Arc::make_mut(&mut publication).viewport_size = [800, 600];
+    {
+        let mut gpu = world.resource_mut::<UiGpu>();
+        gpu.batches = publication.batches.clone();
+        gpu.accepted_revision = Some(publication.revision);
+        gpu.last_admitted_publication = Arc::downgrade(&publication);
+    }
+    world.init_resource::<UiProfile>();
+    for (custom, uploads) in [(false, 1), (false, 1), (true, 2), (false, 3)] {
+        world.get_mut::<ExtractedCamera>(entity).unwrap().viewport =
+            custom.then(bevy::camera::Viewport::default);
+        world.run_system_once(prepare_ui_layers).unwrap();
+        assert_eq!(world.get::<UiLayerTexture>(entity).unwrap().tiled, !custom);
+        assert_eq!(
+            world.resource::<UiProfile>().submitted_uploads()[0][2],
+            uploads
+        );
+    }
+}
+
+#[test]
 fn composite_bindings_reuse_both_scene_orientations_and_expire_replaced_sources() {
     let world = super::super::ordered_command_tests::binding_world();
     let device = world.resource::<RenderDevice>();
@@ -390,6 +422,7 @@ fn damage_clear_warmup_and_drawing_reuse_one_pipeline() {
         let mut pipeline = UiCompositePipeline::from_world(&mut World::new());
         let key = UiCompositeKey {
             format: render_scene::SCENE_COLOR_FORMAT,
+            tiled: false,
         };
         if draw_first {
             pipeline.specialize(cache, key).unwrap();

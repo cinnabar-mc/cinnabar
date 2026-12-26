@@ -23,6 +23,83 @@ pub(super) enum UiDamage {
     Rect(UiScissor),
 }
 
+/// One bit per 64-pixel tile, in row order. Larger views use the full mask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct UiTiles([u64; u64::BITS as usize]);
+
+impl UiTiles {
+    const SIDE: u32 = u64::BITS;
+    pub(super) const FULL: Self = Self([u64::MAX; Self::SIDE as usize]);
+    pub(super) const EMPTY: Self = Self([0; Self::SIDE as usize]);
+
+    /// Covers every alpha segment of an admitted publication, including unchanged pixels.
+    pub(super) fn coverage(input: &UiRenderInput) -> Self {
+        if input
+            .viewport_size
+            .iter()
+            .any(|&n| n > Self::SIDE * Self::SIDE)
+            || input.batches.iter().any(|batch| {
+                !batch.first_index.is_multiple_of(3)
+                    || !batch.index_count.is_multiple_of(3)
+                    || batch.filter_group.is_some()
+                    || super::backdrop::is_backdrop(batch)
+                    || super::filter::is_filter_composite(batch)
+            })
+        {
+            return Self::FULL;
+        }
+        let mut tiles = Self::EMPTY;
+        for batch in input.batches.iter() {
+            if !draws_in_layer(batch) || batch.blend_mode == render_model::UI_BLEND_INVERT {
+                continue;
+            }
+            for vertices in batch_triangles(input, batch) {
+                // The scissor bounds every pose, so palette-only updates keep the same mask.
+                let posed = vertices
+                    .iter()
+                    .any(|v| v.style_flags & render_api::UI_STYLE_MODEL_VERTEX != 0);
+                let rect = if posed {
+                    batch.scissor
+                } else {
+                    match projected_damage(input, batch, vertices) {
+                        UiDamage::Full => return Self::FULL,
+                        UiDamage::Unchanged => continue,
+                        UiDamage::Rect(rect) => rect,
+                    }
+                };
+                if rect.x == 0 && rect.y == 0 && [rect.width, rect.height] == input.viewport_size {
+                    return Self::FULL;
+                }
+                tiles.mark(rect);
+                if rect == batch.scissor {
+                    break;
+                }
+            }
+        }
+        tiles
+    }
+
+    /// Marks a nonempty half-open rectangle, clipping model bounds at the grid edges.
+    fn mark(&mut self, rect: UiScissor) {
+        let first = rect.x / Self::SIDE;
+        let top = rect.y / Self::SIDE;
+        if first >= Self::SIDE || top >= Self::SIDE {
+            return;
+        }
+        let last = (rect.x.saturating_add(rect.width - 1) / Self::SIDE).min(Self::SIDE - 1);
+        let bottom = (rect.y.saturating_add(rect.height - 1) / Self::SIDE).min(Self::SIDE - 1);
+        let bits = (u64::MAX << first) & (u64::MAX >> (Self::SIDE - 1 - last));
+        for row in &mut self.0[top as usize..=bottom as usize] {
+            *row |= bits.to_le();
+        }
+    }
+
+    /// Pairs of rows form the composite uniform's 16-byte vectors.
+    pub(super) fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.0)
+    }
+}
+
 impl UiDamage {
     /// Pixel rectangles are valid only under the publication's unmodified full-target projection.
     pub(super) fn for_projection(self, full_target: bool) -> Self {
@@ -228,15 +305,20 @@ fn triangles<'a>(
     input.batches[segment.clone()]
         .iter()
         .filter(|batch| draws_in_layer(batch))
-        .flat_map(move |batch| {
-            let start = batch.first_index as usize;
-            let indices = &input.indices[start..start + batch.index_count as usize];
-            indices
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(move |triangle| (batch, triangle.map(|index| &input.vertices[index as usize])))
-        })
+        .flat_map(move |batch| batch_triangles(input, batch).map(move |vertices| (batch, vertices)))
+}
+
+/// Complete triangles in a batch whose index and vertex ranges passed admission.
+fn batch_triangles<'a>(
+    input: &'a UiRenderInput,
+    batch: &UiRenderBatch,
+) -> impl DoubleEndedIterator<Item = [&'a UiRenderVertex; 3]> + Clone {
+    let start = batch.first_index as usize;
+    input.indices[start..start + batch.index_count as usize]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(move |triangle| triangle.map(|index| &input.vertices[index as usize]))
 }
 
 /// Whether two triangles draw the same pixels, wherever their buffers place them.
@@ -269,6 +351,15 @@ fn triangle_damage(input: &UiRenderInput, (batch, vertices): Triangle<'_>) -> Ui
             None => UiDamage::Full,
         };
     }
+    projected_damage(input, batch, vertices)
+}
+
+/// Coverage of screen-space vertices without a model palette.
+fn projected_damage(
+    input: &UiRenderInput,
+    batch: &UiRenderBatch,
+    vertices: [&UiRenderVertex; 3],
+) -> UiDamage {
     let mut bounds = NO_BOUNDS;
     for vertex in vertices {
         if !supported_vertex(vertex, input.viewport_size) {

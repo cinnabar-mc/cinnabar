@@ -8,6 +8,23 @@
 // device's tabulated two-sample resolve (see `scene_target/resolve_lut.rs`).
 @group(0) @binding(3) var scene_samples: texture_multisampled_2d<f32>;
 @group(0) @binding(4) var resolve_lut: texture_2d<f32>;
+// Each vector holds two rows of UiTiles, low bits on the left.
+@group(0) @binding(5) var<uniform> ui_tiles: array<vec4<u32>, 32>;
+@group(0) @binding(6) var linear_samples: texture_multisampled_2d<f32>;
+
+fn occupied(pixel: vec2<i32>) -> bool {
+    let tile = min(vec2<u32>(pixel) >> vec2(6u), vec2(63u));
+    let word = ui_tiles[tile.y >> 1u][(tile.y & 1u) * 2u + (tile.x >> 5u)];
+    return (word & (1u << (tile.x & 31u))) != 0u;
+}
+
+fn tiled_ui(pixel: vec2<i32>) -> vec4<f32> {
+    var ui = vec4(0.0);
+    if occupied(pixel) {
+        ui = textureLoad(ui_layer, pixel, 0);
+    }
+    return ui;
+}
 
 @vertex
 fn composite_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -45,9 +62,7 @@ fn composite_sample(ui: vec4<f32>, under: vec4<f32>, preserve_empty: bool) -> ve
 }
 
 // Opaque UI does not need to fetch the covered scene pixel.
-fn composite_pixel(position: vec4<f32>, preserve_empty: bool) -> vec4<f32> {
-    let pixel = vec2<i32>(position.xy);
-    let ui = textureLoad(ui_layer, pixel, 0);
+fn composite_pixel(pixel: vec2<i32>, ui: vec4<f32>, preserve_empty: bool) -> vec4<f32> {
     var under = vec4<f32>(0.0);
     if ui.a != 1.0 {
         under = textureLoad(scene, pixel, 0);
@@ -63,12 +78,20 @@ fn clear_fragment() -> @location(0) vec4<f32> {
 
 @fragment
 fn composite_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    return composite_pixel(position, false);
+    let pixel = vec2<i32>(position.xy);
+    return composite_pixel(pixel, textureLoad(ui_layer, pixel, 0), false);
+}
+
+@fragment
+fn tiled_composite_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let pixel = vec2<i32>(position.xy);
+    return composite_pixel(pixel, tiled_ui(pixel), false);
 }
 
 @fragment
 fn nametag_composite_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    return composite_pixel(position, true);
+    let pixel = vec2<i32>(position.xy);
+    return composite_pixel(pixel, textureLoad(ui_layer, pixel, 0), true);
 }
 
 // Gamma-blend each coverage sample before resolving the linear colour, as the main pass does.
@@ -111,6 +134,27 @@ fn fused_composite_fragment(@builtin(position) position: vec4<f32>) -> @location
     var under = vec4<f32>(0.0);
     if ui.a != 1.0 {
         under = resolved_scene(pixel);
+    }
+    return composite_sample(ui, under, false);
+}
+
+// The sRGB view decodes equal samples exactly as a read of the resolved scene would.
+fn resolve_pair(pixel: vec2<i32>) -> vec4<f32> {
+    let first = textureLoad(linear_samples, pixel, 0);
+    let second = textureLoad(linear_samples, pixel, 1);
+    if all(first == second) {
+        return first;
+    }
+    return resolved_scene(pixel);
+}
+
+@fragment
+fn tiled_fused_composite_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let pixel = vec2<i32>(position.xy);
+    let ui = tiled_ui(pixel);
+    var under = vec4(0.0);
+    if ui.a != 1.0 {
+        under = resolve_pair(pixel);
     }
     return composite_sample(ui, under, false);
 }

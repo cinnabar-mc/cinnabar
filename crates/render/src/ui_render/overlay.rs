@@ -181,7 +181,7 @@ struct QueuedView {
     msaa: Msaa,
     output: Option<TextureFormat>,
     depth: bool,
-    layer: Option<bevy::render::render_resource::TextureId>,
+    layer: Option<(bevy::render::render_resource::TextureId, bool)>,
 }
 
 impl QueuedView {
@@ -194,7 +194,7 @@ impl QueuedView {
             msaa: *msaa,
             output: target.and_then(ViewTarget::out_texture_view_format),
             depth: depth.is_some(),
-            layer: layer.map(|layer| layer.texture.id()),
+            layer: layer.map(|layer| (layer.texture.id(), layer.tiled)),
         }
     }
 }
@@ -311,6 +311,7 @@ pub(super) fn queue_ui_overlay(
             &pipeline_cache,
             camera.hdr,
             target.and_then(ViewTarget::out_texture_view_format),
+            layer.is_some_and(|layer| layer.tiled),
         ) {
             Some(pipelines) => {
                 gpu.composite_pipelines.insert(view_entity, pipelines);

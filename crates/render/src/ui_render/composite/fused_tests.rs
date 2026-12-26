@@ -1,5 +1,106 @@
 use super::*;
+use crate::gpu_snapshot::{Draw, Gpu, SNAPSHOT_SIDE};
 use bevy::ecs::system::RunSystemOnce;
+
+/// Equal samples must decode like the table diagonal, even under translucent UI.
+#[test]
+fn equal_samples_use_the_linear_view_and_empty_tiles_ignore_the_layer() {
+    let feature = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+    let Some((gpu, adapter)) = Gpu::for_fixture_with_adapter(
+        "tiled two-sample composite",
+        feature,
+        wgpu::Limits::default(),
+    ) else {
+        return;
+    };
+    let srgb = TextureFormat::Rgba8UnormSrgb;
+    if !gpu.device.features().contains(feature)
+        || ![UI_LAYER_FORMAT, srgb].into_iter().all(|format| {
+            let flags = adapter.get_texture_format_features(format).flags;
+            flags.sample_count_supported(2)
+                && flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+        })
+    {
+        eprintln!("missing fixture: two-sample HUD resolve");
+        return;
+    }
+    let device = RenderDevice::from(gpu.device.clone());
+    let table = crate::scene_target::resolve_lut::table(&device, &gpu.queue).unwrap();
+    let texture = |sample_count| {
+        gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: Extent3d {
+                width: SNAPSHOT_SIDE,
+                height: SNAPSHOT_SIDE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count,
+            dimension: TextureDimension::D2,
+            format: UI_LAYER_FORMAT,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[srgb],
+        })
+    };
+    let samples = texture(2);
+    let raw = samples.create_view(&default());
+    let linear = samples.create_view(&TextureViewDescriptor {
+        format: Some(srgb),
+        ..default()
+    });
+    let empty = texture(1).create_view(&default());
+    let mut encoder = gpu.device.create_command_encoder(&default());
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &raw,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations {
+                load: LoadOp::Clear(wgpu::Color {
+                    r: 0.125,
+                    g: 0.5,
+                    b: 0.875,
+                    a: 0.25,
+                }),
+                store: StoreOp::Store,
+            },
+        })],
+        ..default()
+    });
+    gpu.queue.submit([encoder.finish()]);
+    for (tiles, reference_ui) in [(UiTiles::EMPTY, &empty), (UiTiles::FULL, &table)] {
+        let uniform = gpu.words(bytemuck::cast_slice(tiles.bytes()), BufferUsages::UNIFORM);
+        let draw = |fragment, bindings: &[_]| {
+            gpu.render_srgb(
+                include_str!("../../ui_composite.wgsl"),
+                "composite_vertex",
+                &[Draw {
+                    fragment,
+                    vertices: 0..3,
+                    bindings,
+                    blend: None,
+                    write_depth: false,
+                }],
+            )
+        };
+        let reference = draw(
+            "fused_composite_fragment",
+            &BindGroupEntries::with_indices(((0, reference_ui), (3, &raw), (4, &table))),
+        );
+        // The table supplies nonzero UI even where the mask promises an empty tile.
+        let tiled = draw(
+            "tiled_fused_composite_fragment",
+            &BindGroupEntries::with_indices((
+                (0, &table),
+                (3, &raw),
+                (4, &table),
+                (TILE_BINDING, uniform.as_entire_binding()),
+                (6, &linear),
+            )),
+        );
+        assert!(reference == tiled);
+    }
+}
 
 /// An empty bind group from a headless device, or `None` without an adapter.
 fn empty_group() -> Option<BindGroup> {

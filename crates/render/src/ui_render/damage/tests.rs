@@ -1,3 +1,4 @@
+use super::super::composite::TILE_BINDING;
 use super::*;
 use render_model::{UI_BLEND_INVERT, UiRenderBatch, UiTextureCatalog, UiTexturePage};
 
@@ -71,6 +72,259 @@ fn moving_quad_includes_old_and_new_coverage_rounded_outward() {
         plan(&previous, &next),
         UiDamage::Rect(UiScissor::new(9, 13, 63, 28))
     );
+}
+
+/// One quad under the same viewport and scissor as a HUD publication.
+fn hud_quad([left, top, right, bottom]: [f32; 4], [width, height]: [u32; 2]) -> UiRenderInput {
+    let mut input = quad();
+    input.viewport_size = [width, height];
+    Arc::make_mut(&mut input.batches)[0].scissor = UiScissor::new(0, 0, width, height);
+    for (vertex, position) in Arc::make_mut(&mut input.vertices).iter_mut().zip([
+        [left, top],
+        [right, top],
+        [right, bottom],
+        [left, bottom],
+    ]) {
+        vertex.position = position;
+    }
+    input
+}
+
+#[test]
+fn tiles_round_outward_then_apply_half_open_scissors() {
+    let mut input = hud_quad([63.9, 64.1, 127.1, 128.0], [192; 2]);
+    let mut expected = UiTiles::EMPTY;
+    expected.0[..3].fill(0b111_u64.to_le());
+    assert_eq!(UiTiles::coverage(&input), expected);
+    Arc::make_mut(&mut input.batches)[0].scissor = UiScissor::new(64, 64, 64, 64);
+    let mut clipped = UiTiles::EMPTY;
+    clipped.0[1] = 2_u64.to_le();
+    assert_eq!(UiTiles::coverage(&input), clipped);
+    assert_eq!(
+        UiTiles::coverage(&moved(&input, [-256.0; 2])),
+        UiTiles::EMPTY
+    );
+}
+
+#[test]
+fn tile_words_keep_distant_quads_separate_and_clip_partial_screen_edges() {
+    let mut input = labels(
+        &quad(),
+        &[
+            ("a", [-2.0, -3.0]),
+            ("b", [2045.0, 68.0]),
+            ("c", [3839.0, 2159.0]),
+        ],
+        true,
+    );
+    input.viewport_size = [3840, 2160];
+    Arc::make_mut(&mut input.batches)[0].scissor = UiScissor::new(0, 0, 3840, 2160);
+    let mut expected = UiTiles::EMPTY;
+    expected.0[0] = 1_u64.to_le();
+    expected.0[1] = (3_u64 << 31).to_le();
+    expected.0[33] = (1_u64 << 59).to_le();
+    assert_eq!(UiTiles::coverage(&input), expected);
+    let corner = hud_quad([4095.0, 4095.0, 4200.0, 4200.0], [4096; 2]);
+    let mask = UiTiles::coverage(&corner);
+    assert_eq!(mask.bytes().last(), Some(&0x80));
+    assert_eq!(mask.bytes().iter().filter(|&&b| b != 0).count(), 1);
+}
+
+#[test]
+fn tiles_include_half_float_rounding_before_the_perspective_divide() {
+    let mut input = hud_quad([4000.0, 10.0, 4030.5, 25.0], [4096, 128]);
+    for vertex in Arc::make_mut(&mut input.vertices) {
+        vertex.clip_w = 2.0;
+        vertex.position = vertex.position.map(|p| p * 2.0);
+        vertex.style_flags = render_api::UI_STYLE_HALF_FLOAT_XY;
+    }
+    assert_eq!(UiTiles::coverage(&input).0[0], (3_u64 << 62).to_le());
+}
+
+#[test]
+fn posed_vertices_cover_their_scissor_across_palette_changes() {
+    let mut input = hud_quad([2.0, 4.0, 8.0, 10.0], [256; 2]);
+    for vertex in Arc::make_mut(&mut input.vertices) {
+        vertex.style_flags = render_api::UI_STYLE_MODEL_VERTEX;
+    }
+    Arc::make_mut(&mut input.batches)[0].scissor = UiScissor::new(130, 70, 40, 44);
+    let mut expected = UiTiles::EMPTY;
+    expected.0[1] = 4_u64.to_le();
+    assert_eq!(UiTiles::coverage(&input), expected);
+}
+
+#[test]
+fn overlays_filters_and_uncertain_coverage_force_full_sampling() {
+    let overlay = hud_quad([0.0, 0.0, 3440.0, 1440.0], [3440, 1440]);
+    assert_eq!(UiTiles::coverage(&overlay), UiTiles::FULL);
+    assert_eq!(UiTiles::coverage(&compact_quad(1.0)), UiTiles::FULL);
+    for mode in [
+        render_model::UI_BLEND_BACKDROP,
+        render_model::UI_BLEND_FILTER,
+    ] {
+        let mut input = quad();
+        Arc::make_mut(&mut input.batches)[0].blend_mode = mode;
+        assert_eq!(UiTiles::coverage(&input), UiTiles::FULL);
+    }
+    let mut filtered = quad();
+    Arc::make_mut(&mut filtered.batches)[0].filter_group = Some(1);
+    assert_eq!(UiTiles::coverage(&filtered), UiTiles::FULL);
+    let mut unbounded = quad();
+    Arc::make_mut(&mut unbounded.vertices)[0].clip_w = 0.0;
+    assert_eq!(UiTiles::coverage(&unbounded), UiTiles::FULL);
+    let mut partial = quad();
+    Arc::make_mut(&mut partial.batches)[0].index_count -= 1;
+    assert_eq!(UiTiles::coverage(&partial), UiTiles::FULL);
+}
+
+#[test]
+fn inverse_crosshair_and_world_batches_do_not_fill_the_alpha_layer() {
+    let mut input = quad();
+    Arc::make_mut(&mut input.batches)[0].blend_mode = UI_BLEND_INVERT;
+    assert_eq!(UiTiles::coverage(&input), UiTiles::EMPTY);
+    let mut input = quad();
+    Arc::make_mut(&mut input.batches)[0].world_projection = 1;
+    assert_eq!(UiTiles::coverage(&input), UiTiles::EMPTY);
+}
+
+#[test]
+fn shader_reads_both_ends_of_each_tile_in_the_uploaded_mask() {
+    use crate::gpu_snapshot::Gpu;
+    let Some(gpu) = Gpu::for_fixture("HUD tile addressing") else {
+        return;
+    };
+    let mut tiles = UiTiles::EMPTY;
+    for y in 0..UiTiles::SIDE {
+        let x = (y * 17) % UiTiles::SIDE;
+        tiles.mark(UiScissor::new(x * UiTiles::SIDE, y * UiTiles::SIDE, 1, 1));
+    }
+    let uniform = gpu.words(
+        bytemuck::cast_slice(tiles.bytes()),
+        wgpu::BufferUsages::UNIFORM,
+    );
+    let shader = concat!(
+        include_str!("../../ui_composite.wgsl"),
+        "
+        @group(0) @binding(7) var<storage, read_write> result: array<vec4<u32>>;
+        @compute @workgroup_size(64)
+        fn witness(@builtin(global_invocation_id) id: vec3<u32>) {
+            let p = vec2<i32>(i32(id.x % 64u), i32(id.x / 64u)) * 64;
+            result[id.x] = vec4(u32(occupied(p)), u32(occupied(p + 63)), 0u, 0u);
+        }"
+    );
+    let results = gpu.compute_readback(
+        shader,
+        &[wgpu::BindGroupEntry {
+            binding: TILE_BINDING,
+            resource: uniform.as_entire_binding(),
+        }],
+        7,
+        (UiTiles::SIDE * UiTiles::SIDE) as usize,
+        UiTiles::SIDE,
+    );
+    for (index, value) in results.iter().enumerate() {
+        let side = UiTiles::SIDE as usize;
+        let set = u32::from(index % side == (index / side * 17) % side);
+        assert_eq!(*value, [set, set, 0, 0], "tile {index}");
+    }
+}
+
+#[test]
+fn empty_crosshair_hud_and_overlay_composites_match_unmasked_pixels() {
+    use crate::gpu_snapshot::{Draw, Gpu, SNAPSHOT_SIDE as SIDE};
+    use wgpu::util::DeviceExt;
+    let Some(gpu) = Gpu::for_fixture("sparse HUD composite") else {
+        return;
+    };
+    let texture = |pixels: &[[u8; 4]], format| {
+        gpu.device
+            .create_texture_with_data(
+                &gpu.queue,
+                &wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d {
+                        width: SIDE,
+                        height: SIDE,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                bytemuck::cast_slice(pixels),
+            )
+            .create_view(&Default::default())
+    };
+    let len = (SIDE * SIDE) as usize;
+    let scene = texture(
+        &vec![[120, 48, 205, 81]; len],
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    );
+    let crosshair = UiScissor::new(SIDE / 2 - 4, SIDE / 2 - 4, 8, 8);
+    for rectangles in [
+        vec![],
+        vec![crosshair],
+        vec![
+            crosshair,
+            UiScissor::new(0, 0, 71, 22),
+            UiScissor::new(33, SIDE - 20, SIDE - 45, 20),
+        ],
+        vec![UiScissor::new(0, 0, SIDE, SIDE)],
+    ] {
+        let mut pixels = vec![[0; 4]; len];
+        let mut tiles = UiTiles::EMPTY;
+        for rect in rectangles {
+            tiles.mark(rect);
+            for y in rect.y..rect.y + rect.height {
+                for x in rect.x..rect.x + rect.width {
+                    pixels[(y * SIDE + x) as usize] = match x % 3 {
+                        0 => [72, 34, 11, 128],
+                        1 => [43, 22, 17, 255],
+                        _ => [8, 3, 0, 0],
+                    };
+                }
+            }
+        }
+        let ui = texture(&pixels, super::super::composite::UI_LAYER_FORMAT);
+        let uniform = gpu.words(
+            bytemuck::cast_slice(tiles.bytes()),
+            wgpu::BufferUsages::UNIFORM,
+        );
+        let entries = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&ui),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&scene),
+            },
+            wgpu::BindGroupEntry {
+                binding: TILE_BINDING,
+                resource: uniform.as_entire_binding(),
+            },
+        ];
+        let draw = |fragment, bindings: &[_]| {
+            gpu.render_srgb(
+                include_str!("../../ui_composite.wgsl"),
+                "composite_vertex",
+                &[Draw {
+                    fragment,
+                    vertices: 0..3,
+                    bindings,
+                    blend: None,
+                    write_depth: false,
+                }],
+            )
+        };
+        let baseline = draw("composite_fragment", &entries[..2]);
+        let masked = draw("tiled_composite_fragment", &entries);
+        assert!(baseline == masked, "a tile lost HUD pixels");
+    }
 }
 
 #[test]
