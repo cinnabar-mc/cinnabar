@@ -249,6 +249,111 @@ fn check_dismiss_backdrop_highlight(focus_enabled: bool, confirm: bool) {
 }
 
 #[test]
+fn action_menu_highlight_survives_a_focusable_button_backdrop() {
+    let mut player = player_state::PlayerState::new(1);
+    let runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let mut presentation = restyled_highlight_presentation(|pack| {
+        let menu = pack["main_screen_content"].take();
+        pack["main_screen_content"] = json!({
+            "type": "button", "size": ["100%", "100%"], "focus_enabled": true,
+            "button_mappings": [
+                {
+                    "from_button_id": "button.menu_select",
+                    "to_button_id": "button.backdrop",
+                    "mapping_type": "pressed"
+                }
+            ],
+            "controls": [{"menu": menu}]
+        });
+    });
+    let cursor = UiPoint::new(1.0, 1.0).unwrap();
+    presentation.set_form_pointer(Some(cursor));
+    let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let frame = presentation.form_engine_frame(identity).unwrap();
+    let backdrop = hit_test(&frame.hits, frame.to_virtual(cursor)).unwrap();
+    assert!(backdrop.takes_focus());
+    assert_eq!(backdrop.pressed.as_deref(), Some("button.backdrop"));
+    assert_eq!(
+        pack_harness::drawn_texts(&nodes),
+        ["First highlighted", "Rest"]
+    );
+}
+
+#[test]
+fn enter_over_a_small_cancel_panel_does_not_submit_the_default() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
+    let mut presentation = restyled_highlight_presentation(|pack| {
+        pack["focus_button"]["button_mappings"] = json!([{
+            "from_button_id": "button.menu_ok",
+            "to_button_id": "button.form_button_click",
+            "mapping_type": "focused"
+        }]);
+        let second =
+            &mut pack["main_screen_content"]["controls"][1]["second@server_form.focus_button"];
+        second["type"] = json!("input_panel");
+        second["controls"] = json!([{"label": {"type": "label", "text": "Cancel"}}]);
+        second["button_mappings"] = json!([{
+            "from_button_id": "button.menu_select",
+            "to_button_id": "button.menu_exit",
+            "mapping_type": "pressed"
+        }]);
+    });
+    let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
+        pack_harness::drawn_texts(&pack_harness::render(
+            presentation,
+            runtime,
+            [1280, 720],
+            1.0,
+        ))
+    };
+    assert_eq!(
+        draw(&mut presentation, &runtime),
+        ["First highlighted", "Cancel"]
+    );
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let frame = presentation.form_engine_frame(identity).unwrap().clone();
+    let second = frame.hits.iter().find(|hit| hit.name == "second").unwrap();
+    assert!(second.takes_focus());
+    let cursor = UiPoint::new(
+        frame.origin[0] + (second.rect.x + second.rect.w / 2.0) as f32 * frame.scale,
+        frame.origin[1] + (second.rect.y + second.rect.h / 2.0) as f32 * frame.scale,
+    )
+    .unwrap();
+    assert_eq!(
+        hit_test(&frame.hits, frame.to_virtual(cursor))
+            .unwrap()
+            .pressed
+            .as_deref(),
+        Some("button.menu_exit")
+    );
+    drive(
+        &mut runtime,
+        &frame,
+        EngineInput {
+            cursor: Some(cursor),
+            keys: &[],
+            pointer: PointerButtons::default(),
+            touch: false,
+            pointer_edges: vec![],
+            wheel: Vec::new(),
+            typed: vec![(KeyboardKey::Enter, None, false)],
+            press_shortcuts: Vec::new(),
+            menu_cancel: None,
+            now: 0.0,
+            animator: None,
+        },
+    );
+    assert!(!runtime.server_forms().handoff_pending());
+    assert_eq!(runtime.server_forms().active().unwrap().identity, identity);
+    assert_eq!(
+        runtime.server_forms().engine().view.focused.as_ref(),
+        Some(&second.key)
+    );
+}
+
+#[test]
 fn action_menu_mouse_only_button_keeps_hover_and_click() {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);

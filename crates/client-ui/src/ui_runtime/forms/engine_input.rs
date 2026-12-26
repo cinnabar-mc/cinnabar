@@ -748,17 +748,11 @@ fn mapped_action(model: &ServerFormModel, button: &ButtonEvent) -> Option<LocalF
         "button.student_button" => Some(LocalFormAction::SubmitButton(index? as u32)),
         "popup_dialog.left_button" => Some(LocalFormAction::SubmitButton(0)),
         "popup_dialog.rightcancel_button" => Some(LocalFormAction::SubmitButton(1)),
-        id if dismisses_form(id) => Some(LocalFormAction::Dismiss),
+        "button.menu_exit" | "popup_dialog.escape" | "button.exit_student" => {
+            Some(LocalFormAction::Dismiss)
+        }
         _ => None,
     }
-}
-
-/// Whether a mapped controller button dismisses the form.
-pub(super) fn dismisses_form(id: &str) -> bool {
-    matches!(
-        id,
-        "button.menu_exit" | "popup_dialog.escape" | "button.exit_student"
-    )
 }
 
 /// Finds the owning custom control, including for an option in its nested collection.

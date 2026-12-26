@@ -6,7 +6,7 @@ use json_ui::{FocusDirection, FocusMove, HitKind, HitRegion, RectOut, ViewState}
 use protocol::ServerFormModel;
 use semantic_input::KeyboardKey;
 
-use super::engine_input::{FORM_BUTTON_CLICK, dismisses_form};
+use super::engine_input::FORM_BUTTON_CLICK;
 use super::values::FormEngineState;
 use ui_engine::frame::EngineFrame;
 
@@ -30,26 +30,26 @@ fn clipped_area(region: &HitRegion) -> json_ui::Rect {
     json_ui::region_rect(region).intersect(json_ui::Rect::new(clip.x, clip.y, clip.w, clip.h))
 }
 
-/// Decides which controls can supply an action menu's automatic highlight.
+/// A full-screen button or panel routes backdrop input unless it submits a menu choice.
 fn menu_focus_target(region: &HitRegion, viewport: impl FnOnce() -> RectOut) -> bool {
-    let mappings = &region.input.mappings;
-    let submits_choice = || {
-        region.collection_index.is_some()
-            && mappings
-                .iter()
-                .any(|mapping| mapping.to == FORM_BUTTON_CLICK)
-    };
-    match region.kind {
-        HitKind::Panel | HitKind::Modal => submits_choice(),
-        HitKind::Button
-            if mappings.iter().any(|mapping| dismisses_form(&mapping.to)) && !submits_choice() =>
-        {
-            let bounds = viewport();
-            let viewport = json_ui::Rect::new(bounds.x, bounds.y, bounds.w, bounds.h);
-            clipped_area(region).intersect(viewport) != viewport
-        }
-        _ => true,
+    if !matches!(
+        region.kind,
+        HitKind::Button | HitKind::Panel | HitKind::Modal
+    ) {
+        return true;
     }
+    if region.collection_index.is_some()
+        && region
+            .input
+            .mappings
+            .iter()
+            .any(|mapping| mapping.to == FORM_BUTTON_CLICK)
+    {
+        return true;
+    }
+    let bounds = viewport();
+    let viewport = json_ui::Rect::new(bounds.x, bounds.y, bounds.w, bounds.h);
+    clipped_area(region).intersect(viewport) != viewport
 }
 
 /// Follows pointer focus and uses retained focus for the highlight off interactive controls.
