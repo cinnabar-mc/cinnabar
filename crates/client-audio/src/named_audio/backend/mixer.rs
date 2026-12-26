@@ -1,6 +1,6 @@
 use crate::audio::{
     engine::MAX_VOICES,
-    voice::{VoiceShared, VoiceSource},
+    voice::{BufferedVoice, VoiceShared, VoiceSource},
 };
 use rodio::{Source, source::UniformSourceIterator};
 use std::{
@@ -22,6 +22,19 @@ enum Queued {
 }
 
 impl Queued {
+    /// An adapter can still emit independent audio after all observed voices stop.
+    /// A nonzero lower bound guarantees a tail without pulling any samples.
+    fn tail(self, input: &MixerInput) -> Option<Self> {
+        if let Self::Waiting(source) = &self
+            && source.size_hint().0 > 0
+        {
+            return Some(self);
+        }
+        let mut source = self.start(input);
+        source.peek()?;
+        Some(Self::Started(Box::new(source)))
+    }
+
     /// Converts at first pull, preserving any sample inspected while reclaiming a slot.
     fn start(self, input: &MixerInput) -> Playback {
         match self {
@@ -42,7 +55,7 @@ struct Slot {
     id: Weak<()>,
     voices: Vec<Weak<VoiceShared>>,
     media: bool,
-    bare_voice: bool,
+    voice_only: bool,
 }
 
 impl Slot {
@@ -73,7 +86,7 @@ struct Pending {
 }
 
 impl Pending {
-    /// One queued successor may replace an active entry while its independent audio drains.
+    /// The last entry for a slot is its current source. An older tail may still be draining.
     fn replacement(
         &self,
         route: &Route<'_>,
@@ -81,17 +94,17 @@ impl Pending {
         full: bool,
     ) -> Option<(usize, Option<usize>)> {
         self.slots.iter().enumerate().find_map(|(index, slot)| {
-            if !(full || slot.bare_voice) || !slot.replaceable(route, voices) {
+            if !(full || slot.voice_only) || !slot.replaceable(route, voices) {
                 return None;
             }
             let queued = self
                 .queued
                 .iter()
-                .position(|entry| slot.id.as_ptr() == Arc::as_ptr(&entry.slot));
+                .rposition(|entry| slot.id.as_ptr() == Arc::as_ptr(&entry.slot));
             if queued.is_none() && (slot.id.strong_count() != 1 || voices.is_empty()) {
                 return None;
             }
-            Some((index, queued.filter(|_| !slot.bare_voice)))
+            Some((index, queued))
         })
     }
 }
@@ -164,7 +177,7 @@ impl MixerInput {
         let media = false;
         let mut pending = self.pending.lock().unwrap();
         let limit = if media { 1 } else { MAX_VOICES };
-        let slot = loop {
+        let (slot, discarded) = loop {
             pending.slots.retain(|slot| slot.id.strong_count() > 0);
             let full = pending
                 .slots
@@ -172,41 +185,43 @@ impl MixerInput {
                 .filter(|slot| slot.media == media)
                 .count()
                 >= limit;
-            let Some((index, adapted)) = pending.replacement(&route, voices, full) else {
+            let Some((index, queued)) = pending.replacement(&route, voices, full) else {
                 if full {
                     return false;
                 }
-                break Arc::new(());
+                break (Arc::new(()), None);
             };
             let id = pending.slots[index].id.clone();
-            let Some(position) = adapted else {
+            let Some(position) = queued else {
                 pending.slots.swap_remove(index);
-                break id.upgrade().unwrap_or_default();
+                break (id.upgrade().unwrap_or_default(), None);
             };
-
-            // A composite source may still carry independent audio after all its voices stop.
-            pending.slots[index].voices.clear();
-            let Entry { slot, source } = pending.queued.remove(position);
-            drop(pending);
-            let mut source = source.start(self);
-            if source.peek().is_none() {
-                drop(source);
-                pending = self.pending.lock().unwrap();
-                pending.slots.retain(|entry| !entry.id.ptr_eq(&id));
-                break slot;
+            let entry = pending.queued.remove(position);
+            if pending.slots[index].voice_only {
+                pending.slots.swap_remove(index);
+                break (Arc::clone(&entry.slot), Some(entry));
             }
+            pending.slots[index].voices.clear();
+            drop(pending);
+            let Entry { slot, source } = entry;
+            let tail = source.tail(self);
             pending = self.pending.lock().unwrap();
-            pending.queued.push(Entry {
-                slot,
-                source: Queued::Started(Box::new(source)),
-            });
-            self.ready.store(true, Ordering::Release);
+            if let Some(source) = tail {
+                // Only one predecessor and one successor can own the slot. Further replacements
+                // may discard the queued successor only when it has no audio of its own.
+                let allow_successor = !voices.is_empty() && Arc::strong_count(&slot) == 1;
+                pending.queued.push(Entry {
+                    slot: Arc::clone(&slot),
+                    source,
+                });
+                self.ready.store(true, Ordering::Release);
+                if !allow_successor {
+                    continue;
+                }
+            }
+            pending.slots.retain(|entry| !entry.id.ptr_eq(&id));
+            break (slot, None);
         };
-        let discarded = pending
-            .queued
-            .iter()
-            .position(|entry| Arc::ptr_eq(&slot, &entry.slot))
-            .map(|index| pending.queued.remove(index));
         for voice in voices {
             voice.submit(capture, &slot);
         }
@@ -214,7 +229,8 @@ impl MixerInput {
             id: Arc::downgrade(&slot),
             voices: voices.iter().map(Arc::downgrade).collect(),
             media,
-            bare_voice: (&source as &dyn Any).is::<VoiceSource>(),
+            voice_only: (&source as &dyn Any).is::<VoiceSource>()
+                || (&source as &dyn Any).is::<BufferedVoice>(),
         });
         pending.queued.push(Entry {
             slot,
@@ -288,3 +304,6 @@ impl Source for CaptureMixer {
         None
     }
 }
+
+#[cfg(test)]
+mod tests;
