@@ -174,9 +174,9 @@ impl WorldAuthority {
     }
 
     fn publish_actor_particles(&mut self) {
-        for event in self.actors.take_particle_effects() {
-            self.push_committed_particle(event);
-        }
+        self.committed
+            .committed_particles
+            .append(self.actors.take_particle_queue());
     }
     fn publish_actor_audio(&mut self) {
         for mut event in self.actors.take_synchronized_audio() {

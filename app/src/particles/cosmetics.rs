@@ -95,9 +95,7 @@ impl CosmeticEmitters {
             false
         });
         for placement in placements {
-            if self.occupied() >= MAX_COSMETIC_EMITTERS
-                || system.emitter_count() >= particles::MAX_EMITTERS
-            {
+            if self.occupied() >= MAX_COSMETIC_EMITTERS || system.ordinary_emitters_full() {
                 break;
             }
             if self.live.contains_key(&placement.key) || !self.admit_effect(system, placement) {

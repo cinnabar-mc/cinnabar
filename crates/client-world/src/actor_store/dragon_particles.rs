@@ -36,7 +36,7 @@ impl ActorStore {
                     self.latest_sequence,
                     self.dimension,
                     SpawnParticleEffectEvent {
-                        dimension,
+                        dimension: dimension.into(),
                         actor_unique_id: None,
                         position,
                         effect: DEATH_EXPLOSION.into(),
@@ -57,7 +57,7 @@ impl ActorStore {
                 self.latest_sequence,
                 self.dimension,
                 SpawnParticleEffectEvent {
-                    dimension,
+                    dimension: dimension.into(),
                     actor_unique_id: None,
                     position,
                     effect: DYING_EXPLOSION.into(),
@@ -67,24 +67,27 @@ impl ActorStore {
         }
     }
 
+    pub(crate) fn take_particle_queue(&mut self) -> crate::ParticleQueue {
+        std::mem::take(&mut self.notices.particle_effects)
+    }
+
+    #[cfg(test)]
     pub(crate) fn take_particle_effects(&mut self) -> Vec<crate::CommittedParticleEvent> {
-        self.notices.particle_effects.drain(..).collect()
+        self.notices.particle_effects.drain().collect()
     }
 }
 
 pub(super) fn push_effect(
-    queue: &mut std::collections::VecDeque<crate::CommittedParticleEvent>,
+    queue: &mut crate::ParticleQueue,
     sequence: u64,
     dimension: i32,
     effect: SpawnParticleEffectEvent,
 ) {
-    if queue.len() == crate::COMMITTED_PARTICLE_CAPACITY {
-        queue.pop_front();
-    }
-    queue.push_back(crate::CommittedParticleEvent {
+    queue.push(crate::CommittedParticleEvent {
         sequence,
         dimension,
         event: ParticleEvent::Spawn(effect),
+        actor_origin: None,
     });
 }
 

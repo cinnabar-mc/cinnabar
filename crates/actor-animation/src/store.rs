@@ -429,6 +429,12 @@ impl ActorAnimationStore {
         self.snapshot(lifetime, self.rigs.get(&lifetime)?)
     }
 
+    /// Returns the body's completed simulation yaw, including for rigs outside the view.
+    pub fn tick_body_yaw(&self, runtime_id: u64) -> Option<f32> {
+        let lifetime = self.runtime_to_lifetime.get(&runtime_id)?;
+        Some(self.rigs.get(lifetime)?.motion.body_yaw)
+    }
+
     /// The local actor's full-body pose while the main evaluation drives first-person hands.
     pub fn ui_pose(&self, runtime_id: u64) -> Option<&[BoneTransform]> {
         let state = self.rigs.get(self.runtime_to_lifetime.get(&runtime_id)?)?;

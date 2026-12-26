@@ -157,7 +157,7 @@ fn roll_mob_effect_swirl(actor: &ActorSnapshot, dimension: u8) -> Option<SpawnPa
         .unwrap_or(&EFFECT_SWIRLS[0]);
     let [_, red, green, blue] = swirl.color.to_be_bytes();
     Some(SpawnParticleEffectEvent {
-        dimension,
+        dimension: dimension.into(),
         actor_unique_id: None,
         position,
         effect: if ambient {

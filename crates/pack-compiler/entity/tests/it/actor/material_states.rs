@@ -711,9 +711,24 @@ fn wither_armor_adds_both_passes_at_the_same_depth() {
     let runtime = assets::RuntimeEntityAssets::decode(&bytes).unwrap();
     let render = runtime.render_data();
     assert_eq!(render.layers.len(), 2);
-    assert_ne!(render.layers[0].color, render.layers[1].color);
-    for layer in &render.layers {
-        assert!(layer.condition.is_some());
+    assert_eq!(
+        runtime.molang_expressions(),
+        compiled.molang_expressions.as_ref()
+    );
+    assert_eq!(runtime.molang_ops(), compiled.molang_ops.as_ref());
+    assert_eq!(runtime.molang_symbols(), compiled.molang_symbols.as_ref());
+    for (layer, red) in render.layers.iter().zip([1.0, 0.0]) {
+        let color = layer.color.unwrap().map(|index| {
+            selector_value(&compiled, index, &|_| panic!("expected a literal channel"))
+        });
+        assert_eq!(color, [red, red, 1.0, 1.0]);
+        for powered in [0.0, 1.0] {
+            let visible = selector_value(&compiled, layer.condition.unwrap(), &|name| {
+                assert_eq!(name, "query.is_shield_powered");
+                powered
+            });
+            assert_eq!(visible, powered);
+        }
         assert_eq!(
             summary(render, layer),
             json!({"alpha_test":false,"cull":false,"blend":true,"depth_write":true,"additive":true,"disable_overlay":true,"depth_less_equal":true})

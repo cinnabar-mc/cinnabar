@@ -17,6 +17,7 @@ pub(super) struct EffectMembers {
     pub crystals: BTreeSet<u64>,
     pub dragons: BTreeSet<u64>,
     pub clouds: BTreeSet<u64>,
+    pub withers: BTreeSet<u64>,
     pub dragon_fireballs: BTreeSet<u64>,
     pub paintings: BTreeSet<u64>,
     /// Mobs and players the server lists visible status effects on.
@@ -80,6 +81,7 @@ impl EffectMembers {
             runtime,
             class == NativeEntityClass::AreaEffectCloud,
         );
+        set(&mut self.withers, runtime, actor.entity_fact.is_wither());
         set(
             &mut self.dragon_fireballs,
             runtime,
@@ -125,6 +127,7 @@ impl EffectMembers {
         self.crystals.remove(&runtime);
         self.dragons.remove(&runtime);
         self.clouds.remove(&runtime);
+        self.withers.remove(&runtime);
         self.dragon_fireballs.remove(&runtime);
         self.paintings.remove(&runtime);
         self.mob_effects.remove(&runtime);
