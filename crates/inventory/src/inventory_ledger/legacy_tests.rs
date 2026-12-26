@@ -78,7 +78,7 @@ fn ready() -> PlayerInventoryLedger {
     ledger
 }
 
-fn flush(ledger: &mut PlayerInventoryLedger) -> Vec<Packet> {
+pub(super) fn flush(ledger: &mut PlayerInventoryLedger) -> Vec<Packet> {
     let mut packets = Vec::new();
     while let Some((packet, count)) = ledger.pending_batch().unwrap() {
         packets.push(packet);
@@ -121,27 +121,35 @@ fn normal(packet: Packet) -> Vec<InventoryActionObservation> {
 }
 
 /// One action's source, window and slot, then the item id and count it takes from and to.
-type Leg = (InventorySourceKind, Option<i8>, u32, (i32, u16), (i32, u16));
+pub(super) type Leg = (InventorySourceKind, Option<i8>, u32, (i32, u16), (i32, u16));
 
-const EMPTY: (i32, u16) = (0, 0);
-const CURSOR_WINDOW: Option<i8> = Some(protocol::UI_INVENTORY_WINDOW_ID as i8);
+pub(super) const EMPTY: (i32, u16) = (0, 0);
+pub(super) const CURSOR_WINDOW: Option<i8> = Some(protocol::UI_INVENTORY_WINDOW_ID as i8);
+
+/// Flushes the queue as the legs of each transaction, in sending order.
+pub(super) fn transactions(ledger: &mut PlayerInventoryLedger) -> Vec<Vec<Leg>> {
+    let legs = |packet| -> Vec<Leg> {
+        normal(packet)
+            .into_iter()
+            .map(|action| {
+                (
+                    action.source,
+                    action.container_id,
+                    action.slot,
+                    (action.from_item.network_id, action.from_item.count),
+                    (action.to_item.network_id, action.to_item.count),
+                )
+            })
+            .collect()
+    };
+    flush(ledger).into_iter().map(legs).collect()
+}
 
 /// Flushes the one queued transaction as its legs.
 fn legs(ledger: &mut PlayerInventoryLedger) -> Vec<Leg> {
-    let mut packets = flush(ledger);
-    assert_eq!(packets.len(), 1);
-    normal(packets.remove(0))
-        .into_iter()
-        .map(|action| {
-            (
-                action.source,
-                action.container_id,
-                action.slot,
-                (action.from_item.network_id, action.from_item.count),
-                (action.to_item.network_id, action.to_item.count),
-            )
-        })
-        .collect()
+    let mut transactions = transactions(ledger);
+    assert_eq!(transactions.len(), 1);
+    transactions.remove(0)
 }
 
 /// An open personal inventory in Creative whose catalog lists apples as entry 44.

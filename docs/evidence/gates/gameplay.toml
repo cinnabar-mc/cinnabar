@@ -360,8 +360,16 @@ id = "gameplay-client-inventory-actions"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/legacy.rs"]
-summary = "On servers that leave inventories to the client, crafting, trades, station results and bundles are refused."
+summary = "On servers that leave inventories to the client, trades, station results and bundles are refused, and a move between windows lists its actions in gesture order, where the native client sorts them by window."
 closes_when = "Each leaves as the native normal transaction."
+
+[[gap]]
+id = "gameplay-client-inventory-crafting"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/legacy.rs"]
+summary = "Grid and recipe-book crafts on servers that leave inventories to the client have no retail packet comparison or live check."
+closes_when = "The packets and their order match and a live server accepts both."
 
 [[gap]]
 id = "gameplay-client-inventory-creative"
@@ -458,6 +466,14 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/screen_actions.rs", "crates/ui-screens/src/container_actions.rs"]
 summary = "Items a result take consumes and the loom's free pattern list are provisional, and the client builds no loom result data."
 closes_when = "Native rules and results replace them."
+
+[[gap]]
+id = "gameplay-crafting-extra-results"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/crafting/extra_outputs.rs", "crates/inventory/src/inventory_ledger/legacy.rs"]
+summary = "A manual craft returns extra results such as empty buckets to a free grid cell before the inventory, where the native client tries the inventory first. On servers that leave inventories to the client, an extra result split over several places sends each part down to empty, which Nukkit needs, where the native client counts the rest down."
+closes_when = "Extra results merge into the grid, then fill the inventory, then a free grid cell, on both kinds of server, and split results count down as native or are an accepted deviation."
 
 [[gap]]
 id = "gameplay-crafting-parity"

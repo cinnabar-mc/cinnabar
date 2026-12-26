@@ -582,12 +582,13 @@ impl PlayerInventoryLedger {
     /// Whether a local backing mutation still needs transport admission for this player slot.
     #[must_use]
     pub fn slot_backing_transport_pending(&self, slot: u8) -> bool {
-        self.queue.iter().any(|request| {
-            request.state == InventoryPendingState::AwaitingTransport
-                && (self.authority == Some(InventoryAuthority::Client)
-                    || request.world_drop.is_some())
-                && request.touches(Cell::Inventory(slot))
-        })
+        self.started_craft_packet().is_some()
+            || self.queue.iter().any(|request| {
+                request.state == InventoryPendingState::AwaitingTransport
+                    && (self.authority == Some(InventoryAuthority::Client)
+                        || request.world_drop.is_some())
+                    && request.touches(Cell::Inventory(slot))
+            })
     }
 
     #[must_use]
@@ -641,6 +642,9 @@ impl PlayerInventoryLedger {
 
     /// Places ready requests in one packet; window controls keep their existing queue priority.
     pub fn pending_batch(&self) -> Result<Option<(Packet, usize)>, InventoryGestureError> {
+        if let Some(packet) = self.started_craft_packet() {
+            return Ok(Some((packet.clone(), 1)));
+        }
         if self.pending_open_warnings != 0 {
             return Ok(Some((
                 protocol::repeated_container_open_warning_packet(),
@@ -695,6 +699,9 @@ impl PlayerInventoryLedger {
     }
 
     pub fn mark_transport_enqueued(&mut self, now_millis: u64) -> bool {
+        if self.mark_craft_packet_enqueued() {
+            return true;
+        }
         if self.pending_open_warnings != 0 {
             self.pending_open_warnings -= 1;
             return true;

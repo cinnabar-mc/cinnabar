@@ -38,7 +38,15 @@ pub enum NormalInventorySource {
     },
     /// The creative catalog; its slot is [`CREATIVE_DELETE_SLOT`] or [`CREATIVE_CREATE_SLOT`].
     Creative,
+    /// An ingredient a craft uses up or an extra result it gives back; its slot is the grid cell.
+    CraftingIngredient,
+    /// The main result of a craft, always in slot 0.
+    CraftingResult,
 }
+
+/// The pseudo-windows that balance a craft, under the source type no real window uses.
+const CRAFTING_INGREDIENT_WINDOW_ID: i8 = -5;
+const CRAFTING_RESULT_WINDOW_ID: i8 = -4;
 
 /// The creative catalog slot a deleted item goes into.
 pub const CREATIVE_DELETE_SLOT: u32 = 0;
@@ -120,6 +128,10 @@ fn normal_transaction(
                     container_id: None,
                     bit_flags: None,
                 },
+                NormalInventorySource::CraftingIngredient => {
+                    crafting_source(CRAFTING_INGREDIENT_WINDOW_ID)
+                }
+                NormalInventorySource::CraftingResult => crafting_source(CRAFTING_RESULT_WINDOW_ID),
             };
             Ok(InventoryAction {
                 source,
@@ -135,6 +147,14 @@ fn normal_transaction(
         },
         ..Default::default()
     })
+}
+
+fn crafting_source(window_id: i8) -> InventorySource {
+    InventorySource {
+        source_type: SourceType::NonImplementedFeatureTodo,
+        container_id: Some(wire::I8(window_id)),
+        bit_flags: None,
+    }
 }
 
 #[cfg(test)]
@@ -246,6 +266,77 @@ mod tests {
             })
             .collect();
         assert_eq!(legs, [(1, 64, 0), (0, 0, 3)]);
+    }
+
+    /// Crafting legs name their pseudo-window, which servers tell results from ingredients by, and
+    /// follow the container and world legs they balance.
+    #[test]
+    fn crafting_actions_carry_their_pseudo_window_after_real_sources_on_the_wire() {
+        let empty = crate::NetworkItemStack::empty();
+        let empty = VerifiedNetworkItemStack::try_new(empty.clone(), empty.nbt_digest).unwrap();
+        let packet = normal_inventory_transaction_packet(vec![
+            NormalInventoryChange {
+                source: NormalInventorySource::Container(124),
+                slot: 40,
+                from: identified(2, 91),
+                to: empty.clone(),
+            },
+            NormalInventoryChange {
+                source: NormalInventorySource::World { randomly: false },
+                slot: 0,
+                from: empty.clone(),
+                to: identified(4, 91),
+            },
+            NormalInventoryChange {
+                source: NormalInventorySource::CraftingIngredient,
+                slot: 8,
+                from: empty.clone(),
+                to: identified(2, 91),
+            },
+            NormalInventoryChange {
+                source: NormalInventorySource::CraftingResult,
+                slot: 0,
+                from: identified(4, 91),
+                to: empty,
+            },
+        ])
+        .unwrap();
+        let mut decoded = crate::decode_batch(crate::encode(&packet).unwrap()).unwrap();
+        let bedrock_protocol_1_26_70::packets::Packet::InventoryTransaction(packet) =
+            *decoded.remove(0).data
+        else {
+            panic!("expected inventory transaction");
+        };
+        let InventoryTransactionPacketData::NormalTransactionData { actions } = packet.transaction
+        else {
+            panic!("expected normal transaction");
+        };
+        let legs: Vec<_> = actions
+            .actions
+            .iter()
+            .map(|action| {
+                let source_type = action.source.source_type.to_raw();
+                assert_eq!(action.source.bit_flags.is_some(), source_type == 2);
+                assert_eq!(action.from_item.net_id_variant, None);
+                assert_eq!(action.to_item.net_id_variant, None);
+                (
+                    source_type,
+                    action.source.container_id.map(|id| id.0),
+                    action.slot.0,
+                    action.from_item.stack_size.0,
+                    action.to_item.stack_size.0,
+                )
+            })
+            .collect();
+        assert_eq!(
+            legs,
+            [
+                (0, Some(124), 40, 2, 0),
+                (2, None, 0, 0, 4),
+                (99_999, Some(-5), 8, 0, 2),
+                (99_999, Some(-4), 0, 4, 0),
+            ]
+        );
     }
 
     #[test]
