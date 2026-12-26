@@ -78,6 +78,9 @@ impl Source {
             && !faces.solid.is_empty()
             && !faces.cutout.is_empty()
         {
+            if faces.solid.len() + faces.cutout.len() == model.len() {
+                return None;
+            }
             faces.cutout.append(&mut faces.solid);
             faces.cutout.sort_unstable();
         }
@@ -102,6 +105,8 @@ pub(super) struct SkinFaceDraws {
     /// Indices written since the buffer was last emptied.
     used: usize,
     sorted: HashMap<(u32, Source), Sorted>,
+    /// Equipment layers with identical indices share an offset until the last owner retires.
+    equipment: HashMap<(u32, Vec<u16>), u32>,
     skins: Arc<ActorSkinResidency>,
     pages: Option<Weak<[ActorTexturePage]>>,
     geometry_revision: u64,
@@ -206,11 +211,13 @@ impl SkinFaceDraws {
                 }
                 let model = Arc::clone(model(&frame.rig, instance.geometry_id)?);
                 budget -= 1;
-                let faces = (model.len() <= MAX_SORTED_VERTICES
-                    && self.used + model.len() <= INDEX_CAPACITY)
+                let can_sort = model.len() <= MAX_SORTED_VERTICES
+                    && (matches!(source, Source::Equipment(..))
+                        || self.used + model.len() <= INDEX_CAPACITY);
+                let faces = can_sort
                     .then(|| source.sort(frame, instance.texture_layer, &model))
                     .flatten()
-                    .and_then(|sorted| self.upload(&model, &sorted, device, queue));
+                    .and_then(|sorted| self.upload(key, &model, &sorted, device, queue));
                 self.sorted.insert(key, Sorted { model, faces });
                 faces
             });
@@ -261,26 +268,66 @@ impl SkinFaceDraws {
         self.geometry_revision = rig.geometry_revision;
         self.skins = Arc::clone(&frame.skins);
         self.pages = Some(Arc::downgrade(pages));
-        let live: usize = self
-            .sorted
-            .values()
-            .filter_map(|sorted| sorted.faces)
-            .map(|faces| ((faces.end - faces.solid) as usize).next_multiple_of(INDEX_ALIGNMENT))
-            .sum();
+        let mut live = 0;
+        let mut live_equipment = HashSet::new();
+        for ((_, source), sorted) in &self.sorted {
+            if let Some(faces) = sorted.faces
+                && faces.solid != faces.end
+                && (matches!(source, Source::Skin(_)) || live_equipment.insert(faces.solid))
+            {
+                live += ((faces.end - faces.solid) as usize).next_multiple_of(INDEX_ALIGNMENT);
+            }
+        }
         if self.used - live > INDEX_CAPACITY / 2 {
             self.sorted.clear();
+            self.equipment.clear();
             self.used = 0;
+        } else {
+            self.equipment
+                .retain(|_, first| live_equipment.contains(first));
         }
     }
 
-    /// Uploads the visible faces. Allocation or staging failure leaves the model whole.
+    /// Layers can share index bytes even when they use different pipelines.
     fn upload(
         &mut self,
+        (geometry, source): (u32, Source),
         model: &[ActorRigVertex],
         sorted: &SkinFaces,
         device: &RenderDevice,
         queue: &RenderQueue,
     ) -> Option<Faces> {
+        let indices = pack_indices(model, sorted);
+        let first = if matches!(source, Source::Equipment(..)) && !indices.is_empty() {
+            let key = (geometry, indices);
+            if let Some(&first) = self.equipment.get(&key) {
+                first
+            } else {
+                let first = self.write_indices(&key.1, device, queue)?;
+                self.equipment.insert(key, first);
+                first
+            }
+        } else {
+            self.write_indices(&indices, device, queue)?
+        };
+        let cutout = first + sorted.solid.len() as u32;
+        Some(Faces {
+            solid: first,
+            cutout,
+            end: cutout + sorted.cutout.len() as u32,
+        })
+    }
+
+    /// Only new ranges need space. Allocation or staging failure leaves the model whole.
+    fn write_indices(
+        &mut self,
+        indices: &[u16],
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) -> Option<u32> {
+        if self.used + indices.len() > INDEX_CAPACITY {
+            return None;
+        }
         if self.buffer.is_none() {
             self.buffer = gpu_allocation::buffer(
                 device,
@@ -294,19 +341,12 @@ impl SkinFaceDraws {
         }
         let buffer = self.buffer.as_ref()?;
         let first = self.used;
-        let cutout = first + sorted.solid.len();
-        let end = cutout + sorted.cutout.len();
-        let indices = pack_indices(model, sorted);
-        let bytes = bytemuck::cast_slice::<u16, u8>(&indices);
+        let bytes = bytemuck::cast_slice::<u16, u8>(indices);
         gpu_allocation::checked(device, "actor face upload", bytes.len() as u64, || {
             queue.profiled_write_buffer(buffer, (first * size_of::<u16>()) as u64, bytes)
         })?;
         self.used += indices.len();
-        Some(Faces {
-            solid: first as u32,
-            cutout: cutout as u32,
-            end: end as u32,
-        })
+        Some(first as u32)
     }
 
     /// The prepared faces of a span's instances.
@@ -332,7 +372,7 @@ impl SkinFaceDraws {
             .is_some_and(|(page, gpu)| gpu.matches_original(page))
     }
 
-    /// Runs of the same geometry and texture share a draw.
+    /// Adjacent instances with the same face ranges share a draw.
     fn draws(&self, span: &ActorDrawSpan, solid: bool) -> impl Iterator<Item = FaceDraw> {
         let mut next = span.first;
         self.span(span)

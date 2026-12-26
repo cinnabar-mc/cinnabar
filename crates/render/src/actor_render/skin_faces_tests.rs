@@ -122,28 +122,29 @@ fn armor(layers: &[[u8; 3]]) -> ActorRenderFrame {
             }
         })
         .collect();
-    worn(&rasters)
+    worn(&rasters, layers.len())
 }
 
-/// One native worn mesh per layer of a single equipment page.
-fn worn(rasters: &[render_model::EquipmentRaster]) -> ActorRenderFrame {
+/// Native worn meshes cycling through the layers of a single equipment page.
+fn worn(rasters: &[render_model::EquipmentRaster], count: usize) -> ActorRenderFrame {
     let (pages, locations) =
         render_model::ActorArtworkPages::default().with_equipment_rasters(rasters);
-    let mut frame = publication(1, &vec![0; rasters.len()], 1);
+    let mut frame = publication(1, &vec![0; count], 1);
     frame.artwork = Arc::new(pages);
-    frame.instance_pages = locations
+    let locations = locations
         .iter()
-        .map(|location| location.unwrap().page)
-        .collect();
+        .map(|location| location.unwrap())
+        .cycle()
+        .take(count);
+    frame.instance_pages = locations.clone().map(|location| location.page).collect();
     let material = ActorMaterial::default().legacy_worn(false);
     frame.rig.rasters = Arc::from([material.raster()]);
     for entry in Arc::make_mut(&mut frame.rig.manifest) {
         entry.rig = render_model::equipment_rig_id(0);
     }
     frame.rig.instances = locations
-        .into_iter()
         .map(|location| ActorGpuInstance {
-            texture_layer: location.unwrap().layer,
+            texture_layer: location.layer,
             material: material.gpu_word(),
             glint: material.glint.parameters(),
             uv_anim: render_model::IDENTITY_UV_ANIM,
@@ -153,6 +154,16 @@ fn worn(rasters: &[render_model::EquipmentRaster]) -> ActorRenderFrame {
         .collect();
     set_model(&mut frame, quads(1));
     frame
+}
+
+/// Two textures swap opaque and cutout charts but leave the same third chart empty.
+fn mixed_armor(count: usize) -> ActorRenderFrame {
+    let rasters = [[255, 128, 0], [128, 255, 0]].map(|alphas| render_model::EquipmentRaster {
+        width: SIDE as u16,
+        height: SIDE as u16,
+        rgba8: Arc::clone(skin(alphas, 0).pixels()),
+    });
+    worn(&rasters, count)
 }
 
 /// A later frame of the same players, skins and model.
@@ -221,13 +232,13 @@ fn only_fully_opaque_armor_layers_skip_the_alpha_test() {
     let mut fixture = Fixture::new();
     let [solid, cutout] = fixture.prepare(&frame);
     assert_eq!(solid, [(Some(0..18), 0..1)]);
-    assert_eq!(cutout, [(None, 1..3), (Some(18..36), 3..4)]);
+    assert_eq!(cutout, [(None, 1..4)]);
     let mut hurt = next(&frame);
     for instance in Arc::make_mut(&mut hurt.rig.instances) {
         instance.overlay_rgba8 = render_model::pack_overlay_rgba8([1.0, 0.0, 0.0, 0.4]);
     }
     assert_eq!(fixture.prepare(&hurt), [solid, cutout]);
-    assert_eq!(fixture.faces.used, 36, "a flash reuses the same indices");
+    assert_eq!(fixture.faces.used, 18, "a flash reuses the same indices");
 }
 
 /// A baked trim adds a cutout to an otherwise opaque piece. Only the middle chart stays empty.
@@ -253,14 +264,20 @@ fn trimmed_plain_armor_keeps_visible_faces_in_model_order() {
         |_| Some(&mask), // Identical palettes leave the mask's colors unchanged.
     )
     .unwrap();
-    let rasters = [trimmed, base, sheet([128, 0, 128]), sheet([0; 3])].map(|image| {
-        render_model::EquipmentRaster {
-            width: image.width,
-            height: image.height,
-            rgba8: image.rgba8,
-        }
+    let rasters = [
+        trimmed,
+        base,
+        sheet([128, 0, 128]),
+        sheet([255, 0, 255]),
+        sheet([255, 255, 0]),
+        sheet([0; 3]),
+    ]
+    .map(|image| render_model::EquipmentRaster {
+        width: image.width,
+        height: image.height,
+        rgba8: image.rgba8,
     });
-    let mut frame = worn(&rasters);
+    let mut frame = worn(&rasters, rasters.len());
     let model = quads(2);
     let layer = frame.rig.instances[0].texture_layer;
     let source = Source::resolve(&frame, 0, layer).unwrap();
@@ -273,8 +290,35 @@ fn trimmed_plain_armor_keeps_visible_faces_in_model_order() {
 
     set_model(&mut frame, model);
     let [solid, cutout] = Fixture::new().prepare(&frame);
-    assert_eq!(solid, [(Some(24..36), 1..2)]);
-    assert_eq!(cutout, [(Some(0..24), 0..1), (Some(36..60), 2..3)]);
+    assert_eq!(
+        solid,
+        [
+            (Some(24..36), 1..2),
+            (Some(0..24), 3..4),
+            (Some(36..60), 4..5),
+        ]
+    );
+    assert_eq!(cutout, [(Some(0..24), 0..1), (Some(0..24), 2..3)]);
+}
+
+/// Rechecking a shared range must count it once and release it with its last owner.
+#[test]
+fn retire_counts_shared_armor_indices_once() {
+    let mut fixture = Fixture::new();
+    let mut frame = mixed_armor(2);
+    fixture.prepare(&frame);
+    assert_eq!(fixture.faces.used, 12);
+    frame.rig.geometry_revision += 1;
+    fixture.faces.retire(&frame);
+    assert_eq!(fixture.faces.sorted.len(), 2);
+    assert_eq!(fixture.faces.used, 12);
+
+    frame.rig.geometry_revision += 1;
+    set_model(&mut frame, quads(1));
+    let [solid, cutout] = fixture.prepare(&frame);
+    assert!(solid.is_empty());
+    assert_eq!(cutout, [(Some(12..24), 0..2)]);
+    assert_eq!(fixture.faces.used, 24);
 }
 
 #[test]
@@ -705,11 +749,25 @@ fn queued_worn_armor_keeps_shared_mixed_instances_in_order() {
     assert_eq!(spans[0].count, 66);
     assert_eq!(
         drawn(&app),
-        [
-            (false, (Some(0..18), 0..64)),
-            (true, (Some(18..36), 64..66)),
-        ]
+        [(false, (None, 0..64)), (true, (Some(0..18), 64..66))]
     );
+}
+
+/// Alternating armor textures with the same visible faces share one indexed draw.
+#[test]
+fn queued_mixed_armor_batches_across_texture_layers() {
+    let mut app = fixture();
+    let frame = mixed_armor(64);
+    assert_ne!(
+        frame.rig.instances[0].texture_layer,
+        frame.rig.instances[1].texture_layer
+    );
+    draw_frame(&mut app, &frame);
+    compile(&mut app, ActorMaterial::default().legacy_worn(false));
+    drawn(&app);
+    let spans = draw_frame(&mut app, &next(&frame));
+    assert_eq!(spans.len(), 1);
+    assert_eq!(drawn(&app), [(false, (Some(0..12), 0..64))]);
 }
 
 /// The split only helps while the opaque pipeline has neither `discard` nor alpha to coverage.
