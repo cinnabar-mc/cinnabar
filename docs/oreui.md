@@ -142,7 +142,7 @@ their native artwork. Live animation review remains open.
 ## Runtime artwork
 
 - Cinnabar ships original artwork for OreUI icons, control faces, animations and illustrations.
-  Sleep animations and stills use Cinnabar keys under `assets/sleep_`.
+  Artwork keys use stable names under `assets/`. Sleep animations and stills share the `sleep_` prefix.
   `tools/oreui_icons` generates the PNG sources and `assets/oreui-icons-source.json`.
   `make oreui-icons-assets` compiles the hash-checked carrier.
   Button faces keep the native state-specific nine-slice insets. Switches, sliders, segmented

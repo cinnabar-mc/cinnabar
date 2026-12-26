@@ -2,6 +2,23 @@ use super::*;
 use std::collections::HashSet;
 
 #[test]
+fn only_tintable_controls_get_masks() {
+    let mut expected = HashSet::from([
+        SWITCH_ON_IMAGE,
+        SWITCH_OFF_IMAGE,
+        CHEVRON_LEFT_IMAGE,
+        CHEVRON_UP_IMAGE,
+        CHEVRON_DOWN_IMAGE,
+        SERVER_ADD_IMAGE,
+        EXTERNAL_LINK_ICON,
+        RESET_ICON,
+    ]);
+    expected.extend(ACTION_ICONS);
+    let masks: HashSet<_> = referenced_keys().filter(|key| is_mask(key)).collect();
+    assert_eq!(masks, expected);
+}
+
+#[test]
 fn shipped_carrier_packs_masks_animations_and_loading_frames_without_game_files() {
     let still = |key: &str, side: u32, alpha: u8| assets::oreui_icons::OreUiIcon {
         key: key.into(),

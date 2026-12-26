@@ -93,9 +93,8 @@ content: profile loading, requested avatar, pending permissions, or loading
 featured image keep it loading. J `ap`, `np`, `lp` disable scrolling and
 content focus while loading. J `ep` uses the pixelated animation asset at
 2rem square; the loading panel defaults to rgba(0,0,0,0.4).
-The installed `assets/animation-074ed0ba8c16bb30e36c.gif` is 28×28 with
-ten frames at 100ms each. Optional originals mode decodes those frames at
-runtime and selects them using the menu clock; no image bytes enter git.
+The loading animation is 28×28 with ten frames at 100 ms each. Cinnabar
+uses the menu clock to select frames from its shipped artwork.
 
 J `m2` replaces the whole card/tab layout with a centered ten-column error
 panel when offline, signed out, or user-not-found (eight columns when narrow).
