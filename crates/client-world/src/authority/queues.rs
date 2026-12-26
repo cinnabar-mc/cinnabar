@@ -195,7 +195,7 @@ impl WorldAuthority {
     ) -> ResolvedServerPosition {
         let resolved = if respawn.ready_to_spawn() {
             self.commit_local_respawn_ready(sequence);
-            self.resolve_position(respawn.position)
+            self.resolve_position(sequence, respawn.position)
         } else {
             self.resolved_server_position()
         };

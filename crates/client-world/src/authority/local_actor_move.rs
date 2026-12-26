@@ -8,6 +8,8 @@ use protocol::{ActorMoveEvent, ActorPositionOrigin, PLAYER_NETWORK_OFFSET};
 pub(super) struct LocalActorPosition {
     sequences: [u64; 3],
     position: [f32; 3],
+    /// Sequence of the move that created this target.
+    first: u64,
 }
 
 impl WorldAuthority {
@@ -27,6 +29,7 @@ impl WorldAuthority {
             .get_or_insert(LocalActorPosition {
                 sequences: [0; 3],
                 position: self.resolved_server_position.position,
+                first: sequence,
             });
         for (axis, value) in position.into_iter().enumerate() {
             if let Some(value) = value
@@ -37,6 +40,21 @@ impl WorldAuthority {
             }
         }
         target.position
+    }
+
+    /// Starts the axes no move has set from a server position that preceded the first move in
+    /// wire order but was applied after it.
+    pub(super) fn rebase_local_actor_position(&mut self, sequence: u64, position: [f32; 3]) {
+        let Some(target) = &mut self.local.local_actor_position else {
+            return;
+        };
+        if sequence < target.first {
+            for (axis, value) in position.into_iter().enumerate() {
+                if target.sequences[axis] == 0 {
+                    target.position[axis] = value;
+                }
+            }
+        }
     }
 
     /// Retains every decoded target, but publishes only moves allowed to control this client.
@@ -75,7 +93,7 @@ impl WorldAuthority {
             }
         }
         if movement.controls_local_actor() {
-            let resolved = self.resolve_position(position);
+            let resolved = self.resolve_position(sequence, position);
             self.push_committed_control(CommittedControlEvent::LocalActorMove {
                 sequence,
                 movement,

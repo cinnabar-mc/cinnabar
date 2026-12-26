@@ -104,6 +104,38 @@ fn partial_marked_moves_merge_the_latest_decoded_target_without_admitting_unmark
 }
 
 #[test]
+fn the_first_partial_move_starts_from_the_position_before_it_in_wire_order() {
+    let mut authority = authority();
+    let event = move_actor_absolute_event(ActorAbsoluteFixture {
+        runtime_id: 1,
+        flags: 0,
+        position: [10.0, 64.5, 20.0],
+        ..Default::default()
+    })
+    .unwrap()
+    .unwrap();
+    let WorldEvent::Actor(ActorEvent::Move(mut movement)) = event else {
+        panic!("move")
+    };
+    movement.position = [None, Some(80.0), None];
+    let mut moved = |authority: &mut WorldAuthority, sequence| {
+        let event = WorldEvent::Actor(ActorEvent::Move(movement));
+        authority
+            .apply_ordered_event(event, Some(sequence))
+            .unwrap();
+        movement.force_local_move = true;
+    };
+    moved(&mut authority, 3);
+    authority.resolve_position(2, [2.0, 70.0, 3.0]);
+    authority.resolve_position(4, [5.0, 71.0, 6.0]);
+    moved(&mut authority, 5);
+    assert_eq!(
+        authority.resolved_server_position().position,
+        [2.0, 80.0, 3.0]
+    );
+}
+
+#[test]
 fn only_a_dimension_change_replaces_what_a_partial_move_leaves_out() {
     let mut authority = authority();
     let event = move_actor_absolute_event(ActorAbsoluteFixture {
@@ -118,7 +150,7 @@ fn only_a_dimension_change_replaces_what_a_partial_move_leaves_out() {
         .apply_ordered_event(event.clone(), Some(1))
         .unwrap();
     authority.reset_dimension(2, 1);
-    authority.resolve_position([30.0, 80.0, 40.0]);
+    authority.resolve_position(2, [30.0, 80.0, 40.0]);
     authority.take_committed_controls();
     // A delayed old-dimension update must not seed the new dimension's target.
     authority

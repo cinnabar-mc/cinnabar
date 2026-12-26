@@ -10,7 +10,7 @@ impl WorldAuthority {
         change: ChangeDimensionEvent,
     ) -> ResolvedServerPosition {
         self.reset_dimension(sequence, change.dimension);
-        let resolved = self.resolve_position(change.position);
+        let resolved = self.resolve_position(sequence, change.position);
         self.push_committed_control(CommittedControlEvent::ChangeDimension {
             sequence,
             change,

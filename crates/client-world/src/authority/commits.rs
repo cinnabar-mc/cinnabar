@@ -27,7 +27,7 @@ impl WorldAuthority {
                     return Ok(());
                 }
                 // A correction names a past tick; retention waits for physics to reconcile it.
-                let resolved = self.resolve_position(correction.position);
+                let resolved = self.resolve_position(sequence, correction.position);
                 self.push_committed_control(CommittedControlEvent::PlayerMovementCorrection {
                     sequence,
                     correction,
@@ -616,7 +616,7 @@ impl WorldAuthority {
         let resolved = if movement.mode.is_rotation_only() {
             self.resolved_server_position()
         } else {
-            self.resolve_position(movement.position)
+            self.resolve_position(sequence, movement.position)
         };
         self.push_committed_control(CommittedControlEvent::MovePlayer {
             sequence,
