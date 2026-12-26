@@ -435,9 +435,9 @@ impl LocalPhysicsController {
             ..flags
         });
         self.state.as_ref()?;
-        let climber_rewind = flags
-            .extended_flags
-            .and_then(|word| self.adopt_climber_flags(tick, word));
+        if let Some(word) = flags.extended_flags {
+            self.adopt_climber_flags(tick, word);
+        }
         let rewind = match self.timeline_slot(tick) {
             TimelineSlot::Live => None,
             TimelineSlot::Rewind(tick) => Some(tick),
@@ -447,7 +447,7 @@ impl LocalPhysicsController {
             self.adopt_live_server_flags(tick, FlagWrite::from_flags(&flags));
             let latest = self.state.as_ref()?.tick;
             self.adopt_live_flags(flags, latest.max(tick), false);
-            return climber_rewind;
+            return None;
         };
         let anchor = *self.retained.history.input_at(tick)?;
         let mut present = client_world::MovementFlagUpdate::default();
@@ -506,7 +506,7 @@ impl LocalPhysicsController {
             present.sneaking = reached.then_some(sneaking);
         }
         self.adopt_live_flags(present, tick, true);
-        changed.then_some(tick).or(climber_rewind)
+        changed.then_some(tick)
     }
 
     /// Records a delayed sprint write stamped `tick`. Native applies each write

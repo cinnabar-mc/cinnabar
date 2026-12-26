@@ -300,7 +300,7 @@ impl LocalPhysicsController {
                     while self.retained.controller_history.len() >= retained_ticks {
                         self.retained.controller_history.pop_front();
                     }
-                    flags.climber_write = self.posture.pending_climber.consume_live();
+                    flags.climber_write = std::mem::take(&mut self.posture.pending_climber);
                     let mut controller = ControllerFrame {
                         tick: state.tick,
                         speed: movement_speed,

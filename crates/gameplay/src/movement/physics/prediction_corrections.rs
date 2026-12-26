@@ -199,9 +199,27 @@ impl LocalPhysicsController {
     /// Takes the held correction once its following tick has completed.
     pub(in crate::movement) fn take_due_correction(&mut self) -> Option<PhysicsAnchor> {
         let completed = self.state.as_ref()?.tick;
-        self.corrections
+        let due = self
+            .corrections
             .current_correction
-            .take_if(|anchor| anchor.tick < completed)
+            .take_if(|anchor| anchor.tick < completed);
+        self.corrections.settling = due.map(|anchor| anchor.tick);
+        due
+    }
+
+    /// Takes the rewind an impulse for the then newest tick causes once its following tick has
+    /// completed. It reaches back to a recorded teleport no rewind has covered since.
+    pub(in crate::movement) fn take_due_impulse_rewind(&mut self) -> Option<u64> {
+        let completed = self.state.as_ref()?.tick;
+        let impulse = self
+            .corrections
+            .impulse_rewind
+            .take_if(|tick| *tick < completed)?;
+        Some(
+            self.corrections
+                .teleport_rewind
+                .map_or(impulse, |teleport| teleport.min(impulse)),
+        )
     }
 
     /// Reports corrections recorded since the last replay so a matching echo cannot discard them.

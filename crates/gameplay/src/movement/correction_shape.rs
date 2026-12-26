@@ -204,7 +204,13 @@ pub fn settle_current_correction(
     physics: &mut LocalPhysicsController,
     world: &impl CollisionWorld,
 ) {
+    let impulse = physics.take_due_impulse_rewind();
     let Some(anchor) = physics.take_due_correction() else {
+        if let Some(tick) = impulse
+            && let Err(fault) = rewind_timeline(ticker, physics, tick, UnsentInputs::Keep, world)
+        {
+            tracing::debug!(?fault, tick, "the rewind of a current-tick impulse failed");
+        }
         return;
     };
     super::diagnostics::note_correction(

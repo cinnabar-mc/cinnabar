@@ -188,40 +188,49 @@ fn reanchoring_clears_pending_teleport_travel_suppression() {
     assert_ne!(frame.samples[0].velocity, [0.0; 3]);
 }
 
-/// Replaying a captured stationary tick in clear air must not turn it back into travel.
+/// A correction repeats a teleport's stationary tick only while that tick is the newest.
 #[test]
-fn correction_replay_preserves_the_captured_travel_suppression() {
+fn correction_replay_keeps_the_travel_suppression_of_the_newest_tick() {
     let world = VersionedFloor(1);
-    let (mut physics, mut ticker) = walked_physics(2);
-    physics.skip_next_travel_tick();
-    for sample in physics
-        .advance(Duration::from_millis(100), forward_physics_input(), &world)
-        .samples
-    {
-        ticker.enqueue_completed_physics(sample).unwrap();
+    for completed in 1..=2 {
+        let (mut physics, mut ticker) = walked_physics(2);
+        let elapsed = simulation_clock::TICK_DURATION * completed;
+        physics.skip_next_travel_tick();
+        for sample in physics
+            .advance(elapsed, forward_physics_input(), &world)
+            .samples
+        {
+            ticker.enqueue_completed_physics(sample).unwrap();
+        }
+        let target = [1.0, 10.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
+        super::reconcile_physics_anchor(
+            &mut ticker,
+            &mut physics,
+            super::PhysicsAnchor {
+                network_position: target,
+                tick: 102,
+                on_ground: false,
+                velocity: Some([0.0; 3]),
+            },
+            PhysicsCorrectionMode::ReplayIfRetained,
+            &world,
+        )
+        .unwrap();
+        let mut expected = LocalPhysicsController::default();
+        expected.reanchor_network_position(target, 102, false);
+        if completed == 1 {
+            expected.skip_next_travel_tick();
+        }
+        expected.advance(elapsed, forward_physics_input(), &world);
+        for tick in 103..103 + u64::from(completed) {
+            let (actual, expected) = (physics.sample_at(tick), expected.sample_at(tick));
+            assert_eq!(
+                actual.map(|sample| (sample.position, sample.velocity)),
+                expected.map(|sample| (sample.position, sample.velocity)),
+                "completed={completed} tick={tick}"
+            );
+        }
     }
-    let target = [1.0, 10.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
-    super::reconcile_physics_anchor(
-        &mut ticker,
-        &mut physics,
-        super::PhysicsAnchor {
-            network_position: target,
-            tick: 102,
-            on_ground: false,
-            velocity: Some([0.0; 3]),
-        },
-        PhysicsCorrectionMode::ReplayIfRetained,
-        &world,
-    )
-    .unwrap();
-    assert_eq!(physics.sample_at(103).unwrap().position, target);
-    assert_eq!(physics.sample_at(103).unwrap().velocity, [0.0; 3]);
-    let mut expected = LocalPhysicsController::default();
-    expected.reanchor_network_position(target, 102, false);
-    expected.skip_next_travel_tick();
-    expected.advance(Duration::from_millis(100), forward_physics_input(), &world);
-    assert_eq!(physics.state(), expected.state());
-    assert_eq!(physics.sample_at(104), expected.sample_at(104));
 }
 
 #[test]

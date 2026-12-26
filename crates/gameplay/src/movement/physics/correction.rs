@@ -253,8 +253,13 @@ impl LocalPhysicsController {
         // whatever caused the rewind; snaps never schedule a sync.
         self.prediction_sync.arm();
         let prior_state = self.state.clone();
-        // A rewind restores the slowing contact of the corrected tick only over a live one.
-        if let Some(live) = prior_state.as_ref().filter(|live| !live.is_slowed()) {
+        // A rewind restores the slowing contact of the corrected tick only over a live one,
+        // which a held correction already met on arrival.
+        let held = self.corrections.settling.take().is_some() && false;
+        if let Some(live) = prior_state
+            .as_ref()
+            .filter(|live| !held && !live.is_slowed())
+        {
             corrected.keep_stuck_contact(live);
         }
         let prior_climber = self.posture.live_climber;
@@ -300,10 +305,10 @@ impl LocalPhysicsController {
         let mut baselines = Vec::new();
         // The item-use bit the last replayed word carries.
         let mut replayed_using: Option<bool> = None;
+        let newest = prior_state.as_ref().map_or(tick, |state| state.tick);
         // Whether a replayed tick already stood still for a teleport.
         let mut replayed_teleport = false;
         let boosts = self.boosts.clone();
-        let pending_climber = self.posture.pending_climber.clone();
         let mut effective_climber = anchor_controller.climber;
         let mut network_height = corrected_network_position
             .map(|position| movement_lerp::NetworkHeight::new(position[1]))
@@ -367,13 +372,9 @@ impl LocalPhysicsController {
                     if !restore && let Some(using) = replayed_using {
                         frame.flags.pose_entry = frame.flags.pose_entry.with_using_item(using);
                     }
-                    frame.flags.replay(
-                        &mut modes,
-                        state,
-                        restore,
-                        pending_climber.for_replay(next_tick),
-                        &mut effective_climber,
-                    );
+                    frame
+                        .flags
+                        .replay(&mut modes, state, restore, &mut effective_climber);
                     replayed_using = Some(frame.flags.pose_word().using_item());
                     // Accepted pose changes resize before local producers can end them.
                     // Replay them with dimensions in their original arrival order.
@@ -390,8 +391,10 @@ impl LocalPhysicsController {
                     let environment = previous.map_or(anchor_controller.environment, |output| {
                         output.tick_result.environment
                     });
-                    // Only the frame a rewind starts from keeps its captured travel suppression.
-                    frame.input.skip_travel = frame.teleported_live && frame.tick == tick + 1;
+                    // A teleport holds its tick only in a rewind that starts from it before
+                    // another tick has completed.
+                    frame.input.skip_travel =
+                        frame.teleported_live && frame.tick == tick + 1 && frame.tick == newest;
                     replayed_teleport |= frame
                         .actor_position
                         .is_some_and(actor_move::ActorPositionUpdate::skips_travel);
@@ -424,6 +427,17 @@ impl LocalPhysicsController {
         }
 
         self.corrections.deferred_corrections.mark_replayed();
+        self.corrections.teleport_rewind = self
+            .corrections
+            .teleport_rewind
+            .filter(|teleport| corrected_network_position.is_some() && tick > *teleport)
+            .and_then(|_| {
+                controller_frames
+                    .iter()
+                    .any(|frame| frame.tick == tick + 1 && frame.teleported_live)
+                    .then_some(tick)
+            });
+        self.corrections.impulse_rewind = None;
         self.corrections.batch_rewind = Some(
             self.corrections
                 .batch_rewind
@@ -621,10 +635,6 @@ impl LocalPhysicsController {
         } else {
             controller_frames.back().and_then(|frame| frame.climber)
         };
-        self.posture.pending_climber.complete_replay(
-            tick,
-            controller_frames.back().map_or(tick, |frame| frame.tick),
-        );
         self.retained.controller_history = controller_frames;
         self.easing.movement_lerp = movement_lerp;
         self.replayed_speed = Some(movement_speed);

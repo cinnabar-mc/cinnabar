@@ -285,76 +285,17 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
                     mask: (baseline ^ word) & ClimberFlags::mask(),
                     word,
                 };
+                pending.push(edit);
+                let rewind = physics.apply_server_movement_flags(
+                    stamp,
+                    client_world::MovementFlagUpdate {
+                        extended_flags: Some(word),
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(rewind, None);
                 if historical {
-                    ticks[(stamp - 100) as usize].edits.push(edit);
-                    for pending in &mut pending {
-                        pending.mask &= !edit.mask;
-                    }
-                } else {
-                    pending.push(edit);
-                }
-                let rewind = physics.apply_server_movement_flags(
-                    stamp,
-                    client_world::MovementFlagUpdate {
-                        extended_flags: Some(word),
-                        ..Default::default()
-                    },
-                );
-                assert_eq!(rewind, (historical && edit.mask != 0).then_some(stamp));
-                if let Some(anchor) = rewind {
-                    check_replay(&mut physics, anchor, &ticks, &pending, &world, seed);
-                }
-            }
-            // A mobile tail guarantees missing terrain rejects this rewind.
-            if current > 101 && !ticks.last().unwrap().input.immobile && random.next() & 3 == 0 {
-                let stamp = 101 + random.next() % (current - 101);
-                let word = random.next() & ClimberFlags::mask();
-                let mask = (ticks[(stamp - 100) as usize].entry ^ word) & ClimberFlags::mask();
-                let rewind = physics.apply_server_movement_flags(
-                    stamp,
-                    client_world::MovementFlagUpdate {
-                        extended_flags: Some(word),
-                        ..Default::default()
-                    },
-                );
-                assert_eq!(rewind, (mask != 0).then_some(stamp));
-                if let Some(anchor) = rewind {
-                    assert!(
-                        physics
-                            .replay_retained_from(anchor, &super::climber_replay::MissingTerrain)
-                            .is_err()
-                    );
-                }
-                // A rejected rewind leaves this write for the next live input instead.
-                pending.push(Edit { mask, word });
-                if mask != 0 && current > 102 && random.next() & 1 == 0 {
-                    let newer_stamp = if stamp == 101 { current - 1 } else { stamp - 1 };
-                    let word = ticks[(newer_stamp - 100) as usize].entry ^ mask;
-                    // A newer accepted write owns the old pending bits before either input runs.
-                    for pending in &mut pending {
-                        pending.mask &= !mask;
-                    }
-                    ticks[(newer_stamp - 100) as usize]
-                        .edits
-                        .push(Edit { mask, word });
-                    assert_eq!(
-                        physics.apply_server_movement_flags(
-                            newer_stamp,
-                            client_world::MovementFlagUpdate {
-                                extended_flags: Some(word),
-                                ..Default::default()
-                            }
-                        ),
-                        Some(newer_stamp)
-                    );
-                    check_replay(
-                        &mut physics,
-                        stamp.min(newer_stamp),
-                        &ticks,
-                        &pending,
-                        &world,
-                        seed,
-                    );
+                    check_replay(&mut physics, stamp, &ticks, &pending, &world, seed);
                 }
             }
             let choices = random.next();
@@ -460,15 +401,56 @@ fn seeded_climber_streams_match_live_execution_after_arbitrary_replay() {
                         ..Default::default()
                     }
                 ),
-                Some(stamp)
+                None
             );
-            let mut corrected_ticks = ticks.clone();
-            corrected_ticks[index]
-                .edits
-                .push(Edit { mask: bit, word: 0 });
+            let clear = [Edit { mask: bit, word: 0 }];
             for anchor in [stamp, 101, stamp] {
-                check_replay(&mut cleared, anchor, &corrected_ticks, &[], &world, seed);
+                check_replay(&mut cleared, anchor, &ticks, &clear, &world, seed);
             }
+        }
+    }
+}
+
+/// A correction can move replayed ticks onto other blocks, which changes what a late word repeats.
+#[test]
+fn a_late_climber_word_repeating_replayed_contact_changes_nothing() {
+    let input = sim::MovementInput {
+        sneaking: true,
+        ..Default::default()
+    };
+    for seed in 1..=32 {
+        let world = ContactWorld {
+            seed,
+            collision: true,
+        };
+        let corrected = |ticks: u32| {
+            let mut physics = due_physics();
+            physics.advance(simulation_clock::TICK_DURATION * ticks, input, &world);
+            physics
+                .apply_correction(
+                    crate::movement::PhysicsAnchor {
+                        network_position: [8.5, 72.0, 8.5],
+                        tick: 101,
+                        on_ground: false,
+                        velocity: Some([0.0; 3]),
+                    },
+                    crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
+                    None,
+                    &world,
+                )
+                .unwrap();
+            physics
+        };
+        let physics = corrected(5);
+        for ticks in 2..5 {
+            let mut late = physics.clone();
+            let repeated = client_world::MovementFlagUpdate {
+                extended_flags: Some(flags(&corrected(ticks))),
+                ..Default::default()
+            };
+            let stamp = 100 + u64::from(ticks);
+            assert_eq!(late.apply_server_movement_flags(stamp, repeated), None);
+            assert_eq!(flags(&late), flags(&physics), "seed={seed} stamp={stamp}");
         }
     }
 }

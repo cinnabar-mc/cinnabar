@@ -31,10 +31,21 @@ fn server_flag_replay_policy_retained_swim() {
     retained_change(|set| flags(|flags| flags.swimming = Some(set)));
 }
 
-/// A retained crawl difference requests replay even when it already matches live.
+/// The crawl bit travels in the extended word, which history leaves out.
 #[test]
-fn server_flag_replay_policy_retained_crawl() {
-    retained_change(|set| flags(|flags| flags.crawling = Some(set)));
+fn server_flag_replay_policy_keeps_a_late_crawl_live() {
+    let (mut physics, mut ticker) = airborne();
+    for _ in 0..3 {
+        tick(&mut physics, &mut ticker, elytra(true));
+    }
+    let before = physics.sample_at(102).cloned();
+    let crawl = flags(|flags| flags.crawling = Some(true));
+    assert_eq!(physics.apply_server_movement_flags(101, crawl), None);
+    assert!(physics.pose_flags().crawling);
+    physics
+        .replay_retained_from(101, &VersionedFloor(1))
+        .unwrap();
+    assert_eq!(physics.sample_at(102).cloned(), before);
 }
 
 /// A retained spin difference requests replay even when it already matches live.

@@ -26,6 +26,8 @@ const POSES: [sim::MovementMode; 3] = [
     sim::MovementMode::Swimming,
     sim::MovementMode::Crawling,
 ];
+/// The crawl bit, which the protocol carries in its extended flag word.
+const CRAWLING: u8 = 1 << 2;
 /// Flag word bits after the three pose bits, which follow [`POSES`].
 const SPINNING: u8 = 1 << POSES.len();
 const USING_ITEM: u8 = SPINNING << 1;
@@ -78,7 +80,7 @@ impl FlagWrite {
         for (bit, flag) in [
             (1, flags.gliding),
             (1 << 1, flags.swimming),
-            (1 << 2, flags.crawling),
+            (CRAWLING, flags.crawling),
             (SPINNING, flags.spinning),
             (USING_ITEM, flags.using_item),
         ] {
@@ -106,7 +108,7 @@ impl FlagCorrection {
         client_world::MovementFlagUpdate {
             gliding: flag(1),
             swimming: flag(1 << 1),
-            crawling: flag(1 << 2),
+            crawling: flag(CRAWLING),
             spinning: flag(SPINNING),
             ..Default::default()
         }
@@ -119,6 +121,15 @@ impl FlagCorrection {
             mask,
             value: write.value & mask,
         }
+    }
+
+    /// Separates the bits in `mask` from the others.
+    fn split(self, mask: u8) -> (Self, Self) {
+        let part = |mask| Self {
+            mask: self.mask & mask,
+            value: self.value & mask,
+        };
+        (part(mask), part(!mask))
     }
 
     /// Whether no adopted bit differs from the selected comparison word.
@@ -473,7 +484,8 @@ impl LocalPhysicsController {
 
     /// Attaches a write stamped at retained `tick` to the following frame as
     /// the difference from that frame's capture, and applies it live. Changed
-    /// adopted bits request replay from the stamp. Without a
+    /// adopted bits request replay from the stamp, except the extended word's,
+    /// which vanilla never records in history. Without a
     /// following frame, as when a stale stamp clamps to the only retained
     /// tick, the write applies live and waits for the next capture. Returns
     /// whether a retained frame changed.
@@ -487,11 +499,19 @@ impl LocalPhysicsController {
             self.adopt_live_server_flags(tick, write);
             return false;
         };
-        let frame = &mut self.retained.controller_history[index];
-        let correction = FlagCorrection::against(write, frame.flags.pose_entry);
+        let frame = &self.retained.controller_history[index];
+        let (extended, correction) =
+            FlagCorrection::against(write, frame.flags.pose_entry).split(CRAWLING);
+        if !extended.is_empty() {
+            let write = self.correct_live(extended);
+            self.posture
+                .sync_pending
+                .push(posture::ServerWrite::LivePose(write));
+        }
         if correction.is_empty() {
             return false;
         }
+        let frame = &mut self.retained.controller_history[index];
         frame.flags.pose_correction = frame.flags.pose_correction.then(correction);
         let write = self.correct_live(correction);
         self.retained.controller_history[index]

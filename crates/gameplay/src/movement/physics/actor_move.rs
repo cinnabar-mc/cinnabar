@@ -209,7 +209,8 @@ impl LocalPhysicsController {
                     frame.actor_position = Some(update);
                 }
                 if tick < current {
-                    self.require_timeline_rewind(tick);
+                    let rewind = &mut self.corrections.teleport_rewind;
+                    *rewind = Some(rewind.map_or(tick, |earlier| earlier.min(tick)));
                 }
             }
             None => {}

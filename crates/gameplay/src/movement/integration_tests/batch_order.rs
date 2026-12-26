@@ -136,3 +136,128 @@ fn an_attribute_equal_to_its_stamped_tick_is_a_repeat() {
     assert!(!physics.recorded_speed_matches(102, &attribute(0.2, 0.2, None)));
     assert!(!physics.recorded_speed_matches(0, &walking));
 }
+
+/// Repeating a sprint stop for one tick leaves a sprint the client started after it alone.
+#[test]
+fn a_repeated_sprint_stop_keeps_the_sprint_started_after_it() {
+    let (mut physics, _) = walked_physics(1);
+    let stop = client_world::MovementFlagUpdate {
+        sprinting: Some(false),
+        ..Default::default()
+    };
+    let context = PhysicsSampleContext {
+        input: crate::movement::TickInput {
+            server_sprinting: Some(false),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let sprint = MovementInput {
+        sprinting: true,
+        ..forward_physics_input()
+    };
+    let frame =
+        physics.advance_with_context(simulation_clock::TICK_DURATION, sprint, context, &WORLD);
+    assert!(frame.samples[0].processed.sprinting);
+    assert_eq!(physics.apply_server_movement_flags(101, stop), None);
+}
+
+/// Completes one tick, leaving its sample queued, then rewinds a correction held for the
+/// tick before it.
+fn tick_then_settle(
+    ticker: &mut MovementTicker,
+    physics: &mut LocalPhysicsController,
+    input: MovementInput,
+    world: &impl CollisionWorld,
+) {
+    let frame = physics.advance(simulation_clock::TICK_DURATION, input, world);
+    for sample in frame.samples {
+        ticker.enqueue_completed_physics(sample).unwrap();
+    }
+    crate::movement::settle_current_correction(ticker, physics, world);
+}
+
+/// A floor whose air is cobweb while the flag is set.
+struct WebbedFloor(std::cell::Cell<bool>);
+
+impl CollisionWorld for WebbedFloor {
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        WORLD.collision_boxes(query)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<sim::BlockPhysicsSample, WorldQueryError> {
+        let mut sample = WORLD.block_physics(block)?;
+        if self.0.get() && block[1] >= 1 {
+            for layer in &mut sample.layers {
+                layer.flags = sim::BlockPhysicsFlags::COBWEB;
+            }
+        }
+        Ok(sample)
+    }
+}
+
+/// A held correction rewinds with the slowing contact it arrived on, even if the web is gone.
+#[test]
+fn a_held_correction_keeps_the_web_it_arrived_in() {
+    let world = WebbedFloor(true.into());
+    let (mut physics, mut ticker) = walked_physics(0);
+    let input = forward_physics_input();
+    for _ in 0..2 {
+        tick_then_settle(&mut ticker, &mut physics, input, &world);
+    }
+    let sample = physics.sample_at(102).unwrap().clone();
+    let corrected = [sample.position[0], sample.position[1], 3.0];
+    correct(&mut ticker, &mut physics, corrected, 102);
+    world.0.set(false);
+    tick_then_settle(&mut ticker, &mut physics, input, &world);
+    let moved = physics.state().unwrap().position.z - 3.0;
+    assert!((-0.05..0.0).contains(&moved), "moved {moved}");
+}
+
+/// The next sprint decision measures from where the live tick stood, so a correction against a
+/// wall does not end the sprint by itself.
+#[test]
+fn a_correction_against_a_wall_keeps_the_sprint_for_one_tick() {
+    let world = VersionedWall(1);
+    let (mut physics, mut ticker) = walked_physics(0);
+    let sprint = MovementInput {
+        sprinting: true,
+        ..forward_physics_input()
+    };
+    for _ in 0..3 {
+        tick_then_settle(&mut ticker, &mut physics, sprint, &world);
+    }
+    correct(&mut ticker, &mut physics, [0.0, 2.620_01, -1.2], 103);
+    tick_then_settle(&mut ticker, &mut physics, sprint, &world);
+    for sprinting in [true, false] {
+        tick_then_settle(&mut ticker, &mut physics, sprint, &world);
+        let newest = physics.state().unwrap().tick;
+        let sample = physics.sample_at(newest).unwrap();
+        assert_eq!(sample.position[2], -1.2);
+        assert_eq!(sample.processed.sprinting, sprinting, "tick={newest}");
+    }
+}
+
+/// An impulse for the newest tick rewinds past an earlier nearby teleport, whose stationary
+/// tick then travels.
+#[test]
+fn an_impulse_for_the_newest_tick_replays_a_nearby_teleport() {
+    let (mut physics, mut ticker) = walked_physics(3);
+    crate::movement::reconcile_move_player_teleport(
+        &mut ticker,
+        &mut physics,
+        [1.0, 2.620_01, 3.0],
+        102,
+        true,
+        &WORLD,
+    )
+    .unwrap();
+    let input = forward_physics_input();
+    for _ in 0..2 {
+        tick_then_settle(&mut ticker, &mut physics, input, &WORLD);
+    }
+    assert_eq!(physics.sample_at(104).unwrap().movement, [0.0; 3]);
+    assert_eq!(physics.queue_server_motion([0.0, 0.42, 0.0], 105), None);
+    tick_then_settle(&mut ticker, &mut physics, input, &WORLD);
+    assert_ne!(physics.sample_at(104).unwrap().movement, [0.0; 3]);
+}

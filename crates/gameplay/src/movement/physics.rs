@@ -305,7 +305,8 @@ struct JumpState {
 #[derive(Debug, Clone)]
 struct PostureState {
     live_climber: Option<ClimberFlags>,
-    pending_climber: climber_authority::PendingClimberWrites,
+    /// Accepted climber bits no live input has consumed.
+    pending_climber: climber_authority::ClimberWrite,
     /// Server sprint/sneak states awaiting adoption by the control latches.
     server_control_flags: Option<ServerControlFlags>,
     /// Accepted server posture newer than the latest completed sample.
@@ -330,12 +331,18 @@ struct PendingCorrections {
     actor_position_pending: Option<actor_move::ActorPositionUpdate>,
     /// A correction of the current tick, waiting for the next one to complete.
     current_correction: Option<super::PhysicsAnchor>,
+    /// The tick of a held correction whose rewind is due.
+    settling: Option<u64>,
     /// A server ground flag the next completed tick starts with, adopted after any pending
     /// actor position.
     server_ground_pending: Option<bool>,
     deferred_corrections: prediction_corrections::DeferredPredictionCorrections,
     /// Where a rewind since the last completed tick started.
     batch_rewind: Option<u64>,
+    /// The tick a recorded teleport follows, where the next rewind no correction causes starts.
+    teleport_rewind: Option<u64>,
+    /// The tick of an impulse that arrived for the newest one, rewound once the next completes.
+    impulse_rewind: Option<u64>,
 }
 
 /// A server move being eased and the height and aim it leaves.
@@ -437,10 +444,13 @@ impl Default for LocalPhysicsController {
             server_motions: VecDeque::new(),
             corrections: PendingCorrections {
                 current_correction: None,
+                settling: None,
                 actor_position_pending: None,
                 server_ground_pending: None,
                 deferred_corrections: Default::default(),
                 batch_rewind: None,
+                teleport_rewind: None,
+                impulse_rewind: None,
             },
             easing: MoveEasing {
                 movement_lerp: None,

@@ -262,6 +262,11 @@ impl ModeTracker {
         self.fall_fly_ticks
     }
 
+    /// Measures the next sprint decision from where `live` last made one.
+    pub(super) fn keep_sprint_origin(&mut self, live: &Self) {
+        self.previous_feet = live.previous_feet;
+    }
+
     /// Sets the glide counter, which vanilla keeps in its own component.
     pub(super) fn set_glide_counter(&mut self, ticks: u32) {
         self.fall_fly_ticks = ticks;

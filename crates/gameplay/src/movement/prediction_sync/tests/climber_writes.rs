@@ -74,7 +74,7 @@ fn climber_server_writes_survive_until_the_next_completed_action_and_scan() {
 }
 
 #[test]
-fn climber_server_writes_replay_before_the_following_frames_input() {
+fn late_climber_writes_skip_history_and_reach_the_next_input() {
     let mut physics = due_physics();
     let mut actor = local_actor();
     let input = sim::MovementInput {
@@ -87,7 +87,7 @@ fn climber_server_writes_replay_before_the_following_frames_input() {
     set_flag(&mut words, ActorFlag::OverDescendingBlock, true);
     assert_eq!(
         accept(&mut physics, &mut actor, anchor.tick, words[1]),
-        Some(anchor.tick)
+        None
     );
     assert!(flag_set(
         &reported(&physics, &actor),
@@ -106,11 +106,11 @@ fn climber_server_writes_replay_before_the_following_frames_input() {
             &OpenWorld,
         )
         .unwrap();
-    assert_eq!(plan.replayed_samples[0].movement[1], -0.15_f32);
-    assert!(!flag_set(
-        &reported(&physics, &actor),
-        ActorFlag::OverDescendingBlock
-    ));
+    for sample in &plan.replayed_samples {
+        assert_ne!(sample.movement[1], -0.15_f32);
+    }
+    let next = physics.advance(simulation_clock::TICK_DURATION, input, &OpenWorld);
+    assert_eq!(next.samples[0].movement[1], -0.15_f32);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn climber_server_writes_preserve_bits_unchanged_from_the_selected_capture() {
     set_flag(&mut captured, ActorFlag::InAscendingBlock, true);
     assert_eq!(
         accept(&mut physics, &mut actor, first.tick, captured[1]),
-        Some(first.tick)
+        None
     );
     assert!(flag_set(
         &reported(&physics, &actor),
@@ -266,33 +266,6 @@ fn climber_replay_consumes_a_write_once_before_the_contact_scan() {
     let plan = physics.replay_retained_from(stamp, &OpenWorld).unwrap();
     assert_eq!(plan.replayed_samples[0].movement[1], -0.15_f32);
     assert_ne!(plan.replayed_samples[1].movement[1], -0.15_f32);
-}
-
-/// Replaying a correction keeps the original capture for later same-stamp comparisons.
-#[test]
-fn climber_replayed_correction_preserves_its_comparison_capture() {
-    let mut physics = due_physics();
-    let mut actor = local_actor();
-    let frame = physics.advance(
-        std::time::Duration::from_millis(150),
-        sim::MovementInput {
-            sneaking: true,
-            ..Default::default()
-        },
-        &OpenWorld,
-    );
-    let stamp = frame.samples[0].tick;
-    let mut word = [0; 3];
-    set_flag(&mut word, ActorFlag::OverDescendingBlock, true);
-    assert_eq!(
-        accept(&mut physics, &mut actor, stamp, word[1]),
-        Some(stamp)
-    );
-    let plan = physics.replay_retained_from(stamp, &OpenWorld).unwrap();
-    assert_eq!(plan.replayed_samples[0].movement[1], -0.15_f32);
-    assert_eq!(accept(&mut physics, &mut actor, stamp, 0), None);
-    let plan = physics.replay_retained_from(stamp, &OpenWorld).unwrap();
-    assert_eq!(plan.replayed_samples[0].movement[1], -0.15_f32);
 }
 
 #[test]
