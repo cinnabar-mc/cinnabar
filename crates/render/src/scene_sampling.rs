@@ -56,7 +56,8 @@ impl ResolvedDepth {
             return Self::with_pipeline(device, depth, stage, pipeline);
         }
         let mut cache = PipelineCache::new(device.clone(), true);
-        let id = queue_resolve(&mut cache, depth.texture().sample_count() > 1);
+        install_resolve_shader(&mut cache);
+        let id = queue_resolve(&cache, depth.texture().sample_count() > 1);
         cache.process_queue();
         Self::with_pipeline(device, depth, stage, cache.get_render_pipeline(id)?)
     }
@@ -158,13 +159,18 @@ impl ResolvedDepth {
     }
 }
 
-/// Depth format and sample count do not affect the shader beyond the input binding type.
-pub(crate) fn queue_resolve(cache: &mut PipelineCache, multi: bool) -> CachedRenderPipelineId {
-    const SHADER: Handle<Shader> = uuid_handle!("540ffc92-4973-4577-b1e4-6431d03b6553");
+const RESOLVE_SHADER: Handle<Shader> = uuid_handle!("540ffc92-4973-4577-b1e4-6431d03b6553");
+
+/// Registers the source without starting a world pipeline during menu startup.
+pub(crate) fn install_resolve_shader(cache: &mut PipelineCache) {
     cache.set_shader(
-        SHADER.id(),
+        RESOLVE_SHADER.id(),
         crate::shader_safety::from_wgsl(include_str!("scene_depth.wgsl"), "scene_depth.wgsl"),
     );
+}
+
+/// Depth format and sample count do not affect the shader beyond the input binding type.
+pub(crate) fn queue_resolve(cache: &PipelineCache, multi: bool) -> CachedRenderPipelineId {
     let layout = BindGroupLayoutDescriptor::new(
         "scene depth input",
         &[wgpu::BindGroupLayoutEntry {
@@ -182,12 +188,12 @@ pub(crate) fn queue_resolve(cache: &mut PipelineCache, multi: bool) -> CachedRen
         label: Some("resolved scene depth".into()),
         layout: vec![layout],
         vertex: VertexState {
-            shader: SHADER,
+            shader: RESOLVE_SHADER,
             entry_point: Some("vertex".into()),
             ..default()
         },
         fragment: Some(FragmentState {
-            shader: SHADER,
+            shader: RESOLVE_SHADER,
             entry_point: Some(if multi { "multisampled" } else { "single" }.into()),
             ..default()
         }),

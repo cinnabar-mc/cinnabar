@@ -136,6 +136,10 @@ enum WarmupSet {
 #[derive(Resource)]
 struct WarmupOwner<T>(std::marker::PhantomData<T>);
 
+/// An owner can both warm cached variants and compile its own pipelines.
+#[derive(Resource)]
+struct PendingOwner<T>(std::marker::PhantomData<T>);
+
 /// Idempotent, so plugins that install from both `build` and `finish` may call it twice.
 pub(crate) fn register<T: PrewarmPipelines>(app: &mut App) {
     let Some(render_app) = install(app) else {
@@ -164,9 +168,9 @@ pub(crate) fn register_pending<T: PendingPipelines>(app: &mut App) {
     let Some(render_app) = install(app) else {
         return;
     };
-    if !render_app.world().contains_resource::<WarmupOwner<T>>() {
+    if !render_app.world().contains_resource::<PendingOwner<T>>() {
         render_app
-            .insert_resource(WarmupOwner::<T>(std::marker::PhantomData))
+            .insert_resource(PendingOwner::<T>(std::marker::PhantomData))
             .add_systems(
                 Render,
                 owner_pending::<T>

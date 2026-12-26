@@ -42,6 +42,7 @@ struct Installed;
 fn install(app: &mut App) {
     app.init_resource::<ModRenderScene>();
     app.init_resource::<render_scene::mod_scene::retained::DrawingFrame>();
+    crate::pipeline_warmup::register::<passes::PassGpu>(app);
     crate::pipeline_warmup::register_pending::<passes::PassGpu>(app);
     crate::pipeline_warmup::register::<composition::CompositionGpu>(app);
     let Some(render_app) = app.get_sub_app(RenderApp) else {

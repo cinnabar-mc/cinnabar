@@ -330,7 +330,7 @@ fn unreported_levels_nbt() -> Vec<u8> {
 /// first pyramid layer: off with no base, on once the layer is complete, off after one gap. The
 /// loaded cells of the second layer are base blocks, so only unloaded cells can leave it unsettled.
 fn assert_beam_follows_first_layer(beacon_x: i32) {
-    let mut world = fixture(1, Vec3::new(8.0, 8.0, 8.0), false);
+    let mut world = fixture(0, Vec3::new(8.0, 8.0, 8.0), false);
     let records = assets::read_registry_for_protocol(
         assets::pinned_block_registry_bytes(),
         assets::active_content_registry_protocol(),
@@ -372,9 +372,12 @@ fn assert_beam_follows_first_layer(beacon_x: i32) {
         .collect();
     let beams = |world: &mut World| {
         world.run_system_once(update_block_entity_scene).unwrap();
-        world.resource::<BlockEntityRuntime>().columns[&key.chunk()]
+        let cached = world.resource::<BlockEntityRuntime>().columns[&key.chunk()]
             .beacons
-            .contains_key(&key)
+            .contains_key(&key);
+        let frame = world.resource::<render_scene::BlockEntityFrameResource>();
+        assert_eq!(cached, !frame.overlay.is_empty());
+        cached
     };
     place(
         &mut world,
@@ -404,6 +407,11 @@ fn assert_beam_follows_first_layer(beacon_x: i32) {
         !beams(&mut world),
         "a gap in the first layer puts the beam out"
     );
+    place(
+        &mut world,
+        vec![layer(id("minecraft:iron_block"), 1, &[[beacon_x + 1, 9]])],
+    );
+    assert!(beams(&mut world), "repairing the base relights the beam");
 }
 
 #[test]
