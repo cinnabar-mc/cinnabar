@@ -152,7 +152,7 @@ fn compile(
     shader: std::sync::Arc<str>,
     format: TextureFormat,
 ) -> PipelineState {
-    PipelineState::Creating(crate::scene_sampling::compile_on_worker(move || {
+    PipelineState::Creating(crate::pipeline_warmup::compile_on_worker(move || {
         create_pipeline(&device, &layout, &shader, format)
     }))
 }

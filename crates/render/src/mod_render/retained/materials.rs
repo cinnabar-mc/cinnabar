@@ -82,7 +82,7 @@ impl Materials {
             let device = device.clone();
             let layout = cache.get_bind_group_layout(layout);
             let material = material.clone();
-            slot.insert(State::Creating(crate::scene_sampling::compile_on_worker(
+            slot.insert(State::Creating(crate::pipeline_warmup::compile_on_worker(
                 move || {
                     let shader = source(&material.shader, include_str!("drawing.wgsl"));
                     compile(&device, &layout, &shader, key)

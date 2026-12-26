@@ -134,7 +134,7 @@ pub(super) fn build(
         }
         let Some(view) = pending.advance(&device, &queue, || {
             let device = device.clone();
-            crate::scene_sampling::compile_on_worker(move || prepare(&device, format))
+            crate::pipeline_warmup::compile_on_worker(move || prepare(&device, format))
         }) else {
             return true;
         };

@@ -33,18 +33,6 @@ pub(crate) fn view_depth(depth: &ViewDepthStencilTexture) -> &TextureView {
         .expect("a 3D view has a depth aspect")
 }
 
-/// Keeps transient shader and pipeline objects inside the worker's autorelease pool on Metal.
-pub(crate) fn compile_on_worker<T: Send + 'static>(
-    build: impl FnOnce() -> T + Send + 'static,
-) -> bevy::tasks::Task<T> {
-    bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
-        #[cfg(target_os = "macos")]
-        return objc2::rc::autoreleasepool(|_| build());
-        #[cfg(not(target_os = "macos"))]
-        build()
-    })
-}
-
 /// Nearest reverse-Z surface for effects that require a single-sample depth texture.
 pub(crate) struct ResolvedDepth {
     pub(crate) _texture: Texture,

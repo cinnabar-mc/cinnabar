@@ -64,6 +64,18 @@ pub(crate) trait PendingPipelines: Resource {
     fn pending(&self) -> bool;
 }
 
+/// Keeps transient shader and pipeline objects inside the worker's autorelease pool on Metal.
+pub(crate) fn compile_on_worker<T: Send + 'static>(
+    build: impl FnOnce() -> T + Send + 'static,
+) -> bevy::tasks::Task<T> {
+    bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
+        #[cfg(target_os = "macos")]
+        return objc2::rc::autoreleasepool(|_| build());
+        #[cfg(not(target_os = "macos"))]
+        build()
+    })
+}
+
 #[derive(Resource, Default)]
 struct WarmupRegistry {
     views: Vec<WarmView>,
