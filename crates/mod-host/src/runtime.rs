@@ -4,7 +4,7 @@ mod handlers;
 pub(crate) mod input_bindings;
 pub(super) mod input_host;
 pub(crate) mod legacy_input;
-mod observations;
+pub(crate) mod observations;
 mod output_lifecycle;
 mod presentation;
 mod recovery;

@@ -35,8 +35,8 @@ pub struct ModuleObservations {
     pub ping_ms: Option<u32>,
     /// Nearest first: the nearest `MAX_OBSERVED_ACTORS` players and the nearest
     /// `MAX_OBSERVED_ACTORS` other actors, so a grant's prefix is its kinds' nearest actors.
-    pub actors: Vec<ObservedActor>,
-    pub combat: Vec<RecordedCombatObservation>,
+    pub actors: Arc<[ObservedActor]>,
+    pub combat: Arc<[RecordedCombatObservation]>,
     /// Every admitted actor in the current dimension, sorted by runtime ID; shared by every mod
     /// in one frame.
     pub actor_lives: Arc<Vec<ActorLifeObservation>>,
@@ -142,13 +142,13 @@ pub(super) fn validate(facts: &ModuleObservations) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{ActorObservation, ActorObservationBounds, CombatKind};
     /// Creates native facts whose actor and event share an explicit session fence.
-    fn facts() -> ModuleObservations {
+    pub(crate) fn facts() -> ModuleObservations {
         ModuleObservations {
-            actors: vec![ObservedActor {
+            actors: Arc::from([ObservedActor {
                 actor: ActorObservation {
                     session: 1,
                     dimension: 0,
@@ -174,8 +174,8 @@ mod tests {
                 },
                 max_health: Some(20.),
                 unique_id: -5,
-            }],
-            combat: vec![RecordedCombatObservation {
+            }]),
+            combat: Arc::from([RecordedCombatObservation {
                 life: Some(1),
                 event: CombatObservation {
                     sequence: 1,
@@ -188,7 +188,7 @@ mod tests {
                     distance: None,
                     position: (0., 0., 0.),
                 },
-            }],
+            }]),
             ..Default::default()
         }
     }
@@ -196,16 +196,16 @@ mod tests {
     fn malformed_boxes_and_repeated_evidence_are_rejected() {
         let mut facts = facts();
         assert!(validate(&facts).is_ok());
-        facts.actors[0].max_health = Some(f32::NAN);
+        Arc::make_mut(&mut facts.actors)[0].max_health = Some(f32::NAN);
         assert!(validate(&facts).is_err());
-        facts.actors[0].max_health = Some(0.);
+        Arc::make_mut(&mut facts.actors)[0].max_health = Some(0.);
         assert!(validate(&facts).is_err());
-        facts.actors[0].max_health = None;
+        Arc::make_mut(&mut facts.actors)[0].max_health = None;
         assert!(validate(&facts).is_ok());
-        facts.actors[0].actor.boxes[0].min.0 = f32::NAN;
+        Arc::make_mut(&mut facts.actors)[0].actor.boxes[0].min.0 = f32::NAN;
         assert!(validate(&facts).is_err());
-        facts.actors.clear();
-        facts.combat.push(facts.combat[0]);
+        facts.actors = Arc::default();
+        facts.combat = Arc::from([facts.combat[0]; 2]);
         assert!(validate(&facts).is_err());
     }
 
@@ -221,7 +221,12 @@ mod tests {
             .flat_map(|row| std::iter::repeat_n(row, mod_api::MAX_OBSERVED_ACTORS))
             .collect();
         assert!(validate(&facts).is_ok());
-        facts.actors.push(facts.actors[0].clone());
+        facts.actors = facts
+            .actors
+            .iter()
+            .chain(&facts.actors[..1])
+            .cloned()
+            .collect();
         assert!(validate(&facts).is_err());
     }
 
