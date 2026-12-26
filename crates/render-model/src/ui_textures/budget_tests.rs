@@ -180,6 +180,33 @@ fn menu_art_resizes_without_spending_the_reserved_budget() {
     }
 }
 
+/// Both menu slots can regrow with terrain mips after static artwork fills the fixed budget.
+#[test]
+fn mipmapped_menu_art_regrows_at_the_fixed_limit() {
+    let base = near_fixed_limit();
+    let mut pages = base.pages().to_vec();
+    pages.insert(base.dynamic_start(), rgba([1; 2]));
+    let dynamic_start = base.dynamic_start() + 1;
+    let short = rgba([UI_ART_PAGE_SIDE, UI_ART_PAGE_SIDE / 2])
+        .with_terrain_mips()
+        .unwrap();
+    pages[dynamic_start..][UI_ART_SLOTS].fill(short.clone());
+    let compact = UiTextureCatalog::new(pages, dynamic_start).unwrap();
+    assert_eq!(compact.fixed_budget_bytes(), MAX_UI_FIXED_TEXTURE_BYTES);
+
+    let full = rgba([UI_ART_PAGE_SIDE; 2]).with_terrain_mips().unwrap();
+    let mut dynamic = compact.pages()[dynamic_start..].to_vec();
+    dynamic[UI_ART_SLOTS].fill(full.clone());
+    let grown = compact.replace_dynamic(dynamic).unwrap();
+    assert_eq!(grown.fixed_budget_bytes(), MAX_UI_FIXED_TEXTURE_BYTES);
+    assert_eq!(grown.static_identity(), compact.static_identity());
+    assert_eq!(grown.dynamic_start(), dynamic_start);
+    assert_eq!(
+        grown.plan().bytes() - compact.plan().bytes(),
+        MAX_UI_ART_PAGES * (full.byte_len() - short.byte_len()),
+    );
+}
+
 /// Full server slots, full original sheets and full selected player art are all admitted
 /// together, and passing one allowance never spends another's.
 #[test]

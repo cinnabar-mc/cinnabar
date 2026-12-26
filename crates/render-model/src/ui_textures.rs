@@ -48,16 +48,17 @@ pub const UI_MOD_UI_PAGES: usize = 4;
 /// The largest GPU atlas one session-font page fills on demand; its source page can be larger.
 pub const UI_SESSION_GLYPH_PAGE_SIDE: u32 = crate::FONT_ATLAS_SIDE;
 pub const UI_MODEL_ATLAS_SIDE: u32 = 512;
-/// Model-atlas residency includes every prepared terrain level.
-const fn model_atlas_texels() -> usize {
+/// Counts the base and all prepared terrain levels of a square atlas.
+const fn terrain_atlas_texels(side: u32) -> usize {
     let mut level = 0;
     let mut texels = 0;
-    while level < assets::texture::VANILLA_TERRAIN_MIP_COUNT {
-        texels += (UI_MODEL_ATLAS_SIDE >> level).pow(2) as usize;
+    while level < assets::texture::VANILLA_TERRAIN_MIP_COUNT && level <= side.ilog2() {
+        texels += (side >> level).pow(2) as usize;
         level += 1;
     }
     texels
 }
+const UI_MODEL_ATLAS_TEXELS: usize = terrain_atlas_texels(UI_MODEL_ATLAS_SIDE);
 /// Dedicated bounded local-font slot, outside the server glyph and UI allocations.
 pub const UI_LOCAL_FONT_PAGE_OFFSET: usize = UI_SESSION_GLYPH_PAGE_OFFSET
     + UI_SESSION_GLYPH_PAGES
@@ -86,6 +87,7 @@ const _: () = assert!(UI_LOCAL_ICON_FONT_PAGE_SIDE <= crate::FONT_ATLAS_SIDE);
 /// Replaceable full-resolution pages after the small ones, for menu artwork.
 pub const MAX_UI_ART_PAGES: usize = 2;
 pub const UI_ART_PAGE_SIDE: u32 = 1024;
+const UI_ART_PAGE_TEXELS: usize = UI_ART_PAGE_SIDE.pow(2) as usize;
 /// Original-resolution UI images occupy independent, bounded logical slots.
 pub const UI_NATIVE_SHEET_PAGE_OFFSET: usize = MAX_UI_DYNAMIC_PAGES + MAX_UI_ART_PAGES;
 const UI_ART_SLOTS: std::ops::Range<usize> = MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET;
@@ -113,11 +115,10 @@ const UI_SERVER_IMAGE_SLOTS: std::ops::Range<usize> =
     UI_SERVER_IMAGE_PAGE_OFFSET..UI_SELECTED_MODEL_PAGE_OFFSET;
 /// Virtual sheets are tiled into ordinary device-supported texture extents.
 pub const MAX_UI_NATIVE_SHEET_SIDE: u32 = MAX_UI_TEXTURE_SIDE * 4;
-/// Growth beyond blank extents of bounded skin, model, session-icon, sheet and selected model
-/// slots, plus every server image slot, whose empty pages the fixed budget leaves out.
+/// Texture capacity beyond the fixed budget, including menu mips and server image slots.
 pub const MAX_UI_NATIVE_TEXTURE_GROWTH_BYTES: usize = (render_api::MAX_STANDARD_SKIN_SIDE as usize
     * render_api::MAX_STANDARD_SKIN_SIDE as usize
-    + MAX_UI_MODEL_ATLAS_PAGES * model_atlas_texels()
+    + MAX_UI_MODEL_ATLAS_PAGES * UI_MODEL_ATLAS_TEXELS
     + MAX_UI_TEXTURE_SIDE as usize * MAX_UI_TEXTURE_SIDE as usize
     + UI_SESSION_GLYPH_PAGES
         * UI_SESSION_GLYPH_PAGE_SIDE as usize
@@ -133,10 +134,13 @@ pub const MAX_UI_NATIVE_TEXTURE_GROWTH_BYTES: usize = (render_api::MAX_STANDARD_
             - UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize)
         * UiTextureFormat::Rgba8.bytes_per_texel()
     + MAX_UI_PACK_EQUIPMENT_PAGES
-        * (model_atlas_texels() - UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize)
+        * (UI_MODEL_ATLAS_TEXELS - UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize)
         * UiTextureFormat::Rgba8.bytes_per_texel()
     + (MAX_UI_TEXTURE_SIDE as usize * MAX_UI_TEXTURE_SIDE as usize
         - UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize)
+        * UiTextureFormat::Rgba8.bytes_per_texel()
+    + MAX_UI_ART_PAGES
+        * (terrain_atlas_texels(UI_ART_PAGE_SIDE) - UI_ART_PAGE_TEXELS)
         * UiTextureFormat::Rgba8.bytes_per_texel();
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -704,7 +708,7 @@ impl UiTextureCatalog {
     pub fn resident_plan(&self) -> &UiTexturePlan {
         &self.resident
     }
-    /// Menu art reserves full pages, native slots their blank extent and server images no fixed space.
+    /// Menu art reserves full base levels, native slots their blanks and server images no space.
     pub fn fixed_budget_bytes(&self) -> usize {
         fixed_budget_bytes(&self.pages, self.dynamic_start)
     }
@@ -728,11 +732,9 @@ fn fixed_budget_bytes(pages: &[UiTexturePage], dynamic_start: usize) -> usize {
         .enumerate()
         .map(|(index, page)| match index.checked_sub(dynamic_start) {
             Some(offset) if UI_SERVER_IMAGE_SLOTS.contains(&offset) => 0,
-            Some(offset) if UI_ART_SLOTS.contains(&offset) => page.byte_len().max(
-                UI_ART_PAGE_SIDE as usize
-                    * UI_ART_PAGE_SIDE as usize
-                    * page.format.bytes_per_texel(),
-            ),
+            Some(offset) if UI_ART_SLOTS.contains(&offset) => {
+                UI_ART_PAGE_TEXELS * page.format.bytes_per_texel()
+            }
             Some(offset) if offset != UI_LOCAL_FONT_PAGE_OFFSET && is_resizable_slot(offset) => {
                 blank
             }
