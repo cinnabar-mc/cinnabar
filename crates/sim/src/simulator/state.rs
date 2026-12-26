@@ -65,6 +65,33 @@ pub struct PlayerState {
     /// Farmland and mud the preceding move ended on, which lift the body when replaced.
     #[serde(default, skip_serializing_if = "RaisingFloor::is_empty")]
     pub(super) raising_floor: RaisingFloor,
+    /// Terrain effects the latest tick met when it first ran.
+    #[serde(default, skip_serializing_if = "TickTerrain::is_default")]
+    pub(crate) terrain: TickTerrain,
+    /// Terrain effects the coming tick repeats, set only while it is replayed.
+    #[serde(skip)]
+    pub(crate) replayed_terrain: Option<TickTerrain>,
+}
+
+/// Effects of terrain on one tick that its replays repeat even once the blocks have changed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TickTerrain {
+    /// The block that damped the body standing on it.
+    pub stood_on: SurfaceResponse,
+    /// Height a replaced raising floor lifted the body by before its move.
+    pub lift: f64,
+}
+
+impl TickTerrain {
+    pub(super) const NONE: Self = Self {
+        stood_on: SurfaceResponse::None,
+        lift: 0.0,
+    };
+
+    fn is_default(&self) -> bool {
+        *self == Self::NONE
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -113,6 +140,8 @@ impl PlayerState {
             depenetration: Depenetration::NONE,
             stuck: None,
             raising_floor: RaisingFloor::NONE,
+            terrain: TickTerrain::NONE,
+            replayed_terrain: None,
         }
     }
 

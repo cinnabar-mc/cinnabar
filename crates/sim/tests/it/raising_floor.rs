@@ -70,3 +70,42 @@ fn either_block_under_the_feet_lifts_the_body() {
         }
     }
 }
+
+/// A correction from a server that had already replaced the mud starts on top of the new block,
+/// and the replayed tick still adds its lift.
+#[test]
+fn a_replayed_tick_repeats_its_lift() {
+    let mud = Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.875, 1.0));
+    let mut registry = CollisionRegistry::new();
+    registry.register(0, []).unwrap();
+    registry
+        .register(DIRT, [Aabb::new(Vec3::ZERO, Vec3::ONE)])
+        .unwrap();
+    registry.register(FARMLAND, [mud]).unwrap();
+    assert!(registry.set_raises_occupant(FARMLAND));
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let mut store = ChunkStore::new();
+    store.mark_sub_chunk_loaded(key).unwrap();
+    let simulator = Simulator::default();
+    let mut state = PlayerState::new(Vec3::new(8.5, 8.875, 8.5));
+    state.velocity.y = -0.0784;
+    let mut history = PredictionHistory::new(4).unwrap();
+    for block in [FARMLAND, DIRT] {
+        store
+            .update_block(key, BlockUpdate::new(8, 8, 8, 0, block), 0)
+            .unwrap();
+        let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+        history
+            .predict(&mut state, MovementInput::default(), &simulator, &world)
+            .unwrap();
+        assert!(state.on_ground);
+    }
+    let mut corrected = history.state_at(1).unwrap().clone();
+    corrected.set_position(Vec3::new(8.5, 9.0, 8.5));
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    history
+        .rewind_and_replay(&mut state, corrected, &simulator, &world)
+        .unwrap();
+    assert!(!state.on_ground);
+    assert!(state.position.y > 9.0);
+}

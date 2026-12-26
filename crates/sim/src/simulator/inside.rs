@@ -171,13 +171,19 @@ pub(super) fn after_move(
     if sliding_on_honey && velocity.y < 0.0 && !in_water {
         next.fall_distance = 0.0;
     }
+    next.terrain.stood_on = match next.replayed_terrain {
+        Some(terrain) => terrain.stood_on,
+        None if next.on_ground => {
+            let below = match support.filter(|block| stands_over(player, *block)) {
+                Some(block) => block,
+                None => environment::block_below(next.position)?,
+            };
+            primary(world, sampled, identity, below)?.surface_response
+        }
+        None => SurfaceResponse::None,
+    };
     if next.on_ground {
-        let below = match support.filter(|block| stands_over(player, *block)) {
-            Some(block) => block,
-            None => environment::block_below(next.position)?,
-        };
-        let standing = primary(world, sampled, identity, below)?;
-        stand_on(velocity, standing.surface_response, input.sneaking);
+        stand_on(&mut next.velocity, next.terrain.stood_on, input.sneaking);
     }
     Ok(())
 }

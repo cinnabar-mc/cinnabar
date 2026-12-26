@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use sim::{
     Aabb, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery, CollisionWorld,
-    MovementInput, MovementMode, PlayerState, Simulator, SurfaceResponse, TickResult, Vec3,
-    WorldQueryError,
+    MovementInput, MovementMode, PlayerState, PredictionHistory, Simulator, SurfaceResponse,
+    TickResult, Vec3, WorldQueryError,
 };
 
 /// Explicit collision boxes and per-cell facts; unlisted cells are air.
@@ -686,4 +686,39 @@ fn a_web_replaced_between_ticks_slows_one_more_move() {
     step(&mut entering, &without);
     assert_eq!(step(&mut entering, &with_web), full);
     assert!(step(&mut entering, &with_web) < full * 0.5);
+}
+
+/// Honey and slime damp a replayed tick by the block it first stood on, not the current one.
+#[test]
+fn a_replayed_tick_keeps_the_damping_of_the_block_it_first_stood_on() {
+    let floor = |response| {
+        let mut cells =
+            Cells::default().with([0, 0, 0], facts(BlockPhysicsFlags::default(), response));
+        cells.boxes.push(Aabb::new(Vec3::ZERO, Vec3::ONE));
+        cells
+    };
+    let simulator = Simulator::default();
+    for (first, later) in [
+        (SurfaceResponse::Honey, SurfaceResponse::None),
+        (SurfaceResponse::Slime, SurfaceResponse::None),
+        (SurfaceResponse::None, SurfaceResponse::Honey),
+    ] {
+        let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
+        let mut history = PredictionHistory::new(4).unwrap();
+        let world = floor(first);
+        history
+            .predict(&mut state, MovementInput::default(), &simulator, &world)
+            .unwrap();
+        state.velocity.z = 0.1;
+        let mut corrected = history.state_at(1).unwrap().clone();
+        corrected.velocity.z = 0.1;
+        history
+            .predict(&mut state, MovementInput::default(), &simulator, &world)
+            .unwrap();
+        let live = state.velocity;
+        history
+            .rewind_and_replay(&mut state, corrected, &simulator, &floor(later))
+            .unwrap();
+        assert_eq!(state.velocity, live, "{first:?} replaced by {later:?}");
+    }
 }

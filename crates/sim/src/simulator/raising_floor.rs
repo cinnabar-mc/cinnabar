@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::PlayerState;
+use super::{PlayerState, state::TickTerrain};
 use crate::{
     Aabb, CollisionWorld, ProvenancedCollider, Vec3, WorldCollisionIdentity, WorldQueryError,
 };
@@ -39,12 +39,27 @@ impl RaisingFloor {
     }
 }
 
-/// Stands `next` on the blocks that replaced its raising floor since the preceding tick.
+/// Stands `next` on the blocks that replaced its raising floor since the preceding tick. A
+/// replayed tick repeats the lift it first had, wherever the body now is.
 /// Returns the identity of the terrain read.
 pub(super) fn lift(
     world: &impl CollisionWorld,
     next: &mut PlayerState,
 ) -> Result<Option<WorldCollisionIdentity>, WorldQueryError> {
+    if let Some(replayed) = next.replayed_terrain {
+        next.raising_floor = RaisingFloor::NONE;
+        next.terrain = TickTerrain {
+            lift: replayed.lift,
+            ..TickTerrain::NONE
+        };
+        if replayed.lift > 0.0 {
+            next.set_position(Vec3 {
+                y: next.position.y + replayed.lift,
+                ..next.position
+            });
+        }
+        return Ok(None);
+    }
     let mut identity: Option<WorldCollisionIdentity> = None;
     let mut top = next.position.y;
     for cell in std::mem::take(&mut next.raising_floor)
@@ -72,7 +87,11 @@ pub(super) fn lift(
             top = successor().fold(top, |top, collider| top.max(collider.aabb.max.y));
         }
     }
-    if top > next.position.y {
+    next.terrain = TickTerrain {
+        lift: top - next.position.y,
+        ..TickTerrain::NONE
+    };
+    if next.terrain.lift > 0.0 {
         next.set_position(Vec3 {
             y: top,
             ..next.position
