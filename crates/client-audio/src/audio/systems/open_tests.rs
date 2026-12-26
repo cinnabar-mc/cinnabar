@@ -27,14 +27,158 @@ fn frame(world: &mut World) {
     state.apply(world);
 }
 
-/// Builds a frame fixture with a decoded, nonspatial sound and an unopened device.
+/// Builds a frame fixture with decoded sounds and the supplied output.
 fn audio_world(device: AudioDevice) -> World {
     let mut world = World::new();
     world.insert_resource(Time::<()>::default());
     world.insert_resource(AudioSettings::default());
-    world.insert_resource(super::super::engine::tests::engine(&[("first", "ui")]));
+    world.insert_resource(super::super::engine::tests::engine(&[
+        ("first", "ui"),
+        ("ambience", "ambient"),
+        ("disc", "record"),
+    ]));
     world.insert_non_send(device);
     world
+}
+
+#[test]
+fn capture_restart_ignores_retained_recording_voices() {
+    let (device, _idle_mixer) = AudioDevice::memory_mixer();
+    let mut world = audio_world(device);
+    for _ in 0..MAX_VOICES {
+        world
+            .resource_mut::<AudioEngine>()
+            .enqueue(SoundRequest::new("first"));
+    }
+    frame(&mut world);
+    world.resource_mut::<AudioEngine>().stop_all();
+    let mut previous = world.non_send_mut::<AudioDevice>().start_capture();
+    for _ in 0..MAX_VOICES {
+        world
+            .resource_mut::<AudioEngine>()
+            .enqueue(SoundRequest::new("first"));
+    }
+    frame(&mut world);
+    assert_eq!(
+        world.resource::<AudioEngine>().stats.started,
+        (2 * MAX_VOICES) as u64
+    );
+    {
+        let mut engine = world.resource_mut::<AudioEngine>();
+        engine.stop_all();
+        engine.enqueue(SoundRequest::new("first"));
+    }
+    world.non_send_mut::<AudioDevice>().stop_capture();
+    let mut current = world.non_send_mut::<AudioDevice>().start_capture();
+    frame(&mut world);
+    assert!(current.by_ref().take(64).any(|sample| sample > 0.0));
+    assert_eq!(previous.next(), None);
+}
+
+#[test]
+fn capture_restarts_a_managed_loop_evicted_from_idle_hardware() {
+    use super::super::engine::LoopSpec;
+
+    let (device, _idle_mixer) = AudioDevice::memory_mixer();
+    let mut world = audio_world(device);
+    world
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_secs(1));
+    {
+        let mut engine = world.resource_mut::<AudioEngine>();
+        engine.set_loop(
+            "weather",
+            Some(LoopSpec {
+                name: "ambience".into(),
+                volume: 1.0,
+            }),
+        );
+        for _ in 1..MAX_VOICES {
+            engine.enqueue(SoundRequest::new("first"));
+        }
+    }
+    frame(&mut world);
+    assert_eq!(
+        world.resource::<AudioEngine>().stats.started,
+        MAX_VOICES as u64
+    );
+
+    let mut mixer = world.non_send_mut::<AudioDevice>().start_capture();
+    world
+        .resource_mut::<AudioEngine>()
+        .enqueue(SoundRequest::new("first"));
+    frame(&mut world);
+    let sample_limit = super::super::OUTPUT_RATE as usize;
+    assert!((1..sample_limit).contains(&mixer.by_ref().take(sample_limit).count()));
+    frame(&mut world);
+    assert!((0..64).any(|_| mixer.next().is_some_and(|sample| sample > 0.0)));
+}
+
+#[test]
+fn capture_eviction_releases_the_record_and_category_before_the_hardware_pulls() {
+    use assets::audio_category::AudioCategory;
+
+    let (device, _idle_mixer) = AudioDevice::memory_mixer();
+    let mut world = audio_world(device);
+    let cell = [1, 2, 3];
+    {
+        let mut engine = world.resource_mut::<AudioEngine>();
+        let mut record = SoundRequest::new("disc");
+        record.jukebox = Some(cell);
+        engine.enqueue(record);
+        for _ in 1..MAX_VOICES {
+            engine.enqueue(SoundRequest::new("first"));
+        }
+    }
+    frame(&mut world);
+    let engine = world.resource::<AudioEngine>();
+    assert!(engine.is_jukebox_active(cell));
+    assert!(engine.is_playing_category(AudioCategory::Records));
+
+    let mut mixer = world.non_send_mut::<AudioDevice>().start_capture();
+    world
+        .resource_mut::<AudioEngine>()
+        .enqueue(SoundRequest::new("first"));
+    frame(&mut world);
+    assert!(mixer.next().is_some_and(|sample| sample > 0.0));
+    let engine = world.resource::<AudioEngine>();
+    assert!(!engine.is_jukebox_active(cell));
+    assert!(!engine.is_playing_category(AudioCategory::Records));
+}
+
+#[test]
+fn capture_stop_keeps_priority_replacements_out_of_a_full_hardware_queue() {
+    let (device, mut hardware) = AudioDevice::memory_mixer();
+    let mut world = audio_world(device);
+    for _ in 0..MAX_VOICES {
+        world
+            .resource_mut::<AudioEngine>()
+            .enqueue(SoundRequest::new("first").scaled(0.25, 1.0));
+    }
+    frame(&mut world);
+    world.resource_mut::<AudioEngine>().stop_all();
+    let mut capture = world.non_send_mut::<AudioDevice>().start_capture();
+    world
+        .resource_mut::<AudioEngine>()
+        .enqueue(SoundRequest::new("first"));
+    frame(&mut world);
+    let full_gain_sample = capture.next().expect("a recorded sample");
+    assert!(full_gain_sample > 0.0);
+    world.non_send_mut::<AudioDevice>().stop_capture();
+
+    for gain in [0.5, 0.75, 1.0] {
+        for _ in 0..MAX_VOICES {
+            world
+                .resource_mut::<AudioEngine>()
+                .enqueue(SoundRequest::new("first").scaled(gain, 1.0));
+        }
+        frame(&mut world);
+    }
+    for _ in 0..crate::named_audio::CAPTURE_CHANNELS {
+        assert_eq!(hardware.next(), None);
+    }
+    frame(&mut world);
+    assert_eq!(hardware.next(), Some(MAX_VOICES as f32 * full_gain_sample));
 }
 
 #[test]

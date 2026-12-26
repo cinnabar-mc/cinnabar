@@ -15,7 +15,7 @@ mod route;
 mod server;
 pub mod settings;
 pub mod systems;
-mod voice;
+pub(crate) mod voice;
 mod water;
 pub mod weather;
 

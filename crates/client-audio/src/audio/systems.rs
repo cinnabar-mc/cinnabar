@@ -578,7 +578,7 @@ pub fn pump_audio(
     mut engine: ResMut<AudioEngine>,
     mut device: Option<NonSendMut<AudioDevice>>,
 ) {
-    engine.capturing = device.as_deref().is_some_and(AudioDevice::is_capturing);
+    engine.prepare_output(device.as_deref());
     engine.poll_server();
     let sources = engine.pump(Some(listener), time.delta_secs(), &settings);
     engine.submit_sources(sources, device.as_deref_mut());
@@ -593,7 +593,7 @@ pub fn pump_audio_filtered(
     mut device: Option<NonSendMut<AudioDevice>>,
     filter: impl FnMut(&[super::engine::SoundEvent]) -> Option<Vec<bool>>,
 ) {
-    engine.capturing = device.as_deref().is_some_and(AudioDevice::is_capturing);
+    engine.prepare_output(device.as_deref());
     engine.poll_server();
     let sources = engine.pump_filtered(Some(listener), time.delta_secs(), &settings, filter);
     engine.submit_sources(sources, device.as_deref_mut());

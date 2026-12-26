@@ -57,3 +57,35 @@ fn review_completed_decode_does_not_start_an_expired_one_shot() {
     );
     assert!(engine.pending.is_empty());
 }
+
+#[test]
+fn cancelled_voices_do_not_mask_new_pending_playback() {
+    let cell = [1, 2, 3];
+    let mut engine = engine(&[("disc", "record")]);
+    let mut request = SoundRequest::new("disc");
+    request.jukebox = Some(cell);
+    engine.enqueue(request.clone());
+    assert!(engine.is_jukebox_active(cell));
+    let sources = engine.pump(None, 0.0, &AudioSettings::default());
+    assert_eq!(sources.len(), 1);
+    assert!(engine.is_jukebox_active(cell));
+    assert!(engine.is_playing_category(AudioCategory::Records));
+    engine.stop_jukebox(cell);
+    assert!(!engine.is_jukebox_active(cell));
+    assert!(!engine.is_playing_category(AudioCategory::Records));
+
+    engine.pending.push(PendingStart {
+        request,
+        managed: None,
+        roll: [0.0; START_ROLLS],
+        path: "sounds/disc".into(),
+        category: AudioCategory::Records,
+        patient: true,
+        queued_at: 0.0,
+    });
+    assert!(engine.is_jukebox_active(cell));
+    assert!(engine.is_playing_category(AudioCategory::Records));
+    engine.stop_category(AudioCategory::Records);
+    assert!(!engine.is_jukebox_active(cell));
+    assert!(!engine.is_playing_category(AudioCategory::Records));
+}

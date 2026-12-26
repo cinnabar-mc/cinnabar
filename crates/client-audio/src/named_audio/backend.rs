@@ -18,12 +18,22 @@ mod native;
 #[cfg(not(target_arch = "wasm32"))]
 mod priority;
 
+use crate::audio::{
+    engine::MAX_VOICES,
+    voice::{VoiceShared, VoiceSource},
+};
+
 /// Captured audio is interleaved stereo.
 pub const CAPTURE_CHANNELS: u16 = 2;
 /// Pull-driven mix of everything played while capturing.
 pub type CaptureMixer = rodio::dynamic_mixer::DynamicMixer<f32>;
 
 const MIXER_RATE: u32 = crate::audio::OUTPUT_RATE;
+
+struct CaptureOutput {
+    controller: Arc<rodio::dynamic_mixer::DynamicMixerController<f32>>,
+    owner: Arc<()>,
+}
 
 /// Main-thread access to the default output, capture or an in-memory test mixer.
 pub struct AudioDevice {
@@ -33,7 +43,8 @@ pub struct AudioDevice {
     output: Option<Output>,
     sample_rate: u32,
     /// While set, new sources mix into a recording instead of the device.
-    capture: Option<Arc<rodio::dynamic_mixer::DynamicMixerController<f32>>>,
+    capture: Option<CaptureOutput>,
+    hardware_voices: Vec<Arc<VoiceShared>>,
     #[cfg(any(test, feature = "test-support"))]
     test_output: Option<Arc<rodio::dynamic_mixer::DynamicMixerController<f32>>>,
 }
@@ -45,6 +56,7 @@ impl AudioDevice {
             output: None,
             sample_rate: MIXER_RATE,
             capture: None,
+            hardware_voices: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             test_output: None,
         }
@@ -187,19 +199,44 @@ impl AudioDevice {
     pub fn start_capture(&mut self) -> CaptureMixer {
         let (controller, mixer) =
             rodio::dynamic_mixer::mixer::<f32>(CAPTURE_CHANNELS, crate::audio::OUTPUT_RATE);
-        self.capture = Some(controller);
+        self.capture = Some(CaptureOutput {
+            controller,
+            owner: Arc::new(()),
+        });
         mixer
     }
+    /// Whether new sounds are routed to a recording.
     pub(crate) fn is_capturing(&self) -> bool {
         self.capture.is_some()
     }
     pub fn stop_capture(&mut self) {
         self.capture = None;
     }
+    /// Leaves excess voices staged until hardware consumes the sources they replace.
+    pub(crate) fn submit_voices(&mut self, staged: &mut Vec<VoiceSource>) -> bool {
+        let count = if self.capture.is_none() {
+            self.hardware_voices.retain(|voice| !voice.finished());
+            staged.len().min(MAX_VOICES - self.hardware_voices.len())
+        } else {
+            staged.len()
+        };
+        for source in staged.drain(..count) {
+            let voice = Arc::clone(source.shared());
+            voice.submit(self.capture.as_ref().map(|capture| &capture.owner));
+            if !self.play_source(source) {
+                return false;
+            }
+            if self.capture.is_none() {
+                self.hardware_voices.push(voice);
+            }
+        }
+        true
+    }
+
     /// Plays an already-stereo f32 source; false when the device is unavailable or rejects it.
     pub fn play_source(&mut self, source: impl Source<Item = f32> + Send + 'static) -> bool {
-        if let Some(controller) = &self.capture {
-            controller.add(source);
+        if let Some(capture) = &self.capture {
+            capture.controller.add(source);
             return true;
         }
         #[cfg(any(test, feature = "test-support"))]

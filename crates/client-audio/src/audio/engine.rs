@@ -14,7 +14,7 @@ use super::{
 };
 
 /// Concurrent voice ceiling; needs native measurement.
-pub(super) const MAX_VOICES: usize = 48;
+pub(crate) const MAX_VOICES: usize = 48;
 const MAX_QUEUED: usize = 256;
 /// Starts waiting on a decode, across frames.
 const MAX_PENDING: usize = 64;
@@ -126,7 +126,6 @@ pub struct EngineStats {
 }
 
 struct Voice {
-    captured: bool,
     shared: Arc<VoiceShared>,
     name: Arc<str>,
     category: AudioCategory,
@@ -172,8 +171,7 @@ fn priority(category: AudioCategory) -> u8 {
 pub struct AudioEngine {
     bank: Option<SoundBank>,
     voices: Vec<Voice>,
-    pub(super) capturing: bool,
-    staged: Vec<VoiceSource>,
+    output: device::VoiceOutput,
     queue: Vec<SoundRequest>,
     loops: HashMap<&'static str, LoopSpec>,
     rng: u64,
@@ -199,8 +197,7 @@ impl AudioEngine {
         Self {
             bank,
             voices: Vec::new(),
-            capturing: false,
-            staged: Vec::new(),
+            output: device::VoiceOutput::default(),
             queue: Vec::new(),
             loops: HashMap::new(),
             rng: seed | 1,
@@ -263,7 +260,7 @@ impl AudioEngine {
     pub fn is_playing_category(&self, category: AudioCategory) -> bool {
         self.voices
             .iter()
-            .any(|voice| voice.category == category && !voice.shared.finished())
+            .any(|voice| voice.category == category && voice.shared.playing())
             || self.pending.iter().any(|start| start.category == category)
     }
 
@@ -297,7 +294,7 @@ impl AudioEngine {
             .any(|request| request.jukebox == Some(cell))
             || (self.pending.iter()).any(|start| start.request.jukebox == Some(cell))
             || (self.voices.iter())
-                .any(|voice| voice.jukebox == Some(cell) && !voice.shared.finished())
+                .any(|voice| voice.jukebox == Some(cell) && voice.shared.playing())
     }
 
     /// Cancels every voice and not-yet-started sound of `category`.
@@ -430,9 +427,8 @@ impl AudioEngine {
         settings: &AudioSettings,
         filter: Option<impl FnMut(&[SoundEvent]) -> Option<Vec<bool>>>,
     ) -> Vec<VoiceSource> {
-        self.staged.retain(|source| !source.cancelled());
-        self.voices
-            .retain(|voice| (self.capturing || !voice.captured) && !voice.shared.finished());
+        self.output.staged.retain(|source| !source.cancelled());
+        self.voices.retain(|voice| !voice.shared.finished());
         self.clock += f64::from(dt.max(0.0));
         let mut started = Vec::new();
         self.resume_decoded(&mut started, listener, settings);
@@ -523,7 +519,10 @@ impl AudioEngine {
         self.loops
             .iter()
             .filter(|(key, _)| {
-                !self.voices.iter().any(|voice| voice.key == Some(**key))
+                !self
+                    .voices
+                    .iter()
+                    .any(|voice| voice.key == Some(**key) && voice.shared.playing())
                     && !self
                         .pending
                         .iter()
@@ -618,14 +617,13 @@ impl AudioEngine {
         self.start_rolled(request, listener, settings, managed, roll)
     }
 
+    /// Admits a stronger voice without freeing a slot still owned by stalled hardware.
     fn reserve_voice(&mut self, priority: u8, gain: f32) -> bool {
-        // A stalled device may never pull a cancellation. Keep its slot reserved on
-        // that device while allowing the recording mixer to use the freed capacity.
-        let candidates =
-            self.voices.iter().enumerate().filter(|(_, voice)| {
-                !self.capturing || voice.captured || !voice.shared.cancelled()
-            });
-        if self.capturing && candidates.clone().count() < MAX_VOICES {
+        let capturing = self.output.capturing;
+        let candidates = self.voices.iter().enumerate().filter(|(_, voice)| {
+            !capturing || !voice.shared.on_hardware() || !voice.shared.cancelled()
+        });
+        if capturing && candidates.clone().count() < MAX_VOICES {
             return true;
         }
         let Some((index, victim)) = candidates.min_by(|(_, a), (_, b)| {
@@ -637,7 +635,7 @@ impl AudioEngine {
         };
         if (priority, gain) > (victim.priority, victim.gain) {
             victim.shared.cancel();
-            if !self.capturing || victim.captured {
+            if !capturing || !victim.shared.on_hardware() {
                 self.voices.swap_remove(index);
             }
             return true;
@@ -762,7 +760,6 @@ impl AudioEngine {
         let shared = VoiceShared::new(if managed.is_some() { 0.0 } else { new_gain }, 0.0, pitch);
         let source = VoiceSource::new(Arc::clone(&pcm), Arc::clone(&shared), request.looping);
         self.voices.push(Voice {
-            captured: self.capturing,
             shared,
             name: Arc::from(&*identifier),
             category,

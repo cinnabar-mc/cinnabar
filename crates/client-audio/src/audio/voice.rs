@@ -3,7 +3,7 @@
 use rodio::Source;
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
@@ -28,9 +28,17 @@ impl Pcm {
     }
 }
 
+/// The mixer that received the source. Recording ownership ends even if a caller keeps its mixer.
+#[derive(Debug)]
+enum VoiceSink {
+    Hardware,
+    Capture(Weak<()>),
+}
+
 /// Engine-to-mixer control block for one voice.
 #[derive(Debug)]
 pub struct VoiceShared {
+    sink: OnceLock<VoiceSink>,
     cancel: AtomicBool,
     done: AtomicBool,
     gain: AtomicU32,
@@ -41,6 +49,7 @@ pub struct VoiceShared {
 impl VoiceShared {
     pub fn new(gain: f32, pan: f32, pitch: f32) -> Arc<Self> {
         Arc::new(Self {
+            sink: OnceLock::new(),
             cancel: AtomicBool::new(false),
             done: AtomicBool::new(false),
             gain: AtomicU32::new(finite_or(gain, 0.0).to_bits()),
@@ -60,8 +69,28 @@ impl VoiceShared {
         self.cancel.store(true, Ordering::Release);
     }
 
+    /// Whether the source ended or its recording no longer owns the output.
     pub fn finished(&self) -> bool {
         self.done.load(Ordering::Acquire)
+            || matches!(self.sink.get(), Some(VoiceSink::Capture(owner)) if owner.strong_count() == 0)
+    }
+
+    /// Logical playback ends on cancellation, even before the mixer drains its slot.
+    pub(super) fn playing(&self) -> bool {
+        !self.cancelled() && !self.finished()
+    }
+
+    /// Associates the submitted source with the destination that consumes it.
+    pub(crate) fn submit(&self, capture: Option<&Arc<()>>) {
+        let sink = capture.map_or(VoiceSink::Hardware, |owner| {
+            VoiceSink::Capture(Arc::downgrade(owner))
+        });
+        self.sink.set(sink).expect("a voice is submitted once");
+    }
+
+    /// A staged or recorded source never occupies a hardware slot.
+    pub(super) fn on_hardware(&self) -> bool {
+        matches!(self.sink.get(), Some(VoiceSink::Hardware))
     }
 
     /// Whether the engine has asked the mixer to end this voice.
@@ -108,6 +137,11 @@ impl VoiceSource {
             gain,
             pending_right: None,
         }
+    }
+
+    /// Returns the control block shared with the engine for this source.
+    pub(crate) fn shared(&self) -> &Arc<VoiceShared> {
+        &self.shared
     }
 
     /// Whether a staged source can retire without advancing its sample position.
