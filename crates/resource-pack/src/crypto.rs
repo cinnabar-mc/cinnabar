@@ -41,11 +41,6 @@ impl ContentKey {
         Self::from_trimmed(bytes)
     }
 
-    /// Short AES keys prefer the legacy whitespace rules for listed keys.
-    pub(crate) fn is_short(&self) -> bool {
-        self.0.len() < 32
-    }
-
     /// Plaintext packs require a full advertised AES key even when they have no index.
     pub(crate) fn valid_legacy_length(bytes: &[u8]) -> bool {
         matches!(bytes.trim_ascii().len(), 16 | 24 | 32)
@@ -252,7 +247,7 @@ pub(crate) fn contents_file_keys(
     }
     let payload = encrypted_payload(raw).ok_or(AdmissionError::MalformedContentsIndex)?;
     if let Some(contents) = decrypt_contents(payload, pack_key) {
-        return encrypted_file_keys(contents, pack_key.is_short());
+        return encrypted_file_keys(contents, pack_key.0.len() < 32);
     }
     let contents = legacy
         .and_then(|key| decrypt_contents(payload, key))
@@ -260,16 +255,27 @@ pub(crate) fn contents_file_keys(
     encrypted_file_keys(contents, true)
 }
 
-/// Reads a headerless index after decryption with ordinary index duplicate and key rules.
+/// Headerless indexes retain ordinary duplicate precedence and accept byte-exact file keys.
 pub(crate) fn decrypted_file_keys(body: &[u8]) -> Result<FileKeys, AdmissionError> {
     let contents = parse_decrypted_contents(body).ok_or(AdmissionError::MalformedContentsIndex)?;
-    file_keys(contents, false, ContentKey::from_trimmed)
+    file_keys(contents, false, |bytes| {
+        if bytes.len() == 32 {
+            ContentKey::new(bytes)
+        } else {
+            legacy_file_key(bytes)
+        }
+    })
 }
 
-/// Legacy envelopes prefer a valid trimmed key but can also list byte-exact keys.
+/// In a short-key envelope a space-padded short key is indistinguishable from a full-width key.
+fn legacy_file_key(bytes: &[u8]) -> Option<ContentKey> {
+    ContentKey::from_trimmed(bytes).or_else(|| ContentKey::new(bytes))
+}
+
+/// Bedrock envelopes preserve the first 32 bytes, including leading and trailing whitespace.
 fn encrypted_file_keys(contents: Contents, legacy: bool) -> Result<FileKeys, AdmissionError> {
     let parse_key = if legacy {
-        |bytes: &[u8]| ContentKey::from_trimmed(bytes).or_else(|| ContentKey::new(bytes))
+        legacy_file_key
     } else {
         ContentKey::new
     };
@@ -571,6 +577,25 @@ pub(crate) mod tests {
         let keys = contents_file_keys(&raw, &advertised).unwrap();
         assert!(keys["a"].same_key(&ContentKey::new(key).unwrap()));
         assert!(ContentKey::new(&key[..31]).is_none());
+    }
+
+    #[test]
+    fn encrypted_and_headerless_indexes_keep_full_width_file_keys() {
+        let key = ContentKey::new(KEY).unwrap();
+        for exact in [
+            "0123456789abcdefghijklmnopqrstu ",
+            "        abcdefghijklmnopqrstuvwx",
+        ] {
+            let json = format!(r#"{{"content":[{{"path":"file","key":"{exact}"}}]}}"#);
+            let body = json.as_bytes();
+            let expected = ContentKey::new(exact.as_bytes()).unwrap();
+            for keys in [
+                contents_file_keys(&encrypted_index(KEY, body), &key).unwrap(),
+                decrypted_file_keys(body).unwrap(),
+            ] {
+                assert!(keys["file"].same_key(&expected));
+            }
+        }
     }
 
     #[test]
