@@ -712,6 +712,78 @@ fn emitting_model_face_keeps_corner_shading_in_public_bakes() {
 }
 
 #[test]
+fn full_face_authored_quad_keeps_ao_alongside_an_emitting_cube() {
+    let mut side = model_quad(4);
+    side.positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
+    let assets = runtime_assets_with_model_geometry(
+        vec![ModelTemplate {
+            quad_start: 0,
+            quad_count: 1,
+            flags: 0,
+        }],
+        vec![side],
+    );
+    let index = |[x, y, z]: [usize; 3]| (x * world::SUB_CHUNK_SIDE + z) * world::SUB_CHUNK_SIDE + y;
+    let mut layers = [[AIR; world::BLOCKS_PER_SUB_CHUNK]; 2];
+    for coordinate in [[8, 7, 8], [9, 7, 7], [9, 7, 8], [9, 7, 9]] {
+        layers[0][index(coordinate)] = SOLID;
+    }
+    layers[0][index([8, 8, 8])] = EMITTING;
+    layers[1][index([8, 8, 8])] = MODEL;
+    let center = SubChunk::from_runtime_layers(&layers);
+    let neighbourhood = MeshNeighbourhood::new(&center);
+    let classifier = BlockClassifier::new(AIR);
+    let mode = NetworkIdMode::Sequential;
+    let block = [8, 8, 8];
+    let face = Face::PositiveX;
+    let sampler = |coordinate| {
+        let (block_light, sky_light) = if coordinate == block { (9, 4) } else { (1, 2) };
+        MeshLightSample::try_new(block_light, sky_light).unwrap()
+    };
+
+    let mesh = meshing::mesh_sub_chunk_in_neighbourhood_with_lighting(
+        &classifier,
+        &assets,
+        mode,
+        &neighbourhood,
+        &sampler,
+    );
+    let cube = mesh
+        .cube_quads()
+        .iter()
+        .position(|quad| quad.origin() == [8, 8, 8] && quad.face() == face)
+        .expect("emitting cube side");
+    assert_eq!(mesh.cube_lighting()[cube].samples(), [0x0849; 4]);
+    assert_eq!(
+        mesh.model_lighting(),
+        [PackedQuadLighting::new([0x0249, 0x0049, 0x0049, 0x0249])]
+    );
+
+    let default = bake_quad_lighting(
+        &classifier,
+        &assets,
+        mode,
+        &neighbourhood,
+        block,
+        face,
+        side.positions,
+    );
+    let sampled = bake_quad_lighting_with_sampler(
+        &classifier,
+        &assets,
+        mode,
+        &neighbourhood,
+        &sampler,
+        block,
+        face,
+        side.positions,
+    );
+    let shade = [0x0a00, 0x0800, 0x0800, 0x0a00];
+    assert_eq!(default.samples(), shade.map(|sample| sample | 0xf0));
+    assert_eq!(sampled.samples(), shade.map(|sample| sample | 0x49));
+}
+
+#[test]
 fn inset_public_quad_bakes_keep_outward_corner_lighting() {
     let mut side = model_quad(4);
     side.positions = [[128, 0, 0], [128, 256, 0], [128, 256, 256], [128, 0, 256]];

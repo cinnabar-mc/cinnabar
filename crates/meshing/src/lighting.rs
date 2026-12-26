@@ -90,7 +90,7 @@ pub fn bake_quad_lighting(
     )
 }
 
-/// Bakes one face sidecar from solved block/sky light and geometric AO.
+/// Bakes solved block/sky light and geometric AO for an arbitrary face.
 /// Direct bakes use the outward sampling plane for inset faces as well.
 #[must_use]
 #[allow(
@@ -107,13 +107,6 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     face: Face,
     positions: [[i16; 3]; 4],
 ) -> PackedQuadLighting {
-    let emitter = surface_emitter(classifier, assets, network_id_mode, neighbourhood, block);
-    let path = if emitter == Some(VisualKind::Cube) && crate::surface::is_full_face(face, positions)
-    {
-        QuadLightingPath::Cube
-    } else {
-        QuadLightingPath::Direct
-    };
     bake_quad_with(
         &DirectInputs {
             classifier,
@@ -125,8 +118,8 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         block,
         face,
         positions,
-        path,
-        emitter.is_some(),
+        QuadLightingPath::Direct,
+        surface_emits(classifier, assets, network_id_mode, neighbourhood, block),
     )
 }
 
@@ -164,19 +157,25 @@ pub(crate) trait LightingInputs {
     }
 }
 
-fn surface_emitter(
+fn surface_emits(
     classifier: &BlockClassifier,
     assets: &RuntimeAssets,
     network_id_mode: NetworkIdMode,
     neighbourhood: &MeshNeighbourhood<'_>,
     coordinate: [i32; 3],
-) -> Option<VisualKind> {
-    let (chunk, local) = neighbourhood.block_source(coordinate)?;
-    let id =
-        ContributorResolver::resolve_direct(*classifier, assets, network_id_mode, chunk, local)
-            .primary_network_value()?;
-    let surface = assets.resolve(network_id_mode, id);
-    (surface.light_properties().emission() > 0).then_some(surface.kind())
+) -> bool {
+    let Some((chunk, local)) = neighbourhood.block_source(coordinate) else {
+        return false;
+    };
+    ContributorResolver::resolve_direct(*classifier, assets, network_id_mode, chunk, local)
+        .primary_network_value()
+        .is_some_and(|id| {
+            assets
+                .resolve(network_id_mode, id)
+                .light_properties()
+                .emission()
+                > 0
+        })
 }
 
 struct DirectInputs<'a, 'n, S: MeshLightSampler + ?Sized> {
@@ -574,7 +573,7 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         template_id,
         rotation,
         u32::MAX,
-        surface_emitter(classifier, assets, network_id_mode, neighbourhood, block).is_some(),
+        surface_emits(classifier, assets, network_id_mode, neighbourhood, block),
         &mut lighting,
     )
     .then_some(lighting)
