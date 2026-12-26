@@ -225,23 +225,54 @@ fn required_plaintext_stack_with_advertised_keys_applies_every_layer() {
 
 #[test]
 fn plaintext_key_advertisement_still_rejects_invalid_key_lengths() {
-    let stack = validate_handoff(
-        handoff(vec![ResourcePackArchive::with_content_key(
-            PACK_ID,
-            "1.2.3".into(),
-            String::new(),
-            pack_zip(PACK_ID, &[]),
-            b"short".to_vec(),
-        )])
-        .with_required(true),
+    for files in [&[][..], &[("CoNTENTS.json", b"{}".as_slice())][..]] {
+        for key in [b"short".as_slice(), b"0123456789abcdefghijklmnopqrstuv!"] {
+            let stack = validate_handoff(
+                handoff(vec![ResourcePackArchive::with_content_key(
+                    PACK_ID,
+                    "1.2.3".into(),
+                    String::new(),
+                    pack_zip(PACK_ID, files),
+                    key.to_vec(),
+                )])
+                .with_required(true),
+            );
+            assert!(stack.packs().is_empty());
+            assert_eq!(
+                stack.rejections(),
+                [PackRejection {
+                    stack_index: 0,
+                    reason: AdmissionError::InvalidContentKey
+                }]
+            );
+        }
+    }
+}
+
+#[test]
+fn encrypted_index_keeps_the_first_32_advertised_key_bytes() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    let index = encrypted_index(
+        KEY,
+        br#"{"content":[{"path":"data.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
     );
-    assert!(stack.packs().is_empty());
+    let mut data = b"encrypted pack".to_vec();
+    encrypt(KEY, &mut data);
+    let archive = ResourcePackArchive::with_content_key(
+        PACK_ID,
+        "1.2.3".into(),
+        String::new(),
+        pack_zip(PACK_ID, &[("contents.json", &index), ("data.txt", &data)]),
+        b"0123456789abcdefghijklmnopqrstuv!".to_vec(),
+    );
+    let stack = validate_handoff(handoff(vec![archive]).with_required(true));
+    assert!(stack.rejections().is_empty());
+    let view = LayeredPackView::new(stack);
     assert_eq!(
-        stack.rejections(),
-        [PackRejection {
-            stack_index: 0,
-            reason: AdmissionError::InvalidContentKey
-        }]
+        view.read("data.txt").as_deref(),
+        Some(b"encrypted pack".as_slice())
     );
 }
 

@@ -413,3 +413,188 @@ fn wrapped_archive_finds_mixed_case_index_and_only_mounts_selected_keys() {
     }
     assert!(pack.read_file("hidden.txt").unwrap().is_none());
 }
+
+#[test]
+fn case_only_subpack_sibling_cannot_shadow_selected_files_or_index() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    let manifest = manifest(
+        r#", "subpacks": [
+            {"folder_name":"high","name":"Selected","memory_tier":1},
+            {"folder_name":"High","name":"Sibling","memory_tier":1}
+        ]"#,
+    );
+    let index = encrypted_index(
+        KEY,
+        br#"{"content":[{"path":"shared.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
+    );
+    let mut data = b"selected file".to_vec();
+    encrypt(KEY, &mut data);
+    let archive = zip_files(&[
+        ("wrapper/manifest.json", manifest.as_bytes()),
+        ("wrapper/subpacks/High/contents.json", b"malformed"),
+        ("wrapper/subpacks/High/shared.txt", b"unselected file"),
+        ("wrapper/subpacks/high/CONTENTS.JSON", &index),
+        ("wrapper/subpacks/high/shared.txt", &data),
+    ]);
+    let (pack, _) = validate_archive_parts(
+        PACK_ID,
+        Version([1, 2, 3]),
+        "high",
+        archive,
+        ContentKey::new(KEY),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        pack.read_file("shared.txt").unwrap().as_deref(),
+        Some(b"selected file".as_slice())
+    );
+}
+
+#[test]
+fn optimized_selected_subpack_loads_its_mounted_index() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    let manifest = manifest(
+        r#", "subpacks": [
+            {"folder_name":"high","name":"Selected","memory_tier":1},
+            {"folder_name":"High","name":"Sibling","memory_tier":1}
+        ]"#,
+    );
+    let index = encrypted_index(
+        KEY,
+        b"{\"content\":[{\"path\":\"archived.txt\",\"key\":\"0123456789abcdefghijklmnopqrstuv\"}]}\0padding",
+    );
+    let mut data = b"archived file".to_vec();
+    encrypt(KEY, &mut data);
+    let container = optimizer_fixture(&[("CONTENTS.json", &index), ("archived.txt", &data)]);
+    let sibling = optimizer_fixture(&[("contents.json", b"malformed")]);
+    let sibling_path = brarchive_path("subpacks/High");
+    let selected_path = brarchive_path("subpacks/high");
+    for with_sibling in [false, true] {
+        let mut files = vec![("manifest.json", manifest.as_bytes())];
+        if with_sibling {
+            files.push((&sibling_path, sibling.as_slice()));
+            files.push(("subpacks/high/contents.json", b"replaced"));
+        }
+        files.push((&selected_path, container.as_slice()));
+        let (pack, _) = validate_archive_parts(
+            PACK_ID,
+            Version([1, 2, 3]),
+            "high",
+            zip_files(&files),
+            ContentKey::new(KEY),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            pack.read_file("archived.txt").unwrap().as_deref(),
+            Some(b"archived file".as_slice())
+        );
+    }
+}
+
+#[test]
+fn selected_key_beats_root_key_across_both_archive_member_spellings() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const ROOT_KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    const SELECTED_KEY: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz012345";
+    let manifest =
+        manifest(r#", "subpacks":[{"folder_name":"high","name":"High","memory_tier":1}]"#);
+    for (root, selected) in [("item.txt", "Item.txt"), ("Item.txt", "item.txt")] {
+        let root_index = encrypted_index(
+            ROOT_KEY,
+            format!(
+                r#"{{"content":[{{"path":"subpacks/high/texts/{root}","key":"0123456789abcdefghijklmnopqrstuv"}}]}}"#,
+            )
+            .as_bytes(),
+        );
+        let selected_index = encrypted_index(
+            ROOT_KEY,
+            format!(
+                r#"{{"content":[{{"path":"texts/{selected}","key":"abcdefghijklmnopqrstuvwxyz012345"}}]}}"#,
+            )
+            .as_bytes(),
+        );
+        let mut data = b"selected key".to_vec();
+        encrypt(SELECTED_KEY, &mut data);
+        let archive = zip_files(&[
+            ("manifest.json", manifest.as_bytes()),
+            ("contents.json", &root_index),
+            ("subpacks/high/contents.json", &selected_index),
+            ("subpacks/high/texts/Item.txt", b"loose"),
+            (
+                &brarchive_path("subpacks/high/texts"),
+                &optimizer_fixture(&[("item.txt", &data)]),
+            ),
+        ]);
+        let (pack, _) = validate_archive_parts(
+            PACK_ID,
+            Version([1, 2, 3]),
+            "high",
+            archive,
+            ContentKey::new(ROOT_KEY),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            pack.read_file("texts/Item.txt").unwrap().as_deref(),
+            Some(b"selected key".as_slice())
+        );
+    }
+}
+
+#[test]
+fn selected_subpack_index_can_be_encrypted_as_a_root_listed_file() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    const INDEX_KEY: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz012345";
+    let manifest =
+        manifest(r#", "subpacks":[{"folder_name":"high","name":"High","memory_tier":1}]"#);
+    let root_index = encrypted_index(
+        KEY,
+        br#"{"content":[{"path":"subpacks/high/CONTENTS.JSON","key":"abcdefghijklmnopqrstuvwxyz012345"}]}"#,
+    );
+    let body = br#"{"content":[{"path":"data.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#;
+    let mut index = body.to_vec();
+    encrypt(INDEX_KEY, &mut index);
+    let mut data = b"selected file".to_vec();
+    encrypt(KEY, &mut data);
+    let container_path = brarchive_path("subpacks/high");
+    for optimized in [false, true] {
+        let container = optimizer_fixture(&[("CONTENTS.JSON", &index), ("data.txt", &data)]);
+        let mut files = vec![
+            ("manifest.json", manifest.as_bytes()),
+            ("contents.json", root_index.as_slice()),
+        ];
+        if optimized {
+            files.push(("subpacks/high/contents.json", b"replaced"));
+            files.push((&container_path, &container));
+        } else {
+            files.push(("subpacks/high/CONTENTS.JSON", &index));
+            files.push(("subpacks/high/data.txt", &data));
+        }
+        let (pack, _) = validate_archive_parts(
+            PACK_ID,
+            Version([1, 2, 3]),
+            "high",
+            zip_files(&files),
+            ContentKey::new(KEY),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            pack.read_file("contents.json").unwrap().as_deref(),
+            Some(body.as_slice())
+        );
+        assert_eq!(
+            pack.read_file("data.txt").unwrap().as_deref(),
+            Some(b"selected file".as_slice())
+        );
+    }
+}

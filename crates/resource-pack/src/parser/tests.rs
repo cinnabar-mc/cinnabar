@@ -58,7 +58,7 @@ fn deflated_zip_file(path: &str, bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Builds a version-1 container whose members are packed sequentially.
-fn brarchive(files: &[(&str, &[u8])]) -> Vec<u8> {
+fn optimizer_fixture(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&super::BRARCHIVE_MAGIC.to_le_bytes());
     bytes.extend_from_slice(&(files.len() as u32).to_le_bytes());
@@ -236,11 +236,11 @@ fn expands_pack_optimizer_archives_into_logical_files() {
         ("manifest.json", manifest.as_bytes()),
         (
             "__brarchive/textures.brarchive",
-            &brarchive(&[("item_texture.json", item_texture)]),
+            &optimizer_fixture(&[("item_texture.json", item_texture)]),
         ),
         (
             "__brarchive/textures/soulstudios/tat/items.brarchive",
-            &brarchive(&[("guide_book.png", texture)]),
+            &optimizer_fixture(&[("guide_book.png", texture)]),
         ),
     ]);
     let pack = validate_fixture(archive, "").expect("optimized pack");
@@ -281,7 +281,7 @@ fn pack_optimizer_archive_content_overrides_loose_files() {
         ("textures/item_texture.json", b"loose"),
         (
             "__brarchive/textures.brarchive",
-            &brarchive(&[("item_texture.json", b"archived")]),
+            &optimizer_fixture(&[("item_texture.json", b"archived")]),
         ),
     ]);
     let pack = validate_fixture(archive.clone(), "").expect("optimized pack");
@@ -659,11 +659,11 @@ fn pack_optimizer_expands_wrapped_and_subpack_archives() {
         ("wrapper/manifest.json", manifest.as_bytes()),
         (
             "wrapper/__brarchive/textures.brarchive",
-            &brarchive(&[("root.txt", b"root")]),
+            &optimizer_fixture(&[("root.txt", b"root")]),
         ),
         (
             "wrapper/subpacks/high/__brarchive/textures.brarchive",
-            &brarchive(&[("root.txt", b"high")]),
+            &optimizer_fixture(&[("root.txt", b"high")]),
         ),
     ]);
     let pack = validate_fixture(archive, "high").expect("wrapped optimized pack");
@@ -683,8 +683,8 @@ fn pack_optimizer_expands_wrapped_and_subpack_archives() {
 #[test]
 fn pack_optimizer_skips_unsafe_out_of_bounds_and_malformed_containers() {
     let manifest = manifest("");
-    let unsafe_members = brarchive(&[("../escape.txt", b"x"), ("ok.txt", b"ok")]);
-    let mut out_of_bounds = brarchive(&[("lost.txt", b"lost")]);
+    let unsafe_members = optimizer_fixture(&[("../escape.txt", b"x"), ("ok.txt", b"ok")]);
+    let mut out_of_bounds = optimizer_fixture(&[("lost.txt", b"lost")]);
     out_of_bounds[super::BRARCHIVE_HEADER_BYTES..][super::BRARCHIVE_LENGTH_FIELD]
         .copy_from_slice(&u32::MAX.to_le_bytes());
     let archive = zip_files(&[
@@ -780,7 +780,7 @@ fn pack_optimizer_decrypts_archived_members_with_contents_keys() {
 
 #[test]
 fn pack_optimizer_inflates_a_shared_container_once_for_all_members() {
-    let container = brarchive(&[("a.png", b"aaaa"), ("b.png", b"bbbb")]);
+    let container = optimizer_fixture(&[("a.png", b"aaaa"), ("b.png", b"bbbb")]);
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for (path, bytes, deflated) in [
         ("manifest.json", manifest("").into_bytes(), false),
@@ -844,7 +844,7 @@ fn pack_optimizer_skips_non_ascii_archive_like_names_without_panicking() {
 
 #[test]
 fn pack_optimizer_skips_members_with_invalid_or_oversized_paths() {
-    let escape = brarchive(&[("item.png", b"png")]);
+    let escape = optimizer_fixture(&[("item.png", b"png")]);
     let longest = "d".repeat(super::BRARCHIVE_MAX_PATH_BYTES - "/item.png".len());
     let archive = zip_files(&[
         ("manifest.json", manifest("").as_bytes()),

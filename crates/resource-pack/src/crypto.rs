@@ -29,8 +29,12 @@ impl ContentKey {
 
     /// Plaintext indexes accept only complete AES keys after trimming ASCII whitespace.
     fn from_trimmed(bytes: &[u8]) -> Option<Self> {
-        let trimmed = bytes.trim_ascii();
-        matches!(trimmed.len(), 16 | 24 | 32).then(|| Self(trimmed.into()))
+        Self::valid_legacy_length(bytes).then(|| Self(bytes.trim_ascii().into()))
+    }
+
+    /// Plaintext packs require a full advertised AES key even when they have no index.
+    pub(crate) fn valid_legacy_length(bytes: &[u8]) -> bool {
+        matches!(bytes.trim_ascii().len(), 16 | 24 | 32)
     }
 
     /// Whether both keys decrypt identically; used only to compare admitted packs in memory.
@@ -216,7 +220,7 @@ pub(crate) fn contents_file_keys(
     raw: &[u8],
     pack_key: &ContentKey,
 ) -> Result<HashMap<Box<str>, ContentKey>, AdmissionError> {
-    let encrypted = raw.starts_with(CONTENTS_PREFIX);
+    let encrypted = is_encrypted_index(raw);
     let contents = if encrypted {
         encrypted_contents(raw, pack_key)
     } else {
@@ -249,6 +253,11 @@ pub(crate) fn contents_file_keys(
         }
     }
     Ok(keys)
+}
+
+/// Identifies the encrypted envelope before reading its payload.
+pub(crate) fn is_encrypted_index(raw: &[u8]) -> bool {
+    raw.starts_with(CONTENTS_PREFIX)
 }
 
 #[cfg(test)]
