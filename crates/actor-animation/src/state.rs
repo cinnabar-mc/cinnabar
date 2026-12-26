@@ -18,10 +18,7 @@ pub(super) fn evaluations_budget(
     if ORDINARY_BUDGET.get() {
         return MAX_MOLANG_OPS_PER_ACTOR_TICK;
     }
-    let work = evaluations.saturating_mul(assets.rig_pose_work(rig_binding));
-    let needed = evaluations
-        .saturating_mul(assets.rig_script_ops(rig_binding))
-        .saturating_add(work.saturating_sub(MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK));
+    let needed = rig_cost(assets, rig_binding, evaluations);
     if needed > MAX_MOLANG_OPS_PER_ACTOR_TICK {
         needed
             .saturating_add(MAX_MOLANG_OPS_PER_ACTOR_TICK)
@@ -29,6 +26,18 @@ pub(super) fn evaluations_budget(
     } else {
         MAX_MOLANG_OPS_PER_ACTOR_TICK
     }
+}
+
+/// Authored work before any spare operations for loops and equipment.
+pub(super) fn rig_cost(
+    assets: &RuntimeEntityAssets,
+    rig_binding: usize,
+    evaluations: usize,
+) -> usize {
+    let work = evaluations.saturating_mul(assets.rig_pose_work(rig_binding));
+    evaluations
+        .saturating_mul(assets.rig_script_ops(rig_binding))
+        .saturating_add(work.saturating_sub(MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK))
 }
 
 #[cfg(test)]

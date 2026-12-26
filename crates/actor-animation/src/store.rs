@@ -113,7 +113,13 @@ impl ActorAnimationStore {
             }
             let layout = Arc::new(layout);
             PackCatalog {
-                parent_setups: evaluation::parent_setup::Setups::bind(&assets, &layout),
+                parent_setups: evaluation::parent_setup::Setups::bind(
+                    &assets,
+                    &layout,
+                    self.assets
+                        .as_deref()
+                        .map(|assets| (assets, self.layout.as_ref())),
+                ),
                 layout,
                 artwork: artwork.into_iter().collect(),
                 assets,

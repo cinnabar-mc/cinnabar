@@ -101,6 +101,7 @@ impl ActorAnimationStore {
             (partial_tick > 0.0
                 || (actor.shows_fire() && actor.shows_damage())
                 || state.may_sample_camera
+                || state.samples_worn_setup(&frame.motion.context)
                 || state.samples_swing_poses
                 || frame.needs_swell_sampling(actor)
                 || frame.needs_rotation_sampling()
@@ -306,7 +307,7 @@ impl ActorAnimationStore {
                 java,
                 revision,
             );
-            if state.has_worn_setup(context)
+            if state.samples_worn_setup(context)
                 || revision.is_none_or(|revision| revision.due)
                     && frame.motion.sampling.as_ref().is_some_and(|plan| {
                         !plan.covers(state.controllers.len())
@@ -595,12 +596,11 @@ impl ActorAnimationStore {
         let Some(mut layers) = rendered.layers else {
             return Some(fallback());
         };
-        if state
-            .motion_sampling
-            .as_ref()
-            .is_some_and(|sampling| sampling.samples_render_writes())
-            && let Some((previous, current)) = endpoints.as_mut()
-        {
+        if let Some((previous, current)) = endpoints.as_mut() {
+            let render_writes = state
+                .motion_sampling
+                .as_ref()
+                .is_some_and(|sampling| sampling.samples_render_writes());
             // Authored writes retain each geometry endpoint's ordinary inputs.
             for endpoint in [previous, current] {
                 if state
@@ -609,18 +609,20 @@ impl ActorAnimationStore {
                 {
                     return Some(fallback());
                 }
-                if !matches!(
-                    render::evaluate_render(
-                        &endpoint.evaluator,
-                        &mut endpoint.variables,
-                        render_rig,
-                        &mut budget,
-                    ),
-                    Ok(render::RenderEvaluation {
-                        layers: Some(_),
-                        ..
-                    })
-                ) {
+                if render_writes
+                    && !matches!(
+                        render::evaluate_render(
+                            &endpoint.evaluator,
+                            &mut endpoint.variables,
+                            render_rig,
+                            &mut budget,
+                        ),
+                        Ok(render::RenderEvaluation {
+                            layers: Some(_),
+                            ..
+                        })
+                    )
+                {
                     return Some(fallback());
                 }
             }

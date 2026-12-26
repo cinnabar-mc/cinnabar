@@ -228,6 +228,14 @@ summary = "Skin layer visibility under armor, elytra, pumpkins, mob heads and pa
 closes_when = "Matched player frames agree through equipping and removing each piece."
 
 [[gap]]
+id = "actors-parent-setup-coverage"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/evaluation/parent_setup.rs"]
+summary = "Main-hand and off-hand parent_setup scripts do not run, and writes to variables absent from the owner's catalog are lost."
+closes_when = "Both hands run after worn items and later scripts can read newly introduced variables."
+
+[[gap]]
 id = "actors-hidden-armor"
 kind = "provisional"
 gate = "P4.3-RIGS"

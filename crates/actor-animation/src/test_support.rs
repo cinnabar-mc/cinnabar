@@ -8,6 +8,32 @@ pub(crate) fn scalar(value: f32) -> EntityGeometryScalar {
     EntityGeometryScalar::new(value).unwrap()
 }
 
+/// A standalone equipment script with its own sorted symbol table.
+#[cfg(test)]
+pub(crate) fn setup_program(
+    symbols: &[(MolangSymbolKind, &str)],
+    ops: &[MolangOp],
+) -> MolangProgram {
+    MolangProgram::new(
+        symbols
+            .iter()
+            .map(|&(kind, name)| MolangSymbol {
+                kind,
+                identifier: name.into(),
+            })
+            .collect(),
+        [CompiledMolangExpression {
+            first_op: 0,
+            op_count: ops.len() as u16,
+            max_stack: molang_program_stack(ops).unwrap(),
+        }]
+        .into(),
+        ops.into(),
+        Box::new([]),
+        Box::new([]),
+    )
+}
+
 /// A minimal compiled catalog with one item attachable rig.
 pub fn compiled_fixture() -> CompiledEntityAssets {
     let sources = [

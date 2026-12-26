@@ -407,7 +407,7 @@ impl ActorRigState {
         actor: &dyn AnimatedActor,
         context: &ActorTickContext,
     ) -> bool {
-        self.samples_render_frames || actor.shows_fire() || self.has_worn_setup(context)
+        self.samples_render_frames || actor.shows_fire() || self.samples_worn_setup(context)
     }
 }
 
@@ -428,6 +428,7 @@ pub(super) fn evaluate_state(
     pass: EvaluationPass,
     inheritance: Option<EvaluationInheritance<'_>>,
 ) -> Result<EvaluatedState, EvalError> {
+    let start_ops = budget.used;
     let advance_clocks = pass != EvaluationPass::Replay;
     let replay = (!advance_clocks).then(|| state.replay_at(tick)).flatten();
     let topology = replay.filter(|replay| replay.geometry == state.geometry_binding);
@@ -768,7 +769,7 @@ pub(super) fn evaluate_state(
     let head_angles = state
         .head_rotation
         .and_then(|_| super::head_rotation::angles(&state.bones, &state.bone_names, &local));
-    state.apply_parent_setup(&evaluator, &mut variables, budget)?;
+    state.apply_tick_parent_setup(&evaluator, &mut variables, budget, start_ops);
     // Initial publication needs a complete selection; later ticks can retain completed layers.
     let mut motion_layers = BTreeMap::new();
     let render = super::render::evaluate_posed_render(

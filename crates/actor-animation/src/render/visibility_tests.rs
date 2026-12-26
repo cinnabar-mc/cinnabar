@@ -958,22 +958,9 @@ fn worn_pack_scripts_share_the_owners_variables_in_slot_order() {
             StoreVariable(1 - from),
             Push(crate::test_support::scalar(0.0)),
         ];
-        assets::MolangProgram::new(
-            names
-                .map(|name| MolangSymbol {
-                    kind: MolangSymbolKind::Variable,
-                    identifier: name.into(),
-                })
-                .into(),
-            [CompiledMolangExpression {
-                first_op: 0,
-                op_count: ops.len() as u16,
-                max_stack: 1,
-            }]
-            .into(),
-            ops.into(),
-            Box::new([]),
-            Box::new([]),
+        crate::test_support::setup_program(
+            &names.map(|name| (MolangSymbolKind::Variable, name)),
+            &ops,
         )
     };
     pack.bind_parent_setup(
@@ -1002,4 +989,99 @@ fn worn_pack_scripts_share_the_owners_variables_in_slot_order() {
         &[1, 3],
     );
     check_armor(&mut store, &actor, &[(1, "minecraft:elytra")], &[2]);
+}
+
+#[test]
+fn over_budget_worn_script_preserves_first_draw_and_later_ticks() {
+    use crate::test_support::{scalar, setup_program};
+    use MolangOp::*;
+    use assets::entity::EngineVariable as V;
+    let (mut store, actor) = store(armor_fixture());
+    let mut pack =
+        RuntimeEntityAssets::from_compiled(crate::test_support::compiled_fixture()).unwrap();
+    let script = setup_program(
+        &[(MolangSymbolKind::Variable, V::ChestLayerVisible.name())],
+        &[
+            Push(scalar(1024.0)),
+            LoopStart(8),
+            Push(scalar(1024.0)),
+            LoopStart(7),
+            Push(scalar(0.0)),
+            StoreVariable(0),
+            LoopNext(4),
+            LoopNext(2),
+            Push(scalar(0.0)),
+        ],
+    );
+    pack.bind_parent_setup("pack:vest", 0, Some(script));
+    store.set_pack(Some((Arc::new(pack), vec![])));
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(actor.runtime_id, actor.clone())]);
+    let mut items = SlotItems::default();
+    items.armor[1] = Some("pack:vest".into());
+    for boots in [true, false] {
+        items.armor[3] = boots.then(|| "minecraft:iron_boots".into());
+        store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+            slot_items: Some(Arc::new(items.clone())),
+            ..Default::default()
+        });
+        let rig = store.get(actor.runtime_id).unwrap();
+        assert!(rig.pose_evaluated);
+        assert_eq!(rig.completed_tick, store.completed_tick);
+        let hidden: &[u32] = if boots { &[4] } else { &[] };
+        assert_eq!(&*rig.render[0].hidden_bones, hidden);
+    }
+}
+
+#[test]
+fn worn_script_reads_its_slot_perspective_and_owner() {
+    use crate::test_support::{scalar, setup_program};
+    use MolangOp::*;
+    use MolangSymbolKind::{String, Variable};
+    use assets::entity::EngineVariable as V;
+    let (mut store, actor) = store(armor_fixture());
+    let mut pack =
+        RuntimeEntityAssets::from_compiled(crate::test_support::compiled_fixture()).unwrap();
+    let script = setup_program(
+        &[
+            (Variable, "context.is_first_person"),
+            (Variable, "context.item_slot"),
+            (Variable, "context.owning_entity"),
+            (Variable, V::LegLayerVisible.name()),
+            (String, "torso"),
+        ],
+        &[
+            LoadVariable(1),
+            PushString(4),
+            Equal,
+            LoadVariable(2),
+            Truthy,
+            Multiply,
+            LoadVariable(0),
+            Multiply,
+            Not,
+            StoreVariable(3),
+            Push(scalar(0.0)),
+        ],
+    );
+    pack.bind_parent_setup("pack:vest", 0, Some(script));
+    store.set_pack(Some((Arc::new(pack), vec![])));
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(actor.runtime_id, actor.clone())]);
+    for first_person in [true, false] {
+        let mut items = SlotItems::default();
+        items.armor[1] = Some("pack:vest".into());
+        store.advance_tick(&actors, None, Some(actor.runtime_id), true, false, |_| {
+            ActorTickContext {
+                slot_items: Some(Arc::new(items.clone())),
+                is_local: true,
+                is_local_player: true,
+                is_local_first_person: first_person,
+                ..Default::default()
+            }
+        });
+        let rig = store.get(actor.runtime_id).unwrap();
+        let hidden: &[u32] = if first_person { &[3] } else { &[] };
+        assert_eq!(&*rig.render[0].hidden_bones, hidden);
+    }
 }
