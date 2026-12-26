@@ -158,7 +158,7 @@ pub struct PotionEffect {
 }
 
 impl PotionEffect {
-    /// Tipped arrows show level I only for effects also available at higher levels.
+    /// Returns whether any vanilla potion grants this effect at level II or higher.
     #[must_use]
     pub fn has_amplified_variant(&self) -> bool {
         POTION_DESCRIPTORS
@@ -622,7 +622,7 @@ pub fn tipped_arrow_potion(auxiliary: u32) -> Option<&'static PotionDescriptor> 
     potion_descriptor(i16::try_from(auxiliary.checked_sub(1)?).ok()?)
 }
 
-/// A water arrow is "Splashing" and a long mundane one is mundane.
+/// Returns the translation key for a tipped arrow's name, or `None` for plain or unknown arrows.
 #[must_use]
 pub fn tipped_arrow_name_key(auxiliary: u32) -> Option<String> {
     let stem = match tipped_arrow_potion(auxiliary)?.name_key {

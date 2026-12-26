@@ -304,6 +304,7 @@ fn potion_lang_runtime() -> UiRuntime {
         tipped_arrow.effect.water=Arrow of Splashing\n\
         tipped_arrow.effect.fireResistance=Arrow of Fire Resistance\n\
         tipped_arrow.effect.moveSpeed=Arrow of Swiftness\n\
+        tipped_arrow.effect.moveSlowdown=Arrow of Slowness\n\
         tipped_arrow.effect.heal=Arrow of Healing\n\
         tipped_arrow.effect.harm=Arrow of Harming\n\
         tipped_arrow.effect.poison=Arrow of Poison\n\
@@ -405,6 +406,8 @@ fn tipped_arrow_tooltips_scale_timed_effects_and_keep_instant_potency() {
         (15, "Arrow of Swiftness", "Speed I (0:22)", blue),
         (16, "Arrow of Swiftness", "Speed I (1:00)", blue),
         (17, "Arrow of Swiftness", "Speed II (0:11)", blue),
+        (18, "Arrow of Slowness", "Slowness I (0:11)", red),
+        (19, "Arrow of Slowness", "Slowness I (0:30)", red),
         (22, "Arrow of Healing", "Instant Health I", blue),
         (25, "Arrow of Harming", "Instant Damage II", red),
         (28, "Arrow of Poison", "Poison II (0:02)", red),
