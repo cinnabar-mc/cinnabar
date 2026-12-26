@@ -156,7 +156,7 @@ pub(crate) fn prepare(
     current_camera: CameraHistory,
     continuous: bool,
     depth: &ViewDepthStencilTexture,
-    hdr: bool,
+    format: TextureFormat,
     device: &RenderDevice,
     queue: &RenderQueue,
     cache: &PipelineCache,
@@ -251,11 +251,11 @@ pub(crate) fn prepare(
             continue;
         }
         state.ready &= pipeline
-            .draw_variant(msaa, hdr, span.material, span.raster)
+            .draw_variant(msaa, format, span.material, span.raster)
             .is_some_and(|id| cache.get_render_pipeline(id).is_some());
         let key = ActorPipelineKey {
             msaa,
-            hdr,
+            format,
             material: span.material,
             raster: span.raster,
         };

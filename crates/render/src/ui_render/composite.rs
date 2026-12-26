@@ -623,7 +623,7 @@ pub(crate) struct UiCompositePipeline {
     pub(crate) layout: BindGroupLayoutDescriptor,
     variants: Variants<RenderPipeline, UiCompositeSpecializer>,
     clear: Option<CachedRenderPipelineId>,
-    sparse: std::sync::OnceLock<CachedRenderPipelineId>,
+    sparse: [std::sync::OnceLock<CachedRenderPipelineId>; render_scene::SCENE_FORMATS.len()],
     sparse_layout: BindGroupLayoutDescriptor,
 }
 
@@ -739,19 +739,14 @@ impl UiCompositePipeline {
         self.variants.specialize(cache, key).ok()
     }
 
-    /// Composites into an `hdr` view's main texture and into its `output` format, if known.
+    /// Composites into a view's main texture and into its `output` format, if known.
     pub(crate) fn view_pipelines(
         &mut self,
         cache: &PipelineCache,
-        hdr: bool,
+        format: wgpu::TextureFormat,
         output: Option<TextureFormat>,
         tiled: bool,
     ) -> Option<CompositePipelines> {
-        let format = if hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
         let main = self.specialize(cache, UiCompositeKey { format, tiled })?;
         let output =
             output.and_then(|format| self.specialize(cache, UiCompositeKey { format, tiled }));
@@ -784,7 +779,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for UiCompositePipeline {
     ) -> Result<(), BevyError> {
         ids.push(self.clear_pipeline_id(cache));
         for tiled in [false, true] {
-            if let Some(pipelines) = self.view_pipelines(cache, view.hdr, view.output, tiled) {
+            if let Some(pipelines) = self.view_pipelines(cache, view.format, view.output, tiled) {
                 ids.push(pipelines.main);
                 ids.extend(pipelines.output);
             }

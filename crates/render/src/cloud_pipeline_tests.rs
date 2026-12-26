@@ -11,10 +11,10 @@ fn cloud_pipeline_is_transparent_depth_aware_and_specializes_from_each_view() {
         &pipeline.bind_group_layout,
     );
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             let id = pipeline
                 .variants
-                .specialize(&cache, CloudPipelineKey { msaa, hdr })
+                .specialize(&cache, CloudPipelineKey { msaa, format })
                 .unwrap();
             let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, id);
             assert_eq!(descriptor.multisample.count, msaa.samples());
@@ -32,14 +32,7 @@ fn cloud_pipeline_is_transparent_depth_aware_and_specializes_from_each_view() {
                 colour.write_mask,
                 ColorWrites::RED | ColorWrites::GREEN | ColorWrites::BLUE
             );
-            assert_eq!(
-                colour.format,
-                if hdr {
-                    render_scene::SCENE_HDR_FORMAT
-                } else {
-                    render_scene::SCENE_COLOR_FORMAT
-                }
-            );
+            assert_eq!(colour.format, format);
         }
     }
 }

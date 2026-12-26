@@ -383,10 +383,7 @@ pub(crate) fn prepare_native_ui_targets(
                     .all(|&value| value <= device.limits().max_texture_dimension_2d)
                 // The output texture itself may only be acquired after preparation.
                 && target.out_texture_size().map(|output| output.to_array()) == Some(*extent)
-                && [
-                    render_scene::SCENE_COLOR_FORMAT,
-                    render_scene::SCENE_HDR_FORMAT,
-                ]
+                && render_scene::SCENE_FORMATS
                 .contains(&target.main_texture_format())
         });
         let (Some(extent), Some(output_format)) = (admitted, target.out_texture_view_format())

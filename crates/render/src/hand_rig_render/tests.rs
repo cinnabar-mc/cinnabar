@@ -804,8 +804,8 @@ fn native_skin_hand_uploads_match_source_dimensions_and_reuse_textures() {
 #[test]
 fn animated_hand_pipeline_matches_every_scene_sample_count_and_format() {
     for samples in [1, 2, 4, 8] {
-        for hdr in [false, true] {
-            let descriptor = specialized_pipeline(hand_rig_layout(), samples, hdr, false);
+        for format in render_scene::SCENE_FORMATS {
+            let descriptor = specialized_pipeline(hand_rig_layout(), samples, format, false);
             assert_eq!(descriptor.multisample.count, samples);
             assert_eq!(
                 descriptor.depth_stencil.unwrap().format,
@@ -816,11 +816,7 @@ fn animated_hand_pipeline_matches_every_scene_sample_count_and_format() {
                     .as_ref()
                     .unwrap()
                     .format,
-                if hdr {
-                    render_scene::SCENE_HDR_FORMAT
-                } else {
-                    render_scene::SCENE_COLOR_FORMAT
-                }
+                format
             );
         }
     }
@@ -886,33 +882,48 @@ fn bedrock_sdr_hands_use_gamma_blending_independently_of_java_and_hdr() {
     }
     let mut entries = std::array::from_fn(|_| None);
     let mut created = 0;
-    for encoded in [false, true, false, true] {
-        let id = memoized_pipeline(&mut entries, 1, false, encoded, || {
-            created += 1;
-            created
-        })
-        .unwrap();
-        assert_eq!(id, if encoded { 2 } else { 1 });
-        let descriptor = specialized_pipeline(hand_rig_layout(), 1, false, encoded);
-        assert_eq!(
-            descriptor.fragment.unwrap().targets[0]
-                .as_ref()
-                .unwrap()
-                .format,
-            if encoded {
-                TextureFormat::Rgba8Unorm
-            } else {
-                render_scene::SCENE_COLOR_FORMAT
+    for samples in [1, 2] {
+        for format in render_scene::SCENE_FORMATS
+            .into_iter()
+            .filter(TextureFormat::is_srgb)
+        {
+            let first = created + 1;
+            for encoded in [false, true, false, true] {
+                let id = memoized_pipeline(&mut entries, samples, format, encoded, || {
+                    created += 1;
+                    created
+                })
+                .unwrap();
+                assert_eq!(id, first + u32::from(encoded));
+                let descriptor = specialized_pipeline(hand_rig_layout(), samples, format, encoded);
+                assert_eq!(descriptor.multisample.count, samples);
+                assert_eq!(
+                    descriptor.fragment.unwrap().targets[0]
+                        .as_ref()
+                        .unwrap()
+                        .format,
+                    if encoded {
+                        format.remove_srgb_suffix()
+                    } else {
+                        format
+                    }
+                );
             }
-        );
+        }
     }
-    assert_eq!(created, 2);
+    assert_eq!(created, 8);
 }
 
 #[test]
 fn only_opaque_or_cutout_hands_admit_a_linear_final_resolve() {
     let mut world = World::new();
-    assert!(node::permits_direct(&world, 2));
+    let formats = [
+        render_scene::SCENE_COLOR_FORMAT,
+        render_scene::SCENE_BGRA_FORMAT,
+    ];
+    for format in formats {
+        assert!(node::permits_direct(&world, 2, format));
+    }
     let mut foil = ActorGpuInstance::default();
     foil.glint[5] = 1.;
     for (instance, allowed) in [
@@ -946,7 +957,9 @@ fn only_opaque_or_cutout_hands_admit_a_linear_final_resolve() {
         assert!(scene.publish(rig, skin(), light(), 1.2, 1));
         world.insert_resource(scene);
         for samples in [1, 2] {
-            assert_eq!(node::permits_direct(&world, samples), allowed);
+            for format in formats {
+                assert_eq!(node::permits_direct(&world, samples, format), allowed);
+            }
         }
     }
 }

@@ -129,7 +129,11 @@ mod atmosphere_render {
 mod hand_rig_render {
     pub(crate) mod node {
         /// No hand layers constrain the fixture's output.
-        pub(crate) fn permits_direct(_: &bevy::prelude::World, _: u32) -> bool {
+        pub(crate) fn permits_direct(
+            _: &bevy::prelude::World,
+            _: u32,
+            _: wgpu::TextureFormat,
+        ) -> bool {
             true
         }
     }

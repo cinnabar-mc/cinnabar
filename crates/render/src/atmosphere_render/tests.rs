@@ -47,7 +47,7 @@ fn star_specialization_uses_native_colour_blend_and_never_writes_alpha() {
             .specialize(
                 super::AtmospherePipelineKey {
                     msaa: super::Msaa::Sample4,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     stars,
                     skybox: false,
                     opaque_alpha: false,
@@ -100,7 +100,7 @@ fn only_the_opaque_alpha_stock_sky_writes_alpha() {
             .specialize(
                 super::AtmospherePipelineKey {
                     msaa: super::Msaa::Sample4,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     stars,
                     skybox,
                     opaque_alpha,

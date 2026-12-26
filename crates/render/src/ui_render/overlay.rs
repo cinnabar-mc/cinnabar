@@ -177,7 +177,7 @@ pub(super) struct QueuedPipelines {
 #[derive(Clone, Copy, PartialEq)]
 struct QueuedView {
     entity: Entity,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     msaa: Msaa,
     output: Option<TextureFormat>,
     depth: bool,
@@ -186,11 +186,11 @@ struct QueuedView {
 
 impl QueuedView {
     fn of(
-        (entity, _, camera, msaa, depth, layer, target): <UiOverlayView as bevy::ecs::query::QueryData>::Item<'_, '_>,
+        (entity, view, _, msaa, depth, layer, target): <UiOverlayView as bevy::ecs::query::QueryData>::Item<'_, '_>,
     ) -> Self {
         Self {
             entity,
-            hdr: camera.hdr,
+            format: view.target_format,
             msaa: *msaa,
             output: target.and_then(ViewTarget::out_texture_view_format),
             depth: depth.is_some(),
@@ -271,12 +271,12 @@ pub(super) fn queue_ui_overlay(
         model_depths.views.clear();
     }
     let mut complete = true;
-    for (view_entity, _view, camera, msaa, depth, layer, target) in &views {
+    for (view_entity, view, _, msaa, depth, layer, target) in &views {
         let Ok(pipeline_id) = pipeline.variants.specialize(
             &pipeline_cache,
             UiPipelineKey {
                 msaa: *msaa,
-                hdr: camera.hdr,
+                format: view.target_format,
                 invert_blend: false,
                 layer: true,
                 depth_test: false,
@@ -292,7 +292,7 @@ pub(super) fn queue_ui_overlay(
         let invert_pipeline_id = if needs_invert {
             let Ok(id) = pipeline
                 .variants
-                .specialize(&pipeline_cache, hud_invert_pipeline_key(camera.hdr))
+                .specialize(&pipeline_cache, hud_invert_pipeline_key(view.target_format))
             else {
                 gpu.view_pipelines.remove(&view_entity);
                 complete = false;
@@ -309,7 +309,7 @@ pub(super) fn queue_ui_overlay(
         );
         match composite.view_pipelines(
             &pipeline_cache,
-            camera.hdr,
+            view.target_format,
             target.and_then(ViewTarget::out_texture_view_format),
             layer.is_some_and(|layer| layer.tiled),
         ) {
@@ -342,7 +342,7 @@ pub(super) fn queue_ui_overlay(
                 }
                 let key = UiPipelineKey {
                     msaa: *msaa,
-                    hdr: camera.hdr,
+                    format: view.target_format,
                     invert_blend: false,
                     layer: true,
                     depth_test,
@@ -412,7 +412,7 @@ pub(super) fn queue_ui_overlay(
                 }
                 let key = UiPipelineKey {
                     msaa: *msaa,
-                    hdr: camera.hdr,
+                    format: view.target_format,
                     invert_blend: false,
                     layer: false,
                     depth_test,
@@ -919,10 +919,10 @@ pub(crate) fn overlay_viewport(
 }
 
 /// Selects the ordinary HUD invert pipeline independently of world depth modes.
-pub(super) fn hud_invert_pipeline_key(hdr: bool) -> UiPipelineKey {
+pub(super) fn hud_invert_pipeline_key(format: wgpu::TextureFormat) -> UiPipelineKey {
     UiPipelineKey {
         msaa: Msaa::Off,
-        hdr,
+        format,
         invert_blend: true,
         layer: false,
         depth_test: false,
@@ -946,7 +946,10 @@ mod review_tests {
         };
         let mut descriptor = ui_pipeline_descriptor(ui_bind_group_layout());
         UiPipelineSpecializer
-            .specialize(hud_invert_pipeline_key(false), &mut descriptor)
+            .specialize(
+                hud_invert_pipeline_key(render_scene::SCENE_COLOR_FORMAT),
+                &mut descriptor,
+            )
             .unwrap();
         assert_eq!(descriptor.multisample.count, 1);
     }

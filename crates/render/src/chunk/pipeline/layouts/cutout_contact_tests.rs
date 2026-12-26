@@ -10,7 +10,7 @@ fn depth_biases(units: bool, msaa: Msaa) -> [bevy::render::render_resource::Dept
     let mut pipelines = ChunkPipeline::from_world(&mut World::new());
     let key = ChunkPipelineKey {
         msaa,
-        hdr: false,
+        format: render_scene::SCENE_COLOR_FORMAT,
         tint_cache: false,
     };
     [2, 1].map(|stream| {
