@@ -22,6 +22,10 @@ impl AnimatedActor for ActorSnapshot {
         self.spawn_revision
     }
 
+    fn age_ticks(&self) -> Option<u32> {
+        Some(self.status.age_ticks)
+    }
+
     fn kind(&self) -> &ActorKind {
         &self.kind
     }

@@ -158,6 +158,9 @@ pub struct EntityFact {
     pub actor_use_resolver: ActorUseResolver,
     /// Stable within this carrier's sorted constructor inventory; zero is unresolved.
     pub class_key: u16,
+    /// Derived from this carrier's constructor name before custom actors copy its facts.
+    #[serde(skip)]
+    pub wither: bool,
     pub shadow: ShadowRadius,
     pub shadow_drop: f32,
     pub network_y_offset: f32,
@@ -185,6 +188,7 @@ impl Default for EntityFact {
             native_class: NativeEntityClass::Unresolved,
             actor_use_resolver: Default::default(),
             class_key: 0,
+            wither: false,
             shadow: ShadowRadius::Width(1.0),
             shadow_drop: 0.0,
             network_y_offset: 0.0,
@@ -208,14 +212,7 @@ impl EntityFact {
     /// Matches the native Wither constructor, including custom actors admitted with that base.
     #[must_use]
     pub fn is_wither(&self) -> bool {
-        static CLASS: OnceLock<u16> = OnceLock::new();
-        self.class_key != 0
-            && self.class_key
-                == *CLASS.get_or_init(|| {
-                    EntityFacts::pinned()
-                        .get(super::VanillaEntity::Wither.identifier())
-                        .class_key
-                })
+        self.wither
     }
 }
 
@@ -256,7 +253,7 @@ impl EntityFacts {
         if <[u8; 32]>::from(Sha256::digest(payload)).as_slice() != hash {
             return Err(bad());
         }
-        let facts: Self = serde_json::from_slice(&payload[MAGIC.len()..]).map_err(|_| bad())?;
+        let mut facts: Self = serde_json::from_slice(&payload[MAGIC.len()..]).map_err(|_| bad())?;
         if facts.protocol != protocol
             || facts.records.is_empty()
             || facts.records.len() > u16::MAX as usize
@@ -294,6 +291,10 @@ impl EntityFacts {
             })
         {
             return Err(bad());
+        }
+        for record in &mut facts.records {
+            record.fact.wither =
+                record.identifier.as_ref() == super::VanillaEntity::Wither.identifier();
         }
         Ok(facts)
     }

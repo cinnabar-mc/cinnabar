@@ -101,3 +101,48 @@ fn shield_power_tracks_wither_flight_independently_of_health() {
     actor.metadata.insert(key, ActorMetadataValue::Int(1));
     assert_eq!(powered(&actor), 1.0);
 }
+
+#[test]
+fn wither_queries_follow_the_constructor_in_a_shifted_carrier() {
+    use assets::facts::entity::{EntityFactRecord, EntityFacts};
+    let pinned = EntityFacts::pinned();
+    let mut records = pinned.records.to_vec();
+    records.insert(
+        0,
+        EntityFactRecord {
+            identifier: "minecraft:aaa_compatibility".into(),
+            fact: Default::default(),
+        },
+    );
+    for (index, record) in records.iter_mut().enumerate() {
+        record.fact.class_key = u16::try_from(index + 1).unwrap();
+    }
+    let bytes = EntityFacts {
+        records: records.into(),
+        ..*pinned
+    }
+    .encode()
+    .unwrap();
+    let facts = EntityFacts::decode(&bytes, pinned.protocol).unwrap();
+    let mut actor = actor_with_metadata(HashMap::from([(
+        ActorDataKey::InvulnerableTicks.wire_value(),
+        ActorMetadataValue::Int(150),
+    )]));
+    let input = ActorTickInput::default();
+    for (identifier, powered, alpha) in [
+        ("minecraft:witch", 0.0, 0.0),
+        ("minecraft:wither", 1.0, 0.25),
+    ] {
+        actor.entity_fact_override = Some(facts.get(identifier));
+        assert_eq!(
+            read(&actor, &input, 100, "query.is_shield_powered"),
+            powered,
+            "{identifier}"
+        );
+        assert_eq!(
+            read(&actor, &input, 100, "query.overlay_alpha"),
+            alpha,
+            "{identifier}"
+        );
+    }
+}

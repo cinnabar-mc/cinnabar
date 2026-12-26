@@ -388,7 +388,8 @@ fn number(
             } else if metadata_number(actor, ActorDataKey::InvulnerableTicks.wire_value())
                 .is_some_and(|ticks| ticks > 0.0)
             {
-                (1.0 - evaluator.life_tick as f32 * 0.0075).max(0.0)
+                let age = actor.age_ticks().map_or(evaluator.life_tick, u64::from);
+                (1.0 - age as f32 * 0.0075).max(0.0)
             } else {
                 0.0
             }

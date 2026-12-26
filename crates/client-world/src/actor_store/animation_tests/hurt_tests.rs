@@ -95,7 +95,7 @@ fn death_without_a_hurt_event_does_not_accelerate_limb_swing() {
 }
 
 /// Exposes shield power in the tint and death alpha in the controller overlay.
-fn shield_store(rig: &str, identifier: &str) -> ActorStore {
+fn shield_assets(rig: &str) -> Arc<assets::RuntimeEntityAssets> {
     let mut compiled = actor_animation::test_support::counting_random_compiled(rig);
     compiled.molang_symbols[2].identifier = "query.is_shield_powered".into();
     compiled.molang_ops[10] = assets::MolangOp::LoadQuery(2);
@@ -103,11 +103,75 @@ fn shield_store(rig: &str, identifier: &str) -> ActorStore {
     compiled.molang_ops[11] = assets::MolangOp::LoadQuery(4);
     compiled.render.layers[0].color = Some([2; 4]);
     compiled.render.layers[0].overlay_color = Some([3; 4]);
-    let assets =
-        assets::RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
-    let mut store = ActorStore::new_with_entity_assets(1, 0, Arc::new(assets));
+    Arc::new(
+        assets::RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
+    )
+}
+
+fn shield_store(rig: &str, identifier: &str) -> ActorStore {
+    let mut store = ActorStore::new_with_entity_assets(1, 0, shield_assets(rig));
     spawn(&mut store, identifier);
     store
+}
+
+fn advertise_base(store: &mut ActorStore, sequence: u64, identifier: &str, base: &str) {
+    store.apply(
+        1,
+        sequence,
+        ActorEvent::Identifiers(protocol::ActorIdentifierRegistry {
+            entries: [protocol::ActorIdentifier {
+                identifier: identifier.into(),
+                base_identifier: base.into(),
+            }]
+            .into(),
+            skipped: 0,
+        }),
+    );
+}
+
+#[test]
+fn wither_charge_follows_actor_age_across_a_pack_reload() {
+    let wither = VanillaEntity::Wither.identifier();
+    let mut store = shield_store(wither, wither);
+    store.apply(
+        1,
+        2,
+        ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+            dimension: 0,
+            runtime_id: 1,
+            metadata: [protocol::ActorMetadata {
+                key: protocol_ids::ActorDataKey::InvulnerableTicks.wire_value(),
+                value: protocol::ActorMetadataValue::Int(150),
+            }]
+            .into(),
+            properties: Arc::from([]),
+            tick: 0,
+        }),
+    );
+    store.advance_interpolation_frame(80);
+    let alpha = |store: &ActorStore| store.render_frame(0.5).layers(1).unwrap()[0].overlay[3];
+    assert!((alpha(&store) - 0.4).abs() < 1e-6);
+    store.set_pack_entities(Some((shield_assets(wither), vec![0])));
+    store.advance_interpolation_frame(20);
+    assert_eq!(alpha(&store), 0.25);
+}
+
+#[test]
+fn late_wither_admission_preserves_the_elapsed_death_fade() {
+    let wither = VanillaEntity::Wither.identifier();
+    let mut store = shield_store(wither, "custom:boss");
+    status(&mut store, 2, ActorStatusKind::Death);
+    store.advance_interpolation_frame(80);
+    assert_eq!(store.get(1).unwrap().status.death_ticks(), 20);
+    advertise_base(&mut store, 3, "custom:boss", wither);
+    assert_eq!(store.get(1).unwrap().status.death_ticks(), 80);
+    store.advance_interpolation_frame(1);
+    assert_eq!(store.get(1).unwrap().status.death_ticks(), 81);
+    store.advance_interpolation_frame(19);
+    assert_eq!(
+        store.render_frame(0.5).layers(1).unwrap()[0].overlay[3],
+        0.5
+    );
 }
 
 #[test]
@@ -124,18 +188,7 @@ fn custom_wither_shield_and_death_follow_the_admitted_constructor() {
         ),
     ] {
         let mut store = shield_store(rig, identifier);
-        store.apply(
-            1,
-            2,
-            ActorEvent::Identifiers(protocol::ActorIdentifierRegistry {
-                entries: [protocol::ActorIdentifier {
-                    identifier: identifier.into(),
-                    base_identifier: base.into(),
-                }]
-                .into(),
-                skipped: 0,
-            }),
-        );
+        advertise_base(&mut store, 2, identifier, base);
         store.advance_interpolation_frame(1);
         assert_eq!(
             store.render_frame(0.5).layers(1).unwrap()[0].color[0],

@@ -141,6 +141,7 @@ fn entity_pick_radius_must_be_finite_and_nonnegative() {
 #[test]
 fn a_valid_carrier_with_different_facts_cannot_replace_the_startup_pin() {
     assert!(EntityFacts::validate_pinned(SOURCE_BYTES).is_ok());
+    assert!(EntityFacts::pinned().encode().unwrap() == SOURCE_BYTES);
     let mut changed =
         EntityFacts::decode(SOURCE_BYTES, crate::active_content_registry_protocol()).unwrap();
     changed.records[0].fact.provisional = !changed.records[0].fact.provisional;
