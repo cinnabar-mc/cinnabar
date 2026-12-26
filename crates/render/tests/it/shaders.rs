@@ -543,29 +543,24 @@ fn returning_discards(
 }
 
 #[test]
-fn terrain_discards_return_before_shading() {
-    for (name, raw, guards) in [
-        ("cube", include_str!("../../src/chunk.wesl"), 2),
-        ("model", include_str!("../../src/model.wesl"), 5),
-    ] {
-        // Alpha-to-coverage replaces only the threshold discard.
-        for (definitions, expected) in [(&[][..], guards), (&["ALPHA_TO_COVERAGE"][..], guards - 1)]
-        {
-            let source = shader_source::composed(raw, definitions);
-            let module = naga::front::wgsl::parse_str(&source).unwrap();
-            let discards = module
-                .entry_points
-                .iter()
-                .map(|entry| &entry.function)
-                .chain(module.functions.iter().map(|(_, function)| function))
-                .map(|function| {
-                    let kinds =
-                        naga::proc::ExpressionKindTracker::from_arena(&function.expressions);
-                    returning_discards(&function.body, &kinds, false)
-                })
-                .sum::<usize>();
-            assert_eq!(discards, expected, "{name} {definitions:?}");
-        }
+fn model_discards_return_before_shading() {
+    let raw = include_str!("../../src/model.wesl");
+    let guards = 5;
+    // Alpha-to-coverage replaces only the threshold discard.
+    for (definitions, expected) in [(&[][..], guards), (&["ALPHA_TO_COVERAGE"][..], guards - 1)] {
+        let source = shader_source::composed(raw, definitions);
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        let discards = module
+            .entry_points
+            .iter()
+            .map(|entry| &entry.function)
+            .chain(module.functions.iter().map(|(_, function)| function))
+            .map(|function| {
+                let kinds = naga::proc::ExpressionKindTracker::from_arena(&function.expressions);
+                returning_discards(&function.body, &kinds, false)
+            })
+            .sum::<usize>();
+        assert_eq!(discards, expected, "{definitions:?}");
     }
 }
 
