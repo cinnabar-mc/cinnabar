@@ -206,10 +206,8 @@ fn draw_layers<'w>(
     pass.set_render_pipeline(stock);
     pass.set_bind_group(0, bind_group, &[offset]);
     pass.draw(0..3, 0..1);
-    for (stars, skybox) in [(true, false), (false, true)] {
-        if skybox && !gpu.skybox_active {
-            continue;
-        }
+    let frame = gpu.uploaded.as_ref().map(|(frame, _)| frame);
+    for (stars, skybox) in sky_overlays(frame, gpu.skybox_active) {
         let key = AtmospherePipelineKey {
             stars,
             skybox,
@@ -228,5 +226,34 @@ fn draw_layers<'w>(
                 pass.draw(0..3, 0..1);
             }
         }
+    }
+}
+
+/// Omit the star mesh when the uploaded brightness discards every fragment.
+fn sky_overlays(
+    frame: Option<&render_scene::AtmosphereFrame>,
+    skybox_active: bool,
+) -> impl Iterator<Item = (bool, bool)> {
+    let invisible = frame.is_some_and(|frame| frame.star_brightness() <= 0.0);
+    (!invisible)
+        .then_some((true, false))
+        .into_iter()
+        .chain(skybox_active.then_some((false, true)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sky_overlays;
+    use render_scene::AtmosphereFrame;
+
+    #[test]
+    fn daylight_skips_only_the_stars_and_night_keeps_draw_order() {
+        let noon = AtmosphereFrame::from_bedrock_time(6_000.0, 0.0, 0.0);
+        let night = AtmosphereFrame::from_bedrock_time(18_000.0, 0.0, 0.0);
+        assert!(sky_overlays(Some(&noon), false).next().is_none());
+        assert!(sky_overlays(Some(&noon), true).eq([(false, true)]));
+        assert!(sky_overlays(Some(&night), false).eq([(true, false)]));
+        assert!(sky_overlays(Some(&night), true).eq([(true, false), (false, true)]));
+        assert!(sky_overlays(None, false).eq([(true, false)]));
     }
 }
