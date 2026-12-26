@@ -5,27 +5,22 @@ use crate::{
 };
 
 fn source() -> String {
-    let source = shader_source::standalone(include_str!("../../src/model.wesl"), &["ENHANCED"])
-        .replace("@group(1) @binding(0)", "@group(0) @binding(34)");
-    let source = (0..7).fold(source, |source, binding| {
-        source.replace(
-            &format!("@group(2) @binding({binding})"),
-            &format!("@group(0) @binding({})", binding + 27),
-        )
-    });
+    let source =
+        shader_source::standalone(include_str!("../../src/model.wesl"), &["OPAQUE_OVERDRAW"])
+            .replace("@group(1) @binding(0)", "@group(0) @binding(34)");
     format!("{source}\n{WITNESS}")
 }
 
 #[test]
-fn bamboo_offsets_do_not_rotate_enhanced_surface_normals() {
-    let Some(gpu) = Gpu::for_fixture("bamboo Enhanced vertex normals") else {
+fn bamboo_offsets_do_not_rotate_surface_normals() {
+    let Some(gpu) = Gpu::for_fixture("bamboo vertex normals") else {
         return;
     };
     let source = source();
     let module = gpu
         .device
         .create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("bamboo Enhanced vertex normals"),
+            label: Some("bamboo vertex normals"),
             source: wgpu::ShaderSource::Wgsl(source.clone().into()),
         });
     let pipeline = gpu
@@ -51,27 +46,9 @@ fn bamboo_offsets_do_not_rotate_enhanced_surface_normals() {
     let clock = gpu.words(&[0; 4], uniform);
     let templates = gpu.words(&template_words(), storage);
     let geometry = gpu.words(&geometry_words(), storage);
-    let frame = gpu.buffer(&[0.0; 256], uniform);
     let lightmap = gpu.lightmap(bytemuck::cast_slice(
         &render_model::LightmapInputs::default().build(),
     ));
-    let classes = gpu
-        .device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R32Uint,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        })
-        .create_view(&Default::default());
     let bytes = (10 * 3 * size_of::<[f32; 4]>()) as u64;
     let output = gpu.words(
         &vec![0; bytes as usize / 4],
@@ -92,8 +69,6 @@ fn bamboo_offsets_do_not_rotate_enhanced_surface_normals() {
         (11, clock.as_entire_binding()),
         (12, templates.as_entire_binding()),
         (13, geometry.as_entire_binding()),
-        (27, frame.as_entire_binding()),
-        (30, wgpu::BindingResource::TextureView(&classes)),
         (31, output.as_entire_binding()),
         (34, lightmap.as_entire_binding()),
     ]

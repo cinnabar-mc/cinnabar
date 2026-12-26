@@ -59,7 +59,7 @@ impl UiPresentationRuntime {
                 texture: &look.texture,
                 hanging: look.hanging,
                 lines: edit.lines(),
-                cursor: edit.cursor(),
+                caret: edit.caret_byte(),
                 color: edit.color(),
                 now_millis,
                 clocks: &self.time.scene_clock,

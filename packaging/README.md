@@ -28,7 +28,7 @@ in a fresh file, and the newest 10 archives up to 64 MiB are kept.
 | Linux Flatpak (x86-64) | See [Flatpak](flatpak/README.md) | none |
 
 All native builds include the local mod host and Settings › Mods. Release targets use
-`--no-default-features` to exclude the acceptance harness. Developer defaults stay enabled for `make play`, live
+`--no-default-features` to exclude timed acceptance runs. Developer defaults stay enabled for `make play`, live
 testing, CI and client MCP. A local `cargo build --release` still includes acceptance; use
 `make package-binaries` for shipping.
 
@@ -141,10 +141,10 @@ it on other Macs until the recipient runs `xattr -dr com.apple.quarantine /Appli
 (Open Anyway in System Settings clears only the app, so first-run helpers may still be blocked).
 
 Keep a secure backup of the Android release keystore and its passwords, and reuse them for Beta
-and nightly builds. The Android package job imports the keystore only for signing and deletes its
-temporary copy even if the build fails. Missing signing secrets fail APK publication; the release
-workflow never uses the local builder's generated test key. See [Android](../docs/android.md) for
-device requirements and installation.
+and nightly builds. The APK is built without credentials, then signed in a separate job that
+deletes its temporary keystore copy even if signing fails. Missing signing secrets fail APK
+publication; the release workflow never publishes the local builder's generated test key. See
+[Android](../docs/android.md) for device requirements and installation.
 
 ## Release downloads and Linux installation
 

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// The PID and OS process start time distinguish a process from a later reuse of its PID.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(super) struct Owner {
-    pid: u32,
+    pub(super) pid: u32,
     start_time: u64,
 }
 

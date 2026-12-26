@@ -30,58 +30,6 @@ fn grants() -> ModGrants {
     }
 }
 
-fn delay(value: u32, error: bool) -> String {
-    format!(
-        "i32.const {value} i32.const 256 call $delay i32.const 256 i32.load8_u i32.const {} i32.ne if unreachable end",
-        u8::from(error)
-    )
-}
-
-#[test]
-fn packet_delay_is_denied_by_default_and_bounded_without_a_gameplay_frame() {
-    let (_directory, mut denied) = load("", &delay(200, true), ModGrants::default());
-    denied.frame(false).unwrap();
-    assert_eq!(denied.packet_delay_ms(), 0);
-    let granted = ModGrants {
-        packet_delay: true,
-        ..Default::default()
-    };
-    let (_directory, mut invalid) = load(
-        "",
-        &delay(mod_api::MAX_PACKET_DELAY_MS + 1, true),
-        granted.clone(),
-    );
-    invalid.frame(false).unwrap();
-    assert_eq!(invalid.packet_delay_ms(), 0);
-    let (_directory, mut enabled) = load(&delay(mod_api::MAX_PACKET_DELAY_MS, false), "", granted);
-    assert_eq!(enabled.packet_delay_ms(), mod_api::MAX_PACKET_DELAY_MS);
-    enabled.frame(false).unwrap();
-    assert_eq!(enabled.packet_delay_ms(), mod_api::MAX_PACKET_DELAY_MS);
-}
-
-#[test]
-fn packet_delay_commits_on_success_and_clears_after_a_guest_trap() {
-    let granted = ModGrants {
-        packet_delay: true,
-        ..Default::default()
-    };
-    let (_directory, mut disabled) = load(&delay(200, false), &delay(0, false), granted.clone());
-    assert_eq!(disabled.packet_delay_ms(), 200);
-    disabled.frame(false).unwrap();
-    assert_eq!(disabled.packet_delay_ms(), 0);
-    let (_directory, mut trapped) = load(
-        &delay(200, false),
-        &format!("{} unreachable", delay(500, false)),
-        granted,
-    );
-    assert_eq!(trapped.packet_delay_ms(), 200);
-    assert!(trapped.frame(false).is_err());
-    assert!(!trapped.is_active());
-    assert_eq!(trapped.packet_delay_ms(), 0);
-    trapped.frame(false).unwrap();
-    assert_eq!(trapped.packet_delay_ms(), 0);
-}
-
 fn snapshot() -> GameplaySnapshot {
     GameplaySnapshot {
         session: 42,
@@ -374,8 +322,6 @@ fn mod_host_movement() -> crate::GameplayMovementSnapshot {
         },
         on_ground: true,
         jump_held: false,
-        sprint_held: false,
-        sneak_held: false,
         eligible: true,
         knockback_sequence: 1,
     }
@@ -607,54 +553,47 @@ fn control_modes_release_on_an_unfocused_recovery_frame() {
     );
 }
 
-/// Both canonical record layouts run, including legacy physical holds, without changing gates.
+/// A guest reads the current movement record while the jump gate stays on the host.
 #[test]
-fn movement_records_keep_built_guests_and_current_imports_running() {
-    for fixture in [
-        include_str!("movement.wat"),
-        include_str!("movement_0_1.wat"),
-    ] {
-        let directory = tempfile::tempdir().unwrap();
-        let mut host = ModHost::load_snapshot_with_grants(
-            &directory.path().join("movement.wat"),
-            fixture.as_bytes(),
-            ModGrants {
-                movement: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let movement = GameplayMovementSnapshot {
+fn a_guest_reads_the_current_movement_record() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = ModHost::load_snapshot_with_grants(
+        &directory.path().join("movement.wat"),
+        include_bytes!("movement.wat"),
+        ModGrants {
+            movement: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let movement = GameplayMovementSnapshot {
+        session: 1,
+        dimension: 0,
+        tick: 5,
+        velocity: GameplayVector3 {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+        },
+        on_ground: true,
+        eligible: true,
+        jump_held: true,
+        knockback_sequence: 2,
+    };
+    let mut controls = crate::empty_controls();
+    controls.focused = true;
+    controls.gameplay = true;
+    host.frame_with_movement(
+        false,
+        Some(GameplaySnapshot {
             session: 1,
             dimension: 0,
-            tick: 5,
-            velocity: GameplayVector3 {
-                x: 0.,
-                y: 0.,
-                z: 0.,
-            },
-            on_ground: true,
-            eligible: true,
-            jump_held: true,
-            sprint_held: true,
-            sneak_held: true,
-            knockback_sequence: 2,
-        };
-        let mut controls = crate::empty_controls();
-        controls.focused = true;
-        controls.gameplay = true;
-        host.frame_with_movement(
-            false,
-            Some(GameplaySnapshot {
-                session: 1,
-                dimension: 0,
-                ..snapshot()
-            }),
-            None,
-            Some(movement),
-            controls,
-        )
-        .unwrap();
-        assert!(host.is_active());
-    }
+            ..snapshot()
+        }),
+        None,
+        Some(movement),
+        controls,
+    )
+    .unwrap();
+    assert!(host.is_active());
 }

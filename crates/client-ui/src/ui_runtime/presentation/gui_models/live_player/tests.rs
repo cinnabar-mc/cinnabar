@@ -302,7 +302,7 @@ fn hud_fire_color_uses_completed_actor_ticks_and_fades_after_extinguishing() {
         presentation.gui_models.live_player.overlay_color,
         [0.8, 0.3, 0.0, 0.0]
     );
-    stream.advance_actor_interpolation_ticks(client_world::FIRE_FADE_TICKS);
+    stream.advance_actor_interpolation_ticks(actor_animation::FIRE_FADE_TICKS);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
     assert_eq!(
         presentation.gui_models.live_player.overlay_color,
@@ -314,7 +314,7 @@ fn hud_fire_color_uses_completed_actor_ticks_and_fades_after_extinguishing() {
         presentation.gui_models.live_player.overlay_color, steady,
         "render frames do not advance on_fire_time"
     );
-    stream.advance_actor_interpolation_ticks(client_world::FIRE_FADE_TICKS);
+    stream.advance_actor_interpolation_ticks(actor_animation::FIRE_FADE_TICKS);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
     assert!((presentation.gui_models.live_player.overlay_color[1] - 0.3).abs() < 1e-6);
     set_fire(&mut stream, 3, 0);
@@ -327,11 +327,11 @@ fn hud_fire_color_uses_completed_actor_ticks_and_fades_after_extinguishing() {
     stream.advance_actor_interpolation_ticks(2);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
     assert!((presentation.gui_models.live_player.overlay_color[3] - 0.4536).abs() < 1e-6);
-    stream.advance_actor_interpolation_ticks(client_world::FIRE_FADE_TICKS - 2);
+    stream.advance_actor_interpolation_ticks(actor_animation::FIRE_FADE_TICKS - 2);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
     assert_eq!(presentation.gui_models.live_player.overlay_color, [0.0; 4]);
     set_fire(&mut stream, 4, 1);
-    stream.advance_actor_interpolation_ticks(client_world::FIRE_FADE_TICKS);
+    stream.advance_actor_interpolation_ticks(actor_animation::FIRE_FADE_TICKS);
     stream
         .submit(
             5,

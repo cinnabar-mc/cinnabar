@@ -5,14 +5,11 @@ use std::{
 };
 
 use assets::carriers::{
-    self, AUDIO, AUDIO_PCM, BLOCK_PHYSICS, CARRIERS, Carrier, FONT, HUD, ICON, Input, Sources,
-    WEATHER, WORLD,
+    self, AUDIO, BLOCK_PHYSICS, CARRIERS, Carrier, FONT, HUD, ICON, Input, Sources, WEATHER, WORLD,
 };
 
 use super::{Command, Queue, Reporter, command, execute, take_ready};
-use crate::prepare_plan::{
-    Context, Entry, Plan, Scope, Stamp, kit_files, plan, read_stamp, write_stamp,
-};
+use crate::prepare_plan::{Context, Entry, Plan, Stamp, kit_files, plan, read_stamp, write_stamp};
 
 const COMPILER: &str = "compiler-a";
 
@@ -73,11 +70,7 @@ fn context(root: &Path) -> Context {
 
 fn plan_for(root: &Path, compiler: &str, only: &[String]) -> Plan {
     let context = context(root);
-    let scope = Scope {
-        installed_only: false,
-        only,
-    };
-    plan(&context, compiler, &scope, &read_stamp(&context.out)).unwrap()
+    plan(&context, compiler, only, &read_stamp(&context.out)).unwrap()
 }
 
 fn stale(root: &Path, compiler: &str) -> Vec<&'static str> {
@@ -211,27 +204,10 @@ fn only_selects_a_carrier_and_what_it_reads() {
     let names: Vec<_> = selected.iter().map(|carrier| carrier.name).collect();
     assert_eq!(names, [WORLD.name, ICON.name]);
     let context = context(dir.path());
-    let scope = Scope {
-        installed_only: false,
-        only: &["nope".to_owned()],
-    };
-    let error = plan(&context, COMPILER, &scope, &Stamp::default())
+    let error = plan(&context, COMPILER, &["nope".to_owned()], &Stamp::default())
         .err()
         .unwrap();
     assert!(error.to_string().contains("unknown carrier 'nope'"));
-}
-
-#[test]
-fn kit_runs_skip_development_only_carriers() {
-    let dir = checkout();
-    let context = context(dir.path());
-    let scope = Scope {
-        installed_only: true,
-        only: &[],
-    };
-    let plan = plan(&context, COMPILER, &scope, &Stamp::default()).unwrap();
-    assert!(plan.selected.iter().all(|carrier| carrier.installed));
-    assert!(!plan.selected.iter().any(|c| c.name == AUDIO_PCM.name));
 }
 
 fn queue(jobs: &[&'static Carrier], finished: &[(&Carrier, bool)]) -> Queue {
@@ -268,15 +244,8 @@ fn every_recipe_reads_the_outputs_the_table_names() {
     let dir = checkout();
     let context = context(dir.path());
     for carrier in CARRIERS {
-        let command = command(carrier, &context).unwrap();
-        match command {
-            Command::IconAssets { block_assets, .. } => {
-                assert_eq!(block_assets, Some(context.out.join(WORLD.output)));
-            }
-            Command::AudioPcmAssets { catalog, .. } => {
-                assert_eq!(catalog, context.out.join(AUDIO.output));
-            }
-            _ => {}
+        if let Command::IconAssets { block_assets, .. } = command(carrier, &context).unwrap() {
+            assert_eq!(block_assets, Some(context.out.join(WORLD.output)));
         }
     }
 }
@@ -309,12 +278,7 @@ fn world_recipe_passes_only_its_registries() {
 
 fn run(root: &Path, only: &str) -> (Result<(), String>, Stamp) {
     let context = context(root);
-    let only = [only.to_owned()];
-    let scope = Scope {
-        installed_only: false,
-        only: &only,
-    };
-    let plan = plan(&context, COMPILER, &scope, &Stamp::default()).unwrap();
+    let plan = plan(&context, COMPILER, &[only.to_owned()], &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
     let result = execute(
         &context,
@@ -557,11 +521,6 @@ fn stage_kit(kit: &Path) {
     }
 }
 
-const INSTALLED: Scope = Scope {
-    installed_only: true,
-    only: &[],
-};
-
 #[test]
 fn the_packaged_kit_list_names_every_file_a_kit_run_reads() {
     let derived = kit_files(&Sources::Checkout(repository())).unwrap();
@@ -613,7 +572,7 @@ fn a_kit_staged_from_the_packaged_list_plans_and_builds_without_the_checkout() {
     let workspace = dir.path().join("workspace");
     let out = dir.path().join("out");
     let context = Context::new(Sources::Kit(kit.clone()), workspace.clone(), out, None).unwrap();
-    let planned = plan(&context, COMPILER, &INSTALLED, &Stamp::default()).unwrap();
+    let planned = plan(&context, COMPILER, &[], &Stamp::default()).unwrap();
     let checkout = Context::new(
         Sources::Checkout(repository()),
         workspace,
@@ -621,7 +580,7 @@ fn a_kit_staged_from_the_packaged_list_plans_and_builds_without_the_checkout() {
         None,
     )
     .unwrap();
-    let from_checkout = plan(&checkout, COMPILER, &INSTALLED, &Stamp::default()).unwrap();
+    let from_checkout = plan(&checkout, COMPILER, &[], &Stamp::default()).unwrap();
     assert_eq!(planned.fingerprints, from_checkout.fingerprints);
     for carrier in &planned.selected {
         command(carrier, &context).unwrap_or_else(|error| panic!("{}: {error}", carrier.name));
@@ -638,11 +597,7 @@ fn a_kit_staged_from_the_packaged_list_plans_and_builds_without_the_checkout() {
         .map(|carrier| carrier.name.to_owned())
         .collect();
     assert!(pack_free.iter().any(|name| name == BLOCK_PHYSICS.name));
-    let scope = Scope {
-        installed_only: true,
-        only: &pack_free,
-    };
-    let planned = plan(&context, COMPILER, &scope, &Stamp::default()).unwrap();
+    let planned = plan(&context, COMPILER, &pack_free, &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
     execute(
         &context,
@@ -682,7 +637,7 @@ fn a_kit_staged_from_the_packaged_list_prepares_every_required_carrier_from_the_
     let kit = dir.path().join("kit");
     stage_kit(&kit);
     let context = Context::new(Sources::Kit(kit), repository(), out, None).unwrap();
-    let planned = plan(&context, COMPILER, &INSTALLED, &Stamp::default()).unwrap();
+    let planned = plan(&context, COMPILER, &[], &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
     execute(
         &context,

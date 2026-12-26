@@ -4,7 +4,8 @@
 //! order into one [`Presentation`]: the earliest mod that sets a single policy (nametag style,
 //! nametag rules, the tint rules of one actor state, chat actions) owns it; annotations are
 //! owned per runtime ID and surface by the earliest mod whose grants admit that actor's kind;
-//! tooltip lines are appended in load order.
+//! dropped-item scales are owned per identifier by the earliest mod naming it; tooltip lines are
+//! appended in load order.
 
 mod rules;
 pub use rules::{
@@ -29,8 +30,16 @@ pub const MAX_TOOLTIP_LINES: usize = 256;
 pub const MAX_ITEM_TOOLTIP_LINES: usize = 8;
 /// Most UTF-8 bytes in one tooltip line.
 pub const MAX_TOOLTIP_LINE_BYTES: usize = 96;
-/// Most UTF-8 bytes in one tooltip item identifier.
+/// Most UTF-8 bytes in one tooltip or item-scale identifier.
 pub const MAX_TOOLTIP_IDENTIFIER_BYTES: usize = 128;
+/// Most dropped-item identifiers one mod scales.
+pub const MAX_ITEM_SCALES: usize = 64;
+/// Bounds of one dropped-item scale.
+pub const MIN_ITEM_SCALE: f32 = 0.1;
+pub const MAX_ITEM_SCALE: f32 = 8.0;
+/// Bounds of a mod's GUI scale, which the window's size can lower further.
+pub const MIN_GUI_SCALE: f32 = 0.5;
+pub const MAX_GUI_SCALE: f32 = 8.0;
 /// Most clickable chat spans.
 pub const MAX_CHAT_ACTIONS: usize = 32;
 /// Most UTF-8 bytes of chat text one action matches.
@@ -53,6 +62,29 @@ pub fn validate_color(color: Rgba) -> Result<(), String> {
 /// Accepts nonempty single-line text within `max` bytes, without style codes.
 fn plain_text(text: &str, max: usize) -> bool {
     !text.is_empty() && text.len() <= max && !text.chars().any(|c| c.is_control() || c == '§')
+}
+
+/// Accepts a nonempty bounded item identifier without control characters.
+fn item_identifier(identifier: &str) -> bool {
+    !identifier.is_empty()
+        && identifier.len() <= MAX_TOOLTIP_IDENTIFIER_BYTES
+        && !identifier.chars().any(char::is_control)
+}
+
+/// Bounds one dropped-item factor and its identifier. NaN is in no range, so it is rejected.
+pub fn validate_item_scale(identifier: &str, scale: f32) -> Result<(), String> {
+    if !item_identifier(identifier) || !(MIN_ITEM_SCALE..=MAX_ITEM_SCALE).contains(&scale) {
+        return Err("invalid item scale".into());
+    }
+    Ok(())
+}
+
+/// Bounds a mod's GUI scale. NaN is in no range, so it is rejected.
+pub fn validate_gui_scale(scale: f32) -> Result<(), String> {
+    if !(MIN_GUI_SCALE..=MAX_GUI_SCALE).contains(&scale) {
+        return Err("GUI scale is out of bounds".into());
+    }
+    Ok(())
 }
 
 /// Parameters of the native nametag renderer.
@@ -182,11 +214,7 @@ pub struct TooltipLine {
 impl TooltipLine {
     /// Requires a bounded identifier and bounded plain text with a valid colour.
     pub fn validate(&self) -> Result<(), String> {
-        if self.identifier.is_empty()
-            || self.identifier.len() > MAX_TOOLTIP_IDENTIFIER_BYTES
-            || self.identifier.chars().any(char::is_control)
-            || !plain_text(&self.text, MAX_TOOLTIP_LINE_BYTES)
-        {
+        if !item_identifier(&self.identifier) || !plain_text(&self.text, MAX_TOOLTIP_LINE_BYTES) {
             return Err("invalid tooltip line".into());
         }
         validate_color(self.color)
@@ -233,6 +261,8 @@ pub struct ModPresentation {
     pub tint_rules: Vec<TintRule>,
     pub tooltip_lines: Vec<TooltipLine>,
     pub chat_actions: Vec<ChatAction>,
+    /// Dropped-item size factors by item identifier.
+    pub item_scales: BTreeMap<Arc<str>, f32>,
 }
 
 impl ModPresentation {
@@ -308,6 +338,8 @@ pub struct Presentation {
     pub tint_rules: [(ActorGrants, Vec<TintRule>); 2],
     pub tooltip_lines: Vec<TooltipLine>,
     pub chat_actions: Vec<ChatAction>,
+    /// The factor for each scaled item identifier, from the earliest mod naming it.
+    pub item_scales: HashMap<Arc<str>, f32>,
 }
 
 impl Presentation {
@@ -354,6 +386,12 @@ impl Presentation {
             if merged.chat_actions.is_empty() {
                 merged.chat_actions.clone_from(&output.chat_actions);
             }
+            for (identifier, &scale) in &output.item_scales {
+                merged
+                    .item_scales
+                    .entry(Arc::clone(identifier))
+                    .or_insert(scale);
+            }
         }
         merged
     }
@@ -380,6 +418,11 @@ impl Presentation {
     pub fn tint(&self, actor: &ActorFacts, state: TintState) -> Option<Tint> {
         let (grants, rules) = &self.tint_rules[state as usize];
         rules::tint(rules, *grants, actor, state)
+    }
+
+    /// The dropped-item size factor for one identifier, if any mod sets one.
+    pub fn item_scale(&self, identifier: &str) -> Option<f32> {
+        self.item_scales.get(identifier).copied()
     }
 
     /// The first [`MAX_ITEM_TOOLTIP_LINES`] lines for one item, in load order.
@@ -501,6 +544,7 @@ mod tests {
                 text: "Help".into(),
                 action: "help".into(),
             }],
+            ..Default::default()
         };
         let both = ActorGrants {
             players: true,
@@ -706,5 +750,45 @@ mod tests {
         assert!(line("minecraft:apple", "Food").validate().is_ok());
         assert!(line("", "Food").validate().is_err());
         assert!(line("minecraft:apple", "a\nb").validate().is_err());
+    }
+
+    /// Mods scaling different items combine; the earliest naming an item decides its size.
+    #[test]
+    fn item_scales_resolve_per_identifier_in_load_order() {
+        let scaling = |rows: &[(&str, f32)]| ModPresentation {
+            item_scales: rows
+                .iter()
+                .map(|&(identifier, scale)| (identifier.into(), scale))
+                .collect(),
+            ..Default::default()
+        };
+        let first = scaling(&[("minecraft:diamond", 2.0)]);
+        let second = scaling(&[("minecraft:diamond", 0.5), ("minecraft:stick", 3.0)]);
+        let none = ActorGrants::default();
+        let merged = Presentation::merge([(none, &first), (none, &second)]);
+        assert_eq!(merged.item_scale("minecraft:diamond"), Some(2.0));
+        assert_eq!(merged.item_scale("minecraft:stick"), Some(3.0));
+        assert_eq!(merged.item_scale("minecraft:apple"), None);
+        let released = Presentation::merge([(none, &second)]);
+        assert_eq!(released.item_scale("minecraft:diamond"), Some(0.5));
+    }
+
+    /// Every out-of-range, infinite or NaN scale and every malformed identifier is rejected.
+    #[test]
+    fn scales_reject_bad_identifiers_and_values() {
+        let long = "x".repeat(MAX_TOOLTIP_IDENTIFIER_BYTES + 1);
+        for identifier in ["", "a\nb", long.as_str()] {
+            assert!(validate_item_scale(identifier, 1.0).is_err());
+        }
+        for scale in [MIN_ITEM_SCALE, 1.0, MAX_ITEM_SCALE] {
+            assert!(validate_item_scale("minecraft:diamond", scale).is_ok());
+        }
+        for scale in [MIN_GUI_SCALE, 2.5, MAX_GUI_SCALE] {
+            assert!(validate_gui_scale(scale).is_ok());
+        }
+        for scale in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 0.0, 8.1] {
+            assert!(validate_item_scale("minecraft:diamond", scale).is_err());
+            assert!(validate_gui_scale(scale).is_err());
+        }
     }
 }

@@ -61,28 +61,17 @@ impl VariableLayout {
                     })
             })
             .collect();
-        self.controller_inputs = assets
-            .controllers()
+        self.state_inputs = assets
+            .controller_states()
             .iter()
-            .map(|controller| {
-                let first = controller.first_state as usize;
-                let mut inputs = PresentationReads::default();
-                for state in assets.controller_states()
-                    [first..first + usize::from(controller.state_count)]
+            .map(|state| {
+                let first = state.first_animation as usize;
+                assets.controller_animations()[first..first + usize::from(state.animation_count)]
                     .iter()
-                {
-                    let first = state.first_animation as usize;
-                    for animation in &assets.controller_animations()
-                        [first..first + usize::from(state.animation_count)]
-                    {
-                        if let Some(expression) = animation.weight {
-                            let reads = self.expression_inputs(expression as usize);
-                            inputs.camera |= reads.camera;
-                            inputs.swing |= reads.swing;
-                        }
-                    }
-                }
-                inputs
+                    .filter_map(|animation| animation.weight)
+                    .fold(PresentationReads::default(), |inputs, weight| {
+                        inputs.union(self.expression_inputs(weight as usize))
+                    })
             })
             .collect();
     }
@@ -107,12 +96,9 @@ impl VariableLayout {
             })
     }
 
-    /// Cached presentation dependencies in a controller's authored animation weights.
-    pub(crate) fn controller_inputs(&self, controller: usize) -> PresentationReads {
-        self.controller_inputs
-            .get(controller)
-            .copied()
-            .unwrap_or_default()
+    /// Presentation inputs of one state's weights, including gates that currently return zero.
+    pub(crate) fn state_inputs(&self, state: usize) -> PresentationReads {
+        self.state_inputs.get(state).copied().unwrap_or_default()
     }
 }
 

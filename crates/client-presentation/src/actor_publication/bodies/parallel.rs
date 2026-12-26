@@ -73,9 +73,10 @@ pub(super) fn publish(
         };
         let skin = hand::NativePoseCache::apply_frame_body(frame, &mut presentation, poses);
         if let Some(skin) = &skin {
-            remote_skin_layers.insert(rig.actor.runtime_id, Arc::clone(skin));
+            remote_skin_layers.insert(rig.actor.runtime_id, skin.clone());
         }
-        let admission_rig = emote_geometry::skin_layer_snapshot(rig, None, None, skin.as_deref());
+        let admission_rig =
+            emote_geometry::skin_layer_snapshot(rig, None, None, skin.as_ref().map(AsRef::as_ref));
         if !crate::presentation::actors::admit_frame_bounds(
             &mut presentation,
             &admission_rig,

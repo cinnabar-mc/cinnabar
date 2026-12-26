@@ -416,7 +416,11 @@ fn cube_render_preserves_fallback_and_is_independent_of_camera_height() {
         fallback,
         draw_cube(&gpu, &images, frame, settings, 2, bevy::math::Vec3::ZERO)
     );
-    for medium in [meshing::CameraMedium::Water, meshing::CameraMedium::Lava] {
+    for medium in [
+        meshing::CameraMedium::Water,
+        meshing::CameraMedium::Lava,
+        meshing::CameraMedium::PowderSnow,
+    ] {
         assert_eq!(
             cube,
             draw_cube(

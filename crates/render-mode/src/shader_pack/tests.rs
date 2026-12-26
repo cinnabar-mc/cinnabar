@@ -19,6 +19,7 @@ fn config(launch: Option<PathBuf>) -> RenderModeConfig {
             packs: packs(),
             cache: cache(),
             discovered: vec![("Nested".to_owned(), packs().join("Nested").join("Inner"))],
+            releases_unread: false,
         }),
         shader_pack_revision: 0,
     }
@@ -185,6 +186,7 @@ fn only_opening_shaders_lists_packs_added_while_running() {
         packs: directory.path().to_path_buf(),
         cache: cache(),
         discovered: Vec::new(),
+        releases_unread: false,
     });
     let mut app = App::new();
     app.insert_resource(config)
@@ -232,6 +234,7 @@ fn regaining_focus_on_shaders_lists_packs_copied_in_meanwhile() {
         packs: directory.path().to_path_buf(),
         cache: cache(),
         discovered: Vec::new(),
+        releases_unread: false,
     });
     let mut app = App::new();
     app.insert_resource(config)
@@ -358,4 +361,39 @@ fn off_withdraws_loading_feedback_before_settings_become_idle() {
         u64::MAX
     );
     assert_eq!(frame_executions(&mut app), 0);
+}
+
+#[test]
+fn comparing_uses_a_transient_pack_then_restores_the_saved_request() {
+    use launcher::menu::{MenuAction, shader_catalog::Action};
+
+    let mut app = app(config(None));
+    let mut menu = MenuRuntime::new(true, 2, "Steve".into());
+    menu.show_world();
+    menu.open_pause();
+    menu.activate(MenuAction::PauseSettings);
+    menu.activate(MenuAction::SettingsShaders);
+    menu.sync_shader_packs(vec!["Nested".into()]);
+    let revision = menu.view().shader_packs_revision;
+    app.insert_resource(menu);
+    select(&mut app, RenderMode::ShaderPack, Some("Dusk.zip"));
+    app.update();
+    assert_eq!(requested(&app), Some(packs().join("Dusk.zip")));
+
+    let run = |app: &mut App, action| {
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::ShaderCatalog(action));
+        app.update();
+    };
+    let comparing = |app: &App| app.world().resource::<ShaderPackRequest>().preview;
+    run(&mut app, Action::Compare(0, revision));
+    assert_eq!(requested(&app), None);
+    assert!(comparing(&app), "the host keeps the packs it hides");
+    run(&mut app, Action::ShowShader(true));
+    assert_eq!(requested(&app), Some(packs().join("Nested").join("Inner")));
+    assert!(comparing(&app));
+    run(&mut app, Action::EndCompare);
+    assert_eq!(requested(&app), Some(packs().join("Dusk.zip")));
+    assert!(!comparing(&app));
 }

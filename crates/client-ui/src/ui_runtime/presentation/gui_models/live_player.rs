@@ -297,7 +297,7 @@ impl UiPresentationRuntime {
             && self.preview.menu_preview_model.cosmetics == key.cosmetics
             && self.gui_models.live_player.hat_motion == key.hat_motion
             && self.preview.menu_preview_model.cape_key == key.cape_key
-            && self.gui_models.wearing_elytra == key.wearing_elytra
+            && self.preview.player_preview_gear.elytra.is_some() == key.wearing_elytra
             && self.cape_binding() == key.cape_binding
             && std::sync::Arc::ptr_eq(&self.images.textures, &key.textures)
             && same(self.gui_models.player_layers.source(), key.layers.as_ref())
@@ -345,7 +345,7 @@ impl UiPresentationRuntime {
         key.hat_motion.clone_from(&live.hat_motion);
         key.cape_key
             .clone_from(&self.preview.menu_preview_model.cape_key);
-        key.wearing_elytra = self.gui_models.wearing_elytra;
+        key.wearing_elytra = self.preview.player_preview_gear.elytra.is_some();
         key.cape_binding = cape_binding;
         key.textures = textures;
         key.layers = layers;
@@ -446,8 +446,8 @@ impl UiPresentationRuntime {
         swimming: bool,
         emote: Option<(cosmetics::emotes::Item, f64)>,
     ) {
-        let draw_cape =
-            self.preview.menu_preview_model.cape_key.is_some() && !self.gui_models.wearing_elytra;
+        let draw_cape = self.preview.menu_preview_model.cape_key.is_some()
+            && self.preview.player_preview_gear.elytra.is_none();
         let live = &mut self.gui_models.live_player;
         #[cfg(test)]
         {

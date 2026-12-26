@@ -54,6 +54,10 @@ impl Ingredient {
     pub const fn count(&self) -> u8 {
         self.count
     }
+    /// The metadata a named item must have, or [`ANY_AUX`].
+    pub const fn aux(&self) -> u16 {
+        self.aux
+    }
 
     pub fn accepts_metadata(&self, metadata: u32) -> bool {
         self.aux == ANY_AUX || u32::from(self.aux) == metadata
@@ -108,7 +112,7 @@ impl Recipe {
     }
 
     /// The shaped, name-only, fits-in-two-by-two domain the manual craft
-    /// builder and passive observations were written for.
+    /// builder was written for.
     pub fn is_personal_named(&self) -> bool {
         !self.shapeless
             && self.width <= 2

@@ -373,9 +373,9 @@ func TestEgressAndOriginPolicy(t *testing.T) {
 		t.Fatal("resolved loopback bypassed policy", err)
 	}
 	if _, err = selectTarget(t.Context(), control.TargetRealm, "1"); err == nil {
-		t.Fatal("non-RakNet target admitted")
+		t.Fatal("Realm target admitted")
 	}
-	if _, err = selectTarget(t.Context(), control.TargetRakNet, "host:0"); err == nil {
+	if _, err = selectTarget(t.Context(), control.TargetServer, "host:0"); err == nil {
 		t.Fatal("zero port admitted")
 	}
 	relay := testRelay(t)

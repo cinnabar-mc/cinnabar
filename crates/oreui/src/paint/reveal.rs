@@ -22,6 +22,7 @@ impl Canvas<'_> {
         fraction: f32,
     ) -> Result<RevealScope, PaintError> {
         let bottom = self
+            .area
             .clip
             .map_or(top + 65536.0, |(_, bounds)| bounds[3].max(top));
         let viewport = [span[0], top, span[1], bottom];

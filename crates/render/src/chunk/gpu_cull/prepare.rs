@@ -596,7 +596,7 @@ pub(super) fn cull_view_input(
         .clip_from_world
         .map(|matrix| matrix.as_dmat4())
         .unwrap_or_else(|| view.clip_from_view.as_dmat4() * world_from_view.inverse());
-    let eye = pipeline::solid::solid_cull_camera(view, false);
+    let eye = pipeline::solid::solid_cull_camera(view);
     CullViewInput {
         planes: std::array::from_fn(|index| frustum.half_spaces[index].normal_d().to_array()),
         clip_from_world: clip_from_world.to_cols_array_2d(),

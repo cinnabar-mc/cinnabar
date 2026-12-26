@@ -157,7 +157,6 @@ fn render_is_denied_by_default_even_with_other_grants() {
         render_depth: true,
         entities: true,
         commands: vec!["ability".into()],
-        packet_delay: true,
         movement: true,
         screen: true,
         items: true,

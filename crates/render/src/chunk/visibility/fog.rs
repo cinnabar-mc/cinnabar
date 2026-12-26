@@ -18,8 +18,8 @@ use render_model::{ActorGpuInstance, ActorRigRenderFrame, NAMETAG_BLOCKS_PER_FON
 use render_scene::{
     ActorRenderFrame, AimAssistHighlightScene, AtmosphereFrame, AtmosphereTextureAssets,
     BlockEntityFrameResource, BlockSelectionFrameResource, CameraMotionBlur, CloudVisibility,
-    EnhancedRendering, EntityShadowScene, LightningScene, MediaScreenScene, ModRenderScene,
-    NametagSceneResource, ParticleGpuFrame, PrimitiveShapesScene, SkyKind, SkyboxSettings,
+    EntityShadowScene, LightningScene, MediaScreenScene, ModRenderScene, NametagSceneResource,
+    ParticleGpuFrame, PrimitiveShapesScene, SkyKind, SkyboxSettings,
     shaderpack::ShaderPackRendering,
 };
 
@@ -283,8 +283,8 @@ fn opaque_distance(start: f32, end: f32, reach: f32, eye: Vec3) -> Option<f32> {
     Some(distance + FOG_MARGIN + rounding)
 }
 
-/// Cameras drawing the stock world. Shader packs and Enhanced replace its fog, while motion blur
-/// and SMAA read the depth of fogged terrain.
+/// Cameras drawing the stock world. Shader packs replace its fog, while motion blur and SMAA read
+/// the depth of fogged terrain.
 type StockViews<'w, 's> = Query<
     'w,
     's,
@@ -292,7 +292,6 @@ type StockViews<'w, 's> = Query<
     (
         With<VisibleEntities>,
         Without<ShaderPackRendering>,
-        Without<EnhancedRendering>,
         Without<CameraMotionBlur>,
         Without<Smaa>,
     ),

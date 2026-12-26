@@ -36,9 +36,13 @@ fn phase_is_bounded_stable_and_owned_by_actor_lifetime() {
 }
 
 fn dropped_spawn(id: u64, count: u16) -> ActorEvent {
-    let apple = protocol::vanilla_item_registry()
+    dropped_item_spawn(id, "minecraft:apple", count)
+}
+
+fn dropped_item_spawn(id: u64, item: &str, count: u16) -> ActorEvent {
+    let network_id = protocol::vanilla_item_registry()
         .iter()
-        .find(|entry| entry.identifier.as_ref() == "minecraft:apple")
+        .find(|entry| entry.identifier.as_ref() == item)
         .unwrap()
         .network_id;
     ActorEvent::Spawn(ActorSpawnEvent {
@@ -55,7 +59,7 @@ fn dropped_spawn(id: u64, count: u16) -> ActorEvent {
         head_yaw: 0.0,
         body_yaw: 0.0,
         held_item: NetworkItemStack {
-            network_id: apple,
+            network_id,
             count,
             ..Default::default()
         },
@@ -90,6 +94,91 @@ fn drop_view_preserves_actor_origin_scale_and_half_tick_spin_without_random_yaw(
         10.5 * SPIN_RATE_PER_TICK - SPIN_HALF_TICK
     );
     assert_eq!(later[0].bob_phase, views[0].bob_phase);
+}
+
+fn stack_size(runtime_id: u64, data: i32) -> ActorEvent {
+    ActorEvent::Status(protocol::ActorStatusEvent {
+        runtime_id,
+        kind: protocol::ActorStatusKind::UpdateStackSize,
+        data,
+    })
+}
+
+/// Two single drops that merge draw as one stack of two, in the official server's packet order.
+#[test]
+fn merged_drops_draw_the_combined_stack() {
+    let mut store = ActorStore::new(1, 0);
+    store.apply(1, 1, dropped_item_spawn(7, "minecraft:cooked_beef", 1));
+    store.apply(1, 2, dropped_item_spawn(8, "minecraft:cooked_beef", 1));
+    assert!(store.dropped_items(0.0).iter().all(|v| v.copy_count == 1));
+    store.apply(1, 3, stack_size(8, 2));
+    store.apply(
+        1,
+        4,
+        ActorEvent::Remove(protocol::ActorRemoveEvent {
+            dimension: 0,
+            unique_id: 7,
+        }),
+    );
+    let views = store.dropped_items(0.0);
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].runtime_id, 8);
+    assert_eq!(views[0].item.identity.count, 2);
+    assert_eq!(views[0].copy_count, 2);
+    assert_eq!(views[0].copy_offsets, copy_offsets(2));
+    for (sequence, count, copies) in [(5, 6, 3), (6, 21, 4), (7, 1, 1)] {
+        store.apply(1, sequence, stack_size(8, count));
+        assert_eq!(store.dropped_items(0.0)[0].copy_count, copies);
+    }
+}
+
+#[test]
+fn stack_sizes_use_the_low_byte_and_stop_at_the_item_limit() {
+    let mut store = ActorStore::new(1, 0);
+    store.apply(1, 1, dropped_item_spawn(7, "minecraft:ender_pearl", 1));
+    for (sequence, data, count) in [(2, 0x102, 2), (3, 200, 16)] {
+        store.apply(1, sequence, stack_size(7, data));
+        assert_eq!(
+            store.dropped_items(0.0)[0].item.identity.count,
+            count,
+            "{data}"
+        );
+    }
+}
+
+#[test]
+fn a_zero_stack_size_discards_the_stack_for_good() {
+    let mut store = ActorStore::new(1, 0);
+    store.apply(1, 1, dropped_spawn(7, 3));
+    for (sequence, data) in [(2, 0), (3, 5)] {
+        store.apply(1, sequence, stack_size(7, data));
+        assert!(store.dropped_items(0.0).is_empty());
+    }
+}
+
+#[test]
+fn stack_sizes_leave_other_actors_held_items_alone() {
+    let mut store = ActorStore::new(1, 0);
+    let ActorEvent::Spawn(mut zombie) = dropped_spawn(7, 1) else {
+        unreachable!()
+    };
+    zombie.kind = ActorKind::Entity {
+        identifier: "minecraft:zombie".into(),
+    };
+    store.apply(1, 1, ActorEvent::Spawn(zombie));
+    store.apply(1, 2, stack_size(7, 9));
+    assert_eq!(store.equipment(7).unwrap().item.identity.count, 1);
+    assert!(store.take_status_notices().is_empty());
+}
+
+/// A burst of merges must not crowd hurt, death or totem cues out of the bounded notices.
+#[test]
+fn stack_sizes_update_the_count_without_queueing_a_notice() {
+    let mut store = ActorStore::new(1, 0);
+    store.apply(1, 1, dropped_spawn(7, 1));
+    store.apply(1, 2, stack_size(7, 2));
+    assert_eq!(store.dropped_items(0.0)[0].item.identity.count, 2);
+    assert!(store.take_status_notices().is_empty());
 }
 
 #[test]

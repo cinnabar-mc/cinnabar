@@ -30,12 +30,12 @@ box's lower inset already samples the dry cell above it. Regressions cover both
 entry and exit, new-pose collision bounds, replay and errors in cells reached
 only by the preceding taller pose.
 
-The body material getter has different layer semantics from head and ledge
-sensing: it reads the extra (secondary) block and falls back to the primary
-block when the extra block is `minecraft:air`. Existing all-layer liquid flags
-cover ordinary primary liquid and waterlogged secondary water. Exact priority
-for a non-air secondary block that conflicts with a primary liquid remains a
-boundary of this model.
+Body, head and ledge sensing share one liquid lookup: it reads the extra
+(secondary) block and falls back to the primary block when the extra block is
+`minecraft:air`. Only the upward steering guard below reads the primary block
+alone. Existing all-layer liquid flags cover ordinary primary liquid and
+waterlogged secondary water. Exact priority for a non-air secondary block that
+conflicts with a primary liquid remains a boundary of this model.
 
 The checked-in target BREG and PREG were decoded independently from their
 declared manifests during this investigation. Both hashes, the PREG payload
@@ -154,7 +154,7 @@ The jump step returns before all ordinary liquid/ground jump paths when
 `0 < SwimAmount < 1`, or when swimming is set but the head is not in water. If
 the actor was in water, this return also zeroes retained vertical velocity. Dry
 partial-blend ticks retain that velocity and suppress the ground-jump request.
-Head-in-water uses the primary-material/level comparison documented in
+Head-in-water uses the liquid lookup and level comparison documented in
 swimming-trigger.md, not the steering guard's broader water-or-lava material
 flag.
 
@@ -176,23 +176,22 @@ pose.
 After collision and liquid drag/gravity, it translates the actual resolved
 AABB by retained X/Z velocity and by
 `(starting_y - current_y) + 0.600000024 + retained_velocity_y` vertically, with
-each subtraction/addition and face translation in float. It first checks primary
+each subtraction/addition and face translation in float. It first checks for
 liquid material, then collision shapes. If both probes are clear, retained
 vertical velocity becomes float bits `0x3e99999a` (`0.300000012`); current
 position is unchanged until the next tick.
 
-The liquid test floors minimum faces, ceils exclusive maximum faces, reads the
-primary block's material, and does not compare rendered liquid height or inspect
-secondary storage. The collision test fetches collision shapes over the same
-box.
+The liquid test floors minimum faces, ceils exclusive maximum faces, uses the
+same liquid lookup as body and head sensing, and does not compare rendered liquid
+height. The collision test fetches collision shapes over the same box.
 
 The simulator now shares this bounded, identity-preserving probe between
 ordinary low/standing liquid travel and swimming travel, using the collision
 resolver's actual AABB. Previously the walking probe rebuilt a standing box and
 swimming never received the escape impulse. The dedicated regression checks a
-low pose below an overhead obstruction, both liquids, primary versus secondary
-material, unavailable/conflicting probe rollback, and the float impulse. Dry
-retained swimming uses ordinary acceleration and drag in its low box: travel
+low pose below an overhead obstruction, both liquids, liquid in either layer,
+unavailable/conflicting probe rollback, and the float impulse. Dry retained
+swimming uses ordinary acceleration and drag in its low box: travel
 type selects water travel by whether the actor was in water, not by actor flag
 57. These synthetic checks do not establish live server acceptance.
 

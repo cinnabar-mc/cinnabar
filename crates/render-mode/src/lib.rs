@@ -1,17 +1,15 @@
-//! Render-mode setting: saved choice, session overrides, and the per-camera
-//! Enhanced and shader-pack opt-ins. Vanilla stays the default and the evidence-run mode.
+//! Render-mode setting: saved choice, session overrides, and the per-camera shader-pack opt-in.
+//! Vanilla stays the default and the evidence-run mode.
 
 use std::{ffi::OsStr, path::PathBuf};
 
 use bevy::prelude::*;
 use client_shell::menu::MenuRuntime;
 use client_state::RuntimeSettings;
-use render::{EnhancedRenderPlugin, ShaderPackRenderPlugin};
-use render_model::enhanced_rendering_enabled;
+use render::ShaderPackRenderPlugin;
 use render_scene::shaderpack::ShaderPackRequest;
 use ui::RenderMode;
 
-pub mod authored_textures;
 mod cameras;
 mod graphics_file;
 mod shader_options;
@@ -19,7 +17,7 @@ mod shader_pack;
 #[cfg(test)]
 mod tests;
 
-use cameras::{apply_render_mode_to_cameras, sync_enhanced_bloom};
+use cameras::apply_render_mode_to_cameras;
 use graphics_file::{GraphicsSettings, load_graphics_settings, save_graphics_settings};
 
 #[cfg(test)]
@@ -28,18 +26,8 @@ static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
 
 const RENDER_MODE_ENV: &str = "CINNABAR_RENDER_MODE";
 
-/// The mode itself when this build compiles it, else Vanilla.
-fn compiled_render_mode(mode: RenderMode) -> RenderMode {
-    match mode {
-        RenderMode::Enhanced if enhanced_rendering_enabled() => mode,
-        RenderMode::ShaderPack => mode,
-        _ => RenderMode::Vanilla,
-    }
-}
-
 /// CLI beats environment beats the saved file. Attributable evidence runs
-/// ignore the environment and saved file so captures stay vanilla. A mode this
-/// build does not compile resolves to Vanilla.
+/// ignore the environment and saved file so captures stay vanilla.
 fn startup_render_mode(
     cli: Option<RenderMode>,
     env: Option<&OsStr>,
@@ -55,10 +43,10 @@ fn startup_render_mode(
             .and_then(RenderMode::parse)
             .or(saved)
     };
-    compiled_render_mode(requested.unwrap_or_default())
+    requested.unwrap_or_default()
 }
 
-/// Applies the saved, launch or menu-picked render mode and hosts shader packs and authored maps.
+/// Applies the saved, launch or menu-picked render mode and hosts shader packs.
 pub struct RenderModePlugin {
     cli: Option<RenderMode>,
     attributable: bool,
@@ -99,7 +87,7 @@ struct RenderModeConfig {
 
 impl Plugin for RenderModePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((EnhancedRenderPlugin, ShaderPackRenderPlugin))
+        app.add_plugins(ShaderPackRenderPlugin)
             .insert_resource(RenderModeConfig {
                 cli: self.cli,
                 attributable: self.attributable,
@@ -112,13 +100,7 @@ impl Plugin for RenderModePlugin {
             .add_systems(Startup, seed_render_mode)
             .add_systems(
                 Update,
-                (
-                    apply_menu_render_mode,
-                    authored_textures::update_authored_textures,
-                    apply_render_mode_to_cameras,
-                    sync_enhanced_bloom,
-                )
-                    .chain(),
+                (apply_menu_render_mode, apply_render_mode_to_cameras).chain(),
             );
         shader_pack::configure(app);
     }
@@ -155,14 +137,14 @@ fn seed_render_mode(
     }
 }
 
-/// Update the shared settings authority only when a choice changes; modes this build does
-/// not compile fall back to Vanilla.
+/// Update the shared settings authority only when a choice changes.
 fn set_graphics_settings(settings: &mut RuntimeSettings, graphics: &GraphicsSettings) {
-    let mode = compiled_render_mode(graphics.mode);
     let (_, current) = settings.user_settings_update();
-    if current.video.render_mode != mode || current.video.shader_pack != graphics.shader_pack {
+    if current.video.render_mode != graphics.mode
+        || current.video.shader_pack != graphics.shader_pack
+    {
         let mut next = current.clone();
-        next.video.render_mode = mode;
+        next.video.render_mode = graphics.mode;
         next.video.shader_pack.clone_from(&graphics.shader_pack);
         settings.replace_user_settings(next);
     }

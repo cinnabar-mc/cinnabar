@@ -116,6 +116,7 @@ pub(super) fn prepare(
                 && !holds_map
                 && let Some(ready) = ready_hand_source.as_ref()
                 && java_hand.native_pose.visibility(&inputs, true) == Some(ready.visibility)
+                && !ready.draws_models()
             {
                 reused_hand = true;
                 final_keyed = ready_keyed

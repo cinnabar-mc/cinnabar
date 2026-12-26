@@ -77,8 +77,6 @@ pub struct BlockEntityNbt {
     pub(crate) parsed: Arc<std::sync::OnceLock<Option<Arc<crate::NbtCompound>>>>,
     id: Option<Arc<str>>,
     embedded_position: Option<[i32; 3]>,
-    note_candidate: RootByteCandidate,
-    powered_candidate: RootByteCandidate,
 }
 
 impl PartialEq for BlockEntityNbt {
@@ -89,15 +87,6 @@ impl PartialEq for BlockEntityNbt {
 }
 
 impl Eq for BlockEntityNbt {}
-
-/// Bounded root-byte metadata retained for id-less Note discrimination.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RootByteCandidate {
-    #[default]
-    Absent,
-    Value(u8),
-    Invalid,
-}
 
 impl BlockEntityNbt {
     /// Prefix-decodes exactly one named root compound and preserves its exact
@@ -135,8 +124,6 @@ impl BlockEntityNbt {
                     parsed: Arc::default(),
                     id: None,
                     embedded_position: None,
-                    note_candidate: RootByteCandidate::Absent,
-                    powered_candidate: RootByteCandidate::Absent,
                 },
                 consumed,
                 semantic_error,
@@ -146,8 +133,6 @@ impl BlockEntityNbt {
 
         let mut id = None;
         let mut position = [None; 3];
-        let mut note_candidate = RootByteCandidate::Absent;
-        let mut powered_candidate = RootByteCandidate::Absent;
         let mut semantic_error: Option<BlockEntityNbtError> = None;
         loop {
             let tag =
@@ -213,14 +198,6 @@ impl BlockEntityNbt {
                         position[slot] = Some(value);
                     }
                 }
-                "note" => prefer_wire_or_first_semantic(
-                    scan_root_byte_candidate(&mut note_candidate, tag, &mut reader, &mut state),
-                    &mut semantic_error,
-                )?,
-                "powered" => prefer_wire_or_first_semantic(
-                    scan_root_byte_candidate(&mut powered_candidate, tag, &mut reader, &mut state),
-                    &mut semantic_error,
-                )?,
                 _ => prefer_wire_or_first_semantic(
                     scan_payload(tag, &mut reader, &mut state, 1),
                     &mut semantic_error,
@@ -244,8 +221,6 @@ impl BlockEntityNbt {
             parsed: Arc::default(),
             id,
             embedded_position,
-            note_candidate,
-            powered_candidate,
         };
         if semantic_error.is_none() {
             nbt.shape_actor = ShapeActor::from_nbt(&nbt);
@@ -267,16 +242,6 @@ impl BlockEntityNbt {
     #[must_use]
     pub const fn embedded_position(&self) -> Option<[i32; 3]> {
         self.embedded_position
-    }
-
-    #[must_use]
-    pub const fn note_candidate(&self) -> RootByteCandidate {
-        self.note_candidate
-    }
-
-    #[must_use]
-    pub const fn powered_candidate(&self) -> RootByteCandidate {
-        self.powered_candidate
     }
 
     /// Returns actor geometry inputs cached when this immutable NBT snapshot was decoded.
@@ -562,25 +527,6 @@ fn prefer_wire_or_first_semantic<T>(
         Err(error) if error.wire_error_reason().is_some() => Err(error),
         Err(error) => Err(semantic_error.take().unwrap_or(error)),
     }
-}
-
-fn scan_root_byte_candidate(
-    candidate: &mut RootByteCandidate,
-    tag: u8,
-    reader: &mut Reader<'_>,
-    state: &mut ScanState,
-) -> Result<(), BlockEntityNbtError> {
-    let value = if tag == 1 {
-        Some(reader.read_u8("root byte candidate")?)
-    } else {
-        scan_payload(tag, reader, state, 1)?;
-        None
-    };
-    *candidate = match (*candidate, value) {
-        (RootByteCandidate::Absent, Some(value)) => RootByteCandidate::Value(value),
-        _ => RootByteCandidate::Invalid,
-    };
-    Ok(())
 }
 
 #[derive(Debug, Default)]

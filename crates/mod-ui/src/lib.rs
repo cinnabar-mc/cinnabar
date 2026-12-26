@@ -50,6 +50,7 @@ pub struct ModUi {
     reduced_motion: bool,
     /// Every mod's native presentation parameters, merged in load order.
     mod_presentation: std::sync::Arc<ui::mod_presentation::Presentation>,
+    gui_scale: Option<f32>, // Replaces the player's GUI scale.
 }
 
 /// Shares the immutable default context used by retained client-owned mod surfaces.

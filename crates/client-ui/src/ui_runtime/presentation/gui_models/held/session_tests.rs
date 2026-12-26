@@ -254,15 +254,13 @@ fn preview_session_replacement_removal_and_transparency_retire_old_meshes() {
     transparent.rgba8.fill(0);
     install(&mut presentation, vec![transparent]);
     assert!(first.upgrade().is_none());
-    let (source, transparent_mesh) = presentation
-        .images
-        .session_icons
-        .held_sprite(ITEM, 0)
-        .unwrap();
-    assert_eq!(
-        transparent_mesh.len(),
-        12,
-        "transparent art retains only alpha-tested front/back faces"
+    assert!(
+        presentation
+            .images
+            .session_icons
+            .held_sprite(ITEM, 0)
+            .is_none(),
+        "transparent art has no held geometry"
     );
     assert!(
         presentation
@@ -275,10 +273,10 @@ fn preview_session_replacement_removal_and_transparency_retire_old_meshes() {
             .all(|byte| *byte == 0)
     );
     let empty = presentation.gui_player_mesh().unwrap();
-    assert_eq!(empty.batches().last().unwrap().texture_page, source.page);
     assert_eq!(
-        empty.batches().last().unwrap().index_range.len(),
-        transparent_mesh.len()
+        empty.batches().len() + 1,
+        base.batches().len(),
+        "transparent art hides the held item without borrowing the base sprite"
     );
     session_icons::observe(&mut presentation, None);
     assert_eq!(presentation.item_icon(ITEM, 0), Some(base_icon));

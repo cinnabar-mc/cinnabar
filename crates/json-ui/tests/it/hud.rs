@@ -113,7 +113,6 @@ fn model() -> HudModel {
             fade_in: 0.5,
             stay: 3.5,
             fade_out: 1.0,
-            background_alpha: 0.0,
             born: 0.0,
         }),
         actionbar: Some(Timed {
@@ -168,7 +167,8 @@ fn actionbar_keeps_its_authored_fade_and_reappears_for_a_new_request() {
     let drawn = label.animate(&mut animator, 0.1, Some(&clocks), None);
     assert!(!drawn.hidden && drawn.opacity > 0.9);
     let drawn = label.animate(&mut animator, 2.5, Some(&clocks), None);
-    assert!(!drawn.hidden && (drawn.opacity - 0.5).abs() < 0.05);
+    // Vanilla's three-second `in_expo` fade.
+    assert!(!drawn.hidden && (drawn.opacity - 0.685).abs() < 0.01);
     let drawn = label.animate(&mut animator, 3.1, Some(&clocks), None);
     assert!(drawn.hidden || drawn.opacity == 0.0);
     animator.end_frame();
@@ -425,6 +425,9 @@ fn popups_create_their_own_named_item_text_controls() {
 #[test]
 fn java_selected_item_name_keeps_spawned_root_offset_above_the_hotbar() {
     let mut item = model();
+    // The title and action bar draw the background the item name must not have.
+    item.title = None;
+    item.actionbar = None;
     item.item_name = Some(Timed {
         text: "Dirt".into(),
         born: 0.0,
@@ -560,12 +563,12 @@ fn java_pack_places_the_hud() {
     let count = text_node(&nodes, "12");
     assert_eq!(count.dest.x + count.dest.w, 169.0);
     assert_eq!(count.dest.y, 260.0);
-    // Titles: 4x from H/2-40, subtitle 2x from H/2+10, action bar top at H-72.
+    // Titles: 4x from H/2-40, subtitle 2x from H/2+10; the action bar where vanilla has it.
     let title = text_node(&nodes, "Title");
     assert_eq!([title.dest.y, title.dest.h], [95.0, 36.0]);
     assert_eq!(title.dest.x + title.dest.w / 2.0, 240.0);
     assert_eq!(text_node(&nodes, "Sub").dest.y, 145.0);
-    assert_eq!(text_node(&nodes, "bar").dest.y, 198.0);
+    assert_eq!(text_node(&nodes, "bar").dest.y, 197.5);
     // Chat: one row, 1 px shorter than its label, ending 40 px above the screen bottom. The label
     // starts at the row's top, text x 4.
     let chat = text_node(&nodes, "hello");
@@ -590,11 +593,27 @@ fn java_pack_places_the_hud() {
     );
     assert!((kills.dest.y - (steve.dest.y - 9.0)).abs() < 1e-6);
     assert_eq!(score.dest.x + score.dest.w, 477.0);
-    // Titles and the action bar draw without Bedrock's text background.
-    assert!(!nodes.iter().any(|node| matches!(
-        &node.draw,
-        Draw::Sprite { texture, .. } if texture == "textures/ui/hud_tip_text_background"
-    )));
+    // Titles and the action bar draw over Bedrock's text background.
+    for (background, message) in [
+        ("title_background", "Title"),
+        ("subtitle_background", "Sub"),
+        ("hud_actionbar_text", "bar"),
+    ] {
+        let label = text_node(&nodes, message).dest;
+        let covers = |x: f64, y: f64| {
+            named(&nodes, background).iter().any(|node| {
+                matches!(
+                    &node.draw,
+                    Draw::Sprite { texture, .. } if texture == "textures/ui/hud_tip_text_background"
+                ) && (node.dest.x..=node.dest.x + node.dest.w).contains(&x)
+                    && (node.dest.y..=node.dest.y + node.dest.h).contains(&y)
+            })
+        };
+        assert!(
+            covers(label.x, label.y) && covers(label.x + label.w, label.y + label.h),
+            "no box around {message}"
+        );
+    }
     assert_eq!(
         text_node(&nodes, "Alex").dest.x,
         text_node(&nodes, "Steve").dest.x

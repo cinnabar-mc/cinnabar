@@ -19,7 +19,6 @@ const TEXTURE_BYTES: usize =
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScreenOverlayKind {
     Flat = 0,
-    PowderSnow = 1,
     Fire = 2,
     Portal = 3,
     PumpkinBlur = 4,

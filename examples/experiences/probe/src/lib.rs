@@ -5,9 +5,9 @@
 //! clicked face or removes the plate the click targets. `client-message` reads
 //! the block of its player's focus and writes its data, or without a focus tries
 //! the same at the origin, which its callback refuses; it echoes the message back
-//! to the sender's client part and tells what happened. `epoch` does the same read
-//! and write, resends a short item list and tells what happened. Its channels come
-//! from its `experience.toml`.
+//! to the sender's client part, as a control reply on `probe.control`, and tells
+//! what happened. `epoch` does the same read and write, resends a short item list
+//! and tells what happened. Its channels come from its `experience.toml`.
 
 use experience_sdk::Value;
 use experience_sdk::server::{
@@ -30,6 +30,8 @@ mod worlds;
 const COUNTER: &str = "probe:counter";
 const AIR: &str = "minecraft:air";
 const UNOWNED_BLOCK: &str = "minecraft:stone";
+/// The channel whose messages are echoed through `send-control`.
+const CONTROL_CHANNEL: &str = "probe.control";
 const NIL_PLAYER: &str = "00000000-0000-0000-0000-000000000000";
 
 struct Probe;
@@ -176,7 +178,12 @@ impl experience_sdk::server::__private::Dispatch for Probe {
     ) -> Result<(), GuestError> {
         let access = world_access(ctx);
         let fields = payload.len();
-        let echo = outcome(raw(ctx).send_client(&player, &channel, schema, &nodes(payload)));
+        let payload = nodes(payload);
+        let echo = outcome(if channel == CONTROL_CHANNEL {
+            raw(ctx).send_control(&player, &channel, schema, &payload)
+        } else {
+            raw(ctx).send_client(&player, &channel, schema, &payload)
+        });
         let text = format!("client {channel} {schema} {fields} {access} echo {echo}");
         let _ = ctx.tell(&player, &text);
         Ok(())

@@ -1,4 +1,4 @@
-//! CPU-selected direct terrain batches. Transparency and Enhanced keep their existing paths.
+//! CPU-selected direct terrain batches. Transparency keeps its existing path.
 
 mod buffers;
 pub(in crate::chunk) mod commands;
@@ -19,6 +19,13 @@ use buffers::UnitPage;
 use sources::UnitSources;
 
 use commands::DrawTerrainUnits;
+
+// Keep the original four stream IDs shared with the legacy and GPU-culling paths.
+pub(in crate::chunk) const MODEL_CUTOUT: usize = 2;
+pub(in crate::chunk) const LIQUID: usize = 3;
+pub(in crate::chunk) const MODEL_SOLID: usize = 4;
+pub(in crate::chunk) const OPAQUE_ORDER: [usize; 4] = [0, 1, MODEL_SOLID, MODEL_CUTOUT];
+pub(in crate::chunk) const STREAM_COUNT: usize = OPAQUE_ORDER.len() + 1;
 
 /// Ordinary indexed unit draws require one storage slot instead of the vertex-offset buffer.
 pub(in crate::chunk) fn supported(mode: ChunkDrawMode, limits: &wgpu::Limits) -> bool {
@@ -65,8 +72,8 @@ struct UnitStream {
     fallback: Vec<VisibleTerrainUnit>,
     pages: Vec<UnitPage>,
     padded_quads: u64,
-    /// Solid and cutout sections nearest first, and the eye block they were ordered for. A frame
-    /// that does not use the order clears `near_eye`, so source changes it missed rebuild it.
+    /// Solid, cutout and model sections nearest first. Clearing `near_eye` when unused
+    /// forces a rebuild after any missed source changes.
     near: Vec<Entity>,
     near_eye: Option<[i64; 3]>,
 }
@@ -88,7 +95,8 @@ struct UnitView {
     queued: bool,
     camera: Option<[f64; 3]>,
     facing: Option<[(f64, bool); 3]>,
-    streams: [UnitStream; 4],
+    octant_cell: Option<[i64; 3]>,
+    streams: [UnitStream; STREAM_COUNT],
     occluders: UnitStream,
 }
 
@@ -158,6 +166,7 @@ impl TerrainUnitBatches {
             queued: false,
             camera,
             facing: None,
+            octant_cell: None,
             streams: default(),
             occluders: default(),
         });
@@ -185,7 +194,8 @@ pub(in crate::chunk) fn install(render_app: &mut SubApp) {
         .add_render_command::<Opaque3d, DrawTerrainUnits<0>>()
         .add_render_command::<Opaque3d, commands::DrawTerrainOccluders>()
         .add_render_command::<Opaque3d, DrawTerrainUnits<1>>()
-        .add_render_command::<Opaque3d, DrawTerrainUnits<2>>()
+        .add_render_command::<Opaque3d, DrawTerrainUnits<MODEL_SOLID>>()
+        .add_render_command::<Opaque3d, DrawTerrainUnits<MODEL_CUTOUT>>()
         .add_render_command::<Opaque3d, DrawTerrainUnits<3>>()
         .add_systems(
             Render,

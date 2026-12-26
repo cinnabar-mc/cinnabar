@@ -32,4 +32,4 @@ client and dependent carriers were manually tested and accepted by the user.
 
 This closes the identified sneaking head-rotation bug. Ordinary actor render-time
 Molang evaluation, controller blend transitions, per-axis rotation objects, and
-the broader actor-animation gates in [plan.md](../../plan.md) remain incomplete.
+the broader actor-animation gates in [the actor ledger](../evidence/gates/actors.toml) remain incomplete.

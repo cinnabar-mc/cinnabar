@@ -23,7 +23,6 @@ pub struct CraftGridItem<'a> {
 pub enum CraftGridMatch {
     Unavailable,
     NoMatch,
-    Ambiguous,
     Unique(RecipeHandle),
     /// A banner applied to a shield, or two damaged copies of one item repaired into one,
     /// through the advertised special recipe.
@@ -65,7 +64,7 @@ pub fn screen_ingredient_accepts(
 }
 
 /// Apply the existing tag-or-name matching rule to one decoded descriptor.
-fn accepts_name(
+pub(crate) fn accepts_name(
     name: &str,
     tag: bool,
     aux: u16,
@@ -112,7 +111,7 @@ fn accepts(ingredient: &Ingredient, item: &CraftGridItem<'_>, crafts: u16) -> bo
         .is_some_and(|needed| item.count >= needed)
 }
 
-/// Identifies the unique recipe a `width`-by-`width` grid forms.
+/// Identifies the recipe Bedrock crafts from a `width`-by-`width` grid.
 #[must_use]
 pub fn match_crafting_grid(
     catalog: &RecipeCatalog,
@@ -122,7 +121,7 @@ pub fn match_crafting_grid(
     match_crafting_grid_where(catalog, width, grid, |_| true)
 }
 
-/// Matches eligible recipes without allowing rejected variants to affect priority or ambiguity.
+/// Matches eligible recipes; rejected variants never affect which one wins.
 pub(crate) fn match_crafting_grid_where(
     catalog: &RecipeCatalog,
     width: u8,
@@ -135,44 +134,34 @@ pub(crate) fn match_crafting_grid_where(
     {
         return CraftGridMatch::Unavailable;
     }
-    // The lowest priority wins; recipes tied at it must agree on every result.
-    let mut best: Option<(i32, RecipeHandle)> = None;
-    let mut ambiguous = false;
-    for handle in catalog.crafting_recipes() {
-        if !allowed(handle) {
-            continue;
-        }
-        let recipe = handle.recipe();
-        let matched = if recipe.is_shapeless() {
-            shapeless_matches(recipe, grid)
-        } else {
-            shaped_matches(recipe, width, grid, false)
-                || (recipe.allows_mirror() && shaped_matches(recipe, width, grid, true))
-        };
-        if !matched {
-            continue;
-        }
-        match &best {
-            Some((priority, _)) if recipe.priority() > *priority => {}
-            Some((priority, chosen)) if recipe.priority() == *priority => {
-                ambiguous |= chosen.recipe().output() != recipe.output()
-                    || !chosen.recipe().extra_outputs().eq(recipe.extra_outputs());
-            }
-            _ => {
-                best = Some((recipe.priority(), handle.clone()));
-                ambiguous = false;
-            }
-        }
-    }
-    match best {
-        None => CraftGridMatch::NoMatch,
-        Some(_) if ambiguous => CraftGridMatch::Ambiguous,
-        Some((_, handle)) => CraftGridMatch::Unique(handle),
+    catalog
+        .crafting_recipes()
+        .filter(|&handle| allowed(handle) && forms(handle.recipe(), width, grid))
+        .min_by_key(|&handle| craft_order(handle))
+        .map_or(CraftGridMatch::NoMatch, |handle| {
+            CraftGridMatch::Unique(handle.clone())
+        })
+}
+
+/// Bedrock's preference among matching recipes: lowest priority, then recipe ID in byte order.
+/// Its sort is unstable, so a large catalog of mixed priorities can still order a tie differently.
+fn craft_order(handle: &RecipeHandle) -> (i32, Option<&[u8]>) {
+    let id = handle.identity().map(|identity| identity.id_bytes());
+    (handle.recipe().priority(), id)
+}
+
+/// Whether the grid holds exactly this recipe, mirrored if the recipe allows it.
+fn forms(recipe: &Recipe, width: u8, grid: &[Option<CraftGridItem<'_>>]) -> bool {
+    if recipe.is_shapeless() {
+        shapeless_matches(recipe, grid)
+    } else {
+        shaped_matches(recipe, width, grid, false)
+            || (recipe.allows_mirror() && shaped_matches(recipe, width, grid, true))
     }
 }
 
 /// Match a shaped recipe's full extent, empty edges included, at any offset on a 3x3 bench.
-/// Cells beyond a smaller grid are empty.
+/// Cells beyond a smaller grid are empty, but a recipe larger than the grid never matches.
 fn shaped_matches(
     recipe: &Recipe,
     width: u8,
@@ -183,6 +172,9 @@ fn shaped_matches(
     let width = usize::from(width);
     let (columns, rows) = recipe.dimensions();
     let (columns, rows) = (usize::from(columns), usize::from(rows));
+    if columns > width || rows > width {
+        return false;
+    }
     if grid.iter().flatten().count() != recipe.ingredients().iter().flatten().count() {
         return false;
     }

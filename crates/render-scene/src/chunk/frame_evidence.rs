@@ -1,5 +1,5 @@
 use crate::chunk::*;
-use crate::{ModelWitnessFrameAck, PresentedFrameAck};
+
 pub fn build_presented_frame_ack(
     probe: CompletedFrameProbe,
     evidence: FrameCompletionEvidence,
@@ -11,21 +11,6 @@ pub fn build_presented_frame_ack(
     {
         return None;
     }
-    let model_witness = probe.model_witness.map(|model| ModelWitnessFrameAck {
-        revision: model.revision,
-        request_hash: model.request_hash,
-        frame_sequence: probe.frame_sequence,
-        view_generation: probe.expectation.view_generation,
-        present_returned_at,
-        gpu_completed_at,
-        total_model_ref_count: model.total_model_ref_count,
-        manifest: model.manifest,
-        missing_key_count: model.missing_key_count,
-        stale_generation_count: model.stale_generation_count,
-        wrong_stream_count: model.wrong_stream_count,
-        zero_model_ref_count: model.zero_model_ref_count,
-        draw_mismatch_count: model.draw_mismatch_count,
-    });
     Some(PresentedFrameAck {
         cohort: probe.expectation.cohort,
         frame_sequence: probe.frame_sequence,
@@ -43,7 +28,6 @@ pub fn build_presented_frame_ack(
         stale_generation_instances: probe.stale_generation_instances,
         orphan_allocations: probe.orphan_allocations,
         transparent_sort_generation: probe.transparent_sort_generation,
-        model_witness,
     })
 }
 
@@ -68,6 +52,3 @@ impl std::ops::BitOr for ChunkStreamMask {
         Self(self.0 | rhs.0)
     }
 }
-pub const MAX_TRANSPARENT_WITNESS_KEYS: usize = 64;
-
-pub const MAX_MODEL_WITNESS_KEYS: usize = 64;

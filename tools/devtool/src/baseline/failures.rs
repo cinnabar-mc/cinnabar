@@ -332,15 +332,17 @@ fn formatting(text: &str, root: &Path) -> Option<BTreeSet<String>> {
 
 /// Associates nextest's failure detail blocks with reported tests and rejects tool-level errors.
 fn nextest_output(text: &str, failures: &BTreeSet<String>) -> bool {
-    let status =
-        Regex::new(r"^(FAIL|PASS|SKIP)\s+\[[\d.hms ]*\]\s+(?:\(\d+/\d+\)\s+)?(\S+)\s+(\S+)$")
-            .unwrap();
+    // A test still running has no count yet, so its slow line fills the counter with bars.
+    let status = Regex::new(
+        r"^(FAIL|PASS|SKIP|SLOW)\s+\[>?[\d.hms ]*\]\s+(?:\((?: *\d+/\d+|─+)\)\s+)?(\S+)\s+(\S+)$",
+    )
+    .unwrap();
     let run = Regex::new(r"^Nextest run ID [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} with nextest profile: [A-Za-z0-9_-]+$").unwrap();
     let header = Regex::new(r"^---- (?:STDOUT|STDERR):\s+\[[\d.hms ]+\]\s+(\S+)\s+(\S+)$").unwrap();
     let starting =
         Regex::new(r"^Starting \d+ tests? across \d+ binar(?:y|ies)(?: \(\d+ tests? skipped\))?$")
             .unwrap();
-    let summary = Regex::new(r"^Summary\s+\[[\d.hms ]+\]\s+\d+ tests? run: (?:(?:\d+ passed(?: \(\d+ flaky\))?|\d+ failed), )*\d+ skipped$").unwrap();
+    let summary = Regex::new(r"^Summary\s+\[[\d.hms ]+\]\s+\d+ tests? run: (?:(?:\d+ passed(?: \((?:\d+ slow(?:, \d+ flaky)?|\d+ flaky)\))?|\d+ failed), )*\d+ skipped$").unwrap();
     let mut detail = false;
     let mut identified = false;
     for raw in text.lines() {
@@ -455,6 +457,39 @@ mod tests {
             "{\"Action\":\"run\",\"Package\":\"fixture\",\"Test\":\"TestAborted\"}",
         ] {
             assert!(go_tests(&format!("{known}{unknown}\n")).is_none());
+        }
+    }
+
+    #[test]
+    fn slow_tests_do_not_hide_an_identified_failure() {
+        let failures = BTreeSet::from(["fixture::lib\told".to_owned()]);
+        let text = "    Starting 28588 tests across 199 binaries (57 tests skipped)
+        PASS [   0.004s] (    1/28588) fixture::lib quick
+        SLOW [> 15.000s] (───────────) fixture::it slow
+        FAIL [   0.025s] (  729/28588) fixture::lib old
+  stdout ───
+    fixture failure output
+        SLOW [>120.000s] (───────────) fixture::it slow
+        PASS [ 121.500s] (28588/28588) fixture::it slow
+────────────
+     Summary [ 122.000s] 28588 tests run: 28587 passed (1 slow), 1 failed, 57 skipped
+        SLOW [ 121.500s] (28588/28588) fixture::it slow
+        FAIL [   0.025s] (  729/28588) fixture::lib old
+error: test run failed
+";
+        assert!(nextest_output(text, &failures));
+        assert!(nextest_output(
+            &text.replace("(1 slow)", "(1 slow, 2 flaky)"),
+            &failures
+        ));
+        for (known, unknown) in [
+            ("(1 slow)", "(1 unknown)"),
+            ("[> 15.000s]", "[>unknown]"),
+            ("(    1/28588)", "(    unknown)"),
+            // A slow line ends the failure's output, so later indented text is unknown.
+            ("        PASS [ 121", "    unknown\n        PASS [ 121"),
+        ] {
+            assert!(!nextest_output(&text.replace(known, unknown), &failures));
         }
     }
 

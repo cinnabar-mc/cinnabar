@@ -3,8 +3,7 @@
 use std::time::Duration;
 
 use super::integration_tests::{
-    VersionedFloor, VersionedWall, assert_replayed_state, evidence_context,
-    forward_physics_input,
+    VersionedFloor, VersionedWall, assert_replayed_state, evidence_context, forward_physics_input,
 };
 use super::{
     CorrectionShape, LocalPhysicsController, MovementSource, MovementTicker, PhysicsCorrectionMode,
@@ -1106,6 +1105,7 @@ fn a_correction_keeps_a_flag_latched_for_the_next_tick() {
         }
         let next = ticker.completed_tick() + 1;
         assert!(ticker.mark_missed_swing(next));
+        assert!(ticker.mark_offhand_swap());
         reconcile_candidate_physics_correction(
             &mut ticker,
             &mut physics,
@@ -1127,11 +1127,9 @@ fn a_correction_keeps_a_flag_latched_for_the_next_tick() {
             }
         }
         let flags = ticker.pending_snapshots()[0].flags;
-        assert_ne!(
-            flags.bits() & protocol::PlayerInputFlags::MISSED_SWING.bits(),
-            0,
-            "{mode:?}"
-        );
+        let latched = protocol::PlayerInputFlags::MISSED_SWING.bits()
+            | protocol::PlayerInputFlags::SWAP_OFFHAND.bits();
+        assert_eq!(flags.bits() & latched, latched, "{mode:?}");
     }
 }
 

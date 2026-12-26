@@ -59,6 +59,102 @@ fn use_progress_reports_remaining_duration_after_each_completed_tick() {
     }
 }
 
+/// The first bite or gulp waits until 24 use ticks are left, then one follows every four ticks.
+/// A shorter use starts on its first multiple of four. The bite used to play on the first frame.
+#[test]
+fn consume_steps_follow_the_remaining_use_ticks() {
+    use ItemUseAnimationFact::{Drink, Eat};
+    for (identifier, animation, duration, expected) in [
+        (
+            "minecraft:golden_apple",
+            Eat,
+            32,
+            vec![8, 12, 16, 20, 24, 28, 32],
+        ),
+        ("minecraft:dried_kelp", Eat, 16, vec![4, 8, 12, 16]),
+        (
+            "minecraft:potion",
+            Drink,
+            32,
+            vec![8, 12, 16, 20, 24, 28, 32],
+        ),
+        (
+            "minecraft:honey_bottle",
+            Drink,
+            40,
+            vec![16, 20, 24, 28, 32, 36, 40],
+        ),
+    ] {
+        let selection = stack(0, 300, 2);
+        let mut runtime = ItemUseRuntime::default();
+        runtime.observe_press(true);
+        let start = UseFrame {
+            air_use: classify(identifier, false, 0, Some(duration)),
+            ..item_frame(100, true, selection.clone(), identifier)
+        };
+        assert!(runtime.step(&start).started, "{identifier}");
+        assert_eq!(runtime.take_consume_step(), None, "{identifier}");
+        let mut steps = Vec::new();
+        for used in 1..=u64::from(duration) {
+            let mut packets = Vec::new();
+            send(
+                &mut runtime,
+                99 + used,
+                Some(&selection),
+                Some(animation),
+                &mut packets,
+            );
+            let step = runtime.take_consume_step();
+            assert_eq!(
+                step.is_some(),
+                !packets.is_empty(),
+                "{identifier} at {used}"
+            );
+            if let Some(step) = step {
+                assert_eq!(step.network_id, 300);
+                assert_eq!(step.finishes, used == u64::from(duration), "{identifier}");
+                steps.push(used);
+            }
+        }
+        assert_eq!(steps, expected, "{identifier}");
+    }
+}
+
+/// Food that also places a block sends no report, but its bites still sound once each.
+#[test]
+fn a_block_items_steps_sound_without_a_report() {
+    let block_item = NetworkItemStack {
+        network_id: 300,
+        stack_network_id: 41,
+        count: 2,
+        block_runtime_id: 5,
+        ..NetworkItemStack::empty()
+    };
+    let digest = block_item.nbt_digest;
+    let selection = FrozenMiningSelection {
+        slot: 0,
+        item: VerifiedNetworkItemStack::try_new(block_item, digest).unwrap(),
+    };
+    let mut runtime = ItemUseRuntime::default();
+    runtime.observe_press(true);
+    let start = item_frame(100, true, selection.clone(), "minecraft:golden_apple");
+    assert!(runtime.step(&start).started);
+    let mut packets = Vec::new();
+    let mut steps = 0;
+    for tick in [107, 107, 111] {
+        send(
+            &mut runtime,
+            tick,
+            Some(&selection),
+            Some(ItemUseAnimationFact::Eat),
+            &mut packets,
+        );
+        steps += usize::from(runtime.take_consume_step().is_some());
+    }
+    assert!(packets.is_empty());
+    assert_eq!(steps, 2);
+}
+
 #[test]
 fn use_progress_retries_failed_admission_without_repeating_a_successful_event() {
     let (mut runtime, selection) = eating();
@@ -71,6 +167,11 @@ fn use_progress_retries_failed_admission_without_repeating_a_successful_event() 
             |_| Err("full")
         ),
         Err("full")
+    );
+    assert_eq!(
+        runtime.take_consume_step(),
+        None,
+        "the retry sounds instead"
     );
     let mut packets = Vec::new();
     for tick in [107, 107, 106, 111] {
@@ -175,6 +276,7 @@ fn use_progress_stops_on_release_respawn_session_change_and_reselection() {
             &mut packets,
         );
         assert!(packets.is_empty());
+        assert_eq!(runtime.take_consume_step(), None);
     }
 }
 

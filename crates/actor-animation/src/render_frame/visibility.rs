@@ -325,7 +325,7 @@ pub(super) fn reads_frame(state: &ActorRigState, actor: &dyn AnimatedActor, budg
                 previous == current && current == frame.motion.input.attack_time
             });
     // The sampler's own early return: such a rig always draws its completed tick layers.
-    if !state.samples_render_frames
+    if !state.samples_layers(actor)
         && swing_still
         && !frame.needs_swell_sampling(actor)
         && !frame.needs_rotation_sampling()
@@ -334,7 +334,7 @@ pub(super) fn reads_frame(state: &ActorRigState, actor: &dyn AnimatedActor, budg
     {
         return false;
     }
-    if !frame.motion.server_effects.is_empty() {
+    if frame.motion.has_script_writes() {
         return true;
     }
     let scratch = frame.cache.lock().unwrap();
@@ -409,7 +409,7 @@ pub(super) fn sample(
     };
     if matches!(mode, Mode::Full)
         || (matches!(mode, Mode::Variables | Mode::Gates { .. })
-            && !frame.motion.server_effects.is_empty())
+            && frame.motion.has_script_writes())
     {
         return None;
     }

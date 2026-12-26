@@ -1,12 +1,12 @@
 //! Independent Home and featured workers, plus concurrent account catalog requests.
 
-use std::{collections::HashSet, path::Path, sync::Mutex};
+use std::{collections::HashSet, path::Path, sync::Mutex, time::Instant};
 
 use bridge::{self, BridgeError, FeaturedServer, Friend, Home, Realm};
 use crossbeam_channel::{Receiver, Sender};
 
 use super::artwork::{self, FeedArt};
-use super::{FEED_INTERVAL, FEED_RETRY, Snapshot, publish_account, settle};
+use super::{CATALOG_INTERVAL, FEED_INTERVAL, FEED_RETRY, Snapshot, publish_account, settle};
 
 /// The launcher requests the menu workers make: the core in production, fakes in tests.
 pub(super) trait FeedSource {
@@ -164,6 +164,52 @@ pub(super) fn wait_changes(
         recv(stop) -> _ => false,
         recv(changes) -> result => result.is_ok(),
         default(interval) => true,
+    }
+}
+
+/// When the catalog worker lists Realms and friends. The core sends every request upstream, so the
+/// lists stay fresh only while a menu is open.
+#[derive(Default)]
+pub(super) struct CatalogSchedule {
+    waker: Option<Sender<()>>,
+    shown: bool,
+    requested: Option<Instant>,
+}
+
+impl CatalogSchedule {
+    pub(super) fn new(waker: Sender<()>) -> Self {
+        Self {
+            waker: Some(waker),
+            ..Self::default()
+        }
+    }
+
+    /// Ends the worker's wait early. A queued wake already covers the newest snapshot, so this
+    /// never blocks a frame.
+    pub(super) fn wake(&self) {
+        if let Some(waker) = &self.waker {
+            let _ = waker.try_send(());
+        }
+    }
+
+    /// Records whether a menu is open; opening one wakes the worker if the lists are due again.
+    pub(super) fn show(&mut self, shown: bool, now: Instant) {
+        let opened = shown && !self.shown;
+        self.shown = shown;
+        let due = self
+            .requested
+            .is_none_or(|last| now.saturating_duration_since(last) >= CATALOG_INTERVAL);
+        if opened && due {
+            self.wake();
+        }
+    }
+
+    /// Whether a round may start at `now`, recording it if so.
+    pub(super) fn begin(&mut self, now: Instant) -> bool {
+        if self.shown {
+            self.requested = Some(now);
+        }
+        self.shown
     }
 }
 
@@ -389,6 +435,29 @@ mod tests {
         assert!(poll(catalog.as_mut()).is_ready());
         let snapshot = shared.lock().unwrap();
         assert_eq!(snapshot.realms.as_ref().unwrap()[0].target, "realm_id/7");
+    }
+
+    /// Play must not poll account services, and opening menus often must not add requests.
+    #[test]
+    fn catalogs_are_requested_only_for_an_open_menu_and_at_most_once_an_interval() {
+        let (waker, wakes) = crossbeam_channel::bounded(1);
+        let mut catalogs = CatalogSchedule::new(waker);
+        let start = Instant::now();
+        assert!(!catalogs.begin(start), "no menu is open yet");
+        catalogs.show(true, start);
+        assert!(wakes.try_recv().is_ok(), "the first menu lists at once");
+        assert!(catalogs.begin(start));
+
+        catalogs.show(false, start);
+        let due = start + CATALOG_INTERVAL;
+        assert!(!catalogs.begin(due), "every menu is closed");
+        catalogs.show(true, due - std::time::Duration::from_millis(1));
+        assert!(wakes.try_recv().is_err(), "the lists are still fresh");
+        catalogs.show(false, due);
+        catalogs.show(true, due);
+        assert!(wakes.try_recv().is_ok());
+        catalogs.show(true, due);
+        assert!(wakes.try_recv().is_err(), "an open menu wakes only once");
     }
 
     #[test]

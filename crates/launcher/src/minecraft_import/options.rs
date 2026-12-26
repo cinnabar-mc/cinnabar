@@ -350,6 +350,22 @@ mod tests {
         assert!(settings.stored_bindings_valid());
     }
 
+    /// Bedrock can save Menu Cancel on the left button, which would block every menu click here.
+    #[test]
+    fn imported_left_button_menu_cancel_is_skipped() {
+        let parsed = parse(b"keyboard_type_0_key.menuCancel:-99\nkeyboard_type_0_key.chat:89");
+        let mut settings = SettingsOptions::default();
+        assert_eq!(parsed.apply(&mut settings), 1);
+        assert_eq!(
+            settings.named_key_control(BindingId::MenuCancel),
+            SettingsOptions::default().named_key_control(BindingId::MenuCancel)
+        );
+        assert_eq!(
+            settings.named_key_control(BindingId::Chat),
+            Some(semantic_input::PhysicalControl::KeyboardUsage(0x1c))
+        );
+    }
+
     #[test]
     fn every_mapping_is_checked_against_the_current_schema() {
         let mut sources = std::collections::HashSet::new();

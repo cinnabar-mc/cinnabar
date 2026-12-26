@@ -71,12 +71,7 @@ fn call_argument(
 
 /// Checks each production array index against the carrier layer on both pages.
 fn assert_world_shader_addresses(source: &str) {
-    for definitions in [
-        &[][..],
-        &["ENHANCED"][..],
-        &["ALPHA_TO_COVERAGE"][..],
-        &["ENHANCED", "ALPHA_TO_COVERAGE"][..],
-    ] {
+    for definitions in [&[][..], &["ALPHA_TO_COVERAGE"][..]] {
         let source = crate::shader_source::standalone(source, definitions);
         let module = naga::front::wgsl::parse_str(&source).unwrap();
         naga::valid::Validator::new(

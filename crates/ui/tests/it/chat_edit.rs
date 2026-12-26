@@ -194,6 +194,72 @@ fn sends_preserve_fifo_rate_limit_and_backpressure() {
 }
 
 #[test]
+fn each_unsent_message_is_decided_once_and_rejected_ones_are_dropped() {
+    let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(4, 1_000).unwrap()).unwrap();
+    for message in ["flying", "kept", "dropped"] {
+        queue.push(7, message, 0).unwrap();
+    }
+    assert_eq!(queue.undecided(1).unwrap().message.as_ref(), "kept");
+    queue.decide(1, true);
+    assert_eq!(queue.undecided(1).unwrap().message.as_ref(), "dropped");
+    queue.decide(2, false);
+    assert!(queue.undecided(1).is_none());
+    assert!(
+        queue.undecided(0).is_none(),
+        "a failed send is retried without another decision"
+    );
+    let pending: Vec<_> = queue.pending().iter().map(|r| r.sequence).collect();
+    assert_eq!(pending, [0, 1]);
+
+    queue.begin_session(8);
+    queue.push(8, "next session", 0).unwrap();
+    assert_eq!(queue.undecided(0).unwrap().sequence, 0);
+}
+
+/// Only messages that are sent use up the rate limit.
+#[test]
+fn rejected_messages_do_not_count_toward_the_rate_limit() {
+    let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(2, 1_000).unwrap()).unwrap();
+    for now in 0..8 {
+        let local = queue.push(7, "/local", now).unwrap();
+        queue.decide(local.sequence, false);
+    }
+    for message in ["first", "second"] {
+        let sent = queue.push(7, message, 8).unwrap();
+        queue.decide(sent.sequence, true);
+    }
+    assert_eq!(queue.push(7, "third", 9), Err(ChatSendError::RateLimited));
+}
+
+/// Editing around a suggestion keeps the mark; replacing all of the text drops it.
+#[test]
+fn an_accepted_suggestion_marks_the_text_until_none_is_left() {
+    let mut editor = ChatEditor::new(64).unwrap();
+    editor.insert("/save ").unwrap();
+    assert!(!editor.has_completion());
+    editor.insert_completion("world").unwrap();
+    editor.backspace();
+    editor.insert("x").unwrap();
+    assert!(editor.has_completion());
+    editor.move_home(true);
+    editor.insert("/save here").unwrap();
+    assert!(!editor.has_completion());
+    editor.insert_completion("!").unwrap();
+    editor.clear();
+    assert!(!editor.has_completion());
+}
+
+#[test]
+fn messages_server_ui_supplies_are_not_player_authored() {
+    let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(4, 1_000).unwrap()).unwrap();
+    assert!(queue.push(7, "typed", 0).unwrap().player_authored);
+    let supplied = queue.push_supplied(7, "supplied", 0).unwrap();
+    assert!(!supplied.player_authored);
+    let authored: Vec<_> = queue.pending().iter().map(|r| r.player_authored).collect();
+    assert_eq!(authored, [true, false]);
+}
+
+#[test]
 fn session_change_drops_old_unsent_messages_and_resets_sequence() {
     let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(4, 1_000).unwrap()).unwrap();
     queue.push(1, "old-a", 0).unwrap();
@@ -336,21 +402,21 @@ fn edit_keys_select_all_and_cut_follow_the_selection() {
 
     let mut editor = ChatEditor::new(MAX_CHAT_INPUT_BYTES).unwrap();
     editor.insert("iron ingot").unwrap();
-    assert!(editor.edit_key(KeyboardKey::Home, false, false));
-    assert!(editor.edit_key(KeyboardKey::ArrowRight, true, true));
+    assert!(editor.edit_key(KeyboardKey::Home, false, false, None));
+    assert!(editor.edit_key(KeyboardKey::ArrowRight, true, true, None));
     assert_eq!(editor.selected_text(), Some("iron "));
     assert_eq!(editor.cut_selection().as_deref(), Some("iron "));
     assert_eq!(editor.as_str(), "ingot");
     assert_eq!(editor.cut_selection(), None);
 
-    assert!(editor.edit_key(KeyboardKey::End, false, false));
-    assert!(editor.edit_key(KeyboardKey::ArrowLeft, true, false));
+    assert!(editor.edit_key(KeyboardKey::End, false, false, None));
+    assert!(editor.edit_key(KeyboardKey::ArrowLeft, true, false, None));
     assert_eq!(editor.selected_text(), Some("t"));
-    assert!(editor.edit_key(KeyboardKey::Delete, false, false));
+    assert!(editor.edit_key(KeyboardKey::Delete, false, false, None));
     assert_eq!(editor.as_str(), "ingo");
-    assert!(editor.edit_key(KeyboardKey::Backspace, false, true));
+    assert!(editor.edit_key(KeyboardKey::Backspace, false, true, None));
     assert_eq!(editor.as_str(), "");
-    assert!(!editor.edit_key(KeyboardKey::KeyA, false, true));
+    assert!(!editor.edit_key(KeyboardKey::KeyA, false, true, None));
 
     editor.insert("gold").unwrap();
     editor.select_all();

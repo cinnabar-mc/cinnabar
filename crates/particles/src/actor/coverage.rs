@@ -16,7 +16,8 @@ fn controller_locator_and_initialization_annotations_are_admitted() {
         effects[0]
             .initialization
             .unwrap()
-            .query_names()
+            .queries()
+            .map(|query| query.name.as_ref())
             .collect::<Vec<_>>(),
         ["variant"]
     );

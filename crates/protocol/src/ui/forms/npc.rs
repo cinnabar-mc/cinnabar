@@ -139,6 +139,53 @@ pub struct NpcActorDialogue<'a> {
     pub actions_json: Option<&'a str>,
 }
 
+/// How a dialogue places its NPC's portrait, from the `portrait_offsets` of the actor's synced
+/// `NPCData`: GUI units, degrees and a scale per axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NpcPortraitOffsets {
+    pub translate: [f32; 3],
+    pub rotate: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+impl Default for NpcPortraitOffsets {
+    fn default() -> Self {
+        Self {
+            translate: [0.0; 3],
+            rotate: [0.0; 3],
+            scale: [1.0; 3],
+        }
+    }
+}
+
+impl NpcPortraitOffsets {
+    /// Reads `npc_data`, keeping the default of anything absent or malformed as vanilla does.
+    #[must_use]
+    pub fn from_npc_data(npc_data: &str) -> Self {
+        let data: Value = serde_json::from_str(npc_data).unwrap_or_default();
+        let vector = |name: &str, default: [f32; 3]| -> [f32; 3] {
+            let value = &data["portrait_offsets"][name];
+            std::array::from_fn(|axis| {
+                let entry = match value {
+                    Value::Array(entries) => entries.get(axis),
+                    _ => value.get(["x", "y", "z"][axis]),
+                };
+                entry
+                    .and_then(Value::as_f64)
+                    .map(|number| number as f32)
+                    .filter(|number| number.is_finite())
+                    .unwrap_or(default[axis])
+            })
+        };
+        let default = Self::default();
+        Self {
+            translate: vector("translate", default.translate),
+            rotate: vector("rotate", default.rotate),
+            scale: vector("scale", default.scale),
+        }
+    }
+}
+
 impl FormRequestEvent {
     /// Chooses an opening NPC dialogue's source as the vanilla client does: with
     /// an empty scene name the name, text and action list all come from `actor`
@@ -376,6 +423,40 @@ mod tests {
         assert!(!parsed[0].is_url);
         assert!(parsed[1].is_url);
         assert!(!parsed[2].is_url);
+    }
+
+    #[test]
+    fn portrait_offsets_read_the_synced_npc_data() {
+        let data = r#"{"picker_offsets":{"scale":[1.7,1.7,1.7],"translate":[0,20,0]},
+            "portrait_offsets":{"scale":[1.75,1.75,1.75],"translate":[-7,50,0]},
+            "skin_list":[{"variant":0}]}"#;
+        assert_eq!(
+            NpcPortraitOffsets::from_npc_data(data),
+            NpcPortraitOffsets {
+                translate: [-7.0, 50.0, 0.0],
+                rotate: [0.0; 3],
+                scale: [1.75; 3],
+            }
+        );
+    }
+
+    #[test]
+    fn partial_portrait_offsets_keep_their_defaults() {
+        let data = r#"{"portrait_offsets":{"translate":[3],"rotate":{"y":45},"scale":"big"}}"#;
+        assert_eq!(
+            NpcPortraitOffsets::from_npc_data(data),
+            NpcPortraitOffsets {
+                translate: [3.0, 0.0, 0.0],
+                rotate: [0.0, 45.0, 0.0],
+                scale: [1.0; 3],
+            }
+        );
+        for data in ["", "[]", "{", "{}"] {
+            assert_eq!(
+                NpcPortraitOffsets::from_npc_data(data),
+                NpcPortraitOffsets::default()
+            );
+        }
     }
 
     #[test]

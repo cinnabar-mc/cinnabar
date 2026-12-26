@@ -455,8 +455,8 @@ fn hud_held_fallback_reuses_the_admitted_mesh() {
     let held = held_sprite();
     let sample = || {
         presentation
-            .hud_player_mesh([Some(held.clone()), Some(held.clone())], |_, mask, _, _| {
-                mask == [false; 2]
+            .hud_player_mesh([Some(held.clone()), Some(held.clone())], |_, kept, _, _| {
+                kept.hands == [false; 2]
             })
             .unwrap()
     };
@@ -628,14 +628,6 @@ fn resident_player_renderers_resolve_trimmed_base_and_pack_armor() {
             );
         }
     }
-}
-
-/// The presentation owner can be held by the application's shared Bevy resource.
-#[test]
-fn hud_model_cache_keeps_the_presentation_send_and_sync() {
-    /// Checks the resource boundary without constructing a thread or renderer.
-    fn resource<T: Send + Sync>() {}
-    resource::<UiPresentationRuntime>();
 }
 
 /// Hurt and fire overlays affect the actor while held-item materials keep their own colors.

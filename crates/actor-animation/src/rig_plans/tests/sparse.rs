@@ -125,14 +125,16 @@ fn alternate_geometry_bindings_are_shared_after_owner_root_binding() {
         ActorTickContext::default()
     });
     for state in store.rigs.values_mut() {
-        render::bind_attachable_roots(
+        render::bind_attachable_bones(
             state,
+            0,
+            &crate::attachable::binding::BoundBones::slot_only(Default::default()),
             crate::attachment::OwnerSkeleton::body(&[], &[], &["rightitem".into()]),
         );
     }
     let states: Vec<_> = store.rigs.values().collect();
-    let first = states[0].layer_skeletons[&0].as_ref().unwrap();
-    let second = states[1].layer_skeletons[&0].as_ref().unwrap();
+    let first = states[0].layer_models.skeletons[&0].as_ref().unwrap();
+    let second = states[1].layer_models.skeletons[&0].as_ref().unwrap();
     assert!(first.channels.shares_data(&second.channels));
 }
 

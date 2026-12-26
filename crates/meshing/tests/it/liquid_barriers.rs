@@ -105,7 +105,7 @@ fn fixture() -> &'static Fixture {
             .find(|record| record.name.as_ref() == "minecraft:ice")
             .unwrap();
         let sequential_id = ice.sequential_id;
-        // compile_pack owns the legacy fallback table. Its real ice hash and
+        // compile_pack owns the fallback table. The real ice hash and
         // canonical state must hit that table; invented hashes hide alpha bugs.
         *ice = assets::read_registry(include_bytes!(
             "../../../assets/data/block-registry-v1001.bin"

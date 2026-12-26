@@ -26,7 +26,9 @@ pub(super) struct SkinLayerSkeleton {
     pub(super) mesh: Option<render_model::ActorRigGeometry>,
     pub(super) bones: Vec<RuntimeBone>,
     pub(super) names: Vec<Box<str>>,
+    pub(super) biped: render_model::BipedBones,
     body_indices: Vec<Option<u32>>,
+    uses_body: bool,
     pub(super) rest: Arc<[BoneTransform]>,
 }
 
@@ -47,16 +49,13 @@ impl SkinLayerSkeleton {
     /// Composes one body's named animation endpoint on this persona skeleton.
     fn compose(
         &self,
-        body_names: &[Box<str>],
+        drivers: &[Option<usize>],
         local: &[LocalDelta],
     ) -> Option<Arc<[BoneTransform]>> {
-        let local = self
-            .names
+        let local = drivers
             .iter()
-            .map(|name| {
-                body_names
-                    .iter()
-                    .position(|driver| driver == name)
+            .map(|driver| {
+                driver
                     .and_then(|index| local.get(index).copied())
                     .unwrap_or_default()
             })
@@ -68,21 +67,33 @@ impl SkinLayerSkeleton {
 /// Resolves each animation image's own named geometry once per skin update.
 pub(super) fn parse(
     source: &SkinGeometrySource,
+    body: &Arc<assets::SkinGeometry>,
     body_names: &[Box<str>],
 ) -> Vec<SkinLayerSkeleton> {
     source
         .animations
         .iter()
         .filter_map(|image| {
-            let geometry = assets::parse_skin_geometry_layer(
-                &source.resource_patch,
-                &source.geometry_data,
-                image.kind.geometry_key(),
-            )
-            .ok()??;
+            let key = image.kind.geometry_key();
+            let name = assets::skin_geometry_layer_name(&source.resource_patch, key)?;
+            let uses_body = body.identifier.eq_ignore_ascii_case(&name);
+            let geometry = if uses_body {
+                Arc::clone(body)
+            } else {
+                Arc::new(
+                    assets::parse_skin_geometry_layer(
+                        &source.resource_patch,
+                        &source.geometry_data,
+                        key,
+                    )
+                    .ok()??,
+                )
+            };
             let (bones, names) = skeleton(&geometry.bones)?;
             let rest = compose_pose(&bones, &[])?.into();
             Some(SkinLayerSkeleton {
+                uses_body,
+                biped: render_model::BipedBones::new(&names),
                 body_indices: names
                     .iter()
                     .map(|name| {
@@ -94,7 +105,7 @@ pub(super) fn parse(
                     .collect(),
                 image: image.clone(),
                 mesh: render_model::skin_geometry(&geometry, render_model::DIAGNOSTIC_RIG_ID).ok(),
-                geometry: Arc::new(geometry),
+                geometry,
                 bones,
                 names,
                 rest,
@@ -155,15 +166,6 @@ pub(super) fn seed(
     }
 }
 
-/// Applies the pack's seven-frame-per-second scroll, or its evaluated blink state.
-fn uv_offset(image: &SkinAnimation, life_seconds: f32, blinking: f32) -> f32 {
-    if image.kind == SkinAnimationKind::Face && image.blinking {
-        blinking * 0.5
-    } else {
-        (life_seconds * 7.0).floor().rem_euclid(image.frames as f32) / image.frames as f32
-    }
-}
-
 /// Poses persona layers from the body's current and optional distinct previous local deltas.
 pub(super) fn evaluate(
     state: &ActorRigState,
@@ -185,10 +187,11 @@ pub(super) fn evaluate(
     skin.prepared
         .layers
         .iter()
-        .filter_map(|layer| {
-            let current = layer.compose(state.animated_skeleton().1, local)?;
+        .zip(&skin.layer_drivers)
+        .filter_map(|(layer, drivers)| {
+            let current = layer.compose(drivers, local)?;
             let previous = match previous {
-                Some(local) => layer.compose(state.animated_skeleton().1, local)?,
+                Some(local) => layer.compose(drivers, local)?,
                 None => Arc::clone(&current),
             };
             let (hidden_bones, uv_anim) = metadata(layer, evaluator, render, blinking);
@@ -219,6 +222,12 @@ fn metadata(
         .zip(&layer.body_indices)
         .enumerate()
         .filter_map(|(index, (name, body_index))| {
+            if layer.uses_body
+                && layer.image.kind == SkinAnimationKind::Face
+                && !matches!(name.as_ref(), "head" | "hat")
+            {
+                return Some(index as u32);
+            }
             if !evaluator.context.is_local_first_person && matches!(name.as_ref(), "head" | "hat") {
                 return None;
             }
@@ -234,13 +243,16 @@ fn metadata(
         hidden,
         [
             0.0,
-            uv_offset(
-                &layer.image,
+            layer.image.uv_offset(
                 evaluator.life_tick as f32 * ANIMATION_TICK_SECONDS,
                 blinking,
             ),
             1.0,
-            1.0,
+            if layer.uses_body {
+                1.0 / layer.image.frames as f32
+            } else {
+                1.0
+            },
         ],
     )
 }
@@ -254,7 +266,7 @@ pub(super) fn refresh<'s>(
     budget: &mut EvalBudget<'_>,
 ) -> Result<Cow<'s, [SkinRenderLayer]>, EvalError> {
     let Some(skin) = state.skin_skeleton() else {
-        return Ok(Cow::Borrowed(&state.skin_layers));
+        return Ok(Cow::Borrowed(&state.skin.layers));
     };
     let blinking = variables
         .get(
@@ -264,7 +276,7 @@ pub(super) fn refresh<'s>(
         )
         .unwrap_or(0.0);
     let mut refreshed: Option<Vec<SkinRenderLayer>> = None;
-    for (index, old) in state.skin_layers.iter().enumerate() {
+    for (index, old) in state.skin.layers.iter().enumerate() {
         let Some(layer) = skin.prepared.layers.iter().find(|layer| layer.poses(old)) else {
             continue;
         };
@@ -273,12 +285,12 @@ pub(super) fn refresh<'s>(
         }
         let (hidden_bones, uv_anim) = metadata(layer, evaluator, Some(render), blinking);
         if old.hidden_bones != hidden_bones || old.uv_anim != uv_anim {
-            let target = &mut refreshed.get_or_insert_with(|| state.skin_layers.clone())[index];
+            let target = &mut refreshed.get_or_insert_with(|| state.skin.layers.clone())[index];
             target.hidden_bones = hidden_bones;
             target.uv_anim = uv_anim;
         }
     }
-    Ok(refreshed.map_or(Cow::Borrowed(&state.skin_layers), Cow::Owned))
+    Ok(refreshed.map_or(Cow::Borrowed(&state.skin.layers), Cow::Owned))
 }
 
 /// Charges for both persona endpoints before composing the sampled body's pose pair.
@@ -342,10 +354,10 @@ mod tests {
             frames: 2,
             blinking: false,
         };
-        assert_eq!(uv_offset(&image, 1.0 / 7.0, 0.0), 0.5);
-        assert_eq!(uv_offset(&image, 2.0 / 7.0, 0.0), 0.0);
+        assert_eq!(image.uv_offset(1.0 / 7.0, 0.0), 0.5);
+        assert_eq!(image.uv_offset(2.0 / 7.0, 0.0), 0.0);
         image.blinking = true;
-        assert_eq!(uv_offset(&image, 0.0, 1.0), 0.5);
-        assert_eq!(uv_offset(&image, 1.0 / 7.0, 0.0), 0.0);
+        assert_eq!(image.uv_offset(0.0, 1.0), 0.5);
+        assert_eq!(image.uv_offset(1.0 / 7.0, 0.0), 0.0);
     }
 }

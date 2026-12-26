@@ -31,6 +31,7 @@ fn submission(runtime_id: u64, layer: u8, write_color: bool) -> ActorRigSubmissi
             reset_generation: 0,
         },
         world_from_actor: [[0.0; 4]; 3],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: render_model::ActorRigRoute::Compiled,
         tint: 0,

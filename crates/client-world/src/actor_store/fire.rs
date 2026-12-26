@@ -1,10 +1,8 @@
 //! Records the actor tick of each fire-state transition.
 
 use super::{ActorSnapshot, ActorStatus};
+use actor_animation::FIRE_FADE_TICKS;
 use protocol_ids::ActorFlag;
-
-/// Vanilla fire-state retention and default on-fire color ramp/fade duration.
-pub const FIRE_FADE_TICKS: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct FireAnimation {
@@ -72,5 +70,35 @@ mod tests {
         assert_eq!(fire.elapsed(25), None);
         fire.observe(true, 26);
         assert_eq!(fire.elapsed(27), Some(1));
+    }
+
+    #[test]
+    fn a_burning_thrown_trident_has_no_fire_tint() {
+        use super::super::{ActorStore, tests::spawn};
+        use actor_animation::AnimatedActor;
+        use protocol::{ActorEvent, ActorKind, ActorMetadata, ActorMetadataValue};
+
+        for (identifier, tinted) in [
+            ("minecraft:thrown_trident", false),
+            ("minecraft:arrow", true),
+        ] {
+            let ActorEvent::Spawn(mut actor) = spawn(2, 2) else {
+                unreachable!()
+            };
+            actor.kind = ActorKind::Entity {
+                identifier: identifier.into(),
+            };
+            actor.metadata = [ActorMetadata {
+                key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                value: ActorMetadataValue::Flags(1 << ActorFlag::OnFire.wire_value()),
+            }]
+            .into();
+            let mut store = ActorStore::new(1, 0);
+            store.apply(1, 1, ActorEvent::Spawn(actor));
+            let actor = store.actors.get_mut(&2).unwrap();
+            actor.status.age_ticks += FIRE_FADE_TICKS;
+            assert!(actor.is_on_fire());
+            assert_eq!(actor.shows_fire(), tinted, "{identifier}");
+        }
     }
 }

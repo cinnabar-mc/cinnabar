@@ -285,11 +285,11 @@ struct QueuedInboundSession {
 
 struct FailingSendSession;
 
-struct TraceOrderingFailSession {
+struct TransferFailSession {
     calls: Arc<Mutex<Vec<&'static str>>>,
 }
 
-impl NetworkSession for TraceOrderingFailSession {
+impl NetworkSession for TransferFailSession {
     type Error = &'static str;
     type Outbound = PacketOutbound<&'static str>;
 
@@ -313,14 +313,6 @@ impl NetworkSession for TraceOrderingFailSession {
 
     fn decode_error_count(&self) -> u64 {
         0
-    }
-
-    fn begin_packet_id_trace(&mut self) {
-        self.calls.lock().unwrap().push("begin");
-    }
-
-    fn cancel_packet_id_trace(&mut self) {
-        self.calls.lock().unwrap().push("cancel");
     }
 
     fn arm_blob_cache_reset_for_fast_transfer(&mut self) {

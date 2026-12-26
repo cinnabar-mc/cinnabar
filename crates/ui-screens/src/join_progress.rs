@@ -11,12 +11,16 @@ const WORLD_SCREEN: &str = "progress.world_loading_progress_screen";
 /// Vanilla's Realm join progress screen.
 const REALM_SCREEN: &str = "progress.realms_stories_loading_progress_screen";
 
-/// Binds `join`'s title, message, bar and cancel button; returns the screen to open.
-pub(super) fn bind(
-    join: &JoinProgress,
-    data: &mut DataSource,
-    translate: Translate<'_>,
-) -> &'static str {
+/// The screen `join` opens.
+pub(super) fn screen(join: &JoinProgress) -> &'static str {
+    match join.kind {
+        JoinKind::Realm => REALM_SCREEN,
+        JoinKind::External | JoinKind::Local => WORLD_SCREEN,
+    }
+}
+
+/// Binds `join`'s title, message, bar and cancel button.
+pub(super) fn bind(join: &JoinProgress, data: &mut DataSource, translate: Translate<'_>) {
     let tr = |key: &str, fallback: &str| translated(translate, key, fallback);
     let shown = shown(join, &tr);
     data.set_global("#title_text", text(shown.title));
@@ -33,10 +37,6 @@ pub(super) fn bind(
         flags(data, &["#cancel_visible"]);
         data.set_global("#cancel_button_text", text(tr("gui.cancel", "Cancel")));
     }
-    match join.kind {
-        JoinKind::Realm => REALM_SCREEN,
-        JoinKind::External | JoinKind::Local => WORLD_SCREEN,
-    }
 }
 
 #[cfg(test)]
@@ -50,7 +50,6 @@ mod tests {
         let connecting = JoinProgress::new(JoinKind::External);
         let mut realm = JoinProgress::new(JoinKind::Realm);
         realm.observe(Some(JoinStage::Realm));
-        let screen = |join: &JoinProgress| bind(join, &mut DataSource::new(), &|_| None);
         assert_eq!(screen(&realm), REALM_SCREEN);
         assert_eq!(screen(&connecting), WORLD_SCREEN);
     }

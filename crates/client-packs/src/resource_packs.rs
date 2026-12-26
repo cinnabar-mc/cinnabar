@@ -380,9 +380,14 @@ pub fn compile_application(
                             })
                     };
                     if let (Some(compiled), Some((_, base))) =
-                        (overlay.as_deref(), BASE_MATERIAL_KEYS.get())
+                        (overlay.as_ref(), BASE_MATERIAL_KEYS.get())
                     {
-                        super::item_icons::vanilla_blocks::append(base, compiled, &mut block_icons);
+                        use super::item_icons::vanilla_blocks;
+                        vanilla_blocks::append(base, compiled, &mut block_icons);
+                        let first = base.visual_count() as u32;
+                        let ids = first..first + compiled.overlay.visuals.len() as u32;
+                        let world = session_runtime_assets(base, Some(&ids), Some(compiled));
+                        vanilla_blocks::append_thumbnails(&world, &mut block_icons);
                     }
                     block_icons
                 },

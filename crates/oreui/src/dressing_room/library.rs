@@ -233,9 +233,17 @@ pub(super) fn collection(
                 .filter(|(_, entry)| entry.imported == imported)
             {
                 let cell = cell(left, y, cell_width, cell_height, gap, columns, slot);
-                if cell[1] < viewport[3] && cell[3] > viewport[1] {
-                    preview.visible_capes.push(index);
+                slot += 1;
+                if scrolled_off(
+                    canvas,
+                    view,
+                    cell,
+                    viewport,
+                    Action::SelectCape(Some(index)),
+                )? {
+                    continue;
                 }
+                preview.visible_capes.push(index);
                 card(
                     canvas,
                     view,
@@ -246,7 +254,6 @@ pub(super) fn collection(
                     view.dressing_room.selected_cape == Some(index),
                     Action::SelectCape(Some(index)),
                 )?;
-                slot += 1;
             }
         } else {
             for (index, entry) in view
@@ -257,9 +264,11 @@ pub(super) fn collection(
                 .filter(|(_, entry)| entry.imported == imported)
             {
                 let cell = cell(left, y, cell_width, cell_height, gap, columns, slot);
-                if cell[1] < viewport[3] && cell[3] > viewport[1] {
-                    preview.visible_skins.push(index);
+                slot += 1;
+                if scrolled_off(canvas, view, cell, viewport, Action::Select(index))? {
+                    continue;
                 }
+                preview.visible_skins.push(index);
                 card(
                     canvas,
                     view,
@@ -274,7 +283,6 @@ pub(super) fn collection(
                     view.dressing_room.selected == Some(index),
                     Action::Select(index),
                 )?;
-                slot += 1;
             }
         }
         y += slot.div_ceil(columns) as f32 * (cell_height + gap) + canvas.r(2.4);
@@ -295,6 +303,21 @@ fn cell(
     let x = left + (width + gap) * (slot % columns) as f32;
     let y = top + (height + gap) * (slot / columns) as f32;
     [x, y, x + width, y + height]
+}
+
+/// Whether a card is outside the viewport; it then only keeps its focus target, so keys reveal it.
+fn scrolled_off(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    b: Bounds,
+    viewport: Bounds,
+    action: Action,
+) -> Result<bool, PaintError> {
+    let outside = b[1] >= viewport[3] || b[3] <= viewport[1];
+    if outside && enabled(view) {
+        canvas.focus_target(command(action), b)?;
+    }
+    Ok(outside)
 }
 
 fn empty(

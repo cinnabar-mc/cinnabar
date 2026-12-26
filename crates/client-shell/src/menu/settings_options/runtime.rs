@@ -131,6 +131,7 @@ impl MenuRuntime {
             self.message = Some(format!("Could not save settings: {error}"));
         }
         if self.preferences.settings_dirty
+            && !self.preferences.transfer.saving()
             && self
                 .preferences
                 .settings_retry_at
@@ -170,6 +171,7 @@ impl MenuRuntime {
 
     /// Flushes even edits made after the last frame, waiting only during orderly shutdown.
     pub(in crate::menu) fn flush_user_settings(&mut self) -> std::io::Result<()> {
+        self.finish_settings_import();
         if self.preferences.settings_dirty {
             self.queue_user_settings()?;
         }

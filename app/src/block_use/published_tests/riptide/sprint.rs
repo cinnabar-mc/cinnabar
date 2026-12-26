@@ -79,7 +79,7 @@ fn release_ticks(
     );
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     #[cfg(feature = "acceptance")]
-    world.insert_resource(AcceptanceRun::new(None, None, false, false));
+    world.insert_resource(AcceptanceRun::new(None, None, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<AcceptanceRun>();
     world.init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>();

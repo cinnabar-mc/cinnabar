@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::{presentation::forms::scene_policy::MenuScene, scene_stack::SceneHost};
-use developer_control::{protocol::Condition, server::Reply};
+use developer_control::{input::bedrock_forward, protocol::Condition, server::Reply};
 use serde_json::{Value, json};
 
 use super::{camera::ScriptedCamera, capture::Recording};
@@ -486,7 +486,15 @@ pub(super) fn snapshot(world: &World) -> Value {
             "blindness": vision.blindness, "darkness": vision.darkness})
         })
         .unwrap_or(Value::Null);
+    snapshot["aim_forward"] = json!(view.map(aim_forward));
     snapshot
+}
+
+/// Unit forward vector of the angles `rotation` reports. Picks instead follow the look vector
+/// quantized by the game's sine table.
+fn aim_forward(view: &LocalViewPose) -> [f32; 3] {
+    let [yaw, pitch] = super::input::view_angles(view);
+    bedrock_forward(yaw, pitch)
 }
 
 /// The HUD text a scripted test reads: the latest title and subtitle, and the
@@ -613,6 +621,26 @@ mod frame_stats_tests {
                     .samples[RuntimeStage::WorldPoll as usize]
                     .count,
                 1
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod aim_forward_tests {
+    use super::{LocalViewPose, aim_forward};
+    use bevy::prelude::Vec3;
+    use session_world::bedrock_camera_rotation;
+
+    /// Checked against the camera rotation, so a flipped yaw or pitch sign fails.
+    #[test]
+    fn aim_forward_points_where_the_view_faces() {
+        for (yaw, pitch) in [(0.0, 0.0), (90.0, 60.0), (215.0, -60.0)] {
+            let view = LocalViewPose::new(Vec3::ZERO, bedrock_camera_rotation(yaw, pitch));
+            let forward = Vec3::from_array(aim_forward(&view));
+            assert!(
+                forward.abs_diff_eq(view.rotation() * Vec3::NEG_Z, 1e-5),
+                "{yaw} {pitch}: {forward}"
             );
         }
     }

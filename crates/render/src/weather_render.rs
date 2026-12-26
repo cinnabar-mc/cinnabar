@@ -346,7 +346,7 @@ impl FromWorld for WeatherPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct WeatherPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
 }
 
 impl Specializer<RenderPipeline> for WeatherPipelineSpecializer {
@@ -361,11 +361,7 @@ impl Specializer<RenderPipeline> for WeatherPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -458,7 +454,7 @@ fn queue_weather(
         return;
     }
     let draw_function = draw_functions.read().id::<DrawWeatherCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         if pack.replaces(view_entity, |drawn| drawn.weather) {
             continue;
         }
@@ -469,7 +465,7 @@ fn queue_weather(
             &pipeline_cache,
             WeatherPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
             },
         ) else {
             continue;
@@ -552,7 +548,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for WeatherPipeline {
             cache,
             WeatherPipelineKey {
                 msaa: view.msaa,
-                hdr: view.hdr,
+                format: view.format,
             },
         )?);
         Ok(())

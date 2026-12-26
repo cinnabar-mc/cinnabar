@@ -391,7 +391,7 @@ impl FromWorld for AtmospherePipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct AtmospherePipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     stars: bool,
     skybox: bool,
     /// The stock sky also writes its opaque alpha, so it can stand in for the scene clear.
@@ -424,11 +424,7 @@ impl Specializer<RenderPipeline> for AtmospherePipelineSpecializer {
         let target = descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap();
-        target.format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        target.format = key.format;
         target.blend = if key.stars {
             Some(native_star_blend())
         } else if key.skybox {
@@ -470,7 +466,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for AtmospherePipeline {
                 cache,
                 AtmospherePipelineKey {
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                     stars,
                     skybox,
                     opaque_alpha,
@@ -576,7 +572,7 @@ const SKY_VARIANTS: [(bool, bool, bool); 4] = [
 fn queue_atmosphere(
     pipeline_cache: Res<PipelineCache>,
     mut pipeline: ResMut<AtmospherePipeline>,
-    views: Query<(&bevy::render::camera::ExtractedCamera, &Msaa)>,
+    views: Query<(&bevy::render::view::ExtractedView, &Msaa)>,
     mut gpu: ResMut<AtmosphereGpu>,
 ) {
     gpu.pipelines.clear();
@@ -584,7 +580,7 @@ fn queue_atmosphere(
         for (stars, skybox, opaque_alpha) in SKY_VARIANTS {
             let key = AtmospherePipelineKey {
                 msaa: *msaa,
-                hdr: view.hdr,
+                format: view.target_format,
                 stars,
                 skybox,
                 opaque_alpha,

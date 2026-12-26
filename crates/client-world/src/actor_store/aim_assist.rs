@@ -42,7 +42,7 @@ impl ActorStore {
                 );
                 match traits {
                     EntityInteractionTraits::Unresolved => custom
-                        .get(identifier)
+                        .get(&*interactions::factory_identifier(identifier))
                         .map_or(EntityInteractionTraits::Unresolved, |fact| {
                             fact.interactions
                         }),

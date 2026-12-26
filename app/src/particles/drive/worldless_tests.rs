@@ -27,3 +27,27 @@ fn a_frame_without_a_world_drops_queued_level_sounds() {
             .is_empty()
     );
 }
+
+/// Actors can pass effects in the frame that first presents their session or dimension, before
+/// the drive notices the change.
+#[test]
+fn a_new_identity_keeps_the_clip_effects_its_own_actors_queued() {
+    let span = |session_id, dimension| ActorClipEffects {
+        actor: actor_animation::ActorLifetimeId {
+            session_id,
+            dimension,
+            runtime_id: 1,
+            spawn_revision: 0,
+        },
+        entity: "test:gun".into(),
+        animation: "animation.fire".into(),
+        after: -1.0,
+        until: 0.05,
+    };
+    let mut inbox = ParticleInbox {
+        clip_effects: vec![span(1, 0), span(2, 1), span(2, 0)],
+        ..ParticleInbox::default()
+    };
+    inbox.retain_identity((2, 0));
+    assert_eq!(inbox.clip_effects, [span(2, 0)]);
+}

@@ -280,16 +280,19 @@ fn hover_disabled_controls_never_hover() {
     assert!(!screen.visible("h"));
 }
 
-// X10: prevent_touch_input ignores touch hover.
+// X10: prevent_touch_input keeps touches off the world, not off the control itself.
 #[test]
-fn prevent_touch_input_ignores_touch() {
+fn prevent_touch_input_controls_still_take_touches() {
     let mut screen = Screen::new(page(vec![ctrl(
         "b",
         "button",
-        json!({ "size": [40, 20], "prevent_touch_input": true }),
+        json!({ "size": [40, 20], "prevent_touch_input": true, "button_mappings": [
+            { "from_button_id": "button.menu_select", "to_button_id": "button.test", "mapping_type": "pressed" }
+        ]}),
         vec![],
     )]));
     let regions = screen.regions();
+    let key = regions[0].key.clone();
     let touch = PointerInput {
         point: Some([5.0, 5.0]),
         held: false,
@@ -297,7 +300,21 @@ fn prevent_touch_input_ignores_touch() {
         now: 0.0,
     };
     screen.dispatcher.pointer(&regions, &mut screen.view, touch);
-    assert_eq!(screen.view.hovered, None);
+    assert_eq!(screen.view.hovered.as_ref(), Some(&key));
+    let tapped = [true, false].map(|down| {
+        let edge = screen.press_in(
+            "button.menu_select",
+            down,
+            [5.0, 5.0],
+            0.0,
+            InputMode::Touch,
+        );
+        edge.events.iter().any(|event| {
+            matches!(event, ScreenEvent::Button(button)
+                if button.id == "button.test" && button.interacted)
+        })
+    });
+    assert_eq!(tapped, [false, true]);
 }
 
 // X1: a modal panel keeps global mappings outside it from firing.

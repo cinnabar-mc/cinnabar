@@ -12,11 +12,12 @@ fn frame(transitions: &mut Transitions, view: &MenuView, seconds: f64) -> Vec<ui
     let mut canvas = Canvas::new(&mut nodes, &mut next, &mut layouts, &font, metrics, 0, None);
     canvas.seconds = seconds;
     canvas.transitions = Some(transitions);
-    join(&mut canvas, view, [1280.0, 720.0], &|_| None).unwrap();
+    let size = [1280.0, 720.0];
+    join(&mut canvas, view, size, &|_| None).unwrap();
     drop(canvas);
     transitions
         .effects
-        .finish(&mut nodes, &mut next, &|| seconds, [1280.0, 720.0])
+        .finish(&mut nodes, &mut next, &|| seconds, size, ui::SafeArea::ZERO)
         .unwrap();
     transitions.end_frame();
     nodes

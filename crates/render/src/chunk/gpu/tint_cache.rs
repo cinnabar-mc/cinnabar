@@ -1,22 +1,11 @@
-//! Per-quad cache of the blended biome tint of one-block tinted cube faces.
-//!
-//! In a mixed biome record every tinted cube face is meshed one block wide, and the vertex stage
-//! evaluates the 27-sample lattice blend for that block. Without a cache it repeats that blend in
-//! all four vertices of every such face in every frame, which dominates opaque terrain cost.
-//!
-//! A compute pass bakes entry `quad` of the cache, with the same shader code the vertex stage
-//! would run, for the quads of every allocation uploaded since the last bake: the gamma RGB bits
-//! and 1 in `w` when the face takes the blend, zero otherwise. Cached vertex programs read the
-//! cache and draw a zero entry untinted, so they are selected only while a complete cache is
-//! bound ([`TintCacheState::covers`]); every other frame takes the uncached program, which
-//! computes the blend itself. An allocation whose bake cannot run has its entries cleared
-//! instead, so a reused quad slot never shows its previous occupant's tint. Replacing the cache,
-//! or any buffer the blend reads besides the arena streams uploaded with each allocation,
-//! rebakes every resident allocation. Every cache allocation is optional: without one, the
-//! opaque group binds a view whose single entry is never valid and draws take the uncached
-//! program.
+//! Cube lighting and opaque model draws share a geometry arena, with one tint per two-word
+//! record. Each upload owes both ranges. Until every bake completes against the current
+//! tables, vertices use the original blend. Cache allocation and binding failures are optional.
 
 use super::tint_bake_plan::{self as plan, ENTRY_BYTES, Job};
+use crate::chunk::{
+    GEOMETRY_STREAM_WORD_BYTES, PACKED_MODEL_DRAW_REF_BYTES, PACKED_QUAD_LIGHTING_BYTES,
+};
 use crate::queue_writes::ProfiledQueue as _;
 use bevy::{
     prelude::{Entity, FromWorld, Res, ResMut, Resource, World},
@@ -33,7 +22,15 @@ use bevy::{
 use render_scene::chunk::biome_tints::ChunkBiomeTintResourceIdentity;
 use std::collections::HashMap;
 
-/// Shader definition that enables cache reads in cube vertex programs.
+const SLOT_WORDS: u32 = (PACKED_QUAD_LIGHTING_BYTES / GEOMETRY_STREAM_WORD_BYTES) as u32;
+const _: () = assert!(PACKED_QUAD_LIGHTING_BYTES == PACKED_MODEL_DRAW_REF_BYTES);
+
+/// Counts the complete lighting or draw records in the shared geometry buffer.
+pub(in crate::chunk) fn slots(words: usize) -> usize {
+    words / SLOT_WORDS as usize
+}
+
+/// Shader definition that enables cache reads in opaque vertex programs.
 pub(in crate::chunk) const SHADER_DEF: &str = "TERRAIN_TINT_CACHE";
 
 // Without a cache, the opaque group binds the first entry's bytes of the biome buffer, which
@@ -85,6 +82,7 @@ pub(in crate::chunk) fn layout_entry() -> BindGroupLayoutEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chunk) struct TintInputs {
     pub(in crate::chunk) materials: BufferId,
+    pub(in crate::chunk) templates: BufferId,
     pub(in crate::chunk) biome_tints: BufferId,
     pub(in crate::chunk) biome_tint_table: ChunkBiomeTintResourceIdentity,
 }
@@ -100,7 +98,7 @@ struct TintCache {
     job_capacity: u32,
     /// Group 0 of the bake over the tables it reads, by their identities; rebuilt only when
     /// one of them is replaced.
-    source_group: Option<([BufferId; 6], BindGroup)>,
+    source_group: Option<([BufferId; 8], BindGroup)>,
     /// Group 1 over `jobs` and the cache; rebuilt only when the job buffer grows.
     output_group: Option<BindGroup>,
 }
@@ -114,23 +112,41 @@ pub(in crate::chunk) struct BakeSources<'a> {
     pub(in crate::chunk) materials: &'a Buffer,
     pub(in crate::chunk) biome_records: &'a Buffer,
     pub(in crate::chunk) biome_tints: &'a Buffer,
+    pub(in crate::chunk) templates: &'a Buffer,
+    pub(in crate::chunk) geometry: &'a Buffer,
     pub(in crate::chunk) query_tables: &'a Buffer,
 }
 
 impl BakeSources<'_> {
-    fn storage(&self) -> [&Buffer; 5] {
+    fn storage(&self) -> [&Buffer; 7] {
         [
             self.quads,
             self.origins,
             self.materials,
             self.biome_records,
             self.biome_tints,
+            self.templates,
+            self.geometry,
         ]
     }
 
-    fn ids(&self) -> [BufferId; 6] {
-        let [a, b, c, d, e] = self.storage().map(Buffer::id);
-        [a, b, c, d, e, self.query_tables.id()]
+    fn ids(&self) -> [BufferId; 8] {
+        let [a, b, c, d, e, f, g] = self.storage().map(Buffer::id);
+        [a, b, c, d, e, f, g, self.query_tables.id()]
+    }
+}
+
+/// Each stream can span multiple batches independently of its sibling.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Target {
+    entity: Entity,
+    model: bool,
+}
+
+impl Target {
+    /// Both cache ranges of this allocation, in dispatch order.
+    fn streams(entity: Entity) -> [Self; 2] {
+        [false, true].map(|model| Self { entity, model })
     }
 }
 
@@ -142,7 +158,7 @@ pub(in crate::chunk) struct TintCacheState {
     failed: Option<(usize, TintInputs)>,
     /// Allocations owed a bake: how many of their quads earlier frames already baked, and whether
     /// the entries still waiting were already cleared.
-    pending: HashMap<Entity, Owed>,
+    pending: HashMap<Target, Owed>,
     bake_all: bool,
     /// Jobs the last bake owed beyond the job buffer, which the next preparation grows toward.
     wanted_jobs: usize,
@@ -166,17 +182,19 @@ struct Batch {
     jobs: Vec<Job>,
     waiting: Vec<Job>,
     deferred: usize,
-    progress: Vec<(Entity, Option<u32>)>,
+    progress: Vec<(Target, Option<u32>)>,
 }
 
 impl TintCacheState {
-    /// Records that `entity`'s allocation was uploaded and must be baked from its first quad.
-    pub(in crate::chunk) fn queue_bake(&mut self, entity: Entity, quads: &std::ops::Range<u32>) {
+    /// Replaces pending work for both streams, including a model-only upload.
+    pub(in crate::chunk) fn queue_bake(&mut self, entity: Entity, cubes: bool, models: bool) {
         if self.cache.is_some() && !self.bake_all {
-            if quads.is_empty() {
-                self.pending.remove(&entity);
-            } else {
-                self.pending.insert(entity, Owed::default());
+            for (target, present) in Target::streams(entity).into_iter().zip([cubes, models]) {
+                if present {
+                    self.pending.insert(target, Owed::default());
+                } else {
+                    self.pending.remove(&target);
+                }
             }
         }
     }
@@ -413,7 +431,7 @@ impl TintCacheState {
     }
 
     /// Plans this frame's bake within `limit` workgroups per axis. Allocations that departed,
-    /// hold no cube quads or lie beyond the cache are dropped from the queue now; the others bake
+    /// hold no quads or lie beyond the cache are dropped from the queue now; the others bake
     /// in queue order up to what one dispatch reaches, and the rest wait with cleared entries.
     fn plan_batch(
         &mut self,
@@ -430,15 +448,23 @@ impl TintCacheState {
         if std::mem::take(&mut self.bake_all) {
             self.pending = allocations
                 .keys()
-                .map(|&entity| (entity, Owed::default()))
+                .flat_map(|&entity| Target::streams(entity))
+                .map(|target| (target, Owed::default()))
                 .collect();
         }
         plan_owed(
             &mut self.pending,
-            |entity| {
-                allocations
-                    .get(&entity)
-                    .map(|resident| (resident.gpu.quad_range.clone(), resident.gpu.metadata_index))
+            |target| {
+                let allocation = &allocations.get(&target.entity)?.gpu;
+                let range = if target.model {
+                    allocation.model_draw_range.as_ref()?
+                } else {
+                    allocation.cube_lighting_range.as_ref()?
+                };
+                Some((
+                    range.start / SLOT_WORDS..range.end / SLOT_WORDS,
+                    allocation.metadata_index,
+                ))
             },
             entries,
             limit,
@@ -476,13 +502,13 @@ impl TintCacheState {
 /// `max_jobs` pieces from the quads earlier frames already baked, and the remainder waits. A
 /// remainder is listed for clearing only the first time it waits after an upload.
 fn plan_owed(
-    pending: &mut HashMap<Entity, Owed>,
-    resident: impl Fn(Entity) -> Option<(std::ops::Range<u32>, u32)>,
+    pending: &mut HashMap<Target, Owed>,
+    resident: impl Fn(Target) -> Option<(std::ops::Range<u32>, u32)>,
     entries: u64,
     limit: u32,
     max_jobs: usize,
 ) -> Batch {
-    let remaining = |entity: Entity, done: u32| {
+    let remaining = |entity: Target, done: u32| {
         resident(entity).and_then(|(quads, metadata)| {
             plan::job(
                 quads.start.saturating_add(done)..quads.end,
@@ -499,9 +525,10 @@ fn plan_owed(
     owed.sort_unstable();
     let mut batch = Batch::default();
     for (entity, done) in owed {
-        let Some(job) = remaining(entity, done) else {
+        let Some(mut job) = remaining(entity, done) else {
             continue;
         };
+        job[3] = u32::from(entity.model);
         let mut baked = 0;
         let entry = pending.get_mut(&entity).expect("retained above");
         let mut waits = false;

@@ -142,8 +142,10 @@ fn server_lang(runtime: &mut UiRuntime, entries: &str) {
 }
 
 /// A translated chat row is expanded once localized, as vanilla localizes it before expanding.
+/// Mods still see the kind it arrived with.
 #[test]
 fn translated_chat_expands_the_localized_line() {
+    let mut offered = Vec::new();
     let mut player_runtime = player_state::PlayerState::new(1);
     let mut runtime = UiRuntime::new(1);
     server_lang(
@@ -156,9 +158,26 @@ fn translated_chat_expands_the_localized_line() {
     }
     for (sequence, event) in (1..).zip([hint, text(protocol::TextKind::Translation, "plain")]) {
         runtime
-            .apply(&mut player_runtime, envelope(1, sequence, event))
+            .apply_with_chat(
+                &mut player_runtime,
+                envelope(1, sequence, event),
+                Some(&mut |kind, _, line| {
+                    offered.push((kind, line.to_owned()));
+                    crate::ui_runtime::event_apply::ChatDecision::Keep
+                }),
+            )
             .unwrap();
     }
+    assert_eq!(
+        offered,
+        [
+            (
+                ui::ChatMessageKind::Translation,
+                "Press Space to fly".to_owned()
+            ),
+            (ui::ChatMessageKind::Translation, "No hint".to_owned()),
+        ]
+    );
     let rows: Vec<_> = runtime
         .chat()
         .messages()

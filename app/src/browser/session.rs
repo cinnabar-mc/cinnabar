@@ -93,6 +93,8 @@ impl Host {
         let mut preparation = self.preparation.clone();
         preparation.session_generation = SessionGeneration::new(generation);
         let memory_tier = protocol::login_memory_tier(preparation.physical_memory_bytes);
+        let device_view_distance_chunks =
+            ui::device_view_distance_chunks(preparation.physical_memory_bytes);
         let skin = self.skin.clone();
         let identity = self.identity;
         let (network, work) = client_session::prepare_network(
@@ -100,6 +102,7 @@ impl Host {
             move |cancelled| async move {
                 let settings = protocol::LoginSettings {
                     memory_tier,
+                    device_view_distance_chunks,
                     ..Default::default()
                 };
                 protocol::LoginSequence::connect_web_prepared(
@@ -111,7 +114,7 @@ impl Host {
                         skin: Some(skin),
                         settings: &settings,
                         tap: None,
-                        target: Some(bridge::ConnectTarget::RakNet(address)),
+                        target: Some(bridge::ConnectTarget::Server(address)),
                     },
                     join,
                     packs,

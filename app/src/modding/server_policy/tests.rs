@@ -161,7 +161,7 @@ fn ingress_app() -> (App, u64) {
         .init_resource::<packet_render::Drawing>()
         .init_resource::<ButtonInput<KeyCode>>()
         .insert_resource(client_shell::ui_resources::UiPresentationResource(
-            UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
+            Box::new(UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap()),
         ))
         .add_systems(
             Update,

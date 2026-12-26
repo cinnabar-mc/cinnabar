@@ -22,6 +22,8 @@ struct Vertex {
 
 impl super::UiPresentationRuntime {
     pub(super) fn set_item_viewmodels(&mut self, main: Option<IconRef>, offhand: Option<IconRef>) {
+        let [main, offhand] =
+            [main, offhand].map(|icon| icon.map(|icon| self.images.session_icons.world_icon(icon)));
         if self.hands.held_viewmodel_source == main
             && self.hands.offhand_viewmodel_source == offhand
         {

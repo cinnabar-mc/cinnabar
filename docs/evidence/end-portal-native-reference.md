@@ -18,4 +18,4 @@ The user accepts the rendered frames and End portal surface on macOS/Metal.
 
 The installed native material is a near-version witness. Identical-version
 pixel and color-space acceptance remains incomplete. The End dimension's sky,
-dragon, crystals, healing beams and effects are separate open work in `plan.md`.
+dragon, crystals, healing beams and effects are separate open work in [the rendering ledger](gates/rendering.toml).

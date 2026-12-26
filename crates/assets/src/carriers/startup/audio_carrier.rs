@@ -1,6 +1,6 @@
 //! Optional pinned sound-definition carrier loading.
 //!
-//! Per the VPA-017 owner decision this carrier binds optionally: absence
+//! By owner decision this carrier binds optionally: absence
 //! selects a bounded empty-catalog fallback with a one-time startup notice,
 //! while a present-but-oversized, malformed, or stale-provenance carrier is a
 //! fatal, actionable error naming the exact path and rebuild command. It is
@@ -55,7 +55,7 @@ pub fn audio_assets_missing_notice(path: &Path) -> String {
         format!("Build the carrier at that exact custom location with `{rebuild_command}`.")
     };
     format!(
-        "optional vanilla sound-definition carrier was not found at {}; named PlaySound lookups count as unresolved skips until it exists. {recovery}",
+        "optional vanilla sound-definition carrier was not found at {}; vanilla sounds stay silent until it exists. {recovery}",
         path.display()
     )
 }
@@ -63,14 +63,10 @@ pub fn audio_assets_missing_notice(path: &Path) -> String {
 #[derive(Debug)]
 pub struct LoadedAudioAssets {
     runtime: Arc<RuntimeAudioCatalog>,
-    identity: [u8; 32],
     selected_path: PathBuf,
 }
 
 impl LoadedAudioAssets {
-    pub const fn identity(&self) -> [u8; 32] {
-        self.identity
-    }
     #[must_use]
     pub fn runtime(&self) -> &Arc<RuntimeAudioCatalog> {
         &self.runtime
@@ -169,7 +165,6 @@ pub fn load_audio_assets(
         });
     }
     Ok(Some(LoadedAudioAssets {
-        identity: runtime.carrier_sha256(),
         runtime: Arc::new(runtime),
         selected_path: path,
     }))

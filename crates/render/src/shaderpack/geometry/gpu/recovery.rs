@@ -10,7 +10,6 @@ impl ShaderpackGeometry {
         self.shadows.clear();
         self.residency.invalidate_contents(std::iter::empty());
         self.inputs = None;
-        self.complete_radius = None;
         self.budget_horizon = None;
         self.retry_eye = None;
     }

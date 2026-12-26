@@ -6,7 +6,9 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use crate::{AdmissionError, PackDependencies, ValidatedPack, ValidatedPackStack};
+use crate::{
+    AdmissionError, PackDependencies, ValidatedPack, ValidatedPackStack, parser::MANIFEST_NAMES,
+};
 
 /// A read-only merged namespace over one session's admitted packs.
 #[derive(Clone, Debug)]
@@ -167,6 +169,15 @@ impl<'a> PackLayer<'a> {
             dependencies.directory(prefix);
         }
         self.pack.files_under(prefix)
+    }
+
+    /// The engine version this pack's manifest has definitions load for, or `None` when it
+    /// states none the client reads.
+    pub fn engine_version(&self) -> Option<[u16; 3]> {
+        let manifest = MANIFEST_NAMES
+            .into_iter()
+            .find_map(|name| self.read_file(name).ok().flatten())?;
+        crate::manifest::engine_version(&manifest)
     }
 
     /// Records successful and missing layer reads so a newly added override invalidates them.

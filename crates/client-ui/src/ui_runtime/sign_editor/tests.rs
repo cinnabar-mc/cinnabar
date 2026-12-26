@@ -36,6 +36,45 @@ fn insertion_respects_the_width_predicate_and_cursor_moves_across_lines() {
     assert!(edit.changed());
 }
 
+/// Arrows move the cursor the way they point in Arabic, and on through the lines below.
+#[test]
+fn arrows_follow_arabic_lines_on_screen() {
+    let mut edit = sign("اب\nت");
+    assert_eq!(edit.caret_byte(), 0);
+    for (cursor, byte) in [((0, 1), 2), ((0, 2), 4), ((1, 0), 5), ((1, 1), 7)] {
+        edit.left();
+        assert_eq!((edit.cursor(), edit.caret_byte()), (cursor, byte));
+    }
+    edit.right();
+    edit.right();
+    assert_eq!(edit.cursor(), (0, 2));
+}
+
+/// Moving between lines never puts the cursor where typing would part a letter from its mark.
+#[test]
+fn vertical_moves_keep_a_letter_with_its_mark() {
+    for (text, line) in [("abc\nب\u{64e}ت", 1), ("ب\u{64e}ت\nabc", 0)] {
+        for (column, landed) in [(0, 0), (1, 0), (2, 2), (3, 3)] {
+            let mut edit = sign(text);
+            if line == 0 {
+                edit.down();
+            }
+            for _ in 0..column {
+                edit.right();
+            }
+            assert_eq!(edit.cursor(), (1 - line, column));
+            if line == 0 {
+                edit.up();
+            } else {
+                edit.down();
+            }
+            assert_eq!(edit.cursor(), (line, landed), "{text:?} column {column}");
+            assert!(edit.insert('x', |_| true));
+            assert!(edit.lines()[line].contains("ب\u{64e}"));
+        }
+    }
+}
+
 #[test]
 fn the_width_predicate_sees_formatting_inherited_from_lines_above() {
     for persist in [false, true] {

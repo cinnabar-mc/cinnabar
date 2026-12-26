@@ -31,8 +31,6 @@ pub struct SessionTrace {
     pub movement_line: fn(u64, &protocol::Packet) -> Option<String>,
     /// Publishes a formatted movement observation only after a successful write.
     pub write_movement: fn(&str),
-    /// Publishes an already serialized inbound packet trace.
-    pub packet_trace: fn(&str),
     /// Names the optional transfer action marker emitted after its successful socket write.
     pub fast_transfer_action_marker: Option<&'static str>,
 }
@@ -42,7 +40,6 @@ impl Default for SessionTrace {
         Self {
             movement_line: |_, _| None,
             write_movement: |_| {},
-            packet_trace: |_| {},
             fast_transfer_action_marker: None,
         }
     }

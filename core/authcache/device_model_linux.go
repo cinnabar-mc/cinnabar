@@ -2,17 +2,12 @@
 
 package authcache
 
-import (
-	"os"
-	"strings"
-)
+import "os"
 
-// nativeDeviceModel reads the hardware product name when firmware exposes it.
+// nativeDeviceModel reports the firmware names the way the Windows login platform does. Linux has no
+// manufacturer-set device form, so it stays unknown.
 func nativeDeviceModel() string {
-	model, _ := os.ReadFile("/sys/class/dmi/id/product_name")
-	value := strings.TrimSpace(string(model))
-	if value == "To Be Filled By O.E.M." || value == "Default string" {
-		return ""
-	}
-	return value
+	product, _ := os.ReadFile("/sys/class/dmi/id/product_name")
+	manufacturer, _ := os.ReadFile("/sys/class/dmi/id/sys_vendor")
+	return desktopDeviceModel(string(product), string(manufacturer), unknownDeviceForm)
 }

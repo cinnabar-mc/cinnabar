@@ -2,7 +2,8 @@
 
 Single-player worlds run on a local server behind the same core and session endpoint as online play.
 The launcher (`crates/launcher-host/src/local_worlds`) owns the world store, the BDS download and the
-server processes; the core only routes sessions to the open world. Full scope: `plan.md` Phase 7.
+server processes; the core only routes sessions to the open world. Remaining
+work: [the platform ledger](evidence/gates/platform.toml).
 
 ## Local server
 
@@ -28,7 +29,8 @@ with a **Conversion required** label. Opening one reports that BDS cannot open i
 its files unchanged. Renaming and deleting remain available. There is no conversion or fallback
 server in this version. On desktop, use Settings → Storage to open the local-worlds folder and
 copy a backup before using an external conversion tool. Android keeps these saves in the app's
-private storage; in-app export and conversion are unavailable. Compatibility of converted chunks,
+private storage; in-app export and conversion are unavailable. A desktop export copies their
+`resources/` packs without activating them. Compatibility of converted chunks,
 actors and player data is unverified.
 Existing BDS worlds continue to open normally.
 
@@ -72,9 +74,48 @@ Default game mode and default player permission apply on the next start. If a co
 the Game section explains that the saved change applies on the next start. Rules applied live stay
 pending until the server exits successfully. A crash or forced shutdown keeps them pending.
 
-Resource packs, behaviour packs and experiments remain unavailable. Xbox Live, Realms and
+Experiments remain unavailable. Xbox Live, Realms and
 friends-broadcast settings are not exposed on the local BDS multiplayer page. Hardcore remains
 unavailable, as do custom flat presets and Education Edition. Runtime acceptance of every option across supported BDS platforms remains open.
+
+## World packs
+
+Edit world offers Resource packs and Behaviour packs for BDS worlds. A world keeps its packs in its
+own server folder: pack folders under `resource_packs/` and `behavior_packs/`, named by pack id, and
+the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest priority first. BDS
+1.26.60.6 loads a behaviour pack and accepts a configured resource pack from this layout at startup.
+
+- Add accepts a `.mcpack`, `.mcaddon` or `.zip` file. Its packs may sit up to four folders deep or in
+  `.mcpack` files of their own. An add-on bundle contributes the packs that belong to the tab, plus
+  the packs of the other kind they depend on; the refusal names the other tab when none belong. A
+  pack goes to the front, replacing any copy with the same id. A pack that only came along with one
+  chosen keeps its place if the world lists it, and never replaces a newer copy. Within one file,
+  each pack goes above those it depends on, and packs others depend on go below the rest.
+- A change that fails puts the old copies and lists back.
+- Up, Down and Remove reorder or delete a pack and its copy. Entries a world lists without holding a
+  copy, such as packs a server supplies itself, are shown as not stored in the world and can be removed.
+- A world exported from the Bedrock game lists its packs without holding them. Find in Minecraft on
+  such a row copies the pack from the game's `resource_packs`, `behavior_packs` and
+  `development_*_packs` folders (the exact listed version, else the newest) into the world and points
+  the entry at that version. It reads those folders only when pressed, never follows links, and
+  stays within the archive limits.
+- Changes are refused while the world is open or saving. A list file that does not parse is never
+  overwritten; extra fields on entries the launcher did not write are kept.
+- Worlds imported from `.mcworld` files show the packs they brought.
+- Create World offers the same tabs for BDS worlds. Each chosen file is checked when picked and kept
+  as a path until Create installs it with the new world; a file that has since gone makes Create fail
+  and keeps no world. Android lists no create-time picks because its picked copy is removed first.
+- A dependency the file does not hold is not reported. Legacy Dragonfly worlds are not managed.
+
+## World export
+
+On desktop, Edit world saves a closed world to a `.mcworld` file. Unsaved edits are saved first. The
+archive takes its name, game mode, difficulty and options from the saved settings, and leaves the
+world's own files alone. A `level.dat` larger than 1 MiB is copied unpatched, so it can hold older
+settings and only `levelname.txt` carries the current name. A world that is open or saving is
+refused, and nothing opens or changes it until the export ends. The file is replaced whole or not at
+all; a file that cannot be read fails the export. Importing the result into retail Minecraft is
+unverified.
 
 ## BDS acquisition
 
@@ -119,7 +160,11 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
   identity (BDS refuses anonymous HTTP offers) and an offline login from the client's identity, both admitted
   because `online-mode=false`. The launcher's own loopback BDS retries once with local identity if account
   services fail before the transport opens or the server reports missing account verification keys.
-  Other server rejections and transferred or external servers never trigger this retry.
+  A server the player adds at `localhost` or a loopback IP shares this retry; there, account authentication
+  that outlasts `loopbackAccountWait` in `core/proxy/local_auth.go` also counts as failed.
+  A LAN world on the Worlds tab that accepts both online and self-signed login gets the same retry and wait.
+  Other server rejections, LAN worlds that accept only online login, servers added at any other address,
+  and transfers before login never trigger it.
   The local retry has no account XUID or operator grant; player-data continuity between account-backed
   and local identities still needs acceptance. Player-data persistence needs a stable client identity.
 - **Offline:** the client includes loopback ICE candidates for both local HTTP and LAN joins, so
@@ -136,7 +181,7 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
 
 The launcher reports the open world to the core with `local_world.v1`: `state` (`idle`, `starting`,
 `running`, `stopping`, `failed`), `world` (`id`, `name`, `game_mode`, `backend`), `target` while running
-(`address`, `transport` = `raknet` | `nethernet` | `nethernet-lan`, `lan_address`, `level_name`) and a path-free
+(`address`, `transport` = `nethernet` | `nethernet-lan`, `lan_address`, `level_name`) and a path-free
 `error` while failed. The menu treats a world as ready only once the core has acknowledged the running server's exact route. A session waits while the world starts, fails while it stops or has failed, and falls
 through to other routes only when idle. A world that begins opening clears any `connect.v1` selection and
 pending transfer. When multiplayer is enabled, the core hosts a running BDS world to Xbox friends

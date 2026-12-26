@@ -9,6 +9,7 @@ publish = false
 bevy.workspace = true
 player-state = { path = "../player-state" }
 semantic-input = { path = "../input" }
+session-scope = { path = "../session-scope" }
 ui = { path = "../ui" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

@@ -13,7 +13,7 @@ import (
 // transport differs from the core's.
 func TestModulesPinTheCoreTransportForks(t *testing.T) {
 	core := replacements(t, "go.mod")
-	for _, upstream := range []string{"github.com/sandertv/gophertunnel", "github.com/sandertv/go-raknet", "github.com/df-mc/go-nethernet"} {
+	for _, upstream := range []string{"github.com/sandertv/gophertunnel", "github.com/df-mc/go-nethernet"} {
 		if core[upstream] == "" {
 			t.Errorf("core/go.mod does not replace %s with the fork", upstream)
 		}
@@ -39,6 +39,27 @@ func TestModulesPinTheCoreTransportForks(t *testing.T) {
 			if got := pins[upstream]; got != pin && (required || got != "") {
 				t.Errorf("%s replaces %s with %q, core with %q", module, upstream, got, pin)
 			}
+		}
+	}
+}
+
+// NetherNet is the only transport, and a dependency bump must not bring RakNet back.
+func TestModulesLeaveOutRakNet(t *testing.T) {
+	manifests := []string{"go.mod", "go.sum", "../go.work.sum"}
+	for _, pattern := range []string{"../tools/*/go.*", "../examples/*/go.*"} {
+		found, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifests = append(manifests, found...)
+	}
+	for _, manifest := range manifests {
+		data, err := os.ReadFile(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "/go-raknet") {
+			t.Errorf("%s names go-raknet", manifest)
 		}
 	}
 }

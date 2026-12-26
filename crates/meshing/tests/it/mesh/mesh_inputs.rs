@@ -205,7 +205,7 @@ fn water_filled_alias_changes_are_not_mesh_neutral() {
                     &previous,
                     &replacement,
                     hint.iter().copied(),
-                    filled,
+                    &[filled, &[99]],
                 ),
                 filled.len() == 2,
                 "hint {hint:?}, filled {filled:?}",

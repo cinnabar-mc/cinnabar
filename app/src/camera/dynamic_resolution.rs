@@ -15,7 +15,7 @@ use client_presentation::camera::FlyCamera;
 use client_state::{PlayerRuntime, RuntimeSettings, ScreenFocus};
 use render::FramePacing;
 use render_model::{DynamicResolution, FrameEvidence, FrameRateContext, ResolutionLimits};
-use render_scene::{EnhancedRendering, RuntimeStageProfiler, shaderpack::ShaderPackRendering};
+use render_scene::{RuntimeStageProfiler, shaderpack::ShaderPackRendering};
 use session_scope::{SessionScopeExt, SessionScoped};
 use std::time::{Duration, Instant};
 
@@ -66,11 +66,11 @@ struct ResolutionInputs<'w, 's> {
     pacing_runtime: Res<'w, FramePacingRuntime>,
     environment: FramePacingEnvironment<'w>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
-    cameras: Query<'w, 's, (Has<EnhancedRendering>, Has<ShaderPackRendering>), With<FlyCamera>>,
+    cameras: Query<'w, 's, Has<ShaderPackRendering>, With<FlyCamera>>,
 }
 
 impl ResolutionInputs<'_, '_> {
-    /// Whether the controller, rather than the saved value, sizes the world. Other renderers
+    /// Whether the controller, rather than the saved value, sizes the world. Shader packs
     /// rebuild their whole view on a size change.
     fn active(&self) -> bool {
         self.settings
@@ -87,10 +87,7 @@ impl ResolutionInputs<'_, '_> {
                 .player
                 .as_ref()
                 .is_some_and(|player| player.inventory.local_runtime_id().is_some())
-            && self
-                .cameras
-                .single()
-                .is_ok_and(|(enhanced, shader_pack)| !enhanced && !shader_pack)
+            && self.cameras.single().is_ok_and(|shader_pack| !shader_pack)
     }
 
     /// Whether frames now say nothing about gameplay, so the level must not move.

@@ -78,7 +78,10 @@ fn full_block_is_a_page_one_cube_and_missing_textures_degrade_per_face() {
     let lucky = overlay.visuals[0];
     assert_eq!(lucky.kind, VisualKind::Cube);
     let material = overlay.materials[lucky.faces[BlockFace::Up as usize] as usize];
-    assert_eq!((material.texture.page(), material.flags), (1, 0));
+    assert_eq!(
+        (material.texture.page(), material.flags),
+        (1, assets::MATERIAL_FLAG_NORMAL_DIMMING)
+    );
     let missing = overlay.visuals[5];
     assert_eq!(missing.kind, VisualKind::Cube);
     assert!(
@@ -103,6 +106,24 @@ fn full_block_is_a_page_one_cube_and_missing_textures_degrade_per_face() {
         .max()
         .expect("page");
     assert_eq!(tile, 32, "largest source keeps its resolution");
+}
+
+// A turned quad samples light across the block face it looks towards most.
+#[test]
+fn turned_quads_take_the_face_nearest_their_normal() {
+    let quad = |across: [i16; 3], up: [i16; 3]| {
+        let add = |a: [i16; 3], b: [i16; 3]| std::array::from_fn(|axis| a[axis] + b[axis]);
+        [[0; 3], across, add(across, up), up]
+    };
+    for (across, up, face) in [
+        ([10, 10, 0], [-10, 10, 0], 5),
+        ([-10, 10, 0], [10, 10, 0], 4),
+        ([10, 0, 0], [0, 10, -5], 5),
+        ([10, 0, 0], [0, 5, -10], 3),
+    ] {
+        assert_eq!(super::nearest_face(&quad(across, up)), Some(face));
+    }
+    assert_eq!(super::nearest_face(&[[4; 3]; 4]), None);
 }
 
 // Flipbook frames become layers in the listed order behind one animation.

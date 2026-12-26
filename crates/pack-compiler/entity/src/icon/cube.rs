@@ -74,7 +74,9 @@ impl<'a> Cube<'a> {
                 return Err(Reject::Material);
             }
             let material = world.materials().get(id as usize).ok_or(Reject::Material)?;
-            if material.flags & !assets::MATERIAL_FLAG_ISOTROPIC != 0
+            if material.flags
+                & !(assets::MATERIAL_FLAG_ISOTROPIC | assets::MATERIAL_FLAG_NORMAL_DIMMING)
+                != 0
                 || material.animation != assets::NO_ANIMATION
             {
                 return Err(Reject::Material);

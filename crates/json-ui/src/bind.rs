@@ -1,15 +1,5 @@
-//! Data binding as the vanilla client runs it: each control's
-//! property bag starts from its `property_bag` literals, its bindings write
-//! controller values into it on the schedule their `binding_condition` sets,
-//! `view` bindings observe other controls' bags, and every written target
-//! reaches the component it drives. Factories and grids expand collections
-//! into per-index instances. The result is a [`ResolvedControl`] tree with
-//! bag values under their `#names` and bound component state as literals,
-//! ready for [`crate::layout`]/[`crate::emit`].
-//!
-//! A [`DataSource`] is the screen controller: `global` values, per-index
-//! `collection` items and named-factory feeds. A [`BindState`] is the live
-//! controls between binds; binding without one is a fresh screen.
+//! Bind controller values and view expressions, then expand factories and grids.
+//! A `BindState` keeps controls alive between refreshes of the screen's `DataSource`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -24,6 +14,7 @@ mod apply;
 mod bag;
 mod data;
 mod declarations;
+mod derive;
 pub(crate) mod feed;
 mod grid;
 mod native;
@@ -38,6 +29,7 @@ mod state;
 mod view;
 
 pub use data::{CollectionItem, DataSource, scoped_key};
+pub use derive::derives_from;
 pub use feed::FactoryItem;
 pub use state::BindState;
 pub(crate) use state::{KEY_ROOT, KeyMap, key_hash};
@@ -251,6 +243,7 @@ struct Scope {
     parent_collection: Option<(String, bool)>,
     /// A factory item's values, the base every control under it binds on.
     values: Arc<Bag>,
+    display_text: Option<Arc<str>>,
     /// The parent's `property_bag_for_children`.
     for_children: Arc<Bag>,
     /// The parent's layout-key hash.
@@ -276,6 +269,7 @@ impl Default for Scope {
             cursor: Arc::default(),
             parent_collection: None,
             values: Arc::default(),
+            display_text: None,
             for_children: Arc::default(),
             parent_key: state::KEY_ROOT,
             retained_parent: state::KEY_ROOT,
@@ -425,15 +419,16 @@ impl<'a> Binder<'a> {
     }
 
     /// Create `src` at `key` under `scope`, continuing from `previous`: its bag, its bindings
-    /// for this refresh, and its subtree unless it is hidden.
-    fn create(
+    /// for this refresh, and the scope its subtree builds under unless it is hidden.
+    #[inline(never)]
+    fn create_own(
         &mut self,
         key: u64,
         src: Src,
         scope: &Scope,
         repeat: usize,
         previous: Option<Node>,
-    ) -> Node {
+    ) -> (Node, Option<Scope>) {
         let (retained, prior) = self.resume(previous, key, &src, scope);
         self.created += 1;
         self.state.built.push(key);
@@ -537,6 +532,9 @@ impl<'a> Binder<'a> {
         let layout_key = scope.layout_key.clone();
         let mut child_scope = scope;
         child_scope.parent_key = key;
+        if control.control_type.as_deref() == Some("edit_box") {
+            child_scope.display_text = None;
+        }
         let visible = native.visible(control);
         let paged = crate::component::page_target(control).is_some();
         self.pages.built |= paged;
@@ -577,11 +575,9 @@ impl<'a> Binder<'a> {
         // View-selected collection roles and grid counts wait for settled views.
         if !builds || awaits_views {
             node.deferred = Some(child_scope);
-        } else {
-            node.children = self.children_of(&node, &child_scope);
-            node.update_collection_size();
+            return (node, None);
         }
-        node
+        (node, Some(child_scope))
     }
 
     /// A stable key for retained state and unchanged bound properties.
@@ -641,6 +637,7 @@ impl<'a> Binder<'a> {
         candidate
     }
 
+    /// Recurses once per tree level, so the expansions stay out of line to keep its frame small.
     fn children_of(&mut self, node: &Node, scope: &Scope) -> Vec<Node> {
         if !self.can_create() {
             return Vec::new();
@@ -919,6 +916,7 @@ fn bake_output(node: &Node, components: &crate::component::Components) -> crate:
             }
         }
     }
+    feed::display_label(node, &mut properties);
     properties.into()
 }
 
@@ -948,10 +946,9 @@ const GRID_BOUNDS: [&str; 2] = ["grid_dimensions", "maximum_grid_items"];
 /// Control names vanilla authors as `#name` identifiers.
 const IDENTITY_NAMES: [&str; 3] = ["text_box_name", "dropdown_name", "slider_name"];
 
-/// Replace `#`-referencing property values with their bag values and carry the
-/// bag's `#names`. An unbound `text` becomes empty rather than the literal
-/// `#name`; a `##` text is literal. Binding declarations stay on the immutable source.
+/// Resolve bag references, leaving `##` text literal and unbound text empty.
 fn bake_properties(properties: &BTreeMap<String, Value>, own: &Bag) -> BTreeMap<String, Value> {
+    let mut literal = false;
     let mut out: BTreeMap<String, Value> = properties
         .iter()
         .filter_map(|(key, value)| {
@@ -965,7 +962,10 @@ fn bake_properties(properties: &BTreeMap<String, Value>, own: &Bag) -> BTreeMap<
                         && !(key == "text" && reference.starts_with("##")) =>
                 {
                     match own.get(reference) {
-                        Some(scalar) => scalar.to_json(),
+                        Some(scalar) => {
+                            literal |= matches!(scalar, Scalar::LiteralText(_)) && key == "text";
+                            scalar.to_json()
+                        }
                         None if key == "text" => Value::String(String::new()),
                         // An unbound control name is the control's identity, not a data read.
                         None if IDENTITY_NAMES.contains(&key.as_str()) => value.clone(),
@@ -977,6 +977,9 @@ fn bake_properties(properties: &BTreeMap<String, Value>, own: &Bag) -> BTreeMap<
             Some((key.clone(), value))
         })
         .collect();
+    if literal {
+        out.insert("localize".into(), Value::Bool(false));
+    }
     for (name, value) in own {
         if name.starts_with('#') {
             out.insert(name.clone(), value.to_json());

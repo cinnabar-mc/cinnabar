@@ -5,7 +5,8 @@
 //! the same trim icons are requested in the same order, so the trim cache's mark-and-sweep keeps
 //! exactly what a fresh observation would, and the same shield appearances are prepared.
 
-use super::{ItemResolver, UiPresentationRuntime, recipes, screens};
+use super::{ItemResolver, UiPresentationRuntime, recipes};
+use crate::ui_runtime::screen_state::{GRID_CELLS, GRID_COLUMNS};
 use inventory::inventory_ledger::InventoryTarget;
 use protocol::NetworkItemStack;
 use std::sync::Arc;
@@ -135,8 +136,8 @@ fn observe(
             crate::ui_runtime::inventory_actions::visible_creative_entries(player, runtime);
         for item in creative
             .iter()
-            .skip(runtime.screen_state().creative_row * screens::GRID_COLUMNS)
-            .take(screens::GRID_CELLS)
+            .skip(runtime.screen_state().creative_row * GRID_COLUMNS)
+            .take(GRID_CELLS)
         {
             observe(&item.stack);
         }

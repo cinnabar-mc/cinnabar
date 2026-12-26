@@ -124,7 +124,6 @@ impl HeadMediumCache {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayKind {
     Suffocation,
-    PowderSnow,
     Fire,
     Portal,
     PumpkinBlur,
@@ -151,8 +150,6 @@ pub struct ScreenEffectInputs {
     pub carved_pumpkin_worn: bool,
     pub on_fire: bool,
     pub spyglass_scoping: bool,
-    /// Freezing strength `0..=1` from authoritative metadata.
-    pub freezing_strength: f32,
     pub portal_progress: f32,
     /// Confusion shares portal progress for the camera, but suppresses its texture overlay.
     pub confusion_active: bool,
@@ -170,7 +167,6 @@ impl Default for ScreenEffectInputs {
             carved_pumpkin_worn: false,
             on_fire: false,
             spyglass_scoping: false,
-            freezing_strength: 0.0,
             portal_progress: 0.0,
             confusion_active: false,
             server_fade: None,
@@ -213,19 +209,6 @@ pub fn compute_overlays(inputs: &ScreenEffectInputs) -> Vec<OverlayLayer> {
                 kind: OverlayKind::Suffocation,
                 alpha: 1.0,
                 rgb: [0.1, 0.1, 0.1],
-                texture: None,
-            });
-        }
-        let freezing = if inputs.head == HeadMedium::PowderSnow {
-            1.0
-        } else {
-            unit(inputs.freezing_strength, 0.0)
-        };
-        if freezing > 0.0 {
-            layers.push(OverlayLayer {
-                kind: OverlayKind::PowderSnow,
-                alpha: freezing,
-                rgb: [0.75, 0.9, 1.0],
                 texture: None,
             });
         }
@@ -481,7 +464,6 @@ mod tests {
             carved_pumpkin_worn: true,
             on_fire: true,
             spyglass_scoping: true,
-            freezing_strength: 1.0,
             server_fade: Some(([0.0; 3], 0.5)),
             ..Default::default()
         });
@@ -496,7 +478,6 @@ mod tests {
             carved_pumpkin_worn: true,
             on_fire: true,
             spyglass_scoping: true,
-            freezing_strength: 0.5,
             portal_progress: 1.0,
             server_fade: Some(([0.0; 3], 1.0)),
             ..Default::default()
@@ -506,7 +487,6 @@ mod tests {
             kinds,
             vec![
                 OverlayKind::Suffocation,
-                OverlayKind::PowderSnow,
                 OverlayKind::Fire,
                 OverlayKind::Portal,
                 OverlayKind::PumpkinBlur,
@@ -514,8 +494,8 @@ mod tests {
                 OverlayKind::ServerFade,
             ]
         );
-        assert_eq!(layers[4].texture, Some(PUMPKIN_MASK_PATH));
-        assert_eq!(layers[5].texture, Some(SPYGLASS_MASK_PATH));
+        assert_eq!(layers[3].texture, Some(PUMPKIN_MASK_PATH));
+        assert_eq!(layers[4].texture, Some(SPYGLASS_MASK_PATH));
     }
 
     #[test]
@@ -530,12 +510,12 @@ mod tests {
     }
 
     #[test]
-    fn powder_snow_medium_forces_full_freeze() {
+    fn powder_snow_draws_no_screen_overlay() {
         let layers = compute_overlays(&ScreenEffectInputs {
             head: HeadMedium::PowderSnow,
             ..Default::default()
         });
-        assert_eq!(layers[0].alpha, 1.0);
+        assert!(layers.is_empty());
     }
 
     #[test]

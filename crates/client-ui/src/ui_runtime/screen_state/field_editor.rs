@@ -146,16 +146,18 @@ impl ScreenState {
         self.edit_field(|editor, _| editor.backspace());
     }
 
-    /// Applies a caret or deletion key to the focused field; see [`ui::ChatEditor::edit_key`].
-    /// `false` when no field is focused or the key is not an editing key.
+    /// Applies a caret or deletion key to the focused field, whose text `painted` last laid out;
+    /// see [`ui::ChatEditor::edit_key`]. `false` when no field is focused or the key is not an
+    /// editing key.
     pub fn edit_text_key(
         &mut self,
         key: semantic_input::KeyboardKey,
         selecting: bool,
         by_word: bool,
+        painted: Option<&ui::TextLayout>,
     ) -> bool {
         let mut handled = false;
-        self.edit_field(|editor, _| handled = editor.edit_key(key, selecting, by_word));
+        self.edit_field(|editor, _| handled = editor.edit_key(key, selecting, by_word, painted));
         handled
     }
 

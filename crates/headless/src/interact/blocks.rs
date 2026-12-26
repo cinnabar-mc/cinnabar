@@ -2,7 +2,6 @@
 
 use super::{AimScene, Interactions, PRESS, Scene, aim::Target};
 use anyhow::{Result, bail};
-use assets::entity::offered_use::OfferedUse;
 use gameplay::{
     block_use::{
         LocalUse, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
@@ -152,7 +151,7 @@ impl Interactions {
 
     fn use_actor(
         &mut self,
-        scene: &Scene<'_>,
+        scene: &mut Scene<'_>,
         press: &Press,
         selection: FrozenMiningSelection,
         hit: ActorHit,
@@ -160,9 +159,7 @@ impl Interactions {
         let Some(actor) = scene.world.actor(hit.runtime_id) else {
             return Ok(());
         };
-        // Which actors offer a use needs entity packs; without them every mob counts as one,
-        // so the held item's own use does not follow.
-        let outcome = LocalUse::for_actor(&actor.kind, false, OfferedUse::Unresolved);
+        let decision = scene.world.actor_use(actor, &selection.item);
         let packet = protocol::use_actor_packet(protocol::ActorUseRequest {
             actor_runtime_id: hit.runtime_id,
             action: protocol::ActorUseAction::Interact,
@@ -173,7 +170,11 @@ impl Interactions {
         })
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         match scene.net.send_inventory_packets(vec![packet]) {
-            Ok(()) => self.record(press, outcome, outcome == LocalUse::Interact),
+            Ok(()) => {
+                scene.world.commit_actor_use(decision);
+                let outcome = decision.outcome;
+                self.record(press, LocalUse::for_actor(outcome), outcome.takes_press());
+            }
             Err(BatchSendError::Full) => {}
             Err(error) => bail!("{error:?}"),
         }

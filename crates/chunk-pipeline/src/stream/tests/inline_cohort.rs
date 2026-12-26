@@ -34,7 +34,7 @@ fn publisher_cohort_stream() -> WorldStream {
 fn inline_only_server_reaches_an_exact_required_cohort() {
     let mut stream = publisher_cohort_stream();
     // A server that streams every column fully inline must still produce the
-    // frozen count/hash/presentation proof: each admitted column joins the
+    // required count and readiness: each admitted column joins the
     // required cohort once and loads immediately.
     stream.submit(2, inline_air_event(-1)).unwrap();
     stream.submit(3, inline_air_event(0)).unwrap();
@@ -54,16 +54,6 @@ fn inline_only_server_reaches_an_exact_required_cohort() {
     assert!(
         status.is_exact(),
         "inline-only cohort must reach exact completeness: {status:?}"
-    );
-
-    // The publication snapshot consumed by live evidence must leave the
-    // empty-cohort constant behind.
-    let snapshot = stream.publication_snapshot(ChunkKey::new(0, 0, 0));
-    assert_eq!(snapshot.required_columns, 3);
-    assert_eq!(snapshot.loaded_required_columns, 3);
-    assert_ne!(
-        snapshot.required_cohort_hash,
-        super::super::diagnostics::deterministic_chunk_key_hash(&BTreeSet::new())
     );
 }
 

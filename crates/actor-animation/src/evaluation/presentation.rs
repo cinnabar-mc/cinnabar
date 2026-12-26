@@ -42,17 +42,7 @@ impl VariableLayout {
             for (index, expression) in assets.molang_expressions().iter().enumerate() {
                 let first = expression.first_op as usize;
                 let ops = &assets.molang_ops()[first..first + usize::from(expression.op_count)];
-                let mut inputs = PresentationReads::default();
-                for op in ops {
-                    let symbol = match op {
-                        MolangOp::LoadVariable(symbol) | MolangOp::LoadQuery(symbol) => *symbol,
-                        MolangOp::CallQuery(call) => call.symbol,
-                        MolangOp::Coalesce(branch) => branch.symbol,
-                        _ => continue,
-                    };
-                    inputs = inputs.union(self.symbol_inputs(symbol));
-                }
-                self.expression_inputs[index] = inputs;
+                self.expression_inputs[index] = expression_reads(ops, |s| self.symbol_inputs(s));
                 // Each write carries only the reads that reach its value or enclosing branch.
                 for (symbol, written) in store_inputs(ops, |symbol| self.symbol_inputs(symbol)) {
                     let previous = self.presentation_symbols[symbol as usize];
@@ -107,6 +97,38 @@ impl VariableLayout {
                 swing: true,
             })
     }
+}
+
+/// A direct reload reads the value just computed unless a branch can skip the store.
+fn expression_reads(
+    ops: &[MolangOp],
+    symbol: impl Fn(u32) -> PresentationReads,
+) -> PresentationReads {
+    let mut inputs = PresentationReads::default();
+    let mut targets = None;
+    for (at, op) in ops.iter().enumerate() {
+        let read = match *op {
+            MolangOp::LoadVariable(read)
+                if at > 0 && ops[at - 1] == MolangOp::StoreVariable(read) =>
+            {
+                let targets = targets.get_or_insert_with(|| {
+                    ops.iter()
+                        .filter_map(jump_target)
+                        .collect::<std::collections::BTreeSet<_>>()
+                });
+                if !targets.contains(&at) {
+                    continue;
+                }
+                read
+            }
+            MolangOp::LoadVariable(read) | MolangOp::LoadQuery(read) => read,
+            MolangOp::CallQuery(call) => call.symbol,
+            MolangOp::Coalesce(branch) => branch.symbol,
+            _ => continue,
+        };
+        inputs = inputs.union(symbol(read));
+    }
+    inputs
 }
 
 /// Inputs reaching each variable a program writes, following its stack values, the random
@@ -306,8 +328,13 @@ fn conservative_stores(
 
 /// Whether `op` inside `from..until` returns or transfers control outside that region.
 fn leaves(op: &MolangOp, from: usize, until: usize) -> bool {
+    matches!(op, MolangOp::Return)
+        || jump_target(op).is_some_and(|target| target < from || target > until)
+}
+
+/// The alternate successor of a branch, relative to the start of its expression.
+fn jump_target(op: &MolangOp) -> Option<usize> {
     let target = match *op {
-        MolangOp::Return => return true,
         MolangOp::Jump(target)
         | MolangOp::JumpIfFalse(target)
         | MolangOp::JumpIfTrue(target)
@@ -318,10 +345,9 @@ fn leaves(op: &MolangOp, from: usize, until: usize) -> bool {
         MolangOp::Coalesce(branch)
         | MolangOp::ForEachStart(branch)
         | MolangOp::ForEachNext(branch) => branch.target,
-        _ => return false,
+        _ => return None,
     };
-    let target = usize::from(target);
-    target < from || target > until
+    Some(usize::from(target))
 }
 
 #[cfg(test)]
@@ -342,6 +368,18 @@ mod tests {
             .into_iter()
             .filter(|(written, _)| *written == symbol)
             .any(|(_, inputs)| inputs.camera)
+    }
+
+    /// A local reload preserves dependencies of its source and any path past its store.
+    #[test]
+    fn reloads_only_depend_on_reachable_inputs() {
+        let zero = MolangOp::push_number(0.0).unwrap();
+        let store = MolangOp::StoreVariable(CAMERA);
+        let reload = MolangOp::LoadVariable(CAMERA);
+        assert!(!expression_reads(&[zero, store, reload], reads).camera);
+        assert!(expression_reads(&[MolangOp::LoadQuery(CAMERA), store, reload], reads).camera);
+        let branch = [zero, MolangOp::JumpIfFalse(4), zero, store, reload];
+        assert!(expression_reads(&branch, reads).camera);
     }
 
     /// Only writes reached by a camera value or a camera-dependent branch inherit it.

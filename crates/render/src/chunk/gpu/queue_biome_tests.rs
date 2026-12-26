@@ -218,6 +218,7 @@ fn matching_identity_uploads_acks_and_queues_direct_and_mdi_draws() {
             (
                 entity,
                 GpuChunkAllocation {
+                    model_layout: None,
                     cube_layout: CubeQuadLayout::default(),
                     key: instance.key,
                     generation: instance.generation,

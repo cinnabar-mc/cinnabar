@@ -15,14 +15,16 @@ pub const TRANSPARENT_WATER_RECORD_FLAG: u32 = 1 << 30;
 
 /// Visual medium containing the active camera eye.
 ///
-/// This is resolved from palette-native liquid layers. Unknown world data is
-/// deliberately [`Self::Air`] so an unloaded boundary cannot flash opaque fog.
+/// Water and lava are resolved from palette-native liquid layers and powder snow from the
+/// block's physics flags. Unknown world data is deliberately [`Self::Air`] so an unloaded
+/// boundary cannot flash opaque fog.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CameraMedium {
     #[default]
     Air,
     Water,
     Lava,
+    PowderSnow,
 }
 
 /// A bounded Bedrock liquid level. Raw values 8..=15 are falling states and

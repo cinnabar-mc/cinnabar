@@ -962,46 +962,36 @@ fn adventure_held_repeats_keep_the_noncreative_floor() {
     );
 }
 
-/// A use on a player without interact text must leave the press to item use.
+/// Only an actor that offers nothing and allows it leaves the press to item use, and only a
+/// successful interaction starts the repeat delay.
 #[test]
-fn actor_use_on_a_player_falls_through_unless_the_server_offers_an_interaction() {
-    let player = protocol::ActorKind::Player {
-        uuid: [0; 16],
-        username: "target".into(),
-    };
-    let villager = protocol::ActorKind::Entity {
-        identifier: "minecraft:villager_v2".into(),
-    };
-    assert_eq!(
-        LocalUse::for_actor(&player, false, Default::default()),
-        LocalUse::Nothing
-    );
-    assert_eq!(
-        LocalUse::for_actor(&player, true, Default::default()),
-        LocalUse::Interact
-    );
-    assert_eq!(
-        LocalUse::for_actor(&villager, false, Default::default()),
-        LocalUse::Interact
-    );
-    let mut runtime = BlockUseRuntime::default();
-    let clock = RepeatClock::for_game_mode(
-        Duration::from_millis(1_000),
-        false,
-        0.0,
-        Some(PlayerGameMode::Survival),
-    );
-    let outcome = LocalUse::for_actor(&player, false, Default::default());
-    runtime.record(
-        ItemUseTrigger::PlayerInput,
-        Duration::from_millis(1_000),
-        1,
-        outcome,
-        outcome == LocalUse::Interact,
-        clock,
-    );
-    assert!(!runtime.press_consumed());
-    assert!(!runtime.press_pending());
+fn an_actor_use_hands_the_press_on_only_when_the_held_item_may_be_used() {
+    use client_world::ActorUseOutcome::{Blocked, Interacts, UsesItem};
+    for (outcome, local_use, consumed) in [
+        (Interacts, LocalUse::Interact, true),
+        (UsesItem, LocalUse::Nothing, false),
+        (Blocked, LocalUse::Nothing, true),
+    ] {
+        assert_eq!(LocalUse::for_actor(outcome), local_use, "{outcome:?}");
+        let mut runtime = BlockUseRuntime::default();
+        let clock = clock(1_000, 0.0);
+        assert!(runtime.admit(
+            ItemUseTrigger::PlayerInput,
+            Duration::from_millis(1_000),
+            1,
+            LocalUse::for_actor(outcome),
+            outcome.takes_press(),
+            clock,
+            true
+        ));
+        assert_eq!(runtime.press_consumed(), consumed, "{outcome:?}");
+        assert!(!runtime.press_pending());
+        assert_eq!(
+            runtime.interacted_at(1),
+            outcome == Interacts,
+            "{outcome:?}"
+        );
+    }
 }
 
 #[test]
@@ -1010,34 +1000,6 @@ fn placement_obstruction_rounds_world_faces_before_comparing() {
     let local_shape = ([0.6, 0.0, 0.0], [1.0, 1.0, 1.0]);
     assert!(!super::overlaps([8_388_608, 0, 0], local_shape, actor));
     assert!(super::overlaps([8_388_608, 0, 0], super::FULL_CELL, actor));
-}
-
-#[test]
-fn an_actor_without_an_offering_leaves_the_press_for_default_item_use() {
-    let target = protocol::ActorKind::Entity {
-        identifier: "fixture:target".into(),
-    };
-    let outcome = LocalUse::for_actor(
-        &target,
-        false,
-        assets::entity::offered_use::OfferedUse::Absent,
-    );
-    let mut runtime = BlockUseRuntime::default();
-    let clock = clock(1_000, 0.0);
-    assert!(runtime.admit(
-        ItemUseTrigger::PlayerInput,
-        Duration::from_millis(1_000),
-        1,
-        outcome,
-        outcome == LocalUse::Interact,
-        clock,
-        true
-    ));
-    assert!(
-        !runtime.press_consumed(),
-        "the same press must be available to held-item use"
-    );
-    assert!(!runtime.press_pending());
 }
 
 #[test]

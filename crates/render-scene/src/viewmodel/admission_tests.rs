@@ -233,7 +233,6 @@ fn completed_gpu_hand_is_revoked_on_missing_coverage_or_epoch_exhaustion() {
     assert!(gate.complete(reserved));
     gate.reject(token);
     assert!(!gate.completed(token));
-    assert_eq!(gate.rejection_count(), 1);
     assert!(gate.rejected(token));
     let reserved = gate.reserve(token).unwrap();
     assert!(gate.complete(reserved));

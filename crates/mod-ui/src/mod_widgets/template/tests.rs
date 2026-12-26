@@ -1,23 +1,20 @@
 use super::*;
 use ui::mod_hud::Anchor;
 
-/// A titled card `width` GUI pixels wide and 22 tall.
-fn titled(width: f32) -> Card {
+/// A card `width` GUI pixels wide and four tall.
+fn band(width: f32) -> Card {
     Card {
-        title: "Fixture".into(),
         width,
         ..Default::default()
     }
 }
 
-/// Untitled cards keep a thin band and titled cards add their header.
+/// Unmeasured cards keep a thin band.
 #[test]
-fn card_height_follows_its_title_band_unless_the_host_measured_it() {
-    let mut card = titled(100.);
-    assert_eq!(dimensions(&card), [100., 22.]);
+fn card_height_is_a_thin_band_unless_the_host_measured_it() {
+    let mut card = band(100.);
+    assert_eq!(dimensions(&card), [100., 4.]);
     card.scale = 2.;
-    assert_eq!(dimensions(&card), [200., 44.]);
-    card.title.clear();
     assert_eq!(dimensions(&card), [200., 8.]);
     card.editor_size = Some([30., 40.]);
     assert_eq!(dimensions(&card), [60., 80.]);
@@ -41,7 +38,7 @@ fn anchored_cards_remain_reachable_in_a_smaller_viewport() {
             let card = Card {
                 anchor,
                 offset,
-                ..titled(100.)
+                ..band(100.)
             };
             for viewport in [[800., 500.], [220., 120.]] {
                 let at = origin(&card, viewport);
@@ -66,20 +63,20 @@ fn all_anchor_references_keep_their_authored_offsets() {
         (Anchor::TopLeft, [13., 17.]),
         (Anchor::TopCenter, [283., 17.]),
         (Anchor::TopRight, [527., 17.]),
-        (Anchor::Left, [13., 186.]),
-        (Anchor::Center, [283., 186.]),
-        (Anchor::Right, [527., 186.]),
-        (Anchor::BottomLeft, [13., 321.]),
-        (Anchor::BottomCenter, [283., 321.]),
-        (Anchor::BottomRight, [527., 321.]),
+        (Anchor::Left, [13., 195.]),
+        (Anchor::Center, [283., 195.]),
+        (Anchor::Right, [527., 195.]),
+        (Anchor::BottomLeft, [13., 339.]),
+        (Anchor::BottomCenter, [283., 339.]),
+        (Anchor::BottomRight, [527., 339.]),
     ] {
         let card = Card {
             anchor,
             offset: [13., 17.],
-            ..titled(100.)
+            ..band(100.)
         };
         assert_eq!(origin(&card, [640., 360.]), expected, "{anchor:?}");
-        assert_eq!(origin(&card, [100., 22.]), [0.; 2]);
+        assert_eq!(origin(&card, [100., 4.]), [0.; 2]);
         assert_eq!(origin(&card, [640., 360.]), expected, "restored {anchor:?}");
         assert_eq!(card.offset, [13., 17.]);
         assert_eq!(card.position, None);
@@ -91,9 +88,9 @@ fn all_anchor_references_keep_their_authored_offsets() {
 fn factory_offsets_return_when_the_viewport_grows() {
     let card = Card {
         offset: [8., 176.],
-        ..titled(130.)
+        ..band(130.)
     };
-    assert_eq!(origin(&card, [320., 160.]), [8., 138.]);
+    assert_eq!(origin(&card, [320., 160.]), [8., 156.]);
     assert_eq!(origin(&card, [800., 500.]), [8., 176.]);
     assert_eq!(card.position, None);
 }
@@ -104,12 +101,12 @@ fn oversized_and_normalized_placement_keep_their_existing_contracts() {
     let mut card = Card {
         anchor: Anchor::TopRight,
         offset: [-8., 180.],
-        ..titled(300.)
+        ..band(300.)
     };
-    assert_eq!(origin(&card, [220., 120.]), [0., 98.]);
+    assert_eq!(origin(&card, [220., 120.]), [0., 116.]);
     card.position = Some([0.75, 0.25]);
-    assert_eq!(origin(&card, [220., 120.]), [0., 24.5]);
-    assert_eq!(origin(&card, [700., 300.]), [300., 69.5]);
+    assert_eq!(origin(&card, [220., 120.]), [0., 29.]);
+    assert_eq!(origin(&card, [700., 300.]), [300., 74.]);
 }
 
 /// Positive edge offsets remain inward after a viewport resize.

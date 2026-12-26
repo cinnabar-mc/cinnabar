@@ -730,7 +730,7 @@ func playerAuthInputFixture() *packet.PlayerAuthInput {
 		HeadYaw:            30.75,
 		InputData:          flags,
 		InputMode:          packet.InputModeMouse,
-		PlayMode:           packet.PlayModeNormal,
+		PlayMode:           packet.PlayModeScreen,
 		InteractionModel:   packet.InteractionModelCrosshair,
 		InteractPitch:      10.5,
 		InteractYaw:        20.25,

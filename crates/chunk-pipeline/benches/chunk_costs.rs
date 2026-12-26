@@ -312,7 +312,6 @@ fn validate_burst(fixture: &BurstFixture) -> WorldStreamStats {
         stats.publication_stages.decode_jobs_completed,
         (fixture.background_columns + fixture.columns()) as u64
     );
-    assert_eq!(stats.publication_stages.mesh_uploads_unacknowledged, 0);
     assert_eq!(
         stats.publication_stages.mesh_uploads_acknowledged,
         stats.publication_stages.mesh_changes_dequeued

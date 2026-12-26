@@ -31,7 +31,7 @@ fn findings_at(source: &str, alpha_metadata: &str, alpha_root: &str) -> Vec<Stri
     );
     write(&root.join("crates/beta/data/table.tsv"), "id\n");
     write(&root.join("assets/shared.json"), "{}\n");
-    write(&root.join("plan.md"), "# Plan\n");
+    write(&root.join("docs/roadmap.md"), "# Roadmap\n");
     write(
         &root.join("policy.toml"),
         &format!(
@@ -149,12 +149,18 @@ fn reads_of_existing_paths_outside_every_crate_need_declarations() {
 
 #[test]
 fn declarations_outside_every_crate_go_stale_too() {
-    let declared = "[package.metadata.cinnabar]\nreads=['plan.md']";
+    let declared = "[package.metadata.cinnabar]\nreads=['docs/roadmap.md']";
     assert_eq!(
         findings("fn portable() {}", declared),
-        ["alpha: declared read `plan.md` matches nothing its sources read"]
+        ["alpha: declared read `docs/roadmap.md` matches nothing its sources read"]
     );
-    assert!(findings("fn plan() -> &'static str { \"plan.md\" }", declared).is_empty());
+    assert!(
+        findings(
+            "fn plan() -> &'static str { \"docs/roadmap.md\" }",
+            declared
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -316,8 +322,8 @@ fn policy_selected_documents_require_architecture_read_declarations() {
         write(&root.join("tools/architecture/src/lib.rs"), "");
         for document in [
             "AGENTS.md",
-            "plan.md",
-            "docs/gates.toml",
+            "docs/roadmap.md",
+            "docs/gates/world.toml",
             "docs/a.tsv",
             "docs/b.tsv",
         ] {
@@ -325,7 +331,7 @@ fn policy_selected_documents_require_architecture_read_declarations() {
         }
         write(
             &root.join("policy.toml"),
-            "production_rust_max=1000\nmodule_root_max=300\npowershell_max=800\ntest_max=1200\n[completion_plan]\nroadmap='plan.md'\nledger='docs/gates.toml'\n[material_evidence]\nmatrix='docs/a.tsv'\ninventory='docs/b.tsv'\n[[doc_budgets]]\npath='AGENTS.md'\nmax_bytes=100\n[[crates]]\nname='architecture'\npath='tools/architecture'\n",
+            "production_rust_max=1000\nmodule_root_max=300\npowershell_max=800\ntest_max=1200\n[completion_plan]\nroadmap='docs/roadmap.md'\nledger='docs/gates'\n[material_evidence]\nmatrix='docs/a.tsv'\ninventory='docs/b.tsv'\n[[doc_budgets]]\npath='AGENTS.md'\nmax_bytes=100\n[[crates]]\nname='architecture'\npath='tools/architecture'\n",
         );
         check_repository(root, &root.join("policy.toml"))
             .unwrap()
@@ -333,10 +339,10 @@ fn policy_selected_documents_require_architecture_read_declarations() {
             .filter(|line| line.contains("reads `") || line.contains("declared read"))
             .collect::<Vec<_>>()
     };
-    assert_eq!(findings("'AGENTS.md','plan.md','docs'"), [""; 0]);
+    assert_eq!(findings("'AGENTS.md','docs'"), [""; 0]);
     let missing = findings("");
     assert_eq!(missing.len(), 5, "{missing:?}");
-    assert!(missing[0].contains("policy.completion_plan reads `docs/gates.toml`"));
+    assert!(missing[0].contains("policy.completion_plan reads `docs/gates`"));
     assert!(missing[2].contains("policy.doc_budgets reads `AGENTS.md`"));
     assert!(missing[3].contains("policy.material_evidence reads `docs/a.tsv`"));
 }

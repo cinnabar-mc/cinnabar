@@ -94,6 +94,7 @@ pub fn paint(
         None,
         None,
         None,
+        false,
         frame,
     )?;
     let pointer = first
@@ -127,6 +128,7 @@ pub fn paint(
         Some(&first),
         Some(pointer),
         None,
+        false,
         frame,
     )?;
     if selected {
@@ -159,6 +161,7 @@ pub fn paint(
             Some(&ready),
             Some(pointer),
             None,
+            false,
             frame,
         )?;
     }
@@ -170,6 +173,7 @@ pub fn paint_cursor(
     engine: &FormEngine,
     lang: &RuntimeLangCatalog,
     icons: &[IconRef; session::ITEMS.len()],
+    controller: bool,
     frame: &mut PaintFrame<'_>,
 ) -> Result<(), Error> {
     let mut player = session::player(0)?;
@@ -187,6 +191,7 @@ pub fn paint_cursor(
         None,
         Some([260.0, 150.0]),
         Some(0.5),
+        controller,
         frame,
     )?;
     Ok(())
@@ -206,6 +211,7 @@ fn draw(
     previous: Option<&EngineFrame>,
     pointer: Option<[f32; 2]>,
     cursor_durability: Option<f32>,
+    controller: bool,
     frame: &mut PaintFrame<'_>,
 ) -> Result<EngineFrame, Error> {
     let icon = |stack: &protocol::NetworkItemStack| {
@@ -274,6 +280,7 @@ fn draw(
                 },
                 previous,
                 pointer,
+                controller,
                 tooltip: None,
                 clocks: &scrolls,
                 id_aux: &[],

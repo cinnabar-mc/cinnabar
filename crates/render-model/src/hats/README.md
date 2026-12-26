@@ -97,4 +97,8 @@ suppress it. Ground effects yield when the particle table is full.
 Optional `sprite_side` selects a square 16, 32, 64 or 128 texel region (default 16).
 UVs address that square, including transparent padding. The dynamic atlas retains
 all authored texels and pins the complete region until its last emitter drains.
-Use `emitter_transform_xz` for ground planes that retain the contact heading.
+
+Contact emitters share one frame: +X is the wearer's right, +Y is up and -Z leads
+the walking heading. Use `emitter_transform_xz` for ground planes that retain the
+heading: the texture's top edge leads, and the art reads unmirrored from above.
+Give sparks a +Z direction to throw them behind the wearer.

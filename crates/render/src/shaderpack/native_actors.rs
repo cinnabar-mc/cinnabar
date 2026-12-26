@@ -44,11 +44,29 @@ impl NativeActorCoverage<'_> {
     }
 }
 
-/// Tests hand compatibility without making it a condition of world replacement.
+/// Tests hand compatibility without making it a condition of world replacement. A pack cannot
+/// draw the hand's model layers, so a hand with any stays native, sharing one depth with them.
 pub(super) fn hand_supported(
     hand: Option<&render_scene::HandRigScene>,
     viewmodel: Option<&render_scene::ViewmodelScene>,
 ) -> bool {
     viewmodel.is_none_or(|scene| scene.frame.is_none())
+        && hand.is_none_or(|scene| scene.model_layers().is_none())
         && actors::compatibility::frame_supported(None, hand, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hand_supported;
+
+    /// A pack drawing the arm without its models would leave them no depth to test against.
+    #[test]
+    fn a_hand_with_model_layers_stays_native() {
+        let mut hand = render_scene::HandRigScene::default();
+        assert!(hand_supported(Some(&hand), None));
+        hand.set_model_layers(Some(1.2));
+        assert!(!hand_supported(Some(&hand), None));
+        hand.set_model_layers(None);
+        assert!(hand_supported(Some(&hand), None));
+    }
 }

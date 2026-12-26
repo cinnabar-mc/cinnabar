@@ -10,12 +10,14 @@ use bevy::{
     },
     prelude::{
         App, ButtonInput, DetectChangesMut, Entity, Gamepad, IntoScheduleConfigs, KeyCode, Local,
-        MessageReader, MouseButton, PostUpdate, PreUpdate, Query, Res, ResMut, Single, Touches,
-        Vec2, Window, With,
+        MessageReader, MouseButton, PostUpdate, PreUpdate, Query, Res, ResMut, Resource, Single,
+        Touches, Vec2, Window, With,
     },
     window::{CursorOptions, PrimaryWindow, WindowFocused, WindowOccluded},
 };
-use client_shell::physical_input::{OS_CURSOR_GRAB, release_cursor, set_cursor_capture};
+use client_shell::physical_input::{
+    OS_CURSOR_GRAB, release_cursor, release_hidden_cursor, set_cursor_capture,
+};
 use client_state::CursorFocus;
 
 use {client_presentation::camera::AutoFly, client_state::DrivenInput};
@@ -36,11 +38,38 @@ pub(super) fn install(app: &mut App) {
         raw_mouse::install(app, native::WindowsRawMouse::default());
     }
     app.init_resource::<CursorFocus>()
+        .init_resource::<WarpMotionCarry>()
         .add_message::<WindowFocused>()
         .add_message::<WindowOccluded>()
         .add_message::<MouseButtonInput>()
         .add_systems(PreUpdate, track_focus.after(InputSystems))
         .add_systems(PostUpdate, enforce_cursor_ownership);
+}
+
+/// Recentring travel the backend will fold into the next relative mouse delta.
+///
+/// macOS reports a `CGWarpMouseCursorPosition` jump in the next mouse event's delta, so
+/// recapturing after a screen would turn the camera by the distance from the screen's
+/// pointer to the centre. Other backends read raw device motion that excludes warps.
+#[derive(Resource)]
+pub(crate) struct WarpMotionCarry {
+    enabled: bool,
+    /// Travel to remove from the next motion, in OS points, the unit of macOS relative deltas.
+    /// `None` marks a warp from outside the window, whose travel is unknown, so that whole
+    /// motion is dropped.
+    pending: Option<Vec2>,
+}
+
+impl session_scope::ProcessScoped for WarpMotionCarry {}
+
+impl Default for WarpMotionCarry {
+    fn default() -> Self {
+        Self {
+            // Tests opt in, so they behave the same on every host.
+            enabled: cfg!(all(target_os = "macos", not(test))),
+            pending: Some(Vec2::ZERO),
+        }
+    }
 }
 
 /// Retains primary-window loss events before gameplay or screen input is sampled.
@@ -55,9 +84,16 @@ fn track_focus(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     mut motion: ResMut<AccumulatedMouseMotion>,
+    mut warp: ResMut<WarpMotionCarry>,
     gamepads: Query<&Gamepad>,
     touches: Option<Res<Touches>>,
 ) {
+    if motion.delta != Vec2::ZERO {
+        match warp.pending.replace(Vec2::ZERO) {
+            Some(travel) => motion.delta -= travel,
+            None => motion.delta = Vec2::ZERO,
+        }
+    }
     let (entity, window, mut cursor) = window.into_inner();
     focus.begin_frame(window.focused);
     for event in focused.read().filter(|event| event.window == entity) {
@@ -82,6 +118,10 @@ fn track_focus(
                 .any(|pad| pad.get_just_pressed().next().is_some()),
     );
     let available = focus.available();
+    if !available {
+        // Another app may receive the event that carries the travel.
+        warp.pending = Some(Vec2::ZERO);
+    }
     if driven.is_some() {
         return;
     }
@@ -135,6 +175,7 @@ pub(crate) fn update_cursor_capture(
     effective_mode: Option<Res<client_state::EffectiveGameplayInputMode>>,
     devices: Option<Res<client_state::ConnectedPhysicalDevices>>,
     captured_last_frame: Local<bool>,
+    warp: Option<ResMut<WarpMotionCarry>>,
     #[cfg(all(windows, not(test)))] native: Res<native::NativeCaptureReady>,
 ) {
     let mut policy = client_presentation::observations::CursorPolicy {
@@ -143,6 +184,7 @@ pub(crate) fn update_cursor_capture(
         consent: consent.is_some_and(|consent| consent.0),
         absorbs_input: screen_focus.absorbs_input,
         steals_mouse: screen_focus.steals_mouse,
+        draws_cursor: screen_focus.draws_cursor,
     };
     if let Some(focus) = focus.as_deref_mut() {
         // Without an OS cursor there is no desktop pointer to steal back, so no click is needed.
@@ -178,6 +220,7 @@ pub(crate) fn update_cursor_capture(
         mouse_motion,
         auto_fly,
         captured_last_frame,
+        warp,
     );
     if let Some(mut focus) = focus {
         focus.record_capture(captured);
@@ -219,6 +262,7 @@ fn apply_cursor_policy(
     mut mouse_motion: ResMut<AccumulatedMouseMotion>,
     mut auto_fly: ResMut<AutoFly>,
     mut captured_last_frame: Local<bool>,
+    warp: Option<ResMut<WarpMotionCarry>>,
 ) -> bool {
     let was_captured = std::mem::take(&mut *captured_last_frame);
     if policy.driven {
@@ -237,7 +281,11 @@ fn apply_cursor_policy(
 
     let steals = policy.steals_mouse;
     if policy.absorbs_input || steals == Some(false) {
-        release_cursor(&mut cursor);
+        if policy.draws_cursor {
+            release_hidden_cursor(&mut cursor);
+        } else {
+            release_cursor(&mut cursor);
+        }
         clear_controller_input(&mut keys, &mut mouse_buttons, &mut mouse_motion);
         auto_fly.clear_capture_request();
         return false;
@@ -265,6 +313,13 @@ fn apply_cursor_policy(
     let captured = client_presentation::camera::input_is_active(&window, &cursor);
     if captured && (!was_captured || !active) {
         let centre = window.size() * 0.5;
+        if let Some(mut warp) = warp.filter(|warp| warp.enabled) {
+            let to = window.physical_size().as_vec2() * 0.5;
+            let points = window.resolution.base_scale_factor();
+            warp.pending = (warp.pending)
+                .zip(window.physical_cursor_position())
+                .map(|(travel, from)| travel + (to - from) / points);
+        }
         window.set_cursor_position(Some(centre));
         // The backend applies position before grab. Warping can release the native lock,
         // so submit it again even when a screen adapter already requested capture.

@@ -236,7 +236,7 @@ pub fn blocks(
     )?;
     manifest::write(
         &data.join("vocabulary-v2259.txt"),
-        &block_rules::vocabulary(root, &facts.blocks)?,
+        &block_rules::vocabulary(root, &records)?,
     )?;
     manifest::write_json(report, &manifest)
 }

@@ -6,9 +6,10 @@ use std::{
 use assets::{
     AssetError, EntityAnimationChannel, EntityAnimationClip, EntityAnimationController,
     EntityAnimationKeyframe, EntityAssetKind, EntityAssetSource, EntityAssetSymbol,
-    EntityControllerAnimation, EntityControllerAnimationTarget, EntityControllerState,
-    EntityControllerTransition, EntityGeometry, EntityRenderData, EntityRigAnimationBinding,
-    EntityRigBinding, EntityRigControllerBinding, EntityRigGeometryBinding,
+    EntityClipSchedule, EntityControllerAnimation, EntityControllerAnimationTarget,
+    EntityControllerState, EntityControllerTransition, EntityGeometry, EntityRenderData,
+    EntityRigAnimationBinding, EntityRigBinding, EntityRigControllerBinding,
+    EntityRigGeometryBinding,
 };
 use serde_json::Value;
 
@@ -21,6 +22,7 @@ mod outcome;
 mod render;
 mod rig;
 pub(crate) mod roots;
+mod schedule;
 mod selection;
 
 use clip::{
@@ -50,6 +52,7 @@ pub(super) struct AnimationPayload {
     pub rig_bindings: Box<[EntityRigBinding]>,
     pub rig_geometries: Box<[EntityRigGeometryBinding]>,
     pub rig_animations: Box<[EntityRigAnimationBinding]>,
+    pub clip_schedules: Box<[EntityClipSchedule]>,
     pub rig_controllers: Box<[EntityRigControllerBinding]>,
     pub render: EntityRenderData,
     /// Materials left unresolved past their bounds; they draw as layers without one.
@@ -191,18 +194,15 @@ pub(super) fn compile(
     let mut clips = Vec::new();
     let mut channels = Vec::new();
     let mut keyframes = Vec::new();
+    let mut clip_schedules = Vec::new();
     let mut clip_indices = ClipIndices::new();
     // A player's skin can replace its model with one that adds bones, whichever geometry the
     // player's controllers select, so every player geometry keeps those bones' channels.
-    let player = assets::facts::entity::NativeEntityClass::Player.identifier();
     let mut skin_modelled = std::collections::BTreeSet::<u32>::new();
-    for environment in environments.iter().filter(|environment| {
-        Some(
-            symbols[environment.entity_symbol as usize]
-                .identifier
-                .as_ref(),
-        ) == player
-    }) {
+    for environment in environments
+        .iter()
+        .filter(|environment| wears_skin(symbols, environment.entity_symbol))
+    {
         skin_modelled.extend(environment.geometry);
         if let Some(GeometrySelection::Supported(selectable)) =
             selection_for(environment, &geometry_selections)
@@ -261,7 +261,10 @@ pub(super) fn compile(
                 geometries
             })
             .collect::<std::collections::BTreeSet<_>>();
-        if used_geometries.is_empty() && !retain_server_clips {
+        // A player's skin can name an animation that no entity does, so it stays bound by name.
+        let bound_by_name =
+            retain_server_clips || (used_geometries.is_empty() && !skin_modelled.is_empty());
+        if used_geometries.is_empty() && !bound_by_name {
             outcomes.push(fallback(
                 source,
                 symbol,
@@ -291,7 +294,7 @@ pub(super) fn compile(
         let mut compiled = Vec::new();
         let result: Result<bool, AssetError> = 'clip: {
             let mut partial = false;
-            if retain_server_clips {
+            if bound_by_name {
                 let names: Vec<Box<str>> = definition
                     .get("bones")
                     .and_then(Value::as_object)
@@ -343,6 +346,9 @@ pub(super) fn compile(
         };
         match result {
             Ok(partial) => {
+                let (schedule, dropped) = schedule::compile(symbol, definition, molang);
+                clip_schedules.extend(schedule);
+                let partial = partial || dropped > 0;
                 for (geometry, clip) in compiled {
                     clip_indices.insert((identifier.into(), geometry), clip);
                 }
@@ -364,6 +370,7 @@ pub(super) fn compile(
             }
         }
     }
+    clip_schedules.sort_by_key(|schedule: &EntityClipSchedule| schedule.animation);
     let PendingControllers {
         controllers: pending_controllers,
         failed: controller_fallbacks,
@@ -427,6 +434,14 @@ pub(super) fn compile(
         .iter()
         .flat_map(|controller| controller.states.iter().map(|state| state.name.clone()))
         .collect::<Vec<_>>();
+    names.extend(
+        pending_controllers
+            .iter()
+            .filter(|controller| wears_skin(symbols, controller.owner_entity))
+            .flat_map(|controller| &controller.states)
+            .flat_map(|state| &state.animations)
+            .map(|animation| animation.name.clone()),
+    );
     let (rig_payload, rig_names) = compile_rigs(
         RigSources {
             root,
@@ -495,6 +510,7 @@ pub(super) fn compile(
         rig_bindings: finalized_rigs.bindings,
         rig_geometries: finalized_rigs.geometries,
         rig_animations: finalized_rigs.animations,
+        clip_schedules: clip_schedules.into(),
         rig_controllers: finalized_rigs.controllers,
         render,
         unresolved_materials,
@@ -502,6 +518,12 @@ pub(super) fn compile(
         material_provenance,
         outcomes: outcomes.into_boxed_slice(),
     })
+}
+
+/// Whether a skin can replace the animations `entity` names, as only a player's can.
+fn wears_skin(symbols: &[EntityAssetSymbol], entity: u32) -> bool {
+    Some(symbols[entity as usize].identifier.as_ref())
+        == assets::facts::entity::NativeEntityClass::Player.identifier()
 }
 
 fn fallback(source: u32, symbol: u32, reason: FallbackReason) -> CompileReferenceOutcome<u32> {
@@ -555,6 +577,7 @@ fn finalize_controllers(
     };
     for controller in &pending {
         let first_state = output.states.len() as u32;
+        let skinned = wears_skin(symbols, controller.owner_entity);
         let state_indices = controller
             .states
             .iter()
@@ -563,8 +586,8 @@ fn finalize_controllers(
             .collect::<BTreeMap<_, _>>();
         for state in &controller.states {
             let first_animation = output.animations.len() as u32;
-            for (target, weight) in &state.animations {
-                let target = match target {
+            for animation in &state.animations {
+                let target = match &animation.target {
                     PendingTarget::Clip(clip) => Some(EntityControllerAnimationTarget::Clip(*clip)),
                     PendingTarget::Controller(nested) => {
                         let key = (nested.clone(), controller.owner_entity, controller.geometry);
@@ -578,7 +601,8 @@ fn finalize_controllers(
                 match target {
                     Some(target) => output.animations.push(EntityControllerAnimation {
                         target,
-                        weight: *weight,
+                        weight: animation.weight,
+                        alias: skinned.then(|| name_index(&animation.name)).transpose()?,
                     }),
                     None => {
                         output.partial.insert(controller.symbol);

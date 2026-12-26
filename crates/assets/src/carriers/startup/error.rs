@@ -14,10 +14,6 @@ pub enum AssetStartupError {
     )]
     ItemFacts { path: PathBuf, detail: String },
     #[error(
-        "invalid local finite PCM carrier at {path}: {detail}; rebuild with make audio-pcm-assets"
-    )]
-    AudioPcm { path: PathBuf, detail: String },
-    #[error(
         "required neutral actor carrier at {path} is unavailable or invalid: {detail}\nrebuild with: {rebuild_command}"
     )]
     ActorAssets {

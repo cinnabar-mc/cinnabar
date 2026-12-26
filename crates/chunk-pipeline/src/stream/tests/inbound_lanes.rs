@@ -95,24 +95,25 @@ fn admission_checks_the_event_lane_when_all_terrain_slots_are_full() {
 }
 
 #[test]
-fn full_light_consumers_do_not_use_terrain_admission() {
+fn full_control_queue_leaves_terrain_and_remote_movement_capacity() {
     let mut stream = block_entity_visual_stream();
-    for sequence in 1..=MAX_ADMITTED_WORLD_EVENTS as u64 {
+    for sequence in 1..=client_world::COMMITTED_CONTROL_CAPACITY as u64 {
         let event = WorldEvent::NetworkStackLatency(sequence);
         assert!(stream.can_admit(&event));
         stream.submit(sequence, event).unwrap();
     }
-    assert!(!stream.can_admit(&remote_move(9)));
+    assert!(!stream.can_admit(&WorldEvent::NetworkStackLatency(0)));
+    assert!(stream.can_admit(&remote_move(9)));
     let terrain = inline_air_event(0);
     assert!(stream.can_admit(&terrain));
     stream
-        .submit(MAX_ADMITTED_WORLD_EVENTS as u64 + 1, terrain)
+        .submit(client_world::COMMITTED_CONTROL_CAPACITY as u64 + 1, terrain)
         .unwrap();
     assert_eq!(
         stream.take_committed_controls().len(),
-        MAX_ADMITTED_WORLD_EVENTS
+        client_world::COMMITTED_CONTROL_CAPACITY
     );
-    assert!(stream.can_admit(&remote_move(9)));
+    assert!(stream.can_admit(&WorldEvent::NetworkStackLatency(0)));
 }
 
 /// Retained teleports must enter their lane even when later moves wait on them.
@@ -226,7 +227,11 @@ fn move_commits_in_the_frame_whose_budget_sub_chunk_commits_spent() {
     stream.enqueue_request(key.chunk(), key.y, 3, None);
     stream
         .order
-        .admit(2, Footprint::terrain([key.chunk()], true), 0)
+        .admit(
+            2,
+            Footprint::terrain([key.chunk()], true),
+            Default::default(),
+        )
         .unwrap();
     stream
         .order
@@ -550,7 +555,7 @@ fn correction_after_a_teleport_in_the_same_pass_waits_for_earlier_terrain() {
         let ready = |stream: &mut WorldStream, sequence, event: WorldEvent, prepared| {
             stream
                 .order
-                .admit(sequence, classify(&event, context), 0)
+                .admit(sequence, classify(&event, context), Default::default())
                 .unwrap();
             if prepared {
                 stream
@@ -710,7 +715,11 @@ fn admitted_lethal_attribute_burst_retains_both_controls_without_overflow() {
     // Delay a barrier so the entire light admission allowance commits in one pass.
     stream
         .order
-        .admit(1, client_world::ingestion::Footprint::barrier(), 0)
+        .admit(
+            1,
+            client_world::ingestion::Footprint::barrier(),
+            Default::default(),
+        )
         .unwrap();
     let count = MAX_ADMITTED_WORLD_EVENTS - 1;
     for index in 0..count {

@@ -71,7 +71,7 @@ impl Interactions {
         self.publish_using(scene);
     }
 
-    /// Resolves a press, hold or release once the tick's input has been sent.
+    /// Resolves a press, hold or release from the latest completed tick's pose.
     pub fn use_item(&mut self, scene: &mut Scene<'_>) {
         self.take_server_use(scene);
         let net = scene.net;
@@ -92,7 +92,9 @@ impl Interactions {
             self.item_use.observe_use_button(false);
             self.item_use.cancel_pending_input();
         }
-        if self.item_use.has_work(held) {
+        // A press whose target use is still unsent waits with it, so the retry can use the item.
+        let waits = self.blocks.press_pending() && !self.item_use.is_using();
+        if self.item_use.has_work(held) && !waits {
             self.admit_use(scene, held);
         }
         self.publish_using(scene);

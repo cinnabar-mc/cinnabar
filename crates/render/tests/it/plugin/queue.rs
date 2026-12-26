@@ -139,7 +139,6 @@ fn allocated_but_undrawn_target_is_not_exact_presented_evidence() {
         stale_generation_instances: 0,
         orphan_allocations: 0,
         transparent_sort_generation: 0,
-        model_witness: None,
     };
 
     assert!(!acknowledgement.is_exact());
@@ -423,12 +422,12 @@ fn packed_chunk_shader_parses_and_validates() {
         "const OVERLAY_MASK: u32 = {}u;",
         assets::MATERIAL_FLAG_OVERLAY_MASK
     )));
-    assert!(shader.contains("mix(sampled.rgb, tinted, sampled.a)"));
+    assert!(shader.contains("mix(vec3(1.0), tint_gamma, texture.a)"));
     assert!(shader.contains("in.biome_record,"));
     assert!(shader.contains("greedy_uv"));
     assert!(shader.contains("var<storage, read> biome_records: array<u32>"));
     assert!(shader.contains("var<storage, read> biome_tints: array<BiomeTintGpu>"));
-    assert!(shader.contains("local_position - normal * 0.001"));
+    assert!(shader.contains("in.local_position - quad_shape_normal(in.quad_shape) * 0.001"));
     assert!(shader.contains("(coordinate.x << 8u) | (coordinate.z << 4u) | coordinate.y"));
     assert!(shader.contains("fn packed_biome_tint_index"));
     assert!(shader.contains("fn unpack_linear_rgb10"));
@@ -488,7 +487,7 @@ fn world_shaders_sample_shared_lightmap_at_their_native_stage() {
         assert!(shader.contains("import render::lighting::{"));
         assert!(!shader.contains("const LIGHT_CURVE: array<f32, 16>"));
         assert!(!shader.contains("fn lit_colour("));
-        assert!(shader.contains("lighting: vec3<f32>"));
+        assert_eq!(shader.contains("lighting: vec3<f32>"), baked_colour);
         let vertex = shader.split("@fragment").next().unwrap();
         assert!(!vertex.contains("atmosphere.sun_direction_daylight.w"));
         let fragment = shader.split("@fragment").nth(1).unwrap();

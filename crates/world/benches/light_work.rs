@@ -11,10 +11,8 @@ mod runtime_profile;
 
 use std::hint::black_box;
 
-use fixtures::{Fixture, Prior};
-use world::{
-    LightSolveOutput, LightSolverScratch, solve_light_full_with_scratch, solve_light_with_scratch,
-};
+use fixtures::{Fixture, Halo};
+use world::{LightChannel, LightSolveOutput, LightSolverScratch, solve_light_full_with_scratch};
 
 #[cfg(not(feature = "runtime-profile"))]
 #[global_allocator]
@@ -26,21 +24,11 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 const DEFAULT_SECTIONS: [usize; 3] = [1, 10, 24];
 
-/// Solves one prepared synthetic scene, including its retained input and reusable scratch.
-fn solve(
-    fixture: &Fixture,
-    prior: &Prior<'_>,
-    scratch: &mut LightSolverScratch,
-    full: bool,
-) -> LightSolveOutput {
-    let solve = if full {
-        solve_light_full_with_scratch
-    } else {
-        solve_light_with_scratch
-    };
-    solve(
+/// Solves one prepared synthetic scene with reusable scratch.
+fn solve(fixture: &Fixture, scratch: &mut LightSolverScratch) -> LightSolveOutput {
+    solve_light_full_with_scratch(
         black_box(fixture),
-        black_box(prior),
+        black_box(&Halo(fixture)),
         fixture.bounds,
         17,
         fixture.profile(),
@@ -48,6 +36,14 @@ fn solve(
         scratch,
     )
     .expect("valid synthetic lighting fixture")
+}
+
+/// Checks that a scene without light sources solves to darkness.
+fn check_dark(fixture: &Fixture, output: &LightSolveOutput) {
+    assert!(fixture.positions().all(|position| {
+        output.light_at(position, LightChannel::Block) == 0
+            && output.light_at(position, LightChannel::Sky) == 0
+    }));
 }
 
 /// Selects the allocation-counting diagnostic or the opt-in Criterion measurements.

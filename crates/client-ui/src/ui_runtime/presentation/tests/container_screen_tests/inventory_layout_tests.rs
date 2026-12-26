@@ -1,3 +1,4 @@
+use super::prewarm_tests::{draw_frame, inventory_fixture};
 use super::*;
 use crate::ui_runtime::{SequencedUiEvent, inventory_drag::PointerAction};
 use ui_screens::container_actions::Widget;
@@ -196,6 +197,12 @@ fn creative_wide_layout_keeps_only_the_hotbar_under_the_catalog() {
         .build(&player_runtime, &runtime, 5_000, [1280, 720], dpi)
         .unwrap();
     super::super::forms::snapshot::write(&input, "container-creative_wide");
+    let mut tabs: Vec<u8> = presentation.engine_container_tabs().collect();
+    tabs.sort_unstable();
+    assert_eq!(
+        tabs,
+        [0, 1, 2, 3, ui_screens::container_actions::SEARCH_TAB]
+    );
     let frame = presentation.engine_container_frame().unwrap();
     let reached: Vec<InventoryCellHit> = frame
         .hits
@@ -225,4 +232,48 @@ fn creative_wide_layout_keeps_only_the_hotbar_under_the_catalog() {
     }
     assert_eq!(player_runtime.inventory.inventory_options(), stored);
     assert!(runtime.take_client_packet().is_none());
+}
+
+/// Vanilla lays the screen dimmer out beside its safe zone, so only the controls are inset.
+#[test]
+fn inventory_dimmer_covers_the_window_while_its_slots_stay_in_the_safe_area() {
+    use serde_json::json;
+
+    let slot = |corner: &str| {
+        json!({"type":"button", "size":[18,18], "anchor_from":corner, "anchor_to":corner,
+            "controls":[{"fill":{"type":"image", "color":[1,1,1]}}]})
+    };
+    let (mut presentation, mut runtime, mut player) = inventory_fixture(json!({
+        "namespace":"crafting",
+        "inventory_screen":{"type":"screen", "controls":[
+            {"bg_no_safezone_screen_panel":{"type":"image", "color":[0,0,0], "alpha":0.4}},
+            {"safezone_screen_matrix":{"type":"panel", "size":["100%","100%"], "controls":[
+                {"panel_fill":{"type":"image", "color":[1,1,1], "alpha":0.5}},
+                {"first":slot("top_left")},
+                {"last":slot("bottom_right")}
+            ]}}
+        ]}
+    }));
+    presentation.set_safe_area(ui::SafeArea::new(12.0, 20.0, 8.0, 16.0).unwrap());
+    draw_frame(&mut presentation, &runtime, &player, 0);
+    runtime.toggle_inventory(&mut player, None);
+    let content = render_model::UiScissor::new(12, 20, 300, 204);
+    // The opening frame and a repeated one cover the same area.
+    for now in [100, 101] {
+        let input = draw_frame(&mut presentation, &runtime, &player, now);
+        let backdrops = super::super::safe_area_tests::window_backdrops(&input);
+        assert_eq!(backdrops, [[0_u8, 0, 0, 102]]);
+        assert!(input.batches.iter().any(|batch| batch.scissor == content));
+        let frame = presentation
+            .engine_container_frame()
+            .expect("the inventory draws");
+        let slot = |name: &str| {
+            let hit = frame.hits.iter().find(|hit| hit.name == name);
+            hit.expect("the slot takes presses").rect
+        };
+        let (first, last) = (slot("first"), slot("last"));
+        assert_eq!(frame.origin, [12.0, 20.0]);
+        assert_eq!([first.x, first.y], [0.0, 0.0]);
+        assert_eq!([last.x + last.w, last.y + last.h], [300.0, 204.0]);
+    }
 }

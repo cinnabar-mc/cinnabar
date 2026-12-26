@@ -19,6 +19,7 @@ use super::{
     settings::AudioSettings,
 };
 
+mod actor_ambience;
 pub mod ambience;
 
 const PLAYER: &str = assets::facts::VanillaEntity::Player.identifier();
@@ -91,6 +92,7 @@ pub struct IngestState {
     last_sequence: u64,
     /// Jukebox cells whose record may still be playing, bounded by [`MAX_RECORDS`].
     records: HashSet<[i32; 3]>,
+    actor_ambience: actor_ambience::Timers,
 }
 
 impl IngestState {
@@ -103,6 +105,7 @@ impl IngestState {
             self.stream = session;
             self.epoch = epoch;
             self.records.clear();
+            self.actor_ambience = Default::default();
             engine.stop_world_sounds();
         }
     }
@@ -207,6 +210,7 @@ pub fn ingest_audio_events(
         if state.stream != 0 {
             state.stream = 0;
             state.records.clear();
+            state.actor_ambience = Default::default();
             engine.stop_world_sounds();
             engine.clear_server_if_current();
         }
@@ -307,6 +311,9 @@ pub fn ingest_audio_events(
             None => engine.stats.unrouted += 1,
         }
     }
+    state
+        .actor_ambience
+        .advance(stream, collisions, &mut engine);
 }
 
 /// Whether a server level sound should play, or is the copy of a sound the client already voiced.

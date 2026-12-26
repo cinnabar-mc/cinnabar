@@ -343,6 +343,7 @@ fn tick_presentation(
                     reset_generation: rig.reset_generation,
                 },
                 world_from_actor: [[0.0; 4]; 3],
+                position_remainder: [0.0; 3],
                 texture_layer: u32::MAX,
                 route,
                 tint: 0,
@@ -390,6 +391,7 @@ fn place(
         return None;
     }
     submission.world_from_actor = placement.world_from_model;
+    submission.position_remainder = actor.interpolated_position_remainder(alpha);
     let bounds = actor_animation::actor_culling_bounds(
         submission.culling_bounds,
         actor,
@@ -514,6 +516,7 @@ pub fn local_diagnostic_presentation(
             },
             // Same facing convention as the driven rig so the pre-rig fallback and the rig agree.
             world_from_actor: rig_world_from_actor(position, yaw_degrees, 1.0),
+            position_remainder: [0.0; 3],
             texture_layer: u32::MAX,
             route: ActorRigRoute::Diagnostic,
             tint: 0,

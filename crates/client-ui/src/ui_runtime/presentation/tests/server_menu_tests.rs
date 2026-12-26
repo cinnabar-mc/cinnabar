@@ -91,8 +91,8 @@ fn open_actor_menu() -> (
 }
 
 /// Syncs `names` as `(actor data key, value)` onto the menu's actor, then returns the
-/// captured screen's custom and final titles.
-fn titles_after(
+/// captured screen's custom title.
+fn title_after(
     menu: &mut (
         player_state::PlayerState,
         UiRuntime,
@@ -101,7 +101,7 @@ fn titles_after(
     ),
     sequence: u64,
     names: &[(u32, &str)],
-) -> (Option<String>, Option<String>) {
+) -> Option<String> {
     let (player, runtime, presentation, stream) = menu;
     stream
         .submit(
@@ -130,8 +130,7 @@ fn titles_after(
         sequence,
         Default::default(),
     );
-    let text = &presentation.hud_frame().window_text;
-    (text.custom_title.clone(), text.title.clone())
+    presentation.hud_frame().window_text.custom_title.clone()
 }
 
 #[test]
@@ -139,29 +138,26 @@ fn server_menu_title_keeps_actor_formatting_and_clears_empty_names() {
     let mut menu = open_actor_menu();
     for (sequence, title) in [(2, "§r§aServer menu\n§lPick a game"), (3, "")] {
         let expected = (!title.is_empty()).then(|| title.to_owned());
-        assert_eq!(
-            titles_after(&mut menu, sequence, &[(NAME, title)]),
-            (expected.clone(), expected)
-        );
+        assert_eq!(title_after(&mut menu, sequence, &[(NAME, title)]), expected);
     }
 }
 
 #[test]
 fn server_menu_title_prefers_a_non_empty_filtered_actor_name() {
     let mut menu = open_actor_menu();
-    let shown = |text: &str| (Some(text.to_owned()), Some(text.to_owned()));
     assert_eq!(
-        titles_after(
+        title_after(
             &mut menu,
             2,
             &[(NAME, "Raw title"), (FILTERED_NAME, "F****d title")]
-        ),
-        shown("F****d title")
+        )
+        .as_deref(),
+        Some("F****d title")
     );
     // An empty filtered name falls back to the name tag.
     assert_eq!(
-        titles_after(&mut menu, 3, &[(FILTERED_NAME, "")]),
-        shown("Raw title")
+        title_after(&mut menu, 3, &[(FILTERED_NAME, "")]).as_deref(),
+        Some("Raw title")
     );
 }
 
@@ -321,10 +317,6 @@ fn virtual_container_opens_resolves_title_and_emits_virtual_close() {
         Default::default(),
     );
     assert_eq!(
-        presentation.hud_frame().window_text.title.as_deref(),
-        Some("§eBedWars Shop")
-    );
-    assert_eq!(
         presentation.hud_frame().window_text.custom_title.as_deref(),
         Some("§eBedWars Shop")
     );
@@ -354,7 +346,7 @@ fn virtual_container_opens_resolves_title_and_emits_virtual_close() {
         Default::default(),
     );
     assert_eq!(
-        presentation.hud_frame().window_text.title.as_deref(),
+        presentation.hud_frame().window_text.custom_title.as_deref(),
         Some("")
     );
 

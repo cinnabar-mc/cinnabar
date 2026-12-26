@@ -53,6 +53,65 @@ fn a_remote_early_ground_flag_keeps_its_landing_until_visible_feet_reach_support
     }
 }
 
+/// A reversed or left-handed contact basis turns the decal backwards or mirrors its art.
+#[test]
+fn a_step_decal_leads_with_its_top_edge_and_reads_unmirrored_from_above() {
+    let wearer = GroundEffectWearer {
+        runtime_id: 1,
+        spawn_revision: 1,
+        item: hats::fixture::ground_effect(),
+    };
+    let view = particles::ParticleView {
+        position: [0.0, 4.0, 0.0],
+        right: [1.0, 0.0, 0.0],
+        up: [0.0, 0.0, -1.0],
+        forward: [0.0, -1.0, 0.0],
+        half_diagonal: 1.0,
+    };
+    for heading in [
+        [0.0, 1.0],
+        [1.0, 0.0],
+        [0.0, -1.0],
+        [-1.0, 0.0],
+        [0.6, -0.8],
+    ] {
+        let mut system = ParticleSystem::default();
+        let mut track = Track::default();
+        for tick in 0..=12u8 {
+            let distance = f32::from(tick) * 0.1;
+            contact(
+                &mut system,
+                &Floor,
+                wearer,
+                &mut track,
+                [heading[0] * distance, 0.0, heading[1] * distance],
+                true,
+                true,
+                0.05,
+                u64::from(tick),
+                &mut Vec::new(),
+                &mut HashSet::new(),
+            );
+        }
+        system.tick(0.05, &Floor);
+        let decals = system.build_draw(&view, &Floor).opaque;
+        let [decal] = decals.as_slice() else {
+            panic!("one decal heading {heading:?}, got {}", decals.len());
+        };
+        let points = |axis: [f32; 4], [x, z]: [f32; 2]| {
+            let length = axis[0].hypot(axis[2]);
+            axis[1] == 0.0
+                && (axis[0] / length - x).abs() < 1e-4
+                && (axis[2] / length - z).abs() < 1e-4
+        };
+        assert!(points(decal.axis_y, heading), "top edge at {heading:?}");
+        assert!(
+            points(decal.axis_x, [-heading[1], heading[0]]),
+            "right edge at {heading:?}"
+        );
+    }
+}
+
 #[test]
 fn ground_cosmetics_do_not_evict_world_emitters_when_the_global_table_is_full() {
     let mut system = ParticleSystem::default();

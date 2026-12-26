@@ -42,9 +42,9 @@ fn cached_foliage_keeps_one_emitter_and_independent_particle_origins() {
     assert_eq!(system.emitter_count(), 1);
     assert_eq!(system.live_particles(), count);
     let emitter = &system.emitters[0];
-    assert_eq!(emitter.world_position(0), [0.5; 3]);
-    assert_eq!(emitter.world_position(1), [1.5, 0.5, 0.5]);
-    assert_eq!(emitter.world_position(32), [0.5, 0.5, 1.5]);
+    assert_eq!(emitter.world_position(0).0, [0.5; 3]);
+    assert_eq!(emitter.world_position(1).0, [1.5, 0.5, 0.5]);
+    assert_eq!(emitter.world_position(32).0, [0.5, 0.5, 1.5]);
 }
 
 #[test]

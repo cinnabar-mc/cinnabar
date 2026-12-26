@@ -58,9 +58,9 @@ fn mouse_back_closes_the_chat_popup_before_chat_and_consumes_its_press() {
         let mut h = Harness::new();
         h.app
             .add_message::<WindowEvent>()
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-            ));
+            )));
         h.press(KeyCode::KeyT, None);
         assert!(h.app.world().resource::<UiRuntimeResource>().chat_focused());
         h.app

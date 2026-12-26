@@ -228,7 +228,7 @@ fn retained_actor_attachment_origin_snaps_to_the_bed_and_back_without_actor_tick
                 "camera actor-pose readers see the source immediately"
             );
             for alpha in [0.0, 0.5, 1.0] {
-                let attachment = crate::presentation::actors::actor_emitter_transform(
+                let (attachment, _) = crate::presentation::actors::actor_emitter_transform(
                     actor,
                     None,
                     &[],
@@ -251,7 +251,7 @@ fn retained_actor_attachment_origin_snaps_to_the_bed_and_back_without_actor_tick
             "bound effects keep the same actor identity"
         );
         for alpha in [0.0, 0.5, 1.0] {
-            let attachment =
+            let (attachment, _) =
                 crate::presentation::actors::actor_emitter_transform(actor, None, &[], None, alpha)
                     .unwrap();
             assert_eq!(
@@ -377,7 +377,7 @@ fn waking_attachments_restore_physics_or_server_feet_instead_of_the_free_camera(
         let actor = stream.authority().actor(2).unwrap();
         assert_eq!(actor.position, expected);
         for alpha in [0.0, 0.5, 1.0] {
-            let attachment =
+            let (attachment, _) =
                 crate::presentation::actors::actor_emitter_transform(actor, None, &[], None, alpha)
                     .unwrap();
             assert_eq!(attachment.position, expected);

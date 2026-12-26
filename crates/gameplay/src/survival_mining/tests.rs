@@ -896,7 +896,7 @@ fn a_worn_tool_completion_carries_the_mine_block_request_on_its_tick() {
 }
 
 mod gate {
-    use super::super::{blocked_mining_reason, mining_active};
+    use super::super::mining_active;
     use client_world::game_mode_capabilities::GameModeCapabilities;
     use protocol::PlayerGameMode::{Adventure, Creative, Spectator, Survival};
 
@@ -937,45 +937,6 @@ mod gate {
         let mut caps = GameModeCapabilities::for_mode(Adventure);
         caps.can_mine = true;
         assert!(mining_active(Some(caps), true, true));
-    }
-
-    #[test]
-    fn blocked_reason_names_the_first_failing_gate() {
-        let survival = Some(GameModeCapabilities::for_mode(Survival));
-        assert_eq!(
-            blocked_mining_reason(None, true, true, false, false),
-            Some("game mode unknown")
-        );
-        assert_eq!(
-            blocked_mining_reason(
-                Some(GameModeCapabilities::for_mode(Spectator)),
-                true,
-                true,
-                false,
-                false
-            ),
-            Some("can_mine=false for this game mode")
-        );
-        assert_eq!(
-            blocked_mining_reason(survival, false, true, false, false),
-            Some("window or menu not focused")
-        );
-        assert_eq!(
-            blocked_mining_reason(survival, true, false, false, false),
-            Some("no input snapshot yet")
-        );
-        assert_eq!(
-            blocked_mining_reason(survival, true, true, true, false),
-            Some("an actor in front owns the press")
-        );
-        assert_eq!(
-            blocked_mining_reason(survival, true, true, false, false),
-            Some("no breakable block in reach")
-        );
-        assert_eq!(
-            blocked_mining_reason(survival, true, true, false, true),
-            None
-        );
     }
 }
 

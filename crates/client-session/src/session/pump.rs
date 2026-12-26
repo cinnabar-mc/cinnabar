@@ -86,7 +86,7 @@ pub(super) enum NetworkPumpWork<I, H> {
     Hook(H),
 }
 
-/// Outbound hooks win over inbound work, so a trace is armed before its batch is written.
+/// Outbound hooks win over inbound work, so a pause starts before its batch is written.
 pub(super) async fn wait_for_network_work_or_cancel<I, H>(
     inbound: I,
     hook: H,

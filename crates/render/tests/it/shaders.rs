@@ -10,6 +10,11 @@ use crate::ui_shader;
 
 /// Resolve the vanilla shader for standalone validation.
 fn standalone(source: &str) -> String {
+    standalone_with(source, &[])
+}
+
+/// Resolves the vanilla shader with pipeline `definitions` enabled.
+fn standalone_with(source: &str, definitions: &[&str]) -> String {
     let shader = shader_safety::from_actor_wesl(
         source,
         "standalone.wesl",
@@ -19,7 +24,7 @@ fn standalone(source: &str) -> String {
     let bevy::shader::Source::Wesl(source) = shader.source else {
         panic!("checked constructor must produce WESL");
     };
-    shader_source::standalone(&source, &[])
+    shader_source::standalone(&source, definitions)
 }
 
 /// Checks emitted sampling and gradient order for divergent fragments.
@@ -88,11 +93,17 @@ fn assert_explicit_fragment_samples(source: &str, entry_name: &str) {
 
 #[test]
 fn divergent_fragments_keep_explicit_gradients_before_rejection() {
-    for (raw, entry_name) in [
-        (include_str!("../../src/actor.wesl"), "actor_colour"),
-        (include_str!("../../src/hand_rig.wesl"), "hand_fragment"),
+    let actor = include_str!("../../src/actor.wesl");
+    for (raw, entry_name, definitions) in [
+        (actor, "actor_colour", &[][..]),
+        (actor, "actor_colour", &["ALPHA_TO_COVERAGE"][..]),
+        (
+            include_str!("../../src/hand_rig.wesl"),
+            "hand_fragment",
+            &[][..],
+        ),
     ] {
-        assert_explicit_fragment_samples(&standalone(raw), entry_name);
+        assert_explicit_fragment_samples(&standalone_with(raw, definitions), entry_name);
     }
     let shader = shader_safety::from_block_entity_wesl(
         include_str!("../../src/block_entity/block_entity.wesl"),
@@ -228,6 +239,54 @@ fn dragon_dissolve_passes_preserve_identical_vertex_depths() {
 }
 
 #[test]
+fn exact_position_world_shaders_preserve_invariant_clip_positions() {
+    let nametag = nametag_shader::from_wesl(include_str!("../../src/nametag.wesl"), "nametag.wesl");
+    let bevy::shader::Source::Wesl(nametag_source) = nametag.source else {
+        panic!("nametag shader constructor must produce WESL");
+    };
+    let shaders = [
+        (
+            "actor.wesl",
+            standalone(include_str!("../../src/actor.wesl")),
+        ),
+        (
+            "dropped_item.wesl",
+            standalone(include_str!("../../src/dropped_item.wesl")),
+        ),
+        (
+            "nametag.wesl",
+            shader_source::standalone(&nametag_source, &["NAMETAG_ALPHA_TEST"]),
+        ),
+        (
+            "particles.wesl",
+            standalone(include_str!("../../src/particles.wesl")),
+        ),
+    ];
+    for (name, source) in shaders {
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|error| panic!("{name} parses: {error}"));
+        let vertex = module
+            .entry_points
+            .iter()
+            .find(|entry| entry.stage == naga::ShaderStage::Vertex)
+            .unwrap_or_else(|| panic!("{name} has a vertex entry point"));
+        let result = vertex.function.result.as_ref().expect("vertex output");
+        let naga::TypeInner::Struct { members, .. } = &module.types[result.ty].inner else {
+            panic!("{name} vertex output is a struct");
+        };
+        let invariant = members.iter().find_map(|member| match member.binding {
+            Some(naga::Binding::BuiltIn(naga::BuiltIn::Position { invariant })) => Some(invariant),
+            _ => None,
+        });
+        assert_eq!(
+            invariant,
+            Some(true),
+            "{name} must mark @builtin(position) @invariant so Metal fast-math cannot reassociate camera-relative remainders"
+        );
+    }
+}
+
+#[test]
 fn every_shader_parses_and_validates() {
     let mut failures = Vec::new();
     let mut validated = 0;
@@ -258,7 +317,11 @@ fn every_shader_parses_and_validates() {
             standalone(&motion_blur_shader::source(&raw, false))
         } else if name == "terrain_tint_bake.wesl" {
             // The production constructor substitutes the bake workgroup size.
-            standalone(&tint_bake_plan::shader_source(&raw))
+            shader_source::composed_prepared_with(
+                &tint_bake_plan::shader_source(&raw),
+                &[],
+                Vec::new(),
+            )
         } else if name == "transparent_terrain.wesl" {
             // Composes the liquid and model modules, whose shared names only the composer resolves.
             shader_source::composed(&raw, &[])
@@ -280,6 +343,9 @@ fn every_shader_parses_and_validates() {
                 panic!("packed actor constructor must produce WESL");
             };
             standalone(&source)
+        } else if name == "actor_solid.wesl" {
+            // Shares the actor module's interface under the flag its pipeline always sets.
+            shader_source::actor_solid()
         } else {
             standalone(&raw)
         };
@@ -379,9 +445,6 @@ fn render_fragment_interfaces_fit_fifteen_slots_including_builtins() {
         &["ALPHA_TO_COVERAGE"][..],
         &["PACKED_TERRAIN"][..],
         &["PACKED_TERRAIN", "ALPHA_TO_COVERAGE"][..],
-        &["ENHANCED"][..],
-        &["ENHANCED", "ALPHA_TO_COVERAGE"][..],
-        &["ENHANCED_SHADOW"][..],
     ] {
         for (name, source) in [
             ("cube", include_str!("../../src/chunk.wesl")),
@@ -449,6 +512,58 @@ fn review_render_world_actor_fragments_read_shared_fog() {
     }
 }
 
+/// Counts discards and checks their next instruction, including fallthrough out of an if arm.
+fn returning_discards(
+    block: &naga::Block,
+    kinds: &naga::proc::ExpressionKindTracker,
+    mut returns_next: bool,
+) -> usize {
+    use naga::Statement;
+
+    let mut count = 0;
+    for statement in block.iter().rev() {
+        match statement {
+            Statement::Kill => {
+                assert!(returns_next, "Metal continues shading after discard");
+                count += 1;
+            }
+            Statement::If { accept, reject, .. } => {
+                count += returning_discards(accept, kinds, returns_next);
+                count += returning_discards(reject, kinds, returns_next);
+            }
+            Statement::Block(inner) => count += returning_discards(inner, kinds, returns_next),
+            // Naga may emit the return value's vector constructor separately.
+            Statement::Emit(range) if range.clone().all(|expr| kinds.is_const(expr)) => continue,
+            _ => {}
+        }
+        returns_next =
+            matches!(statement, Statement::Return { value: Some(value) } if kinds.is_const(*value));
+    }
+    count
+}
+
+#[test]
+fn model_discards_return_before_shading() {
+    let raw = include_str!("../../src/model.wesl");
+    let guards = 5;
+    // Alpha-to-coverage replaces only the threshold discard.
+    for (definitions, expected) in [(&[][..], guards), (&["ALPHA_TO_COVERAGE"][..], guards - 1)] {
+        let source = shader_source::composed(raw, definitions);
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        let discards = module
+            .entry_points
+            .iter()
+            .map(|entry| &entry.function)
+            .chain(module.functions.iter().map(|(_, function)| function))
+            .map(|function| {
+                let kinds = naga::proc::ExpressionKindTracker::from_arena(&function.expressions);
+                returning_discards(&function.body, &kinds, false)
+            })
+            .sum::<usize>();
+        assert_eq!(discards, expected, "{definitions:?}");
+    }
+}
+
 /// Validates every batched entry point, including those not covered by the cube pixel fixture.
 #[test]
 fn direct_terrain_unit_shaders_validate_with_and_without_msaa_cutout() {
@@ -498,9 +613,6 @@ fn indirect_terrain_vertices_fetch_their_draw_offsets_in_every_variant() {
             &["TERRAIN_TINT_CACHE"][..],
             &["PACKED_TERRAIN"][..],
             &["PACKED_TERRAIN", "ALPHA_TO_COVERAGE"][..],
-            &["ENHANCED"][..],
-            &["ENHANCED", "ALPHA_TO_COVERAGE"][..],
-            &["ENHANCED_SHADOW"][..],
         ] {
             let source = shader_source::composed(raw, definitions);
             let module = naga::front::wgsl::parse_str(&source)

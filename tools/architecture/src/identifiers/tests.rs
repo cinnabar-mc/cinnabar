@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::*;
 use crate::policy::{IdentifierException, LineBaseline};
 
@@ -67,7 +69,6 @@ fn gate(sources: &[(&str, &str)], configure: impl FnOnce(&mut Policy)) -> Vec<St
         .vocabularies
         .iter()
         .map(|source| &source.path)
-        .chain(&policy.identifier_literals.block_registries)
     {
         let target = temp.path().join(path);
         fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -84,7 +85,20 @@ fn gate(sources: &[(&str, &str)], configure: impl FnOnce(&mut Policy)) -> Vec<St
         .collect::<Vec<_>>();
     configure(&mut policy);
     let mut diagnostics = Vec::new();
-    check_identifiers(temp.path(), &policy, &files, &mut diagnostics).unwrap();
+    let identifiers = Identifiers::load(temp.path(), &policy, &files, &mut diagnostics).unwrap();
+    if let Some(identifiers) = identifiers {
+        let files: Vec<_> = files
+            .iter()
+            .filter(|path| identifiers.covers(path))
+            .collect();
+        let scans = crate::parallel::scan_sources(temp.path(), &files, |source| {
+            (source.relative.to_owned(), identifiers.scan(source))
+        })
+        .unwrap();
+        let sources = files.into_iter().zip(scans);
+        let sources = sources.map(|(path, (relative, scan))| (path, relative, scan));
+        check_identifiers(&policy, &identifiers, sources, &mut diagnostics);
+    }
     diagnostics
 }
 

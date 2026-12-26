@@ -196,6 +196,7 @@ fn local_flight_freezes_cape_walk_phase_but_keeps_chase_and_resumes_walking() {
     store.exclude_remote_state_for(1);
     let mut feed = crate::LocalPlayerFeed {
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         game_mode: None,

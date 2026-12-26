@@ -5,7 +5,10 @@ use crate::{
 };
 use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
 use image::ImageEncoder;
-use launcher::menu::{MenuScreen, MenuView};
+use launcher::menu::{
+    MenuScreen, MenuView,
+    settings_options::touch_layout::{TouchLayoutPreview, TouchProfile, TouchSetup},
+};
 use std::{path::Path, sync::Arc};
 
 /// Paints default, aligned, saved, resized and time-sampled editing states with real control
@@ -26,14 +29,30 @@ pub(super) fn png(state: &State, dir: &Path, phase: u8, seconds: f64) -> Result<
     let mut view = MenuView::new(true, "Player".into());
     view.screen = MenuScreen::Settings;
     view.touch_available = true;
-    view.touch_editor_open = true;
+    view.touch_editor_open = phase < 6;
+    if phase >= 6 {
+        let mut source = (*view.settings_options).clone();
+        if phase == 6 {
+            source.switch_touch_profile(TouchProfile::Pvp);
+            view.settings_options = Arc::new(source);
+            view.touch_layout.preview = Some(TouchLayoutPreview::Share);
+            view.touch_layout.clipboard = true;
+            presentation.set_safe_area(ui::SafeArea::new(34., 0., 24., 8.).unwrap());
+        } else {
+            source.switch_touch_profile(TouchProfile::Bridging);
+            let code = source.touch_setup().share_code();
+            let setup = TouchSetup::from_share_code(&code).map_err(|error| error.to_string())?;
+            view.touch_layout.preview = Some(TouchLayoutPreview::Import(setup));
+            presentation.set_safe_area(ui::SafeArea::new(0., 28., 0., 18.).unwrap());
+        }
+    }
     presentation.set_menu_view(Some(view.clone()));
     let draw = |p: &mut UiPresentationRuntime| {
         p.build(&player, &runtime, 1000, state.size, dpi)
             .map_err(|e| Error::Invalid(e.to_string()))
     };
     draw(&mut presentation)?;
-    if phase >= 4 {
+    if (4..6).contains(&phase) {
         // Grow Jump from its top-left handle, keeping its bottom-right corner fixed.
         let index = presentation
             .touch_editor_card_index("jump")
@@ -63,7 +82,7 @@ pub(super) fn png(state: &State, dir: &Path, phase: u8, seconds: f64) -> Result<
             presentation.set_menu_view(None);
             presentation.enable_touch_controls(true);
         }
-    } else if phase != 0 {
+    } else if (1..4).contains(&phase) {
         let [x, y, w, h] = presentation
             .touch_editor_action_bounds("hud.grid")
             .ok_or_else(|| Error::Invalid("Grid action missing".into()))?;

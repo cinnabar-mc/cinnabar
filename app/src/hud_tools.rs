@@ -23,7 +23,6 @@ pub(crate) fn configure_replay_capture(app: &mut App) {
 
 pub(crate) struct HudToolsPlugin {
     pub screenshots_dir: PathBuf,
-    pub debug_overlay: bool,
 }
 
 impl Plugin for HudToolsPlugin {
@@ -31,8 +30,6 @@ impl Plugin for HudToolsPlugin {
         screenshot::configure(app, self.screenshots_dir.clone());
         world_thumbnail::configure(app);
         performance_report::configure(app);
-        if self.debug_overlay {
-            debug_overlay::configure(app);
-        }
+        debug_overlay::configure(app);
     }
 }

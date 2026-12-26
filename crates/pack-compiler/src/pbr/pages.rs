@@ -1,4 +1,4 @@
-//! The two authored Enhanced pages, full and low resolution, as colour, normal and material
+//! The two authored PBR pages, full and low resolution, as colour, normal and material
 //! arrays built layer by layer.
 
 use assets::texture::{PBR_TILE_SIZE, TILE_SIZE, TextureArray, TextureMip};

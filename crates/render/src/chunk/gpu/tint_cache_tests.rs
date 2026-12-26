@@ -5,7 +5,7 @@ fn entity(index: u32) -> Entity {
 }
 
 /// Applies `batch` to `pending` as a recorded bake does.
-fn commit(pending: &mut HashMap<Entity, Owed>, batch: &Batch) {
+fn commit(pending: &mut HashMap<Target, Owed>, batch: &Batch) {
     for &(entity, progress) in &batch.progress {
         match progress {
             Some(done) => {
@@ -21,10 +21,10 @@ fn commit(pending: &mut HashMap<Entity, Owed>, batch: &Batch) {
 }
 
 /// A queue of freshly uploaded allocations.
-fn queued(entities: &[u32]) -> HashMap<Entity, Owed> {
+fn queued(entities: &[u32]) -> HashMap<Target, Owed> {
     entities
         .iter()
-        .map(|&index| (entity(index), Owed::default()))
+        .map(|&index| (Target::streams(entity(index))[0], Owed::default()))
         .collect()
 }
 
@@ -32,16 +32,30 @@ fn queued(entities: &[u32]) -> HashMap<Entity, Owed> {
 struct BakeFixture {
     device: RenderDevice,
     layouts: (BindGroupLayout, BindGroupLayout),
-    tables: [Buffer; 5],
+    tables: [Buffer; 7],
     query_tables: Buffer,
 }
 
 impl BakeFixture {
     fn new() -> Self {
-        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_storage_buffers_per_shader_stage: 10,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
         let device = RenderDevice::from(device);
-        let tables = ["quads", "origins", "materials", "records", "tints"]
-            .map(|label| create(&device, label, 64).unwrap());
+        let tables = [
+            "quads",
+            "origins",
+            "materials",
+            "records",
+            "tints",
+            "templates",
+            "geometry",
+        ]
+        .map(|label| create(&device, label, 64).unwrap());
         let query_tables = device.create_buffer(&BufferDescriptor {
             label: Some("query tables"),
             size: 64,
@@ -67,6 +81,7 @@ impl BakeFixture {
             64,
             TintInputs {
                 materials: self.tables[2].id(),
+                templates: self.tables[5].id(),
                 biome_tints: self.tables[4].id(),
                 biome_tint_table: ChunkBiomeTintResourceIdentity {
                     pointer: 1,
@@ -80,13 +95,23 @@ impl BakeFixture {
 
     /// The fixture's tables, with `quads` in place of its own when given.
     fn sources<'a>(&'a self, quads: Option<&'a Buffer>) -> BakeSources<'a> {
-        let [own_quads, origins, materials, biome_records, biome_tints] = &self.tables;
+        let [
+            own_quads,
+            origins,
+            materials,
+            biome_records,
+            biome_tints,
+            templates,
+            geometry,
+        ] = &self.tables;
         BakeSources {
             quads: quads.unwrap_or(own_quads),
             origins,
             materials,
             biome_records,
             biome_tints,
+            templates,
+            geometry,
             query_tables: &self.query_tables,
         }
     }
@@ -162,7 +187,7 @@ fn refused_bake_bindings_release_the_cache_or_keep_the_current_jobs() {
     let fixture = BakeFixture::new();
     for refused in ["terrain tint bake sources", "terrain tint bake output"] {
         let mut state = fixture.state();
-        state.queue_bake(entity(1), &(0..4));
+        state.queue_bake(entity(1), true, false);
         fixture.prepare_refusing(&mut state, refused);
         assert!(
             state.cache.is_none(),
@@ -196,7 +221,7 @@ fn refused_bake_bindings_release_the_cache_or_keep_the_current_jobs() {
 #[test]
 fn owed_work_drops_departed_empty_and_uncached_allocations_without_a_dispatch() {
     let mut pending = queued(&[1, 2, 3]);
-    let resident = |e: Entity| match e.index_u32() {
+    let resident = |e: Target| match e.entity.index_u32() {
         2 => Some((10..10, 0)),
         3 => Some((200..210, 1)),
         _ => None,
@@ -210,7 +235,7 @@ fn owed_work_drops_departed_empty_and_uncached_allocations_without_a_dispatch() 
 fn deferred_work_advances_every_frame_and_retires_when_baked() {
     // Two workgroups per axis: at most four 128-quad pieces per dispatch.
     let mut pending = queued(&[1, 2]);
-    let resident = |e: Entity| match e.index_u32() {
+    let resident = |e: Target| match e.entity.index_u32() {
         1 => Some((0..600, 0)),
         2 => Some((1000..1010, 1)),
         _ => None,
@@ -240,7 +265,7 @@ fn deferred_work_advances_every_frame_and_retires_when_baked() {
 #[test]
 fn waiting_entries_are_cleared_once_until_their_allocation_is_uploaded_again() {
     // One piece per dispatch, so most of the allocation waits.
-    let resident = |e: Entity| (e.index_u32() == 1).then_some((0..512, 0));
+    let resident = |e: Target| (e.entity.index_u32() == 1).then_some((0..512, 0));
     let mut pending = queued(&[1]);
     let first = plan_owed(&mut pending, resident, 4096, 1, 1);
     assert_eq!(first.jobs.len(), 1);
@@ -263,7 +288,7 @@ fn waiting_entries_are_cleared_once_until_their_allocation_is_uploaded_again() {
         first.deferred - 1,
         "pieces that need no clear still count toward the owed growth"
     );
-    pending.insert(entity(1), Owed::default());
+    pending.insert(Target::streams(entity(1))[0], Owed::default());
     let reuploaded = plan_owed(&mut pending, resident, 4096, 1, 1);
     assert_eq!(
         reuploaded.waiting.iter().map(|piece| piece[1]).sum::<u32>(),
@@ -300,9 +325,9 @@ fn cached_draws_require_a_completed_bake_over_the_current_sources() {
     assert!(!state.covers(64, refreshed, &sources));
     let quads = create(&fixture.device, "new quads", 64).unwrap();
     assert!(!state.covers(64, table, &fixture.sources(Some(&quads))));
-    state.queue_bake(entity(1), &(0..4));
+    state.queue_bake(entity(1), true, false);
     assert!(!state.covers(64, table, &sources));
-    state.queue_bake(entity(1), &(0..0));
+    state.queue_bake(entity(1), false, false);
     assert!(
         state.covers(64, table, &sources),
         "liquid-only replacement has no cube tints"
@@ -328,4 +353,36 @@ fn the_cache_needs_a_slot_beside_the_unit_binding_and_the_kernel() {
         &limits(32),
         9
     ));
+}
+
+#[test]
+fn model_uploads_invalidate_and_resume_separately_from_cube_lighting() {
+    let fixture = BakeFixture::new();
+    let mut state = fixture.state();
+    fixture.prepare(&mut state, true, None);
+    state.bake_all = false;
+    let table = state.cache.as_ref().unwrap().inputs.biome_tint_table;
+    state.queue_bake(entity(1), true, true);
+    let resident = |target: Target| Some((if target.model { 16..150 } else { 150..160 }, 7));
+    let mut submitted = Vec::new();
+    while state.has_work() {
+        let batch = plan_owed(&mut state.pending, resident, 160, 1, 1);
+        assert_eq!(batch.jobs.len(), 1);
+        submitted.extend_from_slice(&batch.jobs);
+        state.commit(&batch);
+    }
+    assert_eq!(
+        submitted,
+        [
+            [150, 10, 7, 0],
+            [16, 64, 7, 1],
+            [80, 64, 7, 1],
+            [144, 6, 7, 1]
+        ]
+    );
+    assert!(state.covers(64, table, &fixture.sources(None)));
+    state.queue_bake(entity(1), false, true);
+    assert!(!state.covers(64, table, &fixture.sources(None)));
+    state.queue_bake(entity(1), false, false);
+    assert!(state.covers(64, table, &fixture.sources(None)));
 }

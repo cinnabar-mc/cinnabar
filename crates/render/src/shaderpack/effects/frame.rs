@@ -127,7 +127,12 @@ fn build(
         }
         Effect::ParticlesAdditive => {
             if let Some(frame) = inputs.particles {
-                particle_quads(mesh, &frame.add, camera, inputs.particle_atlas_side);
+                particle_quads(
+                    mesh,
+                    &frame.add[..frame.additive_count()],
+                    camera,
+                    inputs.particle_atlas_side,
+                );
             }
         }
         Effect::Rain => {

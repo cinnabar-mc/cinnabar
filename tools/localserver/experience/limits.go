@@ -57,7 +57,7 @@ const maxNeighborEventsPerTick = 64
 const dropLogInterval = time.Second
 
 // provisionalFocusRange is the farthest, in blocks from a player's eyes to the block's centre,
-// that a player's focus counts. PROVISIONAL, labeled incomplete in plan.md. Vanilla closes a
+// that a player's focus counts. PROVISIONAL and incomplete. Vanilla closes a
 // block container screen when the player is farther than its pick range from the block,
 // comparing the squared distance from the player's eye position to the block's centre. That
 // range has one constant for touch input, one for another input mode, and otherwise one for

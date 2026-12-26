@@ -18,6 +18,15 @@ pub(super) fn brandish_spear(
     if context.main_hand.is_none() {
         return (false, 0.0);
     }
+    brandish_held(actor, context, input)
+}
+
+/// [`brandish_spear`] once the main hand is known to hold an item.
+pub(super) fn brandish_held(
+    actor: &dyn AnimatedActor,
+    context: &ActorTickContext,
+    input: &ActorTickInput,
+) -> (bool, f32) {
     if let Some(elapsed) = query::main_hand_elapsed_ticks(actor, context, input) {
         return if context.main_hand_use_animation == Some(ItemUseAnimationFact::Spear) {
             (true, (elapsed as f32 / SPEAR_CHARGE_TICKS).clamp(0.0, 1.0))

@@ -19,6 +19,12 @@ enum BodyCase {
     PackShadow,
 }
 
+/// The origins the fixture's physics publishes for the view and the body.
+const EYE: Vec3 = Vec3::new(0.0, 65.62, 0.0);
+const FEET: Vec3 = Vec3::new(0.0, 64.0, 0.0);
+/// What 32-bit rounding took from the fixture's view, as it does far from the origin.
+const VIEW_REMAINDER: Vec3 = Vec3::new(0.002, 0.0, -0.003);
+
 impl BodyCase {
     /// Cases whose first-person local body is published hidden from the camera.
     fn hidden_body(self) -> bool {
@@ -128,7 +134,13 @@ fn assert_native_body_sample(equipment_parent: bool, case: BodyCase) {
                 settings.set_view_yaw_offset(Some(90.));
             }
             world.insert_resource(settings);
-            world.insert_resource(crate::local_player::LocalViewPose::default());
+            let mut view = crate::local_player::LocalViewPose::default();
+            view.set_subject_position(EYE, FEET);
+            view.set_exact_subject_position(
+                EYE.as_dvec3() + VIEW_REMAINDER.as_dvec3(),
+                FEET.as_dvec3() + VIEW_REMAINDER.as_dvec3(),
+            );
+            world.insert_resource(view);
             let camera = world
                 .spawn((
                     Transform::default(),
@@ -155,8 +167,8 @@ fn assert_native_body_sample(equipment_parent: bool, case: BodyCase) {
                 super::super::ActorFrameInput {
                     cosmetics: Vec::new(),
                     local_feed: None,
-                    predicted_eye: Some([0.0, 65.62, 0.0]),
-                    predicted_feet: Some([0.0, 64.0, 0.0]),
+                    predicted_eye: Some(EYE.to_array()),
+                    predicted_feet: Some(FEET.to_array()),
                     local_equipment: (input.clone()).into(),
                     swing_progress: None,
                     renders_game: true,
@@ -248,6 +260,18 @@ fn assert_native_body_sample(equipment_parent: bool, case: BodyCase) {
                 .find(|draw| draw.input.identity.layer == render_model::ACTOR_LAYER_BODY)
                 .unwrap()
                 .clone();
+            for draw in world
+                .resource::<super::super::PreparedActorPublication>()
+                .submissions()
+                .unwrap()
+            {
+                assert_eq!(
+                    draw.position_remainder,
+                    VIEW_REMAINDER.to_array(),
+                    "layer {} must be drawn at the view's exact feet",
+                    draw.input.identity.layer
+                );
+            }
             if case.hidden_body() {
                 if case == BodyCase::PackShadow {
                     let pending = world

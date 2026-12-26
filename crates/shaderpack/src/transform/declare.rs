@@ -236,9 +236,6 @@ pub(super) fn collect(
         };
         c.declared.extend(d.decls.iter().map(|x| x.0.clone()));
         let line = first_line(&toks);
-        if d.ty == "precision" || toks.first().and_then(|t| t.ident()) == Some("precision") {
-            continue;
-        }
         if d.ty.is_empty() {
             // A default qualifier such as `layout(local_size_x = 8) in;`.
             c.body.push(Item::Other(toks));

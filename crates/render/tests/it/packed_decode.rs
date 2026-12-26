@@ -145,7 +145,11 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
     repeating[10] = 4097; // First UV word: u past one tile.
     let mut patched = geometry.clone();
     patched[1] = PackedModelDrawRef::new(1, 0)
-        .with_surface_tile(4, 16)
+        .with_surface_patch(meshing::surface::Patch {
+            start: [1, 1],
+            size: [1, 1],
+            border: 16,
+        })
         .words()[1];
     let mut cases = vec![
         ("visible", geometry.clone(), template.clone(), 0, 1 | 4),
@@ -160,7 +164,12 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
         (
             "tile overflow",
             1,
-            (meshing::surface::TILE_COUNT << meshing::surface::TILE_SHIFT) | border,
+            (9 << meshing::surface::TILE_SHIFT) | border,
+        ),
+        (
+            "span overflow",
+            1,
+            (1 << meshing::surface::TILE_SHIFT) | border | (2 << meshing::surface::SPAN_SHIFT),
         ),
         (
             "draw word overflow",
@@ -343,11 +352,15 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
     };
     let storage = wgpu::BufferUsages::STORAGE;
     let uniform = wgpu::BufferUsages::UNIFORM;
-    let border = 16;
+    let border = 16_u8;
     let mut geometry = PackedModelDrawRef::new(1, 0).words().to_vec();
     geometry.extend(
         PackedModelDrawRef::new(1, 0)
-            .with_surface_tile(4, border)
+            .with_surface_patch(meshing::surface::Patch {
+                start: [1, 1],
+                size: [1, 1],
+                border: u32::from(border),
+            })
             .words(),
     );
     geometry.extend(PackedModelRef::new(0, 0, 4, 1).words());
@@ -431,6 +444,83 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
                     );
                 }
             }
+        }
+    }
+}
+
+/// A component block raises only its occlusion to the material's exponent, so an exponent of 0
+/// leaves its sides dimmed; its samples carry occlusion as a fraction.
+#[test]
+fn component_models_dim_their_sides_apart_from_the_occlusion_exponent() {
+    // Vanilla coefficient of a north face.
+    const NORTH_FACE_SHADE: f32 = 0.8;
+    let Some(gpu) = Gpu::for_fixture("component model shade") else {
+        return;
+    };
+    let storage = wgpu::BufferUsages::STORAGE;
+    let uniform = wgpu::BufferUsages::UNIFORM;
+    // Every bit that flags an emitter or a shade face in other samples is set in one of these.
+    let darkness = [0_u32, 51, 102, 255];
+    let samples = darkness.map(|value| 0x00f0 | (value << meshing::LIGHT_SAMPLE_DARKNESS_SHIFT));
+    let mut geometry = PackedModelDrawRef::new(1, 0).words().to_vec();
+    geometry.extend([0; 2]);
+    geometry.extend(PackedModelRef::new(0, 0, 4, 1).words());
+    geometry.extend([
+        samples[0] | (samples[1] << 16),
+        samples[2] | (samples[3] << 16),
+    ]);
+    let geometry = gpu.words(&geometry, storage);
+    let mut template = vec![1, 0, 1, 0];
+    // A north face, wound so that its corners give an outward normal.
+    let positions = [[0_u32, 0, 0], [0, 256, 0], [256, 256, 0], [256, 0, 0]];
+    let coordinates = positions.into_iter().flatten().collect::<Vec<_>>();
+    template.extend(
+        coordinates
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[low, high]| low | (high << 16)),
+    );
+    template.extend([0; 4]);
+    template.extend([0, assets::BlockFace::North.model_quad_face_id()]);
+    let template = gpu.words(&template, storage);
+    let origins = gpu.words(&[0; 8], storage);
+    let view = gpu.buffer(&gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO), uniform);
+    let empty = gpu.words(&[0; 8], storage);
+    let clock = gpu.words(&[0; 4], uniform);
+    let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
+    let shader = source(MODEL_SHADER, MODEL_PATCH_SHADE_WITNESS);
+    for exponent in [0.0_f32, 1.0, 2.0] {
+        let materials = gpu.words(
+            &crate::material_records::material_words(assets::Material {
+                flags: assets::MATERIAL_FLAG_NORMAL_DIMMING,
+                animation: assets::NO_ANIMATION,
+                ao_exponent: exponent.to_bits(),
+                ..assets::Material::unvaried()
+            }),
+            storage,
+        );
+        let bindings = [
+            (0, view.as_entire_binding()),
+            (2, origins.as_entire_binding()),
+            (3, materials.as_entire_binding()),
+            (9, empty.as_entire_binding()),
+            (10, empty.as_entire_binding()),
+            (11, clock.as_entire_binding()),
+            (12, template.as_entire_binding()),
+            (13, geometry.as_entire_binding()),
+            (LIGHTMAP_BINDING, lightmap.as_entire_binding()),
+        ]
+        .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+        let values = gpu.compute_readback(&shader, &bindings, OUTPUT_BINDING, 4, 4);
+        for (corner, value) in values.iter().enumerate() {
+            let occlusion = 1.0 - darkness[corner] as f32 / 255.0;
+            let expected = NORTH_FACE_SHADE * occlusion.powf(exponent);
+            let actual = f32::from_bits(value[3]);
+            assert!(
+                (actual - expected).abs() < 1.0e-5,
+                "exponent {exponent}, corner {corner}: {actual} != {expected}"
+            );
         }
     }
 }

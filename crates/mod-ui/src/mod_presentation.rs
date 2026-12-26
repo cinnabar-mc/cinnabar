@@ -20,6 +20,16 @@ impl super::ModUi {
         &self.mod_presentation
     }
 
+    /// Sets the GUI scale mods resolved to, none for the player's own. Whether it changed.
+    pub fn set_gui_scale(&mut self, scale: Option<f32>) -> bool {
+        std::mem::replace(&mut self.gui_scale, scale) != scale
+    }
+
+    /// The GUI scale replacing the player's, before the window lowers it.
+    pub fn gui_scale(&self) -> Option<f32> {
+        self.gui_scale
+    }
+
     /// The nametag renderer's parameters; none keeps native nametags.
     pub fn mod_nametag_style(&self) -> Option<&NametagStyle> {
         self.mod_presentation.nametag_style.as_ref()

@@ -1,4 +1,5 @@
 import bevy_render::view::View;
+import render::world_projection::camera_offset_clip;
 
 struct Screen {
     center: vec3<f32>,
@@ -34,14 +35,15 @@ fn corner_uv(corner_index: u32) -> vec2<f32> {
 @vertex
 fn media_screen_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     let uv = corner_uv(vertex_index % 6u);
-    let world = screen.center
+    let center = screen.center - view.world_position;
+    let offset = center
         + screen.half_right * (uv.x * 2.0 - 1.0)
         + screen.half_up * (1.0 - uv.y * 2.0);
     // Winding-independent: only the side the local +Z normal faces shows the picture.
-    let front = dot(view.world_position - screen.center, cross(screen.half_right, screen.half_up)) > 0.0;
+    let front = dot(-center, cross(screen.half_right, screen.half_up)) > 0.0;
 
     var out: VertexOutput;
-    out.position = view.clip_from_world * vec4(world, 1.0);
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     out.uv = uv;
     out.lit = select(0.0, screen.textured, front);
     return out;

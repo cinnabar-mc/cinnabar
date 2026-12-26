@@ -649,11 +649,12 @@ fn every_world_shader_uses_the_shared_distance_fog_uniform() {
             Some("AtmosphereUniform")
         );
         assert!(
-            shader.contains("fn apply_distance_fog("),
+            shader.contains("(distance_to_camera - atmosphere.fog_color_start.w)"),
             "{name} is missing bounded distance fog"
         );
         assert!(
-            shader.contains("distance(world_position, view.world_position)"),
+            shader.contains("let distance_to_camera = distance(")
+                && shader.contains("world_position, view.world_position);"),
             "{name} fog must use camera-relative world distance, not depth"
         );
     }

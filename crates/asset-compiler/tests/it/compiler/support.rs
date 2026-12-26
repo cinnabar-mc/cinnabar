@@ -568,11 +568,7 @@ pub(super) fn registry_bytes_for_protocol(protocol: u32, records: &[RegistryReco
     bytes
 }
 
-pub(super) fn light_registry_bytes(breg: &[u8], count: usize) -> Vec<u8> {
-    light_registry_bytes_for_protocol(1001, breg, count)
-}
-
-/// Encodes the same fixture light registry for one explicit wire protocol.
+/// Encodes a fixture light registry for one explicit wire protocol.
 pub(super) fn light_registry_bytes_for_protocol(
     protocol: u32,
     breg: &[u8],

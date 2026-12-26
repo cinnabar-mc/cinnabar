@@ -90,7 +90,7 @@ fn run_with(
     mut dispatch: impl FnMut(&mut [TickJob<'_>], OwnedCatalogs, Pass, usize),
 ) -> Vec<usize> {
     for job in jobs.iter_mut() {
-        job.warm_candidate = job.evaluates() && job.state.culled && job.state.history.len() > 1;
+        job.warm_candidate = job.poses() && job.state.culled && job.state.history.len() > 1;
     }
     let mut warm_left = *world_left / RESUME_WARMUP_SHARE;
     let mut failed = Vec::new();

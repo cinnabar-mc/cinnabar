@@ -85,3 +85,27 @@ fn modern_definition_preserves_explicit_alias_with_a_legacy_generated_name() {
     );
     assert!(legacy_controller_aliases(&source).unwrap().is_empty());
 }
+
+#[test]
+fn a_legacy_entity_upgrades_without_its_malformed_scripts() {
+    for scripts in [
+        serde_json::json!("fixture"),
+        serde_json::json!(["fixture"]),
+        serde_json::json!(1),
+        serde_json::json!(true),
+        serde_json::json!(null),
+    ] {
+        let mut source = serde_json::json!({
+            "format_version":"1.8.0",
+            "minecraft:client_entity":{"description":{
+                "animation_controllers":[{"move":"controller.animation.fixture.move"}],
+                "scripts":scripts
+            }}
+        });
+        assert!(upgrade_legacy_entity(&mut source));
+        assert_eq!(
+            source["minecraft:client_entity"]["description"]["scripts"],
+            serde_json::json!({"animate":["controller__move"]})
+        );
+    }
+}

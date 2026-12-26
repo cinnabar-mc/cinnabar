@@ -1,4 +1,4 @@
-"""Verify acceptance fixtures follow Cargo workspace membership."""
+"""Verify workspace copies follow Cargo workspace membership."""
 
 import json
 from pathlib import Path

@@ -40,6 +40,9 @@ fn max_bytes(field: MenuField) -> usize {
             ui::MAX_CHAT_INPUT_BYTES
         }
         MenuField::RealmCode => MAX_SERVER_ADDRESS_BYTES,
+        MenuField::TouchLayoutCode => {
+            launcher::menu::settings_options::touch_layout::MAX_TOUCH_CODE_BYTES
+        }
         MenuField::Name => MAX_SERVER_NAME_BYTES,
         MenuField::Address => MAX_SERVER_ADDRESS_BYTES,
         MenuField::Port => MAX_SERVER_PORT_BYTES,
@@ -48,5 +51,58 @@ fn max_bytes(field: MenuField) -> usize {
         MenuField::WorldOption(_) => i32::MAX.to_string().len(),
         MenuField::SkinName => launcher::dressing_room::MAX_SKIN_NAME_BYTES,
         MenuField::MacroCommand(_) => ui::MAX_CHAT_INPUT_BYTES,
+    }
+}
+
+impl super::MenuRuntime {
+    /// The text editor behind `field`.
+    pub(super) fn editor(&self, field: MenuField) -> &ChatEditor {
+        match field {
+            MenuField::FriendQuery => &self.text.friend_query,
+            MenuField::SettingsQuery => &self.text.settings_query,
+            MenuField::StorageQuery => &self.text.storage_query,
+            MenuField::RealmCode => &self.catalog.realm_membership.code,
+            MenuField::TouchLayoutCode => &self.preferences.touch_layout.code,
+            MenuField::Name => &self.text.name,
+            MenuField::Address => &self.text.address,
+            MenuField::Port => &self.text.port,
+            MenuField::WorldName => &self.worlds.local_ui.name,
+            MenuField::WorldSeed => &self.worlds.local_ui.seed,
+            MenuField::WorldOption(id) => &self.worlds.local_ui.options[&id],
+            MenuField::SkinName => &self.text.skin_name,
+            MenuField::MacroCommand(slot) => &self.text.macro_commands[slot],
+        }
+    }
+
+    /// The text editor behind `field`, clearing any error shown for its old text.
+    pub(super) fn editor_mut(&mut self, field: MenuField) -> &mut ChatEditor {
+        match field {
+            MenuField::FriendQuery => &mut self.text.friend_query,
+            MenuField::SettingsQuery => &mut self.text.settings_query,
+            MenuField::StorageQuery => &mut self.text.storage_query,
+            MenuField::RealmCode => &mut self.catalog.realm_membership.code,
+            MenuField::TouchLayoutCode => {
+                self.preferences.touch_layout.error = None;
+                &mut self.preferences.touch_layout.code
+            }
+            MenuField::Name => &mut self.text.name,
+            MenuField::Address => &mut self.text.address,
+            MenuField::Port => &mut self.text.port,
+            MenuField::WorldName => &mut self.worlds.local_ui.name,
+            MenuField::WorldSeed => &mut self.worlds.local_ui.seed,
+            MenuField::WorldOption(id) => self
+                .worlds
+                .local_ui
+                .options
+                .get_mut(&id)
+                .expect("numeric world option"),
+            MenuField::SkinName => &mut self.text.skin_name,
+            MenuField::MacroCommand(slot) => &mut self.text.macro_commands[slot],
+        }
+    }
+
+    /// `field`'s current text.
+    pub fn field_text(&self, field: MenuField) -> &str {
+        self.editor(field).as_str()
     }
 }

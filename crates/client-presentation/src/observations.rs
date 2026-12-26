@@ -128,6 +128,8 @@ pub struct CursorPolicy {
     pub consent: bool,
     pub absorbs_input: bool,
     pub steals_mouse: Option<bool>,
+    /// The screen draws its own cursor, so the freed OS pointer stays hidden.
+    pub draws_cursor: bool,
     /// A developer controller owns input: leave the OS cursor and held input alone.
     pub driven: bool,
 }

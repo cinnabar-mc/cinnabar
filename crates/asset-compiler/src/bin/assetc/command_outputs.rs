@@ -114,18 +114,6 @@ pub(super) fn validate_command_outputs(command: &Command) -> Result<(), AssetErr
             out,
             report,
             ..
-        }
-        | AudioPcmAssets {
-            source_manifest,
-            out,
-            report,
-            ..
-        }
-        | OutlineFontAssets {
-            source_manifest,
-            out,
-            report,
-            ..
         } => {
             inputs.push(source_manifest);
             outputs.extend([out.as_path(), report.as_path()]);
@@ -146,21 +134,14 @@ pub(super) fn validate_command_outputs(command: &Command) -> Result<(), AssetErr
             ]);
             outputs.push(out);
         }
-        AnimationInventory {
-            source_manifest,
-            out,
-            ..
-        }
-        | OreuiIconsAssets {
+        OreuiIconsAssets {
             source_manifest,
             out,
         } => {
             inputs.push(source_manifest);
             outputs.push(out);
         }
-        WeatherAssets { out, .. } | HudExtrasAssets { out, .. } | StarterSkinAssets { out, .. } => {
-            outputs.push(out)
-        }
+        WeatherAssets { out, .. } | StarterSkinAssets { out, .. } => outputs.push(out),
         AudioBank { out, report, .. } => outputs.extend([out.as_path(), report.as_path()]),
         LanguageAssets { .. } | VanillaPack { .. } | Prepare { .. } | KitFiles { .. } => {
             return Ok(());
@@ -183,16 +164,7 @@ pub(super) fn validate_command_outputs(command: &Command) -> Result<(), AssetErr
             clouds_override, ..
         } => inputs.extend(clouds_override.as_deref()),
         IconAssets { block_assets, .. } => inputs.extend(block_assets.as_deref()),
-        AudioPcmAssets { catalog, .. } => inputs.push(catalog),
         FontAssets { font, .. } => inputs.extend(font.as_deref()),
-        OutlineFontAssets {
-            font,
-            fallback_font,
-            ..
-        } => {
-            inputs.push(font);
-            inputs.extend(fallback_font.as_deref());
-        }
         _ => {}
     }
     for (index, output) in outputs.iter().enumerate() {

@@ -55,11 +55,15 @@ fn prepared_panels(title: &str) -> ([Panel; 2], Arc<prepared::PreparedPanelUi>) 
         "screen": {"type": "screen", "size": [80, 60], "controls": []}
     })
     .to_string();
-    let bundle = Arc::new(ui::mod_panel::PanelBundle {
-        panel: content.clone(),
-        control_schemas: Default::default(),
-        surfaces: std::collections::BTreeMap::from([("other".into(), other.surface.clone())]),
-    });
+    let bundle = Arc::new(
+        ui::mod_panel::PanelBundle {
+            panel: content.clone(),
+            control_schemas: Default::default(),
+            surfaces: std::collections::BTreeMap::from([("other".into(), other.surface.clone())]),
+        }
+        .validated()
+        .unwrap(),
+    );
     let prepared = prepared::PreparedPanelUi::prepare(bundle).unwrap();
     ([content, other], prepared)
 }
@@ -73,14 +77,21 @@ fn prepared_routes_match_their_own_control_schema() {
         id: "back".into(),
         label: "Back".into(),
     }];
-    let bundle = Arc::new(ui::mod_panel::PanelBundle {
-        panel: initial.clone(),
-        surfaces: std::collections::BTreeMap::from([("options".into(), options.surface.clone())]),
-        control_schemas: std::collections::BTreeMap::from([(
-            "options".into(),
-            options.controls.clone(),
-        )]),
-    });
+    let bundle = Arc::new(
+        ui::mod_panel::PanelBundle {
+            panel: initial.clone(),
+            surfaces: std::collections::BTreeMap::from([(
+                "options".into(),
+                options.surface.clone(),
+            )]),
+            control_schemas: std::collections::BTreeMap::from([(
+                "options".into(),
+                options.controls.clone(),
+            )]),
+        }
+        .validated()
+        .unwrap(),
+    );
     let prepared = prepared::PreparedPanelUi::prepare(bundle).unwrap();
     assert!(prepared.route(&initial).is_some());
     assert!(prepared.route(&options).is_some());
@@ -717,11 +728,15 @@ fn route_changes_end_an_exit_and_binding_updates_continue_it() {
 #[test]
 fn packet_prepared_fallback_accepts_values_and_rejects_new_controls() {
     let initial = panel();
-    let prepared = prepared::PreparedPanelUi::prepare(Arc::new(ui::mod_panel::PanelBundle {
-        panel: initial.clone(),
-        surfaces: Default::default(),
-        control_schemas: Default::default(),
-    }))
+    let prepared = prepared::PreparedPanelUi::prepare(Arc::new(
+        ui::mod_panel::PanelBundle {
+            panel: initial.clone(),
+            surfaces: Default::default(),
+            control_schemas: Default::default(),
+        }
+        .validated()
+        .unwrap(),
+    ))
     .unwrap();
     let owner = prepared::PanelUiOwner::PacketSession(1);
     let mut ui = ModUi::default();
@@ -805,14 +820,21 @@ fn packet_prepared_updates_accept_route_schemas_and_reject_changed_documents() {
         id: "back".into(),
         label: "Back".into(),
     }];
-    let bundle = Arc::new(ui::mod_panel::PanelBundle {
-        panel: initial,
-        surfaces: std::collections::BTreeMap::from([("options".into(), options.surface.clone())]),
-        control_schemas: std::collections::BTreeMap::from([(
-            "options".into(),
-            options.controls.clone(),
-        )]),
-    });
+    let bundle = Arc::new(
+        ui::mod_panel::PanelBundle {
+            panel: initial,
+            surfaces: std::collections::BTreeMap::from([(
+                "options".into(),
+                options.surface.clone(),
+            )]),
+            control_schemas: std::collections::BTreeMap::from([(
+                "options".into(),
+                options.controls.clone(),
+            )]),
+        }
+        .validated()
+        .unwrap(),
+    );
     let prepared = prepared::PreparedPanelUi::prepare(bundle).unwrap();
     let owner = prepared::PanelUiOwner::PacketSession(1);
     let mut ui = ModUi::default();

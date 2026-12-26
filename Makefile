@@ -22,7 +22,7 @@ POWERSHELL ?= powershell
 NO_VSYNC ?= 0
 TRACY ?= 0
 CLIENT_FEATURES = $(if $(filter 1,$(TRACY)),--features tracy)
-# Identifies the client build in its session log and supplies runtime acceptance markers.
+# Identifies the client build in its session log.
 CINNABAR_BUILD_COMMIT ?= $(shell git rev-parse HEAD)
 DIST_PLATFORM ?= $(if $(filter Windows_NT,$(OS)),windows,$(if $(findstring Darwin,$(shell uname -s)),macos,linux))
 DIST_CLIENT ?= target/release/$(if $(filter windows,$(DIST_PLATFORM)),cinnabar.exe,cinnabar)

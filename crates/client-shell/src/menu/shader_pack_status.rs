@@ -183,6 +183,59 @@ mod tests {
     }
 
     #[test]
+    fn shader_dimension_diagnostics_update_without_repeated_outcome_toasts() {
+        let mut menu = shader_pack_menu("Dusk.zip");
+        let mut runtime = UiRuntimeResource(UiRuntime::new(1));
+        let ready = |warnings| PackLoad::Ready {
+            pack: "Dusk.zip",
+            warnings,
+        };
+        let failed = |reason| PackLoad::Failed {
+            pack: "Dusk.zip",
+            reason,
+        };
+
+        menu.sync_shader_pack_status(ready(None), &mut &mut runtime, Duration::ZERO);
+        let before = runtime.hud().toasts().len();
+        menu.sync_shader_pack_status(
+            ready(Some("shadow: unavailable in the End")),
+            &mut &mut runtime,
+            Duration::ZERO,
+        );
+        assert_eq!(runtime.hud().toasts().len(), before);
+        assert!(matches!(
+            menu.view().renderer_issue,
+            Some(PackIssue::Warning(message)) if message.contains("unavailable in the End")
+        ));
+
+        menu.sync_shader_pack_status(failed(REASON), &mut &mut runtime, Duration::ZERO);
+        assert_eq!(runtime.hud().toasts().len(), before + 1);
+        assert!(matches!(
+            menu.view().renderer_issue,
+            Some(PackIssue::Failure(_))
+        ));
+
+        menu.sync_shader_pack_status(ready(None), &mut &mut runtime, Duration::ZERO);
+        assert_eq!(runtime.hud().toasts().len(), before + 1);
+        assert_eq!(menu.view().renderer_issue, None);
+        let distinct_reason = "a different dimension failed";
+        for (reason, additional_toasts) in [
+            (REASON, 1),
+            (distinct_reason, 2),
+            (distinct_reason, 2),
+            (REASON, 2),
+            (distinct_reason, 2),
+        ] {
+            menu.sync_shader_pack_status(failed(reason), &mut &mut runtime, Duration::ZERO);
+            assert_eq!(runtime.hud().toasts().len(), before + additional_toasts);
+            assert!(matches!(
+                menu.view().renderer_issue,
+                Some(PackIssue::Failure(message)) if message.contains(reason)
+            ));
+        }
+    }
+
+    #[test]
     fn a_slow_load_stands_then_gives_way_to_its_outcome() {
         let mut menu = shader_pack_menu("Dusk.zip");
         let mut runtime = UiRuntimeResource(UiRuntime::new(1));

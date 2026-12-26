@@ -22,7 +22,6 @@ fn gpu_write_does_not_complete_a_frame_probe() {
         stale_generation_instances: 0,
         orphan_allocations: 0,
         transparent_sort_generation: 0,
-        model_witness: None,
     };
 
     assert!(
@@ -795,56 +794,6 @@ fn target_expectation_freezes_a_sorted_independent_complete_manifest() {
 }
 
 #[test]
-fn requested_key_expectation_is_sorted_and_ignores_unrelated_manifest_churn() {
-    let now = Instant::now();
-    let target_a = SubChunkKey::new(0, 64, 0, 65);
-    let target_b = SubChunkKey::new(0, 65, 0, 65);
-    let unrelated = SubChunkKey::new(0, 66, 0, 65);
-    let cohort = RenderViewCohort::new(0, [65, 65], 16);
-    let mut queue = ChunkRenderQueue::default();
-    queue
-        .render_manifest
-        .extend([(target_b, 8), (unrelated, 99), (target_a, 7)]);
-
-    let first = queue
-        .freeze_target_expectation_for_keys(cohort, None, [target_b, target_a], 4, now)
-        .expect("requested keys belong to the active cohort");
-    queue.render_manifest.insert(unrelated, 100);
-    let after_unrelated_churn = queue
-        .freeze_target_expectation_for_keys(cohort, None, [target_b, target_a], 4, now)
-        .expect("requested keys still belong to the active cohort");
-    queue.render_manifest.insert(target_b, 9);
-    let after_requested_generation_change = queue
-        .freeze_target_expectation_for_keys(cohort, None, [target_b, target_a], 4, now)
-        .expect("updated requested keys still belong to the active cohort");
-
-    assert_eq!(first.manifest.as_ref(), &[(target_a, 7), (target_b, 8)]);
-    assert_eq!(after_unrelated_churn, first);
-    assert_eq!(
-        after_requested_generation_change.manifest.as_ref(),
-        &[(target_a, 7), (target_b, 9)]
-    );
-    assert_ne!(after_requested_generation_change, first);
-}
-
-#[test]
-fn requested_key_expectation_rejects_a_key_outside_the_active_cohort() {
-    let now = Instant::now();
-    let target = SubChunkKey::new(0, 65, 0, 65);
-    let outside = SubChunkKey::new(0, 100, 0, 100);
-    let cohort = RenderViewCohort::new(0, [65, 65], 16);
-    let mut queue = ChunkRenderQueue::default();
-    queue.render_manifest.extend([(target, 7), (outside, 8)]);
-
-    assert!(
-        queue
-            .freeze_target_expectation_for_keys(cohort, None, [target, outside], 4, now)
-            .is_none(),
-        "an out-of-cohort request must fail closed"
-    );
-}
-
-#[test]
 fn accepted_tracked_queue_changes_maintain_the_expected_generation_manifest() {
     let now = Instant::now();
     let key = SubChunkKey::new(0, 65, 0, 65);
@@ -892,6 +841,7 @@ fn accepted_tracked_queue_changes_maintain_the_expected_generation_manifest() {
 fn indexed_indirect_commands_preserve_order_and_encode_quad_and_origin_ranges() {
     let allocations = [
         GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key: SubChunkKey::new(0, 0, 0, 0),
             generation: 1,
@@ -911,6 +861,7 @@ fn indexed_indirect_commands_preserve_order_and_encode_quad_and_origin_ranges() 
             metadata_index: 4,
         },
         GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key: SubChunkKey::new(0, 1, 0, 0),
             generation: 2,

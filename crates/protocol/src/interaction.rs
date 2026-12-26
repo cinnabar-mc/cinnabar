@@ -722,22 +722,6 @@ pub fn creative_destroy_block_packet(
     })
 }
 
-/// Reports a destroy the client refused to start because the player may not break the block.
-#[must_use]
-pub fn deny_destroy_block_packet(
-    local_runtime_id: u64,
-    block_position: [i32; 3],
-    face: u8,
-) -> crate::Packet {
-    crate::Packet::new(PlayerAction {
-        player_runtime_id: ActorRuntimeID(local_runtime_id),
-        action: PlayerActionType::DenyDestroyBlock,
-        block_position: block_pos(block_position),
-        result_pos: block_pos([0; 3]),
-        face: wire::ZigZag32(i32::from(face)),
-    })
-}
-
 /// Builds the PlayerAction that asks the server to wake the local player.
 #[must_use]
 pub fn stop_sleeping_packet(local_runtime_id: u64) -> crate::Packet {

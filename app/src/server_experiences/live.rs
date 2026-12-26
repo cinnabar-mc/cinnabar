@@ -540,16 +540,19 @@ impl<H: Worker> Live<H> {
         (&self.drawing, self.drawing_generation)
     }
 
-    /// The first active bundle's local environment contribution in manifest order.
-    pub(super) fn environment(&self) -> (Option<u32>, Option<[f32; 2]>) {
-        (
+    /// The active bundles' local environment: the first time and weather in manifest order, and
+    /// every fog medium any of them skips.
+    pub(super) fn environment(&self) -> crate::environment::ClientPartEnvironment {
+        let parts = || {
             self.instances
                 .values()
-                .find_map(|instance| instance.presentation.time),
-            self.instances
-                .values()
-                .find_map(|instance| instance.presentation.weather),
-        )
+                .map(|instance| &instance.presentation)
+        };
+        crate::environment::ClientPartEnvironment {
+            time: parts().find_map(|part| part.time),
+            weather: parts().find_map(|part| part.weather),
+            fog: parts().fold(Default::default(), |fog, part| part.fog.union(fog)),
+        }
     }
 
     /// Media screens (each bundle's own scene quads whose texture names a playing descriptor),

@@ -63,7 +63,7 @@ func (s Status) Validate() error {
 			return fmt.Errorf("%w: a running world needs a target", ErrInvalid)
 		}
 		switch s.Target.Transport {
-		case TransportRakNet, TransportNetherNetHTTP, TransportNetherNetLAN:
+		case TransportNetherNetHTTP, TransportNetherNetLAN:
 		default:
 			return fmt.Errorf("%w: unknown transport %q", ErrInvalid, s.Target.Transport)
 		}

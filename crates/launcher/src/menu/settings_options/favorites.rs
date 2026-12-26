@@ -13,7 +13,6 @@ use std::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(super) enum Favorite {
     Stored,
-    Legacy,
     Pin,
     Unpin,
 }
@@ -33,7 +32,8 @@ impl From<Favorite> for Choice {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(from = "BTreeMap<String, Favorite>")]
 pub(super) struct Favorites(Arc<BTreeMap<String, Arc<Choice>>>);
 
 impl From<BTreeMap<String, Favorite>> for Favorites {

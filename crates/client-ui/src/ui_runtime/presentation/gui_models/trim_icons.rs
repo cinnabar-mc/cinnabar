@@ -132,7 +132,10 @@ impl TrimIcons {
     }
 
     /// The armor slot the session's `minecraft:wearable` component names for `identifier`.
-    pub(super) fn wearable_slot(&self, identifier: &str) -> Option<assets::ArmorSlot> {
+    pub(in crate::ui_runtime::presentation) fn wearable_slot(
+        &self,
+        identifier: &str,
+    ) -> Option<assets::ArmorSlot> {
         wearable_slot(self.session_items.as_deref()?.get(identifier)?)
     }
 

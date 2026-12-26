@@ -5,16 +5,17 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use assets::{AudioAlternative, AudioDefinition, SoundEventTables, decode_sound};
-use resource_pack::LayeredPackView;
+use resource_pack::{LayeredPackView, PackDependency};
 use serde_json::{Map, Value};
 
 use super::voice::Pcm;
 
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const WAVEFORM_EXTENSIONS: [&str; 3] = ["fsb", "ogg", "wav"];
 const MAX_DEFINITIONS: usize = 8192;
 /// Alternatives kept per definition and across the whole pack; extras are dropped.
 const MAX_ALTERNATIVES: usize = 256;
@@ -130,9 +131,34 @@ pub(super) fn decode_wav(bytes: &[u8]) -> Option<Pcm> {
     })
 }
 
+/// Directory filters match exact suffixes, while waveform reads ignore ASCII case.
+fn waveform_suffixes() -> &'static [String] {
+    static SUFFIXES: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let mut suffixes = Vec::new();
+        for extension in WAVEFORM_EXTENSIONS {
+            for mask in 0..1 << extension.len() {
+                let mut suffix = String::from(".");
+                for (index, letter) in extension.chars().enumerate() {
+                    suffix.push(if mask & (1 << index) == 0 {
+                        letter
+                    } else {
+                        letter.to_ascii_uppercase()
+                    });
+                }
+                suffixes.push(suffix);
+            }
+        }
+        suffixes
+    });
+    &SUFFIXES
+}
+
 fn load_file(view: &LayeredPackView, path: &str) -> Option<Pcm> {
-    for extension in ["fsb", "ogg"] {
+    for extension in WAVEFORM_EXTENSIONS {
         if let Some(bytes) = view.read_capped(&format!("{path}.{extension}"), MAX_FILE_BYTES) {
+            if extension == "wav" {
+                return decode_wav(&bytes);
+            }
             let sound = decode_sound(&bytes).ok()?;
             return Some(Pcm {
                 channels: sound.channels,
@@ -141,7 +167,7 @@ fn load_file(view: &LayeredPackView, path: &str) -> Option<Pcm> {
             });
         }
     }
-    decode_wav(&view.read_capped(&format!("{path}.wav"), MAX_FILE_BYTES)?)
+    None
 }
 
 impl ServerSoundPack {
@@ -168,18 +194,19 @@ impl ServerSoundPack {
         let tables = (!routing.is_empty() || !blocks.is_empty())
             .then(|| SoundEventTables::from_json(&Value::Object(routing), &Value::Object(blocks)))
             .filter(|tables| !tables.is_empty());
+        let suffixes: Vec<_> = waveform_suffixes().iter().map(String::as_str).collect();
         let files: HashSet<Box<str>> = view
-            .list("")
+            .list_with_suffixes("", &suffixes)
             .into_iter()
             .filter_map(|path| {
-                let (stem, extension) = path.rsplit_once('.')?;
-                ["fsb", "ogg", "wav"]
-                    .iter()
-                    .any(|accepted| extension.eq_ignore_ascii_case(accepted))
-                    .then(|| {
-                        view.track_contents(path);
-                        Box::from(stem.to_ascii_lowercase())
-                    })
+                let (stem, _) = path.rsplit_once('.')?;
+                if let Some(inputs) = view.dependencies() {
+                    inputs.extend([PackDependency::File {
+                        path: path.into(),
+                        limit: MAX_FILE_BYTES,
+                    }]);
+                }
+                Some(Box::from(stem.to_ascii_lowercase()))
             })
             .collect();
         if definitions.is_empty() && tables.is_none() && files.is_empty() {
@@ -193,13 +220,28 @@ impl ServerSoundPack {
         })
     }
 
+    /// Follows the decoder's extension and layer order without reading waveform bytes.
+    pub(super) fn encoded_size(&self, path: &str) -> Option<usize> {
+        let view = self.view.as_ref()?;
+        WAVEFORM_EXTENSIONS.into_iter().find_map(|extension| {
+            let file = format!("{path}.{extension}");
+            view.layers()
+                .rev()
+                .filter_map(|layer| layer.file_size(&file))
+                .find(|&size| size <= MAX_FILE_BYTES)
+                .map(|size| size as usize)
+        })
+    }
+
     /// Reads and decodes only the selected waveform on the bank's decoder worker.
     pub(super) fn decode(&self, path: &str) -> Option<Pcm> {
         load_file(self.view.as_ref()?, path)
     }
 
     pub(super) fn contains(&self, path: &str) -> bool {
-        self.files.contains(path) || self.files.contains(path.to_ascii_lowercase().as_str())
+        self.files.contains(path)
+            || (path.bytes().any(|byte| byte.is_ascii_uppercase())
+                && self.files.contains(path.to_ascii_lowercase().as_str()))
     }
 }
 

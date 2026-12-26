@@ -12,6 +12,7 @@ use launcher::menu::{
         macro_row_index, macro_title,
     },
     settings_support::{SupportAction, SupportDialog, SupportLink},
+    settings_transfer::SettingsTransferAction,
 };
 use ui_engine::engine::screen::PaintError;
 
@@ -529,6 +530,7 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             ),
         )?;
     }
+    settings_transfer(content)?;
     for (key, action) in [
         ("options.helpCenter", SupportAction::Open(SupportLink::Help)),
         (
@@ -562,6 +564,27 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         Some(MenuAction::SettingsSupport(
             SupportAction::CopyPerformanceReport,
         )),
+    )
+}
+
+/// Offers the settings file actions; export needs a file manager to show the new file.
+fn settings_transfer(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
+    let idle = !content.view.settings_transfer.busy;
+    if content.view.storage.opens_folders {
+        super::services::action_row(
+            content,
+            "Export settings",
+            "Save settings and key bindings to a file. Server pins and command macros stay on this device.",
+            "Export",
+            idle.then_some(MenuAction::SettingsTransfer(SettingsTransferAction::Export)),
+        )?;
+    }
+    super::services::action_row(
+        content,
+        "Import settings",
+        "Replace your current settings with an exported file. You will be asked to confirm.",
+        "Import",
+        idle.then_some(MenuAction::SettingsTransfer(SettingsTransferAction::Import)),
     )
 }
 

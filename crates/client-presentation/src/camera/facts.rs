@@ -79,7 +79,7 @@ pub fn collect_screen_effect_facts(
 
     let selected = ui.and_then(|_| {
         let stack = player_runtime.selected_stack()?;
-        stream?.authority().canonical_item_stack(stack)?.identifier
+        stream?.authority().stack_identifier(stack)
     });
     let use_held = item_use.is_some_and(|item_use| item_use.is_using());
     clock.advance(selected.as_ref(), use_held, time.delta_secs());

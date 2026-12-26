@@ -10,12 +10,17 @@ reads = [
     "assets/fonts/InterVariable.ttf",
     "crates/mod-api/wit/extension.wit",
     "crates/mod-api/native-frame-v2.json",
+    "crates/mod-host/src/packet_mod/tests/both.wat",
     "crates/mod-host/src/packet_mod/tests/guest.wat",
     "crates/mod-host/src/tests/action_filter.wat",
+    "crates/mod-host/src/tests/chat_message.wat",
+    "crates/mod-host/src/tests/chat_send.wat",
     "crates/mod-host/src/tests/sound.wat",
     "crates/mod-host/src/tests/teleport.wat",
     "crates/mod-host/src/tests/gameplay.wat",
+    "crates/mod-host/src/tests/gui_scale.wat",
     "crates/mod-host/src/tests/hud_surface.wat",
+    "crates/mod-host/src/tests/fog.wat",
 ]
 
 [dependencies]
@@ -45,6 +50,7 @@ tracing.workspace = true
 [dev-dependencies]
 client-ui = { path = "../client-ui", features = ["test-support"] }
 tempfile = "3"
+wat = "1"
 
 [lints]
 workspace = true

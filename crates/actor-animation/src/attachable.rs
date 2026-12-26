@@ -1,9 +1,11 @@
 //! Animated item models use the same compiled scripts, controllers and pose VM as actors.
 use super::*;
 
+pub(crate) mod binding;
 mod preview;
 mod selection;
 pub(super) mod static_draw;
+use binding::BoundBones;
 use preview::Preview;
 type AttachableKey = (ActorLifetimeId, bool, bool, bool, u8);
 
@@ -115,6 +117,16 @@ fn item_slot(worn: bool, worn_slot: u8, off_hand: bool) -> &'static str {
     }
 }
 
+/// The owner bone an item slot draws on, as `query.item_slot_to_bone_name` answers. Other names
+/// pass through.
+pub(super) fn slot_bone_name(slot: &str) -> &str {
+    match slot {
+        "main_hand" => "rightitem",
+        "off_hand" => "leftitem",
+        name => name,
+    }
+}
+
 /// Sets equipment-only context values after inheriting the owner's script variables.
 pub(super) fn apply_context_variables(
     engine: &EngineSlots,
@@ -142,10 +154,12 @@ pub struct AttachableRigSnapshot<'a> {
     pub pose: &'a [BoneTransform],
     pub bone_names: &'a [Box<str>],
     pub render: &'a [RenderTextureLayer],
+    visibility: RenderVisibility,
     pub scale: f32,
     pub axis_scale: [f32; 3],
     bones: &'a [RuntimeBone],
     layer_skeletons: &'a BTreeMap<u32, Option<Arc<render::LayerSkeleton>>>,
+    bound: &'a BoundBones,
 }
 
 /// The skeletal frame inherited by an attachable root and all its descendants.
@@ -157,18 +171,31 @@ pub enum AttachableBoneParent<'a> {
 }
 
 impl<'a> AttachableRigSnapshot<'a> {
-    /// Resolves the selected geometry's root without allocating or copying its pose.
+    /// Whether the controllers hid the whole model or masked every bone on every layer.
+    /// A missing texture or sampler alone does not establish that intent.
+    pub fn hides_model(&self) -> bool {
+        if self.render.is_empty() {
+            // An active controller can also lose its draw to an incomplete material.
+            return self.visibility.controllers == crate::ControllerActivity::Inactive;
+        }
+        self.render.iter().all(|layer| {
+            let bones = if layer.geometry.is_some() {
+                layer.pose.len()
+            } else {
+                self.bone_names.len()
+            };
+            bones != 0 && layer.hidden_bones.len() == bones
+        })
+    }
+
+    /// Resolves the owner frame a bone hangs from, its own or its nearest bound ancestor's,
+    /// without allocating or copying its pose.
     pub fn bone_parent(&self, geometry: u32, index: usize) -> Option<AttachableBoneParent<'a>> {
-        let (bones, names) = if geometry == self.geometry {
-            (self.bones, self.bone_names)
-        } else {
-            let skeleton = self.layer_skeletons.get(&geometry)?.as_ref()?;
-            (skeleton.bones.as_slice(), skeleton.names.as_slice())
-        };
+        let (bones, names) = self.skeleton(geometry)?;
         let mut root = index;
         for _ in 0..bones.len() {
             let bone = bones.get(root)?;
-            if let Some(parent) = bone.parent {
+            if let Some(parent) = bone.frame_parent() {
                 root = parent;
                 continue;
             }
@@ -178,15 +205,69 @@ impl<'a> AttachableRigSnapshot<'a> {
                     AttachableBoneParent::OwnerNamed(names.get(root)?)
                 }
                 AttachableRootFrame::BindingExpression => AttachableBoneParent::BindingExpression,
+                AttachableRootFrame::BindingTarget => {
+                    AttachableBoneParent::OwnerNamed(self.bound.named(geometry, root)?)
+                }
             });
         }
         None
+    }
+
+    /// Whether a bone that shares a body bone's name draws from its own pose, the one its children
+    /// continue from, instead of copying that body bone. A binding the owner can follow keeps the
+    /// bone's authored place, and a nested bone can take its name on a controller model the owner
+    /// draws first. A root without a binding stays on the body.
+    pub fn leaves_body(
+        &self,
+        geometry: u32,
+        index: usize,
+        owner: crate::attachment::OwnerSkeleton<'_>,
+    ) -> bool {
+        self.skeleton(geometry)
+            .and_then(|(bones, names)| Some((bones.get(index)?, names.get(index)?)))
+            .is_some_and(|(bone, name)| match bone.attachable_root {
+                AttachableRootFrame::Actor => false,
+                AttachableRootFrame::MatchingOwnerName => {
+                    bone.parent.is_some() && owner.on_model(name)
+                }
+                AttachableRootFrame::BindingExpression => owner.has(self.bound.slot),
+                AttachableRootFrame::BindingTarget => self
+                    .bound
+                    .named(geometry, index)
+                    .is_some_and(|target| owner.has(target)),
+            })
+    }
+
+    /// The body bone that bone `index` of a worn model copies: the one sharing its name, unless
+    /// the bone [leaves the body](Self::leaves_body).
+    pub fn body_bone(
+        &self,
+        geometry: u32,
+        index: usize,
+        owner: crate::attachment::OwnerSkeleton<'_>,
+    ) -> Option<usize> {
+        let (_, names) = self.skeleton(geometry)?;
+        let name = names.get(index)?;
+        let body = owner
+            .names
+            .iter()
+            .position(|body| body.eq_ignore_ascii_case(name))?;
+        (!self.leaves_body(geometry, index, owner)).then_some(body)
+    }
+
+    fn skeleton(&self, geometry: u32) -> Option<(&'a [RuntimeBone], &'a [Box<str>])> {
+        if geometry == self.geometry {
+            return Some((self.bones, self.bone_names));
+        }
+        let skeleton = self.layer_skeletons.get(&geometry)?.as_ref()?;
+        Some((&skeleton.bones, &skeleton.names))
     }
 }
 
 #[derive(Debug)]
 struct AttachableState {
     identifier: Arc<str>,
+    bound: BoundBones,
     rig: ActorRigState,
     last_used: u64,
     preview: Option<Preview>,
@@ -386,6 +467,7 @@ impl AttachablesRuntime {
                 key,
                 AttachableState {
                     identifier: Arc::from(identifier),
+                    bound: BoundBones::resolve(&self.assets, &rig, input),
                     rig,
                     last_used: 0,
                     preview: None,
@@ -418,7 +500,6 @@ impl AttachablesRuntime {
             actor_left: allowance,
             world_left: &mut world_left,
             work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-            transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
             used: 0,
             stack: OperandStack::lease(),
             static_draw: (!self.previewing)
@@ -444,8 +525,10 @@ impl AttachablesRuntime {
             );
             None
         };
-        render::bind_attachable_roots(
+        render::bind_attachable_bones(
             state,
+            self.assets.rig_geometries()[state.geometry_binding].geometry,
+            &entry.bound,
             crate::attachment::OwnerSkeleton::body(&[], &[], owner_rig.bone_names)
                 .with_layers(owner_rig),
         );
@@ -457,7 +540,7 @@ impl AttachablesRuntime {
             &context,
             owner_rig.completed_tick,
             &mut budget,
-            true,
+            EvaluationPass::Tick,
             Some(tick::EvaluationInheritance {
                 variables: owner_rig.animation_variables,
                 overrides: input.owner_variables,
@@ -507,18 +590,27 @@ impl AttachablesRuntime {
     }
 }
 
-/// Vanilla attachable setup distinguishes expression bindings from owner-name
-/// matches. Only the latter clear the authored default TRS; animation restores the
-/// former's bone defaults afterward.
-pub(super) fn bind_roots(
+/// Vanilla attachable setup binds every bone, nested ones included: a binding expression first,
+/// then an owner bone of the same name. A bound bone leaves its authored parent chain and hangs
+/// from the owner bone. Only name matches clear the authored default TRS; animation restores
+/// the bone defaults of an expression afterward. Vanilla binds nothing when the owner lacks the
+/// bone a binding names. Cinnabar chooses to keep a held root in its hand, and to try any other
+/// bone's own name before leaving a worn root on the rendered slot.
+pub(super) fn bind_bones(
     bones: &mut [RuntimeBone],
     names: &[Box<str>],
+    geometry: u32,
+    bound: &BoundBones,
     owner: crate::attachment::OwnerSkeleton<'_>,
 ) {
-    for (bone, name) in bones.iter_mut().zip(names) {
-        bone.attachable_root = if bone.parent.is_some() {
-            AttachableRootFrame::Actor
-        } else if bone.has_binding_expression {
+    for (index, (bone, name)) in bones.iter_mut().zip(names).enumerate() {
+        let named = bound.named(geometry, index);
+        bone.attachable_root = if named.is_some_and(|target| owner.has(target)) {
+            AttachableRootFrame::BindingTarget
+        } else if bone.has_binding_expression
+            && (named.is_none() && owner.has(bound.slot)
+                || bone.parent.is_none() && !(bound.worn && owner.has(name)))
+        {
             AttachableRootFrame::BindingExpression
         } else if owner.has(name) {
             AttachableRootFrame::MatchingOwnerName

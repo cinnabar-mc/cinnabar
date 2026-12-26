@@ -1,7 +1,10 @@
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
-use crate::{test_support::Dir, tests::installed_layout};
+use crate::{
+    test_support::{Dir, write_vanilla_manifest},
+    tests::installed_layout,
+};
 
 /// A kit whose compiler reports `world` stale until the stamp names `generation`; a build runs
 /// `build`, a shell fragment with `$out` set.
@@ -108,8 +111,13 @@ fn setup_resumes_an_interrupted_background_build() {
     let data = Dir::new("next-resume");
     let layout = layout(&data);
     write_set(&layout.prepared_assets_dir(), "v1");
-    fs::create_dir_all(layout.vanilla_pack_dir().join("textures")).unwrap();
-    write_kit(&layout.prep_kit(), "v2", &completing("v2"));
+    let kit = layout.prep_kit();
+    let stamp = "a".repeat(64);
+    write_vanilla_manifest(&kit, "https://example.invalid/pack.zip", &stamp, "pack.zip");
+    let pack = layout.vanilla_pack_dir();
+    fs::create_dir_all(pack.join("textures")).unwrap();
+    fs::write(pack.join(download::PACK_STAMP), stamp).unwrap();
+    write_kit(&kit, "v2", &completing("v2"));
     // The background run finished one carrier before the client restarted.
     let building = next_dir(&layout).join(BUILDING);
     fs::create_dir_all(&building).unwrap();

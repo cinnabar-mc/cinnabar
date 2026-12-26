@@ -136,6 +136,7 @@ impl PaintingRoutes {
                         reset_generation: actor.spawn_revision,
                     },
                     world_from_actor: rows,
+                    position_remainder: [0.0; 3],
                     texture_layer: part.artwork.layer,
                     route: render_model::ActorRigRoute::StaticFallback,
                     tint: 0,

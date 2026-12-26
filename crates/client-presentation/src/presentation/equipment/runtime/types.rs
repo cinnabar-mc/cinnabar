@@ -153,6 +153,10 @@ pub struct FirstPersonItem {
     pub emitted_light: u8,
     /// Camera from item space under Java's hand stack; the item's bones then sit at rest.
     pub java_camera: Option<bevy::math::Mat4>,
+    /// What a pack model's other controllers draw, in their order.
+    pub overlays: Vec<EquipmentPresentation>,
+    /// Whether the actor shader draws the item, as only it draws a pack model's materials.
+    pub pack_model: bool,
     /// Java's sprite-depth normal in this rig frame, used for legacy normal rescaling.
     pub java_normal_axis: bevy::math::Vec3,
 }
@@ -218,6 +222,8 @@ pub(super) struct WornRender {
     pub geometry: u32,
     pub layer: actor_animation::RenderTextureLayer,
     pub pose: Arc<[render_model::RenderBoneTransform]>,
+    /// Bones named like a body bone that take `pose` instead, as they hang elsewhere.
+    pub off_body: Vec<u32>,
 }
 
 impl WornRender {

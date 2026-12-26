@@ -220,7 +220,7 @@ pub(super) fn queue(
         }
     }
     let draw = functions.read().id::<pipeline::Draw>();
-    for (entity, main, view, extracted_camera, msaa) in &views {
+    for (entity, main, view, _, msaa) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -267,7 +267,7 @@ pub(super) fn queue(
                         mask: false,
                         key: pipeline::Key {
                             msaa: *msaa,
-                            hdr: extracted_camera.hdr,
+                            format: view.target_format,
                             always: instance.depth == Depth::Always,
                             additive: instance.blend == Blend::Additive,
                             clipped: instance.clip.is_some(),
@@ -287,7 +287,7 @@ pub(super) fn queue(
                         material: None,
                         key: pipeline::Key {
                             msaa: *msaa,
-                            hdr: extracted_camera.hdr,
+                            format: view.target_format,
                             always: false,
                             additive: false,
                             clipped: true,

@@ -83,11 +83,11 @@ pub(super) fn install(
         Some(font) => font,
         None => Arc::new(assets::carriers::startup::diagnostic_font_catalog()?),
     };
-    let mut ui = UiPresentationRuntime::with_hud_and_icons(
+    let mut ui = Box::new(UiPresentationRuntime::with_hud_and_icons(
         Arc::clone(&font),
         Arc::new(startup.hud),
         Arc::clone(&icons),
-    )?;
+    )?);
     let glint = startup.item_glint;
     let prepared =
         PreparedJsonUi::from_loaded(client_ui::ui_runtime::json_ui_assets::LoadedUiAssets {
@@ -163,8 +163,6 @@ pub(super) fn install(
         .init_session_resource::<client_presentation::environment::EnvironmentContext>()
         .init_resource::<client_presentation::environment::EnvironmentProfileRoute>()
         .insert_resource(movement)
-        .init_resource::<client_audio::session_audio::SessionAudioCatalog>()
-        .insert_resource(client_audio::named_audio::NamedAudio::new(None))
         .insert_resource(client_audio::audio::AudioEngine::new(audio))
         .insert_non_send(output)
         .insert_resource(PhysicsAuthorityGate::ProductionEnabled)

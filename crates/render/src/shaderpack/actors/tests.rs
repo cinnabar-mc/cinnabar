@@ -267,6 +267,7 @@ fn translucent_actor_order_follows_the_view_and_keeps_draw_slots() {
             texture: (texture, 0, super::LayerCompose::Plain),
             values: DrawValues::NONE,
             distance,
+            strict_depth: false,
         });
     }
     actors.slot_of = vec![10, 20, 30];

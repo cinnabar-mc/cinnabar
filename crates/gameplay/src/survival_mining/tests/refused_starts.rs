@@ -41,11 +41,11 @@ fn carried(packet: &protocol::Packet) -> (Vec<(i32, [i32; 3], i32)>, bool) {
     )
 }
 
-/// Adventure denial: attack swing, deny action, then an aborted start and a missed swing.
+/// A denied press sends only the attack swing before the tick carries the abort and miss.
 #[test]
-fn a_denied_block_press_reports_the_denial_abort_and_missed_swing() {
+fn a_denied_block_press_aborts_without_a_standalone_player_action() {
     let packets = refused_press(RefusedDestroyReason::Denied);
-    assert_eq!(packets.len(), 3);
+    assert_eq!(packets.len(), 2);
     assert_eq!(
         encoded(&packets[0]),
         encoded(&protocol::swing_arm_packet(
@@ -53,11 +53,7 @@ fn a_denied_block_press_reports_the_denial_abort_and_missed_swing() {
             protocol::SwingSource::Attack
         ))
     );
-    assert_eq!(
-        encoded(&packets[1]),
-        encoded(&protocol::deny_destroy_block_packet(8, [4, 5, 6], 3))
-    );
-    assert_eq!(carried(&packets[2]), (vec![(1, [4, 5, 6], 0)], true));
+    assert_eq!(carried(&packets[1]), (vec![(1, [4, 5, 6], 0)], true));
 }
 
 /// Creative with a no-break item: attack swing, creative destroy, then start and abort.

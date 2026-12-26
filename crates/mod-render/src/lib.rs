@@ -158,6 +158,39 @@ impl Primitives {
     }
 }
 
+/// The camera mediums whose distance fog a mod skips in the local view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FogSuppression {
+    pub air: bool,
+    pub water: bool,
+    pub lava: bool,
+    pub powder_snow: bool,
+}
+
+impl FogSuppression {
+    /// Whether a camera in `medium` skips its fog.
+    pub fn covers(self, medium: meshing::CameraMedium) -> bool {
+        use meshing::CameraMedium;
+        match medium {
+            CameraMedium::Air => self.air,
+            CameraMedium::Water => self.water,
+            CameraMedium::Lava => self.lava,
+            CameraMedium::PowderSnow => self.powder_snow,
+        }
+    }
+
+    /// Every medium either side skips.
+    #[must_use]
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            air: self.air || other.air,
+            water: self.water || other.water,
+            lava: self.lava || other.lava,
+            powder_snow: self.powder_snow || other.powder_snow,
+        }
+    }
+}
+
 fn point(p: Vec3) -> bool {
     p.iter()
         .all(|v| v.is_finite() && v.abs() <= MAX_PRIMITIVE_COORDINATE)

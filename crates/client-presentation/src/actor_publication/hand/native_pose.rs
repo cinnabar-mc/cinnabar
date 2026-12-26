@@ -1,13 +1,9 @@
 //! Read-only native body, arm and item-parent poses retained for unchanged captured frames.
 use super::*;
+use crate::presentation::entity_layers;
 use std::borrow::Cow;
 
 type RenderPose = Arc<[render_model::RenderBoneTransform]>;
-
-struct NativeBodyPose {
-    bones: [RenderPose; 2],
-    skin: Option<Arc<[actor_animation::SkinRenderLayer]>>,
-}
 
 #[derive(Clone, Copy)]
 struct NativePoseInput {
@@ -66,6 +62,7 @@ pub(in super::super) struct NativePoseCache {
     sampled: Option<SampledLayers>,
     render_scratch: Vec<actor_animation::RenderTextureLayer>,
     pose: Option<[RenderPose; 2]>,
+    layer_poses: entity_layers::LayerPoseCache,
     skin_layers: Option<Arc<[actor_animation::SkinRenderLayer]>>,
     pub(in super::super) held_item_scale: Option<f32>,
     #[cfg(test)]
@@ -102,7 +99,7 @@ impl NativePoseCache {
                     .stream
                     .authority()
                     .actor(runtime_id)
-                    .is_some_and(|actor| rig.animation_variables.uses_legacy_swing(actor)));
+                    .is_some_and(|actor| rig.animation_variables.uses_legacy_hand(actor)));
         self.sample_layers(
             inputs.stream,
             &inputs.presentation,
@@ -177,6 +174,33 @@ impl NativePoseCache {
         self.sampled.as_ref().map(|_| ())
     }
 
+    /// What a pack's own player controllers draw at the captured frame, at the sampled pose;
+    /// `None` leaves the built-in arms.
+    pub(super) fn pack_layers(
+        &mut self,
+        inputs: &HandInputs<'_>,
+    ) -> Option<entity_layers::FirstPersonLayers> {
+        let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
+        let rig = inputs.stream.authority().actor_rig(runtime_id)?;
+        if !rig.render.iter().any(|layer| layer.pack) {
+            return None;
+        }
+        let mut inputs = inputs.clone();
+        self.apply(&mut inputs);
+        let layers = self
+            .sampled
+            .as_ref()
+            .and_then(|sampled| sampled.render.as_deref())
+            .unwrap_or(rig.render);
+        self.layer_poses.begin_frame();
+        entity_layers::first_person_layers(
+            &inputs.presentation.submission,
+            layers,
+            inputs.artwork,
+            &mut self.layer_poses,
+        )
+    }
+
     /// Converts immutable rest geometry once for the bare-arm camera stack.
     pub(super) fn rest_pose(
         &mut self,
@@ -243,16 +267,18 @@ impl NativePoseCache {
         frame: &mut actor_animation::ActorRenderFrame<'_>,
         presentation: &mut ActorRigPresentation,
         poses: &mut crate::presentation::actors::PoseConversions,
-    ) -> Option<Arc<[actor_animation::SkinRenderLayer]>> {
+    ) -> Option<actor_animation::SharedRenderLayers<'static>> {
         let runtime_id = presentation.submission.input.identity.runtime_id;
-        let layers = frame.layers_with_skin(runtime_id)?;
-        let NativeBodyPose {
-            bones: [previous, current],
-            skin,
-        } = body_pose(presentation, &layers, poses)?;
+        let sampled = frame.layers_with_skin(runtime_id)?;
+        let Cow::Owned(layers) = &sampled.render else {
+            return None;
+        };
+        let layer = body_layer(presentation, layers)?;
+        let [previous, current] =
+            poses.convert_sampled(runtime_id, [&layer.previous_pose, &layer.pose])?;
         presentation.submission.input.previous_bones = previous;
         presentation.submission.input.current_bones = current;
-        skin
+        sampled.owned_skin_sample()
     }
 
     /// Samples native parent bones without requesting unused first-person persona layers.
@@ -309,28 +335,6 @@ impl NativePoseCache {
         self.pose = pose.clone();
         pose
     }
-}
-
-/// Converts sampled native endpoints only when they match the runtime body's skeleton.
-fn body_pose(
-    presentation: &ActorRigPresentation,
-    sampled: &actor_animation::ActorRenderLayers<'_>,
-    poses: &mut crate::presentation::actors::PoseConversions,
-) -> Option<NativeBodyPose> {
-    let Cow::Owned(layers) = &sampled.render else {
-        return None;
-    };
-    let layer = body_layer(presentation, layers)?;
-    let bones = poses.convert_sampled(
-        presentation.submission.input.identity.runtime_id,
-        [&layer.previous_pose, &layer.pose],
-    )?;
-    let skin = match &sampled.skin {
-        // Skin layers outlive the frame's sample, so their one consumer owns them.
-        Cow::Owned(skin) => Some(skin.as_slice().into()),
-        Cow::Borrowed(_) => None,
-    };
-    Some(NativeBodyPose { bones, skin })
 }
 
 /// The sampled layer posing the presented body's own skeleton.

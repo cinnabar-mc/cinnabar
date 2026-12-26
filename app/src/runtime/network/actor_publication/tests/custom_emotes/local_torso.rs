@@ -105,7 +105,6 @@ fn production_java_torso_joins_physics_history_after_same_frame_admission() {
         world.init_resource::<client_interaction::movement::LocalMovementEffectTimeline>();
         world.init_resource::<client_interaction::melee::SwingTracker>();
         world.init_resource::<render_scene::ActorRenderFrame>();
-        world.init_resource::<render_scene::ActorRuntimeWitness>();
         {
             let mut effects =
                 world.resource_mut::<client_interaction::movement::LocalMovementEffectTimeline>();

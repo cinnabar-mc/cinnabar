@@ -3,7 +3,7 @@
 use super::Anchor;
 
 impl Anchor {
-    /// Row-major order used by the editor's nine-position anchor picker.
+    /// Row-major order, which [`Self::from_origin`] indexes by viewport third.
     pub const ALL: [Self; 9] = [
         Self::TopLeft,
         Self::TopCenter,
@@ -15,12 +15,6 @@ impl Anchor {
         Self::BottomCenter,
         Self::BottomRight,
     ];
-
-    /// Insets edge axes by the editor margin and leaves centered axes centered.
-    pub fn editor_offset(self, margin: f32) -> [f32; 2] {
-        self.fractions()
-            .map(|fraction| if fraction == 0.5 { 0. } else { margin })
-    }
 
     /// Returns each axis's matching card and viewport reference point.
     fn fractions(self) -> [f64; 2] {

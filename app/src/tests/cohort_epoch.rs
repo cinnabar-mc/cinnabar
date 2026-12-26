@@ -4,7 +4,7 @@ use super::*;
 fn mutation_completion_revalidates_the_frozen_raw_publisher_cohort() {
     let coordinate = [14, 71, -6];
     let key = SubChunkKey::new(0, 0, 4, -1);
-    let mut acceptance = AcceptanceRun::new(Some(900), None, false, false);
+    let mut acceptance = AcceptanceRun::new(Some(900), None, false);
     acceptance.set_mutation_coordinate(coordinate);
     let observed = Instant::now() + Duration::from_millis(1);
     let frozen = exact_destination_status();
@@ -22,28 +22,28 @@ fn mutation_completion_revalidates_the_frozen_raw_publisher_cohort() {
     let mut changed = frozen;
     changed.publisher_epoch += 1;
     assert_eq!(
-        acceptance.acknowledge_mutation(key, 1, observed, observed, Some(changed)),
+        acceptance.acknowledge_mutation(key, observed, observed, Some(changed)),
         None
     );
 
     changed = frozen;
     changed.required_hash ^= 1;
     assert_eq!(
-        acceptance.acknowledge_mutation(key, 1, observed, observed, Some(changed)),
+        acceptance.acknowledge_mutation(key, observed, observed, Some(changed)),
         None
     );
     assert_eq!(
-        acceptance.acknowledge_mutation(key, 1, observed, observed, Some(frozen)),
+        acceptance.acknowledge_mutation(key, observed, observed, Some(frozen)),
         Some(Duration::ZERO)
     );
 }
 
 #[test]
 fn post_world_ready_required_growth_revokes_the_emitted_cohort() {
-    let mut acceptance = AcceptanceRun::new(Some(900), None, false, false);
+    let mut acceptance = AcceptanceRun::new(Some(900), None, false);
     let frozen = exact_destination_status();
     assert!(acceptance.bind_mutation_cohort(frozen));
-    acceptance.begin_world_ready(Instant::now(), [0.5, 70.0, 0.5], 1);
+    acceptance.begin_world_ready(Instant::now());
     assert!(acceptance.world_ready);
 
     let mut expanded = frozen;
@@ -80,9 +80,9 @@ fn frame_cohort_status_is_computed_for_startup_acceptance_or_metrics_only() {
         .unwrap();
     let target = stream.committed_view_cohort().unwrap();
 
-    let play = AcceptanceRun::new(None, None, false, false);
-    let acceptance = AcceptanceRun::new(Some(60), None, false, false);
-    let metrics = AcceptanceRun::new(None, Some("metrics.json".into()), false, false);
+    let play = AcceptanceRun::new(None, None, false);
+    let acceptance = AcceptanceRun::new(Some(60), None, false);
+    let metrics = AcceptanceRun::new(None, Some("metrics.json".into()), false);
     let frame = crate::runtime::world::frame_cohort_status;
     assert_eq!(frame(&stream, &play, false), (None, None));
     let (progress, status) = frame(&stream, &play, true);

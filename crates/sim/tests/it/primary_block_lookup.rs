@@ -53,3 +53,31 @@ fn primary_air_is_not_replaced_by_a_non_air_extra_layer() {
         Ok(air)
     );
 }
+
+/// Liquid lookups read the second layer first, unlike [`PaletteWorld::primary_runtime_id`].
+#[test]
+fn liquid_runtime_lookup_prefers_a_non_air_extra_layer() {
+    let (air, plant, water) = (23, 71, 99);
+    let mut registry = CollisionRegistry::new();
+    registry.set_air_runtime_id(air);
+    let mut store = ChunkStore::new();
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    store.mark_sub_chunk_loaded(key).unwrap();
+    assert_eq!(
+        PaletteWorld::new(&store, &registry, 0, Default::default()).liquid_runtime_id([0; 3]),
+        Ok(air)
+    );
+    for (x, layer, id) in [(0, 0, plant), (0, 1, water), (1, 0, water), (2, 0, plant)] {
+        store
+            .update_block(key, BlockUpdate::new(x, 0, 0, layer, id), air)
+            .unwrap();
+    }
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    for (x, id) in [(0, water), (1, water), (2, plant), (3, air)] {
+        assert_eq!(world.liquid_runtime_id([x, 0, 0]), Ok(id), "x {x}");
+    }
+    assert!(matches!(
+        world.liquid_runtime_id([16, 0, 0]),
+        Err(WorldQueryError::UnloadedChunk(_))
+    ));
+}

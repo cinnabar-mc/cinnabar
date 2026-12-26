@@ -6,11 +6,11 @@ use crate::presentation::equipment::{
 };
 
 const PLAYERS: u64 = 48;
-/// Players within eight blocks, who sample every frame.
+/// Players within eight blocks, always in the high tier.
 const CLOSE: std::ops::RangeInclusive<u64> = 1..=8;
-/// Players 18 to 25 blocks away, who sample every second frame.
+/// Players 18 to 25 blocks away, who sample every second frame at 60 Hz.
 const MID: std::ops::RangeInclusive<u64> = 9..=24;
-/// Players past 40 blocks, who sample every fifth frame.
+/// Players past 40 blocks, who sample every fifth frame at 60 Hz.
 const FAR: std::ops::RangeInclusive<u64> = 25..=48;
 /// Distant players who keep attacking and so sample every frame.
 const SWINGING: [u64; 12] = [9, 10, 11, 12, 25, 26, 27, 28, 29, 30, 31, 32];
@@ -266,14 +266,11 @@ impl Arena {
         self.stream.advance_actor_interpolation_ticks(1);
     }
 
-    /// Samples bodies and attaches their equipment as frame preparation does, pacing poses when
-    /// `paced`.
-    fn frame(&mut self, alpha: f32, paced: bool) -> Frame {
+    /// Samples bodies and attaches equipment, optionally pacing poses at the given frame rate.
+    fn frame(&mut self, alpha: f32, fps: Option<u32>) -> Frame {
         let resolved = REMOTE_RESOLUTIONS.get();
-        self.caches.animation_lod = paced.then_some(actor_animation::AnimationLod {
-            frame: self.frames,
-            crowd: PLAYERS as usize,
-        });
+        self.caches.animation_lod = fps
+            .map(|fps| actor_animation::AnimationLod::at_fps(self.frames, PLAYERS as usize, fps));
         self.frames += 1;
         self.caches.equipment.as_mut().unwrap().begin_frame();
         self.state.layer_poses.begin_frame();
@@ -350,8 +347,8 @@ impl Arena {
 #[test]
 fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
     let (mut paced, mut exact) = (Arena::new(), Arena::new());
-    let first = paced.frame(ALPHAS[2], true);
-    exact.frame(ALPHAS[2], false);
+    let first = paced.frame(ALPHAS[2], Some(60));
+    exact.frame(ALPHAS[2], None);
     assert_eq!(first.work.held, 0, "players never drawn before all sample");
     assert_eq!(u64::from(first.resolutions), PLAYERS);
 
@@ -363,7 +360,7 @@ fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
             paced.tick();
             exact.tick();
         }
-        let (actual, expected) = (paced.frame(alpha, true), exact.frame(alpha, false));
+        let (actual, expected) = (paced.frame(alpha, Some(60)), exact.frame(alpha, None));
         assert_eq!(
             actual.observed, expected.observed,
             "frame {index}: pacing moved a root, pick or hit box"
@@ -404,6 +401,43 @@ fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
         ops[0] * 4 < ops[1] * 3,
         "holding poses must save their expressions: {ops:?} ops"
     );
+}
+
+/// At 900 FPS a swing stays live while ordinary poses keep their elapsed-time cadence.
+#[test]
+fn fast_frames_preserve_crowd_motion_and_combat() {
+    const FPS: u32 = 900;
+    const STEPS: u32 = FPS / simulation_clock::TICKS_PER_SECOND;
+    let (mut paced, mut exact) = (Arena::new(), Arena::new());
+    paced.frame(ALPHAS[2], Some(FPS));
+    exact.frame(ALPHAS[2], None);
+    let mut samples = [0_u32; PLAYERS as usize];
+    for _ in 0..2 {
+        paced.tick();
+        exact.tick();
+        for step in 0..STEPS {
+            let alpha = (step as f32 + 0.5) / STEPS as f32;
+            let actual = paced.frame(alpha, Some(FPS));
+            assert_eq!(actual.observed, exact.frame(alpha, None).observed);
+            let work = actual.work;
+            assert_eq!((work.high, work.medium, work.low_frequency), (20, 12, 16));
+            for (count, at) in samples.iter_mut().zip(actual.sampled_at) {
+                *count += u32::from(at == alpha);
+            }
+        }
+    }
+    for (id, count) in (1..=PLAYERS).zip(samples) {
+        if SWINGING.contains(&id) {
+            assert_eq!(count, 2 * STEPS, "player {id}");
+        } else if CLOSE.contains(&id) {
+            // Each new tick can wake a player before its next slot.
+            assert!((24..=26).contains(&count), "player {id}: {count}");
+        } else if MID.contains(&id) {
+            assert_eq!(count, 3, "player {id}");
+        } else {
+            assert!((1..=2).contains(&count), "player {id}: {count}");
+        }
+    }
 }
 
 /// The frame's equipment map keeps its storage, and resolving only shares what the stream holds.

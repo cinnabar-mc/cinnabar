@@ -26,7 +26,7 @@ func TestNetherNetDialersReceiveMessagesUpToTheVanillaWindow(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	dialers := map[string]nethernet.Dialer{
 		"addressed server":   remoteServerNetwork(logger, nil, nil).NetherNet.Dialer,
-		"HTTP signaling":     httpNetherNetNetwork(logger, nil, nil).NetherNet.Dialer,
+		"web relay":          {API: peerFilteredAPI(allowAnyPeer), AllowIdentitylessServer: true},
 		"JSON-RPC signaling": scopedNetherNetNetwork{logger: logger}.transport().Dialer,
 		"local server":       {API: localNetherNetAPI(), AllowIdentitylessServer: true},
 	}

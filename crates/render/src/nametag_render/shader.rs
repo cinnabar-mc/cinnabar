@@ -5,7 +5,7 @@ use bevy::prelude::Shader;
 use render_model::{NAMETAG_ALPHA_CUTOFF, NAMETAG_BLOCKS_PER_FONT_PIXEL};
 
 /// Substitutes the shared label scale and alpha cutoff before registering the checked WESL module.
-pub(super) fn from_wesl(raw: &str, path: impl Into<String>) -> Shader {
+pub(crate) fn from_wesl(raw: &str, path: impl Into<String>) -> Shader {
     let source = raw
         .replace(
             "NAMETAG_SCALE_VALUE",

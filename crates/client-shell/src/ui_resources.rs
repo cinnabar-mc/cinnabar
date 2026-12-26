@@ -17,8 +17,24 @@ impl Default for FrameInputOwner {
 }
 
 /// Retained UI presentation: fonts, icons, screens and the published frame.
-#[derive(Resource, Deref, DerefMut)]
-pub struct UiPresentationResource(pub UiPresentationRuntime);
+///
+/// Boxed because the runtime is far too large to move across a 1 MiB stack.
+#[derive(Resource)]
+pub struct UiPresentationResource(pub Box<UiPresentationRuntime>);
+
+impl std::ops::Deref for UiPresentationResource {
+    type Target = UiPresentationRuntime;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for UiPresentationResource {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 
 /// Applies `mutate` to a resource without marking it changed unless `mutate` reports a change.
 ///

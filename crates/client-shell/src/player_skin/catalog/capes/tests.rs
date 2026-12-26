@@ -215,7 +215,7 @@ fn cape_import_capacity_allows_duplicates_but_never_unrestorable_additions() {
     png(&source, render_api::CAPE_DIMENSIONS[0], [10, 20, 30, 255]);
     import_cape(&layout, &mut view, &source).unwrap();
     let entry = view.selected_cape().unwrap().clone();
-    let mut capes = vec![entry.clone(); MAX_IMPORTED_ITEMS];
+    let mut capes = vec![entry.clone(); MAX_IMPORTED_CAPES];
     for (index, cape) in capes.iter_mut().enumerate().skip(1) {
         cape.id = format!("fixture:{index}");
     }
@@ -224,7 +224,7 @@ fn cape_import_capacity_allows_duplicates_but_never_unrestorable_additions() {
     let next = layout.user_data_root.join("next.png");
     png(&next, render_api::CAPE_DIMENSIONS[0], [30, 20, 10, 255]);
     assert!(import_cape(&layout, &mut view, &next).is_err());
-    assert_eq!(view.capes.len(), MAX_IMPORTED_ITEMS);
+    assert_eq!(view.capes.len(), MAX_IMPORTED_CAPES);
     assert_eq!(
         super::super::load(&layout, &local).selected_cape(),
         Some(&entry)

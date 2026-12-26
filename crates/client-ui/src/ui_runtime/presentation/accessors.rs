@@ -214,6 +214,28 @@ impl UiPresentationRuntime {
         std::mem::replace(&mut self.hud.hud_frame.paper_doll_visible, visible) != visible
     }
 
+    /// Physical pixels per GUI unit: a mod's scale lowered to fit the window, or the player's.
+    pub fn effective_gui_scale(&self, physical_size: [u32; 2]) -> f32 {
+        match self.screens.mod_ui.gui_scale() {
+            Some(scale) => ui::fit_gui_scale(physical_size, scale),
+            None => ui::gui_scale(physical_size, self.gui_scale_preference) as f32,
+        }
+    }
+
+    /// Gameplay HUD geometry at the effective GUI scale.
+    pub(in crate::ui_runtime::presentation) fn hud_geometry(
+        &self,
+        physical_size: [u32; 2],
+        dpi_scale: f32,
+    ) -> Option<HudGeometry> {
+        HudGeometry::new(
+            physical_size,
+            dpi_scale,
+            self.safe_area,
+            self.effective_gui_scale(physical_size),
+        )
+    }
+
     /// The effective GUI preference consumed by the app scale adapter.
     pub fn gui_scale_preference(&self) -> Option<u8> {
         self.gui_scale_preference
@@ -222,12 +244,7 @@ impl UiPresentationRuntime {
     /// The gameplay HUD root's size in GUI units for a window, inset by the safe area; none
     /// when the window cannot hold the HUD.
     pub fn hud_gui_viewport(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<[f32; 2]> {
-        let geometry = HudGeometry::new(
-            physical_size,
-            dpi_scale,
-            self.safe_area,
-            self.gui_scale_preference,
-        )?;
+        let geometry = self.hud_geometry(physical_size, dpi_scale)?;
         Some([geometry.gui_width, geometry.gui_height])
     }
 
@@ -239,12 +256,7 @@ impl UiPresentationRuntime {
         physical_size: [u32; 2],
         dpi_scale: f32,
     ) -> Option<[f32; 2]> {
-        let geometry = HudGeometry::new(
-            physical_size,
-            dpi_scale,
-            self.safe_area,
-            self.gui_scale_preference,
-        )?;
+        let geometry = self.hud_geometry(physical_size, dpi_scale)?;
         let point = [
             (logical[0] - self.safe_area.left()) / geometry.scale,
             (logical[1] - self.safe_area.top()) / geometry.scale,

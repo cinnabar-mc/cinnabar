@@ -1,12 +1,15 @@
 //! Explicit capability grants and their permission controls, declared together.
 
+use serde::de::{Error as _, MapAccess, Visitor};
+
 /// A permission derived from a field of [`ModGrants`].
 pub struct Capability {
     pub name: &'static str,
     pub description: &'static str,
     /// Short name shown in permission controls.
     pub label: &'static str,
-    /// Whether this capability can change combat, movement or gameplay input.
+    /// Whether this capability can change combat, movement or gameplay input, read the player's
+    /// chat, or write files outside the client.
     pub sensitive: bool,
     /// Whether this permission belongs exclusively to packet runtimes.
     pub packet_only: bool,
@@ -14,6 +17,8 @@ pub struct Capability {
     /// Whether every requested value for this capability is already granted.
     pub requested_allowed: fn(&ModGrants, &ModGrants) -> bool,
     pub set: fn(&mut ModGrants, bool, Option<&ModGrants>),
+    /// The names a capability is limited to; empty for capabilities without a list.
+    pub values: fn(&ModGrants) -> &[String],
 }
 
 impl Capability {
@@ -34,6 +39,10 @@ trait GrantValue {
     fn set(&mut self, enabled: bool, requested: Option<&Self>);
     /// Removes authority the ceiling does not hold, keeping the rest unchanged.
     fn cap(&mut self, ceiling: &Self);
+    /// The names this value is limited to.
+    fn values(&self) -> &[String] {
+        &[]
+    }
 }
 impl GrantValue for bool {
     fn include(&mut self, other: &Self) {
@@ -76,6 +85,9 @@ impl GrantValue for Vec<String> {
     fn cap(&mut self, ceiling: &Self) {
         self.retain(|value| ceiling.contains(value));
     }
+    fn values(&self) -> &[String] {
+        self
+    }
 }
 
 macro_rules! grants {
@@ -109,22 +121,29 @@ macro_rules! grants {
                 enabled: |grants| GrantValue::enabled(&grants.$field),
                 requested_allowed: |grants, requested| GrantValue::covers(&grants.$field, &requested.$field),
                 set: |grants, enabled, requested| GrantValue::set(&mut grants.$field, enabled, requested.map(|grants| &grants.$field)),
+                values: |grants| GrantValue::values(&grants.$field),
             },)*];
         }
     };
 }
 
 grants! {
-    /// Allows bounded read-only regions and resolved block properties.
+    /// Allows reading loaded blocks, biomes and block entities at any distance from the player.
     #[permission("Terrain", false)]
     pub terrain: bool,
+    /// Allows bounded block reads anywhere in local worlds, which gain a read-only script pack.
+    #[permission("Local server terrain", false)]
+    pub local_terrain: bool,
+    /// Allows local server terrain reads to load and tick the chunks they cover.
+    #[permission("Local chunk simulation", true)]
+    pub local_terrain_load: bool,
     /// Allows read-only current-session local inventory and status effect snapshots.
     #[permission("Player status", false)]
     pub player_state: bool,
     /// Allows reading the local wall-clock time and UTC offset.
     #[permission("Clock", false)]
     pub clock: bool,
-    /// Allows this instance to replace visual time and local menu branding.
+    /// Allows this instance to replace visual time, weather, fog and local menu branding.
     #[permission("Environment", false)]
     pub environment: bool,
     /// Allows current-frame remote player and camera pose reads with independent user consent.
@@ -151,6 +170,9 @@ grants! {
     /// Allows the selected component's bounded companion settings file.
     #[permission("Settings file", false)]
     pub settings: bool,
+    /// Slash commands whose argument names a new home-folder subfolder to write files in.
+    #[permission("Output folders", true)]
+    pub files: Vec<String>,
     /// Allows sandboxed post passes and bounded world primitives.
     #[permission("Rendering", false)]
     pub render: bool,
@@ -181,9 +203,9 @@ grants! {
     /// Command names this instance may request; empty denies command requests.
     #[permission("Commands", true)]
     pub commands: Vec<String>,
-    /// Allows bounded post-login packet delay through the private core endpoint.
-    #[permission("Packet delay", true)]
-    pub packet_delay: bool,
+    /// Allows reading and stopping sent chat and commands, and reading, changing and hiding received chat.
+    #[permission("Chat", true)]
+    pub chat: bool,
     /// Allows a package's overlay and view beside the container screens.
     #[permission("Screens", false)]
     pub screen: bool,
@@ -205,15 +227,49 @@ grants! {
     /// Allows retained local fullbright lighting, without altering server light data.
     #[permission("Fullbright", false)]
     pub fullbright: bool,
-    /// Allows sound handlers that observe and cancel local sound playback requests.
-    #[permission("Sound filtering", false)]
+    /// Allows observing and cancelling local sounds and requesting one-shot playback.
+    #[permission("Sound", false)]
     pub audio: bool,
-    /// Lets a trusted packet mod see and change every session packet, and add resource packs.
+    /// Lets a trusted mod see and change every session packet, and add resource packs.
     #[permission("Session packets", true, true)]
     pub packets: bool,
     /// Links WASI clocks, randomness and captured output into a packet mod, never files or network.
     #[permission("WASI runtime", false, true)]
     pub wasi: bool,
+}
+
+/// Grants earlier versions wrote into saved mod lists and this one no longer has.
+const RETIRED_GRANTS: [&str; 1] = ["packet_delay"];
+
+/// Drops retired grants from saved lists and rejects unknown or repeated names.
+pub fn saved_grants<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ModGrants, D::Error> {
+    deserializer.deserialize_map(SavedGrants)
+}
+
+struct SavedGrants;
+
+impl<'de> Visitor<'de> for SavedGrants {
+    type Value = ModGrants;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a saved grants object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ModGrants, A::Error> {
+        let mut grants = serde_json::Map::new();
+        while let Some(name) = map.next_key::<String>()? {
+            if grants.contains_key(&name) {
+                return Err(A::Error::custom(format_args!("duplicate grant `{name}`")));
+            }
+            grants.insert(name, map.next_value()?);
+        }
+        for name in RETIRED_GRANTS {
+            grants.remove(name);
+        }
+        serde_json::from_value(serde_json::Value::Object(grants)).map_err(A::Error::custom)
+    }
 }
 
 impl ModGrants {
@@ -255,11 +311,25 @@ impl ModGrants {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_grants_reject_duplicate_permissions_before_migration() {
+        for json in [
+            r#"{"camera":false,"packet_delay":true,"camera":true}"#,
+            r#"{"commands":[],"commands":["ability"]}"#,
+            r#"{"packet_delay":false,"packet_delay":true}"#,
+        ] {
+            let error = saved_grants(&mut serde_json::Deserializer::from_str(json)).unwrap_err();
+            assert!(error.to_string().contains("duplicate grant"), "{error}");
+        }
+    }
+
     #[test]
     fn signed_grant_subsets_compare_every_capability_and_command_value() {
         let ceiling = ModGrants {
             hud: true,
             commands: vec!["help".into(), "list".into()],
+            files: vec!["export".into()],
             ..Default::default()
         };
         assert!(ModGrants::default().is_subset_of(&ceiling));
@@ -285,6 +355,23 @@ mod tests {
                 requested.is_subset_of(&ModGrants::default()),
                 !(capability.enabled)(&requested)
             );
+        }
+    }
+
+    #[test]
+    fn list_capabilities_expose_the_names_they_are_limited_to() {
+        let grants = ModGrants {
+            hud: true,
+            files: vec!["export".into()],
+            ..Default::default()
+        };
+        for capability in ModGrants::CAPABILITIES {
+            let expected: &[&str] = if capability.name == "files" {
+                &["export"]
+            } else {
+                &[]
+            };
+            assert_eq!((capability.values)(&grants), expected);
         }
     }
 
@@ -323,13 +410,15 @@ mod tests {
             "camera",
             "item_use",
             "interaction",
-            "packet_delay",
             "packets",
             "controls",
             "movement",
             "commands",
+            "chat",
+            "files",
             "keys",
             "inventory",
+            "local_terrain_load",
         ] {
             assert!(
                 ModGrants::CAPABILITIES

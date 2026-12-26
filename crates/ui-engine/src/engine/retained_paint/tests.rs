@@ -1,8 +1,11 @@
 //! A retained paint is reused only while everything it read is unchanged and settled or waiting.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+};
 
-use json_ui::{Catalog, Context, DataSource};
+use json_ui::{Catalog, Context, DataSource, ViewState};
 use serde_json::json;
 use ui::{DpiScale, FONT_DESIGN_PIXEL_TEXELS, SafeArea, TextLayoutCache, UiNode};
 
@@ -14,13 +17,16 @@ use crate::{
         Canvas, FormEngine, ScreenArt,
         screen::{CustomDraw, CustomRenderer, PaintError, PaintFrame, ScreenRegistry},
     },
-    sources::{ImageWork, RemoteImage, RemoteSource},
+    sources::{ImageWork, LocalPack, RemoteImage, RemoteSource},
     test_support::fixture_font,
     text_metrics::TextMetrics,
 };
 
-static REGISTRY: LazyLock<ScreenRegistry> =
-    LazyLock::new(|| ScreenRegistry::new(Context::desktop()));
+static REGISTRY: LazyLock<ScreenRegistry> = LazyLock::new(|| {
+    let mut registry = ScreenRegistry::new(Context::desktop());
+    registry.screen("fixture.root");
+    registry
+});
 
 struct NoImages;
 impl RemoteSource for NoImages {
@@ -32,16 +38,28 @@ impl RemoteSource for NoImages {
 
 /// A caller renderer that draws nothing but reports the textures it may draw.
 #[derive(Default)]
-struct Reporter(Vec<&'static str>);
+struct Reporter {
+    textures: Vec<&'static str>,
+    /// Holds each paint until the images it requested finish loading.
+    awaits_images: bool,
+    /// Whether a busy worker refused a request of the last paint, which waited for nothing.
+    refused: bool,
+}
 
 impl CustomRenderer for Reporter {
     /// Leaves every node to the engine's own renderers.
-    fn paint(&mut self, _: &CustomDraw<'_>, _: &mut Canvas<'_>) -> Result<bool, PaintError> {
+    fn paint(&mut self, _: &CustomDraw<'_>, canvas: &mut Canvas<'_>) -> Result<bool, PaintError> {
+        self.refused = canvas.textures.atlas.image_work_refused();
+        if self.awaits_images {
+            test_time::eventually("requested images", || {
+                !canvas.textures.atlas.image_work_in_flight()
+            });
+        }
         Ok(false)
     }
 
     fn textures<'s>(&'s self, _: &dyn Fn(&str) -> bool, texture: &mut dyn FnMut(&'s str)) {
-        for path in &self.0 {
+        for path in &self.textures {
             texture(path);
         }
     }
@@ -451,7 +469,7 @@ fn replayed_frames_require_resolved_keys_and_resolve_again_after_changes() {
         |fixture: &Fixture, key: &str| fixture.engine.textures.lock().placement(key).is_some();
     let mut fixture = Fixture::new();
     fixture.engine.textures.set_atlas(atlas(), 8);
-    fixture.reporter.0 = vec!["textures/ui/a"];
+    fixture.reporter.textures = vec!["textures/ui/a"];
     // A paint forgets the previous keys, so the first replay resolves them again.
     for now in [0.0, 0.5, 1.5, 1.75] {
         fixture.frame(now, true, true);
@@ -493,7 +511,7 @@ fn replayed_frames_require_resolved_keys_and_resolve_again_after_changes() {
         assert!(resident(fixture, key));
         now += 4.0;
     };
-    fixture.reporter.0 = vec!["textures/ui/b"];
+    fixture.reporter.textures = vec!["textures/ui/b"];
     changed(&mut fixture, "a renderer path", "textures/ui/b");
     fixture.engine.textures.set_atlas(atlas(), 8);
     changed(&mut fixture, "a new atlas", "textures/ui/b");
@@ -529,7 +547,7 @@ fn replayed_frames_finish_loading_a_texture_through_reused_keys() {
         ServerAtlas::new(&[("textures/ui/a.png".into(), png)], None, 2),
         8,
     );
-    fixture.reporter.0 = vec!["textures/ui/a"];
+    fixture.reporter.textures = vec!["textures/ui/a"];
     let resident = |fixture: &Fixture| {
         fixture
             .engine
@@ -574,4 +592,172 @@ fn settled_retained_paint_tracks_opacity_changes() {
     assert_eq!(faded, fixture.frame(2.0, true, false));
     fixture.opacity_scale = None;
     assert_eq!(opaque, fixture.frame(2.0, true, true));
+}
+
+/// An image that finishes loading during a paint is not in that paint, so the next frame paints
+/// again rather than reusing it.
+#[test]
+fn an_image_that_loads_during_a_paint_is_painted_by_the_next_frame() {
+    let mut fixture = Fixture::with_work(ImageWork {
+        clock: None,
+        workers: true,
+    });
+    let mut png = Vec::new();
+    let wide = render_model::UI_SERVER_IMAGE_SIDE + 1;
+    image::RgbaImage::from_pixel(wide, 1, image::Rgba([255; 4]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    for now in [0.0, 1.5, 2.0] {
+        fixture.frame(now, true, true);
+    }
+    let files = [("textures/ui/a.png".into(), png)];
+    fixture.reporter.textures = vec!["textures/ui/a"];
+    fixture.reporter.awaits_images = true;
+    test_time::eventually("a paint during which the image loads", || {
+        let atlas = ServerAtlas::new(&files, None, 2).with_native_sheets(true);
+        fixture.engine.textures.set_atlas(atlas, 8);
+        fixture.frame(3.0, false, true);
+        !fixture.reporter.refused
+    });
+    let paints = fixture.retained.paints;
+    fixture.frame(4.0, true, true);
+    let atlas = fixture.engine.textures.lock();
+    assert!(atlas.native_sheet_ready("textures/ui/a"));
+    drop(atlas);
+    assert_eq!(
+        fixture.retained.paints,
+        paints + 1,
+        "the loaded image is painted"
+    );
+    fixture.frame(5.0, true, true);
+    fixture.frame(6.0, true, true);
+    let settled = fixture.retained.paints;
+    fixture.frame(7.0, true, true);
+    assert_eq!(fixture.retained.paints, settled, "then the paint is reused");
+}
+
+/// An installed pack whose only file is too large to read outside a worker.
+struct LargeImage(Vec<u8>);
+
+impl LargeImage {
+    const TEXTURE: &'static str = "textures/ui/large";
+
+    fn new() -> Self {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+        Self(png)
+    }
+}
+
+impl LocalPack for LargeImage {
+    fn file_size(&self, path: &str) -> Option<u64> {
+        (path == format!("{}.png", Self::TEXTURE)).then_some(self.0.len() as u64)
+    }
+
+    fn read(&self, path: &str, limit: u64) -> Option<Vec<u8>> {
+        (self.file_size(path)? <= limit).then(|| self.0.clone())
+    }
+}
+
+/// A layout omits an image whose size is still being read. When the read finishes during the
+/// paint, the next frame lays the image out, whether the host polls the atlas or not.
+#[test]
+fn an_image_read_during_a_paint_is_laid_out_by_the_next_frame() {
+    let mut fixture = Fixture::with_work(ImageWork {
+        clock: None,
+        workers: true,
+    });
+    let doc = json!({"namespace":"fixture",
+        "root":{"type":"panel","size":[100,80],"controls":[
+            {"rect":{"type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
+                "color":[0.8,0.6,0.4,1],"radius":6}},
+            {"large":{"type":"image","size":[16,16],"texture":LargeImage::TEXTURE,
+                "allow_debug_missing_texture":false}}]}})
+    .to_string();
+    let catalog = Catalog::from_files([
+        ("ui/_global_variables.json", b"{}".as_slice()),
+        (
+            "ui/_ui_defs.json",
+            br#"{"ui_defs":["ui/fixture.json"]}"#.as_slice(),
+        ),
+        ("ui/fixture.json", doc.as_bytes()),
+    ])
+    .unwrap();
+    fixture.engine.install_pack_catalog(Arc::new(catalog), None);
+    fixture
+        .engine
+        .textures
+        .set_fallbacks(HashMap::new(), Arc::new(LargeImage::new()));
+    fixture.reporter.awaits_images = true;
+    let confined = fixture.engine.textures.confined(&[], 8, 2);
+    let metrics = TextMetrics::for_viewport([400, 320], DpiScale::new(1.0).unwrap(), Some(1));
+    let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+    let context = Context::desktop();
+    let data = Arc::new(DataSource::new());
+    let view = ViewState::default();
+    for package in [true, false] {
+        let mut draw = |now| {
+            let Fixture {
+                reporter,
+                engine,
+                screen,
+                font,
+                layouts,
+                ..
+            } = &mut fixture;
+            let (mut nodes, mut next) = (Vec::new(), 1);
+            let mut frame = PaintFrame {
+                layouts,
+                font,
+                metrics,
+                solid_page: 0,
+                safe_area: SafeArea::ZERO,
+                content: [400.0, 320.0],
+                translate: &|_| None,
+                language: [0; 3],
+                now,
+                nodes: &mut nodes,
+                next: &mut next,
+                renderers: &mut [reporter],
+            };
+            let art = ScreenArt::default();
+            if package {
+                let catalog = Arc::clone(engine.catalog());
+                engine.draw_with(&confined, art, &mut frame, |env, root| {
+                    screen.render(
+                        "fixture.root",
+                        &catalog,
+                        &context,
+                        Arc::clone(&data),
+                        (root, px, [0; 3]),
+                        env,
+                    )
+                })
+            } else {
+                engine.render_screen("fixture.root", &data, &context, &view, art, &mut frame)
+            }
+            .unwrap()
+            .unwrap();
+            (nodes.len(), fixture.reporter.refused)
+        };
+        let mut laid_out = |now| {
+            let mut count = 0;
+            test_time::eventually("the workers take the frame's requests", || {
+                let (nodes, refused) = draw(now);
+                count = nodes;
+                !refused
+            });
+            count
+        };
+        let without = laid_out(0.0);
+        // The next frame's layout requests the decode its own paint then waits for.
+        laid_out(1.0);
+        assert!(
+            laid_out(2.0) > without,
+            "the image is missing, package screen: {package}"
+        );
+    }
 }

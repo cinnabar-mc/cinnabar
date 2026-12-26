@@ -6,21 +6,19 @@ mod encoding_tests;
 mod tests;
 
 use crate::chunk::*;
-use crate::scene_target::SceneTarget;
+use crate::scene_target::{SceneTarget, WorldPass};
 use bevy::{
     camera::{MainPassResolutionOverride, Viewport},
     core_pipeline::Core3d,
     render::{
-        render_phase::DrawFunctionId,
-        render_resource::{RenderPassDescriptor, StoreOp},
-        renderer::RenderContext,
-        view::ViewDepthStencilTexture,
+        render_phase::DrawFunctionId, render_resource::RenderPassDescriptor,
+        renderer::RenderContext, view::ViewDepthStencilTexture,
     },
 };
 
 /// Encoded blending applies to ordinary LDR views at every sample count.
-pub(crate) fn admitted(hdr: bool, _msaa: Msaa, enhanced: bool) -> bool {
-    !(hdr || render_model::enhanced_rendering_enabled() && enhanced)
+pub(crate) fn admitted(hdr: bool, _msaa: Msaa) -> bool {
+    !hdr
 }
 
 /// Shares the main colour attachment with opaque geometry and later hand passes.
@@ -60,7 +58,7 @@ pub(crate) fn install_graph(world: &mut World) {
 }
 
 #[derive(Resource)]
-struct TransparentInstalled;
+pub(crate) struct TransparentInstalled;
 
 type GammaView = (
     &'static ExtractedCamera,
@@ -69,7 +67,6 @@ type GammaView = (
     &'static ViewDepthStencilTexture,
     Option<&'static MainPassResolutionOverride>,
     &'static Msaa,
-    Option<&'static render_scene::EnhancedRendering>,
     &'static SceneTarget,
     Option<&'static bevy::anti_alias::smaa::Smaa>,
     Option<&'static render_scene::shaderpack::ShaderPackRendering>,
@@ -87,9 +84,8 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     if !crate::shaderpack::native_pass_enabled(world, view_entity, AFTER_PACK) {
         return Ok(());
     }
-    let (camera, view, target, depth, resolution, msaa, enhanced, scene, smaa, pack) =
-        query.into_inner();
-    let overlay = crate::nametag_render::overlay::enabled(enhanced.is_some(), pack.is_some());
+    let (camera, view, target, depth, resolution, msaa, scene, smaa, pack) = query.into_inner();
+    let overlay = pack.is_some();
     let render_context = &mut render_context;
     let blur = crate::motion_blur::applies(world, view_entity);
     if NAMETAGS_ONLY && (!blur || overlay) {
@@ -104,9 +100,8 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     if phase.items.is_empty() {
         return Ok(());
     }
-    let gamma = admitted(camera.hdr, *msaa, enhanced.is_some());
+    let gamma = admitted(camera.hdr, *msaa);
     let draws = gamma.then(|| native_draws(world));
-    // Retained terrain keeps its ordinary material program in enhanced views too.
     let retained = (!camera.hdr)
         .then(|| {
             world
@@ -171,12 +166,19 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     // Phase encoding holds the shared draw-functions lock, so worker ranges cannot draw
     // concurrently. Keep their ordered colour-space passes in one encoder without a worker wait.
     let mut ranges = ranges().peekable();
-    while let Some(gamma) = ranges.peek().map(|(_, gamma)| *gamma) {
-        let attachments = [Some(scene.color_attachment(target, gamma))];
+    while let Some((range, gamma)) = ranges.peek() {
+        let gamma = *gamma;
+        let stage = if range.end == phase.items.len() {
+            WorldPass::Transparent
+        } else {
+            WorldPass::Intermediate
+        };
+        let (color, depth) = scene.world_attachments(target, depth, gamma, stage);
+        let attachments = [Some(color)];
         let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("sorted ordinary transparent colour-space range"),
             color_attachments: &attachments,
-            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            depth_stencil_attachment: Some(depth),
             timestamp_writes: crate::gpu_timing::render_pass_timestamps(
                 world,
                 render_scene::RuntimeStage::GpuTransparent,

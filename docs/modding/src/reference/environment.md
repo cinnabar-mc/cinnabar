@@ -6,7 +6,7 @@
 
 Local presentation only; no world mutation or outbound packets.
 
-**Grants:** `environment` for weather and time; `fullbright` for lighting.
+**Grants:** `environment` for weather, time and fog; `fullbright` for lighting.
 
 ## Types
 
@@ -29,6 +29,29 @@ enum weather {
 | `clear` |  |  |
 | `rain` |  |  |
 | `thunder` |  |  |
+
+<a id="type-fog-mediums"></a>
+
+### `fog-mediums`
+
+Camera mediums: `air` is the ordinary view in every dimension and weather; the others are
+the camera inside that liquid or powder snow.
+
+```wit
+flags fog-mediums {
+    air,
+    water,
+    lava,
+    powder-snow,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `air` |  |  |
+| `water` |  |  |
+| `lava` |  |  |
+| `powder-snow` |  |  |
 
 ## Functions
 
@@ -63,3 +86,18 @@ set-fullbright: func(enabled: bool) -> result<_, string>;
 ```
 
 Retained local lighting override; requires the separate fullbright grant.
+
+<a id="set-fog-suppression"></a>
+
+### `set-fog-suppression`
+
+```wit
+set-fog-suppression: func(mediums: fog-mediums) -> result<_, string>;
+```
+
+Retained local fog suppression: the view skips the distance fog of each listed medium, and
+the empty set restores native fog. Loaded mods' requests combine. Blindness and darkness
+bring the native fog back while active, and server boss fog still applies. Requires the
+environment grant.
+
+Types: [`fog-mediums`](environment.md#type-fog-mediums).

@@ -21,11 +21,10 @@ impl Default for Revision {
     }
 }
 
-/// Identifies everything a paint reads from one server atlas: its residency and sources, its
-/// original sheets and its source outlines. Any change yields a new value.
+/// Identifies everything a paint reads from one server atlas: its residency and sources, and its
+/// original sheets. Any change yields a new value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AtlasRevision {
     pub(crate) atlas: Revision,
     pub(crate) native: Revision,
-    pub(crate) outlines: Revision,
 }

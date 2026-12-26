@@ -277,7 +277,7 @@ fn model_lighting_base_matches(
             .all(|value| value.is_finite())
 }
 
-/// Admits one original face or its strictly ordered, non-overlapping partition tiles.
+/// Admits one original face or its strictly ordered, non-overlapping partition rectangles.
 fn consume_surface_draws(
     draws: &[PackedModelDrawRef],
     index: &mut usize,
@@ -285,15 +285,13 @@ fn consume_surface_draws(
     quad: u32,
 ) -> bool {
     let start = *index;
+    let mut covered = 0;
     let mut previous = None;
     let mut border = None;
     while let Some(draw) = draws.get(*index).copied() {
         let words = draw.words();
         if words[0] != model || draw.quad_index() != quad {
             break;
-        }
-        if !draw.valid_surface_tile() {
-            return false;
         }
         if words[1] <= meshing::surface::QUAD_INDEX_MASK {
             if *index != start {
@@ -302,15 +300,19 @@ fn consume_surface_draws(
             *index += 1;
             return true;
         }
-        let tile = (words[1] >> meshing::surface::TILE_SHIFT) & meshing::surface::TILE_MASK;
-        let width = words[1] >> meshing::surface::BORDER_SHIFT;
-        if previous.is_some_and(|previous| tile <= previous)
-            || border.is_some_and(|border| border != width)
+        let Some(patch) = draw.surface_patch() else {
+            return false;
+        };
+        let first = patch.tiles().trailing_zeros();
+        if covered & patch.tiles() != 0
+            || previous.is_some_and(|previous| first <= previous)
+            || border.is_some_and(|border| border != patch.border)
         {
             return false;
         }
-        previous = Some(tile);
-        border = Some(width);
+        covered |= patch.tiles();
+        previous = Some(first);
+        border = Some(patch.border);
         *index += 1;
     }
     *index > start
@@ -323,7 +325,15 @@ mod surface_tests {
     #[test]
     fn surface_tiles_allow_distinct_patches_but_reject_overlap_and_mixed_widths() {
         let draw = PackedModelDrawRef::new(0, 3);
-        let patches = [draw.with_surface_tile(0, 16), draw.with_surface_tile(8, 16)];
+        let tile = |tile: u32, border| meshing::surface::Patch {
+            start: [tile % 3, tile / 3],
+            size: [1, 1],
+            border,
+        };
+        let patches = [
+            draw.with_surface_patch(tile(0, 16)),
+            draw.with_surface_patch(tile(8, 16)),
+        ];
         let mut index = 0;
         assert!(consume_surface_draws(&patches, &mut index, 0, 3));
         assert_eq!(index, 2);
@@ -334,7 +344,19 @@ mod surface_tests {
             3
         ));
         assert!(!consume_surface_draws(
-            &[patches[0], draw.with_surface_tile(8, 8)],
+            &[
+                draw.with_surface_patch(meshing::surface::Patch {
+                    size: [3, 1],
+                    ..tile(0, 16)
+                }),
+                draw.with_surface_patch(tile(2, 16)),
+            ],
+            &mut 0,
+            0,
+            3
+        ));
+        assert!(!consume_surface_draws(
+            &[patches[0], draw.with_surface_patch(tile(8, 8))],
             &mut 0,
             0,
             3

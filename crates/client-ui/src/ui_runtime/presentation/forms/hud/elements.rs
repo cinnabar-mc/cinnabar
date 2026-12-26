@@ -113,6 +113,11 @@ impl HudElements {
         };
     }
 
+    /// Records that a pack's own cursor leaves no crosshair on screen.
+    pub fn cancel_crosshair(&mut self) {
+        self.states[VanillaElement::Crosshair.index()].visible = false;
+    }
+
     /// Clears what a hidden HUD can no longer report.
     pub fn hide_all(&mut self) {
         for state in &mut self.states {

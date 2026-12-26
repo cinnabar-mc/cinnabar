@@ -94,7 +94,7 @@ native visual parity, physical input-device acceptance or hardware frame budgets
 
 ## Remaining limits
 
-See the camera entry in [the parity plan](../../plan.md). In particular, animated
+See the camera gaps in [the movement ledger](../evidence/gates/movement.toml). In particular, animated
 attachment anchors, additional actor hitboxes, complete native block tags,
 equal-score actor iteration, the touch pick-range option and fire-resistance
 lava fog depend on missing owner data or behavior. Some packaged camera defaults and highlight sampler behavior still

@@ -121,11 +121,13 @@ fn the_edited_world_gets_atlas_space_from_play_and_storage() {
         );
         assert_eq!(presentation.menu.menu_artwork_set.images.len(), 1);
     }
-    view.local.screen = Screen::ConfirmDelete;
-    assert_eq!(
-        view_images(&view, &presentation.menu.menu_hit_targets).len(),
-        1
-    );
+    for modal in [Screen::ConfirmDelete, Screen::ExportSucceeded] {
+        view.local.screen = modal;
+        assert_eq!(
+            view_images(&view, &presentation.menu.menu_hit_targets).len(),
+            1
+        );
+    }
     view.local.screen = Screen::Create;
     assert!(view_images(&view, &presentation.menu.menu_hit_targets).is_empty());
 }

@@ -94,8 +94,8 @@ fn inventory_open_targets_the_live_mount_instead_of_the_local_player() {
     );
 }
 
-/// Opens a mounted inventory and admits its initial request to the transport.
-fn opening_mount() -> (UiRuntime, player_state::PlayerState, WorldAuthority) {
+/// Opens the inventory on foot or on `mount` and admits its request to the transport.
+fn opening(mount: Option<i64>) -> (UiRuntime, player_state::PlayerState, WorldAuthority) {
     let authority = mounted_authority();
     let mut player = player_state::PlayerState::new(4);
     let mut runtime = UiRuntime::new(4);
@@ -106,7 +106,7 @@ fn opening_mount() -> (UiRuntime, player_state::PlayerState, WorldAuthority) {
         .inventory
         .ledger_mut()
         .apply(&InventoryEvent::Authority(InventoryAuthority::Server));
-    player.facts.set_mount(Some(-91));
+    player.facts.set_mount(mount);
     runtime.toggle_inventory(&mut player, Some(authority.inventory_ui()));
     assert!(player.inventory.ledger_mut().mark_transport_enqueued(0));
     (runtime, player, authority)
@@ -137,7 +137,7 @@ fn mount_open() -> InventoryEvent {
 
 #[test]
 fn mounted_reply_clears_the_open_deadline_and_allows_immediate_close_and_reopen() {
-    let (mut runtime, mut player, authority) = opening_mount();
+    let (mut runtime, mut player, authority) = opening(Some(-91));
     deliver_inventory(&mut runtime, &mut player, 1, mount_open());
     assert!(runtime.inventory_open());
     runtime.poll_inventory_timeout(
@@ -183,17 +183,24 @@ fn mounted_reply_clears_the_open_deadline_and_allows_immediate_close_and_reopen(
     );
 }
 
+/// The next packet the inventory owes the server.
+fn next_packet(player: &player_state::PlayerState) -> Option<protocol::Packet> {
+    let batch = player.inventory.ledger().pending_batch().unwrap();
+    batch.map(|(packet, _)| packet)
+}
+
+/// A reply to an open the player closed is closed again, unless they pressed the key once more.
 #[test]
-fn server_mounted_reply_reopens_after_cancellation() {
+fn a_mounted_reply_follows_the_latest_press() {
     for reopen in [false, true] {
-        let (mut runtime, mut player, authority) = opening_mount();
+        let (mut runtime, mut player, authority) = opening(Some(-91));
         runtime.toggle_inventory(&mut player, Some(authority.inventory_ui()));
         assert!(!runtime.inventory_open());
         if reopen {
             runtime.toggle_inventory(&mut player, Some(authority.inventory_ui()));
         }
         deliver_inventory(&mut runtime, &mut player, 1, mount_open());
-        assert!(runtime.inventory_open());
+        assert_eq!(runtime.inventory_open(), reopen);
         deliver_inventory(
             &mut runtime,
             &mut player,
@@ -204,7 +211,48 @@ fn server_mounted_reply_reopens_after_cancellation() {
                 storage_item: NetworkItemStack::empty(),
             }),
         );
-        assert!(runtime.inventory_open());
-        assert!(player.inventory.ledger().pending_batch().unwrap().is_none());
+        assert_eq!(runtime.inventory_open(), reopen);
+        assert_eq!(
+            next_packet(&player),
+            (!reopen).then(|| protocol::container_close_packet(7).unwrap())
+        );
+    }
+}
+
+/// Closing with the inventory key, Escape or chat before the reply keeps the inventory closed.
+#[test]
+fn a_personal_reply_after_any_local_close_does_not_reopen_the_inventory() {
+    let closes: [fn(&mut UiRuntime, &mut player_state::PlayerState); 3] = [
+        |runtime, player| {
+            runtime.toggle_inventory(player, None);
+        },
+        |runtime, player| {
+            runtime.close_inventory(player);
+        },
+        |runtime, player| {
+            runtime.open_chat(player);
+        },
+    ];
+    for close in closes {
+        let (mut runtime, mut player, _) = opening(None);
+        close(&mut runtime, &mut player);
+        let chat = runtime.chat_focused();
+        deliver_inventory(
+            &mut runtime,
+            &mut player,
+            1,
+            InventoryEvent::Open(ContainerOpenEvent {
+                container: ContainerIdentity::window(7),
+                window_type: inventory::inventory_ledger::PERSONAL_INVENTORY_WINDOW_TYPE,
+                position: [0; 3],
+                runtime_entity_id: 11,
+            }),
+        );
+        assert!(!runtime.inventory_open());
+        assert_eq!(runtime.chat_focused(), chat);
+        assert_eq!(
+            next_packet(&player),
+            Some(protocol::container_close_packet(7).unwrap())
+        );
     }
 }

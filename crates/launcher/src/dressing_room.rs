@@ -10,6 +10,10 @@ pub const STARTER_SKIN_NAMES: [&str; 2] = [
 ];
 pub const MAX_SKIN_NAME_BYTES: usize = 128;
 
+/// Player clips with distinct resting arm poses in the skin selector.
+pub const ARMS_OUT_FRONT_CLIP: &str = "animation.player.move.arms.zombie";
+pub const RAISED_ARM_CLIP: &str = "animation.player.move.arms.statue_of_liberty";
+
 /// The menu artwork key of a skin's thumbnail.
 pub fn thumbnail_key(id: &str) -> String {
     format!("skin-thumbnail:{id}")

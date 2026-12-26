@@ -76,7 +76,7 @@ fn newer_update_waits_for_older_decode_and_wins() {
     );
     let mut ordered = client_world::ingestion::OrderedCommitState::new(1);
     let column = || client_world::ingestion::Footprint::terrain([key.chunk()], true);
-    ordered.admit(2, column(), 0).unwrap();
+    ordered.admit(2, column(), Default::default()).unwrap();
     ordered
         .insert_ready(
             2,
@@ -89,7 +89,7 @@ fn newer_update_waits_for_older_decode_and_wins() {
         )
         .unwrap();
     assert!(ordered.next_commit().is_none(), "sequence two must wait");
-    ordered.admit(1, column(), 0).unwrap();
+    ordered.admit(1, column(), Default::default()).unwrap();
     ordered
         .insert_ready(
             1,
@@ -369,8 +369,7 @@ fn movement_correction_commits_in_fifo_without_move_player_capture_metadata() {
     );
 }
 
-/// Attribute updates behind a pending chunk decode commit at once, one control each,
-/// until retained consumers fill light admission.
+/// Each speed update behind a pending decode publishes one control until its queues fill.
 #[test]
 fn speed_attribute_burst_behind_a_pending_decode_commits_one_control_per_update() {
     let mut stream = WorldStream::new(WorldBootstrap {
@@ -392,27 +391,28 @@ fn speed_attribute_burst_behind_a_pending_decode_commits_one_control_per_update(
     };
     stream.submit(1, inline_air_event(0)).unwrap();
     let mut sequence = 1;
-    while stream.light_admission_capacity() > 0 {
-        sequence += 1;
-        let current = sequence as f32 / 1000.0;
-        stream
-            .submit(
-                sequence,
-                WorldEvent::Actor(ActorEvent::Attributes(ActorAttributesUpdateEvent {
-                    dimension: 0,
-                    runtime_id: 1,
-                    attributes: Arc::from([
-                        attribute("minecraft:movement", current),
-                        attribute("minecraft:underwater_movement", current / 2.0),
-                        attribute("minecraft:lava_movement", current / 4.0),
-                        attribute("minecraft:air_drag_modifier", current * 2.0),
-                    ]),
-                    tick: sequence,
-                })),
-            )
-            .unwrap();
+    loop {
+        let next = sequence + 1;
+        let current = next as f32 / 1000.0;
+        let event = WorldEvent::Actor(ActorEvent::Attributes(ActorAttributesUpdateEvent {
+            dimension: 0,
+            runtime_id: 1,
+            attributes: Arc::from([
+                attribute("minecraft:movement", current),
+                attribute("minecraft:underwater_movement", current / 2.0),
+                attribute("minecraft:lava_movement", current / 4.0),
+                attribute("minecraft:air_drag_modifier", current * 2.0),
+            ]),
+            tick: next,
+        }));
+        if !stream.can_admit(&event) {
+            break;
+        }
+        stream.submit(next, event).unwrap();
+        sequence = next;
     }
     let updates = sequence - 1;
+    assert!(updates > client_world::ingestion::MAX_ADMITTED_WORLD_EVENTS as u64);
     assert!(stream.order.is_finished(sequence));
     assert_eq!(
         stream.committed_sequence(),

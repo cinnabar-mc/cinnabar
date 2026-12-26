@@ -9,10 +9,16 @@ is present. First-person rendering evaluates the owner’s
 skeleton first. The attachable's scripts, controllers,
 render controllers and animations then select its own geometry, texture and pose.
 Attachable setup composes the selected parent's matrix before the item's channels.
-An unmatched, unbound root stays in the owner's actor frame; a root matching an
-owner bone inherits that bone's matrix. Unbound descendants inherit their root's selection,
-including when a render controller selects alternate geometry. Expression-bound
-roots retain the existing item-slot route; arbitrary binding expressions are incomplete.
+Every bone is attached on its own, nested ones included: its `binding` is tried first,
+then an owner bone of the same name. The owner bone's matrix replaces the bone's authored
+parent chain, and its children continue from it, including when a render controller selects
+alternate geometry. A bone with neither stays on its authored parents, and such a root in
+the owner's actor frame.
+
+Cinnabar reads only the item slot and perspective in a binding; one that needs anything else
+follows the slot's own bone. When a binding names a bone the owner lacks, Bedrock leaves the
+bone on its authored parents. Cinnabar instead keeps a held root in its hand, and tries any
+other bone's own name before leaving a worn root on its slot's bone.
 
 Third-person held models evaluate with the owning actor's perspective, use timing,
 and render delta. Their placed poses follow both interpolation endpoints of the
@@ -91,9 +97,11 @@ required a PID-scoped input helper, with fresh captures verifying each result.
 This is a functional rendering/input pass, not a controlled version-matched
 vanilla frame comparison or a complete visual parity gate.
 
-Incomplete: multi-layer/enchantment materials, custom binding-expression parents,
-independent bindings authored on parented bones,
-offhand submission in the application, and nonuniform parent/child shear.
+Worn models and bindings to an owner bone other than the slot's have no retail side-by-side
+comparison.
+
+Incomplete: multi-layer/enchantment materials, binding expressions that read more than the
+item slot and perspective, offhand submission in the application, and nonuniform parent/child shear.
 The inherited actor engine's controller/query and
 Molang tolerances remain subject to its existing parity gaps. Legacy mirrored-art
 branches, custom first/offhand render offsets, map placement and exceptional

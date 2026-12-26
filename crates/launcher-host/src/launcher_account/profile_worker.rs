@@ -160,12 +160,13 @@ mod tests {
                 Duration::from_millis(100),
             )
         });
-        test_time::wait_until(Duration::from_secs(2), || {
+        let published = test_time::wait_until(test_time::DEFAULT_TIMEOUT, || {
             shared.lock().unwrap().profile.is_some()
         });
         drop(alive);
         worker.join().unwrap();
         fixture.join().unwrap();
+        assert!(published, "the timed-out request never ended loading");
         assert!(matches!(shared.lock().unwrap().profile, Some(Err(()))));
         std::fs::remove_dir_all(dir).unwrap();
     }

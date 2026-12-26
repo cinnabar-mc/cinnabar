@@ -85,10 +85,10 @@ impl WorldAuthority {
             }
             WorldEvent::WorldClocks(updates) => {
                 let sequence = sequence.expect("sequenced world clocks commit through submit");
-                for update in updates {
-                    self.push_committed_control(CommittedControlEvent::WorldClocks {
+                if !updates.is_empty() {
+                    self.push_control(QueuedControl::Clocks {
                         sequence,
-                        update,
+                        updates: updates.into(),
                     });
                 }
             }
@@ -138,13 +138,11 @@ impl WorldAuthority {
                 }
             }
             WorldEvent::PrimitiveShapes(event) => {
-                assert!(
-                    self.committed.committed_primitive_shapes.len() < MAX_ADMITTED_WORLD_EVENTS
-                );
+                assert!(self.committed.committed_primitive_shapes.len() < WORLD_EVENT_CAPACITY);
                 self.committed.committed_primitive_shapes.push_back(event);
             }
             WorldEvent::ItemCooldown(event) => {
-                assert!(self.committed.committed_item_cooldowns.len() < MAX_ADMITTED_WORLD_EVENTS);
+                assert!(self.committed.committed_item_cooldowns.len() < WORLD_EVENT_CAPACITY);
                 self.committed.committed_item_cooldowns.push_back(event);
             }
             WorldEvent::Camera(protocol::CameraEvent::InputLocks(locks)) => {
@@ -155,7 +153,6 @@ impl WorldAuthority {
                 });
             }
             WorldEvent::Camera(event) => {
-                self.audio_nondefault_camera_observed = true;
                 let sequence = sequence.expect("sequenced camera events commit through submit");
                 self.push_committed_camera(CommittedCameraEvent { sequence, event });
             }
@@ -218,6 +215,7 @@ impl WorldAuthority {
                         server_tick: update.tick,
                         metadata: Arc::clone(&update.metadata),
                     });
+                    self.local.server_offer.observe(&update.metadata);
                     local_metadata = Some((update.tick, Arc::clone(&update.metadata)));
                 }
                 let local_hurt = matches!(
@@ -268,6 +266,9 @@ impl WorldAuthority {
                     ActorEvent::Attributes(update) => Some(update.runtime_id),
                     _ => None,
                 };
+                if let ActorEvent::PlayerList(update) = &event {
+                    self.publish_unlisted_player_locations(sequence, update);
+                }
                 let target_resident = self.player_move_target_resident(&event);
                 let result = self.actors.apply_with_player_move_terrain(
                     self.actor_session_id,
@@ -647,6 +648,11 @@ impl WorldAuthority {
 
     /// Retains a committed control within its admission-backed queue bound.
     pub fn push_committed_control(&mut self, event: CommittedControlEvent) {
+        self.push_control(QueuedControl::Single(event));
+    }
+
+    /// Each entry holds one control or one complete clock packet.
+    fn push_control(&mut self, event: QueuedControl) {
         assert!(
             self.committed.committed_controls.len() < COMMITTED_CONTROL_CAPACITY,
             "control admission invariant exceeded bounded commit-delta capacity"
@@ -683,6 +689,44 @@ impl WorldAuthority {
             "camera admission invariant exceeded bounded commit-delta capacity"
         );
         self.committed.committed_camera.push_back(event);
+    }
+
+    /// Hides the locations of players `update` removes. Runs before the roster applies it, while
+    /// their UUIDs still resolve, and uses the UI queue to stay ordered with received locations.
+    /// An ID added earlier in the same update takes precedence over the roster's.
+    fn publish_unlisted_player_locations(
+        &mut self,
+        sequence: u64,
+        update: &protocol::PlayerListUpdateEvent,
+    ) {
+        let mut added = hashbrown::HashMap::new();
+        let hidden: Vec<_> = update
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                protocol::PlayerListEntry::Add {
+                    uuid, unique_id, ..
+                } => {
+                    added.insert(uuid, *unique_id);
+                    None
+                }
+                protocol::PlayerListEntry::Remove { uuid } => added
+                    .get(uuid)
+                    .copied()
+                    .or_else(|| self.actors.listed_unique_id(uuid)),
+            })
+            .map(|actor_unique_id| protocol::LocatorEvent::Player {
+                actor_unique_id,
+                position: None,
+                dimension: self.current_dimension,
+            })
+            .collect();
+        if !hidden.is_empty() {
+            self.push_committed_ui(CommittedUiEvent::Ui {
+                sequence,
+                event: UiEvent::Locator(hidden),
+            });
+        }
     }
 
     /// Publishes a local mount change after the actor mutation that caused it.

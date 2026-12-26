@@ -31,8 +31,9 @@ fn custom_world_icon_recovery_uses_the_exact_world_input() {
     );
 }
 
+/// Releases before the current format left these carriers behind; startup must name the rebuild.
 #[test]
-fn source_inheritance_requires_raw_bindings_and_reports_a_rebuild_for_old_carriers() {
+fn superseded_icon_formats_report_a_rebuild() {
     let directory = tempfile::tempdir().unwrap();
     let world = directory.path().join("selected.mcbea");
     let path = icon_asset_path(&world);
@@ -43,21 +44,19 @@ fn source_inheritance_requires_raw_bindings_and_reports_a_rebuild_for_old_carrie
         height: 1,
         rgba8: std::sync::Arc::from([1, 2, 3, 255]),
     };
-    std::fs::write(
-        &path,
-        assets::encode_icon_catalog(manifest, std::slice::from_ref(&sprite), &[]).unwrap(),
-    )
-    .unwrap();
-    let failure = require_icon_assets(&world, assets::VANILLA_SOURCE_MANIFEST)
-        .unwrap_err()
-        .to_string();
-    assert!(failure.contains("raw source bindings"));
-    assert!(failure.contains("make assets"));
-    assert!(failure.contains(path.to_str().unwrap()));
-    std::fs::write(
-        &path,
-        assets::encode_icon_catalog_with_sources(manifest, &[sprite], &[], &[], &[], &[]).unwrap(),
-    )
-    .unwrap();
+    let current = assets::encode_icon_catalog(manifest, &[sprite], &[]).unwrap();
+    for version in 1..assets::icon::ICON_CARRIER_VERSION {
+        let mut superseded = current.clone();
+        superseded[7] = b'0' + version as u8;
+        superseded[8..12].copy_from_slice(&version.to_le_bytes());
+        std::fs::write(&path, superseded).unwrap();
+        let failure = require_icon_assets(&world, assets::VANILLA_SOURCE_MANIFEST)
+            .unwrap_err()
+            .to_string();
+        assert!(failure.contains("unsupported icon carrier header"));
+        assert!(failure.contains("make icon-assets"));
+        assert!(failure.contains(path.to_str().unwrap()));
+    }
+    std::fs::write(&path, current).unwrap();
     require_icon_assets(&world, assets::VANILLA_SOURCE_MANIFEST).unwrap();
 }

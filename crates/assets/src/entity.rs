@@ -9,7 +9,6 @@ pub use engine_variables::EngineVariable;
 pub mod interactions;
 pub mod item_use;
 mod molang_program;
-pub mod offered_use;
 pub mod placement;
 mod query_manifest;
 pub mod seats;
@@ -54,11 +53,13 @@ pub use v4::{
     CompiledMolangExpression, ENTITY_ALPHA_TEST_THRESHOLD, EntityAnimationChannel,
     EntityAnimationClip, EntityAnimationController, EntityAnimationInterpolation,
     EntityAnimationKeyframe, EntityAnimationLoop, EntityAnimationProperty, EntityAssetSummary,
-    EntityControllerAnimation, EntityControllerAnimationTarget, EntityControllerState,
-    EntityControllerTransition, EntityMaterialMasks, EntityRenderCandidate, EntityRenderData,
-    EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialSelection,
-    EntityRenderMaterialState, EntityRenderSlot, EntityRenderVisibility, EntityRigAnimationBinding,
-    EntityRigBinding, EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
+    EntityClipEvent, EntityClipSchedule, EntityControllerAnimation,
+    EntityControllerAnimationTarget, EntityControllerState, EntityControllerTransition,
+    EntityMaterialMasks, EntityOffscreenUpdate, EntityRenderCandidate, EntityRenderData,
+    EntityRenderExpressions, EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial,
+    EntityRenderMaterialSelection, EntityRenderMaterialState, EntityRenderSlot,
+    EntityRenderVisibility, EntityRigAnimationBinding, EntityRigBinding,
+    EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
     MAX_ENTITY_ANIMATION_ENTRIES, MAX_ENTITY_CONTROLLER_ANIMATIONS, MAX_ENTITY_CONTROLLER_NESTING,
     MAX_ENTITY_CONTROLLER_STATES, MAX_ENTITY_CONTROLLER_TRANSITIONS, MAX_ENTITY_CONTROLLERS,
     MAX_ENTITY_RENDER_CANDIDATES, MAX_ENTITY_RENDER_LAYERS, MAX_ENTITY_RENDER_PATTERN_BYTES,
@@ -69,14 +70,14 @@ pub use v4::{
     MAX_MOLANG_OPS_PER_EXPRESSION, MAX_MOLANG_QUERY_ARGUMENTS, MAX_MOLANG_STACK_DEPTH,
     MAX_MOLANG_STRING_BYTES, MolangBranch, MolangCall, MolangCollection, MolangCollectionItem,
     MolangEaseCurve, MolangEaseMode, MolangFunction, MolangOp, MolangSymbol, MolangSymbolKind,
-    entity_render_pattern_matches, molang_call, molang_program_stack,
+    entity_render_pattern_matches, molang_call, molang_program_stack, timeline_key_time,
 };
 
 pub const ENTITY_BLOB_MAGIC: [u8; 8] = *b"MCBEENT3";
 /// Includes item-use, seat, interaction, rig-frame, intrinsic shine, geometry-locator facts,
-/// authored held-item visibility, resolved entity material definitions and Cinnabar material
-/// masks; stale carriers need `make assets`.
-pub const ENTITY_BLOB_VERSION: u32 = 27;
+/// authored held-item visibility, resolved entity material definitions, Cinnabar material masks
+/// and the animations a player's skin can name; stale carriers need `make assets`.
+pub const ENTITY_BLOB_VERSION: u32 = 30;
 /// Actor rig id ranges (a rig id is a `u32`):
 /// - `0..PACK_RIG_ID_BASE`: vanilla catalog rig-geometry bindings, and from `0x2000_0000`
 ///   the catalog geometries render controllers draw beside the rig (`0x2000_0000 + index`).
@@ -91,8 +92,13 @@ pub const PACK_RIG_ID_BASE: u32 = 0x4000_0000;
 /// First equipment geometry index that names a server-pack catalog geometry.
 pub const PACK_EQUIPMENT_INDEX_BASE: u32 = 0x1000_0000;
 pub const MAX_ENTITY_ASSET_SOURCES: usize = 8_192;
-pub const MAX_ENTITY_ASSET_SYMBOLS: usize = 16_384;
-pub const MAX_ENTITY_DEPENDENCIES: usize = 512;
+pub const MAX_ENTITY_ASSET_SYMBOLS: usize = 65_536;
+/// Add-ons that draw every weapon from the player name more than a thousand clips and textures.
+pub const MAX_ENTITY_DEPENDENCIES: usize = 8_192;
+/// Most transitions one controller follows in a tick.
+pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize = 8;
+/// Loop ends of one animation an evaluation plays out; a shorter loop drops the rest.
+pub const MAX_CLIP_RESTARTS_PER_TICK: usize = 3;
 pub const MAX_ENTITY_ASSET_PATH_BYTES: usize = 512;
 pub const MAX_ENTITY_IDENTIFIER_BYTES: usize = 512;
 pub const MAX_ENTITY_SOURCE_BYTES: usize = 8 * 1024 * 1024;
@@ -178,7 +184,12 @@ impl EntityGeometryScalar {
 
     #[must_use]
     pub fn new(value: f32) -> Option<Self> {
-        if !value.is_finite() || value.abs() > MAX_ENTITY_GEOMETRY_SCALAR {
+        Self::bounded(value, MAX_ENTITY_GEOMETRY_SCALAR)
+    }
+
+    /// Stores finite scalars in the caller's domain with a single representation for zero.
+    fn bounded(value: f32, limit: f32) -> Option<Self> {
+        if !value.is_finite() || value.abs() > limit {
             return None;
         }
         Some(Self(if value == 0.0 { 0 } else { value.to_bits() }))
@@ -313,6 +324,7 @@ pub struct CompiledEntityAssets {
     pub rig_bindings: Box<[EntityRigBinding]>,
     pub rig_geometries: Box<[EntityRigGeometryBinding]>,
     pub rig_animations: Box<[EntityRigAnimationBinding]>,
+    pub clip_schedules: Box<[EntityClipSchedule]>,
     pub rig_controllers: Box<[EntityRigControllerBinding]>,
     pub item_visuals: Box<[ItemVisualDefinition]>,
     pub item_visual_aliases: Box<[ItemVisualAlias]>,
@@ -344,6 +356,7 @@ struct EntityCatalogPayload {
     rig_bindings: Box<[EntityRigBinding]>,
     rig_geometries: Box<[EntityRigGeometryBinding]>,
     rig_animations: Box<[EntityRigAnimationBinding]>,
+    clip_schedules: Box<[EntityClipSchedule]>,
     rig_controllers: Box<[EntityRigControllerBinding]>,
     item_visuals: Box<[ItemVisualDefinition]>,
     item_visual_aliases: Box<[ItemVisualAlias]>,
@@ -362,6 +375,7 @@ impl CompiledEntityAssets {
 
 mod attachable;
 mod runtime;
+mod script_ops;
 pub use runtime::RuntimeEntityAssets;
 
 pub fn encode_entity_blob(compiled: &CompiledEntityAssets) -> Result<Box<[u8]>, AssetError> {

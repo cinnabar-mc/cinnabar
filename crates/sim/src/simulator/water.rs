@@ -9,9 +9,9 @@ use super::{
     DEPTH_STRIDER_MAX_LEVEL, DEPTH_STRIDER_TARGET_DRAG, MovementInput, MovementMode, WATER_DRAG,
 };
 
-/// Head-water sensing at the pose-adjusted eye anchor. Unlike the
-/// swimming steering guard, this requires the primary water material and tests
-/// the liquid level against the eye, preserving the sampled world identity.
+/// Head-water sensing at the pose-adjusted eye anchor. Unlike the swimming steering guard,
+/// this also reads water sharing the block with a plant and tests the liquid level against
+/// the eye, preserving the sampled world identity.
 pub fn sample_water_head(
     world: &(impl CollisionWorld + ?Sized),
     feet: Vec3,
@@ -38,28 +38,31 @@ pub fn sample_liquid_submersion(
     )
 }
 
-/// Samples breathing-point submersion without retaining collision provenance.
-/// Only the primary layer controls the value; unknown secondary layers still fail the query.
+/// [`sample_liquid_submersion`] without collision provenance or allocation.
+/// An unknown layer fails the query.
 pub fn sample_actor_liquid_submersion(
     world: &(impl CollisionWorld + ?Sized),
     point: Vec3,
 ) -> Result<bool, WorldQueryError> {
     let block = super::environment::block_at(point)?;
-    let mut submerged = None;
+    // Selects the same layer as `BlockPhysicsSample::liquid`.
+    let mut liquid = None;
+    let mut layer = 0;
     world.visit_block_materials(block, &mut |facts| {
-        submerged.get_or_insert_with(|| {
-            crate::fluid::material_submersion(
-                facts,
-                point,
-                block,
-                &[BlockPhysicsFlags::WATER, BlockPhysicsFlags::LAVA],
-            )
-        });
+        if layer == 0 || (layer == 1 && facts.is_liquid()) {
+            liquid = Some(facts);
+        }
+        layer += 1;
     })?;
-    Ok(submerged.expect("material queries include the primary layer"))
+    Ok(crate::fluid::material_submersion(
+        liquid.expect("material queries include the primary layer"),
+        point,
+        block,
+        &[BlockPhysicsFlags::WATER, BlockPhysicsFlags::LAVA],
+    ))
 }
 
-/// Compares the point with the primary layer's liquid level / 9, offset one level down.
+/// Compares the point with the block's liquid level / 9, offset one level down.
 fn submerged(
     world: &(impl CollisionWorld + ?Sized),
     point: Vec3,
@@ -67,7 +70,7 @@ fn submerged(
 ) -> Result<CollisionQuery<bool>, WorldQueryError> {
     let block = super::environment::block_at(point)?;
     let sample = world.block_physics(block)?;
-    let in_liquid = crate::fluid::material_submersion(*sample.primary(), point, block, liquids);
+    let in_liquid = crate::fluid::material_submersion(*sample.liquid(), point, block, liquids);
     Ok(CollisionQuery {
         value: in_liquid,
         identity: sample.identity,

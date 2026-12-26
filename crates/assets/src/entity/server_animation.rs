@@ -19,14 +19,17 @@ impl RuntimeEntityAssets {
         {
             return Some(alias.clip);
         }
-        self.symbol_candidates(EntityAssetKind::Animation, identifier)
-            .iter()
-            .find_map(|symbol| {
-                let index = self
-                    .symbols()
-                    .iter()
-                    .position(|candidate| std::ptr::eq(candidate, symbol))?;
-                self.clip_for_geometry(index as u32, geometry.geometry)
-            })
+        self.named_animation_clip(identifier, geometry.geometry)
+    }
+
+    /// The pack's animation `identifier`, compiled for `geometry` or bound to its bones by name.
+    #[must_use]
+    pub fn named_animation_clip(&self, identifier: &str, geometry: u32) -> Option<u32> {
+        let kind = EntityAssetKind::Animation;
+        let first = self.symbols().partition_point(|symbol| {
+            (symbol.kind, symbol.identifier.as_ref()) < (kind, identifier)
+        });
+        let count = self.symbol_candidates(kind, identifier).len();
+        (first..first + count).find_map(|symbol| self.clip_for_geometry(symbol as u32, geometry))
     }
 }

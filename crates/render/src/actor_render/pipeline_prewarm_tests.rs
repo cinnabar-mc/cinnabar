@@ -4,7 +4,7 @@ use crate::actor::test_material::TestMaterial;
 use assets::EntityRenderMaterial;
 use bevy::{
     prelude::{Msaa, Mut},
-    render::{camera::ExtractedCamera, render_resource::PipelineCache},
+    render::{render_resource::PipelineCache, view::ExtractedView},
 };
 
 use super::super::{ActorPipeline, ActorPipelineKey, motion};
@@ -19,7 +19,7 @@ fn actor_pipeline_prewarm_empty_view_requests_pipelines_without_publishing_pendi
         .run_system_once(super::super::prepare_actor_pipelines)
         .unwrap();
     let (&msaa, view) = world
-        .query::<(&Msaa, &ExtractedCamera)>()
+        .query::<(&Msaa, &ExtractedView)>()
         .single(world)
         .unwrap();
     let pipeline = world.resource::<ActorPipeline>();
@@ -28,8 +28,7 @@ fn actor_pipeline_prewarm_empty_view_requests_pipelines_without_publishing_pendi
         pipeline
             .draw_variant(
                 msaa,
-                view.hdr,
-                false,
+                view.target_format,
                 EntityRenderMaterial::Default as u32,
                 assets::entity::material::UNAUTHORED_RENDER_STATE
             )
@@ -39,14 +38,13 @@ fn actor_pipeline_prewarm_empty_view_requests_pipelines_without_publishing_pendi
         pipeline
             .motion_variant(ActorPipelineKey {
                 msaa,
-                hdr: view.hdr,
-                enhanced: false,
+                format: view.target_format,
                 material: EntityRenderMaterial::Default as u32,
                 raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             })
             .is_some()
     );
-    assert!(!pipeline.ready(cache, msaa, view.hdr, false));
+    assert!(!pipeline.ready(cache, msaa, view.target_format));
     assert!(
         !world
             .resource::<render_scene::ActorPipelineReadiness>()
@@ -60,13 +58,13 @@ fn generated_material_catalog_is_prewarmed_before_entities_arrive() {
     let world = app.world_mut();
     world.init_resource::<ActorPipeline>();
     let (&msaa, view) = world
-        .query::<(&Msaa, &ExtractedCamera)>()
+        .query::<(&Msaa, &ExtractedView)>()
         .single(world)
         .unwrap();
-    let hdr = view.hdr;
+    let format = view.target_format;
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         pipeline
-            .prewarm(world.resource::<PipelineCache>(), msaa, hdr, false)
+            .prewarm(world.resource::<PipelineCache>(), msaa, format)
             .unwrap();
         for (name, native) in assets::facts::pack::rules().material_states() {
             let raster = native.definition().render_state();
@@ -87,7 +85,7 @@ fn generated_material_catalog_is_prewarmed_before_entities_arrive() {
             .gpu_word();
             assert!(
                 pipeline
-                    .draw_variant(msaa, hdr, false, material, raster)
+                    .draw_variant(msaa, format, material, raster)
                     .is_some(),
                 "{name}"
             );
@@ -118,11 +116,15 @@ fn authored_depth_and_channel_overrides_request_draw_and_motion_pipelines() {
                 let material = state.word(EntityRenderMaterial::Default);
                 let raster = state.raster();
                 pipeline
-                    .prewarm_rasters(cache, (msaa, false, false), [(material, raster)])
+                    .prewarm_rasters(
+                        cache,
+                        (msaa, render_scene::SCENE_COLOR_FORMAT),
+                        [(material, raster)],
+                    )
                     .unwrap();
                 assert!(
                     pipeline
-                        .draw_variant(msaa, false, false, material, raster)
+                        .draw_variant(msaa, render_scene::SCENE_COLOR_FORMAT, material, raster)
                         .is_some(),
                     "{bits}"
                 );
@@ -131,8 +133,7 @@ fn authored_depth_and_channel_overrides_request_draw_and_motion_pipelines() {
                         pipeline
                             .motion_variant(ActorPipelineKey {
                                 msaa,
-                                hdr: false,
-                                enhanced: false,
+                                format: render_scene::SCENE_COLOR_FORMAT,
                                 material,
                                 raster,
                             })
@@ -158,8 +159,7 @@ fn late_dissolve_color_tests_paired_depth_for_equal_and_default_comparisons() {
                 };
                 ActorPipelineKey {
                     msaa: Msaa::Off,
-                    hdr: false,
-                    enhanced: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     material: state.word(EntityRenderMaterial::DissolveColor)
                         | crate::actor::material::LATE_DISSOLVE_COLOR,
                     raster: state.raster(),
@@ -178,8 +178,7 @@ fn unobservable_raster_fields_share_one_contract() {
     let contract = |kind, state: TestMaterial| {
         ActorPipelineKey {
             msaa: Msaa::Off,
-            hdr: true,
-            enhanced: false,
+            format: render_scene::SCENE_HDR_FORMAT,
             material: state.word(kind),
             raster: state.raster(),
         }
@@ -235,10 +234,10 @@ fn actor_pipeline_prewarm_reuses_descriptors_for_shader_only_flags() {
     let world = app.world_mut();
     world.init_resource::<ActorPipeline>();
     let (&msaa, view) = world
-        .query::<(&Msaa, &ExtractedCamera)>()
+        .query::<(&Msaa, &ExtractedView)>()
         .single(world)
         .unwrap();
-    let hdr = view.hdr;
+    let format = view.target_format;
     let state = TestMaterial::default();
     let raster = state.raster();
     let normal = state.word(EntityRenderMaterial::Default);
@@ -264,24 +263,20 @@ fn actor_pipeline_prewarm_reuses_descriptors_for_shader_only_flags() {
     );
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
-        pipeline.prewarm(cache, msaa, hdr, false).unwrap();
+        pipeline.prewarm(cache, msaa, format).unwrap();
         assert_eq!(
-            pipeline
-                .draw_variant(msaa, hdr, false, normal, raster)
-                .unwrap(),
-            pipeline
-                .draw_variant(msaa, hdr, false, dragon, raster)
-                .unwrap(),
+            pipeline.draw_variant(msaa, format, normal, raster).unwrap(),
+            pipeline.draw_variant(msaa, format, dragon, raster).unwrap(),
             "identical raster contracts share one compiled pipeline",
         );
         assert_eq!(
-            pipeline.draw_variant(msaa, hdr, false, normal, raster),
-            pipeline.draw_variant(msaa, hdr, false, emissive, raster),
+            pipeline.draw_variant(msaa, format, normal, raster),
+            pipeline.draw_variant(msaa, format, emissive, raster),
             "emissive shader flags reuse the raster pipeline"
         );
         assert_eq!(
-            pipeline.draw_variant(msaa, hdr, false, normal, raster),
-            pipeline.draw_variant(msaa, hdr, false, without_overlay, raster),
+            pipeline.draw_variant(msaa, format, normal, raster),
+            pipeline.draw_variant(msaa, format, without_overlay, raster),
             "overlay admission reuses the raster pipeline"
         );
     });
@@ -300,7 +295,9 @@ fn actor_coverage_variants_are_prewarmed_without_changing_blend_emissive_or_diss
     app.world_mut().init_resource::<ActorPipeline>();
     let mut pipeline = app.world_mut().remove_resource::<ActorPipeline>().unwrap();
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        pipeline.prewarm(&cache, msaa, false, false).unwrap();
+        pipeline
+            .prewarm(&cache, msaa, render_scene::SCENE_COLOR_FORMAT)
+            .unwrap();
         for kind in [
             EntityRenderMaterial::Default,
             EntityRenderMaterial::Glint,
@@ -320,18 +317,21 @@ fn actor_coverage_variants_are_prewarmed_without_changing_blend_emissive_or_diss
                         let material = state.word(kind);
                         let raster = state.raster();
                         pipeline
-                            .prewarm_rasters(&cache, (msaa, false, false), [(material, raster)])
+                            .prewarm_rasters(
+                                &cache,
+                                (msaa, render_scene::SCENE_COLOR_FORMAT),
+                                [(material, raster)],
+                            )
                             .unwrap();
                         let id = pipeline
-                            .draw_variant(msaa, false, false, material, raster)
+                            .draw_variant(msaa, render_scene::SCENE_COLOR_FORMAT, material, raster)
                             .expect("coverage variants are requested");
                         let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
                         ActorPipelineSpecializer
                             .specialize(
                                 ActorPipelineKey {
                                     msaa,
-                                    hdr: false,
-                                    enhanced: false,
+                                    format: render_scene::SCENE_COLOR_FORMAT,
                                     material,
                                     raster,
                                 },
@@ -362,8 +362,7 @@ fn actor_coverage_variants_are_prewarmed_without_changing_blend_emissive_or_diss
                             let motion_id = pipeline
                                 .motion_variant(ActorPipelineKey {
                                     msaa,
-                                    hdr: false,
-                                    enhanced: false,
+                                    format: render_scene::SCENE_COLOR_FORMAT,
                                     material,
                                     raster,
                                 })
@@ -411,21 +410,20 @@ fn a_frames_authored_raster_is_requested_and_gates_readiness() {
         .run_system_once(super::super::prepare_actor_pipelines)
         .unwrap();
     let (&msaa, view) = world
-        .query::<(&Msaa, &ExtractedCamera)>()
+        .query::<(&Msaa, &ExtractedView)>()
         .single(world)
         .unwrap();
     let pipeline = world.resource::<ActorPipeline>();
     let authored = pipeline
         .draw_variant(
             msaa,
-            view.hdr,
-            false,
+            view.target_format,
             EntityRenderMaterial::Default as u32,
             raster,
         )
         .expect("the frame's authored raster is requested");
     assert!(
-        !pipeline.ready_with((msaa, view.hdr, false), |id| id != authored),
+        !pipeline.ready_with((msaa, view.target_format), |id| id != authored),
         "readiness waits for the authored pipeline"
     );
 }
@@ -449,14 +447,14 @@ fn a_sessions_authored_rasters_are_requested_before_any_actor_draws_them() {
         .run_system_once(super::super::prepare_actor_pipelines)
         .unwrap();
     let (&msaa, view) = world
-        .query::<(&Msaa, &ExtractedCamera)>()
+        .query::<(&Msaa, &ExtractedView)>()
         .single(world)
         .unwrap();
     let pipeline = world.resource::<ActorPipeline>();
     let authored = pipeline
-        .draw_variant(msaa, view.hdr, false, material, raster)
+        .draw_variant(msaa, view.target_format, material, raster)
         .expect("the session's raster is requested with no actor drawing it");
-    assert!(!pipeline.ready_with((msaa, view.hdr, false), |id| id != authored));
+    assert!(!pipeline.ready_with((msaa, view.target_format), |id| id != authored));
 }
 
 #[test]
@@ -478,10 +476,10 @@ fn a_downgraded_view_requests_the_sessions_authored_rasters_again_before_drawing
         .run_system_once(super::super::prepare_actor_pipelines)
         .unwrap();
     let (&before, view) = world
-        .query::<(&Msaa, &ExtractedCamera)>()
+        .query::<(&Msaa, &ExtractedView)>()
         .single(world)
         .unwrap();
-    let hdr = view.hdr;
+    let format = view.target_format;
     // The adapter or settings drop multisampling mid-session: the same session's rasters must be
     // requested for the new view, and its readiness must wait for them.
     let after = if before == Msaa::Off {
@@ -497,14 +495,14 @@ fn a_downgraded_view_requests_the_sessions_authored_rasters_again_before_drawing
         .unwrap();
     let pipeline = world.resource::<ActorPipeline>();
     let previous = pipeline
-        .draw_variant(before, hdr, false, material, raster)
+        .draw_variant(before, format, material, raster)
         .expect("the first view keeps its pipeline");
     let current = pipeline
-        .draw_variant(after, hdr, false, material, raster)
+        .draw_variant(after, format, material, raster)
         .expect("the new view requests the session's raster");
     assert_ne!(previous, current, "sample counts need distinct pipelines");
     assert!(
-        !pipeline.ready_with((after, hdr, false), |id| id != current),
+        !pipeline.ready_with((after, format), |id| id != current),
         "the new view's readiness waits for the session's raster"
     );
 }

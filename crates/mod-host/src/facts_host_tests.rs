@@ -192,12 +192,35 @@ fn effect_facts_report_name_and_icon() {
     assert!(state.read_effect(1000).unwrap().unwrap().is_none());
 }
 
+/// The reported effects follow the client's packs and language, also in a frozen callback. Before
+/// the client supplies them, as during `init`, the read fails instead of reporting none.
+#[test]
+fn invisible_effects_follow_the_client() {
+    let mut state = state();
+    assert!(state.read_invisible_effects().unwrap().is_err());
+    state.facts.set_invisible_effects(&[16, 23]);
+    assert_eq!(state.read_invisible_effects().unwrap().unwrap(), [16, 23]);
+    assert_eq!(
+        state.facts.transaction().invisible_effects.as_deref(),
+        Some(&[16, 23][..])
+    );
+    state.facts.set_invisible_effects(&[23, 16, 23]);
+    assert_eq!(state.read_invisible_effects().unwrap().unwrap(), [16, 23]);
+    state.facts.set_invisible_effects(&[]);
+    assert!(state.read_invisible_effects().unwrap().unwrap().is_empty());
+}
+
 /// Facts require player-state authority and have their own per-callback read budget.
 #[test]
 fn facts_are_granted_and_bounded_separately() {
     let mut denied = State::new(ModGrants::default(), String::new(), Default::default());
     assert!(denied.read_effect(1).unwrap().is_err());
     assert!(denied.read_foods().unwrap().is_err());
+    denied.facts.set_invisible_effects(&[16]);
+    assert_eq!(
+        denied.read_invisible_effects().unwrap().unwrap_err(),
+        "player-state capability denied"
+    );
     assert!(
         denied
             .read_item("minecraft:apple".into(), 0)

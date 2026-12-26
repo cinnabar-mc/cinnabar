@@ -7,7 +7,7 @@ publish = false
 
 [package.metadata.cinnabar]
 platform-specific = ["macos", "windows"]
-reads = ["assets/fonts", "assets/ui-font-source.json"]
+reads = ["assets/fonts"]
 
 [dependencies]
 assets = { path = "../../assets" }

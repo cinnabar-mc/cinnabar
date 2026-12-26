@@ -25,7 +25,7 @@ impl MenuRuntime {
     pub fn destination_max_players(&self, address: &str) -> Option<u32> {
         let target = target_for(address);
         let max = match &target {
-            ConnectTarget::RakNet(_) => self
+            ConnectTarget::Server(_) => self
                 .catalog
                 .feeds
                 .pings
@@ -48,7 +48,7 @@ impl MenuRuntime {
                 .iter()
                 .find(|friend| &friend.xuid == xuid)
                 .map(|friend| friend.max_members),
-            ConnectTarget::Gathering(_) => None,
+            ConnectTarget::Gathering(_) | ConnectTarget::Lan(_) => None,
         };
         max.filter(|max| *max > 0)
     }

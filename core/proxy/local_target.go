@@ -41,8 +41,6 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 			return online(ctx)
 		}
 		switch target.Transport {
-		case localworld.TransportRakNet:
-			return &resolvedUpstreamTarget{address: target.Address, network: minecraft.RakNet{}}, nil
 		case localworld.TransportNetherNetLAN:
 			return resolveLocalLANTarget(ctx, target)
 		case localworld.TransportNetherNetHTTP:

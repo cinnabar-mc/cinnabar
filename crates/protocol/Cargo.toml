@@ -45,7 +45,6 @@ sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-web-time.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 xxhash-rust = { version = "0.8.15", features = ["xxh64"] }
 bedrock-protocol-1-26-70 = { package = "bedrock-protocol-contract-1-26-70", path = "vendor/bedrock-protocol-1-26-70" }

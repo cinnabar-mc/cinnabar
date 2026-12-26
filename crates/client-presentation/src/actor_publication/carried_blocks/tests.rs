@@ -173,9 +173,10 @@ fn presented(stream: &WorldStream, alpha: f32) -> (ActorRigSubmission, [[f32; 4]
     let rig = authority.actor_rig(GOLEM).expect("spawned golem rig");
     let actor = authority.actor(GOLEM).expect("spawned golem");
     let artwork = ActorArtworkPages::default();
-    let body = entity_rig_presentation(&rig, actor, &artwork, alpha)
+    let mut body = entity_rig_presentation(&rig, actor, &artwork, alpha)
         .expect("evaluated golem")
         .submission;
+    body.position_remainder = [0.001, 0.0, -0.002];
     let batch = ActorPresentationBatch {
         submissions: vec![body.clone()],
         skin_layers: Vec::new(),
@@ -185,6 +186,10 @@ fn presented(stream: &WorldStream, alpha: f32) -> (ActorRigSubmission, [[f32; 4]
     let [pumpkin] = carried_blocks_for(&batch, stream, &mut frame, alpha)[..] else {
         panic!("a golem wears one pumpkin");
     };
+    assert_eq!(
+        pumpkin.position_remainder, body.position_remainder,
+        "the pumpkin must be drawn from the golem's exact position"
+    );
     (body, pumpkin.world_from_block)
 }
 

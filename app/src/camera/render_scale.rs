@@ -67,16 +67,15 @@ fn extract_scale_requests(
     player: Extract<Option<Res<PlayerRuntime>>>,
     owners: Extract<Query<RenderEntity, With<FlyCamera>>>,
     previous: Query<(Entity, &RenderScaleRequest)>,
-    filter: Option<Res<render::RenderScaleSharpen>>,
+    upscaling: Option<Res<render::RenderScaleUpscaling>>,
 ) {
-    let sharpen = settings
+    let mode = settings
         .as_ref()
-        .map_or(ui::DEFAULT_RENDER_SCALE_SHARPEN, |settings| {
-            settings.user_settings_update().1.video.render_scale_sharpen
-        })
-        .then_some(ui::FSR_SHARPNESS_STOPS);
-    if filter.as_ref().map(|filter| filter.0) != Some(sharpen) {
-        commands.insert_resource(render::RenderScaleSharpen(sharpen));
+        .map_or(render_api::UpscalingMode::DEFAULT, |settings| {
+            settings.user_settings_update().1.video.upscaling
+        });
+    if upscaling.is_none_or(|current| current.0 != mode) {
+        commands.insert_resource(render::RenderScaleUpscaling(mode));
     }
     #[cfg(not(target_arch = "wasm32"))]
     let live = live.as_ref().and_then(|live| live.0);
@@ -355,6 +354,28 @@ mod tests {
         }
     }
 
+    /// A changed setting must reach the renderer without rejoining or resizing.
+    #[test]
+    fn extraction_follows_the_saved_upscaling_mode() {
+        let mut world = World::new();
+        let mut main = MainWorld::default();
+        main.insert_resource(RuntimeSettings::default());
+        world.insert_resource(main);
+        world.insert_resource(RenderScaleOverride(None));
+        let mut system = IntoSystem::into_system(extract_scale_requests);
+        system.initialize(&mut world);
+        for mode in render_api::UpscalingMode::ALL {
+            let mut user = ui::UserSettings::default();
+            user.video.upscaling = mode;
+            world
+                .resource_mut::<MainWorld>()
+                .resource_mut::<RuntimeSettings>()
+                .replace_user_settings(user);
+            system.run((), &mut world).unwrap();
+            assert_eq!(world.resource::<render::RenderScaleUpscaling>().0, mode);
+        }
+    }
+
     #[test]
     fn extraction_preserves_partial_and_shared_outputs_and_scales_hdr() {
         for mode in 0..3 {
@@ -408,8 +429,8 @@ mod tests {
         system.initialize(&mut world);
         system.run((), &mut world).unwrap();
         assert_eq!(
-            world.resource::<render::RenderScaleSharpen>().0,
-            Some(ui::FSR_SHARPNESS_STOPS),
+            world.resource::<render::RenderScaleUpscaling>().0,
+            render_api::UpscalingMode::DEFAULT,
         );
 
         assert!(world.get::<RenderScaleRequest>(entity).is_none());

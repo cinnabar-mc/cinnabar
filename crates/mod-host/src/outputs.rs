@@ -67,6 +67,11 @@ impl ModHost {
         self.instance.fullbright()
     }
 
+    /// Successfully committed local fog suppression.
+    pub fn fog_suppression(&self) -> mod_render::FogSuppression {
+        self.instance.fog_suppression()
+    }
+
     /// Consumes the last successful frame's rotation once, without entering the guest.
     pub fn take_camera_delta(&mut self) -> Option<CameraDelta> {
         self.instance.take_camera_delta()
@@ -135,6 +140,18 @@ impl ModHost {
         self.instance.presentation().1
     }
 
+    /// The GUI scale this mod's last completed frame callback set. None after a frame that sets
+    /// none, a trap, a revocation or a reload.
+    pub fn gui_scale(&self) -> Option<f32> {
+        self.instance.gui_scale()
+    }
+
+    /// Runs this mod's output files on `lane`, which mods share to keep a reloaded mod's writes
+    /// behind those of the instance it replaced; reloads keep it.
+    pub fn set_file_lane(&mut self, lane: &crate::FileLane) {
+        self.instance.set_file_lane(lane.clone());
+    }
+
     /// Supplies the installation's food table to `facts.read-item` and `facts.read-foods`;
     /// reloads keep it.
     pub fn set_food_catalog(
@@ -149,6 +166,12 @@ impl ModHost {
         if !unchanged {
             self.instance.set_food_catalog(catalog.cloned());
         }
+    }
+
+    /// Supplies the effects that show nothing to `facts.read-invisible-effects`, as IDs in
+    /// any order.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        self.instance.set_invisible_effects(effects);
     }
 
     /// Returns the committed visual override without entering the guest.

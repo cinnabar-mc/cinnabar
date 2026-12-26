@@ -85,6 +85,9 @@ pub use self::requests::{request_sub_chunk_column, request_sub_chunks};
 
 use protocol_ids::LevelEvent;
 
+/// One burst of world events, shared by transport and committed consumer queues.
+pub const WORLD_EVENT_CAPACITY: usize = 256;
+
 /// Client safety limit for block storage layers in update packets.
 pub const MAX_BLOCK_LAYERS: usize = 16;
 
@@ -262,9 +265,7 @@ impl From<ActorPacketError> for WorldPacketError {
             &error,
             ActorPacketError::InvalidAbsoluteMoveRuntimeId
                 | ActorPacketError::InvalidAbsoluteMoveLength { .. }
-                | ActorPacketError::Item(
-                    ItemPacketError::InvalidItemNbt | ItemPacketError::MalformedWire
-                )
+                | ActorPacketError::Item(ItemPacketError::MalformedWire)
         ) {
             Self::Wire(WorldWireError::Actor(error))
         } else {
@@ -288,12 +289,7 @@ impl From<ItemPacketError> for WorldPacketError {
 
 impl From<InventoryPacketError> for WorldPacketError {
     fn from(error: InventoryPacketError) -> Self {
-        if matches!(
-            error,
-            InventoryPacketError::MalformedWire
-                | InventoryPacketError::InvalidItemNbt
-                | InventoryPacketError::InvalidItemExtra
-        ) {
+        if matches!(error, InventoryPacketError::MalformedWire) {
             Self::Wire(WorldWireError::Inventory(error))
         } else {
             Self::Inventory(error)

@@ -83,7 +83,7 @@ pub(crate) fn depth_attachment(
 }
 
 /// Clears a depth attachment to the far plane.
-fn clear_depth(encoder: &mut CommandEncoder, view: &TextureView) {
+pub(crate) fn clear_depth(encoder: &mut CommandEncoder, view: &TextureView) {
     drop(pass(
         encoder,
         "shader pack depth clear",

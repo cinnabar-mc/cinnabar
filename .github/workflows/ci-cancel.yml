@@ -1,0 +1,22 @@
+name: CI cancel
+
+# Closing or merging a pull request joins ci.yml's concurrency group for it, which cancels the
+# pull request's CI run if one is still waiting or running. GitHub doesn't start this for a pull
+# request closed while it conflicts with its base; that run goes on to its end.
+on:
+  pull_request:
+    types: [closed]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  cancel:
+    name: Cancel CI for the closed pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Any CI run for this pull request was cancelled."

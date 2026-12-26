@@ -1,15 +1,16 @@
 //! The sign editor through vanilla `sign.sign_screen`: the wood's sign art
-//! behind a multiline edit box holding the four lines with a caret, over an
-//! input panel that closes the editor when pressed outside the sign.
+//! behind a multiline edit box holding the four lines, over an input panel
+//! that closes the editor when pressed outside the sign.
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use json_ui::{DataSource, HitRegion, Scalar, ViewState};
+use json_ui::{DataSource, HitKind, HitRegion, Scalar, ViewState};
 use serde_json::Value;
 use ui::{FONT_DESIGN_PIXEL_TEXELS, UiPoint, UiRect};
 use ui_engine::cached_screen::CachedScreen;
 use ui_engine::engine::{
     FormEngine, ScreenArt,
+    host_edit::Feedback,
     screen::{PaintError, PaintFrame},
 };
 
@@ -25,6 +26,8 @@ pub struct SignScreen {
     screen: CachedScreen,
     /// Window-logical rects, bottom to top, with where each routes when pressed.
     hits: Vec<(UiRect, Option<String>)>,
+    /// The last frame's edit box, whose text paints the caret.
+    edit_box: Option<String>,
 }
 
 /// The sign being edited, borrowed from the client's editor.
@@ -33,8 +36,8 @@ pub struct SignInput<'a> {
     pub texture: &'a str,
     pub hanging: bool,
     pub lines: &'a [String],
-    /// The caret's line and character.
-    pub cursor: (usize, usize),
+    /// The caret's byte within the lines joined by newlines.
+    pub caret: usize,
     /// The text colour.
     pub color: [u8; 4],
     pub now_millis: u64,
@@ -79,10 +82,20 @@ impl SignScreen {
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let language = frame.language;
         let screen = &mut self.screen;
-        let view = ViewState::default();
+        let view = ViewState {
+            focused: self.edit_box.clone(),
+            ..ViewState::default()
+        };
+        let shown = (input.now_millis / CARET_BLINK_MILLIS).is_multiple_of(2);
         let drawn = engine.draw(
             ScreenArt {
                 clocks: Some(input.clocks),
+                view: Some(&view),
+                edit: Some(if shown {
+                    Feedback::bar(input.caret)
+                } else {
+                    Feedback::default()
+                }),
                 ..ScreenArt::default()
             },
             frame,
@@ -99,6 +112,11 @@ impl SignScreen {
             },
         )?;
         if let Some(drawn) = drawn {
+            self.edit_box = drawn
+                .hits
+                .iter()
+                .find(|region| region.kind == HitKind::EditBox)
+                .map(|region| region.key.clone());
             self.hits = drawn
                 .hits
                 .iter()
@@ -117,28 +135,11 @@ impl SignScreen {
     }
 }
 
-/// What the sign controller binds: the lines with a caret, in the sign's colour.
+/// What the sign controller binds: the lines, in the sign's colour.
 fn sign_data(edit: &SignInput<'_>) -> DataSource {
     let mut data = DataSource::new();
     data.set_strict(true);
-    let (cursor_line, cursor_column) = edit.cursor;
-    let caret = (edit.now_millis / CARET_BLINK_MILLIS).is_multiple_of(2);
-    let lines: Vec<String> = edit
-        .lines
-        .iter()
-        .enumerate()
-        .map(|(index, line)| {
-            if index != cursor_line || !caret {
-                return line.clone();
-            }
-            let at = line
-                .char_indices()
-                .nth(cursor_column)
-                .map_or(line.len(), |(at, _)| at);
-            format!("{}|{}", &line[..at], &line[at..])
-        })
-        .collect();
-    data.set_global("#sign_text", Scalar::Text(lines.join("\n")));
+    data.set_global("#sign_text", Scalar::Text(edit.lines.join("\n")));
     // Vanilla binds the face's colour as a colour value, which the label's `#color` reads.
     data.set_global(
         "#edit_box_text_color",

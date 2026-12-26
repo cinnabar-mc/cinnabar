@@ -700,3 +700,6 @@ fn worn_trim_uses_the_owner_admitted_palette() {
         "trim aliases must retain the definition admitted for the player"
     );
 }
+
+#[path = "worn_texture_tests/owner_model_tests.rs"]
+mod owner_model_tests;

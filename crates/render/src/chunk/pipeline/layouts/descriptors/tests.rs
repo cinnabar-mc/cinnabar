@@ -68,16 +68,15 @@ fn terrain_descriptors_preserve_model_liquid_and_blend_contracts() {
     }
 }
 
-/// The cache joins only the separate layout's shared opaque group and only cube vertex programs,
-/// and every binding the cached cube program uses is declared for its stage.
+/// Only opaque cube and model vertices read the shared cache.
 #[test]
-fn tint_cache_binds_the_shared_opaque_group_for_cube_vertices() {
+fn tint_cache_binds_the_shared_opaque_group_for_cube_and_model_vertices() {
     let def = crate::chunk::gpu::tint_cache::SHADER_DEF;
     let [cutout, solid, model, transparent, liquid] = build(false, true);
-    for cube in [&cutout, &solid] {
-        assert!(cube.vertex.shader_defs.contains(&def.into()));
+    for opaque in [&cutout, &solid, &model] {
+        assert!(opaque.vertex.shader_defs.contains(&def.into()));
         assert!(
-            !cube
+            !opaque
                 .fragment
                 .as_ref()
                 .unwrap()
@@ -85,7 +84,7 @@ fn tint_cache_binds_the_shared_opaque_group_for_cube_vertices() {
                 .contains(&def.into())
         );
     }
-    for other in [&model, &transparent, &liquid] {
+    for other in [&transparent, &liquid] {
         assert!(!other.vertex.shader_defs.contains(&def.into()));
     }
     let cache = crate::chunk::gpu::tint_cache::layout_entry();
@@ -96,9 +95,14 @@ fn tint_cache_binds_the_shared_opaque_group_for_cube_vertices() {
     assert!(!transparent.layout[0].entries.contains(&cache));
     let [uncached, ..] = build(false, false);
     assert!(!uncached.layout[0].entries.contains(&cache));
-    crate::shader_test_support::assert_binding_visibility(
-        &crate::shader_source::standalone(include_str!("../../../../chunk.wesl"), &[def]),
-        0,
-        &cutout.layout[0],
-    );
+    for source in [
+        include_str!("../../../../chunk.wesl"),
+        include_str!("../../../../model.wesl"),
+    ] {
+        crate::shader_test_support::assert_binding_visibility(
+            &crate::shader_source::standalone(source, &[def]),
+            0,
+            &cutout.layout[0],
+        );
+    }
 }

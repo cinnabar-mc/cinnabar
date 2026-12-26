@@ -20,9 +20,9 @@ import (
 // handoff sends the client, and frames the per-connection bridge batch-frame number.
 const (
 	Inbound       = 'I' // bridge frame to the client: conn, frame, upstream batch read and decoded, write began, written; packet IDs
-	Outbound      = 'O' // client frame upstream: conn, frame, read, handed to RakNet; packet IDs
+	Outbound      = 'O' // client frame upstream: conn, frame, read, handed to the transport; packet IDs
 	StackLatency  = 'L' // NetworkStackLatency: direction (0 in, 1 out), t, timestamp field
-	RoundTrip     = 'R' // t, RakNet RTT in ns
+	RoundTrip     = 'R' // t, ICE RTT in ns
 	queueCapacity = 1 << 16
 	flushInterval = 200 * time.Millisecond
 )

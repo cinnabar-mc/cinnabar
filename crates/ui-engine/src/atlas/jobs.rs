@@ -73,7 +73,6 @@ impl ImageJobDriver {
             crate::atlas::native_sheets::run_one,
             crate::atlas::source_reads::run_one,
             crate::atlas::fitted::run_one,
-            crate::atlas::outlines::run_one,
             crate::atlas::gui_sheet::run_one,
         ];
         for offset in 0..workers.len() {

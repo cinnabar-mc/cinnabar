@@ -138,22 +138,6 @@ fn truncated_inventory_equipment_and_actor_bodies_are_inner_wire_fatal() {
 }
 
 #[test]
-fn complete_item_descriptor_with_truncated_nbt_is_inner_wire_fatal() {
-    let malformed_nbt = [0xff, 0xff, 1, 10];
-    let error = decode_world_raw_with(raw_mob_equipment(1, &malformed_nbt, 0), 0, |raw| {
-        super::decode_test_raw(raw)
-    })
-    .expect_err("truncated item NBT");
-
-    assert!(matches!(
-        error,
-        ProtocolError::World(crate::WorldPacketError::Wire(crate::WorldWireError::Item(
-            crate::ItemPacketError::InvalidItemNbt
-        )))
-    ));
-}
-
-#[test]
 fn contradictory_empty_equipment_still_scans_declared_wire_before_semantic_skip() {
     let mut missing_stack_id = Vec::new();
     wire::Writer::new(&mut missing_stack_id)

@@ -247,12 +247,13 @@ pub(in crate::ui_runtime::presentation) struct IconPixels<'a> {
 }
 
 impl<'a> IconPixels<'a> {
-    /// Validates the rectangle and reduction once before either reader visits its pixels.
+    /// Validates the icon's world cell and reduction once before either reader visits its pixels.
     pub(in crate::ui_runtime::presentation) fn new(
         runtime: &'a UiPresentationRuntime,
         icon: IconRef,
         max_side: u32,
     ) -> Option<Self> {
+        let icon = runtime.images.session_icons.world_icon(icon);
         let width = u32::from(icon.uv[2].checked_sub(icon.uv[0])?);
         let height = u32::from(icon.uv[3].checked_sub(icon.uv[1])?);
         let page = runtime

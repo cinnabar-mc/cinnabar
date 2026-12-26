@@ -67,18 +67,17 @@ pub(crate) fn press(
         }
         let clock = RepeatClock::for_state(context.time.elapsed(), &state, game_mode);
         let mode = protocol_input_mode(input.context.mode);
-        if let Some(mut actor) = actor_use::prepare(
+        if let Some(actor) = actor_use::prepare(
             &context,
             &input.context.origin,
             &selection,
-            &player,
             pick,
             &state,
             mode,
             clock.now,
             clock,
         ) {
-            return actor_use::advance(&context, &mut runtime, &mut actor);
+            return actor_use::advance(&mut context, &mut runtime, &actor);
         }
         let Some(observed) = observe_use_target(
             &player,

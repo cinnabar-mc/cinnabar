@@ -91,8 +91,7 @@ impl LocalPhysicsController {
         tick: u64,
         on_ground: bool,
     ) {
-        let recorded =
-            self.names_a_frame(tick) && self.modes.mode() != sim::MovementMode::Riding;
+        let recorded = self.names_a_frame(tick) && self.modes.mode() != sim::MovementMode::Riding;
         self.discard_server_actor_positions();
         self.discard_server_movement_lerp();
         let Some(state) = self.state.as_mut() else {

@@ -131,49 +131,7 @@ fn partitioned_model_draw_absolutization_preserves_both_exact_routes() {
 }
 
 #[test]
-fn production_model_witness_counts_refs_not_exact_draw_records() {
-    let now = Instant::now();
-    let key = SubChunkKey::new(0, 65, 0, 65);
-    let entity = Entity::from_bits(1 << 32 | 81);
-    let mut allocation = retirement_test_allocation();
-    allocation.gpu.key = key;
-    allocation.gpu.generation = 9;
-    allocation.gpu.model_range = Some(0..8);
-    allocation.gpu.model_lighting_range = Some(8..20);
-    allocation.gpu.model_draw_range = Some(20..40);
-    allocation.model_range = allocation.gpu.model_range.clone();
-    allocation.model_lighting_range = allocation.gpu.model_lighting_range.clone();
-    allocation.model_draw_range = allocation.gpu.model_draw_range.clone();
-
-    let model_ref_count = model_ref_count_for_witness(&allocation.gpu);
-    let model_draw_count = allocation.gpu.model_draw_range.as_ref().unwrap().len() / 2;
-    assert_eq!(model_ref_count, 2);
-    assert_eq!(model_draw_count, 10);
-
-    let identity = FrameAllocationIdentity {
-        entity,
-        key,
-        generation: 9,
-    };
-    let request = ModelWitnessRequest::try_new(7, [0x81; 32], vec![key]).unwrap();
-    let probe = FrameProbe::begin_with_model_witness(
-        target_expectation(now, [(key, 9)]),
-        [FrameInstanceIdentity {
-            entity,
-            key,
-            generation: 9,
-        }],
-        [(identity, allocation.expected_streams(), model_ref_count)],
-        request,
-    );
-    assert!(probe.record_direct_streams(entity, identity, ChunkStreamMask::MODEL));
-    let witness = probe.complete().model_witness.unwrap();
-    assert_eq!(witness.total_model_ref_count, 2);
-    assert_eq!(witness.manifest[0].model_ref_count, 2);
-}
-
-#[test]
-fn model_workload_counts_refs_exact_draws_and_avoided_fixed_slots() {
+fn model_workload_counts_refs_and_exact_draws() {
     let mut first = retirement_test_allocation().gpu;
     first.model_range = Some(0..8);
     first.model_lighting_range = Some(8..20);
@@ -187,7 +145,6 @@ fn model_workload_counts_refs_exact_draws_and_avoided_fixed_slots() {
     let snapshot = summarize_model_workload([&first, &second]);
     assert_eq!(snapshot.model_ref_count, 3);
     assert_eq!(snapshot.model_draw_ref_count, 14);
-    assert_eq!(snapshot.legacy_fixed_slot_quad_invocations_avoided, 82);
 }
 
 #[test]
@@ -217,7 +174,6 @@ fn model_workload_counts_transparent_only_model_draws() {
         ModelWorkloadCount {
             model_ref_count: 1,
             model_draw_ref_count: 2,
-            legacy_fixed_slot_quad_invocations_avoided: 30,
         }
     );
 }
@@ -234,6 +190,7 @@ fn model_mdi_batch_emits_one_command_per_eligible_allocation() {
         (
             entity,
             GpuChunkAllocation {
+                model_layout: None,
                 cube_layout: CubeQuadLayout::default(),
                 key: SubChunkKey::new(0, start as i32, 0, 0),
                 generation: 1,
@@ -350,6 +307,7 @@ fn transparent_refs_require_exact_instance_identity_and_aligned_stream_ranges() 
         origin: [16, 32, 48],
     };
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key,
         generation: 6,
@@ -427,6 +385,7 @@ fn transparent_model_refs_require_the_exact_gpu_generation_and_stream_ranges() {
         origin: [16, 32, 48],
     };
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key,
         generation: 6,

@@ -29,8 +29,6 @@ use std::{collections::BTreeMap, ops::Range, sync::Mutex};
 pub(crate) struct UiOverlayLabel;
 #[derive(Debug, Clone, Hash, Eq, PartialEq, SystemSet)]
 pub(crate) struct UiWorldLabel;
-#[derive(Debug, Clone, Hash, Eq, PartialEq, SystemSet)]
-pub(crate) struct UiOverlayPostLabel;
 /// Per-frame draw encoding coverage, not queue completion or presentation.
 /// The optional producer must independently require its prior completion gate.
 #[derive(Default, Resource)]
@@ -116,12 +114,6 @@ pub(crate) fn retained_batch_ranges(
         [Some(batch.first_index..end), None]
     }
 }
-/// Selects the ordinary or enhanced stage for the current camera.
-pub(crate) fn grade_stage<const POST: bool>(
-    view: bevy::render::renderer::ViewQuery<Has<render_scene::EnhancedRendering>>,
-) -> bool {
-    (render_model::enhanced_rendering_enabled() && view.into_inner()) == POST
-}
 
 /// Orders projected UI before hands and the HUD after all world post-processing.
 pub(crate) fn install_overlay_graph(world: &mut World) {
@@ -147,17 +139,7 @@ pub(crate) fn install_overlay_graph(world: &mut World) {
                 )
                 .in_set(UiOverlayLabel)
                 .after(Core3dSystems::PostProcess)
-                .before(bevy::core_pipeline::upscaling::upscaling)
-                .run_if(grade_stage::<false>),
-                crate::gpu_timing::profiled(
-                    ui_overlay,
-                    Some(render_scene::RuntimeStage::GpuUi),
-                    "UiOverlayPostLabel",
-                )
-                .in_set(UiOverlayPostLabel)
-                .after(Core3dSystems::PostProcess)
-                .before(bevy::core_pipeline::upscaling::upscaling)
-                .run_if(grade_stage::<true>),
+                .before(bevy::core_pipeline::upscaling::upscaling),
             ));
         })
         .is_ok();
@@ -195,24 +177,24 @@ pub(super) struct QueuedPipelines {
 #[derive(Clone, Copy, PartialEq)]
 struct QueuedView {
     entity: Entity,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     msaa: Msaa,
     output: Option<TextureFormat>,
     depth: bool,
-    layer: Option<bevy::render::render_resource::TextureId>,
+    layer: Option<(bevy::render::render_resource::TextureId, bool)>,
 }
 
 impl QueuedView {
     fn of(
-        (entity, _, camera, msaa, depth, layer, target): <UiOverlayView as bevy::ecs::query::QueryData>::Item<'_, '_>,
+        (entity, view, _, msaa, depth, layer, target): <UiOverlayView as bevy::ecs::query::QueryData>::Item<'_, '_>,
     ) -> Self {
         Self {
             entity,
-            hdr: camera.hdr,
+            format: view.target_format,
             msaa: *msaa,
             output: target.and_then(ViewTarget::out_texture_view_format),
             depth: depth.is_some(),
-            layer: layer.map(|layer| layer.texture.id()),
+            layer: layer.map(|layer| (layer.texture.id(), layer.tiled)),
         }
     }
 }
@@ -289,12 +271,12 @@ pub(super) fn queue_ui_overlay(
         model_depths.views.clear();
     }
     let mut complete = true;
-    for (view_entity, _view, camera, msaa, depth, layer, target) in &views {
+    for (view_entity, view, _, msaa, depth, layer, target) in &views {
         let Ok(pipeline_id) = pipeline.variants.specialize(
             &pipeline_cache,
             UiPipelineKey {
                 msaa: *msaa,
-                hdr: camera.hdr,
+                format: view.target_format,
                 invert_blend: false,
                 layer: true,
                 depth_test: false,
@@ -310,7 +292,7 @@ pub(super) fn queue_ui_overlay(
         let invert_pipeline_id = if needs_invert {
             let Ok(id) = pipeline
                 .variants
-                .specialize(&pipeline_cache, hud_invert_pipeline_key(camera.hdr))
+                .specialize(&pipeline_cache, hud_invert_pipeline_key(view.target_format))
             else {
                 gpu.view_pipelines.remove(&view_entity);
                 complete = false;
@@ -327,8 +309,9 @@ pub(super) fn queue_ui_overlay(
         );
         match composite.view_pipelines(
             &pipeline_cache,
-            camera.hdr,
+            view.target_format,
             target.and_then(ViewTarget::out_texture_view_format),
+            layer.is_some_and(|layer| layer.tiled),
         ) {
             Some(pipelines) => {
                 gpu.composite_pipelines.insert(view_entity, pipelines);
@@ -359,7 +342,7 @@ pub(super) fn queue_ui_overlay(
                 }
                 let key = UiPipelineKey {
                     msaa: *msaa,
-                    hdr: camera.hdr,
+                    format: view.target_format,
                     invert_blend: false,
                     layer: true,
                     depth_test,
@@ -429,7 +412,7 @@ pub(super) fn queue_ui_overlay(
                 }
                 let key = UiPipelineKey {
                     msaa: *msaa,
-                    hdr: camera.hdr,
+                    format: view.target_format,
                     invert_blend: false,
                     layer: false,
                     depth_test,
@@ -631,26 +614,32 @@ pub(crate) fn ui_overlay(
         .upgrade()
         .filter(|input| Some(input.revision) == gpu.accepted_revision);
     let profile = world.get_resource::<super::profile::UiProfile>();
-    // A leading invert whose pixels the deferred layer never covers draws in the final
-    // composite's pass instead of its own; see `deferred_invert`.
-    let postponed = super::deferred_invert::plan(
-        &plan,
-        &batches,
-        &super::deferred_invert::PlanInputs {
-            world,
-            view: view_entity,
-            view_target,
-            target,
-            layer,
-            gpu,
-            cache: pipeline_cache,
-            invert: *invert,
-            publication: publication.as_deref(),
-            full_viewport: viewport.is_none(),
-            output_extent,
-            skip: skip.as_ref(),
-        },
-    );
+    // Leading inverts can draw in order on the acquired scene without an intermediate layer.
+    let direct = world
+        .get::<crate::scene_target::SceneTarget>(view_entity)
+        .and_then(|scene| scene.direct_output());
+    let postponed = if direct.is_some() {
+        None
+    } else {
+        super::deferred_invert::plan(
+            &plan,
+            &batches,
+            &super::deferred_invert::PlanInputs {
+                world,
+                view: view_entity,
+                view_target,
+                target,
+                layer,
+                gpu,
+                cache: pipeline_cache,
+                invert: *invert,
+                publication: publication.as_deref(),
+                full_viewport: viewport.is_none(),
+                output_extent,
+                skip: skip.as_ref(),
+            },
+        )
+    };
     // Alpha batches blend in the gamma-space layer; an invert batch (the
     // crosshair) must see the scene, so the layer composites before it.
     let raster_count = plan.layer_count();
@@ -859,7 +848,8 @@ pub(crate) fn ui_overlay(
                 // HUD layers and invert batches share the current resolved scene texture.
                 let attachments = [Some(
                     bevy::render::render_resource::RenderPassColorAttachment {
-                        view: target.main_texture_view(),
+                        view: direct
+                            .map_or_else(|| target.main_texture_view(), |output| &output.linear),
                         depth_slice: None,
                         resolve_target: None,
                         ops: Operations {
@@ -929,10 +919,10 @@ pub(crate) fn overlay_viewport(
 }
 
 /// Selects the ordinary HUD invert pipeline independently of world depth modes.
-pub(super) fn hud_invert_pipeline_key(hdr: bool) -> UiPipelineKey {
+pub(super) fn hud_invert_pipeline_key(format: wgpu::TextureFormat) -> UiPipelineKey {
     UiPipelineKey {
         msaa: Msaa::Off,
-        hdr,
+        format,
         invert_blend: true,
         layer: false,
         depth_test: false,
@@ -956,7 +946,10 @@ mod review_tests {
         };
         let mut descriptor = ui_pipeline_descriptor(ui_bind_group_layout());
         UiPipelineSpecializer
-            .specialize(hud_invert_pipeline_key(false), &mut descriptor)
+            .specialize(
+                hud_invert_pipeline_key(render_scene::SCENE_COLOR_FORMAT),
+                &mut descriptor,
+            )
             .unwrap();
         assert_eq!(descriptor.multisample.count, 1);
     }

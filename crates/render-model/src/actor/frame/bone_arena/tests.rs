@@ -59,6 +59,7 @@ fn submission(runtime_id: u64, bones: usize) -> ActorRigSubmission {
             [0.0, 1.0, 0.0, 64.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: ActorRigRoute::Compiled,
         tint: 0,
@@ -227,6 +228,7 @@ fn complete_frames_match_reference_matrices_and_invalid_actors_leave_no_arena_ho
         instances.push(ActorGpuInstance {
             glint: input.material.glint.parameters(),
             world_from_actor: input.world_from_actor,
+            position_remainder: input.position_remainder,
             previous_bone_base: base,
             current_bone_base: base,
             geometry_id: geometry_index,

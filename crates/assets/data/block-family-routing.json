@@ -3,6 +3,7 @@
   "crossed_planes": [
     "minecraft:brain_coral",
     "minecraft:bubble_coral",
+    "minecraft:closed_eyeblossom",
     "minecraft:dead_brain_coral",
     "minecraft:dead_bubble_coral",
     "minecraft:dead_fire_coral",
@@ -11,8 +12,10 @@
     "minecraft:fire_coral",
     "minecraft:golden_dandelion",
     "minecraft:horn_coral",
+    "minecraft:open_eyeblossom",
     "minecraft:orange_tulip",
     "minecraft:pink_tulip",
+    "minecraft:pitcher_plant",
     "minecraft:red_tulip",
     "minecraft:tube_coral",
     "minecraft:white_tulip"

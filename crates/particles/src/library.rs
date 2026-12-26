@@ -4,11 +4,15 @@ use std::{collections::HashMap, sync::Arc};
 
 use assets::{RuntimeParticleAssets, facts::ParticleEffect};
 
-use super::def::{EffectDef, parse_effect};
+use super::{
+    def::{EffectDef, parse_effect_with},
+    material::ParticleMaterials,
+};
 
 pub struct EffectLibrary {
     effects: HashMap<Box<str>, Arc<EffectDef>>,
     native: Box<[Option<Arc<EffectDef>>]>,
+    materials: ParticleMaterials,
 }
 
 impl Default for EffectLibrary {
@@ -17,23 +21,32 @@ impl Default for EffectLibrary {
         Self {
             effects: HashMap::new(),
             native: vec![None; ParticleEffect::ALL.len()].into_boxed_slice(),
+            materials: ParticleMaterials::default(),
         }
     }
 }
 
 impl EffectLibrary {
     #[must_use]
-    pub fn from_assets(assets: &RuntimeParticleAssets) -> Self {
-        let mut library = Self::default();
+    pub fn from_assets(assets: &RuntimeParticleAssets, materials: ParticleMaterials) -> Self {
+        let mut library = Self::with_materials(materials);
         for file in assets.effects() {
             library.insert(&file.bytes);
         }
         library
     }
 
+    /// An empty library whose effects read their materials from `materials`.
+    pub fn with_materials(materials: ParticleMaterials) -> Self {
+        Self {
+            materials,
+            ..Self::default()
+        }
+    }
+
     /// Adds or replaces an effect (joined server packs override vanilla ones).
     pub fn insert(&mut self, bytes: &[u8]) -> bool {
-        match parse_effect(bytes) {
+        match parse_effect_with(bytes, &self.materials) {
             Some(effect) => {
                 let native = ParticleEffect::from_name(&effect.identifier);
                 self.effects

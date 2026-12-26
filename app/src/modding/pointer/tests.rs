@@ -70,12 +70,12 @@ fn app() -> (App, Entity, Arc<Mutex<Recorded>>) {
         .init_resource::<render_scene::mod_scene::retained::DrawingFrame>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
                 ui_engine::test_support::fixture_font(),
             )
             .unwrap(),
-        ));
+        )));
     let mut window = Window {
         focused: true,
         resolution: WindowResolution::new(1280, 800),

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
+	"math"
+	"os"
 	"testing"
 
 	"github.com/df-mc/dragonfly/server"
 	"github.com/df-mc/dragonfly/server/block"
 	"github.com/df-mc/dragonfly/server/block/cube"
 	"github.com/df-mc/dragonfly/server/world"
+	"github.com/df-mc/dragonfly/server/world/biome"
 	"github.com/df-mc/dragonfly/server/world/chunk"
 )
 
@@ -137,6 +141,43 @@ func TestOpaqueOverdrawHasMixedAndUniformBiomeRegions(t *testing.T) {
 	}
 	if len(mixed) != 3 || len(uniform) != 1 {
 		t.Fatalf("biome counts: mixed=%d, uniform=%d", len(mixed), len(uniform))
+	}
+}
+
+// Uniform tint requires plains in every section bordering the camera's chunk.
+func TestOpaqueOverdrawUniformGrassNeighbourhood(t *testing.T) {
+	data, err := os.ReadFile("opaque-overdraw-scenes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scenes map[string]struct{ Position [3]float64 }
+	if err := json.Unmarshal(data, &scenes); err != nil {
+		t.Fatal(err)
+	}
+	eye := scenes["uniform-grass"].Position
+	centre := world.ChunkPos{int32(math.Floor(eye[0] / 16)), int32(math.Floor(eye[2] / 16))}
+	world.DefaultBlockRegistry.Finalize()
+	g := opaqueOverdrawGenerator{blocks: world.DefaultBlockRegistry}
+	plains := uint32(biome.Plains{}.EncodeBiome())
+	grass := g.blocks.BlockRuntimeID(block.Grass{})
+	for dx := int32(-1); dx <= 1; dx++ {
+		for dz := int32(-1); dz <= 1; dz++ {
+			pos := world.ChunkPos{centre.X() + dx, centre.Z() + dz}
+			c := chunk.New(g.blocks, world.Overworld.Range())
+			g.GenerateChunk(pos, c)
+			for x := range uint8(16) {
+				for z := range uint8(16) {
+					for y := int16(c.Range().Min()); y <= int16(c.Range().Max()); y++ {
+						if c.Biome(x, y, z) != plains {
+							t.Fatalf("non-plains biome in chunk %v at %d,%d,%d", pos, x, y, z)
+						}
+					}
+					if pos == centre && (c.HighestBlock(x, z) != opaqueOverdrawGround || c.Block(x, opaqueOverdrawGround, z, 0) != grass) {
+						t.Fatalf("expected open grass in chunk %v at %d,%d", pos, x, z)
+					}
+				}
+			}
+		}
 	}
 }
 

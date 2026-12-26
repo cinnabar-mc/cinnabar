@@ -50,6 +50,17 @@ impl<'a> OwnerSkeleton<'a> {
         self.find(name).is_some()
     }
 
+    /// Whether a controller model the owner draws ahead of its body answers for `name`.
+    pub(crate) fn on_model(&self, name: &str) -> bool {
+        self.model_catalog().is_some() && matches!(self.find(name), Some(OwnerBone::Layer(..)))
+    }
+
+    /// The catalog of the owner's controller models; `None` when it draws only its body.
+    fn model_catalog(&self) -> Option<&'a RuntimeEntityAssets> {
+        self.catalog
+            .filter(|_| self.layers.iter().any(|layer| layer.geometry.is_some()))
+    }
+
     /// The owner bone `name` resolves to. Vanilla searches each passing render controller's
     /// geometry in controller order and takes the first that has the bone; the body is the
     /// layer drawing the rig's own model, and also answers when no layer has the bone.
@@ -60,10 +71,7 @@ impl<'a> OwnerSkeleton<'a> {
                 .position(|owner| owner.eq_ignore_ascii_case(name))
                 .map(OwnerBone::Body)
         };
-        let Some(catalog) = self
-            .catalog
-            .filter(|_| self.layers.iter().any(|layer| layer.geometry.is_some()))
-        else {
+        let Some(catalog) = self.model_catalog() else {
             return body();
         };
         for layer in self.layers.iter().filter(|layer| layer.texture_slot == 0) {
@@ -111,6 +119,17 @@ enum OwnerBone<'a> {
     Layer(&'a BoneTransform, &'a BoneTransform),
 }
 
+impl<'a> AttachableBoneParent<'a> {
+    /// The owner bone a root follows in `input`'s slot; `None` for the actor's own frame.
+    pub fn owner_bone(self, input: AttachableAnimationInput<'_>) -> Option<&'a str> {
+        match self {
+            Self::Actor => None,
+            Self::OwnerNamed(name) => Some(name),
+            Self::BindingExpression => Some(crate::attachable::slot_bone_name(input.item_slot())),
+        }
+    }
+}
+
 /// Resolves the sampled owner frame inherited by an authored attachable root.
 pub fn parent_for_root(
     owner: OwnerSkeleton<'_>,
@@ -118,14 +137,7 @@ pub fn parent_for_root(
     root: AttachableBoneParent<'_>,
     model_scale: [f32; 3],
 ) -> Option<RenderBoneTransform> {
-    let name = match root {
-        AttachableBoneParent::Actor => None,
-        AttachableBoneParent::OwnerNamed(name) => Some(name),
-        AttachableBoneParent::BindingExpression if input.worn => Some(input.item_slot()),
-        AttachableBoneParent::BindingExpression if input.off_hand => Some("leftItem"),
-        AttachableBoneParent::BindingExpression => Some("rightItem"),
-    };
-    let mut parent = match name {
+    let mut parent = match root.owner_bone(input) {
         Some(name) => {
             let [previous, current] = owner.transforms(owner.find(name)?)?;
             interpolate_parent(previous, current, input.frame_alpha)?
@@ -240,6 +252,22 @@ mod tests {
             assert_eq!(placed.rotation, Quat::IDENTITY.to_array());
             assert_eq!(placed.axis_scale, [1.0, 2.0, 0.5, 1.0]);
         }
+    }
+
+    #[test]
+    fn a_worn_binding_expression_names_its_own_slots_bone() {
+        let bone = |worn_slot| {
+            AttachableBoneParent::BindingExpression.owner_bone(AttachableAnimationInput {
+                worn: true,
+                worn_slot,
+                ..Default::default()
+            })
+        };
+        assert_eq!([bone(0), bone(1)], [Some("head"), Some("torso")]);
+        assert_eq!(
+            AttachableBoneParent::Actor.owner_bone(Default::default()),
+            None
+        );
     }
 
     #[test]

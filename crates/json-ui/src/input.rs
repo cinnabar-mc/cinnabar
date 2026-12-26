@@ -163,6 +163,8 @@ pub struct HitRegion {
     /// The Cinnabar paint transform from `rect`'s layout coordinates to where it is drawn;
     /// `clip` is already in drawn coordinates.
     pub transform: Option<crate::transform::Affine>,
+    /// Animations that move where it is drawn; [`crate::Animator::drawn_hits`] applies them.
+    pub anim: Option<std::sync::Arc<crate::anim::NodeAnim>>,
 }
 
 impl HitRegion {
@@ -408,6 +410,7 @@ pub(crate) fn region(
         input,
         modal_root: inner.modal_root.clone(),
         transform: node.paint.transform,
+        anim: node.anim.clone(),
     };
     *order += 1;
     Some(region)

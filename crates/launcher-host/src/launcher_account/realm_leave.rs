@@ -48,9 +48,7 @@ fn finish(snapshot: &mut Snapshot, ticket: u64, realm_id: u32, left: bool) {
         if let Some(realms) = &mut snapshot.realms {
             realms.retain(|realm| realm.target != target);
         }
-        if let Some(wake) = &snapshot.catalog_wake {
-            let _ = wake.try_send(());
-        }
+        snapshot.catalogs.wake();
     }
     snapshot.realm_leave = Some((ticket, if left { Ok(()) } else { Err(()) }));
 }

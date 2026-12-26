@@ -7,14 +7,16 @@ one model. A skin pack names each model and texture in `skins.json`, includes a
 `skin_pack` module in `manifest.json`, and stores custom models in `geometry.json`.
 Modern `minecraft:geometry` and legacy named geometry are supported.
 
-Use a 64×32, 64×64 or 128×128 PNG. The importer accepts free static entries.
-Animated and paid entries are rejected. Custom shapes keep their authored geometry;
-you can rename or delete them. Imported files are copied into your private library,
-so moving or deleting the originals does not change the selected skin.
+Use a 64×32, 64×64 or 128×128 PNG. You can import free static and animated skins
+from unencrypted packs. Paid entries and encrypted packs are unsupported.
+Custom shapes keep their authored geometry. You can rename or delete them.
+Imported files are copied into your private library, so moving or deleting the
+originals does not change the selected skin.
 
 Imports are bounded by the existing archive, image and geometry resource limits.
-A failed import leaves the previous selection intact. The library retains at most
-256 imports. Restarting restores the selected model and its minimum engine version.
+A failed import leaves the previous selection intact. The library holds
+thousands of imported skins and says so when a pack would not fit. Restarting restores
+the selected model and its minimum engine version.
 Servers receive that model during login and later skin changes; their skin policies
 can affect what other players see.
 

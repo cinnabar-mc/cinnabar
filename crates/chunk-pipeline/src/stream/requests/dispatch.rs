@@ -24,10 +24,7 @@ impl WorldStream {
                 break;
             }
             positions += count;
-            let Some(request) = self.requests.queue.pop_next(
-                self.requests.last_player_chunk,
-                &self.publisher.required_columns,
-            ) else {
+            let Some(request) = self.requests.queue.pop_next() else {
                 break;
             };
             intents.push(request);
@@ -65,7 +62,7 @@ impl WorldStream {
                 }
             }
             if members.len() == before {
-                let _ = self.requests.queue.confirm_popped(&intent);
+                self.requests.queue.confirm_popped(&intent);
             } else {
                 let admitted = packer.admit(
                     [intent.chunk.x, intent.chunk.z],
@@ -119,7 +116,7 @@ impl WorldStream {
             if self.requests.is_live(&intent) {
                 self.requests.queue.retry_front(intent);
             } else {
-                let _ = self.requests.queue.confirm_popped(&intent);
+                self.requests.queue.confirm_popped(&intent);
             }
         }
         Ok(())
@@ -134,16 +131,7 @@ impl WorldStream {
             return;
         }
         for intent in &batch.intents {
-            if let Some(retry) = self.requests.queue.confirm_popped(intent) {
-                self.publisher.local_reset.record_dispatch(Some(
-                    super::super::request_queue::request_class(
-                        retry,
-                        intent.chunk,
-                        self.requests.last_player_chunk,
-                        &self.publisher.required_columns,
-                    ),
-                ));
-            }
+            self.requests.queue.confirm_popped(intent);
         }
         for member in receipt.members.iter() {
             let key = SubChunkKey::new(

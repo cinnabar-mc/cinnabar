@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Control, MAX_PANEL_CONTROLS, Panel, Surface, SurfaceValue, WidgetColors, text};
+use super::{
+    Control, MAX_PANEL_CONTROLS, Panel, Surface, SurfaceValue, WidgetColors,
+    route_workers::try_map_routes, text,
+};
 
 /// Local catalogs are read once outside callbacks, independently of guest memory.
 pub const MAX_PANEL_BUNDLE_BYTES: usize = 8 * 1024 * 1024;
@@ -93,17 +96,21 @@ impl PanelBundle {
     }
 
     /// Parses and validates every route against its declared control schema.
-    pub fn parse(json: &str) -> Result<Self, String> {
+    pub fn parse(json: &str) -> Result<ValidPanelBundle, String> {
         if json.len() > MAX_PANEL_BUNDLE_BYTES {
             return Err("panel bundle exceeds byte limit".into());
         }
         let bundle: Self = serde_json::from_str(json).map_err(|error| error.to_string())?;
-        bundle.validate()?;
-        Ok(bundle)
+        bundle.validated()
     }
 
-    /// Checks caller-constructed bundles before allocating prepared route state.
-    pub fn validate(&self) -> Result<(), String> {
+    /// Checks a caller-constructed bundle, reporting its first invalid route in name order.
+    pub fn validated(self) -> Result<ValidPanelBundle, String> {
+        self.validate()?;
+        Ok(ValidPanelBundle(self))
+    }
+
+    fn validate(&self) -> Result<(), String> {
         self.panel.validate()?;
         if self.surfaces.len() > MAX_PANEL_SURFACES {
             return Err("panel bundle has too many surfaces".into());
@@ -132,7 +139,8 @@ impl PanelBundle {
         if document_bytes > MAX_PANEL_BUNDLE_BYTES {
             return Err("panel bundle exceeds byte limit".into());
         }
-        for id in self.surfaces.keys() {
+        let routes: Vec<&String> = self.surfaces.keys().collect();
+        try_map_routes(&routes, |id| {
             if id.is_empty()
                 || id.len() > 96
                 || !id
@@ -142,9 +150,23 @@ impl PanelBundle {
                 return Err("panel surface route is invalid".into());
             }
             let panel = self.route_panel(id).expect("route comes from this bundle");
-            panel.validate()?;
-        }
+            panel.validate()
+        })?;
         Ok(())
+    }
+}
+
+/// A bundle whose every route passed validation. Only [`PanelBundle::validated`] and
+/// [`PanelBundle::parse`] create one and nothing changes it afterward, so holding one proves its
+/// routes need no second check.
+#[derive(Clone, Debug)]
+pub struct ValidPanelBundle(PanelBundle);
+
+impl std::ops::Deref for ValidPanelBundle {
+    type Target = PanelBundle;
+
+    fn deref(&self) -> &PanelBundle {
+        &self.0
     }
 }
 

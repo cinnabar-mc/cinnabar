@@ -23,7 +23,7 @@ impl AnimatedActors for Snapshots<'_> {
 }
 
 /// Draws a one-clip rig's layer on a second geometry, whose copy of the clip reads keyframe 1.
-pub(super) fn add_layer_geometry(
+pub(crate) fn add_layer_geometry(
     mut compiled: assets::CompiledEntityAssets,
 ) -> assets::CompiledEntityAssets {
     let mut geometry = compiled.geometries[0].clone();
@@ -60,12 +60,24 @@ pub(super) fn add_layer_geometry(
     compiled
 }
 
+/// Java replaces both bone endpoints and keeps every controller and equipment property.
+fn assert_java_style(native: &ActorRenderLayers<'_>, java: &ActorRenderLayers<'_>) {
+    let mut style = native.render.to_vec();
+    for layer in &mut style {
+        layer.previous_pose = Arc::from([]);
+        layer.pose = Arc::from([]);
+    }
+    assert_eq!(&*java.render, style.as_slice());
+    assert_eq!(java.visibility, native.visibility);
+    assert_eq!(java.held_item_scale, native.held_item_scale);
+}
+
 /// Captures only authored VM/controller/clock state that render evaluation must not commit.
 fn authored_state(store: &ActorAnimationStore) -> String {
     let state = store.rigs.values().next().unwrap();
     format!(
         "{:?}",
-        (&state.variables, &state.controllers, &state.clip_clocks)
+        (&state.variables, &state.controllers, &state.clips.clocks)
     )
 }
 

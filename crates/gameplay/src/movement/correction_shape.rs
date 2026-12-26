@@ -218,7 +218,11 @@ fn run_due_rewind(
         Err(fault) => fault,
     };
     let Some(anchor) = physics.latest_position_write() else {
-        tracing::debug!(?fault, tick, "the rewind failed, so its writes apply live only");
+        tracing::debug!(
+            ?fault,
+            tick,
+            "the rewind failed, so its writes apply live only"
+        );
         physics.postpone_rewind();
         return None;
     };
@@ -304,6 +308,28 @@ fn snap_at_rest(
         physics.resume_tick_clock(clock);
     }
     Ok(outcome)
+}
+
+/// Corrects the steered boat and seats its rider on the result, or returns `None` for a
+/// correction the boat ignores.
+///
+/// The boat replays its inputs since the corrected tick. The rider snaps to the seat at the
+/// local tick, discarding stale inputs as a teleport does, and keeps its tick clock. Returns
+/// the outcome and the rider's new network position.
+pub fn reconcile_vehicle_correction(
+    ticker: &mut MovementTicker,
+    physics: &mut LocalPhysicsController,
+    correction: &super::vehicle::VehicleCorrection,
+    world: &impl CollisionWorld,
+) -> Option<Result<(PhysicsCorrectionOutcome, [f32; 3]), PhysicsAuthorityFault>> {
+    let corrected = physics.correct_vehicle(correction, world)?;
+    let [x, y, z] = corrected.seat;
+    let position = [x, y + PLAYER_NETWORK_OFFSET, z];
+    let snapped = snap_at_rest(ticker, physics, position, correction.tick, false, world);
+    Some(snapped.map(|outcome| {
+        physics.ease_from_seat(corrected.previous);
+        (outcome, position)
+    }))
 }
 
 /// Enters one reset-mode `MovePlayer`: motion is cleared at the target and, for a stamp
@@ -479,10 +505,7 @@ fn reconcile_anchor(
         // and continue from a current-tick snap instead of silently restoring
         // free-camera movement.
         let rewind_due = result.as_ref().err().is_some_and(rewind_was_due);
-        result = apply_candidate(
-            anchor,
-            PhysicsCorrectionMode::Snap,
-        );
+        result = apply_candidate(anchor, PhysicsCorrectionMode::Snap);
         if rewind_due && let Ok((_, candidate_physics, _)) = &mut result {
             candidate_physics.prediction_sync.arm();
         }

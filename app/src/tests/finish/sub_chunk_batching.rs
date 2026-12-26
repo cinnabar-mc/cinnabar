@@ -53,13 +53,6 @@ fn groups_admitted_columns_in_one_request() {
             .collect::<Vec<_>>(),
         [[0, -4, 0], [1, -4, 0]]
     );
-    assert_eq!(
-        stream
-            .publication_snapshot(ChunkKey::new(0, 0, 0))
-            .stages
-            .requests_transport_pending,
-        1
-    );
     stream.acknowledge_sub_chunk_request_sent(&receipts[0], Instant::now());
     assert_eq!(stream.stats().awaiting_sub_chunk_responses, 2);
 }

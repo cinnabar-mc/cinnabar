@@ -18,8 +18,7 @@ use bevy::{
 };
 use render_scene::{
     ChunkBiomeTints, ChunkRenderInstance, ChunkTextureAssets, ChunkUploadAcknowledgements,
-    RuntimeStage, RuntimeStageProfiler, TransparentSortMetrics, TransparentWitnessEvidence,
-    TransparentWitnessRequest,
+    RuntimeStage, RuntimeStageProfiler, TransparentSortMetrics,
 };
 
 const OCEAN_RADIUS: i32 = 8;
@@ -165,8 +164,6 @@ pub(super) fn fixture_sized(radius: i32, shore_period: i32) -> Fixture {
         .init_resource::<TransparentModelSortRuntime>()
         .init_resource::<TransparentUploadBudget>()
         .init_resource::<TransparentSortMetrics>()
-        .init_resource::<TransparentWitnessRequest>()
-        .init_resource::<TransparentWitnessEvidence>()
         .init_resource::<crate::chunk::transparent::mixed::MixedTerrainRuntime>()
         .init_resource::<DrawFunctions<Transparent3d>>()
         .init_resource::<ViewSortedRenderPhases<Transparent3d>>()

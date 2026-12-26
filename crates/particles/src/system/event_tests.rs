@@ -47,6 +47,21 @@ fn undrained_sounds_keep_the_latest_entries_across_bounded_step_outputs() {
 }
 
 #[test]
+fn sounds_displaced_by_pushed_ones_are_counted() {
+    let mut system = ParticleSystem::default();
+    for index in 0..MAX_QUEUED_SOUNDS + 2 {
+        system.push_sound(ParticleSound {
+            name: format!("sound{index}").into(),
+            position: [0.0; 3],
+        });
+    }
+    assert_eq!(system.event_overflows.sounds, 2);
+    let sounds = system.take_sounds();
+    assert_eq!(sounds.len(), MAX_QUEUED_SOUNDS);
+    assert_eq!(&*sounds[0].name, "sound2");
+}
+
+#[test]
 fn nested_spawn_admission_and_overflow_counts_are_shared_across_emitters() {
     let sequence: Vec<_> = (0..6)
         .map(|_| {

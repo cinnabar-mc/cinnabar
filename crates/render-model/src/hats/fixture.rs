@@ -285,7 +285,7 @@ pub fn ground_companion() -> Item {
     })
 }
 
-/// Admits a synthetic aura with one instant landing effect for contact-routing regressions.
+/// Admits a synthetic aura with an instant landing effect and a flat step decal.
 pub fn ground_effect() -> Item {
     static ITEM: OnceLock<Item> = OnceLock::new();
     *ITEM.get_or_init(|| {
@@ -306,8 +306,12 @@ pub fn ground_effect() -> Item {
             "minecraft:emitter_lifetime_once".into(),
             serde_json::json!({"active_time": 0.1}),
         );
+        let mut decal = effect.clone();
+        decal["particle_effect"]["components"]["minecraft:particle_appearance_billboard"]["facing_camera_mode"] =
+            "emitter_transform_xz".into();
         let animation = serde_json::to_vec(&serde_json::json!({"particles": [
-            {"bone": "head", "offset": [0, 0, 0], "trigger": "landing", "effect": effect}
+            {"bone": "head", "offset": [0, 0, 0], "trigger": "landing", "effect": effect},
+            {"bone": "head", "offset": [0, 0, 0], "trigger": "step", "effect": decal}
         ]}))
         .unwrap();
         descriptor.assets.animation = Some(animation_asset(&animation));

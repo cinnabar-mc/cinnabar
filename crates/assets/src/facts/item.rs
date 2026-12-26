@@ -78,6 +78,20 @@ pub fn is_bundle_item(identifier: &str) -> bool {
         .is_some_and(|name| name == "bundle" || name.ends_with("_bundle"))
 }
 
+/// Whether a native item that takes the interact button supplies its own interact text. The
+/// boosting sticks take it, but have text only from a mount; `None` for every other item.
+pub fn native_interact_text(identifier: &str) -> Option<bool> {
+    const EMPTY_MAP: &str = super::VanillaItem::EmptyMap.identifier();
+    match identifier {
+        FISHING_ROD_IDENTIFIER
+        | EMPTY_MAP
+        | WRITTEN_BOOK_IDENTIFIER
+        | "minecraft:writable_book" => Some(true),
+        "minecraft:carrot_on_a_stick" | "minecraft:warped_fungus_on_a_stick" => Some(false),
+        _ => None,
+    }
+}
+
 /// Canonical banner identity used by stack-aware loom admission.
 pub const BANNER_IDENTIFIER: &str = "minecraft:banner";
 
@@ -617,6 +631,39 @@ mod presentation_tests {
                 record.identifier.as_ref() == "minecraft:banner"
             );
         }
+    }
+
+    /// A misspelled identity would silently clear the text its item should set.
+    #[test]
+    fn native_interact_text_names_only_pinned_items() {
+        let facts = super::super::ItemFacts::builtin().unwrap();
+        let taking: std::collections::BTreeSet<_> = facts
+            .payload()
+            .records
+            .iter()
+            .filter_map(|record| {
+                Some((
+                    record.identifier.as_ref(),
+                    super::native_interact_text(&record.identifier)?,
+                ))
+            })
+            .collect();
+        assert_eq!(
+            taking,
+            [
+                ("minecraft:carrot_on_a_stick", false),
+                ("minecraft:empty_map", true),
+                ("minecraft:fishing_rod", true),
+                ("minecraft:warped_fungus_on_a_stick", false),
+                ("minecraft:writable_book", true),
+            ]
+            .into()
+        );
+        assert_eq!(
+            super::native_interact_text(WRITTEN_BOOK_IDENTIFIER),
+            Some(true)
+        );
+        assert_eq!(super::native_interact_text("fixture:writable_book"), None);
     }
 
     #[test]

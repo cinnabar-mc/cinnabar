@@ -1,0 +1,483 @@
+//! Shares quad corners across actor draws and splits plain skins by opacity.
+
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::{Arc, Weak},
+};
+
+use super::*;
+use crate::actor::{gpu::ActorDrawSpan, material};
+use bevy::render::render_resource::IndexFormat;
+use render_model::{ActorRigRenderFrame, ActorSkinResidency, ActorTexturePage, SkinFaces};
+
+/// Indices the shared buffer holds: several hundred ordinary player models.
+const INDEX_CAPACITY: usize = 1 << 18;
+/// A larger model draws whole instead of crowding the buffer.
+const MAX_SORTED_VERTICES: usize = 1 << 14;
+const _: () = assert!(MAX_SORTED_VERTICES <= u16::MAX as usize);
+const INDEX_ALIGNMENT: usize = wgpu::COPY_BUFFER_ALIGNMENT as usize / size_of::<u16>();
+const _: () = assert!(INDEX_CAPACITY.is_multiple_of(INDEX_ALIGNMENT));
+/// Models sorted per frame. The rest of a joining crowd draws whole until its turn.
+const SORTED_PER_FRAME: usize = 8;
+
+/// One model and texture's opaque faces followed by its cutouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Faces {
+    solid: u32,
+    cutout: u32,
+    end: u32,
+}
+
+/// Skin allocations can change slots. Equipment layers share immutable page storage.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Source {
+    /// Every triangle in its original order, independent of the texture.
+    Model,
+    Skin(usize),
+    Equipment(usize, u32),
+}
+
+impl Source {
+    /// Only resident skins and native equipment can skip faces by texture alpha.
+    fn resolve(frame: &ActorRenderFrame, index: usize, layer: u32) -> Option<Self> {
+        let Some(page) = usize::from(*frame.instance_pages.get(index)?).checked_sub(1) else {
+            let skin = frame.skins.resident(layer)?;
+            return Some(Self::Skin(skin.texels.as_ptr() as usize));
+        };
+        let rig = frame.rig.manifest.get(index)?.rig;
+        let native = render_model::equipment_rig_id(0)..render_model::pack_equipment_rig_id(0);
+        let texture = frame.artwork.pages.get(page)?;
+        (native.contains(&rig) && !texture.multitexture && layer < texture.layers)
+            .then_some(Self::Equipment(page, layer))
+    }
+
+    /// Reads just the selected layer, bounding the alpha table by the existing skin budget.
+    fn sort(
+        self,
+        frame: &ActorRenderFrame,
+        layer: u32,
+        model: &[ActorRigVertex],
+    ) -> Option<SkinFaces> {
+        let mut faces = match self {
+            Self::Model => {
+                return Some(SkinFaces {
+                    solid: Vec::new(),
+                    cutout: (0..model.len() as u32).collect(),
+                });
+            }
+            Self::Skin(_) => SkinFaces::sort(model, &frame.skins.resident(layer)?.texels),
+            Self::Equipment(page, layer) => {
+                let page = &frame.artwork.pages[page];
+                let bytes = (usize::from(page.width) * usize::from(page.height)).checked_mul(4)?;
+                if bytes > render_model::STANDARD_SKIN_BYTES {
+                    return None;
+                }
+                let start = (layer as usize).checked_mul(bytes)?;
+                let texels = page.rgba8.get(start..start.checked_add(bytes)?)?;
+                SkinFaces::sort_rgba8(model, &texels, [page.width, page.height])
+            }
+        }?;
+        if faces.cutout.len() == model.len() {
+            return None;
+        }
+        // Mixed equipment needs one draw in model order to batch equal-depth instances.
+        if matches!(self, Self::Equipment(..))
+            && !faces.solid.is_empty()
+            && !faces.cutout.is_empty()
+        {
+            if faces.solid.len() + faces.cutout.len() == model.len() {
+                return None;
+            }
+            faces.cutout.append(&mut faces.solid);
+            faces.cutout.sort_unstable();
+        }
+        Some(faces)
+    }
+}
+
+/// Holding the model keeps its address from being reused.
+struct Sorted {
+    model: Arc<[ActorRigVertex]>,
+    /// `None` when the model draws whole.
+    faces: Option<Faces>,
+}
+
+/// The indices one draw shows, or `None` for the whole model, and the instances it draws.
+type FaceDraw = (Option<Range<u32>>, Range<u32>);
+
+/// The resident face indices and which of them each instance draws.
+#[derive(Default)]
+pub(super) struct SkinFaceDraws {
+    buffer: Option<Buffer>,
+    /// Indices written since the buffer was last emptied.
+    used: usize,
+    sorted: HashMap<(u32, Source), Sorted>,
+    /// Equipment layers with identical indices share an offset until the last owner retires.
+    equipment: HashMap<(u32, Vec<u16>), u32>,
+    skins: Arc<ActorSkinResidency>,
+    pages: Option<Weak<[ActorTexturePage]>>,
+    geometry_revision: u64,
+    /// Parallel to the prepared instances; `None` draws the whole model.
+    instances: Vec<Option<Faces>>,
+    /// Every draw made, and whether it used the solid pipeline.
+    #[cfg(test)]
+    drawn: std::sync::Mutex<Vec<(bool, FaceDraw)>>,
+}
+
+/// Whether texel alpha alone decides which of an instance's faces show.
+fn shows_plain_texture(
+    instance: &ActorGpuInstance,
+    rasters: &[render_api::render_state::RenderState],
+) -> bool {
+    let item_glint_extent = instance.glint[5];
+    material::solid_faces(
+        instance.material,
+        &material::instance_raster(rasters, instance),
+    )
+    .is_some()
+        && instance.tint == 0
+        && instance.uv_anim == render_model::IDENTITY_UV_ANIM
+        && instance.multitexture_layers == [u32::MAX; 2]
+        && instance.mask_layers == [u32::MAX; 2]
+        && item_glint_extent == 0.0
+}
+
+/// The catalog page holding exactly this geometry, which is replaced whenever the model changes.
+fn model(rig: &ActorRigRenderFrame, geometry: u32) -> Option<&Arc<[ActorRigVertex]>> {
+    let span = rig.geometry_spans.get(geometry as usize)?;
+    let pages = &rig.geometry_vertices;
+    pages
+        .segments
+        .iter()
+        .zip(pages.offsets.iter())
+        .find(|(page, offset)| {
+            **offset == span.first_vertex as usize && page.len() == span.vertex_count as usize
+        })
+        .map(|(page, _)| page)
+}
+
+/// The vertex shader derives both chart bounds from the original triangle containing the index.
+fn chart_bounds(model: &[ActorRigVertex], triangle: [u16; 3]) -> [[f32; 2]; 4] {
+    let coords = triangle.map(|index| {
+        let v = &model[usize::from(index)];
+        [v.uv[0], v.uv[1], v.back_uv[0], v.back_uv[1]]
+    });
+    std::array::from_fn(|axis| {
+        let [a, b, c] = coords.map(|uv| uv[axis]);
+        [a.min(b).min(c), a.max(b).max(c)]
+    })
+}
+
+/// Adjacent triangles of a quad can share corners only when their flat chart bounds agree.
+fn pack_indices(model: &[ActorRigVertex], sorted: &SkinFaces) -> Vec<u16> {
+    let count = sorted.solid.len() + sorted.cutout.len();
+    let padded = count.next_multiple_of(INDEX_ALIGNMENT);
+    let mut indices = Vec::with_capacity(padded);
+    for list in [&sorted.solid, &sorted.cutout] {
+        let start = indices.len();
+        indices.extend(list.iter().map(|&index| index as u16));
+        let triangles = indices[start..].as_chunks_mut::<3>().0;
+        for [first, second] in triangles.as_chunks_mut::<2>().0 {
+            if chart_bounds(model, *first) != chart_bounds(model, *second) {
+                continue;
+            }
+            let bytes = |index: u16| bytemuck::bytes_of(&model[usize::from(index)]);
+            for index in second {
+                if let Some(&shared) = first.iter().find(|&&other| bytes(other) == bytes(*index)) {
+                    *index = shared;
+                }
+            }
+        }
+    }
+    indices.resize(padded, 0);
+    indices
+}
+
+impl SkinFaceDraws {
+    /// Only new model and texture pairs need sorting.
+    pub(super) fn prepare(
+        &mut self,
+        frame: &ActorRenderFrame,
+        instances: &[ActorGpuInstance],
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) {
+        self.retire(frame);
+        self.instances.clear();
+        let mut budget = SORTED_PER_FRAME;
+        for (index, instance) in instances.iter().enumerate() {
+            let source = Source::resolve(frame, index, instance.texture_layer)
+                .filter(|_| shows_plain_texture(instance, &frame.rig.rasters))
+                .unwrap_or(Source::Model);
+            let key = (instance.geometry_id, source);
+            let faces = if let Some(sorted) = self.sorted.get(&key) {
+                sorted.faces
+            } else if budget > 0
+                && let Some(model) = model(&frame.rig, instance.geometry_id)
+            {
+                let model = Arc::clone(model);
+                budget -= 1;
+                let can_sort = model.len() <= MAX_SORTED_VERTICES
+                    && (matches!(source, Source::Equipment(..))
+                        || self.used + model.len() <= INDEX_CAPACITY);
+                let faces = can_sort
+                    .then(|| source.sort(frame, instance.texture_layer, &model))
+                    .flatten()
+                    .and_then(|sorted| self.upload(key, &model, &sorted, device, queue));
+                self.sorted.insert(key, Sorted { model, faces });
+                faces
+            } else {
+                None
+            };
+            self.instances
+                .push(faces.filter(|_| source != Source::Model));
+        }
+    }
+
+    /// Forgets replaced textures and models, and empties the buffer once they hold half of it.
+    fn retire(&mut self, frame: &ActorRenderFrame) {
+        let rig = &frame.rig;
+        let pages = &frame.artwork.pages;
+        let previous = self.pages.as_ref().and_then(Weak::upgrade);
+        if self.geometry_revision == rig.geometry_revision
+            && Arc::ptr_eq(&self.skins, &frame.skins)
+            && previous.as_ref().is_some_and(|old| Arc::ptr_eq(old, pages))
+        {
+            return;
+        }
+        let geometry_changed = self.geometry_revision != rig.geometry_revision;
+        let resident = (!Arc::ptr_eq(&self.skins, &frame.skins)).then(|| {
+            frame
+                .skins
+                .classes
+                .iter()
+                .flat_map(|class| class.iter().flatten())
+                .map(|skin| skin.texels.as_ptr() as usize)
+                .collect::<HashSet<_>>()
+        });
+        self.sorted.retain(|&(geometry, source), sorted| {
+            let current = match source {
+                Source::Model => true,
+                Source::Skin(texels) => resident
+                    .as_ref()
+                    .is_none_or(|skins| skins.contains(&texels)),
+                Source::Equipment(index, _) => previous
+                    .as_ref()
+                    .and_then(|old| old.get(index))
+                    .zip(pages.get(index))
+                    .is_some_and(|(old, page)| {
+                        old.dimensions() == page.dimensions()
+                            && old.layers == page.layers
+                            && old.rgba8.ptr_eq(&page.rgba8)
+                    }),
+            };
+            current
+                && (!geometry_changed
+                    || model(rig, geometry).is_some_and(|page| Arc::ptr_eq(page, &sorted.model)))
+        });
+        self.geometry_revision = rig.geometry_revision;
+        self.skins = Arc::clone(&frame.skins);
+        self.pages = Some(Arc::downgrade(pages));
+        let mut live = 0;
+        let mut live_equipment = HashSet::new();
+        for ((_, source), sorted) in &self.sorted {
+            if let Some(faces) = sorted.faces
+                && faces.solid != faces.end
+                && (!matches!(source, Source::Equipment(..)) || live_equipment.insert(faces.solid))
+            {
+                live += ((faces.end - faces.solid) as usize).next_multiple_of(INDEX_ALIGNMENT);
+            }
+        }
+        if self.used - live > INDEX_CAPACITY / 2 {
+            self.sorted.clear();
+            self.equipment.clear();
+            self.used = 0;
+        } else {
+            self.equipment
+                .retain(|_, first| live_equipment.contains(first));
+        }
+    }
+
+    /// Layers can share index bytes even when they use different pipelines.
+    fn upload(
+        &mut self,
+        (geometry, source): (u32, Source),
+        model: &[ActorRigVertex],
+        sorted: &SkinFaces,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) -> Option<Faces> {
+        let indices = pack_indices(model, sorted);
+        if source == Source::Model
+            && indices[..model.len()]
+                .iter()
+                .copied()
+                .eq(0..model.len() as u16)
+        {
+            return None;
+        }
+        let first = if matches!(source, Source::Equipment(..)) && !indices.is_empty() {
+            let key = (geometry, indices);
+            if let Some(&first) = self.equipment.get(&key) {
+                first
+            } else {
+                let first = self.write_indices(&key.1, device, queue)?;
+                self.equipment.insert(key, first);
+                first
+            }
+        } else {
+            self.write_indices(&indices, device, queue)?
+        };
+        let cutout = first + sorted.solid.len() as u32;
+        Some(Faces {
+            solid: first,
+            cutout,
+            end: cutout + sorted.cutout.len() as u32,
+        })
+    }
+
+    /// Only new ranges need space. Allocation or staging failure leaves the model whole.
+    fn write_indices(
+        &mut self,
+        indices: &[u16],
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) -> Option<u32> {
+        if self.used + indices.len() > INDEX_CAPACITY {
+            return None;
+        }
+        if self.buffer.is_none() {
+            self.buffer = gpu_allocation::buffer(
+                device,
+                &BufferDescriptor {
+                    label: Some("actor face indices"),
+                    size: (INDEX_CAPACITY * size_of::<u16>()) as u64,
+                    usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            );
+        }
+        let buffer = self.buffer.as_ref()?;
+        let first = self.used;
+        let bytes = bytemuck::cast_slice::<u16, u8>(indices);
+        gpu_allocation::checked(device, "actor face upload", bytes.len() as u64, || {
+            queue.profiled_write_buffer(buffer, (first * size_of::<u16>()) as u64, bytes)
+        })?;
+        self.used += indices.len();
+        Some(first as u32)
+    }
+
+    /// Equal vertex counts can batch different models. Keep such spans in one ordinary draw.
+    fn whole_indices(&self, instances: &[ActorGpuInstance]) -> Option<Range<u32>> {
+        let geometry = instances.first()?.geometry_id;
+        let faces = self.sorted.get(&(geometry, Source::Model))?.faces?;
+        instances
+            .iter()
+            .all(|instance| instance.geometry_id == geometry)
+            .then_some(faces.cutout..faces.end)
+    }
+
+    /// The prepared faces of a span's instances.
+    fn span(&self, span: &ActorDrawSpan) -> &[Option<Faces>] {
+        self.instances
+            .get(span.first as usize..(span.first + span.count) as usize)
+            .unwrap_or_default()
+    }
+
+    /// A page can finish uploading between publications of the same frame.
+    pub(super) fn splits(&self, span: &ActorDrawSpan, artwork: &GpuArtwork) -> bool {
+        if !self.span(span).iter().any(Option::is_some) {
+            return false;
+        }
+        let Some(index) = usize::from(span.page).checked_sub(1) else {
+            return true;
+        };
+        let pages = self.pages.as_ref().and_then(Weak::upgrade);
+        pages
+            .as_ref()
+            .and_then(|pages| pages.get(index))
+            .zip(artwork.page(index))
+            .is_some_and(|(page, gpu)| gpu.matches_original(page))
+    }
+
+    /// Adjacent instances with the same face ranges share a draw.
+    fn draws(&self, span: &ActorDrawSpan, solid: bool) -> impl Iterator<Item = FaceDraw> {
+        let mut next = span.first;
+        self.span(span)
+            .chunk_by(PartialEq::eq)
+            .filter_map(move |run| {
+                let instances = next..next + run.len() as u32;
+                next = instances.end;
+                let Some(faces) = run[0] else {
+                    return (!solid).then_some((None, instances));
+                };
+                let indices = if solid {
+                    faces.solid..faces.cutout
+                } else {
+                    faces.cutout..faces.end
+                };
+                (!indices.is_empty()).then_some((Some(indices), instances))
+            })
+    }
+
+    /// Skins draw solids first. Equipment keeps each run in instance order.
+    pub(super) fn draw<'w>(
+        &'w self,
+        pass: &mut TrackedRenderPass<'w>,
+        span: &ActorDrawSpan,
+        solid: &'w RenderPipeline,
+        cutout: &'w RenderPipeline,
+    ) {
+        let Some(buffer) = &self.buffer else {
+            return;
+        };
+        pass.set_index_buffer(buffer.slice(..), IndexFormat::Uint16);
+        let mut batch = |span: &ActorDrawSpan| {
+            for (pipeline, is_solid) in [(solid, true), (cutout, false)] {
+                for (indices, instances) in self.draws(span, is_solid) {
+                    pass.set_render_pipeline(pipeline);
+                    #[cfg(test)]
+                    self.drawn
+                        .lock()
+                        .unwrap()
+                        .push((is_solid, (indices.clone(), instances.clone())));
+                    match indices {
+                        Some(indices) => pass.draw_indexed(indices, 0, instances),
+                        None => pass.draw(0..span.vertex_count, instances),
+                    }
+                }
+            }
+        };
+        if span.page == 0 {
+            return batch(span);
+        }
+        let mut part = *span;
+        for run in self.span(span).chunk_by(PartialEq::eq) {
+            part.count = run.len() as u32;
+            batch(&part);
+            part.first += part.count;
+        }
+    }
+}
+
+impl ActorGpu {
+    /// Scene, mask, motion and hand passes pull the same corners in the same triangle order.
+    pub(super) fn draw_model<'w>(&'w self, pass: &mut TrackedRenderPass<'w>, span: &ActorDrawSpan) {
+        let range = span.first..span.first + span.count;
+        if let Some(buffer) = &self.skin_faces.buffer
+            && let Some(instances) = self.instances.get(range.start as usize..range.end as usize)
+            && let Some(indices) = self.skin_faces.whole_indices(instances)
+            && indices.len() == span.vertex_count as usize
+        {
+            pass.set_index_buffer(buffer.slice(..), IndexFormat::Uint16);
+            pass.draw_indexed(indices, 0, range);
+        } else {
+            pass.draw(0..span.vertex_count, range);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "skin_faces_tests.rs"]
+mod tests;

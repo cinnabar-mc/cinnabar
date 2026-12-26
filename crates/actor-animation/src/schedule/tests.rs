@@ -413,6 +413,55 @@ fn returning_rig_warm_ups_leave_visible_rigs_their_budget() {
     }
 }
 
+/// Rigs that update out of view run on what the rigs in view leave of the world budget, in turn.
+#[test]
+fn an_offscreen_crowd_cannot_starve_a_rig_in_view() {
+    use assets::EntityOffscreenUpdate;
+    const VISIBLE: u64 = 12;
+    for offscreen in [
+        EntityOffscreenUpdate::Effects,
+        EntityOffscreenUpdate::BonesAndEffects,
+    ] {
+        let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
+        compiled.rig_bindings[0].offscreen = offscreen;
+        let assets = Arc::new(
+            RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
+        );
+        let actors: HashMap<u64, TestActor> = (1..=VISIBLE)
+            .map(|id| {
+                let position = [if id == VISIBLE { 0.0 } else { 50.0 }, 0.0, 0.0];
+                let actor = TestActor {
+                    runtime_id: id,
+                    unique_id: id as i64,
+                    position,
+                    previous_position: position,
+                    ..TestActor::default()
+                };
+                (id, actor)
+            })
+            .collect();
+        let mut store = ActorAnimationStore::with_assets(assets);
+        store.schedule.world_budget = 64;
+        for id in 1..=VISIBLE {
+            store.insert(1, 0, &actors[&id]);
+        }
+        let near = near_view();
+        let mut drawn = Vec::new();
+        for _ in 0..8 {
+            store.advance_tick(&actors, Some(&near), None, true, true, |_| {
+                ActorTickContext::default()
+            });
+            drawn.push(store.get(VISIBLE).unwrap().current[0].translation_scale[0]);
+        }
+        assert!(
+            drawn.windows(2).all(|pair| pair[0] != pair[1]),
+            "{offscreen:?}: {drawn:?}"
+        );
+        assert!(store.stats().world_budget_exhaustions > 0);
+        assert!(store.rigs.values().all(|state| state.initialized));
+    }
+}
+
 /// A returning rig's warm-up and tick evaluation advance script time by the frame's ticks once.
 #[test]
 fn a_returning_rig_accumulates_frame_time_once() {

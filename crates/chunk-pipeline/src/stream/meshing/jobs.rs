@@ -241,25 +241,18 @@ impl WorldStream {
             }
             examined = true;
             self.mesh.mesh_jobs.retries.enqueue(key, pending.revision);
-            if self.mesh_neighbour_is_due(key, now) {
-                self.mesh.mesh_jobs.retries.block(key, pending.revision);
-                if origin == MeshCandidateOrigin::Queued {
-                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
-                        .deferred
-                        .push(candidate);
-                }
-                continue;
-            }
-            let Some(center) = self.authority.terrain().sub_chunk(key) else {
-                self.mesh.mesh_jobs.retries.block(key, pending.revision);
-                if origin == MeshCandidateOrigin::Queued {
-                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
-                        .deferred
-                        .push(candidate);
-                }
-                continue;
+            let inputs = if !self.mesh_neighbour_is_due(key, now)
+                && let Some(center) = self.authority.terrain().sub_chunk(key)
+                && let Some(halo) = self.mesh_light_halo(key)
+            {
+                Some((center, halo))
+            } else {
+                None
             };
-            let Some(light_halo) = self.mesh_light_halo(key) else {
+            if let Some(profile) = &mut self.mesh.wait_profile {
+                profile.observe(key, now, inputs.is_some());
+            }
+            let Some((center, light_halo)) = inputs else {
                 self.mesh.mesh_jobs.retries.block(key, pending.revision);
                 if origin == MeshCandidateOrigin::Queued {
                     self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
@@ -344,6 +337,9 @@ impl WorldStream {
                 let _zone = tracing::info_span!("mesh.completion_send", key = ?completion.key, revision = completion.revision).entered();
                 workers::send_result(&tx, completion);
             });
+            if let Some(profile) = &mut self.mesh.wait_profile {
+                profile.dispatch(key, pending.revision, dispatched_at);
+            }
             self.stats.last_mesh_dispatch_at = Some(Instant::now());
             self.stats.publication_stages.mesh_jobs_dispatched = self
                 .stats
@@ -383,11 +379,7 @@ impl WorldStream {
     }
     /// Faces, AO and smooth light sample all 26 neighbours; meshing before one the server still
     /// owes arrives bakes a hole or dark corner, so the mesh waits for it.
-    pub(in crate::stream) fn mesh_neighbour_is_due(
-        &mut self,
-        key: SubChunkKey,
-        now: Instant,
-    ) -> bool {
+    pub(in crate::stream) fn mesh_neighbour_is_due(&self, key: SubChunkKey, now: Instant) -> bool {
         // The 26 neighbours share nine columns, so each column's facts are read once; a loaded
         // column with no outstanding requests owes nothing, whatever the height.
         let mut columns = [None::<ColumnDue>; 9];
@@ -573,6 +565,14 @@ impl WorldStream {
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("mesh.completion", key = ?completion.key, revision = completion.revision).entered();
         completion._job_permit.take();
+        if let Some(profile) = &mut self.mesh.wait_profile {
+            profile.complete(
+                completion.key,
+                completion.revision,
+                completion.queue_wait,
+                completion.dispatch_wait,
+            );
+        }
         self.stats.publication_stages.mesh_jobs_completed = self
             .stats
             .publication_stages

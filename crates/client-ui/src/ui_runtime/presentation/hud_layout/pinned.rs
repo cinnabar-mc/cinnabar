@@ -100,24 +100,6 @@ pub(super) fn effect_blink_alpha(effect: &HudEffect, now_tick: Option<u64>) -> u
     ((wave * 0.25 + 0.5) * 255.0) as u8
 }
 
-/// Durability hue: green at full durability sweeping to red, matching the
-/// reference's HSV ramp (hue = fraction / 3, full saturation and value).
-pub(super) fn hsv_to_rgb(hue: f32) -> [u8; 4] {
-    let hue = hue.clamp(0.0, 1.0) * 6.0;
-    let sector = hue.floor() as u32 % 6;
-    let fraction = hue - hue.floor();
-    let ascending = (fraction * 255.0) as u8;
-    let descending = 255 - ascending;
-    match sector {
-        0 => [255, ascending, 0, 255],
-        1 => [descending, 255, 0, 255],
-        2 => [0, 255, ascending, 255],
-        3 => [0, descending, 255, 255],
-        4 => [ascending, 0, 255, 255],
-        _ => [255, 0, descending, 255],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

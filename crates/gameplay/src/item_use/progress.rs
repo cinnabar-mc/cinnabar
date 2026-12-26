@@ -3,7 +3,13 @@ use super::*;
 use assets::facts::ItemUseAnimationFact;
 
 impl ItemUseRuntime {
+    /// Takes the latest due eating or drinking step; a catch-up frame keeps only its last one.
+    pub fn take_consume_step(&mut self) -> Option<client_world::ConsumeStep> {
+        self.consume_step.take()
+    }
+
     /// Sends due progress before its input, retaining successful admission across input retries.
+    /// Each due tick also leaves a step for [`Self::take_consume_step`].
     pub fn send_progress_tick<E>(
         &mut self,
         tick: u64,
@@ -30,9 +36,7 @@ impl ItemUseRuntime {
             self.stop_without_release();
             return Ok(());
         }
-        if active.last_progress_tick.is_some_and(|last| tick <= last)
-            || selection.item.block_runtime_id() != 0
-        {
+        if active.last_progress_tick.is_some_and(|last| tick <= last) {
             return Ok(());
         }
         let Some(elapsed) = tick
@@ -47,16 +51,24 @@ impl ItemUseRuntime {
         if remaining >= 26 || remaining % 4 != 0 {
             return Ok(());
         }
-        let Ok(item_id) = i16::try_from(selection.item.network_id()) else {
-            return Ok(());
-        };
-        let auxiliary = (selection.item.metadata() as i16).max(0);
-        send(protocol::item_use_progress_packet(
-            local_runtime_id,
-            item_id,
-            auxiliary,
-        ))?;
+        let item = &selection.item;
+        // Block items send no report yet, but their steps still sound.
+        if item.block_runtime_id() == 0
+            && let Ok(item_id) = i16::try_from(item.network_id())
+        {
+            let auxiliary = (item.metadata() as i16).max(0);
+            send(protocol::item_use_progress_packet(
+                local_runtime_id,
+                item_id,
+                auxiliary,
+            ))?;
+        }
         active.last_progress_tick = Some(tick);
+        self.consume_step = Some(client_world::ConsumeStep {
+            network_id: item.network_id(),
+            metadata: item.metadata(),
+            finishes: remaining == 0,
+        });
         Ok(())
     }
 }

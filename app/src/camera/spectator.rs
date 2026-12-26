@@ -4,7 +4,7 @@ use client_presentation::{
     actor_publication::ActorFramePartialTick,
     camera::{
         CameraSettingsAuthority, FlyCamera, ServerCameraView, SpectatorCamera,
-        spectated_player_pose,
+        spectated_player_pose, spectated_player_remainder,
     },
     local_player::LocalViewPose,
 };
@@ -16,6 +16,7 @@ use gameplay::{
 };
 use protocol::PlayerGameMode::Spectator;
 use protocol_ids::ActorFlag;
+use render_scene::CameraPositionRemainder;
 use semantic_input::Action;
 
 use session_world::{ClientWorld, WorldSession, block_ray_cache::CachedPickWorld};
@@ -91,7 +92,7 @@ pub(super) fn present(
     partial_tick: Option<Res<ActorFramePartialTick>>,
     settings: Res<CameraSettingsAuthority>,
     server: Res<ServerCameraView>,
-    mut camera: Query<&mut Transform, With<FlyCamera>>,
+    mut camera: Query<(&mut Transform, &mut CameraPositionRemainder), With<FlyCamera>>,
     mut follow: ResMut<SpectatorCamera>,
 ) {
     let Some(target) = follow.target else {
@@ -100,7 +101,7 @@ pub(super) fn present(
     let mut next = SpectatorCamera::default();
     if let Some(stream) = world.as_deref().and_then(|world| world.stream())
         && let Some(actor) = stream.authority().actor(target.runtime_id)
-        && let Ok(mut camera) = camera.single_mut()
+        && let Ok((mut camera, mut remainder)) = camera.single_mut()
     {
         let flag = |flag: ActorFlag| actor_animation::AnimatedActor::flag(actor, flag.wire_value());
         let horizontal = actor.is_gliding()
@@ -119,10 +120,15 @@ pub(super) fn present(
         };
         let alpha = partial_tick.map_or(1.0, |tick| tick.0);
         if let Some(mut pose) = spectated_player_pose(actor, alpha, eye_drop) {
+            let mut exact =
+                pose.translation.as_dvec3() + spectated_player_remainder(actor, alpha).as_dvec3();
             if settings.feel().camera_shake {
-                server.shake_offset().apply(&mut pose);
+                let shake = server.shake_offset();
+                exact += shake.translation.as_dvec3();
+                shake.apply(&mut pose);
             }
             *camera = pose;
+            *remainder = CameraPositionRemainder::new(exact, pose.translation);
             next = SpectatorCamera {
                 target: Some(target),
                 teleports: actor.status.teleports,

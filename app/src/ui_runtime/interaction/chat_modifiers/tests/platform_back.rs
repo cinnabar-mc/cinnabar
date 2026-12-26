@@ -40,9 +40,9 @@ fn harness() -> Harness {
     let mut h = Harness::new();
     h.app
         .add_message::<WindowEvent>()
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-        ));
+        )));
     h
 }
 

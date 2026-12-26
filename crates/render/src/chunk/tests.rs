@@ -15,7 +15,7 @@ use meshing::{ChunkMesh, PackedBiomeRecord};
 use render_model::TransparentSortMetricsSnapshot;
 use render_scene::{
     ChunkRenderQueue, ChunkTextureAssetIdentity, ChunkUploadPriority, RenderViewCohort,
-    TransparentSortMetrics, TransparentWitnessEvidence, chunk::build_presented_frame_ack,
+    TransparentSortMetrics, chunk::build_presented_frame_ack,
 };
 
 fn target_expectation(
@@ -26,7 +26,6 @@ fn target_expectation(
         cohort: RenderViewCohort::new(0, [65, 65], 16),
         source_cohort: Some(RenderViewCohort::new(0, [0, 0], 16)),
         target_columns: None,
-        target_keys: None,
         manifest: Arc::from(manifest.into_iter().collect::<Vec<_>>()),
         view_generation: 1,
         render_ready_at: now,
@@ -152,6 +151,7 @@ pub(in crate::chunk) fn retirement_test_allocation() -> ArenaAllocation {
         biome_capacity: 4,
         biome_record: None,
         gpu: GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key: SubChunkKey::new(0, 0, 0, 0),
             generation: 7,
@@ -201,8 +201,6 @@ mod liquid_draw_evidence;
 mod presentation;
 #[path = "presentation/command_tests.rs"]
 mod presentation_commands;
-#[path = "presentation/model_witness_tests.rs"]
-mod presentation_model_witness;
 #[path = "presentation/required_column_tests.rs"]
 mod presentation_required_columns;
 #[path = "transparent/tests.rs"]

@@ -492,25 +492,41 @@ fn blank_reserved_pages_share_one_layer_until_filled() {
 
 #[test]
 fn bucket_allocation_failure_keeps_unchanged_buckets_and_retries() {
-    let (device, queue) = noop_device();
-    let (base, resized) = resizable_catalogs();
-    let mut gpu = UiGpuTextures::default();
-    gpu.prepare(&base, &device, &queue, None, Duration::ZERO)
-        .unwrap();
-    let kept = gpu.buckets[0].as_ref().unwrap().texture.id();
-    {
-        let _failure =
-            crate::gpu_allocation::inject(|label, _| label == "bounded UI dimension bucket");
-        assert!(
-            matches!(gpu.prepare(&resized, &device, &queue, None, Duration::ZERO), Err(UiRenderRejectReason::TextureAllocationFailed { bytes }) if bytes > 0)
-        );
-        assert_eq!(gpu.buckets[0].as_ref().unwrap().texture.id(), kept);
-        assert!(gpu.page_resident(0));
-        assert!(gpu.buckets.iter().any(Option::is_none));
+    for failed in ["bounded UI dimension bucket", "UI bucket page format"] {
+        let (device, queue) = noop_device();
+        let (base, resized) = resizable_catalogs();
+        let mut gpu = UiGpuTextures::default();
+        gpu.prepare(&base, &device, &queue, None, Duration::ZERO)
+            .unwrap();
+        let kept = gpu.buckets[0].as_ref().unwrap().texture.id();
+        {
+            let _failure = crate::gpu_allocation::inject(move |label, _| label == failed);
+            assert!(
+                matches!(gpu.prepare(&resized, &device, &queue, None, Duration::ZERO), Err(UiRenderRejectReason::TextureAllocationFailed { bytes }) if bytes > 0),
+                "{failed}"
+            );
+            assert_eq!(gpu.buckets[0].as_ref().unwrap().texture.id(), kept);
+            assert!(gpu.page_resident(0));
+            assert!(gpu.buckets.iter().any(Option::is_none));
+        }
+        gpu.prepare(&resized, &device, &queue, None, TEXTURE_RETRY_DELAY)
+            .unwrap();
+        assert!(gpu.resident(&resized));
     }
-    gpu.prepare(&resized, &device, &queue, None, TEXTURE_RETRY_DELAY)
-        .unwrap();
-    assert!(gpu.resident(&resized));
+}
+
+/// A driver can lose the device behind the first menu. Creation then reports no error, so mapping
+/// the missing uniform must not panic before the app sees the loss.
+#[test]
+fn lost_device_leaves_buckets_missing_without_panicking() {
+    let (device, queue) = noop_device();
+    device.wgpu_device().destroy();
+    let mut gpu = UiGpuTextures::default();
+    assert!(matches!(
+        gpu.prepare(&catalog(0), &device, &queue, None, Duration::ZERO),
+        Err(UiRenderRejectReason::TextureAllocationFailed { bytes }) if bytes > 0
+    ));
+    assert!(gpu.buckets.iter().all(Option::is_none));
 }
 
 #[test]

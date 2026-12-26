@@ -101,7 +101,7 @@ fn with_packages<T>(read: impl FnOnce(&mut Jni<'_, '_>) -> T) -> jni::errors::Re
 }
 
 /// Runs `probe` with an attached environment and the application context.
-fn with_context<T>(
+pub(crate) fn with_context<T>(
     probe: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> jni::errors::Result<T>,
 ) -> jni::errors::Result<T> {
     if let Some((vm, context)) = CONTEXT.get() {

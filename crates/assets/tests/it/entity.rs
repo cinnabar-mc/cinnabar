@@ -5,6 +5,8 @@ use assets as item;
 mod animation_capacity;
 #[path = "entity/bind_pose.rs"]
 mod bind_pose;
+#[path = "entity/clip_schedules.rs"]
+mod clip_schedules;
 #[path = "entity/controller_blend.rs"]
 mod controller_blend;
 #[path = "entity/inherited_locators.rs"]

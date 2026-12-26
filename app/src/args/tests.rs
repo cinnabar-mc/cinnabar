@@ -36,12 +36,7 @@ fn defaults_are_stable() {
     assert!(!args.force_vsync);
     assert!(!args.no_vsync);
     assert_eq!(args.frame_cap, None);
-    assert!(!args.full_view_teleport_gate);
     assert!(!args.require_transparent_presentation);
-    assert_eq!(args.transparent_witness_request, None);
-    assert_eq!(args.model_witness_request, None);
-    assert_eq!(args.movement_evidence_target, None);
-    assert!(!args.movement_candidate_physics);
 }
 
 #[test]
@@ -65,13 +60,6 @@ fn parses_every_acceptance_flag() {
         "--auto-fly",
         "--no-vsync",
         "--require-transparent-presentation",
-        "--transparent-witness-request",
-        "run/transparent-witness-request.json",
-        "--model-witness-request",
-        "run/model-witness-request.json",
-        "--movement-evidence-target",
-        "Zeno",
-        "--movement-candidate-physics",
     ])
     .unwrap() else {
         panic!("expected run args")
@@ -86,50 +74,17 @@ fn parses_every_acceptance_flag() {
     assert!(args.auto_fly);
     assert!(args.no_vsync);
     assert_eq!(args.frame_cap, None);
-    assert!(!args.full_view_teleport_gate);
     assert!(args.require_transparent_presentation);
-    assert_eq!(
-        args.transparent_witness_request,
-        Some(PathBuf::from("run/transparent-witness-request.json"))
-    );
-    assert_eq!(
-        args.model_witness_request,
-        Some(PathBuf::from("run/model-witness-request.json"))
-    );
-    assert_eq!(
-        args.movement_evidence_target,
-        Some(super::EvidenceTarget::Zeno)
-    );
-    assert!(args.movement_candidate_physics);
 }
 
 #[test]
-fn parses_full_view_teleport_gate_and_frame_cap() {
-    let ParseOutcome::Run(args) =
-        ClientArgs::parse_from(["client", "--full-view-teleport-gate", "--frame-cap", "60"])
-            .unwrap()
+fn parses_frame_cap() {
+    let ParseOutcome::Run(args) = ClientArgs::parse_from(["client", "--frame-cap", "60"]).unwrap()
     else {
         panic!("expected run args")
     };
 
-    assert!(args.full_view_teleport_gate);
     assert_eq!(args.frame_cap, Some(60));
-}
-
-#[test]
-fn parses_model_witness_request_path() {
-    let ParseOutcome::Run(args) = ClientArgs::parse_from([
-        "client",
-        "--model-witness-request",
-        "run/model-witness-request.json",
-    ])
-    .unwrap() else {
-        panic!("expected run args")
-    };
-    assert_eq!(
-        args.model_witness_request,
-        Some(PathBuf::from("run/model-witness-request.json"))
-    );
 }
 
 #[test]
@@ -158,13 +113,7 @@ fn help_documents_all_acceptance_flags() {
         "--vsync",
         "--no-vsync",
         "--frame-cap",
-        "--full-view-teleport-gate",
         "--require-transparent-presentation",
-        "--transparent-witness-request",
-        "--model-witness-request",
-        "--movement-evidence-target",
-        "--movement-candidate-physics",
-        "--dev-debug-overlay",
     ] {
         assert!(HELP.contains(flag));
     }
@@ -177,11 +126,11 @@ fn render_mode_is_an_optional_validated_session_override() {
     };
     assert_eq!(args.render_mode, None);
     let ParseOutcome::Run(args) =
-        ClientArgs::parse_from(["client", "--render-mode", "Enhanced"]).unwrap()
+        ClientArgs::parse_from(["client", "--render-mode", "Vanilla"]).unwrap()
     else {
         panic!("expected run");
     };
-    assert_eq!(args.render_mode, Some(ui::RenderMode::Enhanced));
+    assert_eq!(args.render_mode, Some(ui::RenderMode::Vanilla));
     assert_eq!(
         ClientArgs::parse_from(["client", "--render-mode", "ultra"]),
         Err(ArgsError::InvalidRenderMode("ultra".to_owned()))
@@ -219,9 +168,9 @@ fn shader_pack_is_a_validated_session_override_of_the_shaderpack_mode() {
             "--shader-pack",
             "Dusk",
             "--render-mode",
-            "enhanced"
+            "vanilla"
         ]),
-        Err(ArgsError::ConflictingShaderPackRenderMode("enhanced"))
+        Err(ArgsError::ConflictingShaderPackRenderMode("vanilla"))
     );
     assert_eq!(
         ClientArgs::parse_from(["client", "--shader-pack", ""]),
@@ -362,39 +311,8 @@ fn malformed_arguments_are_rejected() {
         panic!("--gui-scale must parse into a run outcome");
     };
     assert_eq!(parsed.gui_scale, Some(3));
-    assert!(parsed.dev_debug_overlay);
-    let ParseOutcome::Run(parsed) =
-        ClientArgs::parse_from(["client", "--dev-debug-overlay"]).unwrap()
-    else {
-        panic!("--dev-debug-overlay must parse into a run outcome");
-    };
-    assert!(parsed.dev_debug_overlay);
     assert!(matches!(
         ClientArgs::parse_from(["client", "--unknown"]),
         Err(ArgsError::Unknown(_))
-    ));
-    assert!(matches!(
-        ClientArgs::parse_from([
-            "client",
-            "--acceptance-seconds",
-            "30",
-            "--movement-candidate-physics"
-        ]),
-        Err(ArgsError::MovementCandidateRequiresEvidence)
-    ));
-    assert!(matches!(
-        ClientArgs::parse_from([
-            "client",
-            "--acceptance-seconds",
-            "30",
-            "--movement-evidence-target",
-            "Lunar",
-            "--movement-candidate-physics"
-        ]),
-        Err(ArgsError::MovementEvidenceRequiresAttributableRun)
-    ));
-    assert!(matches!(
-        ClientArgs::parse_from(["client", "--movement-evidence-target", "Unknown"]),
-        Err(ArgsError::InvalidEvidenceTarget(_))
     ));
 }

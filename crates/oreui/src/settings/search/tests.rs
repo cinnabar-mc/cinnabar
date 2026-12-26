@@ -206,6 +206,20 @@ fn dynamic_resolution_is_found_by_name_alias_and_french_text() {
     }
 }
 
+/// Players looking for the former FSR Sharpness toggle reach the setting that replaced it.
+#[test]
+fn upscaling_is_found_by_name_choice_former_name_and_french_text() {
+    let row = (SettingPanel::VideoPerformance, SettingId::Upscaling);
+    let mut view = settings_view("accessibility_forced_index");
+    for query in ["upscaling", "fast", "fsr", "FSR Sharpness", "bilinear"] {
+        assert!(located(&mut view, query).contains(&row), "{query}");
+    }
+    assert!(std::sync::Arc::make_mut(&mut view.settings_options).set_language("fr_FR"));
+    for query in ["échelle", "rapide", "netteté"] {
+        assert!(located(&mut view, query).contains(&row), "{query}");
+    }
+}
+
 #[test]
 fn filters_intersect_the_query_and_offer_reset_only_for_edits() {
     let mut view = settings_view("video_forced_index");
@@ -481,7 +495,7 @@ fn compact_jump_keeps_the_switch_in_view_when_help_wraps() {
     let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
     let mut view = settings_view("video_forced_index");
     view.settings.video_tab = VideoTab::Performance;
-    let id = SettingId::RenderScaleSharpen;
+    let id = SettingId::DynamicResolution;
     view.settings.record_activation(
         MenuAction::SettingsLocate(SettingPanel::VideoPerformance, id),
         false,

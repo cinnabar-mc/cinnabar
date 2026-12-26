@@ -232,7 +232,9 @@ mod tests {
             })
             .insert_resource(NetworkHandle::<PackApplication>::disconnected())
             .insert_resource(FatalError::default());
-        app.init_resource::<client_state::ScreenFocus>();
+        app.init_resource::<client_state::ScreenFocus>()
+            .init_resource::<client_state::RuntimeSettings>()
+            .init_resource::<Time<Real>>();
         app.world_mut()
             .run_system_once(client_shell::menu::screen_focus::publish_screen_focus)
             .unwrap();
@@ -314,7 +316,7 @@ mod tests {
                 2,
                 "Tester".into(),
             ))
-            .insert_resource(UiPresentationResource(presentation))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
             .insert_resource(SemanticInputSnapshot::default())
             .insert_resource(AccumulatedMouseScroll {
                 delta: Vec2::new(0.0, -1.0),
@@ -322,7 +324,9 @@ mod tests {
             })
             .insert_resource(NetworkHandle::<PackApplication>::disconnected())
             .insert_resource(FatalError::default());
-        app.init_resource::<client_state::ScreenFocus>();
+        app.init_resource::<client_state::ScreenFocus>()
+            .init_resource::<client_state::RuntimeSettings>()
+            .init_resource::<Time<Real>>();
         app.world_mut()
             .run_system_once(client_shell::menu::screen_focus::publish_screen_focus)
             .unwrap();
@@ -341,7 +345,7 @@ mod tests {
             .world_mut()
             .remove_resource::<UiPresentationResource>()
             .unwrap();
-        (slot, presentation.0)
+        (slot, *presentation.0)
     }
 
     /// A client part's modal screen is a screen like any other: while it is open the wheel and

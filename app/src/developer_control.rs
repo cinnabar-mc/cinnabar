@@ -125,6 +125,17 @@ fn configure_dispatch(app: &mut App, server: ControlServer) {
 fn dispatch(world: &mut World) {
     let pending = world.resource::<Control>().server.drain().collect();
     dispatch_pending(world, pending);
+    trust_local_server(world);
+}
+
+/// Accepts a server on this machine as the renderer-free client does, so a scripted join of a
+/// local server never waits on the trust question.
+fn trust_local_server(world: &mut World) {
+    if let Some(mut menu) = world.get_resource_mut::<client_shell::menu::MenuRuntime>()
+        && menu.asks_to_trust_local_server()
+    {
+        menu.answer_server_trust(true);
+    }
 }
 
 fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
@@ -136,6 +147,7 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
             } => connect(world, address, auth_cache),
             Command::Disconnect => disconnect(world),
             Command::Input(command) => input::apply(world, &command),
+            Command::LookAt(command) => input::look_at(world, &command),
             Command::ImportSkin { path } => {
                 if let Some(mut menu) = world.get_resource_mut::<client_shell::menu::MenuRuntime>()
                 {

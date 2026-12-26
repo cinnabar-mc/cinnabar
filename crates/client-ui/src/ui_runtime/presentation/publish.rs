@@ -1,5 +1,7 @@
 use {super::*, ui::IconRef};
 
+use crate::ui_runtime::screen_state::{BOOK_CELLS, GRID_COLUMNS};
+
 pub mod commit;
 pub mod item_icons;
 pub mod reuse;
@@ -78,7 +80,7 @@ pub fn capture_hud_frame(
     };
     let projections = inventory_cache.capture(player_runtime, &items, &icon_frames);
     presentation.hud.inventory_cache = Some(inventory_cache);
-    let mut window_icons = container::ghost_icons(presentation, runtime.inventory_open());
+    let mut window_icons = container::retained_icons(presentation);
     window_icons.ui = projections
         .decorations
         .as_ref()
@@ -249,8 +251,8 @@ pub fn hovered_stack(
             }
             Hit::CraftOutput => (ledger.created_output_stack(), None),
             Hit::CreativeGrid(index) => {
-                let position = runtime.screen_state().creative_row * super::screens::GRID_COLUMNS
-                    + usize::from(index);
+                let position =
+                    runtime.screen_state().creative_row * GRID_COLUMNS + usize::from(index);
                 let entries = crate::ui_runtime::inventory_actions::visible_creative_entries(
                     player_runtime,
                     runtime,
@@ -258,8 +260,7 @@ pub fn hovered_stack(
                 (entries.get(position).map(|item| &item.stack), None)
             }
             Hit::Widget(ui_screens::container_actions::Widget::BookRecipe(index)) => {
-                let skip = runtime.screen_state().book_page * super::screens::BOOK_CELLS
-                    + usize::from(index);
+                let skip = runtime.screen_state().book_page * BOOK_CELLS + usize::from(index);
                 return runtime
                     .book_recipes(player_runtime, skip, 1)
                     .first()

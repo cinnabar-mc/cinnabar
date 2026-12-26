@@ -24,13 +24,12 @@ impl PipelineWarmupReadiness {
 pub struct SampleCountRequest {
     pub samples: bevy::render::view::Msaa,
     pub hdr: bool,
-    pub enhanced: bool,
 }
 
 impl SampleCountRequest {
     /// Returns the requested count only for a view with the matching rendering configuration.
-    pub fn for_view(self, hdr: bool, enhanced: bool) -> Option<bevy::render::view::Msaa> {
-        (self.hdr == hdr && self.enhanced == enhanced).then_some(self.samples)
+    pub fn for_view(self, hdr: bool) -> Option<bevy::render::view::Msaa> {
+        (self.hdr == hdr).then_some(self.samples)
     }
 }
 

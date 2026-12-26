@@ -29,7 +29,7 @@ impl LocalPhysicsController {
                 }
                 let mut eye = sample.position;
                 eye[1] += frame.eye_offset.height(1.0) - PLAYER_NETWORK_OFFSET;
-                Some((sample.tick, eye, sample.camera_orientation))
+                Some((sample.tick, eye, sample.live_camera_orientation()))
             })
     }
 }

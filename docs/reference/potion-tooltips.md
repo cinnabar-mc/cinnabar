@@ -26,7 +26,7 @@ follow the Minecraft wiki's Bedrock potion tables: Regeneration II and Poison II
 last 450 ticks (0:22), Decay grants Wither II for 0:40, and Turtle Master II
 grants Slowness VI and Resistance IV.
 
-The following are provisional and remain incomplete in `plan.md`:
+The following are provisional and remain incomplete in [the gameplay ledger](../evidence/gates/gameplay.toml):
 
 - Lingering effect durations are divided by four, as the cloud applies them, without native tooltip evidence.
 - Base potions show no `No Effects` line.

@@ -20,7 +20,7 @@ const DARK_EDGE_ALPHA: f32 = 0.9;
 /// Edge alpha up to which nothing draws.
 const HIDDEN_EDGE_ALPHA: f64 = 0.02;
 
-/// Corners of the control, then the clear ring inside it, in the control's unit square.
+/// Corners of the window, then the clear ring inside it, in the window's unit square.
 const POINTS: [[f32; 2]; 12] = [
     [0.0, 0.0],
     [0.0, 1.0],
@@ -75,7 +75,7 @@ impl VignetteLight {
     }
 }
 
-/// Alpha at the control's corners for `light`.
+/// Alpha at the window's corners for `light`.
 fn edge_alpha(light: f32) -> f32 {
     ((1.0 - light) * DARK_EDGE_ALPHA).clamp(0.0, 1.0)
 }
@@ -94,18 +94,14 @@ fn opacity_override(data: &BTreeMap<String, Value>) -> Option<f32> {
         .map(|value| value.as_f64().unwrap_or(0.0) as f32)
 }
 
-/// Draws the vignette over `dest`. Like the crosshair, it ignores the HUD's opacity.
-pub(super) fn paint(
-    canvas: &mut Canvas<'_>,
-    light: f32,
-    data: &BTreeMap<String, Value>,
-    dest: [f32; 4],
-) {
+/// Draws the vignette over the whole window, wherever its control lies. Like the crosshair, it
+/// ignores the HUD's opacity.
+pub(super) fn paint(canvas: &mut Canvas<'_>, light: f32, data: &BTreeMap<String, Value>) {
     let light = opacity_override(data).unwrap_or(light);
     if let Some(alpha) = drawn_alpha(light)
         && let Ok(mesh) = mesh(canvas.solid_page(), alpha)
     {
-        let _ = canvas.push(UiVisual::Mesh(Arc::new(mesh)), dest);
+        let _ = canvas.push_over_window(UiVisual::Mesh(Arc::new(mesh)));
     }
 }
 
@@ -198,7 +194,7 @@ mod tests {
         assert_eq!(drawn_alpha(2.0), None);
     }
 
-    /// The mesh fills the control outside the ring once, with one winding and no overlap.
+    /// The mesh fills the window outside the ring once, with one winding and no overlap.
     #[test]
     fn mesh_darkens_the_corners_and_clears_the_ring() {
         let mesh = mesh(3, 200).unwrap();

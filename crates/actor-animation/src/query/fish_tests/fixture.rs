@@ -122,6 +122,7 @@ pub(super) fn assets(identifier: &str) -> Arc<RuntimeEntityAssets> {
             scale_expressions: None,
             held_item_scale: None,
             hide_held_items: None,
+            offscreen: Default::default(),
         }]
         .into_boxed_slice(),
         rig_geometries: [None, Some(0)]
@@ -138,6 +139,7 @@ pub(super) fn assets(identifier: &str) -> Arc<RuntimeEntityAssets> {
             .collect::<Vec<_>>()
             .into_boxed_slice(),
         rig_animations: Box::new([]),
+        clip_schedules: Box::new([]),
         rig_controllers: Box::new([]),
         item_visuals: Box::new([]),
         item_visual_aliases: Box::new([]),

@@ -22,7 +22,6 @@ use super::{
     world::{WorldError, failed},
 };
 
-const LEGACY_SOURCE_ARCHIVE: &str = "source.zip";
 /// Adds write, SIMD and regular barriers for the server's x86 memory ordering.
 const STRONG_MEMORY: &str = "3";
 /// The translator's reusable code cache, beside the versioned guest-library folders.
@@ -318,8 +317,6 @@ impl Translation {
             pin.verify_library(&bytes)?;
             publish(&library, &bytes, cancel)?;
         }
-        // Older installs kept the whole source archive. Drop it only after the library is valid.
-        let _ = fs::remove_file(directory.join(LEGACY_SOURCE_ARCHIVE));
         provisioner.set_op(None, None, 0, 0);
         Ok(())
     }

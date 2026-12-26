@@ -81,6 +81,8 @@ pub(super) struct WindowControls {
     pub personal: WindowControl,
     pub storage: WindowControl,
     pub personal_target: u64,
+    pub mount_target: Option<i64>, // the ridden actor whose own window answers the open
+    pub open_cancelled: bool,      // the player closed an open the server may still answer
 }
 
 impl WindowControls {
@@ -98,6 +100,13 @@ impl WindowControls {
             ControlKind::Personal => &mut self.personal,
             ControlKind::Storage => &mut self.storage,
         }
+    }
+
+    /// Whether an open request awaits the server's window.
+    pub fn open_sent(&self) -> bool {
+        self.personal
+            .sent
+            .is_some_and(|sent| matches!(sent.request, ControlRequest::Open { .. }))
     }
 
     /// Transfers a closing window to its transport slot, leaving room for a replacement.

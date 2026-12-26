@@ -20,6 +20,7 @@ fn dragon_query_and_engine_history_read_the_actor_dragon_state() {
         life_tick: 1,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
     };

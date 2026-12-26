@@ -24,12 +24,12 @@ func TestInstalledModPackage(t *testing.T) {
 		t.Skip("missing fixture: SDK-built .cmod installation")
 	}
 	checkInstalledRegistry(t, dir)
-	socket, err := net.ListenPacket("udp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := socket.LocalAddr().String()
-	if err := socket.Close(); err != nil {
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer

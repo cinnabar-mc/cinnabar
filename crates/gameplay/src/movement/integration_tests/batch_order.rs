@@ -33,7 +33,11 @@ fn a_nearly_matching_correction_confirms_after_its_batch_rewound() {
         let sent = physics.sample_at(102).unwrap().position;
         let corrected = [sent[0] + 0.001, sent[1], sent[2]];
         correct(&mut ticker, &mut physics, corrected, 102);
-        assert_eq!(physics.state().unwrap().position.x, 0.0, "rewound {rewound}");
+        assert_eq!(
+            physics.state().unwrap().position.x,
+            0.0,
+            "rewound {rewound}"
+        );
     }
 }
 

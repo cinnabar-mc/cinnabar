@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
-use ui_engine::atlas::{IMAGE_EXTENSIONS, preread::PrereadTextures};
+use ui_engine::atlas::{
+    IMAGE_EXTENSIONS,
+    preread::{PrereadTextures, draws_nothing},
+};
 
 mod prepared_settings;
 pub use prepared_settings::PreparedScreenSettings;
@@ -14,12 +17,12 @@ pub use prepared_settings::PreparedScreenSettings;
 #[derive(Clone, Debug, Default)]
 pub struct ServerUiPack {
     pub ui_layers: Vec<Vec<(String, Vec<u8>)>>,
-    /// Parsed title resources in ascending pack priority, prepared by the reload worker.
-    pub splashes: Arc<[ui_screens::menu_renderers::splashes::SplashSource]>,
     /// Winning texture files read up front (fixture packs).
     pub textures: Vec<(String, Vec<u8>)>,
     /// Item glint pixels decoded on the pack worker, independent of item icon pages.
     pub item_glint: Option<Arc<render_model::UiTexturePage>>,
+    /// Effects whose HUD icon the packs make fully transparent, by effect ID.
+    pub blank_effect_icons: std::collections::BTreeSet<i32>,
     /// The session's pack stack, which texture files read from on first draw.
     pub view: Option<resource_pack::LayeredPackView>,
     pub catalog: Option<Arc<json_ui::Catalog>>,
@@ -42,6 +45,11 @@ impl ServerUiPack {
             .any(|extension| path.ends_with(extension))
     }
 
+    /// Whether the image the packs declare for `key`, without its extension, has no visible pixel.
+    pub fn image_draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
+        draws_nothing(view, key)
+    }
+
     /// Resolves pack definitions on the reload worker against the immutable carrier catalog.
     pub fn prepare_catalog(&self, base: &json_ui::Catalog) -> Arc<Self> {
         let mut prepared = self.clone();
@@ -52,7 +60,7 @@ impl ServerUiPack {
                 .layer(base, &self.ui_layers)
         };
         let catalog = Arc::new(layered.pack);
-        // HUD art and screen policies each read only the finished catalog.
+        // HUD art, server forms and screen policies each read only the finished catalog.
         let textures = || {
             let _zone = tracing::info_span!("ui.prepare.hud_textures").entered();
             let textures = super::hud::prepare(&catalog);
@@ -63,14 +71,20 @@ impl ServerUiPack {
                 );
             }
         };
+        let forms = || {
+            let _zone = tracing::info_span!("ui.prepare.forms").entered();
+            let context = super::screen_registry::registry().context().clone();
+            let templates = json_ui::FormTemplates::prepare(&catalog, &context);
+            ui_engine::prepared::keep_forms(&catalog, context, templates);
+        };
         let settings = || {
             let _zone = tracing::info_span!("ui.prepare.screen_settings").entered();
             PreparedScreenSettings::new(catalog.clone(), ui_screens::menu_screens::retail_context())
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let ((), settings) = rayon::join(textures, settings);
+        let (((), ()), settings) = rayon::join(|| rayon::join(textures, forms), settings);
         #[cfg(target_arch = "wasm32")]
-        let ((), settings) = (textures(), settings());
+        let (((), ()), settings) = ((textures(), forms()), settings());
         prepared.screen_settings = Some(Arc::new(settings));
         prepared.catalog = Some(catalog);
         prepared.builtin_screen_catalog = layered.builtin_screens.map(Arc::new);
@@ -78,9 +92,7 @@ impl ServerUiPack {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.ui_layers.iter().all(Vec::is_empty)
-            && self.textures.is_empty()
-            && self.splashes.is_empty()
+        self.ui_layers.iter().all(Vec::is_empty) && self.textures.is_empty()
     }
 }
 

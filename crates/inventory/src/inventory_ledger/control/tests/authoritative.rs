@@ -1,4 +1,5 @@
 use super::*;
+use crate::inventory_ledger::PERSONAL_INVENTORY_WINDOW_TYPE;
 
 /// Builds an actor container command with the server's persistent actor identity.
 fn actor_open(actor: i64, window_id: i32) -> InventoryEvent {
@@ -61,6 +62,54 @@ fn server_actor_open_is_authoritative_after_cancellation_and_without_a_request()
         assert!(ledger.pending_batch().unwrap().is_none());
         ledger.poll_timeout(INVENTORY_REQUEST_TIMEOUT_MILLIS);
         assert!(ledger.pending_batch().unwrap().is_none());
+    }
+}
+
+/// A window that answers an open the player already closed is closed on the server, not shown.
+#[test]
+fn a_personal_reply_after_local_cancellation_is_closed() {
+    for expired in [false, true] {
+        let mut ledger = ledger_with_slot_zero();
+        assert!(ledger.request_personal_open(42));
+        assert!(ledger.mark_transport_enqueued(0));
+        ledger.request_personal_close();
+        if expired {
+            ledger.poll_timeout(INVENTORY_REQUEST_TIMEOUT_MILLIS);
+        }
+
+        ledger.apply(&InventoryEvent::Open(personal_open(7)));
+        assert!(!ledger.personal_inventory_desired_open());
+        assert_eq!(
+            ledger.pending_batch().unwrap().unwrap().0,
+            protocol::container_close_packet(7).unwrap()
+        );
+        assert!(ledger.mark_transport_enqueued(INVENTORY_REQUEST_TIMEOUT_MILLIS + 1));
+        acknowledge_close(&mut ledger, 7, PERSONAL_INVENTORY_WINDOW_TYPE);
+        assert!(ledger.pending_batch().unwrap().is_none());
+
+        assert!(ledger.request_personal_open(42));
+        assert!(ledger.mark_transport_enqueued(INVENTORY_REQUEST_TIMEOUT_MILLIS + 2));
+        ledger.apply(&InventoryEvent::Open(personal_open(7)));
+        assert!(ledger.personal_inventory_desired_open());
+        assert!(ledger.begin_click(0).is_ok());
+    }
+}
+
+/// A cancelled mount open closes the ridden actor's window; another actor's window still opens.
+#[test]
+fn a_mount_reply_after_local_cancellation_is_closed() {
+    for (actor, shown) in [(-91, false), (-92, true)] {
+        let mut ledger = ledger_with_slot_zero();
+        assert!(ledger.request_mount_open(900, -91));
+        assert!(ledger.mark_transport_enqueued(0));
+        ledger.request_personal_close();
+        ledger.apply(&actor_open(actor, 7));
+        assert_eq!(ledger.storage_inventory_desired_open(), shown);
+        assert_eq!(ledger.window_actor(), shown.then_some(actor));
+        assert_eq!(
+            ledger.pending_batch().unwrap().map(|(packet, _)| packet),
+            (!shown).then(|| protocol::container_close_packet(7).unwrap())
+        );
     }
 }
 

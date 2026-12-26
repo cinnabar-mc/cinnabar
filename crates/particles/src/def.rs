@@ -2,15 +2,10 @@
 
 use serde_json::Value;
 
-use super::molang::{Interner, Program, variable_key};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Material {
-    Alpha,
-    Blend,
-    Opaque,
-    Add,
-}
+use super::{
+    material::{Material, ParticleMaterials},
+    molang::{Interner, Program, variable_key},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextureSource {
@@ -244,19 +239,26 @@ pub struct EffectDef {
 }
 
 /// Parses one `particle_effect` document; `None` when it lacks the required structure.
-#[must_use]
+#[cfg(test)]
 pub fn parse_effect(bytes: &[u8]) -> Option<EffectDef> {
+    parse_effect_with(bytes, &ParticleMaterials::default())
+}
+
+/// Parses one `particle_effect` document, reading its material from `materials`; `None` when it
+/// lacks the required structure.
+#[must_use]
+pub fn parse_effect_with(bytes: &[u8], materials: &ParticleMaterials) -> Option<EffectDef> {
     let root: Value = pack_json::parse_jsonc(bytes).ok()?;
     let effect = root.get("particle_effect")?;
     let description = effect.get("description")?;
     let identifier = description.get("identifier")?.as_str()?;
     let render = description.get("basic_render_parameters")?;
-    let material = match render.get("material").and_then(Value::as_str) {
-        Some(name) if name.contains("blend") => Material::Blend,
-        Some(name) if name.contains("opaque") => Material::Opaque,
-        Some(name) if name.contains("add") => Material::Add,
-        _ => Material::Alpha,
-    };
+    let material = materials.resolve(
+        render
+            .get("material")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
     let texture = match render.get("texture").and_then(Value::as_str)? {
         "atlas.terrain" => TextureSource::Terrain,
         "atlas.items" => TextureSource::Items,

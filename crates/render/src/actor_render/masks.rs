@@ -334,8 +334,7 @@ pub(crate) fn install_graph(world: &mut World) {
                     .in_set(MaskLabel)
                     .after(Core3dSystems::PostProcess)
                     .before(crate::mod_render::ModPassLabel)
-                    .before(crate::ui_render::UiOverlayLabel)
-                    .before(crate::ui_render::overlay::UiOverlayPostLabel),
+                    .before(crate::ui_render::UiOverlayLabel),
             );
         })
         .is_ok()
@@ -558,8 +557,7 @@ pub(crate) fn prepare(
             for span in spans.into_iter().flatten() {
                 let actor = ActorPipelineKey {
                     msaa: *msaa,
-                    hdr: false,
-                    enhanced: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     material: span.material,
                     raster: span.raster,
                 };
@@ -750,7 +748,7 @@ fn draw(
                     pass.set_bind_group(0, frame, &[offset.offset]);
                     pass.set_bind_group(2, artwork, &[]);
                     pass.set_bind_group(3, mask, &[]);
-                    pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+                    gpu.draw_model(&mut pass, span);
                 }
             }
         }

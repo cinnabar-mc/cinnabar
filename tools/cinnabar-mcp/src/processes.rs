@@ -3,7 +3,7 @@
 use std::{
     fs::File,
     io::{BufRead, BufReader, Write},
-    net::{Ipv4Addr, UdpSocket},
+    net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc,
@@ -154,7 +154,7 @@ impl LocalServer {
             ));
         }
         std::fs::create_dir_all(world).map_err(|error| error.to_string())?;
-        let address = format!("127.0.0.1:{}", free_udp_port()?);
+        let address = format!("127.0.0.1:{}", free_tcp_port()?);
         let mut log_file = File::create(&log).map_err(|error| error.to_string())?;
         let mut child = Command::new(binary)
             .arg("-dir")
@@ -223,10 +223,10 @@ fn wait_or_kill(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// RakNet listens on UDP; borrow a port the OS just proved free.
-fn free_udp_port() -> Result<u16, String> {
-    UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|socket| socket.local_addr())
+/// The server signals over TCP; borrow a port the OS just proved free.
+fn free_tcp_port() -> Result<u16, String> {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .and_then(|listener| listener.local_addr())
         .map(|address| address.port())
-        .map_err(|error| format!("no free loopback UDP port: {error}"))
+        .map_err(|error| format!("no free loopback TCP port: {error}"))
 }

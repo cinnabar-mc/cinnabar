@@ -87,16 +87,7 @@ impl Samples<'_, '_> {
     fn liquid(&mut self, block: [i32; 3]) -> Result<Option<LiquidCell>, WorldQueryError> {
         self.record(block);
         let mut section = super::section::SectionCache::default();
-        let layers = self.world.layers_at(block, &mut section)?;
-        // Vanilla's liquid lookup: extra layer unless it is air, then primary.
-        let runtime_id = layers
-            .get(1)
-            .filter(|id| *id != self.world.registry.air_runtime_id)
-            .unwrap_or_else(|| {
-                layers
-                    .get(0)
-                    .expect("validated palette storage resolves every local coordinate")
-            });
+        let runtime_id = self.world.layers_at(block, &mut section)?.liquid();
         let physics = self
             .world
             .registry

@@ -3,7 +3,7 @@
 use semantic_input::{ActionPhase, MovementButtons};
 
 /// Requests and server control updates retained through fixed ticks, replay and send retries.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TickInput {
     pub movement_buttons: MovementButtons,
     pub jump: ActionPhase,
@@ -30,9 +30,57 @@ pub struct TickInput {
     pub server_pose_flags: Option<super::PoseFlags>,
     /// Riptide spin this tick started with, after server flag writes.
     pub server_spinning: Option<bool>,
+    /// Set on a tick without terrain, whose device moves on while its controls are held.
+    pub terrain_wait: Option<TerrainWaitInput>,
+}
+
+/// Held controls and live device state that a tick without terrain cannot read from its sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TerrainWaitInput {
+    /// Held jump and slow flight controls, whose raw buttons stay live.
+    jump: bool,
+    ascend: bool,
+    descend: bool,
+    /// Live pitch and yaw, which aim follows while the body keeps its own.
+    pub(super) facing: [f32; 2],
+    /// Live camera direction, which aim assist follows.
+    pub(super) camera_orientation: [f32; 3],
+    /// Live analogue stick, which the raw move vector follows.
+    pub(super) analogue_move_vector: [f32; 2],
 }
 
 impl TickInput {
+    /// This tick's controls over the raw buttons, `facing`, camera and analogue stick that
+    /// `live` observed without terrain.
+    pub(super) fn held_through_terrain_wait(
+        self,
+        live: Self,
+        facing: [f32; 2],
+        camera_orientation: [f32; 3],
+        analogue_move_vector: [f32; 2],
+    ) -> Self {
+        Self {
+            jump: live.jump,
+            sneak: live.sneak,
+            fly_up_slow: live.fly_up_slow,
+            fly_down_slow: live.fly_down_slow,
+            server_sprinting: None,
+            server_sneaking: None,
+            server_mode: None,
+            server_pose_flags: None,
+            server_spinning: None,
+            terrain_wait: Some(TerrainWaitInput {
+                jump: self.jump_down(),
+                ascend: self.ascend_slow_down(),
+                descend: self.descend_slow_down(),
+                facing,
+                camera_orientation,
+                analogue_move_vector,
+            }),
+            ..self
+        }
+    }
+
     /// The held forward key, already masked by movement locks.
     pub(super) fn forward_down(&self) -> bool {
         self.movement_buttons.forward
@@ -40,17 +88,26 @@ impl TickInput {
 
     /// The held jump control, which a jump lock masks.
     pub(super) fn jump_down(&self) -> bool {
-        self.jump.held && !self.locks.blocks(protocol::ClientInputLock::Jump)
+        self.terrain_wait.map_or(
+            self.jump.held && !self.locks.blocks(protocol::ClientInputLock::Jump),
+            |held| held.jump,
+        )
     }
 
     /// The held slow-ascend control, which a jump lock masks.
     pub(super) fn ascend_slow_down(&self) -> bool {
-        self.fly_up_slow.held && !self.locks.blocks(protocol::ClientInputLock::Jump)
+        self.terrain_wait.map_or(
+            self.fly_up_slow.held && !self.locks.blocks(protocol::ClientInputLock::Jump),
+            |held| held.ascend,
+        )
     }
 
     /// The held slow-descend control, which a sneak lock masks.
     pub(super) fn descend_slow_down(&self) -> bool {
-        self.fly_down_slow.held && !self.locks.blocks(protocol::ClientInputLock::Sneak)
+        self.terrain_wait.map_or(
+            self.fly_down_slow.held && !self.locks.blocks(protocol::ClientInputLock::Sneak),
+            |held| held.descend,
+        )
     }
 }
 

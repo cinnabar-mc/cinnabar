@@ -1,5 +1,10 @@
+use crate::world_projection::projection_eye;
 use bevy::prelude::*;
 use render_scene::CameraMotionBlur;
+
+/// Blocks an eye may move in a frame and still count as standing. It is too little to see, but more
+/// than the error of recovering the eye from two projections, such as those of a changing zoom.
+const STANDING_EYE_BLOCKS: f32 = 1.0e-5;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -71,6 +76,14 @@ impl CameraHistory {
             && settings.samples >= 3
     }
 
+    /// Whether the camera turned or its exact eye moved, even if the 32-bit pose stands still.
+    fn moved(&self, current: Self) -> bool {
+        self.world_from_view != current.world_from_view
+            || projection_eye(self.clip_from_view)
+                .zip(projection_eye(current.clip_from_view))
+                .is_some_and(|(old, new)| !new.abs_diff_eq(old, STANDING_EYE_BLOCKS))
+    }
+
     /// Object movement can require exposure even when the camera itself stays still.
     pub(super) fn advance_with_actor_motion(
         &mut self,
@@ -78,8 +91,7 @@ impl CameraHistory {
         settings: CameraMotionBlur,
         actor_moved: bool,
     ) -> ExposureUniform {
-        let admitted = self.continuous(current, settings)
-            && (actor_moved || self.world_from_view != current.world_from_view);
+        let admitted = self.continuous(current, settings) && (actor_moved || self.moved(current));
         let old = std::mem::replace(self, current);
         let translation = current.world_from_view.w_axis - old.world_from_view.w_axis;
         // Subtract camera origins before transforming to avoid distant-world cancellation.
@@ -113,13 +125,16 @@ pub(crate) struct ActorProjection(glam::DMat4);
 
 impl ActorProjection {
     /// Projects an actor root without doing another camera inverse for each instance.
-    pub fn clip_from_actor(&self, rows: [[f32; 4]; 3]) -> Mat4 {
-        let actor = Mat4::from_cols_array_2d(&[
+    /// `remainder` is what 32-bit rounding took from the root's position.
+    pub fn clip_from_actor(&self, rows: [[f32; 4]; 3], remainder: [f32; 3]) -> Mat4 {
+        let mut actor = Mat4::from_cols_array_2d(&[
             [rows[0][0], rows[1][0], rows[2][0], 0.0],
             [rows[0][1], rows[1][1], rows[2][1], 0.0],
             [rows[0][2], rows[1][2], rows[2][2], 0.0],
             [rows[0][3], rows[1][3], rows[2][3], 1.0],
-        ]);
-        (self.0 * actor.as_dmat4()).as_mat4()
+        ])
+        .as_dmat4();
+        actor.w_axis += Vec3::from_array(remainder).extend(0.0).as_dvec4();
+        (self.0 * actor).as_mat4()
     }
 }

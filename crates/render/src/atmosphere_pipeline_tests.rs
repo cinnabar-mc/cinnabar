@@ -11,7 +11,7 @@ fn atmosphere_pipeline_specializes_msaa_and_keeps_reversed_z_without_depth_write
         &pipeline.bind_group_layout,
     );
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             for (stars, skybox) in [(false, false), (true, false), (false, true)] {
                 let id = pipeline
                     .variants
@@ -19,7 +19,7 @@ fn atmosphere_pipeline_specializes_msaa_and_keeps_reversed_z_without_depth_write
                         &cache,
                         AtmospherePipelineKey {
                             msaa,
-                            hdr,
+                            format,
                             stars,
                             skybox,
                             opaque_alpha: false,
@@ -54,14 +54,7 @@ fn atmosphere_pipeline_specializes_msaa_and_keeps_reversed_z_without_depth_write
                     colour.write_mask,
                     ColorWrites::RED | ColorWrites::GREEN | ColorWrites::BLUE
                 );
-                assert_eq!(
-                    colour.format,
-                    if hdr {
-                        render_scene::SCENE_HDR_FORMAT
-                    } else {
-                        render_scene::SCENE_COLOR_FORMAT
-                    }
-                );
+                assert_eq!(colour.format, format);
             }
         }
     }

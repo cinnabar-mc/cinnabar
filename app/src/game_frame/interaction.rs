@@ -1,6 +1,4 @@
 //! Orders frame-time presses and tick-bound interaction payloads in the session FIFO.
-#[cfg(feature = "acceptance")]
-use crate::runtime::movement_evidence::emit_movement_evidence;
 use crate::{
     runtime::telemetry::send_player_auth_inputs, ui_runtime::outbound::flush_inventory_network,
 };
@@ -37,9 +35,6 @@ pub(crate) fn configure(app: &mut App) {
         Update,
         (
             flush_inventory_network,
-            #[cfg(feature = "acceptance")]
-            emit_movement_evidence,
-            #[cfg(not(feature = "acceptance"))]
             crate::runtime::telemetry::discard_completed_movement_evidence,
             crate::melee::prepare_melee,
             crate::melee::produce_attacks,

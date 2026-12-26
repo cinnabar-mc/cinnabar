@@ -38,13 +38,13 @@ fn render_backpressure_retry_preserves_change_order_for_eventual_delivery() {
     let blocked = stream.pop_mesh_change().unwrap();
     stream.retry_mesh_change_front(blocked).unwrap();
 
-    let stages = stream.publication_snapshot(ChunkKey::new(0, 0, 0)).stages;
+    let stages = stream.stats.publication_stages;
     assert_eq!(stages.mesh_changes_queued, 3);
     assert_eq!(stages.mesh_changes_dequeued, 1);
-    assert_eq!(stages.mesh_changes_pending, 2);
+    assert_eq!(stream.mesh.mesh_changes.len(), 2);
     assert_eq!(
         stages.mesh_changes_queued - stages.mesh_changes_dequeued,
-        stages.mesh_changes_pending as u64,
+        stream.mesh.mesh_changes.len() as u64,
         "retry must preserve the cumulative queue accounting invariant"
     );
 

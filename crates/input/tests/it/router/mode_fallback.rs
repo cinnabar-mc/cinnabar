@@ -186,3 +186,106 @@ fn gamepad_cannot_be_selected_as_manual_preference() {
     assert!(!router.set_preferred_input_mode(Some(InputMode::GamePad)));
     assert_eq!(router.preferred_input_mode(), Some(InputMode::Touch));
 }
+
+#[test]
+fn lifting_the_last_finger_keeps_touch_until_physical_input() {
+    let keyboard = DeviceFrame {
+        keyboard_mouse: Some(KeyboardMouseFrame {
+            activity_sequence: 1,
+            ..Default::default()
+        }),
+        ..DeviceFrame::default()
+    };
+    let gamepad = DeviceFrame {
+        controllers: vec![ControllerFrame {
+            activity_sequence: 1,
+            ..Default::default()
+        }],
+        ..DeviceFrame::default()
+    };
+    for mut devices in [keyboard, gamepad] {
+        let mut router = SemanticInputRouter::default();
+        router
+            .route(DeviceFrame {
+                touches: attack_touch(1, 2, false).touches,
+                ..devices.clone()
+            })
+            .unwrap();
+        assert_eq!(router.finalize().unwrap().input_mode, InputMode::Touch);
+
+        for context in [
+            InputContext::Gameplay,
+            InputContext::UiFocused,
+            InputContext::Gameplay,
+        ] {
+            router.set_context(context);
+            router.route(devices.clone()).unwrap();
+            assert_eq!(router.finalize().unwrap().input_mode, InputMode::Touch);
+        }
+        let expected = if let Some(keyboard) = devices.keyboard_mouse.as_mut() {
+            keyboard.activity_sequence = 3;
+            keyboard.mouse_motion = [1.0, 0.0];
+            InputMode::KeyboardMouse
+        } else {
+            devices.controllers[0].activity_sequence = 3;
+            devices.controllers[0].buttons.push(0);
+            InputMode::GamePad
+        };
+        router.route(devices).unwrap();
+        assert_eq!(router.finalize().unwrap().input_mode, expected);
+    }
+}
+
+/// A held controller cannot take back a gameplay touch between contacts.
+#[test]
+fn detected_mode_keeps_the_touch_hud_and_held_actions_in_sync() {
+    let mut router = SemanticInputRouter::default();
+    let mut frame = DeviceFrame {
+        controllers: vec![ControllerFrame {
+            device_id: 1,
+            activity_sequence: 1,
+            buttons: vec![0],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    router.route(frame.clone()).unwrap();
+    let pad = router.finalize().unwrap();
+    assert_eq!(pad.input_mode, InputMode::GamePad);
+    assert!(pad.phases[Action::Jump as usize].held);
+
+    frame.detected_mode = Some(InputMode::Touch);
+    router.route(frame.clone()).unwrap();
+    let touch = router.finalize().unwrap();
+    assert_eq!(touch.input_mode, InputMode::Touch);
+    assert!(touch.phases[Action::Jump as usize].released);
+    router.route(frame).unwrap();
+    let idle = router.finalize().unwrap();
+    assert_eq!(idle.input_mode, InputMode::Touch);
+    assert_eq!(idle.phases[Action::Jump as usize], Default::default());
+}
+
+/// Without platform selection a gamepad alone still owns neutral and active frames.
+#[test]
+fn gamepad_only_input_keeps_automatic_mode_selection() {
+    let mut router = SemanticInputRouter::default();
+    for (activity_sequence, buttons) in [(1, vec![]), (2, vec![0]), (3, vec![])] {
+        router
+            .route(DeviceFrame {
+                controllers: vec![ControllerFrame {
+                    device_id: 1,
+                    activity_sequence,
+                    buttons,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        let snapshot = router.finalize().unwrap();
+        assert_eq!(snapshot.input_mode, InputMode::GamePad);
+        assert_eq!(
+            snapshot.phases[Action::Jump as usize].held,
+            activity_sequence == 2
+        );
+    }
+}

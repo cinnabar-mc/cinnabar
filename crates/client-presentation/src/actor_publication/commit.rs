@@ -1,7 +1,11 @@
 //! Publishes the captured actor batch after authoritative input has been sent.
 use super::*;
 use crate::presentation::actors::{ActorPresentationBatch, update_actor_rig_scene};
-use render_scene::{ActorMainWitness, ActorRenderFrame, ActorRuntimeWitness};
+use render_model::ActorRigRejects;
+use render_scene::ActorRenderFrame;
+
+/// Log lines one run may spend on actors that were not drawn.
+const MAX_MISSING_ACTOR_LOGS: u32 = 64;
 
 #[derive(Resource, Default)]
 pub struct PreparedActorPublication(pub(super) Option<PendingActorPublication>);
@@ -31,44 +35,48 @@ pub(super) struct PendingActorPublication {
     pub(super) mask_only_runtime_ids: Vec<u64>,
     pub(super) closing_mask_riders: Vec<u64>,
     pub(super) independent_layers: Vec<(u64, u8)>,
-    pub(super) session_id: Option<u64>,
     pub(super) partial_tick: f32,
-    pub(super) witness: ActorMainWitness,
+    /// Tracked actors with no compiled rig, which are never drawn.
+    pub(super) unrigged_actors: usize,
 }
 
 impl PendingActorPublication {
-    /// Records the pre-layer body count and captured visibility for final publication.
     pub(super) fn new(
         batch: ActorPresentationBatch,
         partial_tick: f32,
-        visibility: Option<crate::local_player::FrozenLocalAvatarVisibility>,
-        local_visible: bool,
-        local_actor: (Option<u64>, u64),
-        selected_count: usize,
         unrigged_actors: usize,
     ) -> Self {
-        let (session_id, local_runtime_id) = local_actor;
         Self {
             mask_only_runtime_ids: Vec::new(),
             closing_mask_riders: Vec::new(),
             independent_layers: Vec::new(),
             batch,
-            session_id,
             partial_tick,
-            witness: ActorMainWitness {
-                local_snapshot: visibility.is_some(),
-                local_visible,
-                expected_runtime_id: local_runtime_id,
-                visibility_runtime_id: visibility.map_or(0, |snapshot| snapshot.runtime_id()),
-                selected_count,
-                local_route: None,
-                frame_instances: 0,
-                frame_manifest: 0,
-                skin_bytes: 0,
-                rejects: Default::default(),
-                unrigged_actors,
-            },
+            unrigged_actors,
         }
+    }
+}
+
+/// Decides when the counts of rejected and unrigged actors are worth another log line.
+#[derive(Default)]
+pub struct MissingActorLog {
+    last: (ActorRigRejects, usize),
+    written: u32,
+}
+
+impl MissingActorLog {
+    /// Whether these counts changed, include a missing actor and still fit the run's budget.
+    fn admit(&mut self, rejects: ActorRigRejects, unrigged_actors: usize) -> bool {
+        let counts = (rejects, unrigged_actors);
+        if self.last == counts {
+            return false;
+        }
+        self.last = counts;
+        if counts == Default::default() || self.written == MAX_MISSING_ACTOR_LOGS {
+            return false;
+        }
+        self.written += 1;
+        true
     }
 }
 
@@ -77,10 +85,10 @@ pub fn publish_actor_render_frame(
     mut prepared: ResMut<PreparedActorPublication>,
     mut scene: ResMut<ActorRenderScene>,
     mut frame: ResMut<ActorRenderFrame>,
-    witness: Res<ActorRuntimeWitness>,
+    mut missing: Local<MissingActorLog>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
 ) {
-    let Some(mut prepared) = prepared.0.take() else {
+    let Some(prepared) = prepared.0.take() else {
         return;
     };
     let _publication = profiler
@@ -97,20 +105,14 @@ pub fn publish_actor_render_frame(
     if !frame.same_empty_frame(published) {
         *frame = published.clone();
     }
-    prepared.witness.local_route = frame
-        .rig
-        .manifest
-        .iter()
-        .find(|entry| {
-            Some(entry.identity.session_id) == prepared.session_id
-                && entry.identity.runtime_id == prepared.witness.expected_runtime_id
-        })
-        .map(|entry| entry.route);
-    prepared.witness.frame_instances = frame.rig.instances.len();
-    prepared.witness.frame_manifest = frame.rig.manifest.len();
-    prepared.witness.skin_bytes = frame.skin_bytes();
-    prepared.witness.rejects = frame.rig.rejects;
-    witness.observe_main(prepared.witness);
+    let rejects = frame.rig.rejects;
+    if missing.admit(rejects, prepared.unrigged_actors) {
+        bevy::log::warn!(
+            ?rejects,
+            unrigged_actors = prepared.unrigged_actors,
+            "actors were not drawn"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -128,10 +130,6 @@ mod tests {
                     artwork: Default::default(),
                 },
                 partial_tick,
-                None,
-                false,
-                (Some(1), 1),
-                0,
                 0,
             ),
         )));
@@ -148,7 +146,6 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<ActorRenderScene>();
         world.init_resource::<ActorRenderFrame>();
-        world.init_resource::<ActorRuntimeWitness>();
         assert!(
             publish_empty(&mut world, 0.25),
             "the first frame is published"
@@ -165,5 +162,23 @@ mod tests {
                 .same_empty_frame(world.resource::<ActorRenderScene>().frame()),
             "the kept frame matches the scene's latest empty frame"
         );
+    }
+
+    /// Missing actors are logged once per change, never when they clear, and within the budget.
+    #[test]
+    fn missing_actor_log_is_change_driven_and_bounded() {
+        let mut log = MissingActorLog::default();
+        assert!(!log.admit(ActorRigRejects::default(), 0));
+        let rejects = ActorRigRejects {
+            missing_geometry: 1,
+            ..Default::default()
+        };
+        assert!(log.admit(rejects, 0));
+        assert!(!log.admit(rejects, 0));
+        assert!(!log.admit(ActorRigRejects::default(), 0));
+        let written = (1..=2 * MAX_MISSING_ACTOR_LOGS as usize)
+            .filter(|unrigged| log.admit(ActorRigRejects::default(), *unrigged))
+            .count();
+        assert_eq!(written, MAX_MISSING_ACTOR_LOGS as usize - 1);
     }
 }

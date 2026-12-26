@@ -1,4 +1,4 @@
-use assets::{AssetError, EntityGeometryScalar, MolangFunction, molang_call};
+use assets::{AssetError, MolangFunction, MolangOp, molang_call};
 
 use super::parser::{Binary, Expr, Program, Slot, Statement, Unary};
 use crate::entity::invalid;
@@ -193,11 +193,8 @@ impl Codegen {
             return Ok(());
         }
         match expression {
-            Expr::Number(value) => {
-                EntityGeometryScalar::new(*value)
-                    .ok_or_else(|| invalid("Molang constant exceeds the carrier bound"))?;
-                self.emit(IrOp::Push(*value));
-            }
+            // Every representable literal was folded above.
+            Expr::Number(_) => return Err(invalid("Molang constant exceeds the carrier bound")),
             Expr::String(text) => self.emit(IrOp::PushString(text.clone())),
             Expr::This => self.emit(IrOp::LoadThis),
             Expr::Variable(slot, name) => self.emit(IrOp::LoadVariable(*slot, name.clone())),
@@ -329,7 +326,7 @@ pub(super) fn fold_with(expression: &Expr, read: &dyn Fn(&Expr) -> Option<f32>) 
         }
     };
     // Only values the carrier can store are folded.
-    EntityGeometryScalar::new(value).map(|_| value)
+    MolangOp::push_number(value).map(|_| value)
 }
 
 pub(super) fn binary(operator: Binary, left: f32, right: f32) -> f32 {

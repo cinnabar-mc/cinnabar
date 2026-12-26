@@ -1,10 +1,10 @@
 //! The sign editor through vanilla `sign_screen.json`: the wood's art, the
-//! lines with a caret, and a press outside the sign closing it.
+//! lines under a caret, and a press outside the sign closing it.
 
 use json_ui::Draw;
 use world::{NbtCompound, NbtValue};
 
-use super::engine_hud_tests::{engine_presentation, engine_presentation_with};
+use super::engine_hud_tests::engine_presentation;
 use super::*;
 use crate::ui_runtime::sign_editor::SignEdit;
 
@@ -51,8 +51,23 @@ fn sign_screen_shows_the_woods_art_and_the_lines_with_a_caret() {
             _ => None,
         })
         .collect();
-    assert!(text.contains("|Hello"), "caret at the start: {text:?}");
-    assert!(text.contains("World"));
+    assert!(text.contains("Hello\nWorld"), "{text:?}");
+    // The first frame finds the edit box; the next draws the caret over its unchanged text.
+    for (now, shown) in [(0, true), (600, false)] {
+        presentation
+            .build(
+                &player_runtime,
+                &runtime,
+                now,
+                [1280, 720],
+                DpiScale::new(1.0).unwrap(),
+            )
+            .unwrap();
+        let nodes = &presentation.publication.last_frame.as_ref().unwrap().nodes;
+        let drawn = super::super::forms::pack_harness::drawn_texts(nodes);
+        assert!(drawn.contains(&"HelloWorld".to_owned()), "{drawn:?}");
+        assert_eq!(drawn.contains(&"|".to_owned()), shown, "at {now} ms");
+    }
     assert!(presentation.sign_editor_exit_hit(UiPoint::new(10.0, 10.0).unwrap()));
     assert!(!presentation.sign_editor_exit_hit(UiPoint::new(640.0, 360.0).unwrap()));
     runtime.sign_editor_mut().close();
@@ -114,31 +129,4 @@ fn sign_screen_draws_the_lines_in_the_faces_text_color() {
             "stored colour {stored:?} drew {colors:?}"
         );
     }
-}
-
-/// Local-only: writes `sign_screen.png` when `CINNABAR_FORM_SNAPSHOT_DIR` is set.
-#[test]
-fn sign_screen_snapshot() {
-    let player_runtime = player_state::PlayerState::new(1);
-
-    let Some(mut presentation) =
-        engine_presentation_with(super::super::forms::pack_harness::font())
-    else {
-        eprintln!(
-            "skipping sign_screen_snapshot: fixture unavailable; requires installed local carriers (make assets)"
-        );
-        return;
-    };
-    let mut runtime = UiRuntime::new(1);
-    open_sign(&mut runtime, "minecraft:dark_oak_hanging_sign");
-    let input = presentation
-        .build(
-            &player_runtime,
-            &runtime,
-            0,
-            [1280, 720],
-            DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    super::super::forms::snapshot::write(&input, "sign_screen");
 }

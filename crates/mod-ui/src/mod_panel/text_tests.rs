@@ -589,7 +589,8 @@ fn native_field_blink_reuses_shaping_and_catalog() {
     let super::edit::Editor::Field { state, .. } =
         ui.mod_panel.as_mut().unwrap().edit.as_mut().unwrap();
     let left = state.left;
-    let stop = state.layout.as_ref().unwrap().first_line_caret_x_64(2) as f32 / 64.;
+    let carets = state.layout.as_ref().unwrap().carets(&state.text);
+    let stop = carets.stop(2).x_64 as f32 / 64.;
     state.place_cursor(left + stop, false);
     assert_eq!(state.cursor, 2);
     state.place_cursor(left + stop + 1000., true);
@@ -799,7 +800,8 @@ fn native_field_safe_area_preserves_pointer_and_ime_geometry() {
             )
             .unwrap();
         let text = frame.bounds(text_id).unwrap();
-        let x = |at| text.min().x() + layout.first_line_caret_x_64(at) as f32 / 64.;
+        let carets = layout.carets("0000");
+        let x = |at| text.min().x() + carets.stop(at).x_64 as f32 / 64.;
         let y = text.min().y() + text.height() * 0.5;
         assert_eq!(ui.mod_panel_ime_position(), Some([x(4), text.max().y()]));
         ui.mod_panel_events([x(1), y], true, true);
@@ -841,4 +843,57 @@ fn native_field_ime_preedit_exceeds_commit_limit() {
     assert_eq!(field_state(&ui).text, "你");
     assert!(matches!(&ui.take_mod_panel_field_events(owner)[..],
         [ui::mod_panel::FieldEvent::Change(event)] if event.value == "你"));
+}
+
+/// Arrows, selection and preedit in Arabic follow the screen: a key leaves the field for the guest
+/// only at the edge it points to, and feedback covers the letters it belongs to.
+#[test]
+fn native_field_follows_arabic_on_screen() {
+    let engine = field_engine();
+    let font = ui_engine::test_support::fixture_font();
+    let mut layouts = ui::TextLayoutCache::new(64, 1 << 24);
+    let owner = PanelUiOwner::Environment(0);
+    let mut ui = live_field("اب", true);
+    paint_field(&mut ui, &engine, &font, &mut layouts, 0.);
+    ui.mod_panel
+        .as_mut()
+        .unwrap()
+        .open_editor(0, [40., 40., 180., 26.]);
+    ui.mod_panel_key("End", None);
+    ui.mod_panel_key("ArrowRight", None);
+    assert_eq!(field_state(&ui).cursor, 2, "the end is the left edge");
+    assert!(ui.take_mod_panel_field_events(owner).is_empty());
+    ui.mod_panel_key("Home", None);
+    ui.mod_panel_key("ArrowRight", None);
+    assert_eq!(ui.take_mod_panel_field_events(owner).len(), 1);
+
+    let shift = ui::mod_panel::FieldModifiers {
+        shift: true,
+        ..Default::default()
+    };
+    ui.mod_panel_key("End", None);
+    ui.mod_panel_field_key("ArrowRight", None, shift);
+    assert_eq!(ui.mod_panel_field_selection(), Some("ب"));
+    let nodes = paint_field(&mut ui, &engine, &font, &mut layouts, 1.);
+    let layout = Arc::clone(field_state(&ui).layout.as_ref().unwrap());
+    let letter = layout.glyphs()[0].pen_64;
+    let label = nodes
+        .iter()
+        .find(|node| matches!(node.visual(), ui::UiVisual::Text { layout: painted, .. } if Arc::ptr_eq(painted, &layout)))
+        .unwrap()
+        .bounds();
+    // The caret is a sliver beside the selection, which stands as tall as the text.
+    let selected: Vec<_> = nodes
+        .iter()
+        .filter(|node| matches!(node.visual(), ui::UiVisual::Solid { .. }))
+        .map(|node| node.bounds())
+        .filter(|bounds| bounds.min().y() == label.min().y() && bounds.width() > 4.)
+        .collect();
+    let [selected] = selected[..] else {
+        panic!("one selected run: {selected:?}");
+    };
+    for (painted, expected) in [(selected.min(), letter[0]), (selected.max(), letter[1])] {
+        let offset = painted.x() - label.min().x();
+        assert!((offset - expected as f32 / 64.).abs() < 0.01, "{offset}");
+    }
 }

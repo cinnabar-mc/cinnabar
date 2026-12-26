@@ -109,6 +109,7 @@ fn instance() -> render_model::DroppedItemInstance {
     render_model::DroppedItemInstance {
         model: 0,
         world_from_item: dropped_item_transform([0.0; 3], 0.0, 1.0),
+        position_remainder: [0.0; 3],
         block_level: 15,
         sky_level: 15,
         overlay_rgba8: 0,

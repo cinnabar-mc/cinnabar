@@ -1,13 +1,12 @@
 //! Reuses a screen's last paint while everything it read is unchanged and its animations settled
-//! or only wait, repeating only the paint's bookkeeping: animation clocks and destroyed roots, mask
-//! rasters and outlines it keeps resident.
+//! or only wait, repeating only the paint's bookkeeping: animation clocks and destroyed roots.
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use json_ui::{AnimationRecord, DrawNode, FormRender, ViewState};
 use ui::{SafeArea, UiNode};
 
-use super::{Art, ScreenArt, masks::PreparedRasters, screen::PaintFrame};
+use super::{Art, ScreenArt, screen::PaintFrame};
 use crate::{frame::EngineFrame, text_metrics::TextMetrics, textures::TextureRevision};
 
 #[cfg(test)]
@@ -31,8 +30,7 @@ pub(super) struct Painted {
     pub(super) textures: TextureRevision,
     pub(super) events_fired: u64,
     pub(super) animation: AnimationRecord,
-    pub(super) rasters: PreparedRasters,
-    /// The nodes the paint appended, mask sprites resolved.
+    /// The nodes the paint appended.
     pub(super) nodes: Vec<UiNode>,
     pub(super) next: u32,
     pub(super) frame: EngineFrame,
@@ -159,7 +157,7 @@ impl RetainedPaint {
         if !Arc::ptr_eq(&last.layout, &render.nodes) || !last.inputs.matches(frame, &art) {
             return None;
         }
-        let mut atlas = textures.set.lock();
+        let atlas = textures.set.lock();
         let mut animator = textures
             .animator
             .lock()
@@ -168,15 +166,6 @@ impl RetainedPaint {
             || animator.events_fired() != last.events_fired
             || !animator.can_replay(&last.animation)
         {
-            return None;
-        }
-        // The paint read these outlines and published these rasters; doing so again keeps
-        // them as recently used as painting would, and reveals any that went missing.
-        for (key, size) in last.rasters.sources() {
-            atlas.original_outline(key, size);
-        }
-        last.rasters.repeat(&mut atlas, textures.set);
-        if textures.set.revision(&atlas) != last.textures {
             return None;
         }
         if !animator.replay(&last.animation, frame.now) {

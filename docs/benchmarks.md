@@ -13,8 +13,8 @@ Wall-clock time never gates a pull request: shared runners vary too much.
 A test whose name starts with `instruction_budget_` warms its scenario, then wraps the steady work
 in `test_instructions::count`. It can also report exact work, such as allocations or HUD builds,
 with `test_instructions::record`. CI's `Performance budgets` job builds only the budgeted crates in
-the release-like `perf` profile, measures the pull request and its merge base on the same runner,
-and applies these limits:
+the release-like `perf` profile, compares a pull request with the counts `main`'s run uploaded for
+its merge base, and applies these limits. Until that run has counts, only the recorded budgets apply:
 
 - Instructions may not grow more than 1% over the merge base.
 - Instructions may not grow more than 3% over the recorded budget, which bounds drift across merges.
@@ -42,7 +42,8 @@ profile, which then checks only work counters. `--fail-on never` only reports.
 
 1. Add an `instruction_budget_*` test beside the code it protects, with `test-instructions` as a
    dev-dependency. Keep the counted work deterministic, well under a second natively, and on the
-   test thread: make it the only Rayon worker when the path uses Rayon. Assert the behavior too.
+   test thread: make it the only Rayon worker when the path uses Rayon, and drop the scenario
+   before that pool. Assert the behavior too.
 2. Add the test to `tools/devtool/instruction-budgets/<package>.json`, creating the file for a new
    crate. The key is nextest's binary id, a space and the test's full name. A `null` count is
    pending: it passes until CI's first count is recorded.

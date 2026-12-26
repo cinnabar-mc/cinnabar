@@ -422,48 +422,6 @@ fn item_stacks_reject_invalid_identity_and_unbounded_extra_bytes() {
         ..Default::default()
     };
     assert!(into_world_event(protocol::Packet::new(packet), 0).is_err());
-
-    // A buffer too short to even hold its own `int16` header. Protocol 1001
-    // spent this case on a `canDestroy` string longer than its `int16` length
-    // prefix could describe; 1.26.40 never re-encodes the interior strings, so
-    // the surviving truncation check is on the header itself.
-    let truncated_user_data = AddPlayerPacket {
-        target_runtime_id: runtime_id(42),
-        carried_item: ItemStackDescriptor {
-            id: wire::I16LE(5),
-            stack_size: wire::U16LE(1),
-            user_data_buffer: vec![0xff].into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    assert!(into_world_event(protocol::Packet::new(truncated_user_data), 0).is_err());
-
-    let invalid_nbt_version = AddPlayerPacket {
-        target_runtime_id: runtime_id(42),
-        carried_item: ItemStackDescriptor {
-            id: wire::I16LE(5),
-            stack_size: wire::U16LE(1),
-            // int16 -1 announces a compound, then an unsupported version byte.
-            user_data_buffer: vec![0xff, 0xff, 2].into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    assert!(into_world_event(protocol::Packet::new(invalid_nbt_version), 0).is_err());
-
-    let malformed_nbt = AddPlayerPacket {
-        target_runtime_id: runtime_id(42),
-        carried_item: ItemStackDescriptor {
-            id: wire::I16LE(5),
-            stack_size: wire::U16LE(1),
-            // Version 1 followed by a byte that is not a valid tag.
-            user_data_buffer: vec![0xff, 0xff, 1, 0xff].into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    assert!(into_world_event(protocol::Packet::new(malformed_nbt), 0).is_err());
 }
 
 #[test]

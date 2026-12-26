@@ -106,7 +106,7 @@ fn empty_success_ack_clears_the_rendered_shop_cursor() {
     let icon = presentation.item_icon("fixture:shop_block", 0).unwrap();
     let ledger = runtime.inventory_ledger(&player);
     let frame = presentation.hud_frame_mut();
-    frame.window_text.title = Some("Item Shop".into());
+    frame.window_text.custom_title = Some("Item Shop".into());
     std::sync::Arc::make_mut(&mut frame.storage_icons.0)[SHOP_SLOT] =
         ledger.storage_stack(SHOP_SLOT as u16).map(|_| icon);
     frame.inventory_icons.0[1] = Some(icon);

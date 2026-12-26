@@ -76,7 +76,8 @@ impl MeshOutputBounds {
                             != 0
                 })
                 .count() as u64;
-            chain_extra = continuation + faces * 7 * bytes::<PackedModelDrawRef>(1);
+            chain_extra = continuation
+                + faces * (crate::surface::MAX_PATCHES - 1) * bytes::<PackedModelDrawRef>(1);
             surface_extra[index] = chain_extra;
         }
         Self {
@@ -98,7 +99,7 @@ impl MeshOutputBounds {
         self.for_sub_chunk_with_surface_patches(source, assets, mode, &[])
     }
 
-    /// Includes at most eight retained patches per model face without inflating cube or liquid storage.
+    /// Includes every patch a rule can retain per model face without inflating cube or liquid storage.
     #[must_use]
     pub fn for_sub_chunk_with_surface_patches(
         &self,

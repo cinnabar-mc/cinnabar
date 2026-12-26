@@ -48,21 +48,12 @@ impl OreUiScreen {
             .originals
             .as_deref()
             .filter(|_| self.look == Look::Originals);
-        let mut canvas = Canvas::new(
-            &mut *frame.nodes,
-            &mut *frame.next,
-            &mut *frame.layouts,
-            frame.font,
-            self.accessibility_metrics(frame.metrics),
-            frame.solid_page,
-            originals,
-        );
+        let mut canvas = Canvas::for_frame(self, frame, originals);
         canvas.appearance = theme::Appearance::from_dark(self.dark_mode);
-        canvas.seconds = frame.now;
         canvas.title_artwork = title_artwork;
         canvas.destination_icon = destination_icon;
         canvas.artwork = Some(artwork);
-        self.transitions.begin_frame(None, false, frame.now);
+        self.transitions.begin_frame(None, false, canvas.seconds);
         canvas.transitions = Some(&mut self.transitions);
         progress::draw(
             &mut canvas,
@@ -87,7 +78,10 @@ impl OreUiScreen {
         next: &mut u32,
         seconds: &dyn Fn() -> f64,
         size: [f32; 2],
+        safe_area: ui::SafeArea,
     ) -> Result<(), PaintError> {
-        self.transitions.effects.finish(nodes, next, seconds, size)
+        self.transitions
+            .effects
+            .finish(nodes, next, seconds, size, safe_area)
     }
 }

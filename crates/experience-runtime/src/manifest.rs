@@ -16,7 +16,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::hex;
-use crate::host::Api;
+use crate::host;
 use crate::limits::{MAX_ARTIFACT_ENTRIES, MAX_INDEX_BYTES, MAX_MANIFEST_BYTES, MAX_VERSION_BYTES};
 
 use experience_sdk::artifact::{DATA_SCHEMA, INDEX_FILE, MANIFEST_FILE};
@@ -33,7 +33,7 @@ pub struct Manifest {
     /// Matches `^[a-z][a-z0-9_]{0,31}$` and owns the block namespace `<id>:`.
     pub id: String,
     pub version: String,
-    /// The server WIT's `major.minor`, one of those the runtime implements.
+    /// The server WIT's `major.minor`, the one version the runtime hosts.
     pub api: String,
     pub data_schema: u32,
     /// `/`-separated relative path → lowercase hex SHA-256, as [`INDEX_FILE`] lists them.
@@ -79,10 +79,11 @@ pub fn read_manifest(dir: &Path) -> Result<Manifest> {
         is_version(&version),
         "invalid version: a version has 1 to {MAX_VERSION_BYTES} bytes and no control characters"
     );
-    if Api::of(&api).is_none() {
-        let supported: Vec<&str> = Api::ALL.into_iter().map(Api::api).collect();
-        bail!("unsupported api \"{api}\"; this runtime implements {supported:?}");
-    }
+    let hosted = host::api();
+    ensure!(
+        api == hosted,
+        "unsupported api \"{api}\"; this runtime implements only \"{hosted}\""
+    );
     ensure!(
         data_schema == DATA_SCHEMA,
         "unsupported data-schema {data_schema}; this runtime implements {DATA_SCHEMA}"

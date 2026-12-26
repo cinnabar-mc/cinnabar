@@ -386,7 +386,10 @@ fn a_replayed_knockback_judges_a_blocked_sprint_by_the_live_tick() {
     for _ in 0..30 {
         held = step(&mut harness);
     }
-    assert_eq!(held, edges, "a sprint held against a wall starts and stops every tick");
+    assert_eq!(
+        held, edges,
+        "a sprint held against a wall starts and stops every tick"
+    );
 
     let tick = harness.physics.state().unwrap().tick;
     let rewind = harness

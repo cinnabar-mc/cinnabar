@@ -52,6 +52,7 @@ impl LabelMetrics {
             scale: 1.,
             line_padding: 0.,
             hide_hyphen: false,
+            caret_line: false,
         };
         let [width, _] = measure.named_label(text, font.name(), None, None, shape);
         Some(width as f32).filter(|width| width.is_finite())

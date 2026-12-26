@@ -5,16 +5,7 @@ fn launch(profile: &str, experiences: bool) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new("make")
         .current_dir(root)
-        .args([
-            "-n",
-            "-o",
-            "assets",
-            "-o",
-            "physics-assets",
-            "-o",
-            "audio-pcm-assets",
-            "play",
-        ])
+        .args(["-n", "-o", "assets", "-o", "physics-assets", "play"])
         .arg(format!("PROFILE={profile}"))
         .arg(format!(
             "CINNABAR_DEV_SERVER_EXPERIENCES={}",

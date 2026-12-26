@@ -57,7 +57,7 @@ pub(crate) fn sample_liquid_contacts(
     Ok((water && !lava, lava))
 }
 
-/// Compares the point with this primary material's liquid surface using f32 arithmetic.
+/// Compares the point with this material's liquid surface using f32 arithmetic.
 pub(crate) fn material_submersion(
     facts: BlockPhysicsFacts,
     point: Vec3,

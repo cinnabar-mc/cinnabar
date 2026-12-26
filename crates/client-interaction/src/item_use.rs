@@ -67,16 +67,14 @@ impl ItemUseRuntime {
         let use_elapsed_ticks = self.active_timing().map(|(started_tick, max_ticks)| {
             tick.saturating_sub(started_tick).min(u64::from(max_ticks)) as u32
         });
-        let selected = player_runtime
-            .selected_stack()
-            .and_then(|stack| stream.authority().canonical_item_stack(stack));
         let projectile = player_runtime
             .selected_hotbar_slot()
             .and_then(|slot| self.slot_projectile(player_runtime, ui, slot))
             .unwrap_or_else(|| {
-                selected
-                    .as_ref()
-                    .filter(|item| item.charged_projectile.is_some())
+                player_runtime
+                    .selected_stack()
+                    .filter(|stack| protocol::item_charged_projectile(&stack.extra_data).is_some())
+                    .and_then(|stack| stream.authority().canonical_item_stack(stack))
                     .map(|item| item.charged_projectile_role)
             });
         let charged = projectile.is_some();
@@ -120,7 +118,6 @@ impl ItemUseRuntime {
         tick: u64,
     ) -> Option<u32> {
         let stack = ui.inventory_ledger(player_runtime).displayed_stack(slot)?;
-        let canonical = stream.authority().canonical_item_stack(stack)?;
         if stream
             .authority()
             .item_use_profile(stack.network_id)
@@ -129,6 +126,7 @@ impl ItemUseRuntime {
         {
             return None;
         }
+        let canonical = stream.authority().canonical_item_stack(stack)?;
         if player_runtime.selected_hotbar_slot() == Some(slot) {
             return Some(
                 self.render_input(player_runtime, stream, ui, tick, 0.0)

@@ -25,7 +25,7 @@ use bevy::{
     platform::collections::HashMap,
     prelude::{
         App, BevyError, Commands, Entity, FromWorld, Handle, Msaa, Plugin, Query, Res, ResMut,
-        Resource, Result, Shader, Vec3, World, default,
+        Resource, Result, Shader, Vec3, Vec3A, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -33,7 +33,7 @@ use bevy::{
         render_phase::{
             DrawFunctions, PhaseItem, PhaseItemExtraIndex, RenderCommand, RenderCommandResult,
             SetItemPipeline, SortedPhaseItem, SortedRenderPhase, TrackedRenderPass,
-            ViewSortedRenderPhases,
+            ViewRangefinder3d, ViewSortedRenderPhases,
         },
         render_resource::{
             AddressMode, BindGroup, BindGroupEntry, BindGroupLayoutDescriptor,
@@ -53,7 +53,7 @@ use bevy::{
     },
 };
 
-use particles::ParticleInstance;
+use particles::{ParticleBlend, ParticleInstance};
 
 const PARTICLE_SHADER_HANDLE: Handle<Shader> = uuid_handle!("6b2f9c3e-4d1a-4e8b-9a57-3c0f1d7a2b64");
 const INSTANCE_BYTES: u64 = std::mem::size_of::<ParticleInstance>() as u64;
@@ -403,8 +403,10 @@ impl FromWorld for ParticlePipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct ParticlePipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     material: ParticleMode,
+    /// A pack-chosen blend mode, drawn from the additive list.
+    custom: Option<ParticleBlend>,
 }
 
 impl Specializer<RenderPipeline> for ParticleSpecializer {
@@ -424,11 +426,7 @@ impl Specializer<RenderPipeline> for ParticleSpecializer {
         let target = descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap();
-        target.format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        target.format = key.format;
         target.blend = match key.material {
             ParticleMode::Opaque => None,
             ParticleMode::Add => Some(BlendState {
@@ -445,8 +443,31 @@ impl Specializer<RenderPipeline> for ParticleSpecializer {
             }),
             ParticleMode::Blend => Some(BlendState::ALPHA_BLENDING),
         };
+        if let Some(blend) = key.custom {
+            target.blend = custom_blend_state(blend);
+        }
         Ok(key)
     }
+}
+
+/// Applies the factors to color as authored and leaves the scene's alpha alone.
+fn custom_blend_state(blend: ParticleBlend) -> Option<BlendState> {
+    use render_api::render_state as api;
+    crate::actor::material::blend_state(&api::RenderState {
+        blend: Some(api::BlendState {
+            color: api::BlendComponent {
+                source: blend.source.factor(),
+                destination: blend.destination.factor(),
+                operation: api::BlendOperation::Add,
+            },
+            alpha: api::BlendComponent {
+                source: api::BlendFactor::Zero,
+                destination: api::BlendFactor::One,
+                operation: api::BlendOperation::Add,
+            },
+        }),
+        ..Default::default()
+    })
 }
 
 fn prepare_particle_bind_group(
@@ -533,33 +554,43 @@ fn queue_particles(
         functions.id::<DrawParticles<{ ParticleMode::Add as u8 }>>(),
     ];
     drop(functions);
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
         let mut offset = 0;
-        for (material, instances, draw_function) in [
-            (ParticleMode::Opaque, &frame.opaque, draws[0]),
-            (ParticleMode::Blend, &frame.blend, draws[1]),
-            (ParticleMode::Add, &frame.add, draws[2]),
-        ] {
+        let additive = frame.additive_count();
+        let lists = [
+            (ParticleMode::Opaque, None, &frame.opaque[..], draws[0]),
+            (ParticleMode::Blend, None, &frame.blend[..], draws[1]),
+            (ParticleMode::Add, None, &frame.add[..additive], draws[2]),
+        ];
+        let mut custom = &frame.add[additive..];
+        let custom_lists = frame.custom_blends.iter().map(|&(blend, count)| {
+            let (run, rest) = custom.split_at((count as usize).min(custom.len()));
+            custom = rest;
+            (ParticleMode::Add, Some(blend), run, draws[2])
+        });
+        for (material, custom, instances, draw_function) in lists.into_iter().chain(custom_lists) {
             let first = offset;
             offset += instances.len() as u32;
-            if instances.is_empty()
-                || pack.replaces(view_entity, |drawn| match material {
+            // Shader packs draw no custom blend, so those runs always stay native.
+            let replaced = custom.is_none()
+                && pack.replaces(view_entity, |drawn| match material {
                     ParticleMode::Opaque => drawn.particles_opaque,
                     ParticleMode::Blend => drawn.particles_translucent,
                     ParticleMode::Add => drawn.particles_additive,
-                })
-            {
+                });
+            if instances.is_empty() || replaced {
                 continue;
             }
             let Ok(pipeline) = pipeline.variants.specialize(
                 &pipeline_cache,
                 ParticlePipelineKey {
                     msaa: *msaa,
-                    hdr: extracted_camera.hdr,
+                    format: view.target_format,
                     material,
+                    custom,
                 },
             ) else {
                 continue;
@@ -582,15 +613,17 @@ fn queue_particles(
                 );
                 continue;
             }
-            let rangefinder = view.rangefinder3d();
+            let eye = view.world_from_view.translation();
+            let rangefinder = eye_rangefinder(view);
             let streams = pending.0.entry(view.retained_view_entity).or_default();
             streams.push(
                 phase.items.len(),
                 item(0.0, PhaseItemExtraIndex::None),
                 instances.iter().enumerate().map(|(index, instance)| {
-                    let position = Vec3::from_slice(&instance.center_light[..3]);
+                    let center = Vec3::from_slice(&instance.center_light[..3]);
+                    let remainder = Vec3::from_array(instance.center_remainder());
                     (
-                        FloatOrd(rangefinder.distance(&position)),
+                        FloatOrd(rangefinder.distance(&(center - eye + remainder))),
                         first + index as u32,
                     )
                 }),
@@ -600,6 +633,14 @@ fn queue_particles(
             streams.streams.truncate(streams.active);
         }
     }
+}
+
+/// Measures view-space depths of positions relative to the eye. Far from the origin, products
+/// with absolute positions round away more than the distance between two particles.
+fn eye_rangefinder(view: &ExtractedView) -> ViewRangefinder3d {
+    let mut world_from_view = view.world_from_view.affine();
+    world_from_view.translation = Vec3A::ZERO;
+    ViewRangefinder3d::from_world_from_view(&world_from_view)
 }
 
 /// Per-view particle streams and merge storage retained while the view queues particles.
@@ -906,8 +947,9 @@ impl crate::pipeline_warmup::PrewarmPipelines for ParticlePipeline {
                 cache,
                 ParticlePipelineKey {
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                     material,
+                    custom: None,
                 },
             )?);
         }

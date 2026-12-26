@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use json_ui::{Catalog, Context, ResolvedControl};
+use json_ui::{Catalog, Context, FormTemplates, ResolvedControl};
 
 use crate::atlas::preread::PrereadTextures;
 
@@ -73,6 +73,41 @@ pub fn take_textures(catalog: &Arc<Catalog>) -> Option<Arc<PrereadTextures>> {
     Some(kept.swap_remove(index).textures)
 }
 
+/// Server form templates a worker resolved for a catalog under one base context.
+struct Forms {
+    catalog: Weak<Catalog>,
+    context: Context,
+    templates: FormTemplates,
+}
+
+static FORMS: Mutex<Vec<Forms>> = Mutex::new(Vec::new());
+
+/// Keeps `templates`, resolved for `catalog` under `context`, until an engine installing that
+/// catalog takes them.
+pub fn keep_forms(catalog: &Arc<Catalog>, context: Context, templates: FormTemplates) {
+    let mut kept = FORMS.lock().unwrap_or_else(|poison| poison.into_inner());
+    kept.retain(|entry| entry.catalog.strong_count() > 0);
+    kept.push(Forms {
+        catalog: Arc::downgrade(catalog),
+        context,
+        templates,
+    });
+    let excess = kept.len().saturating_sub(MAX_PREPARED);
+    kept.drain(..excess);
+}
+
+/// Takes the form templates a worker resolved for `catalog` under `context`. Another context, such
+/// as a touch or gamepad one, resolves its forms when they open.
+pub(crate) fn take_forms(catalog: &Arc<Catalog>, context: &Context) -> Option<FormTemplates> {
+    let mut kept = FORMS.lock().unwrap_or_else(|poison| poison.into_inner());
+    // Every install and removal comes through here, so templates nobody took go with their pack.
+    kept.retain(|entry| entry.catalog.strong_count() > 0);
+    let index = kept.iter().position(|entry| {
+        std::ptr::eq(entry.catalog.as_ptr(), Arc::as_ptr(catalog)) && entry.context == *context
+    })?;
+    Some(kept.swap_remove(index).templates)
+}
+
 /// Takes `reference` resolved for `catalog` under `context`, when a worker prepared it, so the
 /// frame owns the tree alone.
 pub(crate) fn find(
@@ -90,4 +125,23 @@ pub(crate) fn find(
             && entry.context == *context
     })?;
     Some(prepared.swap_remove(index).tree)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Templates belong to one catalog and context; anything else must resolve its own.
+    #[test]
+    fn form_templates_are_taken_once_by_their_own_catalog_and_context() {
+        let (catalog, other) = (Arc::new(Catalog::default()), Arc::new(Catalog::default()));
+        let mouse = Context::desktop();
+        let touch = mouse.clone().with_input_mode(json_ui::InputMode::Touch);
+        let templates = FormTemplates::prepare(&catalog, &mouse);
+        keep_forms(&catalog, mouse.clone(), templates);
+        assert!(take_forms(&other, &mouse).is_none());
+        assert!(take_forms(&catalog, &touch).is_none());
+        assert!(take_forms(&catalog, &mouse).is_some());
+        assert!(take_forms(&catalog, &mouse).is_none());
+    }
 }

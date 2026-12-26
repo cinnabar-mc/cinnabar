@@ -97,15 +97,6 @@ impl UiPresentationRuntime {
         self.menu.menu_artwork.refs.get(MOD_MENU_TITLE_KEY).copied()
     }
 
-    /// Publishes text with its logo, rather than showing a new heading beside stale pixels.
-    pub(super) fn mod_menu_title(&self) -> Option<&str> {
-        let branding = self.menu.mod_menu_branding.as_ref()?;
-        if branding.logo.is_some() && self.mod_menu_logo().is_none() {
-            return None;
-        }
-        branding.title.as_deref()
-    }
-
     /// Main-menu branding falls back to the shipped original art while a new atlas is pending.
     pub(super) fn home_title_icon(&self) -> Option<IconRef> {
         self.mod_menu_logo()

@@ -126,6 +126,62 @@ fn objective_slots_scores_and_remove_lifecycle_are_atomic_and_deterministic() {
     assert_eq!(store.retained_text_bytes(), 0);
 }
 
+/// Every score packet asks this, so the answer must match the drawn rows without building them.
+#[test]
+fn displayed_scores_are_found_without_projecting_their_boards() {
+    let mut store = ScoreboardStore::default();
+    let owner = |id: i64| ScoreOwner::Player(id);
+    for (sequence, event) in [
+        display("sidebar", "kills", 1),
+        display("list", "wins", 0),
+        display("belowname", "odd", 7),
+        // `kills` keeps its scores but is no longer shown.
+        display("sidebar", "deaths", 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        store.apply(sequence as u64 + 1, event).unwrap();
+    }
+    let entries: Vec<_> = ["kills", "wins", "odd", "deaths"]
+        .into_iter()
+        .flat_map(|name| (0..300).map(move |id| score(name, id, id as i32, owner(id))))
+        .collect();
+    store
+        .apply(
+            5,
+            ScoreboardEvent::Scores {
+                entries: entries.clone().into(),
+            },
+        )
+        .unwrap();
+
+    let boards = [store.sidebar(), store.list(), store.below_name()];
+    let drawn = |entry: &ScoreEntry| {
+        boards.iter().flatten().any(|board| {
+            board.objective_name == entry.objective_name
+                && board.rows.iter().any(|row| {
+                    row.identity.entry_id == entry.scoreboard_id
+                        && row.score == entry.score
+                        && row.owner == entry.owner
+                })
+        })
+    };
+    let mut asked = entries;
+    asked.extend([
+        score("wins", 4, 5, owner(4)),
+        score("wins", 4, 4, owner(5)),
+        score("wins", 300, 300, owner(300)),
+        score("missing", 4, 4, owner(4)),
+    ]);
+    assert!(asked.iter().any(drawn) && !asked.iter().all(drawn));
+    for entry in &asked {
+        let (displayed, work) = test_alloc::measure(|| store.displays(entry));
+        assert_eq!(displayed, drawn(entry), "{entry:?}");
+        assert_eq!(work.calls, 0, "{entry:?}");
+    }
+}
+
 #[test]
 fn unsupported_orders_are_retained_without_an_invented_projection() {
     let mut store = ScoreboardStore::default();

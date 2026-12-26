@@ -8,7 +8,7 @@ use bevy::prelude::{App, Mut, Resource, Update};
 use bevy::time::Real;
 use bevy::{
     ecs::system::SystemParam,
-    prelude::{Local, Projection, Query, Res, ResMut, Time, Transform, With},
+    prelude::{Local, Projection, Query, Res, ResMut, Time, Transform, Vec3, With},
 };
 use client_presentation::actor_publication::ActorFramePartialTick;
 use client_presentation::actor_publication::{ActorFrameInput, ActorWorld, LocalSwingFrame};
@@ -73,6 +73,7 @@ pub(crate) fn advance_actor_motion(
     mut world: ResMut<ClientWorld>,
     mut state: ResMut<client_presentation::actor_publication::ActorFrameState>,
     physics: Option<Res<LocalPhysicsController>>,
+    view: Option<ResMut<client_presentation::local_player::LocalViewPose>>,
     effects: Option<Res<client_interaction::movement::LocalMovementEffectTimeline>>,
     time: Res<Time<Real>>,
 ) {
@@ -81,8 +82,30 @@ pub(crate) fn advance_actor_motion(
         world.stream_mut(),
         time.delta().min(simulation_clock::MAX_FRAME_ELAPSED),
         effects.and_then(|effects| effects.simulation_step()),
-        physics.and_then(|physics| physics.predicted_vehicle_feed()),
+        physics
+            .as_deref()
+            .and_then(|physics| physics.predicted_vehicle_feed()),
     );
+    // The mount's motion for this frame is staged, so the rider moves onto it before the camera
+    // and picks resolve; its ticked seat would hold until the next tick and then step.
+    if let Some(mut view) = view {
+        let offset = streamed_ride_offset(&world, &state, physics.as_deref());
+        view.set_ride_offset(offset.unwrap_or(Vec3::ZERO));
+    }
+}
+
+/// How far this frame's streamed mount carries its rider off the ticked seat that physics
+/// keeps and sends. `None` off a mount, or on one the rider's own physics eases.
+fn streamed_ride_offset(
+    world: &ClientWorld,
+    state: &client_presentation::actor_publication::ActorFrameState,
+    physics: Option<&LocalPhysicsController>,
+) -> Option<Vec3> {
+    let physics = physics.filter(|physics| physics.mode() == sim::MovementMode::Riding)?;
+    let alpha = state.motion_step()?.partial_tick;
+    let seat = world.stream()?.authority().local_rider_render_seat(alpha)?;
+    let ticked = physics.render_feet_position()?;
+    Some(Vec3::from_array(seat.into_inner()) - Vec3::from_array(ticked))
 }
 
 /// Records the actor clock only after the corresponding live motion has completed.
@@ -101,8 +124,8 @@ pub(crate) fn complete_actor_motion_trace(
     }
 }
 
-/// Completes the swing through the last physics tick and samples it at the physics fraction.
-/// This consumes the tick in `swings`; pass a copy to preview it.
+/// Completes the swing through the last physics tick and samples it at the physics fraction,
+/// drawn at `speed`. This consumes the tick in `swings`; pass a copy to preview it.
 fn local_swing_progress(
     world: &ClientWorld,
     player: Option<&PlayerRuntime>,
@@ -110,6 +133,7 @@ fn local_swing_progress(
     physics: &LocalPhysicsController,
     effects: Option<&client_interaction::movement::LocalMovementEffectTimeline>,
     swings: &mut client_interaction::melee::SwingTracker,
+    speed: f32,
 ) -> Option<actor_animation::LocalSwingProgress> {
     world.stream()?;
     if let Some(effects) = effects {
@@ -122,10 +146,8 @@ fn local_swing_progress(
                 .and_then(|timing| timing.swing_duration_ticks),
         );
     }
-    Some(actor_animation::LocalSwingProgress {
-        frame_alpha: Some(physics.tick_alpha()),
-        ..swings.published_progress(movement.completed_tick())
-    })
+    swings.published_progress(movement.completed_tick());
+    Some(swings.presentation_progress(speed, physics.tick_alpha()))
 }
 
 /// The body motion of the swing's completed ticks, empty unless local physics moves the player.
@@ -200,7 +222,7 @@ pub(crate) fn advance_actor_frame(
             menu.as_deref(),
             ui_presentation
                 .as_deref()
-                .map(|presentation| &presentation.0),
+                .map(|presentation| &*presentation.0),
         );
         #[cfg(target_arch = "wasm32")]
         let renders_game =
@@ -299,6 +321,7 @@ pub(crate) fn advance_actor_frame(
                     &physics,
                     effects.as_deref(),
                     &mut swings,
+                    settings.hand_motion().swing_speed,
                 )?,
                 motion: local_swing_motion(movement, &physics, &swings).collect(),
             })
@@ -402,6 +425,7 @@ pub(crate) struct ActorFinalObservations<'w> {
     world: ResMut<'w, ClientWorld>,
     player: Option<Res<'w, client_state::PlayerRuntime>>,
     physics: Res<'w, LocalPhysicsController>,
+    settings: Res<'w, client_presentation::camera::CameraSettingsAuthority>,
     effects: Option<Res<'w, client_interaction::movement::LocalMovementEffectTimeline>>,
     swings: Option<ResMut<'w, client_interaction::melee::SwingTracker>>,
     movement: Option<Res<'w, MovementTicker>>,
@@ -413,11 +437,13 @@ pub(crate) struct ActorFinalObservations<'w> {
 pub(crate) fn prepare_actor_render_frame(
     observations: ActorFinalObservations,
     params: client_presentation::actor_publication::ActorFramePublication,
+    #[cfg(not(target_arch = "wasm32"))] display: Option<Res<crate::present_mode::DisplayRefresh>>,
 ) {
     let ActorFinalObservations {
         mut world,
         player,
         physics,
+        settings,
         effects,
         mut swings,
         movement,
@@ -434,6 +460,7 @@ pub(crate) fn prepare_actor_render_frame(
             &physics,
             effects.as_deref(),
             swings,
+            settings.hand_motion().swing_speed,
         )
         && let Some(stream) = world.stream_mut()
     {
@@ -452,6 +479,10 @@ pub(crate) fn prepare_actor_render_frame(
     let mut no_artwork = None;
     let occlusion_budget = std::cell::RefCell::new(meshing::occlusion::OcclusionBudget::default());
     let projection_safe = std::cell::Cell::new(None);
+    #[cfg(not(target_arch = "wasm32"))]
+    let refresh = display.and_then(|display| display.0.refresh);
+    #[cfg(target_arch = "wasm32")]
+    let refresh = None;
     client_presentation::actor_publication::prepare_actor_render_frame(
         actor_world(&mut world, collisions.as_deref(), &mut no_artwork),
         swing_progress,
@@ -486,8 +517,8 @@ pub(crate) fn prepare_actor_render_frame(
                 ))
             })
         },
-        icons.as_deref().map(|icons| &icons.0),
-        params,
+        icons.as_deref().map(|icons| &*icons.0),
+        params.with_display_refresh(refresh),
     );
     bevy::log::trace!(
         probes =

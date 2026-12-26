@@ -34,6 +34,7 @@ pub(super) struct RendererMenu {
     pub(super) shader_pack_remove_request: Option<String>,
     pub(super) shader_pack_import: PackImport,
     pub(super) shader_options: super::shader_options::ShaderOptions,
+    pub(super) shader_catalog: super::shader_catalog::State,
 }
 
 impl MenuRuntime {
@@ -102,6 +103,7 @@ impl MenuRuntime {
     pub fn sync_shader_packs(&mut self, mut names: Vec<String>) {
         names.truncate(usize::from(u16::MAX));
         if self.renderer.shader_packs[..] != names[..] {
+            self.forget_shader_library();
             self.renderer.shader_packs = names.into();
             self.renderer.shader_packs_revision += 1;
             if matches!(
@@ -192,7 +194,6 @@ impl MenuRuntime {
     pub(super) fn renderer_choice(&self) -> Option<RendererChoice> {
         match self.renderer.render_mode {
             RenderMode::Vanilla => Some(RendererChoice::Vanilla),
-            RenderMode::Enhanced => Some(RendererChoice::Enhanced),
             RenderMode::ShaderPack => {
                 let selected = self.renderer.shader_pack.as_deref()?;
                 let index = self
@@ -211,9 +212,6 @@ impl MenuRuntime {
     pub(super) fn select_renderer(&mut self, choice: RendererChoice) {
         let mode = match choice {
             RendererChoice::Vanilla => RenderMode::Vanilla,
-            RendererChoice::Enhanced if render_model::ENHANCED_RENDERING_ENABLED => {
-                RenderMode::Enhanced
-            }
             RendererChoice::ShaderPack(index, revision)
                 if revision == self.renderer.shader_packs_revision =>
             {
@@ -294,18 +292,6 @@ mod tests {
             menu.renderer.shader_packs_revision,
         ));
         assert_eq!(menu.take_shader_pack_request().as_deref(), Some("Lumen"));
-    }
-
-    #[test]
-    fn picking_enhanced_follows_the_enhanced_feature() {
-        let mut menu = menu();
-        menu.activate(MenuAction::SelectRenderer(RendererChoice::Enhanced));
-        let expected = render_model::ENHANCED_RENDERING_ENABLED.then_some(RenderMode::Enhanced);
-        assert_eq!(menu.take_render_mode_request(), expected);
-        assert_eq!(
-            menu.view().render_mode,
-            expected.unwrap_or(RenderMode::Vanilla)
-        );
     }
 
     #[test]
@@ -460,18 +446,16 @@ mod removal_tests {
 
     #[test]
     fn removing_a_remembered_pack_preserves_the_applied_renderer() {
-        for mode in [RenderMode::Vanilla, RenderMode::Enhanced] {
-            let mut menu = MenuRuntime::new(true, 2, "Steve".into());
-            menu.sync_shader_packs(vec!["Dusk.zip".into()]);
-            menu.sync_shader_pack(Some("Dusk.zip"));
-            menu.sync_render_mode(mode);
-            let revision = menu.view().shader_packs_revision;
-            menu.activate(MenuAction::RemoveShaderPackDialog(0, revision));
-            menu.activate(MenuAction::ConfirmRemoveShaderPack(0, revision));
-            assert_eq!(menu.take_shader_pack_removal().as_deref(), Some("Dusk.zip"));
-            assert_eq!(menu.view().render_mode, mode);
-            assert!(menu.take_render_mode_request().is_none());
-        }
+        let mut menu = MenuRuntime::new(true, 2, "Steve".into());
+        menu.sync_shader_packs(vec!["Dusk.zip".into()]);
+        menu.sync_shader_pack(Some("Dusk.zip"));
+        menu.sync_render_mode(RenderMode::Vanilla);
+        let revision = menu.view().shader_packs_revision;
+        menu.activate(MenuAction::RemoveShaderPackDialog(0, revision));
+        menu.activate(MenuAction::ConfirmRemoveShaderPack(0, revision));
+        assert_eq!(menu.take_shader_pack_removal().as_deref(), Some("Dusk.zip"));
+        assert_eq!(menu.view().render_mode, RenderMode::Vanilla);
+        assert!(menu.take_render_mode_request().is_none());
     }
 
     #[test]

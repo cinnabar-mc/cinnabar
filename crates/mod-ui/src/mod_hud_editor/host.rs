@@ -1,4 +1,4 @@
-//! Host-owned editor lifecycle, independent of extension panels.
+//! Host-owned editor lifecycle.
 use super::*;
 impl HudEditor {
     /// Creates a validated layout draft; callers own input and persistence of its result.
@@ -10,49 +10,27 @@ impl HudEditor {
             card.reset_offset.get_or_insert(card.offset);
             card.reset_scale.get_or_insert(card.scale);
         }
-        let hidden: std::collections::HashSet<_> = preview
-            .cards
-            .iter()
-            .filter(|card| !card.visible)
-            .map(|card| card.id.clone())
-            .collect();
-        let mut editor = HudEditor {
-            autosave: preview.autosave,
-            draft: preview.clone(),
-            history: history::History::new(&preview, &hidden),
-            committed_hidden: hidden.clone(),
-            hidden,
-            toast: Default::default(),
-            anchor_motion: None,
-            committed: preview,
+        Ok(HudEditor {
+            history: history::History::new(&preview),
+            draft: preview,
             reset: false,
-            history_buttons: true,
             grid: false,
-            snap: false,
+            snap: true,
             bypass_snap: false,
             data_dirty: true,
             snap_dirty: false,
-            keep_out: Vec::new(),
             selected: None,
             hovered: None,
             drag: None,
-            slider: None,
             open: true,
             result: None,
             viewport: [0.; 2],
-            inspector: Default::default(),
-            caption_width: 64.,
-            caption_scale_width: 22.,
-            caption_bounds: None,
             catalog: None,
             screen: CachedScreen::default(),
             data: Arc::new(DataSource::new()),
             frame: None,
             view: ViewState::default(),
-            transitions: Default::default(),
-        };
-        editor.snap = true;
-        Ok(editor)
+        })
     }
     /// Current artwork and placement, shared by native previews and the editor chrome.
     pub fn draft(&self) -> &Hud {
@@ -89,7 +67,7 @@ impl HudEditor {
     /// The enabled action under a window-logical point, in the editor's dispatch order.
     pub fn action_at(&self, at: [f32; 2]) -> Option<&str> {
         let frame = self.frame.as_ref()?;
-        let point = super::slider::frame_point(frame, at);
+        let point = input::frame_point(frame, at);
         frame
             .hits
             .iter()
@@ -98,9 +76,9 @@ impl HudEditor {
             .pressed
             .as_deref()
     }
-    /// Routes a host pointer without exposing it to extension controls.
+    /// Routes a host pointer to the painted controls.
     pub fn host_pointer(&mut self, position: [f32; 2], pressed: bool, held: bool) {
-        self.pointer(position, pressed, held, &mut []);
+        self.pointer(position, pressed, held);
     }
     /// Temporarily bypasses both grid and alignment snapping while Shift is held.
     pub fn set_snap_bypass(&mut self, held: bool) {

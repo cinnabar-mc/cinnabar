@@ -107,7 +107,7 @@ J `r2` selects:
 - Privacy denied: separate adult/child images, title O:2862, body O:2861.
 
 This document records the target behavior. It does not close a visual parity
-gate: implemented behavior and remaining gaps are tracked in `plan.md`.
+gate: implemented behavior and remaining gaps are tracked in [the UI ledger](evidence/gates/ui.toml).
 
 Opening Profile subscribes to or refetches the profile instead of waiting for
 the Home feed. Avatar state is subscribed to separately. Cinnabar now wakes an independent Profile worker on opening,
@@ -115,7 +115,7 @@ retry and account changes. Its terminal control error finishes all loading
 inputs and selects the existing unavailable/Retry panel. Optional avatar,
 featured-image, statistics and achievement failures finish their own inputs.
 Permissions are still not a separate transported facet; privacy/offline error
-classification remains incomplete as recorded in `plan.md`.
+classification remains incomplete.
 
 Every startup mode owns an account control core, including direct-address
 and external-socket runs. Direct remote sessions retain their separate game

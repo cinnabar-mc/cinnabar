@@ -5,7 +5,7 @@ use serde_json::json;
 use super::{
     Bindings, MAX_BYTES, MAX_NESTING, Scalar, eval, eval_bool, eval_rewritten, eval_scalar,
 };
-use crate::env::Env;
+use crate::env::{Env, substitute};
 
 struct Map(BTreeMap<String, Scalar>);
 
@@ -225,6 +225,46 @@ fn leading_digit_decimals_read_their_integer_prefix() {
     assert_eq!(value("(-0.5)"), Some(Scalar::Int(0)));
     assert_eq!(value("(-1.5)"), Some(Scalar::Int(-1)));
     assert_eq!(value("(-.25)"), Some(Scalar::Num(-0.25)));
+}
+
+// A control's variables are substituted before its property bag is available.
+#[test]
+fn deferred_bindings_keep_json_number_types() {
+    let scope = bindings(&[("#count", Scalar::Int(7))]);
+    for (scale, expression, expected) in [
+        (json!(0.5), "(#count * $scale)", Scalar::Num(3.5)),
+        (json!(-0.25), "(#count - $scale)", Scalar::Num(7.25)),
+        (json!(12.5), "(#count * $scale)", Scalar::Num(87.5)),
+        (json!(2.0), "(#count / $scale)", Scalar::Num(3.5)),
+        (json!(2), "(#count / $scale)", Scalar::Int(3)),
+        (
+            json!(1e-7),
+            "(#count * $scale)",
+            Scalar::Num(f64::from(7.0 * 1e-7_f32)),
+        ),
+    ] {
+        let mut vars = Env::new();
+        vars.set("scale", scale);
+        let deferred = substitute(&json!(expression), &vars, &mut Vec::new());
+        let text = deferred.as_str().expect("still needs #count");
+        let direct = eval_scalar(expression, &vars, &scope);
+        assert_eq!(direct, Some(expected));
+        assert_eq!(eval_scalar(text, &Env::new(), &scope), direct, "{text}");
+    }
+}
+
+#[test]
+fn repeated_large_floats_stay_within_the_binding_byte_budget() {
+    let mut vars = Env::new();
+    vars.set("scale", json!(2147483648.0));
+    let expression = format!("(#n{})", "+$scale".repeat(4700));
+    let value = substitute(&json!(expression), &vars, &mut Vec::new());
+    let deferred = value.as_str().unwrap();
+    assert!(deferred.len() <= MAX_BYTES);
+    let scope = bindings(&[("#n", Scalar::Int(0))]);
+    let direct = eval_scalar(&expression, &vars, &scope);
+    assert!(direct.is_some());
+    assert_eq!(eval_scalar(deferred, &Env::new(), &scope), direct);
 }
 
 // E14: numeric comparison is float32.

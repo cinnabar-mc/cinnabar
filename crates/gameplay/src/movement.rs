@@ -44,12 +44,15 @@ pub use collision_registries::{PhysicsCollisionRegistries, PhysicsCollisionRegis
 pub use control_trace::{trace_local_attributes, trace_server_control};
 pub use coordination::physics_authority_fault_for_frame;
 pub use correction_shape::CorrectionShape;
+#[cfg(test)]
+pub(crate) use correction_shape::reconcile_prediction_correction;
 pub use correction_shape::{
     PhysicsAnchor, reconcile_candidate_physics_correction, reconcile_physics_anchor,
 };
 pub use correction_shape::{
     reconcile_committed_correction, reconcile_move_player_reset, reconcile_move_player_teleport,
-    reconcile_timeline_rewind, record_prediction_correction, settle_server_writes,
+    reconcile_timeline_rewind, reconcile_vehicle_correction, record_prediction_correction,
+    settle_server_writes,
 };
 pub use diagnostics::{
     CorrectionContext, CorrectionContextLine, CorrectionContextLog, CorrectionKind,
@@ -71,8 +74,6 @@ pub use outbox::{
     InteractionSample, MovementOutboxReconciliation, UnsentSampleView,
     flush_player_auth_inputs_guarded,
 };
-#[cfg(test)]
-pub(crate) use correction_shape::reconcile_prediction_correction;
 pub(crate) use physics::Edit;
 use physics::PhysicsCorrectionConfirmation;
 pub use physics::{
@@ -110,6 +111,8 @@ struct QueuedPhysicsSample {
     sampled_at: Option<Duration>,
     session_generation: u64,
     snapshot: PlayerAuthInputSnapshot,
+    /// Live pitch and yaw of a tick without terrain, whose snapshot keeps the body's.
+    waiting_facing: Option<[f32; 2]>,
     displacement: [f32; 3],
     world_identity: WorldCollisionIdentity,
     evidence: PhysicsTickSampleEvidence,
@@ -445,6 +448,9 @@ impl MovementTicker {
             || !completed.camera_orientation.into_iter().all(f32::is_finite)
             || ![completed.pitch, completed.yaw, completed.head_yaw]
                 .into_iter()
+                .chain(completed.live_facing())
+                .chain(completed.live_camera_orientation())
+                .chain(completed.live_analogue_move_vector())
                 .all(f32::is_finite)
         {
             let fault = PhysicsAuthorityFault::InvalidCompletedSample;
@@ -472,6 +478,7 @@ impl MovementTicker {
             sampled_at,
             session_generation: self.session_generation,
             snapshot,
+            waiting_facing: completed.input.terrain_wait.map(|wait| wait.facing),
             displacement: completed.movement,
             world_identity: completed.world_identity,
             evidence,
@@ -512,19 +519,20 @@ impl MovementTicker {
         let wire = |vector: [f32; 2]| [if vector[0] == 0.0 { 0.0 } else { -vector[0] }, vector[1]];
         let move_vector = encoding::wire_move_vector(sample.move_vector);
         let analogue_move_vector = wire(sample.analogue_move_vector);
-        let raw_move_vector = if analogue_move_vector == [0.0; 2] {
+        let live_analogue = wire(sample.live_analogue_move_vector());
+        let raw_move_vector = if live_analogue == [0.0; 2] {
             wire(semantic_input::clamp_movement_vector(
                 sample.raw_move_vector,
             ))
         } else {
-            analogue_move_vector
+            live_analogue
         };
         let (pitch, yaw) = self
             .staged
             .next_tick_rotation
             .take()
             .unwrap_or((sample.pitch, sample.yaw));
-        let interaction_model = self.interaction_model(sample.input_mode);
+        let interaction_model = self.staged.touch_interaction_model;
         let snapshot = PlayerAuthInputSnapshot {
             tick: self.next_tick,
             position: sample.position,
@@ -537,7 +545,7 @@ impl MovementTicker {
             yaw,
             head_yaw: sample.head_yaw,
             camera_orientation: sample.camera_orientation,
-            interact_rotation: interaction_rotation::from_facing(sample.pitch, sample.yaw),
+            interact_rotation: interaction_rotation::from_facing(sample.live_facing()),
             flags: input_flags(sample, self.previous_input)
                 | Self::block_breaking_delay_flag(interaction_model)
                 | self.take_next_tick_flags()

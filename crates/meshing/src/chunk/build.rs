@@ -439,6 +439,12 @@ fn mesh_sub_chunk_core<
                                     rule.states.binary_search(&entry.network_value).is_ok()
                                 })
                             {
+                                let mut neighbours = crate::surface::Neighbours::new(
+                                    rule,
+                                    neighbourhood,
+                                    [x as i32, y as i32, z as i32],
+                                    classifier.air_network_id(),
+                                );
                                 for (index, quad) in template_quads.iter().enumerate() {
                                     if visible_quad_mask & (1 << index) == 0 {
                                         continue;
@@ -452,12 +458,7 @@ fn mesh_sub_chunk_core<
                                         continue;
                                     }
                                     if let Some(face) = crate::surface::full_face(quad) {
-                                        let coverage = rule.coverage(
-                                            neighbourhood,
-                                            [x as i32, y as i32, z as i32],
-                                            face,
-                                            classifier.air_network_id(),
-                                        );
+                                        let coverage = rule.coverage(&mut neighbours, face);
                                         if coverage.tiles == 0 {
                                             visible_quad_mask &= !(1 << index);
                                         } else if coverage.tiles != crate::surface::ALL_TILES {

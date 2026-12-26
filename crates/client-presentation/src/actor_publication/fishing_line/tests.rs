@@ -38,6 +38,7 @@ fn fishing_line_anchor_follows_the_interpolated_held_item_bone() {
             [0.0, 1.0, 0.0, 20.0],
             [0.0, 0.0, 1.0, 30.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: render_model::ActorRigRoute::Compiled,
         tint: 0,

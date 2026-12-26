@@ -142,7 +142,6 @@ type AntiAliasedCamera<'a> = (
     Has<render_scene::shaderpack::ShaderPackRendering>,
     Option<&'a Camera>,
     Has<Hdr>,
-    Has<render_scene::EnhancedRendering>,
 );
 
 /// Updates world-camera coverage and spatial smoothing only when their settings change;
@@ -163,14 +162,13 @@ pub fn apply_camera_antialiasing(
 ) {
     let vanilla = support.msaa(settings.anti_aliasing_samples());
     let mut waiting = None;
-    for (entity, mut msaa, smaa, shader_pack, camera, hdr, enhanced) in &mut cameras {
+    for (entity, mut msaa, smaa, shader_pack, camera, hdr) in &mut cameras {
         let desired = if shader_pack { Msaa::Off } else { vanilla };
         if *msaa != desired {
             let drawing = camera.is_some_and(|camera| camera.is_active);
             let request = render_scene::SampleCountRequest {
                 samples: desired,
                 hdr,
-                enhanced,
             };
             let compiled = preflight
                 .as_ref()
@@ -341,7 +339,6 @@ mod tests {
         preflight.publish_ready(Some(render_scene::SampleCountRequest {
             samples: Msaa::Sample8,
             hdr: false,
-            enhanced: false,
         }));
         app.update();
         assert_eq!(*app.world().get::<Msaa>(drawing).unwrap(), Msaa::Sample8);
@@ -426,16 +423,8 @@ mod tests {
             .publish_ready(Some(render_scene::SampleCountRequest {
                 samples: Msaa::Sample8,
                 hdr: false,
-                enhanced: false,
             }));
         app.world_mut().entity_mut(camera).insert(Hdr);
-        app.update();
-        assert_eq!(*app.world().get::<Msaa>(camera).unwrap(), Msaa::Off);
-
-        app.world_mut().entity_mut(camera).remove::<Hdr>();
-        app.world_mut()
-            .entity_mut(camera)
-            .insert(render_scene::EnhancedRendering::default());
         app.update();
         assert_eq!(*app.world().get::<Msaa>(camera).unwrap(), Msaa::Off);
     }

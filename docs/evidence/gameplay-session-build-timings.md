@@ -58,8 +58,6 @@ cost and which units rebuilt, not a statistically isolated performance change.
 Cargo pipelines some compilation, so unit durations need not sum to elapsed time.
 The peer domain stays fresh in both after samples.
 
-[Machine-readable measurements](gameplay-session-build-timings.json) retain the
-Cargo unit records, exact elapsed values, commands and report SHA-256 hashes.
 Raw local reports and logs are under
 `/private/tmp/cinnabar-step4-timings/reports/{before,after}-{gameplay,session}-edit.*`.
-Only the summary and numeric evidence are committed.
+Only this summary is committed.

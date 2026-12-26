@@ -48,7 +48,7 @@ fn editor_app(runtime: UiRuntime, presentation: UiPresentationRuntime) -> (App, 
             1,
         )))
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_command_block);
     let window = app
         .world_mut()

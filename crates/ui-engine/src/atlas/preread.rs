@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use json_ui::TextureMeta;
 
 use super::frame_sidecars::{FrameSidecars, Frames};
-use super::{PackTextures, ServerAtlas, Source};
+use super::{IMAGE_EXTENSIONS, PackTextures, ServerAtlas, Source};
 
 /// First-use reads of named pack textures, as the atlas makes them.
 #[derive(Default)]
@@ -64,7 +64,44 @@ impl PrereadTextures {
     }
 }
 
+/// Whether the pack image an atlas over `view` draws for `key` has no visible pixel. False when
+/// no pack has one or it cannot be decoded, as the atlas then draws the vanilla image, and when
+/// the topmost readable file is large enough that the atlas may pass over it for a lower pack's.
+pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
+    IMAGE_EXTENSIONS
+        .iter()
+        .map(|extension| format!("{key}{extension}"))
+        // Reads ignore case, but the atlas only finds images stored under this exact name.
+        .find(|path| view.list(path).contains(&path.as_str()))
+        .and_then(|path| {
+            view.layers()
+                .rev()
+                .find_map(|layer| {
+                    match layer.read_file_with_limit(&path, resource_pack::MAX_PACK_TEXTURE_BYTES) {
+                        Err(resource_pack::AdmissionError::FileTooLarge) => Some(None),
+                        copy => copy.ok().flatten().map(Some),
+                    }
+                })
+                .flatten()
+        })
+        .and_then(|bytes| super::source(bytes.into()))
+        .and_then(|source| super::decode(&source.bytes, source.size))
+        .is_some_and(|pixels| pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0))
+}
+
 impl ServerAtlas {
+    /// Names images a worker found to have no visible pixel. One draws nothing until it is
+    /// resident, where another shows the carrier's image.
+    pub fn with_blank_images(mut self, keys: impl IntoIterator<Item = String>) -> Self {
+        self.blank = keys.into_iter().collect();
+        self
+    }
+
+    /// Whether `key` is known to have no visible pixel.
+    pub(crate) fn is_blank(&self, key: &str) -> bool {
+        self.blank.contains(key)
+    }
+
     /// Starts from the reads a worker already made over this atlas's pack stack.
     pub fn with_preread(mut self, preread: Option<&PrereadTextures>) -> Self {
         let Some(preread) = preread else {

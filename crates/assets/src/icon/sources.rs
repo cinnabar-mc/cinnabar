@@ -113,7 +113,7 @@ mod tests {
             path: "textures/items/masked.png".into(),
             sprite: 1,
         }];
-        let bytes = encode_icon_catalog_with_sources(
+        let bytes = encode_icon_catalog_with_gui_cube_sheets(
             [1; 32],
             &sprites,
             &[IconEntry {
@@ -124,6 +124,7 @@ mod tests {
             &[],
             &[],
             &sources,
+            &[],
         )
         .unwrap();
         let catalog = RuntimeIconCatalog::decode(&bytes).unwrap();
@@ -131,7 +132,7 @@ mod tests {
             catalog.lookup("test:masked", 4).unwrap().rgba8.as_ref(),
             &[12, 34, 56, 255]
         );
-        let source = &catalog.sources().unwrap()[0];
+        let source = &catalog.sources()[0];
         assert_eq!(source, &sources[0]);
         assert_eq!(
             catalog.sprites()[source.sprite as usize].rgba8.as_ref(),
@@ -143,7 +144,7 @@ mod tests {
             "textures/items/UPPER.png",
         ] {
             assert!(
-                encode_icon_catalog_with_sources(
+                encode_icon_catalog_with_gui_cube_sheets(
                     [1; 32],
                     &sprites,
                     &[],
@@ -152,7 +153,8 @@ mod tests {
                     &[IconSource {
                         path: path.into(),
                         sprite: 0
-                    }]
+                    }],
+                    &[],
                 )
                 .is_err()
             );

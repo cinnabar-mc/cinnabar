@@ -36,9 +36,12 @@ impl ModHost {
     /// Rejects oversized bytes, invalid imports and incompatible callbacks without running
     /// guest code.
     pub fn validate_component(bytes: &[u8]) -> Result<()> {
-        let assets = ComponentAssets::read(bytes)?;
-        let (engine, _ticker) = execution::engine()?;
-        Instance::check(&engine, &assets.executable)
+        check_executable(&ComponentAssets::read(bytes)?.executable)
+    }
+
+    /// Like [`Self::validate_component`], but leaves the contents of a panel bundle to the load.
+    pub(crate) fn validate_callbacks(bytes: &[u8]) -> Result<()> {
+        check_executable(&ComponentAssets::executable(bytes)?)
     }
 
     /// Loads the package at `dir` with what its manifest asks for granted, plus `extra`: the
@@ -322,6 +325,12 @@ impl ModHost {
         Ok(true)
     }
 
+    /// Joins this component's exchange with its packet instance, which only a `packets` grant
+    /// opens. A replaced guest leaves it, so callers offer the link again before each frame.
+    pub fn set_packet_link(&mut self, link: Option<Arc<crate::packet_mod::PacketLink>>) {
+        self.instance.set_packet_link(link);
+    }
+
     pub fn settings_path(&self) -> Option<&Path> {
         self.settings_writer
             .as_ref()
@@ -435,22 +444,33 @@ impl ModGrants {
         }
     }
 
-    /// Rejects command grants that are not short bare command names.
+    /// Rejects grants that list anything but a few short bare command names.
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.commands.len() <= mod_api::MAX_COMMAND_GRANTS
-                && self.commands.iter().all(|name| {
-                    !name.is_empty()
-                        && name.len() <= mod_api::MAX_CONTROL_KEY_BYTES
-                        && name.bytes().all(|byte| {
-                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
-                        })
-                }),
-            "command grants must be at most {} lowercase command names",
-            mod_api::MAX_COMMAND_GRANTS
-        );
+        for capability in Self::CAPABILITIES {
+            let names = (capability.values)(self);
+            ensure!(
+                names.len() <= mod_api::MAX_COMMAND_GRANTS
+                    && names.iter().all(|name| {
+                        !name.is_empty()
+                            && name.len() <= mod_api::MAX_CONTROL_KEY_BYTES
+                            && name.bytes().all(|byte| {
+                                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                            })
+                    }),
+                "{} grants must be at most {} lowercase command names",
+                capability.name,
+                mod_api::MAX_COMMAND_GRANTS
+            );
+        }
         Ok(())
     }
+}
+
+/// Compiles executable bytes and checks their imports and callbacks without running them.
+fn check_executable(bytes: &[u8]) -> Result<()> {
+    let (engine, _ticker, workers) =
+        execution::engine_with_policy(execution::EnginePolicy::current())?;
+    Instance::check(&engine, workers, bytes)
 }
 
 pub(crate) fn read_settings(path: &Path, grants: &ModGrants) -> Result<String> {

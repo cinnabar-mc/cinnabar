@@ -1,5 +1,5 @@
 //! Read-only worktree report: each worktree is a cleanup candidate or kept, with the reason.
-//! Nothing is deleted; the user removes candidates with `git worktree remove`.
+//! Nothing is deleted; the user removes candidates with `cargo clean` and `git worktree remove`.
 use crate::DevtoolError;
 use serde::Deserialize;
 use std::{
@@ -99,7 +99,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), DevtoolError> {
             if candidate { "candidate" } else { "keep" },
         );
     }
-    println!("report only; remove candidates yourself with `git worktree remove <path>`");
+    println!(
+        "report only; remove candidates yourself: run `cargo clean` in each, since its build \
+         directory is outside the checkout, then `git worktree remove <path>`"
+    );
     Ok(())
 }
 

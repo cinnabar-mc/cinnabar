@@ -46,7 +46,6 @@ pub(crate) fn actor_frame_world(
     );
     world.insert_resource(client_presentation::camera::CameraSettingsAuthority::default());
     world.insert_resource(client_interaction::movement::LocalPhysicsController::default());
-    world.insert_resource(render_scene::ActorRuntimeWitness::default());
     world.insert_resource(render_scene::ActorArtworkResource(artwork));
     world.insert_resource(hand);
     world.insert_resource(render_scene::HandRigScene::default());

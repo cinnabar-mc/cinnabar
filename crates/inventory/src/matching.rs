@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
-use crate::manual_craft::{ManualCraftError, binding_entry, validate_grid};
-use protocol::{RecipeCatalog, RecipeRegistrySnapshot, VerifiedNetworkItemStack};
+use protocol::{
+    ItemRegistryEntry, RecipeCatalog, RecipeDefinition, RecipeRegistrySnapshot,
+    VerifiedNetworkItemStack,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub enum ManualCraftCell<'a> {
@@ -69,9 +71,7 @@ pub(crate) fn match_manual_grid_where(
             continue;
         }
         let recipe = handle.recipe();
-        let Ok((output, _)) = validate_grid(recipe, &grid, |id| {
-            binding_entry(registry.get(id).ok_or(ManualCraftError::Unsupported)?)
-        }) else {
+        let Some(output) = matched_output(recipe, &grid, registry) else {
             continue;
         };
         if unique.is_some() {
@@ -86,5 +86,47 @@ pub(crate) fn match_manual_grid_where(
             metadata: u32::from(output.aux),
             block_runtime_id: output.block_runtime_id,
         })
+    })
+}
+
+/// The registry entry `recipe` produces when `grid` holds exactly its ingredients.
+fn matched_output<'a>(
+    recipe: &RecipeDefinition,
+    grid: &[Option<&VerifiedNetworkItemStack>; 4],
+    registry: &'a RecipeRegistrySnapshot,
+) -> Option<&'a ItemRegistryEntry> {
+    let binding = |id| {
+        registry
+            .get(id)
+            .filter(|entry| protocol::recipe_binding_supported(entry))
+    };
+    if !recipe.is_personal_named() {
+        return None;
+    }
+    let (width, height) = recipe.dimensions();
+    let (width, height) = (usize::from(width), usize::from(height));
+    for (index, input) in grid.iter().enumerate() {
+        let (column, row) = (index % 2, index / 2);
+        let expected = (column < width && row < height)
+            .then(|| recipe.ingredients()[row * width + column].as_ref())
+            .flatten();
+        let matches = match (expected, input) {
+            (None, None) => true,
+            (Some(expected), Some(stack)) => {
+                stack.count() >= u16::from(expected.count())
+                    && expected.accepts_metadata(stack.metadata())
+                    && binding(stack.network_id())
+                        .is_some_and(|entry| entry.identifier.as_ref() == expected.name())
+            }
+            _ => false,
+        };
+        if !matches {
+            return None;
+        }
+    }
+    binding(recipe.output().network_id).filter(|output| {
+        output
+            .negotiated_max_stack_size
+            .is_some_and(|capacity| recipe.output().count <= capacity)
     })
 }

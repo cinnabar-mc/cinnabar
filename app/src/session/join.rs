@@ -1,7 +1,7 @@
 //! Provisions one join: mod consent, a core serving its endpoint, then the network login.
 
 use super::{
-    BlobCache, JoinAttempt, JoinStage, SessionController, SessionResources,
+    BlobCache, JoinAttempt, JoinStage, LOCAL_IDENTITY, SessionController, SessionResources,
     address::login_server_address,
     slot::{Destination, SessionSlot, remote_identity},
 };
@@ -111,7 +111,7 @@ pub(super) fn attempt_connect(
         presence.max_players = menu.destination_max_players(address);
     }
     let identity = if let Some(id) = menu.local_world_identity().filter(|_| local_world) {
-        format!("local:{id}")
+        format!("{LOCAL_IDENTITY}{id}")
     } else {
         remote_identity(address)
     };
@@ -315,6 +315,7 @@ fn login_settings(
     menu: &MenuRuntime,
     input: Option<&client_state::SemanticInputSnapshot>,
 ) -> protocol::LoginSettings {
+    let physical_memory_bytes = launcher_host::memory::physical_bytes();
     protocol::LoginSettings {
         server_address: String::new(),
         language_code: pack_runtime::pack_language::active_language_code(),
@@ -324,10 +325,11 @@ fn login_settings(
                 gameplay::mining::protocol_input_mode(snapshot.input_mode)
             }),
         gui_scale_offset: menu.gui_scale_offset(),
-        memory_tier: protocol::login_memory_tier(launcher_host::memory::physical_bytes()),
+        memory_tier: protocol::login_memory_tier(physical_memory_bytes),
         graphics_mode: u8::from(menu.settings_snapshot().0.value(SettingId::GraphicsMode) != 0),
         filter_profanity: menu.settings_snapshot().0.value(SettingId::FilterProfanity) != 0,
         view_distance_chunks: menu.settings_snapshot().0.value(SettingId::RenderDistance) as u8,
+        device_view_distance_chunks: ui::device_view_distance_chunks(physical_memory_bytes),
         resource_pack_cache_dir: Some(menu.layout().resource_pack_cache_dir()),
     }
 }
@@ -437,6 +439,10 @@ mod tests {
         let settings = login_settings(&menu, None);
         assert_eq!(settings.gui_scale_offset, -1);
         assert_eq!(settings.input_mode, protocol::PlayerInputMode::Mouse);
+        assert_eq!(
+            settings.device_view_distance_chunks,
+            ui::device_view_distance_chunks(launcher_host::memory::physical_bytes())
+        );
     }
 
     #[test]

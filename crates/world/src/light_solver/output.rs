@@ -2,13 +2,66 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{LightChannel, SUB_CHUNK_SIDE, SubChunkKey, SubChunkLight, light::PACKED_LIGHT_BYTES};
 
-use super::{
-    cache::DensePositionSet,
-    types::{
-        BlockPos, BoundaryLightSample, LightBounds, LightReadAccess, LightSolveStats,
-        light_axis_len, light_channel_index, light_dense_index, split_position,
-    },
+use super::types::{
+    BlockPos, BoundaryLightSample, LightBounds, LightReadAccess, LightSolveStats, light_axis_len,
+    light_channel_index, light_dense_index, split_position,
 };
+
+/// Cells with direct-sky provenance, one flag per dense index of the solve bounds.
+#[derive(Debug, Clone)]
+pub(super) struct DensePositionSet {
+    bounds: LightBounds,
+    y_len: usize,
+    z_len: usize,
+    present: Box<[bool]>,
+}
+
+impl DensePositionSet {
+    pub(super) fn new(bounds: LightBounds, volume: usize) -> Self {
+        Self {
+            bounds,
+            y_len: light_axis_len(bounds.min.y, bounds.max.y),
+            z_len: light_axis_len(bounds.min.z, bounds.max.z),
+            present: vec![false; volume].into_boxed_slice(),
+        }
+    }
+
+    pub(super) fn contains(&self, position: &BlockPos) -> bool {
+        light_dense_index(self.bounds, self.y_len, self.z_len, *position)
+            .is_some_and(|index| self.present[index])
+    }
+
+    /// Records provenance without remapping a validated cell coordinate.
+    #[inline]
+    pub(super) fn insert_at_index(&mut self, index: usize) {
+        self.present[index] = true;
+    }
+
+    /// Calls `visit` with each present position inside `min..=max`, walking the set's rows
+    /// directly rather than mapping every position.
+    pub(super) fn for_each_within(
+        &self,
+        min: [i64; 3],
+        max: [i64; 3],
+        mut visit: impl FnMut(BlockPos),
+    ) {
+        let low = [self.bounds.min.x, self.bounds.min.y, self.bounds.min.z].map(i64::from);
+        let high = [self.bounds.max.x, self.bounds.max.y, self.bounds.max.z].map(i64::from);
+        let from: [i64; 3] = std::array::from_fn(|axis| min[axis].max(low[axis]));
+        let to: [i64; 3] = std::array::from_fn(|axis| max[axis].min(high[axis]));
+        // Every clipped coordinate lies inside the set's bounds, so its offsets fit an index.
+        for x in from[0]..=to[0] {
+            for y in from[1]..=to[1] {
+                let row = ((x - low[0]) as usize * self.y_len + (y - low[1]) as usize) * self.z_len;
+                for z in from[2]..=to[2] {
+                    if self.present[row + (z - low[2]) as usize] {
+                        visit(BlockPos::new(x as i32, y as i32, z as i32));
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Generation-tagged sparse result for every intersected sub-chunk.
 #[derive(Debug, Clone)]
@@ -130,43 +183,6 @@ impl<'a> MutableOutput<'a> {
     /// Maps a bounded position to the retained dense buffers.
     pub(super) fn index(&self, position: BlockPos) -> Option<usize> {
         light_dense_index(self.bounds, self.y_len, self.z_len, position)
-    }
-
-    /// The neighbour of the in-bounds cell at `position` and dense `index` one step along
-    /// `NEIGHBOURS[direction]`, with its dense index; `None` when that step leaves the bounds.
-    #[inline]
-    pub(super) fn neighbour(
-        &self,
-        position: BlockPos,
-        index: usize,
-        direction: usize,
-    ) -> Option<(BlockPos, usize)> {
-        let (min, max) = (self.bounds.min, self.bounds.max);
-        let BlockPos { x, y, z } = position;
-        let x_stride = self.y_len * self.z_len;
-        match direction {
-            0 => (x > min.x).then(|| (BlockPos::new(x - 1, y, z), index - x_stride)),
-            1 => (x < max.x).then(|| (BlockPos::new(x + 1, y, z), index + x_stride)),
-            2 => (y > min.y).then(|| (BlockPos::new(x, y - 1, z), index - self.z_len)),
-            3 => (y < max.y).then(|| (BlockPos::new(x, y + 1, z), index + self.z_len)),
-            4 => (z > min.z).then(|| (BlockPos::new(x, y, z - 1), index - 1)),
-            _ => (z < max.z).then(|| (BlockPos::new(x, y, z + 1), index + 1)),
-        }
-    }
-
-    /// Reads zero outside the current solve region.
-    #[cfg(test)]
-    pub(super) fn get(&self, position: BlockPos, channel: LightChannel) -> u8 {
-        let Some(index) = self.index(position) else {
-            return 0;
-        };
-        self.get_at_index(index, channel)
-    }
-
-    /// Reads a cell whose dense index was validated for this solve.
-    #[inline]
-    pub(super) fn get_at_index(&self, index: usize, channel: LightChannel) -> u8 {
-        self.values[index][light_channel_index(channel)]
     }
 
     /// Writes a validated cell and records that it belongs in the final output.

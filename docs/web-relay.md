@@ -1,6 +1,6 @@
 # Browser relay
 
-The Go relay keeps Microsoft accounts in memory and joins public RakNet servers
+The Go relay keeps Microsoft accounts in memory and joins public NetherNet servers
 through the existing core session handler. WebTransport over HTTP/3 is the preferred
 transport. HTTPS WebSocket connections provide control and play fallback channels.
 The relay does not serve the browser page or runtime assets.
@@ -32,8 +32,8 @@ including scheme and any nondefault port. Forwarded address headers are ignored.
 
 Open the configured **UDP** port end to end for HTTP/3, and the configured **TCP**
 port for HTTPS WebSocket fallback. They may use the same port number. Permit
-outbound UDP to public game servers and HTTP/HTTPS for resource packs and Microsoft
-sign-in. An HTTPS reverse proxy must explicitly support WebTransport Extended
+outbound UDP to public game servers, and HTTP/HTTPS for their signaling, resource packs and
+Microsoft sign-in. An HTTPS reverse proxy must explicitly support WebTransport Extended
 CONNECT and UDP; ordinary HTTP forwarding does not provide that path. Static
 hosting can run separately.
 
@@ -67,9 +67,9 @@ Upgraded connections retain their slot until the connection and handlers have en
 Idle accounts expire after ten minutes. Action and upload rate limits, bounded
 control messages, and deadlines apply to both transports. Control message bursts
 are refused; only a pong confirming the current bearer extends the read deadline.
-Public-address checks apply after DNS resolution to every game connection,
-transfer hop, pack URL and
-pack redirect; environment proxies cannot bypass them.
+Public-address checks apply after DNS resolution to every signaling request, transfer hop, pack URL
+and pack redirect, and to every address a server offers for play; environment proxies cannot bypass
+them.
 
 All current gameplay batches and pack chunks use reliable ordered play framing.
 Inbound frame buffers grow with received data instead of allocating the full
@@ -105,7 +105,7 @@ Serve the output through an HTTPS static server with JavaScript and wasm MIME ty
 (`text/javascript` and `application/wasm`). Enter its HTTPS `assets/` URL on the page.
 Allow the page origin through CORS when assets or the relay use a different origin.
 The relay serves no static files. The CI browser job runs the same `check-web`
-command, including both JavaScript suites and the actual wasm target checks.
+command, including every JavaScript suite and the actual wasm target checks.
 
 Enter an HTTPS asset directory and choose **Start client**. Startup validates the required
 carriers and opens the shared game renderer on the canvas. Connect the relay, sign in if the

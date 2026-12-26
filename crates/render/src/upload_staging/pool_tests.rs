@@ -150,6 +150,35 @@ fn failed_mapping_slots_are_quarantined_without_replacement() {
     assert_eq!(buffers(&pool), retained);
 }
 
+/// Staging into a destroyed slot retires it with its copies; the others still encode.
+#[test]
+fn destroyed_slots_are_retired_instead_of_panicking() {
+    let (device, queue, mut pool, target) = setup(64);
+    assert_eq!(
+        pool.stage_prefix(&[(&target, 0, &[1; 64]), (&target, 128, &[2; 16])]),
+        None
+    );
+    // The abutting write extends the copy in an active slot, the retry opens a ready one.
+    let next: BufferWrite<'_> = (&target, 144, &[3; 16]);
+    for destroyed in [1, 2] {
+        pool.destroy_slot(destroyed);
+        assert_eq!(pool.stage_prefix(&[next]), Some((0, 0)));
+        let slot = &pool.slots[destroyed];
+        assert_eq!(slot.state.load(Ordering::Acquire), FAILED);
+        assert_eq!(slot.offset, 0);
+        assert_eq!(pool.copies.len(), 1);
+        assert_eq!(pool.copies[0].slot, 0);
+    }
+    assert_eq!(pool.stage_prefix(&[next]), None);
+    assert_eq!(pool.copies[1].slot, 3);
+    assert_eq!(source(&pool, &pool.copies[1]), [3; 16]);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pool.encode(&mut encoder);
+    queue.submit([encoder.finish()]);
+    device.poll(wgpu::PollType::Poll).unwrap();
+    assert_eq!(pool.diagnostic_counts(), ([SLOTS - 2, 0, 0, 2], 0));
+}
+
 #[test]
 fn four_byte_payload_sizes_keep_the_next_mapped_offset_aligned() {
     let (_, _, mut pool, target) = setup(192);
@@ -344,7 +373,8 @@ fn maximum_frame_uses_ready_slots_and_keeps_failed_and_pending_storage_quarantin
 fn a_combat_burst_behind_quiet_frames_stages_whole() {
     const QUIET_FRAME_BYTES: usize = 64 * 1024;
     const BURST_BYTES: usize = 3 * 1024 * 1024;
-    let (device, _) = wgpu::Device::noop(&Default::default());
+    // The device holds its queue weakly, and creating an encoder needs it alive.
+    let (device, _queue) = wgpu::Device::noop(&Default::default());
     let device = RenderDevice::from(device);
     let target = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("combat burst destination"),

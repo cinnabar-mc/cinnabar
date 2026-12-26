@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use assets::RuntimeEntityAssets;
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec3, Vec4};
+use glam::Vec3;
 
 #[path = "frame/admission.rs"]
 mod admission;
@@ -14,6 +14,8 @@ mod eligibility;
 use bone_arena::PoseMatrixCache;
 #[path = "frame/catalog.rs"]
 mod catalog;
+#[path = "frame/instance.rs"]
+mod instance;
 #[path = "frame/pack.rs"]
 mod pack;
 use crate::{
@@ -24,6 +26,8 @@ use crate::{
 };
 use catalog::GeometryCatalog;
 pub use catalog::{ActorRigVertexSegments, share_identical_vertices};
+pub use instance::{ACTOR_GPU_INSTANCE_WORDS, ActorGpuInstance, IDENTITY_UV_ANIM};
+use instance::{finite_or_zero, sanitized_uv_anim};
 
 use super::{ActorArtworkLocation, ActorArtworkPageId, ActorCullView};
 
@@ -96,6 +100,9 @@ pub struct ActorRigSubmission {
     pub culling_bounds: assets::SkinGeometryBounds,
     pub input: ActorRigRenderInput,
     pub world_from_actor: [[f32; 4]; 3],
+    /// World-space part of the position that rounding `world_from_actor` to 32 bits took away,
+    /// for drawing only. Without it a moving actor shakes far from the origin.
+    pub position_remainder: [f32; 3],
     pub texture_layer: u32,
     pub route: ActorRigRoute,
     /// Packed `0xAABBGGRR` tint; authored blended materials multiply RGBA, while other
@@ -195,59 +202,6 @@ pub fn pack_actor_light(block: u8, sky: u8) -> u32 {
 pub fn pack_actor_light_without_lightmap() -> u32 {
     render_api::ACTOR_LIGHT_DIRECTIONAL
 }
-
-/// The `uv_anim` of a draw without one.
-pub const IDENTITY_UV_ANIM: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
-
-fn sanitized_uv_anim(uv_anim: [f32; 4]) -> [f32; 4] {
-    std::array::from_fn(|axis| {
-        if uv_anim[axis].is_finite() {
-            uv_anim[axis]
-        } else {
-            IDENTITY_UV_ANIM[axis]
-        }
-    })
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct ActorGpuInstance {
-    pub world_from_actor: [[f32; 4]; 3],
-    pub previous_bone_base: u32,
-    pub current_bone_base: u32,
-    pub geometry_id: u32,
-    pub texture_layer: u32,
-    pub partial_tick: f32,
-    pub reset_generation: u32,
-    pub tint: u32,
-    pub overlay_rgba8: u32,
-    pub uv_anim: [f32; 4],
-    pub light: u32,
-    /// Two more samplers of a native multitexture material; MAX names no additional sampler.
-    pub multitexture_layers: [u32; 2],
-    pub material: u32,
-    pub dissolve_multiplier: f32,
-    pub light_color_multiplier: f32,
-    pub glint: [f32; 6],
-    /// Index into [`ActorRigRenderFrame::rasters`].
-    pub raster: u32,
-    /// Glow and emissive mask layers on the instance's page; MAX names no mask.
-    pub mask_layers: [u32; 2],
-    pub mask_strength: f32,
-}
-
-impl Default for ActorGpuInstance {
-    fn default() -> Self {
-        Self {
-            light_color_multiplier: 1.0,
-            mask_layers: [u32::MAX; 2],
-            ..Self::zeroed()
-        }
-    }
-}
-
-pub const ACTOR_GPU_INSTANCE_WORDS: usize = std::mem::size_of::<ActorGpuInstance>() / 4;
-const _: () = assert!(std::mem::size_of::<ActorGpuInstance>() == ACTOR_GPU_INSTANCE_WORDS * 4);
 
 /// Packs a non-premultiplied RGBA overlay (components clamped to 0..=1) into little-endian RGBA8.
 #[must_use]
@@ -364,10 +318,11 @@ struct BuildScratch {
     rasters: Vec<render_api::render_state::RenderState>,
 }
 
-/// Where one admitted submission draws: by layer, texture page and geometry, then in identity
-/// order (`rank`) among equals.
-#[derive(Clone, Copy, Debug)]
+/// Where one admitted submission draws: untested materials first, then by layer, texture page and
+/// geometry, then in identity order (`rank`) among equals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct DrawKey {
+    after_untested: bool,
     layer: u8,
     page: ActorArtworkPageId,
     rig: EntityRigId,
@@ -654,24 +609,24 @@ impl ActorRigFrameBuilder {
         manifest.clear();
         rasters.clear();
         let mut maximum_vertex_count = 0;
-        // Layers in ascending order so a coplanar overlay draws after the layers beneath it.
+        // Layers in ascending order: of two coplanar ones, the depth test decides which stays.
         let mut draw_order = std::mem::take(&mut scratch.draw_order);
         draw_order.clear();
         draw_order.extend(order.iter().zip(&drawable).enumerate().filter_map(
             |(rank, (&index, &drawable))| {
                 let submission = &ordered[index as usize];
                 let identity = submission.input.identity;
-                let page = page_of(&identity, locations[index as usize]);
                 drawable.then_some(DrawKey {
+                    after_untested: !submission.material.draws_untested(),
                     layer: identity.layer,
-                    page,
+                    page: page_of(&identity, locations[index as usize]),
                     rig: submission.input.rig,
                     rank: rank as u32,
                     index,
                 })
             },
         ));
-        draw_order.sort_unstable_by_key(|draw| (draw.layer, draw.page, draw.rig, draw.rank));
+        draw_order.sort_unstable();
         for draw in &draw_order {
             let submission = &ordered[draw.index as usize];
             let location = locations[draw.index as usize];
@@ -772,6 +727,7 @@ impl ActorRigFrameBuilder {
                 } else {
                     0.0
                 },
+                position_remainder: finite_or_zero(submission.position_remainder),
             });
             manifest.push(ActorDrawManifestEntry {
                 identity: submission.input.identity,
@@ -861,27 +817,7 @@ pub fn actor_bounds_are_visible(
     }) {
         return true;
     }
-    let corners: [Vec4; 8] = std::array::from_fn(|index| {
-        let point = Vec3::from_array(std::array::from_fn(|axis| {
-            if index & (1 << axis) == 0 {
-                low[axis]
-            } else {
-                high[axis]
-            }
-        }));
-        view.clip_from_world * point.extend(1.0)
-    });
-    !outside_clip_plane(&corners, |clip| clip.x < -clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.x > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.y < -clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.y > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.z < 0.0)
-        && !outside_clip_plane(&corners, |clip| clip.z > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.w <= 0.0)
-}
-
-fn outside_clip_plane(corners: &[Vec4; 8], outside: impl Fn(&Vec4) -> bool) -> bool {
-    corners.iter().all(outside)
+    view.may_see_box(low.into(), high.into())
 }
 
 /// Builds finite affine rows, rejecting invalid inputs and overflow during composition.

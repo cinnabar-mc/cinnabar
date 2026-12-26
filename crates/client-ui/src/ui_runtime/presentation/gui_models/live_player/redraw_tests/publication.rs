@@ -31,9 +31,8 @@ impl Session {
         let (mut presentation, stream) = fixture_with_sprinting(true);
         presentation.set_frame_reuse(FrameReuse::Skip);
         presentation.set_preview_cosmetics(&[]);
-        // The fixture has neither a crosshair nor an inventory screen.
+        // The fixture has no crosshair.
         presentation.hud.hud_frame.first_person = false;
-        presentation.hud.hud_frame.engine_containers = false;
         let icons = assets::encode_icon_catalog([1; 32], &[], &[]).unwrap();
         presentation.images.icon_catalog = Some(Arc::new(
             assets::RuntimeIconCatalog::decode(&icons).unwrap(),

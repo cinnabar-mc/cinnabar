@@ -77,7 +77,7 @@ fn removing_stock_systems_keeps_every_camera_pass() {
 /// call `scene_target::ensure_resolved` before reading or writing the main texture, or keep
 /// `scene_target::nodes::resolves_lazily` false for the views it serves. Update this count only
 /// after checking that a new or removed system follows that rule.
-const CAMERA_PASSES: usize = 24;
+const CAMERA_PASSES: usize = 23;
 
 #[test]
 fn camera_passes_follow_the_lazy_scene_resolve_contract() {

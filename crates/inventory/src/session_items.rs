@@ -33,6 +33,7 @@ pub struct SessionItemFacts {
 struct SessionItemRecord {
     kind: SessionItemKind,
     fact: ItemFact,
+    custom_tags: Option<Arc<BTreeSet<Arc<str>>>>,
     retail_id: Option<i32>,
     armour_row: Option<u8>,
     banner: bool,
@@ -105,6 +106,12 @@ impl SessionItemFacts {
             .map(|record| &record.fact)
             .unwrap_or_else(|| UNRESOLVED.get_or_init(ItemFact::default))
     }
+
+    /// Shares tags outside the pinned vocabulary without allocating for untagged items.
+    pub fn custom_tags(&self, network_id: i32) -> Option<Arc<BTreeSet<Arc<str>>>> {
+        self.record(network_id)?.custom_tags.clone()
+    }
+
     /// Whether the session registers an item under this name.
     pub fn contains(&self, identifier: &str) -> bool {
         self.names.contains(identifier)
@@ -163,6 +170,7 @@ fn resolve(
         return SessionItemRecord {
             kind,
             fact: ItemFact::default(),
+            custom_tags: None,
             retail_id: None,
             armour_row: None,
             banner: false,
@@ -194,6 +202,13 @@ fn resolve(
         pinned_fact.and_then(|fact| fact.max_stack_size),
     );
     pinned.apply_tags(&mut fact, entry.item_tags.iter().map(AsRef::as_ref));
+    let custom_tags: BTreeSet<_> = entry
+        .item_tags
+        .iter()
+        .filter(|name| pinned.tag(name).is_none())
+        .cloned()
+        .collect();
+    let custom_tags = (!custom_tags.is_empty()).then(|| Arc::new(custom_tags));
     let mut armour_row = fact.armour_slot.map(armour_slot_row);
     let components = entry.components.as_deref();
     if components.and_then(|components| components.wearable_slot.as_deref())
@@ -211,6 +226,7 @@ fn resolve(
         return SessionItemRecord {
             kind,
             fact,
+            custom_tags,
             retail_id,
             armour_row,
             banner,
@@ -273,6 +289,7 @@ fn resolve(
     SessionItemRecord {
         kind,
         fact,
+        custom_tags,
         retail_id,
         armour_row,
         banner,

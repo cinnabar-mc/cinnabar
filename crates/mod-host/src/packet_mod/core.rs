@@ -58,8 +58,15 @@ pub(super) struct Program {
 
 impl Program {
     /// Compiles the module, checks its ABI, and reports its native image size.
-    pub(super) fn new(engine: &Engine, bytes: &[u8], grants: &ModGrants) -> Result<(Self, usize)> {
-        let module = Module::new(engine, bytes).context("compile packet mod")?;
+    pub(super) fn new(
+        engine: &Engine,
+        workers: execution::CompileWorkers,
+        bytes: &[u8],
+        grants: &ModGrants,
+    ) -> Result<(Self, usize)> {
+        let module = workers
+            .compile(engine, bytes, |engine, bytes| Module::new(engine, bytes))
+            .context("compile packet mod")?;
         let image = module.image_range();
         let image_bytes = image.end as usize - image.start as usize;
         for (name, params, results) in SIGNATURES {

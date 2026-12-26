@@ -72,6 +72,8 @@ pub struct Adapter {
     pub driver: String,
     pub driver_info: String,
     pub software: bool,
+    /// Metal times each pass from vertex start to fragment end, so pass times overlap.
+    pub metal: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -121,7 +123,7 @@ pub struct Recent {
     pub gpu: Option<Percentiles>,
     /// Mean time per frame, slowest first.
     pub slowest_stages: Vec<(String, Duration)>,
-    /// The latest individually timed GPU passes, when any were measured.
+    /// The passes to list from the latest individually timed GPU frame, slowest first.
     pub gpu_passes: Vec<(String, Duration)>,
     pub ui_publications: UiPublicationCounts,
     pub slow_frames: u64,
@@ -271,8 +273,13 @@ impl PerformanceReport {
         self.settings.append(&mut lines);
         lines.push("".into());
         lines.push("[Last 60 seconds]".into());
+        let metal = self
+            .hardware
+            .chosen
+            .as_ref()
+            .is_some_and(|adapter| adapter.metal);
         match &self.recent {
-            Some(recent) => recent.append(&mut lines),
+            Some(recent) => recent.append(metal, &mut lines),
             None => lines.push("No focused frames measured yet".into()),
         }
         lines.push("".into());
@@ -465,7 +472,8 @@ impl Settings {
 }
 
 impl Recent {
-    fn append(&self, lines: &mut Vec<Line>) {
+    /// `metal` marks the GPU pass times as overlapping, so readers do not add them up.
+    fn append(&self, metal: bool, lines: &mut Vec<Line>) {
         lines.push(
             format!(
                 "FPS: {:.0} average | {:.0} 1% low | {:.0} s measured",
@@ -496,9 +504,14 @@ impl Recent {
                     .into(),
             );
         }
+        let gpu_passes = if metal {
+            "GPU passes (last timed frame, overlapping on Metal)"
+        } else {
+            "GPU passes (last timed frame)"
+        };
         for (heading, stages) in [
             ("Slowest stages (mean per frame)", &self.slowest_stages),
-            ("GPU passes (last timed frame)", &self.gpu_passes),
+            (gpu_passes, &self.gpu_passes),
         ] {
             lines.extend(stage_line(heading, stages));
         }

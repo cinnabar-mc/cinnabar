@@ -12,10 +12,8 @@ mod appearance_preparation;
 mod colliders;
 mod construction;
 mod effect_members;
-mod offered_use;
 pub use colliders::{ActorCollider, ActorCollisionBounds};
 pub use local_vehicle::{LocalVehicleFeed, VehicleRevision};
-pub use offered_use::{HandStack, UseEquipment, equipment_enchantments};
 mod death_visibility;
 mod local_presentation;
 mod local_vehicle;
@@ -31,11 +29,7 @@ use protocol::{
     PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
 };
 
-use crate::{
-    action::{ActorSourceTick, MAX_ACTION_EVENTS_PER_TICK, RemoteActionStore},
-    item::ItemStateStore,
-    timing::Presented,
-};
+use crate::item::ItemStateStore;
 use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS};
 
 /// Every tracked actor keeps an animation rig.
@@ -43,6 +37,9 @@ pub(crate) const MAX_TRACKED_ACTORS: usize = MAX_ANIMATED_ACTORS;
 pub(crate) const MAX_TRACKED_PLAYERS: usize = 4_096;
 pub(crate) const MAX_TRACKED_ACTOR_LINKS: usize = MAX_TRACKED_ACTORS;
 pub(crate) const MAX_TRACKED_PLAYER_SKIN_BYTES: usize = MAX_PLAYER_LIST_SKIN_BYTES;
+
+/// Remote swings and server animations admitted between completed ticks.
+pub(crate) const MAX_ACTION_EVENTS_PER_TICK: usize = 4_096;
 
 const DEFAULT_ACTOR_COLLISION_WIDTH: f32 = 0.6;
 const DEFAULT_ACTOR_COLLISION_HEIGHT: f32 = 1.8;
@@ -233,33 +230,6 @@ impl ActorSnapshot {
     #[must_use]
     pub fn native_velocity(&self) -> [f32; 3] {
         self.status.native_velocity
-    }
-
-    /// The render position `alpha` of the way from the previous tick's pose to the current one,
-    /// or `None` when a component is not finite.
-    #[must_use]
-    pub fn interpolated_position(&self, alpha: f32) -> Option<Presented<[f32; 3]>> {
-        let mut position = std::array::from_fn(|axis| {
-            self.previous_pose.position[axis]
-                + (self.position[axis] - self.previous_pose.position[axis]) * alpha
-        });
-        if self.previous_pose.y_origin.native_y.is_some()
-            || self
-                .status
-                .movement_interpolation
-                .current_y_origin
-                .native_y
-                .is_some()
-        {
-            let offset = self.network_position_offset();
-            let from = self.previous_pose.native_position(offset)[1];
-            let to = self.native_position()[1];
-            position[1] = from + (to - from) * alpha - offset;
-        }
-        position
-            .iter()
-            .all(|value| value.is_finite())
-            .then_some(Presented::new(position))
     }
 
     fn current_pose(&self) -> ActorPose {
@@ -525,12 +495,24 @@ impl ActorSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerProfile {
+    /// The spawned entity ID when the player's actor is known, otherwise the listed one.
     pub unique_id: i64,
+    /// The entity ID the player list sent, which player locations are cleared by.
+    pub listed_unique_id: i64,
     pub username: std::sync::Arc<str>,
     pub verified: bool,
     /// Decimal Xbox user ID, empty when the server sent none.
     pub xuid: std::sync::Arc<str>,
     pub skin: PlayerSkin,
+}
+
+/// Numerical registry identities of the local player's own slots; zero means empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LocalSlotIds {
+    /// Helmet, chestplate, leggings, boots, body.
+    pub armor: [i32; protocol::ARMOR_SLOTS as usize],
+    pub hotbar: [i32; 9],
+    pub inventory: [i32; 27],
 }
 
 /// Client-authored identity and pose for the local rig. The skin backs a synthetic profile;
@@ -568,6 +550,8 @@ pub struct LocalPlayerFeed {
     pub off_hand: Option<std::sync::Arc<str>>,
     /// Occupied local armor-container slots, independent of item admission and hands.
     pub equipment_count: u8,
+    /// What the armor and inventory slots hold, for the queries that name a slot.
+    pub slot_network_ids: LocalSlotIds,
     /// Numerical registry identities for the main hand and off hand; zero means empty.
     pub held_network_ids: [i32; 2],
     /// The main-hand stack's data value.
@@ -648,6 +632,8 @@ struct LocalHands {
     /// Held items of the client-fed local player, which the item store never tracks.
     local_hands: [Option<std::sync::Arc<str>>; 2],
     local_equipment_count: u8,
+    local_slot_ids: LocalSlotIds,
+    local_slot_items: std::sync::Arc<actor_animation::SlotItems>,
     local_held_network_ids: [i32; 2],
     local_main_metadata: u32,
     local_held_variants: [actor_animation::StackVariant; 2],
@@ -713,6 +699,8 @@ struct ActorView {
     camera_rotation: [f32; 2],
     /// View world position, sampled into each animation tick.
     camera_position: [f32; 3],
+    /// The level's day time in ticks, sampled into each animation tick.
+    world_time: Option<i64>,
     /// Rigs outside this view hold their pose instead of animating.
     animation_view: Option<actor_animation::ActorAnimationView>,
     combat_visuals: render_api::CombatVisuals, // The player's selected attack rules.
@@ -805,10 +793,12 @@ pub(crate) struct ActorStore {
     riding: Riding,
     animation: ActorAnimationStore,
     items: ItemStateStore,
-    actions: RemoteActionStore,
+    actions_this_tick: usize, // at most MAX_ACTION_EVENTS_PER_TICK
     remote_state_excluded_runtime_id: Option<u64>,
     /// The local player's persistent id, known from the session start before its actor exists.
     local_unique_id: Option<i64>,
+    /// The login UUID the server lists the local player under; `None` when it is unknown.
+    local_uuid: Option<[u8; 16]>,
     vitals: LocalVitals,
     local_feed: LocalActorFeed,
     /// Last allocated render lifetime; authority arrivals use a separate sequence.
@@ -851,6 +841,7 @@ mod movement_flags;
 mod unspawned_local;
 pub use movement_flags::MovementFlagUpdate;
 mod lightning;
+mod mob_effect_particles;
 mod mount;
 mod movement_interpolation;
 #[cfg(test)]
@@ -872,7 +863,6 @@ pub use dropped::{DroppedItemView, MAX_DROPPED_ITEM_COPIES, dropped_item_copy_co
 pub use entities::{
     BlockEntityCandidate, BlockEntityKind, BlockEntityView, RopeKind, RopeView, tnt_presentation,
 };
-pub use fire::FIRE_FADE_TICKS;
 pub use hitbox::ActorHitBoxes;
 pub use hurt::{
     ActorDamageState, ActorPickup, ActorStatus, ActorStatusNotice, DEATH_DURATION_TICKS,

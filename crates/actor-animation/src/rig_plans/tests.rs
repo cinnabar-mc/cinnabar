@@ -34,7 +34,18 @@ fn candidates() -> Arc<RuntimeEntityAssets> {
 
 /// Adds one real authored controller so mutable clocks can differ under identical topology.
 fn controller_catalog() -> Arc<RuntimeEntityAssets> {
-    let mut compiled = crate::test_support::compiled_fixture();
+    Arc::new(RuntimeEntityAssets::from_compiled(controller_compiled()).unwrap())
+}
+
+/// The item attachable with a one-state controller that plays its only clip.
+pub(crate) fn controller_compiled() -> CompiledEntityAssets {
+    with_controller(crate::test_support::compiled_fixture())
+}
+
+/// Adds a one-state controller that plays the fixture's only clip.
+pub(crate) fn with_controller(mut compiled: CompiledEntityAssets) -> CompiledEntityAssets {
+    // Symbols are ordered by kind, and controllers follow animations.
+    let controller = compiled.animation_clips[0].symbol + 1;
     let mut sources = compiled.sources.into_vec();
     sources.insert(
         0,
@@ -50,7 +61,7 @@ fn controller_catalog() -> Arc<RuntimeEntityAssets> {
         symbol.source_index += 1;
     }
     symbols.insert(
-        2,
+        controller as usize,
         EntityAssetSymbol {
             mount_equipment: assets::entity::mount::MountEquipment::Unresolved,
             kind: EntityAssetKind::AnimationController,
@@ -62,13 +73,14 @@ fn controller_catalog() -> Arc<RuntimeEntityAssets> {
     compiled.symbols = symbols.into();
     compiled.geometries[0].source_index += 1;
     compiled.animation_clips[0].source += 1;
-    compiled.rig_bindings[0].entity_symbol += 1;
+    let entity = &mut compiled.rig_bindings[0].entity_symbol;
+    *entity += u32::from(*entity >= controller);
     *compiled.rig_bindings[0].render_controller.as_mut().unwrap() += 1;
     for candidate in &mut compiled.render.candidates {
         candidate.source += 1;
     }
     compiled.controllers = vec![EntityAnimationController {
-        symbol: 2,
+        symbol: controller,
         first_state: 0,
         state_count: 1,
         initial_state: 0,
@@ -84,6 +96,7 @@ fn controller_catalog() -> Arc<RuntimeEntityAssets> {
     compiled.controller_animations = vec![EntityControllerAnimation {
         target: EntityControllerAnimationTarget::Clip(0),
         weight: None,
+        alias: None,
     }]
     .into();
     compiled.rig_controllers = vec![EntityRigControllerBinding {
@@ -94,7 +107,7 @@ fn controller_catalog() -> Arc<RuntimeEntityAssets> {
     }]
     .into();
     compiled.rig_geometries[0].controller_count = 1;
-    Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap())
+    compiled
 }
 
 #[test]
@@ -120,9 +133,11 @@ fn repeated_inserts_build_once_and_keep_actor_variables_roots_and_poses_private(
         let first = store.rigs.get_mut(&lifetime).unwrap();
         first.variables.set(slot, 99.0);
         first.current[0].translation_scale[0] = 99.0;
-        crate::attachable::bind_roots(
+        crate::attachable::bind_bones(
             &mut first.bones,
             &first.bone_names,
+            0,
+            &crate::attachable::binding::BoundBones::slot_only(Default::default()),
             crate::attachment::OwnerSkeleton::body(&[], &[], &["rightitem".into()]),
         );
         store.insert(
@@ -178,7 +193,6 @@ fn selected_candidate_and_preview_restore_do_not_mutate_shared_templates() {
         actor_left: MAX_MOLANG_OPS_PER_ACTOR_TICK,
         world_left: &mut world_left,
         work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-        transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
         used: 0,
         stack: OperandStack::lease(),
         static_draw: None,
@@ -193,13 +207,17 @@ fn selected_candidate_and_preview_restore_do_not_mutate_shared_templates() {
     )
     .expect("changed candidate has a checkpoint");
     assert_eq!(state.geometry_binding, 1);
+    let rest_pivots = |state: &ActorRigState| Arc::clone(&state.layer_models.rest_pivots);
+    assert!(Arc::ptr_eq(&rest_pivots(&state), &selected.rest_pivots));
     assert_eq!(
         budget.used, 2,
         "condition evaluation still runs on a cache hit"
     );
-    crate::attachable::bind_roots(
+    crate::attachable::bind_bones(
         &mut state.bones,
         &state.bone_names,
+        0,
+        &crate::attachable::binding::BoundBones::slot_only(Default::default()),
         crate::attachment::OwnerSkeleton::body(&[], &[], &["rightitem".into()]),
     );
     assert!(matches!(
@@ -209,6 +227,7 @@ fn selected_candidate_and_preview_restore_do_not_mutate_shared_templates() {
     checkpoint.restore(&mut state);
     assert_eq!(state.geometry_binding, 0);
     assert_eq!(state.current.as_slice(), original.rest.as_ref());
+    assert!(Arc::ptr_eq(&rest_pivots(&state), &original.rest_pivots));
     assert!(matches!(
         state.bones[0].attachable_root,
         AttachableRootFrame::Actor

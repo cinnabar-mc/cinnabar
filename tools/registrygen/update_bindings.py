@@ -81,6 +81,10 @@ def check_bindings(root, output=None):
         elif data[:4] in (b"LREG", b"PREG") and len(data) >= 48:
             if int.from_bytes(data[8:12], "little") == protocol:
                 values.append(data[16:48].hex())
+        elif data[:7] == b"JAVAMAP":
+            payload = json.loads(data[8:-32])
+            if payload["protocol"] == protocol:
+                values.append(bytes(payload["block_registry_sha256"]).hex())
         if values:
             pins[path] = values
     known = {expected, *(pin for values in pins.values() for pin in values)}

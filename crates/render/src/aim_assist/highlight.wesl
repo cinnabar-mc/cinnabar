@@ -1,4 +1,5 @@
 import bevy_render::view::View;
+import render::world_projection::camera_offset_clip;
 
 struct Highlight {
     center: vec3<f32>,
@@ -25,10 +26,10 @@ fn highlight_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
         vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
         vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0),
     )[vertex_index];
-    let world = highlight.center + highlight.right * (0.5 - uv.x)
+    let offset = highlight.center - view.world_position + highlight.right * (0.5 - uv.x)
         + highlight.up * (0.5 - uv.y);
     var out: VertexOutput;
-    out.position = view.clip_from_world * vec4(world, 1.0);
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     out.uv = uv;
     return out;
 }

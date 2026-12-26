@@ -60,11 +60,11 @@ fn retail_menu_defaults_and_server_visibility_override_share_the_resolved_root()
     let runtime = UiRuntime::new(1);
     let mut menu = MenuRuntime::new(false, 2, "Tester".into());
     menu.open_pause();
-    let pause = client_ui::test_support::menu_settings(&presentation, &runtime, &menu.view());
+    let pause = client_ui::test_support::menu_settings(&presentation, &menu.view());
     assert!(pause.absorbs_input && pause.render_game_behind && pause.render_only_when_topmost);
     assert!(presentation.renders_game_behind(&player_runtime, &runtime, Some(&menu)));
     menu.activate(MenuAction::PauseSettings);
-    let settings = client_ui::test_support::menu_settings(&presentation, &runtime, &menu.view());
+    let settings = client_ui::test_support::menu_settings(&presentation, &menu.view());
     assert!(settings.absorbs_input && settings.render_game_behind);
     assert!(presentation.renders_game_behind(&player_runtime, &runtime, Some(&menu)));
     assert!(presentation.absorbs_gameplay_input(&player_runtime, &runtime, &menu));

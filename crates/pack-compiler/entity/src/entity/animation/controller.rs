@@ -33,12 +33,19 @@ pub(super) enum PendingTarget {
     Controller(Box<str>),
 }
 
+pub(super) struct PendingAnimation {
+    /// The state's own name for the target.
+    pub name: Box<str>,
+    pub target: PendingTarget,
+    pub weight: Option<u32>,
+}
+
 #[derive(Default)]
 pub(super) struct PendingState {
     pub blend_transition: EntityGeometryScalar,
     pub blend_via_shortest_path: bool,
     pub name: Box<str>,
-    pub animations: Vec<(PendingTarget, Option<u32>)>,
+    pub animations: Vec<PendingAnimation>,
     pub transitions: Vec<(Box<str>, u32)>,
     pub on_entry: Option<u32>,
     pub on_exit: Option<u32>,
@@ -231,7 +238,11 @@ fn compile_one_controller(
                     let target = resolve_target(identifier, context);
                     let weight = weight.map(|weight| molang.compile(&weight)).transpose();
                     match (target, weight) {
-                        (Some(target), Ok(weight)) => animations.push((target, weight)),
+                        (Some(target), Ok(weight)) => animations.push(PendingAnimation {
+                            name: identifier.as_str().into(),
+                            target,
+                            weight,
+                        }),
                         _ => dropped += 1,
                     }
                 }
@@ -319,8 +330,8 @@ pub(super) fn nesting_depth(
     visiting.push(key.clone());
     let mut depth = 0;
     for state in &controller.states {
-        for (target, _) in &state.animations {
-            let PendingTarget::Controller(nested) = target else {
+        for animation in &state.animations {
+            let PendingTarget::Controller(nested) = &animation.target else {
                 continue;
             };
             let nested = (nested.clone(), key.1, key.2);

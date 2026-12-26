@@ -1,16 +1,20 @@
-//! FSR1 reconstruction and sharpening before native-resolution UI composition.
+//! Bilinear or FSR1 world upscaling before native-resolution UI composition.
 
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
     prelude::*,
     render::{RenderApp, render_resource::*, renderer::RenderDevice},
 };
+use render_api::UpscalingMode;
 
 pub(super) const SHADER: Handle<Shader> = uuid_handle!("3dd2d5df-3d2c-44af-bbba-f0ff45fc60ed");
 
-const FALLBACK_SHADER: Handle<Shader> = uuid_handle!("6b72a97c-b1f9-4690-aa90-0a9319b58b11");
+const BILINEAR_SHADER: Handle<Shader> = uuid_handle!("6b72a97c-b1f9-4690-aa90-0a9319b58b11");
 
-/// Loads FSR1 and its independent bilinear fallback with their pipeline resources.
+/// RCAS sharpness in stops, where zero is strongest and each stop halves strength.
+pub(super) const RCAS_SHARPNESS_STOPS: f32 = 0.2;
+
+/// Loads the independent bilinear and FSR1 shaders with their pipeline resources.
 pub(super) fn install(app: &mut App) {
     load_internal_asset!(
         app,
@@ -20,7 +24,7 @@ pub(super) fn install(app: &mut App) {
     );
     load_internal_asset!(
         app,
-        FALLBACK_SHADER,
+        BILINEAR_SHADER,
         "../world_bilinear.wgsl",
         crate::shader_safety::from_wgsl
     );
@@ -35,11 +39,39 @@ pub(super) struct UpscaleKey {
 }
 
 /// Chooses a filter stage without backend-specific storage or compute features.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum UpscalePass {
     Bilinear,
     Easu,
     Rcas,
+}
+
+impl UpscalePass {
+    /// The stages `mode` draws, in order.
+    const fn stages(mode: UpscalingMode) -> &'static [Self] {
+        match mode {
+            UpscalingMode::Fast => &[Self::Bilinear],
+            UpscalingMode::Fsr1 => &[Self::Easu],
+            UpscalingMode::Fsr1Sharp => &[Self::Easu, Self::Rcas],
+        }
+    }
+
+    /// The requested stages once all are ready, else bilinear; `None` when that is not ready.
+    fn select(mode: UpscalingMode, ready: impl Fn(Self) -> bool) -> Option<&'static [Self]> {
+        [mode, UpscalingMode::Fast]
+            .into_iter()
+            .map(Self::stages)
+            .find(|stages| stages.iter().all(|&stage| ready(stage)))
+    }
+
+    /// Names the stage's render pass in GPU captures.
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Bilinear => "bilinear world upscale",
+            Self::Easu => "FSR1 EASU",
+            Self::Rcas => "FSR1 RCAS",
+        }
+    }
 }
 
 /// Holds the reconstruction stages by role, independent of their compilation order.
@@ -51,17 +83,23 @@ pub(super) struct UpscalePipelines {
 }
 
 impl UpscalePipelines {
-    /// Uses bilinear until every requested FSR stage is ready, even after a compile failure.
-    pub(super) fn ready_pass(self, cache: &PipelineCache, sharpen: bool) -> Option<UpscalePass> {
-        if cache.get_render_pipeline(self.easu).is_some()
-            && (!sharpen || cache.get_render_pipeline(self.rcas).is_some())
-        {
-            Some(UpscalePass::Easu)
-        } else {
-            cache
-                .get_render_pipeline(self.bilinear)
-                .map(|_| UpscalePass::Bilinear)
-        }
+    /// The stages to draw this frame. An FSR mode uses bilinear until all its stages are ready,
+    /// even after a compile failure.
+    pub(super) fn ready_stages(
+        self,
+        cache: &PipelineCache,
+        mode: UpscalingMode,
+    ) -> Option<&'static [UpscalePass]> {
+        UpscalePass::select(mode, |stage| self.get(cache, stage).is_some())
+    }
+
+    /// One stage's pipeline; `None` while it compiles or after it failed.
+    pub(super) fn get(self, cache: &PipelineCache, stage: UpscalePass) -> Option<&RenderPipeline> {
+        cache.get_render_pipeline(match stage {
+            UpscalePass::Bilinear => self.bilinear,
+            UpscalePass::Easu => self.easu,
+            UpscalePass::Rcas => self.rcas,
+        })
     }
 
     /// Enumerates all stages for readiness checks; a new field must be handled here.
@@ -119,14 +157,14 @@ struct UpscaleSpecializer;
 impl Specializer<RenderPipeline> for UpscaleSpecializer {
     type Key = UpscaleKey;
 
-    /// Selects an FSR stage and preserves the scene colour range through its perceptual transform.
+    /// Selects a stage's shader and keeps the scene's colour format.
     fn specialize(
         &self,
         key: Self::Key,
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Self::Key>, BevyError> {
         let shader = if key.pass == UpscalePass::Bilinear {
-            FALLBACK_SHADER
+            BILINEAR_SHADER
         } else {
             SHADER
         };
@@ -282,6 +320,34 @@ impl UpscalePipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fast ignores FSR readiness; each FSR mode covers its missing stages with bilinear.
+    #[test]
+    fn each_mode_draws_only_its_own_stages_or_the_bilinear_fallback() {
+        use UpscalePass::{Bilinear, Easu, Rcas};
+        use UpscalingMode::{Fast, Fsr1, Fsr1Sharp};
+
+        #[track_caller]
+        fn check(mode: UpscalingMode, ready: &[UpscalePass], drawn: Option<&[UpscalePass]>) {
+            let selected = UpscalePass::select(mode, |stage| ready.contains(&stage));
+            assert_eq!(selected, drawn, "{mode:?} with {ready:?}");
+        }
+
+        let all = [Bilinear, Easu, Rcas];
+        check(Fast, &all, Some(&[Bilinear]));
+        check(Fsr1, &all, Some(&[Easu]));
+        check(Fsr1Sharp, &all, Some(&[Easu, Rcas]));
+
+        check(Fast, &[Bilinear], Some(&[Bilinear]));
+        check(Fsr1, &[Bilinear, Rcas], Some(&[Bilinear]));
+        check(Fsr1, &[Bilinear, Easu], Some(&[Easu]));
+        check(Fsr1Sharp, &[Bilinear, Easu], Some(&[Bilinear]));
+        check(Fsr1Sharp, &[Bilinear, Rcas], Some(&[Bilinear]));
+
+        check(Fast, &[Easu, Rcas], None);
+        check(Fsr1, &[Rcas], None);
+        check(Fsr1Sharp, &[Easu], None);
+    }
 
     #[test]
     fn easu_constants_match_reference_half_and_unequal_scales() {

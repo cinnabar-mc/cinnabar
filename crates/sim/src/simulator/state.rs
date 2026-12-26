@@ -231,16 +231,18 @@ impl PlayerState {
         }
     }
 
-    /// Height of the box that moves this tick.
+    /// Height of the box the preceding tick left behind.
     ///
-    /// A pose change reshapes the box only after the move, so the move still uses the retained
-    /// height. A body that never moved takes `pose_height` at once.
+    /// Liquid sensing and pistons run before a pose change reshapes the box. A body that never
+    /// moved takes `pose_height` at once.
     pub(super) fn moving_height(&self, pose_height: f64) -> f64 {
         self.collision_shape
             .map_or(pose_height, |shape| shape.height)
     }
 
-    /// Rebuilds a moved box around the position when the pose changed its height.
+    /// Rebuilds the box around the position when the pose changed its height.
+    ///
+    /// Recentering is observable: it discards the rounding the moved faces had accumulated.
     pub(super) fn reshape_collision_box(&mut self, height: f64) {
         if self
             .collision_shape

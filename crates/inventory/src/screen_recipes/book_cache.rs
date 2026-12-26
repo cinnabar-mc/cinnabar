@@ -88,20 +88,20 @@ fn build(inventory: &InventorySession, small: bool) -> Listing {
     };
     let ledger = inventory.ledger();
     let inputs = ledger.auto_craft_inputs();
+    let mut held_ingredients = crate::inventory_ledger::HeldIngredients::new();
     let mut groups: Vec<BookGroup> = Vec::new();
     let mut outputs: std::collections::HashMap<_, usize> = std::collections::HashMap::new();
     for recipe in catalog.crafting_recipes().filter(|recipe| {
         let (width, height) = recipe.dimensions();
         !small
             || if recipe.is_shapeless() {
-                recipe.ingredient_views().len() <= 4
+                recipe.ingredient_counts().count() <= 4
             } else {
                 width <= 2 && height <= 2
             }
     }) {
         let unlocked = inventory.crafting_authority.book_recipe_unlocked(recipe);
-        let craftable = inputs.can_craft(recipe);
-        let held = craftable || inputs.holds_any(recipe);
+        let (craftable, held) = inputs.availability(recipe, &mut held_ingredients);
         let candidate = BookGroup::new(recipe, unlocked, craftable, held);
         let key = recipe.output().book_key();
         if let Some(&index) = outputs.get(&key) {

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::{Local, Message, MessageReader, MessageWriter, Res, ResMut, Time};
-use client_world::ActorStatusNotice;
+use client_world::{ActorStatusNotice, ConsumeStep, WorldAuthority};
 use protocol::{ActorKind, ActorStatusKind};
 use sim::PaletteWorld;
 
@@ -19,9 +19,6 @@ const PLAYER: &str = assets::facts::VanillaEntity::Player.identifier();
 const HEAD_HEIGHT_FRACTION: f32 = 0.9;
 /// Seconds between block hit sounds while mining (vanilla 200 ms).
 const HIT_INTERVAL: f32 = 0.2;
-/// Seconds between eating/drinking sounds while an item is in use; needs native measurement.
-const CONSUME_INTERVAL: f32 = 0.25;
-const SECONDS_PER_TICK: f32 = simulation_clock::TICK_DURATION.as_secs_f32();
 
 /// One bite of the local player's food, in step with its eating sound; particles scatter the
 /// item's crumbs from it.
@@ -206,143 +203,65 @@ pub fn drive_block_cues(
     }
 }
 
-#[derive(Debug, Default)]
-pub struct ConsumeAudio {
-    item: Option<Arc<str>>,
-    elapsed: f32,
-    timer: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ConsumeCue {
-    /// The player sound event of one eating/drinking step.
-    Step(&'static str),
-    /// The use ran its full duration; food finishes with a burp.
-    Finished,
-}
-
-impl ConsumeAudio {
-    /// Emits crumbs only for an admitted food use with an eating step in this frame.
-    fn eating_cue(
-        &self,
-        consumption: assets::item_use::ItemConsumption,
-        metadata: u32,
-        cues: &[ConsumeCue],
-    ) -> Option<LocalEatingCue> {
-        if !predicts_bites(consumption) || !cues.contains(&ConsumeCue::Step("eat")) {
-            return None;
-        }
-        Some(LocalEatingCue {
-            identifier: Arc::clone(self.item.as_ref()?),
-            metadata,
-        })
-    }
-
-    /// Advances by `dt` while `item` (identifier, sound event) is in admitted use, completing
-    /// every `duration` seconds of continuous use.
-    fn advance(
-        &mut self,
-        item: Option<(Arc<str>, &'static str)>,
-        duration: Option<f32>,
-        dt: f32,
-    ) -> Vec<ConsumeCue> {
-        let identifier = item.as_ref().map(|(identifier, _)| Arc::clone(identifier));
-        if self.item != identifier {
-            *self = Self {
-                item: identifier,
-                ..Self::default()
-            };
-        }
-        let Some((_, event)) = item else {
-            return Vec::new();
-        };
-        let mut cues = Vec::new();
-        self.elapsed += dt;
-        self.timer -= dt;
-        if self.timer <= 0.0 {
-            self.timer = CONSUME_INTERVAL;
-            cues.push(ConsumeCue::Step(event));
-        }
-        if let Some(duration) = duration.filter(|duration| *duration > 0.0)
-            // Tolerates frame-sum rounding at an exact tick boundary.
-            && self.elapsed >= duration - 1.0e-4
-        {
-            self.elapsed = (self.elapsed - duration).max(0.0);
-            if event == "eat" {
-                cues.push(ConsumeCue::Finished);
-            }
-        }
-        cues
-    }
-}
-
-/// Voices eating and drinking while the server admits the held consumable in use, finishing
-/// food with a burp once its pack use duration elapses; each bite of food is also an
+/// Voices the local player's due eating or drinking step at `eye`; each bite of food is also an
 /// `eating` cue.
-#[allow(clippy::too_many_arguments)]
 pub fn drive_consume_audio(
-    player_runtime: &player_state::PlayerState,
-    time: Res<Time>,
-    ui: Option<&client_ui::ui_runtime::UiRuntime>,
+    step: Option<ConsumeStep>,
     world: crate::observations::WorldObservation<'_>,
     eye: bevy::prelude::Vec3,
     mut engine: ResMut<AudioEngine>,
-    mut state: Local<ConsumeAudio>,
     mut eating: MessageWriter<LocalEatingCue>,
 ) {
-    let stream = world.stream.as_ref();
-    let using = stream
-        .and_then(|stream| stream.authority().actor(stream.local_player_runtime_id()))
-        .is_some_and(|actor| actor.is_using_item());
-    let admitted = stream.zip(ui).filter(|_| using).and_then(|(stream, _)| {
-        let stack = player_runtime.selected_stack()?;
-        let profile = stream.authority().item_use_profile(stack.network_id);
-        let identifier = stream.authority().canonical_item_stack(stack)?.identifier?;
-        Some((
-            identifier,
-            consume_event(profile.consumption)?,
-            profile.ticks?,
-            profile.consumption,
-        ))
-    });
-    let duration = admitted
-        .as_ref()
-        .map(|(_, _, ticks, _)| *ticks as f32 * SECONDS_PER_TICK);
-    let consumption = admitted
-        .as_ref()
-        .map_or_else(Default::default, |(_, _, _, consumption)| *consumption);
-    let item = admitted.map(|(identifier, event, _, _)| (identifier, event));
-    let cues = state.advance(item, duration, time.delta_secs());
-    if cues.is_empty() {
+    let Some((step, stream)) = step.zip(world.stream) else {
         return;
-    }
-    if let Some(cue) = state.eating_cue(
-        consumption,
-        player_runtime
-            .selected_stack()
-            .map_or(0, |stack| stack.metadata),
-        &cues,
-    ) {
+    };
+    let authority = stream.authority();
+    if let Some(cue) = eating_cue(authority, step) {
         eating.write(cue);
     }
-    let requests: Vec<SoundRequest> = {
-        let Some(bank) = engine.bank() else { return };
-        let tables = bank.tables();
-        cues.iter()
-            .filter_map(|cue| match cue {
-                ConsumeCue::Step(event) => tables.entity(PLAYER, event, None),
-                ConsumeCue::Finished => tables.individual("burp").cloned(),
-            })
-            .map(|route| {
-                SoundRequest::new(route.sound)
-                    .with_ranges(route.volume, route.pitch)
-                    .at([eye.x, eye.y, eye.z])
-            })
-            .collect()
-    };
+    let consumption = authority.item_use_profile(step.network_id).consumption;
+    let requests = engine.bank().map_or_else(Vec::new, |bank| {
+        consume_requests(bank.tables(), consumption, step.finishes, eye.into())
+    });
     for request in requests {
         engine.enqueue(request);
     }
+}
+
+/// The step's crumbs, for food only.
+fn eating_cue(authority: &WorldAuthority, step: ConsumeStep) -> Option<LocalEatingCue> {
+    if !predicts_bites(authority.item_use_profile(step.network_id).consumption) {
+        return None;
+    }
+    Some(LocalEatingCue {
+        identifier: authority.item_identifier(step.network_id)?,
+        metadata: step.metadata,
+    })
+}
+
+/// The step's sound, then the burp of food it finishes.
+fn consume_requests(
+    tables: &assets::SoundEventTables,
+    consumption: assets::item_use::ItemConsumption,
+    finishes: bool,
+    position: [f32; 3],
+) -> Vec<SoundRequest> {
+    let Some(event) = consume_event(consumption) else {
+        return Vec::new();
+    };
+    let burp = (finishes && predicts_bites(consumption))
+        .then(|| tables.individual("burp").cloned())
+        .flatten();
+    tables
+        .entity(PLAYER, event, None)
+        .into_iter()
+        .chain(burp)
+        .map(|route| {
+            SoundRequest::new(route.sound)
+                .with_ranges(route.volume, route.pitch)
+                .at(position)
+        })
+        .collect()
 }
 
 /// Voices the local player's attack cues at `position`, unless the player is silent.
@@ -564,19 +483,16 @@ mod tests {
                     item_tags: Arc::from([]),
                 }]),
             }));
-            let mut state = ConsumeAudio::default();
+            let step = ConsumeStep {
+                network_id,
+                metadata: 0,
+                finishes: false,
+            };
+            let consumption =
+                |stream: &WorldStream| stream.authority().item_use_profile(network_id).consumption;
             if !server_override {
-                let base = stream.authority().item_use_profile(network_id);
-                assert_eq!(base.consumption, ItemConsumption::Eat);
-                let cues = state.advance(
-                    Some((
-                        Arc::clone(&identifier),
-                        consume_event(base.consumption).unwrap(),
-                    )),
-                    Some(base.ticks.unwrap() as f32 * SECONDS_PER_TICK),
-                    0.05,
-                );
-                assert!(state.eating_cue(base.consumption, 0, &cues).is_some());
+                assert_eq!(consumption(&stream), ItemConsumption::Eat);
+                assert!(eating_cue(stream.authority(), step).is_some());
                 stream.set_item_use_overlays(Arc::new(std::collections::BTreeMap::from([(
                     identifier.as_ref().into(),
                     assets::equipment::CompiledItemUseOverlay {
@@ -586,41 +502,39 @@ mod tests {
                     },
                 )])));
             }
-            let effective = stream.authority().item_use_profile(network_id);
-            assert_eq!(effective.consumption, ItemConsumption::Drink);
-            let cues = state.advance(
-                Some((
-                    Arc::clone(&identifier),
-                    consume_event(effective.consumption).unwrap(),
-                )),
-                Some(effective.ticks.unwrap() as f32 * SECONDS_PER_TICK),
-                CONSUME_INTERVAL,
-            );
-            assert!(cues.contains(&ConsumeCue::Step("drink")));
-            assert!(state.eating_cue(effective.consumption, 0, &cues).is_none());
+            assert_eq!(consumption(&stream), ItemConsumption::Drink);
+            assert!(eating_cue(stream.authority(), step).is_none());
         }
     }
 
-    // Food only burped after releasing Use past a fixed 1.6 s, whatever the item's duration.
+    /// Every step sounds as its item is consumed; only food burps, on the step that finishes it.
     #[test]
-    fn food_finishes_at_its_own_duration_while_still_in_use() {
-        let kelp = || Some((Arc::from("minecraft:dried_kelp"), "eat"));
-        let mut state = ConsumeAudio::default();
-        let mut finished_at = None;
-        for frame in 1..=40 {
-            let cues = state.advance(kelp(), Some(16.0 * SECONDS_PER_TICK), 0.05);
-            if cues.contains(&ConsumeCue::Finished) {
-                finished_at.get_or_insert(frame);
-            }
-        }
-        assert_eq!(finished_at, Some(16));
-        assert!(
-            state.advance(None, None, 0.05).is_empty(),
-            "no admitted use"
+    fn steps_voice_their_consumption_and_only_finished_food_burps() {
+        use assets::item_use::ItemConsumption;
+        let tables = assets::SoundEventTables::from_json(
+            &serde_json::json!({
+                "entity_sounds": {"entities": {"player": {"events": {
+                    "eat": "random.eat", "drink": "random.drink",
+                    "drink.honey": "random.drink_honey"}}}},
+                "individual_event_sounds": {"events": {"burp": "random.burp"}}}),
+            &serde_json::json!({}),
         );
-        let honey = Some((Arc::from("minecraft:honey_bottle"), "drink.honey"));
-        let cues = state.advance(honey, Some(0.05), 0.05);
-        assert_eq!(cues, vec![ConsumeCue::Step("drink.honey")]);
+        for (consumption, finishes, expected) in [
+            (ItemConsumption::Eat, false, vec!["random.eat"]),
+            (
+                ItemConsumption::Eat,
+                true,
+                vec!["random.eat", "random.burp"],
+            ),
+            (ItemConsumption::Drink, false, vec!["random.drink"]),
+            (ItemConsumption::Drink, true, vec!["random.drink"]),
+            (ItemConsumption::Honey, true, vec!["random.drink_honey"]),
+            (ItemConsumption::None, true, vec![]),
+        ] {
+            let requests = consume_requests(&tables, consumption, finishes, [1.0, 65.62, 1.0]);
+            let names: Vec<_> = requests.iter().map(|request| &*request.name).collect();
+            assert_eq!(names, expected, "{consumption:?}, finishes: {finishes}");
+        }
     }
 
     // Only the local player's status was voiced; remote players and mobs stayed silent.

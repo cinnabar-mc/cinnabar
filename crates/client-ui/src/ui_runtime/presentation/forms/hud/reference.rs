@@ -75,7 +75,6 @@ pub(super) fn hud_model(
             fade_in: seconds(fade_in),
             stay: seconds(total.saturating_sub(fade_in + fade_out)),
             fade_out: seconds(fade_out),
-            background_alpha: 0.0,
             born: seconds(title.started_millis),
         }
     });

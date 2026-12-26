@@ -29,19 +29,15 @@ pub(crate) fn hand_view<const AFTER_PACK: bool>(
         world.get_resource::<HandDrawn>(),
         world.get_resource::<PipelineCache>(),
     ) else {
-        ViewmodelCompletionGate::observe_stage(3, 1, None);
         return Ok(());
     };
     let Some(token) = gpu.token else {
-        ViewmodelCompletionGate::observe_stage(3, 2, None);
         return Ok(());
     };
     if owner.id() != token.owner {
-        ViewmodelCompletionGate::observe_stage(3, 3, Some(token));
         return Ok(());
     }
     if camera.hdr != token.hdr || msaa.samples() != token.samples {
-        ViewmodelCompletionGate::observe_stage(3, 4, Some(token));
         gate.reject(token);
         return Ok(());
     }
@@ -64,7 +60,6 @@ pub(crate) fn hand_view<const AFTER_PACK: bool>(
             .as_ref()
             .is_none_or(|depth| depth.size != render_size || depth.samples != token.samples)
     {
-        ViewmodelCompletionGate::observe_stage(3, 5, Some(token));
         gate.reject(token);
         return Ok(());
     }
@@ -74,7 +69,6 @@ pub(crate) fn hand_view<const AFTER_PACK: bool>(
         &gpu.bind_group,
         gpu.pipeline.and_then(|id| cache.get_render_pipeline(id)),
     ) else {
-        ViewmodelCompletionGate::observe_stage(3, 6, Some(token));
         gate.reject(token);
         return Ok(());
     };
@@ -118,7 +112,6 @@ pub(crate) fn hand_view<const AFTER_PACK: bool>(
     }
     *drawn.0.lock().expect("hand drawn lock") = Some(token);
     drop(pass);
-    ViewmodelCompletionGate::observe_stage(3, 0, Some(token));
     Ok(())
 }
 

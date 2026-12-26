@@ -78,6 +78,7 @@ pub fn loose(mut files: Vec<PickedFile>) -> Result<SkinPackEntry, SkinImportErro
         .map(|file| super::parse_skin_geometry(&file.bytes, None))
         .transpose()?;
     Ok(SkinPackEntry {
+        animated_pack: None,
         name: png.name[..png.name.len() - ".png".len()].to_owned(),
         png: png.bytes,
         model: if geometry.is_some() {

@@ -1,4 +1,5 @@
 use super::*;
+use bevy::prelude::DetectChanges;
 use render_model::{ActorGpuInstance, ActorRigGeometrySpan};
 
 pub(super) struct ActorPipelineSpecializer;
@@ -21,17 +22,18 @@ pub(crate) struct ActorPipeline {
     pub(super) targets: targets::TargetValidation,
     /// Unique built-in draw and motion pipelines for each view, retained for readiness and
     /// shader reloads.
-    prewarmed: std::collections::HashMap<(Msaa, bool, bool), Vec<CachedRenderPipelineId>>,
+    prewarmed: std::collections::HashMap<(Msaa, TextureFormat), Vec<CachedRenderPipelineId>>,
     /// Pipelines the current session's authored materials and frames requested, per view.
     /// A pack change retires them from readiness; the pipelines themselves stay in Bevy's
     /// cache, which cannot destroy them, and are reused if a later pack requests them again.
-    session_prewarmed: std::collections::HashMap<(Msaa, bool, bool), Vec<CachedRenderPipelineId>>,
+    session_prewarmed:
+        std::collections::HashMap<(Msaa, TextureFormat), Vec<CachedRenderPipelineId>>,
     /// The session's published authored rasters and the views that already requested them.
-    session_rasters: (AuthoredRasters, Vec<(Msaa, bool, bool)>),
+    session_rasters: (AuthoredRasters, Vec<(Msaa, TextureFormat)>),
     /// (view, word, raster) pairs a frame drew that are already requested, so an unchanged
     /// pair costs one lookup on later frames.
     frame_requests: std::collections::HashSet<(
-        (Msaa, bool, bool),
+        (Msaa, TextureFormat),
         u32,
         render_api::render_state::RenderState,
     )>,
@@ -100,17 +102,15 @@ impl ActorPipeline {
         &mut self,
         cache: &PipelineCache,
         msaa: Msaa,
-        hdr: bool,
-        enhanced: bool,
+        format: TextureFormat,
     ) -> Option<bevy::render::render_resource::CachedRenderPipelineId> {
-        let view = (msaa, hdr, enhanced);
+        let view = (msaa, format);
         if !self.prewarmed.contains_key(&view) {
             let mut ids = Vec::new();
             for (material, raster) in prewarm_materials() {
                 let key = ActorPipelineKey {
                     msaa,
-                    hdr,
-                    enhanced,
+                    format,
                     material,
                     raster,
                 };
@@ -130,8 +130,7 @@ impl ActorPipeline {
         }
         self.draw_variant(
             msaa,
-            hdr,
-            enhanced,
+            format,
             assets::EntityRenderMaterial::Default as u32,
             assets::entity::material::UNAUTHORED_RENDER_STATE,
         )
@@ -141,8 +140,7 @@ impl ActorPipeline {
     pub(super) fn draw_variant(
         &self,
         msaa: Msaa,
-        hdr: bool,
-        enhanced: bool,
+        format: TextureFormat,
         material: u32,
         raster: render_api::render_state::RenderState,
     ) -> Option<bevy::render::render_resource::CachedRenderPipelineId> {
@@ -150,8 +148,7 @@ impl ActorPipeline {
             .get(
                 &ActorPipelineKey {
                     msaa,
-                    hdr,
-                    enhanced,
+                    format,
                     material,
                     raster,
                 }
@@ -166,15 +163,14 @@ impl ActorPipeline {
     pub(super) fn prewarm_rasters(
         &mut self,
         cache: &PipelineCache,
-        view: (Msaa, bool, bool),
+        view: (Msaa, TextureFormat),
         materials: impl IntoIterator<Item = (u32, render_api::render_state::RenderState)>,
     ) -> Option<()> {
-        let (msaa, hdr, enhanced) = view;
+        let (msaa, format) = view;
         for (material, raster) in materials {
             let key = ActorPipelineKey {
                 msaa,
-                hdr,
-                enhanced,
+                format,
                 material,
                 raster,
             };
@@ -200,7 +196,7 @@ impl ActorPipeline {
     pub(super) fn prewarm_frame(
         &mut self,
         cache: &PipelineCache,
-        view: (Msaa, bool, bool),
+        view: (Msaa, TextureFormat),
         rig: &render_model::ActorRigRenderFrame,
     ) -> Option<()> {
         for instance in rig.instances.iter() {
@@ -211,7 +207,9 @@ impl ActorPipeline {
             if self.frame_requests.contains(&request) {
                 continue;
             }
-            self.prewarm_rasters(cache, view, [(instance.material, raster)])?;
+            let solid = crate::actor::material::solid_faces(instance.material, &raster);
+            let words = std::iter::once(instance.material).chain(solid);
+            self.prewarm_rasters(cache, view, words.map(|word| (word, raster)))?;
             self.frame_requests.insert(request);
         }
         Some(())
@@ -239,22 +237,14 @@ impl ActorPipeline {
     }
 
     /// Loading completes only when both color and eligible motion pipelines are compiled.
-    pub(super) fn ready(
-        &self,
-        cache: &PipelineCache,
-        msaa: Msaa,
-        hdr: bool,
-        enhanced: bool,
-    ) -> bool {
-        self.ready_with((msaa, hdr, enhanced), |id| {
-            cache.get_render_pipeline(id).is_some()
-        })
+    pub(super) fn ready(&self, cache: &PipelineCache, msaa: Msaa, format: TextureFormat) -> bool {
+        self.ready_with((msaa, format), |id| cache.get_render_pipeline(id).is_some())
     }
 
     /// Polls each distinct pipeline once, including pipelines invalidated by a shader reload.
     pub(super) fn ready_with(
         &self,
-        view: (Msaa, bool, bool),
+        view: (Msaa, TextureFormat),
         mut compiled: impl FnMut(CachedRenderPipelineId) -> bool,
     ) -> bool {
         self.prewarmed
@@ -308,14 +298,17 @@ fn prewarm_materials() -> impl Iterator<Item = (u32, render_api::render_state::R
     std::iter::once(unauthored)
         .chain(native)
         .flat_map(render_model::ActorMaterial::presentation_rasters)
-        .flat_map(with_late_route)
+        .flat_map(with_routes)
 }
 
-/// A (word, raster) pair, plus the late pass the renderer can route its draw into.
-fn with_late_route(
+/// A (word, raster) pair, plus the late pass the renderer can route its draw into and the
+/// pipeline of its wholly opaque faces.
+fn with_routes(
     (word, raster): (u32, render_api::render_state::RenderState),
 ) -> impl Iterator<Item = (u32, render_api::render_state::RenderState)> {
-    use crate::actor::material::{CLOSING_MASK, LATE_DISSOLVE_COLOR, closes_with_depth_only};
+    use crate::actor::material::{
+        CLOSING_MASK, LATE_DISSOLVE_COLOR, closes_with_depth_only, solid_faces,
+    };
     let late = if word & assets::EntityRenderMaterialState::KIND_MASK
         == assets::EntityRenderMaterial::DissolveColor as u32
     {
@@ -325,6 +318,7 @@ fn with_late_route(
     };
     std::iter::once(word)
         .chain(late)
+        .chain(solid_faces(word, &raster))
         .map(move |word| (word, raster))
 }
 
@@ -333,9 +327,9 @@ type ActorViews<'w, 's> = Query<
     'w,
     's,
     (
+        &'static ExtractedView,
         &'static bevy::render::camera::ExtractedCamera,
         &'static Msaa,
-        Option<&'static render_scene::EnhancedRendering>,
         bevy::prelude::Has<render_scene::shaderpack::ShaderPackRendering>,
         bevy::prelude::Has<bevy::prelude::Camera3d>,
     ),
@@ -364,44 +358,45 @@ pub(super) fn prepare_actor_pipelines(
     if let Some(frame) = &frame {
         pipeline.adopt_session_rasters(&frame.authored_rasters);
     }
-    let changed = frame.filter(bevy::ecs::change_detection::DetectChanges::is_changed);
+
     let mut has_view = false;
     let mut ready = true;
-    for (camera, msaa, enhanced, shader_pack, world_camera) in &views {
+    for (extracted, camera, msaa, shader_pack, world_camera) in &views {
         has_view = true;
         let requested = crate::pipeline_warmup::requested_sample_mode(
             preflight
                 .as_ref()
                 .and_then(|preflight| preflight.requested())
-                .and_then(|request| request.for_view(camera.hdr, enhanced.is_some())),
+                .and_then(|request| request.for_view(camera.hdr)),
             world_camera,
             shader_pack,
         );
         let counts = std::iter::once(*msaa).chain(requested);
         for msaa in counts.flat_map(crate::pipeline_warmup::sample_modes) {
-            let view = (msaa, camera.hdr, enhanced.is_some());
-            if pipeline.prewarm(&cache, view.0, view.1, view.2).is_none() {
+            let view = (msaa, extracted.target_format);
+            if pipeline
+                .prewarm(&cache, msaa, extracted.target_format)
+                .is_none()
+            {
                 ready = false;
                 continue;
             }
             // A session's authored materials compile once per view, when its pack loads.
-            if !pipeline.session_rasters.1.contains(&view) {
+            let new_view = !pipeline.session_rasters.1.contains(&view);
+            if new_view {
                 let session = std::sync::Arc::clone(&pipeline.session_rasters.0);
                 if pipeline
-                    .prewarm_rasters(
-                        &cache,
-                        view,
-                        session.iter().copied().flat_map(with_late_route),
-                    )
+                    .prewarm_rasters(&cache, view, session.iter().copied().flat_map(with_routes))
                     .is_some()
                 {
                     pipeline.session_rasters.1.push(view);
                 }
             }
-            ready &= changed
+            ready &= frame
                 .as_ref()
+                .filter(|frame| new_view || frame.is_changed())
                 .is_none_or(|frame| pipeline.prewarm_frame(&cache, view, &frame.rig).is_some())
-                && pipeline.ready(&cache, msaa, camera.hdr, enhanced.is_some());
+                && pipeline.ready(&cache, msaa, extracted.target_format);
         }
     }
     readiness.publish(has_view && ready);
@@ -510,11 +505,11 @@ pub(super) fn actor_artwork_layout() -> BindGroupLayoutDescriptor {
             },
             BindGroupLayoutEntry {
                 binding: 8,
-                visibility: ShaderStages::FRAGMENT,
+                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: BufferSize::new(16),
+                    min_binding_size: BufferSize::new(size_of::<MaterialClass>() as u64),
                 },
                 count: None,
             },
@@ -633,8 +628,7 @@ pub(super) fn actor_pipeline_descriptor(
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct ActorPipelineKey {
     pub(super) msaa: Msaa,
-    pub(super) hdr: bool,
-    pub(super) enhanced: bool,
+    pub(super) format: TextureFormat,
     pub(super) material: u32,
     /// Complete raster state; stencil and depth bias do not distinguish pipelines.
     pub(super) raster: render_api::render_state::RenderState,
@@ -648,6 +642,8 @@ pub(super) struct ActorPipelineContract {
     /// The raster state as the pipeline observes it: see [`ActorPipelineKey::contract`].
     raster: render_api::render_state::RenderState,
     alpha_to_coverage: bool,
+    /// Draws only wholly opaque faces, through the fragment stage that never discards.
+    solid: bool,
 }
 
 impl ActorPipelineKey {
@@ -675,16 +671,16 @@ impl ActorPipelineKey {
             }
             _ => assets::EntityRenderMaterial::Default,
         };
-        let format = if self.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else if super::phase::sorted(self.material, &raster)
-            && crate::chunk::transparent::gamma_pass::admitted(self.hdr, self.msaa, self.enhanced)
+        let format = if super::phase::sorted(self.material, &raster)
+            && crate::chunk::transparent::gamma_pass::admitted(!self.format.is_srgb(), self.msaa)
         {
-            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
+            self.format.remove_srgb_suffix()
         } else {
-            render_scene::SCENE_COLOR_FORMAT
+            self.format
         };
-        let alpha_to_coverage = self.msaa.samples() > 1
+        let solid = self.material & crate::actor::material::SOLID_FACES != 0;
+        let alpha_to_coverage = !solid
+            && self.msaa.samples() > 1
             && raster.blend.is_none()
             && (raster.alpha_to_coverage || state.alpha_test)
             && !state.texture_mask
@@ -727,6 +723,7 @@ impl ActorPipelineKey {
             kind,
             raster,
             alpha_to_coverage,
+            solid,
         }
     }
 }
@@ -750,9 +747,21 @@ impl Specializer<RenderPipeline> for ActorPipelineSpecializer {
         crate::actor::material::lower_raster(descriptor, &contract.raster);
         let fragment = descriptor.fragment.as_mut().unwrap();
         fragment.targets[0].as_mut().unwrap().format = contract.format;
+        if contract.solid {
+            fragment.shader = ACTOR_SOLID_SHADER_HANDLE;
+            fragment.entry_point = Some("actor_solid_fragment".into());
+            // The coverage interface carries each face's chart bounds; coverage itself stays off.
+            fragment
+                .shader_defs
+                .push(crate::alpha_coverage::SHADER_DEF.into());
+            descriptor
+                .vertex
+                .shader_defs
+                .push(crate::alpha_coverage::SHADER_DEF.into());
+        }
         // Sorted-pass spans share the transparent pass's gamma-encoded target.
         if super::phase::sorted(key.material, &key.raster())
-            && crate::chunk::transparent::gamma_pass::admitted(key.hdr, key.msaa, key.enhanced)
+            && crate::chunk::transparent::gamma_pass::admitted(!key.format.is_srgb(), key.msaa)
         {
             fragment.shader_defs.push(bevy::shader::ShaderDefVal::Bool(
                 "ACTOR_GAMMA_BLEND".into(),

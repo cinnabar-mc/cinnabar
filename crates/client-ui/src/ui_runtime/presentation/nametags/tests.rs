@@ -119,6 +119,7 @@ pub(in crate::ui_runtime::presentation) fn anchor(name: &str) -> NametagAnchor {
     NametagAnchor {
         runtime_id: 1,
         position: Vec3::new(0.0, 2.5, -5.0),
+        position_remainder: Vec3::ZERO,
         lines: name
             .split('\n')
             .filter(|line| !line.is_empty())

@@ -76,8 +76,7 @@ fn hud_doll_keeps_its_live_pose_while_the_inventory_shows_its_own_doll() {
     )
     .unwrap();
     let poses = super::super::hud_model::model_poses(
-        &presentation.gui_models.hud_model,
-        &presentation.gui_models.screen_model,
+        presentation.gui_models.skinned_models(),
         &draw,
         &nodes,
         1.0,

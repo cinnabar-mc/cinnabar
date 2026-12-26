@@ -96,7 +96,7 @@ pub(super) fn catalog_for_visual(
         })
         .collect();
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &sprites,
             &entries,
@@ -104,6 +104,9 @@ pub(super) fn catalog_for_visual(
                 visual,
                 sprite: sheet,
             }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )

@@ -96,7 +96,7 @@ pub(crate) fn configure(app: &mut App) {
     if !app.is_plugin_added::<render::ModRenderPlugin>() {
         app.add_plugins(render::ModRenderPlugin);
     }
-    app.init_resource::<crate::environment::ClientPartEnvironment>();
+    app.init_session_resource::<crate::environment::ClientPartEnvironment>();
     app.add_systems(
         Update,
         (

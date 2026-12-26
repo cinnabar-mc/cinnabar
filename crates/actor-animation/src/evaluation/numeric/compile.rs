@@ -127,7 +127,7 @@ fn compile_expression(
             }
         };
         let next = height.checked_sub(pops)?.checked_add(pushes)?;
-        if next > assets::MAX_MOLANG_STACK_DEPTH {
+        if next > super::MAX_STACK_DEPTH {
             return None;
         }
         if let Some(target) = branch {

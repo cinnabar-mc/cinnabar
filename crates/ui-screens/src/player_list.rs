@@ -141,13 +141,11 @@ impl PlayerList {
             let mut portraits = BTreeMap::new();
             self.heads = shown
                 .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    let previous = self
-                        .rows
-                        .get(index)
-                        .filter(|old| old.skin == row.skin)
-                        .and_then(|_| self.heads.get(index))
+                .map(|row| {
+                    // Joins and leaves move rows, so a head is found by skin, not position.
+                    let previous = (self.rows.iter())
+                        .position(|old| same_head(old.skin.as_ref(), row.skin.as_ref()))
+                        .and_then(|index| self.heads.get(index))
                         .and_then(|key| self.portraits.get(key))
                         .cloned();
                     let image = previous.unwrap_or_else(|| {
@@ -291,6 +289,22 @@ fn row_widths(row: &RosterRow, text: &dyn json_ui::TextMeasure) -> RowWidths {
 
 /// Atlas namespace owned by the roster's prepared portrait textures.
 pub const PORTRAIT_RASTER_NAMESPACE: &str = "client-raster:tab-head/";
+
+/// Whether two skins draw the same head. Pixels compare by handle or stored hash and capes not at
+/// all; models compare by handle, or by content when a server sent the same skin again.
+fn same_head(
+    old: Option<&render_api::StandardSkin>,
+    new: Option<&render_api::StandardSkin>,
+) -> bool {
+    match (old, new) {
+        (Some(old), Some(new)) => {
+            (old.width, old.height, &old.rgba8, &old.geometry)
+                == (new.width, new.height, &new.rgba8, &new.geometry)
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
 
 /// Equal portraits share one atlas allocation, including every Steve fallback row.
 fn portrait_key(image: &render_model::UiTexturePage) -> String {

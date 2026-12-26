@@ -616,11 +616,14 @@ mod tests {
         let child = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut supervisor = AuthSupervisor::from_child(child).unwrap();
         supervisor.request_cancel();
-        test_time::wait_until(Duration::from_secs(5), || {
-            supervisor.poll();
-            supervisor.cleanup_handed_off()
-        });
-        assert!(supervisor.cleanup_handed_off());
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "cleanup of the cancelled helper",
+            || {
+                supervisor.poll();
+                supervisor.cleanup_handed_off()
+            },
+        );
         assert_eq!(supervisor.state, AuthState::SignedOut);
         assert!(supervisor.reader.is_none());
     }
@@ -629,23 +632,28 @@ mod tests {
     fn cancellation_discards_buffered_events_and_remains_signed_out() {
         let (child, directory) = event_child_holding(&[r#"{"v":1,"event":"checking_cache"}"#]);
         let mut supervisor = AuthSupervisor::from_child(child).unwrap();
-        test_time::wait_until(Duration::from_secs(5), || !supervisor.receiver.is_empty());
-        assert!(!supervisor.receiver.is_empty(), "event was not buffered");
+        test_time::eventually_within(Duration::from_secs(5), "a buffered event", || {
+            !supervisor.receiver.is_empty()
+        });
 
         supervisor.request_cancel();
         assert_eq!(supervisor.state, AuthState::SignedOut);
-        test_time::wait_until(Duration::from_secs(5), || {
-            supervisor.poll();
-            assert_eq!(supervisor.state, AuthState::SignedOut);
-            supervisor.cleanup_handed_off()
-        });
-        assert!(supervisor.cleanup_handed_off());
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "cleanup of the cancelled helper",
+            || {
+                supervisor.poll();
+                assert_eq!(supervisor.state, AuthState::SignedOut);
+                supervisor.cleanup_handed_off()
+            },
+        );
         assert_eq!(supervisor.state, AuthState::SignedOut);
 
-        test_time::wait_until(Duration::from_secs(5), || {
-            supervisor.reaped.load(Ordering::Acquire)
-        });
-        assert!(supervisor.reaped.load(Ordering::Acquire));
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "the cancelled helper to be reaped",
+            || supervisor.reaped.load(Ordering::Acquire),
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -669,7 +677,7 @@ mod tests {
         ] {
             let (child, directory) = event_child(lines);
             let mut supervisor = AuthSupervisor::from_child(child).unwrap();
-            test_time::wait_until(Duration::from_secs(5), || {
+            test_time::eventually_within(Duration::from_secs(5), "the helper to finish", || {
                 supervisor.poll();
                 supervisor.reader.is_none()
             });
@@ -679,13 +687,9 @@ mod tests {
                 supervisor.cleanup_handed_off(),
                 "cleanup was not handed off"
             );
-            test_time::wait_until(Duration::from_secs(5), || {
+            test_time::eventually_within(Duration::from_secs(5), "the helper to be reaped", || {
                 supervisor.reaped.load(Ordering::Acquire)
             });
-            assert!(
-                supervisor.reaped.load(Ordering::Acquire),
-                "helper was not reaped and reader was not joined"
-            );
             fs::remove_dir_all(directory).unwrap();
         }
     }
@@ -698,30 +702,28 @@ mod tests {
         ]);
         let mut supervisor = AuthSupervisor::from_child(child).unwrap();
         let mut authenticated = false;
-        test_time::wait_until(Duration::from_secs(5), || {
-            let poll_started = Instant::now();
-            supervisor.poll();
-            assert!(poll_started.elapsed() < Duration::from_millis(100));
-            if authenticated {
-                assert_eq!(supervisor.state, AuthState::Authenticated);
-            } else {
-                authenticated = matches!(supervisor.state, AuthState::Authenticated);
-            }
-            supervisor.cleanup_handed_off()
-        });
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "cleanup after the grace window",
+            || {
+                let poll_started = Instant::now();
+                supervisor.poll();
+                assert!(poll_started.elapsed() < Duration::from_millis(100));
+                if authenticated {
+                    assert_eq!(supervisor.state, AuthState::Authenticated);
+                } else {
+                    authenticated = matches!(supervisor.state, AuthState::Authenticated);
+                }
+                supervisor.cleanup_handed_off()
+            },
+        );
         assert!(authenticated, "cached authentication was not observed");
         assert_eq!(supervisor.state, AuthState::Authenticated);
-        assert!(
-            supervisor.cleanup_handed_off(),
-            "successful helper cleanup was not handed off after the grace window"
-        );
 
-        test_time::wait_until(Duration::from_secs(5), || {
-            supervisor.reaped.load(Ordering::Acquire)
-        });
-        assert!(
-            supervisor.reaped.load(Ordering::Acquire),
-            "successful helper was not reaped and its reader was not joined"
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "the successful helper to be reaped",
+            || supervisor.reaped.load(Ordering::Acquire),
         );
         fs::remove_dir_all(directory).unwrap();
     }
@@ -748,11 +750,14 @@ mod tests {
         supervisor.request_cancel();
         supervisor.poll();
         assert!(started.elapsed() < Duration::from_millis(100));
-        test_time::wait_until(Duration::from_secs(2), || {
-            supervisor.poll();
-            supervisor.reaped.load(Ordering::Acquire)
-        });
-        assert!(supervisor.reaped.load(Ordering::Acquire));
+        test_time::eventually_within(
+            Duration::from_secs(2),
+            "the delayed reader to be joined",
+            || {
+                supervisor.poll();
+                supervisor.reaped.load(Ordering::Acquire)
+            },
+        );
     }
 }
 

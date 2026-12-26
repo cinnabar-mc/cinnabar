@@ -403,7 +403,7 @@ fn clip_crop(
 }
 
 /// `rect` moved by `mover`'s written offset and size, less what layout already applied.
-fn moved(mover: &ControlAnims, written: &Written, rect: RectOut) -> RectOut {
+pub(super) fn moved(mover: &ControlAnims, written: &Written, rect: RectOut) -> RectOut {
     let mut rect = rect;
     if let Some(size) = written.size.filter(|_| mover.size_motion.painted()) {
         let [x, y, w, h] = mover.rect;

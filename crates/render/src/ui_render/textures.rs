@@ -422,6 +422,7 @@ fn allocate_bucket(
     gpu_allocation::checked(device, "UI bucket bindings", bytes, || {
         bind_texture(device, bucket, texture)
     })
+    .flatten()
 }
 
 /// Creates one bucket's array texture.
@@ -453,33 +454,36 @@ fn create_texture(device: &RenderDevice, bucket: &render_model::UiTextureBucket)
     })
 }
 
-/// Wraps a successfully created bucket texture with its view and page-format uniform.
+/// Wraps a bucket texture with its view and page-format uniform, or drops it when the uniform
+/// cannot be created.
 fn bind_texture(
     device: &RenderDevice,
     bucket: &render_model::UiTextureBucket,
     texture: Texture,
-) -> GpuBucket {
+) -> Option<GpuBucket> {
     let view = texture.create_view(&TextureViewDescriptor {
         label: Some("bounded UI dimension bucket view"),
         dimension: Some(TextureViewDimension::D2Array),
         ..Default::default()
     });
     let format = render_model::ui_page_uniform::words(bucket.format == UiTextureFormat::Coverage);
-    let format_uniform =
-        device.create_buffer_with_data(&bevy::render::render_resource::BufferInitDescriptor {
+    let format_uniform = gpu_allocation::initialized_buffer(
+        device,
+        &bevy::render::render_resource::BufferInitDescriptor {
             label: Some("UI bucket page format"),
             contents: bytemuck::cast_slice(&format),
             usage: bevy::render::render_resource::BufferUsages::UNIFORM
                 | bevy::render::render_resource::BufferUsages::COPY_DST,
-        });
-    GpuBucket {
+        },
+    )?;
+    Some(GpuBucket {
         texture,
         view,
         format_uniform,
         bind_group: None,
         #[cfg(test)]
         allocation_lifetime: std::sync::Arc::new(()),
-    }
+    })
 }
 
 /// Writes one whole non-font page to its bucket layer.

@@ -379,11 +379,7 @@ fn composite_and_invert(
     gpu.queue.submit([encoder.finish()]);
     let device = bevy::render::renderer::RenderDevice::from(gpu.device.clone());
     let queue = bevy::render::renderer::RenderQueue::new(gpu.queue.clone());
-    let mut pixels = crate::render_test_support::read_rgba8_layer(&device, &queue, &out, 0);
-    if output == wgpu::TextureFormat::Bgra8UnormSrgb {
-        pixels.chunks_mut(4).for_each(|pixel| pixel.swap(0, 2));
-    }
-    pixels
+    crate::render_test_support::read_rgba8_layer(&device, &queue, &out, 0)
 }
 
 /// Over pixels the layer leaves empty, inverting the scene and then compositing equals

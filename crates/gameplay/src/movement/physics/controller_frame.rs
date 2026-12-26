@@ -91,6 +91,12 @@ pub(super) struct ControllerFrame {
 impl ControllerFrame {
     /// Advances the pose eye once after a successful tick and retains its interpolation state.
     pub(super) fn finish_eye(&mut self, eye: &mut eye::LocalEyeOffset, state: &PlayerState) {
+        // A body waiting for terrain keeps its pose, so the camera stands still.
+        if self.input.terrain_wait {
+            eye.finish_interpolation();
+            self.eye_offset = *eye;
+            return;
+        }
         eye.tick(
             self.input.mode,
             self.input.sneaking,
@@ -102,7 +108,8 @@ impl ControllerFrame {
 
     /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state,
     /// stepping the ease this frame retained or, without one, `movement_lerp`. Liquid contact
-    /// uses `server_height` while a server write owns the body size.
+    /// uses `server_height` while a server write owns the body size. A tick without terrain
+    /// keeps its input, apart from the replayed sprint flag, and steps nothing.
     pub(super) fn prepare(
         &mut self,
         modes: &mut ModeTracker,
@@ -125,6 +132,16 @@ impl ControllerFrame {
         if let Some(on_ground) = self.server_ground {
             state.on_ground = on_ground;
         }
+        if let Some(sprinting) = self.server_sprinting {
+            modes.restore_controls(sprinting, modes.sneaking());
+        }
+        if input.terrain_wait {
+            // The live tick held its controls and its ease, and kept the server's posture.
+            input.sprinting = modes.sprinting();
+            self.grounded_before_tick = state.on_ground;
+            self.record_entry(state, modes, input);
+            return Ok(());
+        }
         let lerp = self.movement_lerp.or(*movement_lerp);
         input.eased = lerp.is_some_and(|lerp| lerp.moves());
         if let Some(lerp) = lerp {
@@ -132,9 +149,6 @@ impl ControllerFrame {
         }
         input.no_clip = self.intent.no_clip;
         let previous_sprinting = input.sprinting;
-        if let Some(sprinting) = self.server_sprinting {
-            modes.restore_controls(sprinting, modes.sneaking());
-        }
         self.grounded_before_tick = state.on_ground;
         self.jump_repeated = !input.immobile
             && !self.jump_edge
@@ -148,9 +162,10 @@ impl ControllerFrame {
         if input.sneaking != self.input.sneaking {
             self.sneak_override = Some(input.sneaking);
         }
-        input.liquid_contact_height = Some(server_height.unwrap_or_else(|| {
-            modes.spin_aware_contact_height(state.spin_attack_ticks.is_some())
-        }));
+        input.liquid_contact_height =
+            Some(server_height.unwrap_or_else(|| {
+                modes.spin_aware_contact_height(state.spin_attack_ticks.is_some())
+            }));
         input.liquid_flow_enabled = Some(modes.mode() != sim::MovementMode::Flying);
         input.sprinting = modes.replay_sprint_request(self.sprinting_live, self.requested_sprint);
         let previous_modes = *modes;
@@ -252,6 +267,28 @@ impl ControllerFrame {
             state.position = seat;
         }
         modes.record_controls(*input, self.sneak_down);
+        self.record_entry(state, modes, input);
+        Ok(())
+    }
+
+    /// Retains what this tick measured around the body. A tick without terrain measured nothing,
+    /// so it keeps the environment `before` it.
+    pub(super) fn finish_environment(
+        &mut self,
+        measured: sim::MovementEnvironment,
+        before: sim::MovementEnvironment,
+        climber: Option<ClimberFlags>,
+    ) {
+        self.environment = if self.input.terrain_wait {
+            before
+        } else {
+            measured
+        };
+        self.climber = ClimberFlags::after_tick(&self.input, &measured, climber);
+    }
+
+    /// Retains the body, modes and input this tick starts with.
+    fn record_entry(&mut self, state: &PlayerState, modes: &ModeTracker, input: &MovementInput) {
         self.entry_velocity = [
             state.velocity.x as f32,
             state.velocity.y as f32,
@@ -260,6 +297,5 @@ impl ControllerFrame {
         self.position_before_tick = state.position;
         self.modes = *modes;
         self.input = *input;
-        Ok(())
     }
 }

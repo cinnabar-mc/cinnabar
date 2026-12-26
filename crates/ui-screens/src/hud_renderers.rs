@@ -1,12 +1,12 @@
 //! The HUD's native renderers: the `custom` controls `hud_screen.json` places
 //! (hearts, armor, hunger, bubbles, mount hearts and jump bar, hotbar slot art,
-//! status effects, the crosshair, the vignette) draw at their control's position, as the
-//! client's renderers do, so a pack that moves the control moves the art. What
-//! each draws is captured once per frame into [`HudPaint`]; hunger motion is
-//! updated per control when painted. Native cells obey
-//! the control's inherited clip and viewport.
+//! status effects, the crosshair) draw at their control's position, as the
+//! client's renderers do, so a pack that moves the control moves the art; the
+//! vignette covers the window instead. What each draws is captured once per
+//! frame into [`HudPaint`]; hunger motion is updated per control when painted.
+//! Native cells obey the control's inherited clip and viewport.
 
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, ops::Range};
 
 use serde_json::Value;
 use ui::UiVisual;
@@ -193,6 +193,17 @@ pub struct HudRenderer<'a> {
     pub bounds: Option<&'a ui_engine::engine::PaintBounds>,
     /// Optional union of the effect icons' actually painted logical bounds.
     pub effect_bounds: Option<&'a ui_engine::engine::PaintBounds>,
+    /// Optional list of the cursor controls that reached painting, with or without art.
+    pub cursors: Option<&'a RefCell<Vec<PaintedCursor>>>,
+}
+
+/// One cursor control that reached painting.
+#[derive(Clone, Debug)]
+pub struct PaintedCursor {
+    /// Its control's size, in GUI pixels.
+    pub size: [f32; 2],
+    /// The ids of the nodes that drew it.
+    pub nodes: Range<u32>,
 }
 
 impl CustomRenderer for HudRenderer<'_> {
@@ -206,6 +217,7 @@ impl CustomRenderer for HudRenderer<'_> {
                 node.renderer,
                 MOB_EFFECTS_RENDERER | JAVA_MOB_EFFECTS_RENDERER
             );
+        let first = canvas.next_id();
         let (kind, painted) = if self.bounds.is_some() || observes_effects {
             canvas.capture_paint_bounds(|canvas| paint(canvas, self.hud, self.hunger_update, node))
         } else {
@@ -220,6 +232,15 @@ impl CustomRenderer for HudRenderer<'_> {
             && let (Some(bounds), Some(painted)) = (self.effect_bounds, painted)
         {
             bounds.include(painted);
+        }
+        if node.renderer == CURSOR_RENDERER
+            && let Some(cursors) = self.cursors
+        {
+            let [left, top, right, bottom] = node.dest;
+            cursors.borrow_mut().push(PaintedCursor {
+                size: [right - left, bottom - top].map(|side| side / canvas.px()),
+                nodes: first..canvas.next_id(),
+            });
         }
         Ok(kind != PaintKind::Unknown)
     }
@@ -378,7 +399,7 @@ fn paint(
         }
         "vignette_renderer" => {
             if let Some(light) = hud.vignette {
-                vignette::paint(canvas, light, data, dest);
+                vignette::paint(canvas, light, data);
             }
             return PaintKind::Other;
         }

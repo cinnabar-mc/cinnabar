@@ -50,8 +50,8 @@ const (
 	packApplicationApplied     = bridgecontract.PackApplicationApplied // the client confirmed applying the handed-off packs
 )
 
-// NetworkV1 is the current upstream's ping as vanilla's network status reports it: the RakNet
-// round trip, or half the selected ICE round trip over NetherNet. The wire name predates that rule.
+// NetworkV1 is the current upstream's ping as vanilla's network status reports it: half the selected
+// ICE candidate pair's round trip. The wire name predates that rule.
 type NetworkV1 struct {
 	AttemptID       uint64  `json:"attempt_id"`
 	LocalRuntimeID  uint64  `json:"local_runtime_id"`

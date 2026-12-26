@@ -390,6 +390,42 @@ fn chest_return_merges_across_both_sections_before_using_empty_hotbar() {
     assert_eq!(ledger.displayed_stack(0).unwrap().count, 5);
 }
 
+/// Differently facing blocks of one item must fill the partial stack, not a new slot.
+#[test]
+fn chest_return_merges_blocks_with_different_runtime_ids() {
+    let facing = |block_runtime_id, stack_network_id, count| NetworkItemStack {
+        block_runtime_id,
+        ..stack(6, stack_network_id, count)
+    };
+    let mut ledger = chest(&[(11, facing(4321, 11, 60))], facing(4322, 100, 10));
+    ledger
+        .begin_quick_move(InventoryTarget::Storage(2))
+        .unwrap();
+    assert_eq!(placements(&ledger), [(4, 11), (6, 0)]);
+    let merged = ledger.displayed_stack(11).unwrap();
+    assert_eq!((merged.count, merged.block_runtime_id), (64, 4321));
+    let remainder = ledger.displayed_stack(0).unwrap();
+    assert_eq!((remainder.count, remainder.block_runtime_id), (6, 4322));
+}
+
+/// A named but empty definition must not hide a component-based item's stack capacity.
+#[test]
+fn chest_return_merges_arrows_with_a_named_empty_definition() {
+    const ARROW: i16 = 303;
+    let arrows = |stack_network_id, count| stack(ARROW.into(), stack_network_id, count);
+    let mut ledger = chest(&[(11, arrows(11, 60))], arrows(100, 10));
+    let registry =
+        protocol::test_support::items::named_empty_item_registry("minecraft:arrow", ARROW, true);
+    assert!(registry.entries[0].component_based);
+    ledger.apply_registry(&registry);
+    ledger
+        .begin_quick_move(InventoryTarget::Storage(2))
+        .unwrap();
+    assert_eq!(placements(&ledger), [(4, 11), (6, 0)]);
+    assert_eq!(ledger.displayed_stack(11).unwrap().count, 64);
+    assert_eq!(ledger.displayed_stack(0).unwrap().count, 6);
+}
+
 #[test]
 fn chest_return_skips_ineligible_merges_before_placing_in_hotbar() {
     let mut named = stack(6, 11, 60);

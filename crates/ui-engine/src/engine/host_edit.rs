@@ -2,21 +2,60 @@
 
 use super::ScreenArt;
 
+/// The bar the chat and sign editors draw at their caret.
+pub(super) const CARET_BAR: char = '|';
+
+/// A caret drawn over the text at a source byte, leaving the text's own layout alone.
 #[derive(Clone, Copy)]
+pub(super) struct Caret {
+    pub(super) byte: usize,
+    pub(super) glyph: char,
+}
+
+#[derive(Clone, Copy, Default)]
 pub struct Feedback {
     pub(super) selection: Option<[usize; 2]>,
+    pub(super) caret: Option<Caret>,
 }
 
 impl Feedback {
-    pub fn from_chat(editor: &ui::ChatEditor) -> Self {
-        Self {
-            selection: editor.selection().map(|range| [range.start, range.end]),
+    /// The chat draft's selection, or its caret while the blink has it `shown`.
+    pub fn from_chat(editor: &ui::ChatEditor, shown: bool) -> Self {
+        match editor.selection() {
+            Some(range) => Self::selection([range.start, range.end]),
+            None if shown => Self::bar(editor.cursor_byte()),
+            None => Self::default(),
         }
     }
 
-    /// A host editor's selection as byte offsets; its own caret state owns blink and placement.
-    pub fn new(selection: Option<[usize; 2]>) -> Self {
-        Self { selection }
+    /// A caret bar at `byte`.
+    pub fn bar(byte: usize) -> Self {
+        Self {
+            selection: None,
+            caret: Some(Caret {
+                byte,
+                glyph: CARET_BAR,
+            }),
+        }
+    }
+
+    /// A field's highlighted byte range.
+    pub fn selection(range: [usize; 2]) -> Self {
+        Self {
+            selection: Some(range),
+            caret: None,
+        }
+    }
+
+    /// An edit box's caret glyph at `byte`.
+    pub fn caret(byte: usize) -> Self {
+        Self {
+            selection: None,
+            caret: Some(Caret {
+                byte,
+                glyph: json_ui::CARET_GLYPH,
+            }),
+        }
     }
 }
 

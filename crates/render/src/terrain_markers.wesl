@@ -89,7 +89,7 @@ fn marker_vertex(
         return out;
     }
     let offset = section_camera_offset(block, local, view.world_position);
-    out.clip_position = camera_offset_clip(view.clip_from_world, view.world_position, offset);
+    out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     out.uv = vec2(corner.x, 1.0 - corner.y);
     out.packed = packed;
     // Flipbooks step and blend exactly as terrain materials do.

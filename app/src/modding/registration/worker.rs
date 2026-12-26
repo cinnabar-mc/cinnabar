@@ -157,6 +157,8 @@ pub(super) fn run(
                     now,
                     launcher_host::marketplace::now_ms(),
                 );
+                // Decoding read the file before this snapshot did, so its answer counts separately.
+                digest.update([u8::from(entry.ordinary_only)]);
                 match &snapshot {
                     Ok(snapshot) => digest.update(snapshot.identity),
                     Err(error) => digest.update(error.as_bytes()),

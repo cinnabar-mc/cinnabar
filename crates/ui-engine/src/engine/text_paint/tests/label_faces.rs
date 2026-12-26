@@ -263,6 +263,11 @@ fn an_edit_label_reports_an_installed_default_face() {
         letter_spacing_64: 0,
         metrics,
     };
-    let width = spot.width(&mut TextLayoutCache::new(4, 1 << 20), &font, "0");
-    assert_eq!(width, layout.first_line_caret_x_64(1) as f32 / 64.0);
+    let measured = spot
+        .text_layout(&mut TextLayoutCache::new(4, 1 << 20), &font, "0/")
+        .unwrap();
+    assert_eq!(
+        measured.carets("0/").stop(1).x_64,
+        layout.carets("0/").stop(1).x_64
+    );
 }

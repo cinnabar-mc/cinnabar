@@ -357,8 +357,10 @@ fn static_publication_observes_actors_before_actor_and_world_budget_branches() {
             .len(),
         253
     );
-    for (repetitions, actors) in [(17, 1u64), (16, 70u64)] {
-        let (_pack, artwork, entities) = weighted_fixture(&weight, repetitions);
+    // An actor's allowance covers what its scripts hold, so only a loop can pass it.
+    let looping = "loop(1024, { variable.sum = query.modified_move_speed + 1; }); return 1.0;";
+    for (weight, repetitions, actors) in [(looping, 1, 1u64), (weight.as_str(), 16, 70u64)] {
+        let (_pack, artwork, entities) = weighted_fixture(weight, repetitions);
         let mut world = stream(entities);
         for index in 0..actors {
             world

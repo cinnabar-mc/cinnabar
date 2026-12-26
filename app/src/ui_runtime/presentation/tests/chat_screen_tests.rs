@@ -46,7 +46,7 @@ fn link_confirmation_consumes_typing_and_escape_preserves_chat_draft() {
         .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, crate::ui_runtime::drive_chat_keyboard_input);
     let window = app
         .world_mut()
@@ -144,7 +144,7 @@ fn chat_settings_retains_the_editor_and_completion_when_returning() {
             .init_resource::<Touches>()
             .insert_resource(player)
             .insert_resource(UiRuntimeResource(runtime))
-            .insert_resource(UiPresentationResource(presentation))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
             .insert_resource(menu)
             .add_systems(
                 Update,
@@ -290,7 +290,7 @@ fn wheel_input_system_scrolls_the_open_chat() {
         })
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, crate::ui_runtime::drive_chat_ui_actions);
     app.world_mut().spawn((
         Window {

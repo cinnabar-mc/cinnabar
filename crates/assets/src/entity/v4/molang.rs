@@ -19,8 +19,9 @@ pub const MAX_MOLANG_LOOP_DEPTH: usize = 8;
 /// Most iterations one `loop` runs: the publicly documented limit, kept as a Cinnabar bound
 /// although the reference client enforces none, so a long loop cannot freeze an actor.
 pub const MAX_MOLANG_LOOP_ITERATIONS: u32 = 1_024;
-/// Most arguments one query call may pass.
-pub const MAX_MOLANG_QUERY_ARGUMENTS: u8 = 16;
+/// Most arguments one query call may pass. Add-ons name every weapon they add in one
+/// `query.is_item_name_any` call.
+pub const MAX_MOLANG_QUERY_ARGUMENTS: u8 = 240;
 
 /// One instruction of a compiled Molang program. Jump targets are op offsets inside the same
 /// program; the program length addresses its end, where exactly one value must remain.
@@ -73,6 +74,16 @@ pub enum MolangOp {
     ForEachNext(MolangBranch),
     /// Pops an actor reference; anything else pushes 0.0 and jumps past the right side.
     Arrow(u16),
+}
+
+impl MolangOp {
+    /// Builds a numeric operand for packed properties up to the largest consecutive
+    /// integer representable in f32, independently of the geometry bound.
+    #[must_use]
+    pub fn push_number(value: f32) -> Option<Self> {
+        const LIMIT: f32 = (1_u32 << f32::MANTISSA_DIGITS) as f32;
+        EntityGeometryScalar::bounded(value, LIMIT).map(Self::Push)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -169,10 +180,7 @@ pub(super) fn validate_molang_payload(compiled: &CompiledEntityAssets) -> Result
 fn validate_operands(compiled: &CompiledEntityAssets, op: &MolangOp) -> Result<(), AssetError> {
     let kinds: &[MolangSymbolKind] = &[MolangSymbolKind::Variable, MolangSymbolKind::Temporary];
     let valid = match *op {
-        MolangOp::Push(value) => {
-            validate_geometry_scalar(value)?;
-            true
-        }
+        MolangOp::Push(value) => MolangOp::push_number(value.get()) == Some(*op),
         MolangOp::PushString(symbol) => {
             molang_symbol_has_kind(compiled, symbol, &[MolangSymbolKind::String])
         }
@@ -372,6 +380,24 @@ pub(super) fn molang_symbol_has_kind(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_operands_preserve_the_exact_integer_range_and_canonical_zero() {
+        for sign in [-1.0, 1.0] {
+            let edge = sign * 16_777_216.0_f32;
+            let Some(MolangOp::Push(number)) = MolangOp::push_number(edge) else {
+                panic!("missing constant {edge}");
+            };
+            assert_eq!(number.get(), edge);
+            assert!(MolangOp::push_number(edge + sign * 2.0).is_none());
+        }
+        assert_eq!(
+            MolangOp::push_number(-0.0),
+            Some(MolangOp::Push(EntityGeometryScalar::ZERO))
+        );
+        assert!(MolangOp::push_number(f32::INFINITY).is_none());
+        assert!(MolangOp::push_number(f32::NAN).is_none());
+    }
 
     #[test]
     fn reviewed_query_namespace_is_sorted_and_unique() {

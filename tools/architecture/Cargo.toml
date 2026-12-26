@@ -9,8 +9,8 @@ publish = false
 reads = [
     "AGENTS.md",
     "assets/bedrock-target.json",
-    "crates/assets/data/block-registry-v2259.bin",
     "crates/assets/data/vanilla-pack-vocabulary-1.26.70.tsv",
+    "crates/assets/data/vocabulary-v2259.txt",
     "crates/protocol/data/item_tags_native.tsv",
     "crates/protocol/data/retail_actors_1_26_70.txt",
     "crates/protocol/data/retail_biomes_1_26_70.txt",
@@ -20,11 +20,10 @@ reads = [
     "crates/diagnostics/src/console/native/raw_stderr.rs",
     "docs/evidence",
     "docs/architecture/workspace.md",
-    "plan.md",
+    "docs/roadmap.md",
 ]
 
 [dependencies]
-assets = { path = "../../crates/assets" }
 cfg-expr = "=0.20.10"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

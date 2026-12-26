@@ -87,10 +87,10 @@ use the grants alone. A server that grants Mine to Adventure players therefore d
 not let a vanilla client start mining; Cinnabar previously did and sent destroy
 actions the server could only explain as a different game mode.
 
-List entries without a namespace name `minecraft:` blocks. A denied start reports a
-`DenyDestroyBlock` action, an attack swing and a missed swing. The immutable-world
-setting and border blocks remain unmodeled, and live acceptance against a real
-Bedrock server is outstanding.
+List entries without a namespace name `minecraft:` blocks. A denied Adventure press
+sends an attack swing. The input tick carries a zero-progress abort and a missed
+swing flag. There is no standalone `DenyDestroyBlock` packet. The immutable-world
+setting, border blocks and live server comparison remain outstanding.
 
 ## Allow and deny block authority
 

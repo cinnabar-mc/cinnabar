@@ -91,6 +91,15 @@ pub struct BlockPhysicsFacts {
     pub surface_response: SurfaceResponse,
 }
 
+impl BlockPhysicsFacts {
+    /// Whether the block's material is water or lava.
+    #[must_use]
+    pub const fn is_liquid(&self) -> bool {
+        self.flags.contains(BlockPhysicsFlags::WATER)
+            || self.flags.contains(BlockPhysicsFlags::LAVA)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockPhysicsSample {
     pub layers: Box<[BlockPhysicsFacts]>,
@@ -103,5 +112,15 @@ impl BlockPhysicsSample {
         self.layers
             .first()
             .expect("every block physics sample contains an explicit primary layer")
+    }
+
+    /// The layer vanilla's liquid lookup reads: the second when it holds a liquid, as in
+    /// seagrass, kelp and other waterlogged blocks, else the primary.
+    #[must_use]
+    pub fn liquid(&self) -> &BlockPhysicsFacts {
+        self.layers
+            .get(1)
+            .filter(|facts| facts.is_liquid())
+            .unwrap_or_else(|| self.primary())
     }
 }

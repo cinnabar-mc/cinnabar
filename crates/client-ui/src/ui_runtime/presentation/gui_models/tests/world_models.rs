@@ -88,12 +88,14 @@ fn presentation(
         })
         .collect();
     let icons = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_blocks(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             original.sprites(),
             original.entries(),
             &[],
             &models,
+            &[],
+            &[],
         )
         .unwrap(),
     )

@@ -84,6 +84,10 @@ pub struct NametagRecord {
     pub depth_tested: u32,
     /// Actor identity retained for local-player cosmetic styling; unused by the shader.
     pub runtime_id: u64,
+    /// What 32-bit rounding took from `anchor`, for drawing only.
+    pub anchor_remainder: [f32; 3],
+    /// Fills the record to the shader's 16-byte stride.
+    pub padding: u32,
 }
 
 impl NametagRecord {

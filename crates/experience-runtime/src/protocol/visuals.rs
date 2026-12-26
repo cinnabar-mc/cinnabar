@@ -180,8 +180,7 @@ pub struct Permutation {
     pub rotation: Option<QuarterTurns>,
 }
 
-/// An item of the Experience; `icon` is absolute. `listed` when the creative inventory lists it,
-/// as it does every item before server WIT 0.12.
+/// An item of the Experience; `icon` is absolute. `listed` when the creative inventory lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemDef {

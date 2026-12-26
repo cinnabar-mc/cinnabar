@@ -40,8 +40,9 @@ fn save_prompt(cache: &Path) {
 }
 
 /// Polls the menu until the helper's resumed prompt is shown.
+#[track_caller]
 fn wait_for_saved_prompt(menu: &mut MenuRuntime) {
-    test_time::wait_until(Duration::from_secs(5), || {
+    test_time::eventually_within(Duration::from_secs(5), "the resumed prompt", || {
         menu.poll_catalog(true);
         matches!(menu.current_auth().as_ref(), AuthState::AwaitingCode { code, .. } if code == SAVED_CODE)
     });

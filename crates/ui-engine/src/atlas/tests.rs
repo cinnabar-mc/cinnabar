@@ -575,12 +575,11 @@ fn a_decode_collected_by_another_request_changes_the_atlas_revision() {
     atlas.require(["textures/ui/w0"]);
     assert!(atlas.placement("textures/ui/w0").is_none());
     let before = atlas.revision();
-    test_time::eventually("the worker decode finishes", || {
-        atlas.decodes.jobs.completion_waiting()
+    test_time::eventually("another request collects the worker decode", || {
+        atlas.require(["textures/ui/absent"]);
+        atlas.revision() != before
     });
-    atlas.require(["textures/ui/absent"]);
     assert!(atlas.placement("textures/ui/w0").is_none());
-    assert_ne!(atlas.revision(), before);
 }
 
 /// A download whose state the test sets.

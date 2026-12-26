@@ -13,9 +13,9 @@ fn overlay_app() -> App {
         .insert_resource(ClientWorld::default())
         .init_resource::<FatalError>()
         .init_resource::<LocalPlayerFrameCarrier>()
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ))
+        )))
         .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
         .init_resource::<ModRenderScene>();
     configure(&mut app);

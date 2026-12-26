@@ -133,14 +133,6 @@ impl ItemStateStore {
                     .is_some_and(|components| components.throwable || components.storage_container))
     }
 
-    /// Returns a retail item identity admitted without a component payload override.
-    pub(crate) fn native_identifier(&self, network_id: i32) -> Option<&str> {
-        let record = self.registry.get(&network_id)?;
-        record
-            .unmodified_native
-            .then_some(record.identifier.as_ref())
-    }
-
     /// Rebuilds numerical profiles and owned category admissions only when source facts change.
     pub(super) fn rebuild_use_profiles(&mut self) {
         self.presentation_generation = Arc::new(());

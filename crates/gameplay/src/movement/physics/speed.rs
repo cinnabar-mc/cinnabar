@@ -31,13 +31,16 @@ impl ControllerFrame {
         speed.adopt_server_sprinting(self.server_sprinting);
     }
 
-    /// Retains the attribute after local sprint decisions for subsequent ticks and replays.
+    /// Retains the attribute after local sprint decisions for subsequent ticks and replays. A
+    /// tick without terrain decides none.
     pub(super) fn finish_speed(
         &mut self,
         speed: &mut EffectiveMovementSpeed,
         input: &mut MovementInput,
     ) {
-        apply_sprint_speed(speed, input, self.start_sprinting);
+        if !input.terrain_wait {
+            apply_sprint_speed(speed, input, self.start_sprinting);
+        }
         self.speed = *speed;
         self.input = *input;
     }

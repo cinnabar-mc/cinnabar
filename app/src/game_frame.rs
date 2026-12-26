@@ -160,7 +160,7 @@ pub(crate) fn configure_world(app: &mut App) {
     );
 }
 
-/// Publishes accepted packs after ingress and before world, UI and render consumers.
+/// Publishes accepted packs after ingress and before mod, world, UI and render consumers.
 pub(crate) fn configure_pack_publication(app: &mut App) {
     app.init_resource::<PackReload>().add_systems(
         Update,
@@ -169,6 +169,8 @@ pub(crate) fn configure_pack_publication(app: &mut App) {
             reload_resource_packs
                 .run_if(resource_exists::<client_interaction::movement::PhysicsCollisionRegistries>)
                 .after(receive_network_events)
+                // Mods read the packs this frame draws, and none of the published commands.
+                .before_ignore_deferred(client_state::ModCameraInputSet)
                 .before(ClientFrameSet::WorldPublication)
                 .before(ClientFrameSet::UiPublication)
                 .before(ChunkRenderApplySet),

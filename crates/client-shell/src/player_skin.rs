@@ -58,7 +58,7 @@ impl LocalPlayerSkin {
             }
         };
         let mut skin = Self::from_rgba8(rgba8, side, display_name);
-        let catalog = catalog::load(layout, &skin);
+        let catalog = catalog::load_equipped(layout, &skin);
         let selected = catalog.selected_skin().and_then(|selected| {
             if !has_asset && selected.id == "current" {
                 catalog
@@ -187,6 +187,7 @@ impl LocalPlayerSkin {
                 .geometry
                 .as_ref()
                 .map(|geometry| protocol::ClientSkinGeometry {
+                    animations: geometry.animations.clone(),
                     resource_patch: geometry.resource_patch.to_string(),
                     geometry_data: geometry.geometry_data.to_string(),
                     engine_version: self.engine_version.to_string(),

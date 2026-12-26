@@ -49,17 +49,8 @@ impl OreUiScreen {
             ],
             close: Some(MenuAction::CloseExitDialog),
         };
-        let mut canvas = Canvas::new(
-            &mut *frame.nodes,
-            &mut *frame.next,
-            &mut *frame.layouts,
-            frame.font,
-            self.accessibility_metrics(frame.metrics),
-            frame.solid_page,
-            originals,
-        );
+        let mut canvas = Canvas::for_frame(self, frame, originals);
         canvas.appearance = Appearance::from_dark(view.settings_options.oreui_dark_mode());
-        canvas.seconds = frame.now;
         canvas.transitions = Some(&mut self.transitions);
         modal::draw(&mut canvas, view, size, &dialog)?;
         Ok((canvas.hits, canvas.scrolls))
@@ -127,7 +118,7 @@ mod tests {
             Vec::new()
         };
         screen
-            .finish_motion(&mut nodes, &mut next, &|| seconds, size)
+            .finish_motion(&mut nodes, &mut next, &|| seconds, size, SafeArea::ZERO)
             .unwrap();
         screen.transitions.end_frame();
         (nodes, hits)

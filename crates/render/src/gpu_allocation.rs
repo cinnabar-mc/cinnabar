@@ -4,8 +4,8 @@
 use crate::queue_writes::ProfiledQueue as _;
 use bevy::render::{
     render_resource::{
-        Buffer, BufferDescriptor, BufferUsages, Origin3d, TexelCopyBufferLayout,
-        TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor,
+        Buffer, BufferDescriptor, BufferInitDescriptor, BufferUsages, Origin3d,
+        TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor,
     },
     renderer::{RenderDevice, RenderQueue},
 };
@@ -444,6 +444,37 @@ pub(crate) fn buffer(device: &RenderDevice, descriptor: &BufferDescriptor<'_>) -
         descriptor.size,
         || device.create_buffer(descriptor),
     )
+}
+
+/// Fills a buffer created mapped, then unmaps it; `None` when it has no mapping. A lost device
+/// raises no error on creation, so the missing mapping is its only sign.
+pub(crate) fn initialize(buffer: &Buffer, contents: &[u8]) -> Option<()> {
+    buffer
+        .get_mapped_range_mut(..)
+        .ok()?
+        .slice(..contents.len())
+        .copy_from_slice(contents);
+    buffer.unmap();
+    Some(())
+}
+
+/// Creates a nonempty initialized buffer, or `None` when memory runs out or the device is lost;
+/// `create_buffer_with_data` panics on both.
+pub(crate) fn initialized_buffer(
+    device: &RenderDevice,
+    init: &BufferInitDescriptor<'_>,
+) -> Option<Buffer> {
+    let buffer = buffer(
+        device,
+        &BufferDescriptor {
+            label: init.label,
+            size: (init.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT),
+            usage: init.usage,
+            mapped_at_creation: true,
+        },
+    )?;
+    initialize(&buffer, init.contents)?;
+    Some(buffer)
 }
 
 /// Checks terrain buffer creation before it can be copied, bound, or uploaded.

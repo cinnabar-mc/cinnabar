@@ -44,6 +44,7 @@ pub(crate) fn fixture_with(items: Items) -> Result<Terrain> {
         items,
         item_registry: None,
         overworld: protocol::MODERN_OVERWORLD_RANGE,
+        base_game_version: Default::default(),
         packs: 0,
         blocks: SessionBlockRegistration {
             custom_ids: None,

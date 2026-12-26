@@ -46,9 +46,9 @@ func TestUserConfigIsOfflineAndScopedToDir(t *testing.T) {
 	if uc.Server.AuthEnabled || uc.Network.Address != "127.0.0.1:9" || !uc.World.SaveData {
 		t.Fatalf("config = %+v", uc)
 	}
-	for _, folder := range []string{uc.World.Folder, uc.Players.Folder, uc.Resources.Folder} {
+	for _, folder := range []string{uc.World.Folder, uc.Players.Folder, uc.Resources.Folder, uc.Network.NetherNet.KeyFile} {
 		if !strings.HasPrefix(folder, s.dir) {
-			t.Fatalf("folder %q escapes world dir", folder)
+			t.Fatalf("path %q escapes world dir", folder)
 		}
 	}
 }

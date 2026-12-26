@@ -3,7 +3,7 @@ use glam::{Mat4, Vec3, Vec4};
 use std::sync::OnceLock;
 
 /// Covers rounding in the products and sums used by affine and clip-space transforms.
-const ROUNDING_ALLOWANCE: f32 = 8.0 * f32::EPSILON;
+pub(crate) const ROUNDING_ALLOWANCE: f32 = 8.0 * f32::EPSILON;
 
 /// Bounds of the actual uploaded item mesh, in model or world coordinates.
 #[derive(Clone, Copy, Debug)]

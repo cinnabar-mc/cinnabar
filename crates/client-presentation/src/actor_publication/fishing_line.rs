@@ -91,9 +91,10 @@ fn hand_point_to_world_view(
     Some(world_view.truncate() / world_view.w)
 }
 
-/// Uses the rendered first-person item rather than the hidden third-person body when the local
-/// player casts a fishing line in first person. The item submission is in hand-pass camera space;
-/// reproject its sampled rod tip through the world pass before placing the rope.
+/// Uses the rendered first-person item, or the pack model drawn for it, rather than the hidden
+/// third-person body when the local player casts a fishing line in first person. The submission is
+/// in hand-pass camera space; reproject its sampled rod tip through the world pass before placing
+/// the rope.
 pub(super) fn first_person_fishing_line_anchor_for(
     source: &HandSource,
     partial_tick: f32,
@@ -102,8 +103,8 @@ pub(super) fn first_person_fishing_line_anchor_for(
     aspect: f32,
     hand_fov: f32,
 ) -> Option<FishingLineAnchor> {
-    let submissions = source.submissions();
-    let submission = submissions.get(1)?.as_ref()?;
+    let [_, main, _] = source.submissions();
+    let submission = &main.or_else(|| source.main_model())?;
     if submission.input.identity.layer != crate::presentation::equipment::LAYER_MAIN_HAND {
         return None;
     }

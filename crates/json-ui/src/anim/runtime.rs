@@ -9,6 +9,7 @@ use super::def::{AnimKind, AnimNode};
 use super::fade::{self, Fade};
 use super::paint::{ControlAnims, Motion, NodeAnim};
 use crate::sidecar::TextureSource;
+use transition::Chain;
 
 /// Floor under a duration when normalizing elapsed time.
 const MIN_DURATION: f32 = 0.01;
@@ -100,7 +101,7 @@ struct Instance {
 struct Component {
     anims: Arc<ControlAnims>,
     instances: Vec<Instance>,
-    active: Vec<usize>,
+    active: Vec<Chain>,
     written: Written,
     layout: LayoutSamples,
     /// What the last layout took from `layout`.
@@ -115,6 +116,7 @@ struct Component {
     steps_fades: bool,
     touched: bool,
     destroyed: bool,
+    cued: Option<f64>, // The latest transition clock it played.
 }
 
 /// A removed root belongs to one creation clock; a replacement using that root is live again.
@@ -359,6 +361,7 @@ impl Animator {
             }
             component.steps_fades = steps_fades;
             component.sample(now, &mut self.events, &mut self.destroyed);
+            component.cue(clocks, &mut self.events, &mut self.destroyed);
             if !component.rendered && loaded() {
                 component.render();
                 component.tick(0.0, &mut self.events, &mut self.destroyed);
@@ -378,6 +381,7 @@ impl Animator {
         {
             component.tick(now - born, &mut self.events, &mut self.destroyed);
         }
+        component.cue(clocks, &mut self.events, &mut self.destroyed);
         if loaded() {
             component.render();
         }
@@ -668,7 +672,7 @@ impl Component {
             })
             .collect();
         Self {
-            active: anims.graph.heads.clone(),
+            active: anims.graph.heads.iter().copied().map(Chain::new).collect(),
             anims,
             instances,
             written: Written::default(),
@@ -681,6 +685,7 @@ impl Component {
             steps_fades: false,
             touched: true,
             destroyed: false,
+            cued: None,
         }
     }
 
@@ -708,7 +713,7 @@ impl Component {
             && self
                 .active
                 .iter()
-                .any(|&index| self.instances[index].state == state)
+                .any(|chain| self.instances[chain.node].state == state)
     }
 
     /// Whether an active instance waits for its texture, which only a paint can observe.
@@ -728,7 +733,8 @@ impl Component {
         if self.destroyed {
             return f64::INFINITY;
         }
-        let end = |&index: &usize| {
+        let end = |chain: &Chain| {
+            let index = chain.node;
             let node = &self.anims.graph.nodes[index];
             let instance = &self.instances[index];
             match instance.state {
@@ -736,7 +742,7 @@ impl Component {
                 State::Playing if fades_hold && node.kind == AnimKind::Alpha => f64::INFINITY,
                 State::Playing if node.kind == AnimKind::Wait => {
                     // Each head that reached a shared wait advances it.
-                    let heads = self.active.iter().filter(|&&head| head == index).count();
+                    let heads = self.active.iter().filter(|head| head.node == index).count();
                     self.last + remaining(node, instance.elapsed) / heads as f64
                 }
                 State::Playing | State::WaitRender => self.last,
@@ -757,37 +763,6 @@ impl Component {
         for instance in &mut self.instances {
             if instance.state == State::WaitRender {
                 instance.state = State::Playing;
-            }
-        }
-    }
-
-    fn fire(&mut self, id: &str) {
-        if self.destroyed {
-            return;
-        }
-        if self.anims.reset_name.as_deref() == Some(id) {
-            let graph = &self.anims.graph;
-            self.active = graph
-                .heads
-                .iter()
-                .copied()
-                .filter(|head| graph.nodes[*head].resettable)
-                .collect();
-            for index in self.active.clone() {
-                self.reset(index);
-            }
-            return;
-        }
-        for index in self.active.clone() {
-            let node = &self.anims.graph.nodes[index];
-            if node.play_event.as_deref() == Some(id) {
-                self.instances[index].state = if node.wait_until_rendered && !self.rendered {
-                    State::WaitRender
-                } else {
-                    State::Playing
-                };
-            } else if node.reset_event.as_deref() == Some(id) {
-                self.reset(index);
             }
         }
     }
@@ -829,13 +804,24 @@ impl Component {
         events: &mut Vec<AnimEvent>,
         destroyed: &mut BTreeMap<String, DestroyedRoot>,
     ) {
+        self.tick_each(|_| dt, events, destroyed);
+    }
+
+    /// Advances each active chain by the seconds `dt` gives it.
+    fn tick_each(
+        &mut self,
+        dt: impl Fn(Chain) -> f64,
+        events: &mut Vec<AnimEvent>,
+        destroyed: &mut BTreeMap<String, DestroyedRoot>,
+    ) {
         if self.destroyed {
             return;
         }
         let mut slot = 0;
         while slot < self.active.len() {
-            let mut index = self.active[slot];
-            let mut step = dt;
+            let chain = self.active[slot];
+            let mut index = chain.node;
+            let mut step = dt(chain);
             let mut links = 0;
             loop {
                 if self.instances[index].state != State::Playing {
@@ -851,8 +837,8 @@ impl Component {
                 if let Some(name) = node.destroy_at_end.clone()
                     && let Some(key) = self.anims.ancestor_key(&name)
                 {
-                    if let Some(end) = &node.end_event {
-                        events.push(AnimEvent::End(end.clone()));
+                    if let Some(end) = chain.reported_end(node) {
+                        events.push(AnimEvent::End(end));
                     }
                     events.push(AnimEvent::Destroy(key.clone()));
                     destroyed.insert(
@@ -870,7 +856,7 @@ impl Component {
                 match node.next {
                     Some(next) => {
                         self.instances[next].elapsed = 0.0;
-                        self.active[slot] = next;
+                        self.active[slot].node = next;
                         links += 1;
                         if links >= MAX_LINKS_PER_TICK {
                             slot += 1;
@@ -880,8 +866,8 @@ impl Component {
                         step = leftover;
                     }
                     None => {
-                        if let Some(end) = &node.end_event {
-                            events.push(AnimEvent::End(end.clone()));
+                        if let Some(end) = chain.reported_end(node) {
+                            events.push(AnimEvent::End(end));
                         }
                         self.active.remove(slot);
                         break;
@@ -992,3 +978,4 @@ fn flip_step(
 
 #[cfg(test)]
 mod tests;
+mod transition;

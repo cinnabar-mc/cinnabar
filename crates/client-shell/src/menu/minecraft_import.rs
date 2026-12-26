@@ -41,10 +41,7 @@ impl MenuRuntime {
         let state = UserState {
             settings: (*self.persistent_settings()).clone(),
             servers: self.catalog.servers.to_vec(),
-            video: launcher_host::video_settings::SavedVideoSettings {
-                fullscreen: self.display.fullscreen,
-                gui_scale_offset: self.display.gui_scale_offset,
-            },
+            video: self.video_preferences(),
             active: self.content.global_resources.selection.clone(),
         };
         self.content
@@ -101,53 +98,10 @@ impl MenuRuntime {
         snapshot: launcher::minecraft_import::Snapshot,
         state: Option<UserState>,
     ) {
-        if let Some(mut state) = state {
-            state
-                .settings
-                .retain_favorites_from(&self.preferences.settings_options);
-            state.settings.set_detected_hardware(
-                self.preferences
-                    .settings_options
-                    .detected_hardware()
-                    .clone(),
-            );
-            state.settings.set_anti_aliasing_support(
-                self.preferences.settings_options.anti_aliasing_support(),
-            );
-            state.settings.set_render_distance_defaults(
-                self.preferences.settings_options.render_distance_defaults(),
-            );
-            state.settings.set_render_resolution_default(
-                self.preferences
-                    .settings_options
-                    .render_resolution_default(),
-            );
-            for preference in &mut self.preferences.session_overrides {
-                let index = preference.index();
-                let temporary = self
-                    .preferences
-                    .settings_options
-                    .option_preference(index)
-                    .expect("registered session option");
-                *preference = state
-                    .settings
-                    .option_preference(index)
-                    .expect("registered session option");
-                state.settings.restore_option_preference(temporary);
-            }
-            self.preferences.language_pending =
-                state.settings.language() != self.preferences.settings_options.language();
-            self.preferences.settings_options = Arc::new(state.settings);
+        if let Some(state) = state {
             self.catalog.servers.replace(state.servers);
-            self.display.fullscreen = state.video.fullscreen;
-            self.display.fullscreen_change = Some(self.display.fullscreen);
-            self.display.gui_scale_offset = state.video.gui_scale_offset;
-            self.preferences.settings_dirty = true;
-            self.preferences.settings_apply = true;
-            self.preferences.settings_retry_at = None;
             self.save_servers();
-            self.text.macro_commands =
-                super::input::command_macros::macro_editors(&self.preferences.settings_options);
+            self.replace_preferences(state.settings, state.video);
         }
         self.nav.dialog = (snapshot.phase != Phase::Idle).then_some(MenuDialog::MinecraftImport);
         self.content.minecraft_import = Arc::new(snapshot);

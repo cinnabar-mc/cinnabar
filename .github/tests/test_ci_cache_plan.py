@@ -30,6 +30,12 @@ def steps(**conclusions):
     return [{"steps": [{"name": name, "conclusion": conclusion}]} for name, conclusion in names.items()]
 
 
+def artifact(bucket, created="2026-01-02", expired=False, branch="main", head_repository=1):
+    """Return a listed cache artifact; warming runs in these tests start on 2026-01-01."""
+    return {"name": f"{bucket}0123456789abcdef-1-1", "created_at": created, "expired": expired,
+            "workflow_run": {"head_branch": branch, "repository_id": 1, "head_repository_id": head_repository}}
+
+
 class PlanTests(unittest.TestCase):
     """Run the whole decision against a real repository and a fake GitHub API."""
 
@@ -48,6 +54,8 @@ class PlanTests(unittest.TestCase):
         self.base = self.commit()
         self.full_runs = [self.full_run(self.base)]
         self.warm_jobs = {}
+        self.artifacts = [artifact(bucket) for bucket in plan.WARM_CACHES.values()]
+        self.pages_read = 0
 
     def commit(self, *changed):
         """Change files on main and return the new tip."""
@@ -63,9 +71,13 @@ class PlanTests(unittest.TestCase):
                 "conclusion": conclusion, "html_url": "run"}
 
     def api(self, path):
-        """Serve the workflow run lists and the jobs of earlier warming runs."""
+        """Serve the workflow run lists, the jobs of earlier warming runs and two artifacts per page."""
         if "ci-cache.yml/runs" in path:
-            return {"workflow_runs": [{"id": run} for run in [9, *self.warm_jobs]]}
+            return {"workflow_runs": [{"id": run, "created_at": "2026-01-01"} for run in [9, *self.warm_jobs]]}
+        if path.startswith("actions/artifacts?"):
+            self.pages_read += 1
+            page = int(re.search(r"&page=(\d+)$", path)[1])
+            return {"artifacts": self.artifacts[2 * page - 2:2 * page]}
         if "ci.yml/runs" in path:
             return {"workflow_runs": self.full_runs}
         # Without `filter=all`, GitHub lists only the latest attempt's jobs.
@@ -127,15 +139,56 @@ class PlanTests(unittest.TestCase):
         self.commit("Cargo.lock")
         self.assertEqual(self.decide("workflow_dispatch", "refs/heads/feature"), {"run": "true", "full": "false"})
 
-    def test_saved_commit_is_not_warmed_again_after_red_tests(self):
-        self.warm_jobs = {1: steps(**{"Test Rust workspace": "failure"})}
+    def test_saved_commit_is_not_warmed_again_after_another_step_fails(self):
+        self.warm_jobs = {1: steps(**{"Post Restore Rust build cache": "failure"})}
         self.assertEqual(self.decide(), {"run": "false", "full": "false"})
 
+    def warmed(self, jobs):
+        """Whether an earlier run with these jobs still covers its commit."""
+        self.warm_jobs = {1: jobs}
+        with patch.object(plan, "api", self.api):
+            return plan.warmed({"id": 1, "created_at": "2026-01-01"}, "main")
+
     def test_unsaved_commit_is_warmed_again(self):
+        self.assertTrue(self.warmed(steps()))
         for name in plan.WARM_STEPS:
             with self.subTest(name):
-                self.assertFalse(plan.warmed(steps(**{name: "cancelled"})))
-        self.assertFalse(plan.warmed([{"steps": []}, {"steps": None}]))
+                self.assertFalse(self.warmed(steps(**{name: "cancelled"})))
+        self.assertFalse(self.warmed([{"steps": []}, {"steps": None}]))
+
+    def test_expired_caches_are_warmed_again(self):
+        """An unchanged main used to stay cold once its caches expired."""
+        self.warm_jobs = {1: steps()}
+        self.artifacts[-1]["expired"] = True
+        self.assertEqual(self.decide(), {"run": "true", "full": "false"})
+
+    def test_every_cache_must_remain(self):
+        for index, bucket in enumerate(plan.WARM_CACHES.values()):
+            others = self.artifacts[:index] + self.artifacts[index + 1:]
+            for reason, replacement in (
+                ("deleted", []),
+                ("expired", [artifact(bucket, expired=True)]),
+                ("saved before the run", [artifact(bucket, "2025-12-31")]),
+                ("saved on another branch", [artifact(bucket, branch="feature")]),
+                ("saved by a fork", [artifact(bucket, head_repository=2)]),
+            ):
+                with self.subTest(bucket=bucket, reason=reason), patch.object(self, "artifacts", others + replacement):
+                    self.assertFalse(self.warmed(steps()))
+
+    def test_newer_save_replacing_a_cache_counts(self):
+        """Full CI runs also save the Go cache, which deletes the one this run saved."""
+        self.artifacts.insert(0, self.artifacts.pop(1) | {"created_at": "2026-01-03"})
+        self.assertTrue(self.warmed(steps()))
+
+    def test_artifact_search_stops_at_the_warming_run(self):
+        """The repository keeps thousands of artifacts, too many to list every hour."""
+        old = [artifact("other-", "2025-12-31") for _ in range(20)]
+        self.artifacts += old
+        self.assertTrue(self.warmed(steps()))
+        self.assertEqual(self.pages_read, 2)
+        self.artifacts, self.pages_read = old, 0
+        self.assertFalse(self.warmed(steps()))
+        self.assertEqual(self.pages_read, 1)
 
     def test_manual_run_always_warms(self):
         self.warm_jobs = {1: steps()}
@@ -147,17 +200,31 @@ class WorkflowTests(unittest.TestCase):
 
     def setUp(self):
         text = (GITHUB / "workflows/ci-cache.yml").read_text()
-        self.steps = {match[1]: match[0] for match in
-                      re.finditer(r"^      - name: (.+)\n(?:(?!      - ).*\n?)*", text, re.M)}
+        lanes = re.findall(r"^          - lane: (\S+)$", text, re.M)
+        self.steps = {match[1].replace("${{ matrix.lane }}", lane): match[0]
+                      for match in re.finditer(r"^      - name: (.+)\n(?:(?!      - ).*\n?)*", text, re.M)
+                      for lane in lanes}
+
+    def test_every_merge_refreshes_the_caches(self):
+        """GitHub drops most scheduled runs, which left pull requests rebuilding the whole workspace."""
+        text = (GITHUB / "workflows/ci-cache.yml").read_text()
+        self.assertRegex(text.split("\non:\n", 1)[1].split("\n\n", 1)[0], r"(?m)^  push:\n    branches: \[main\]$")
 
     def test_every_step_the_plan_reads_exists(self):
         self.assertLessEqual(plan.WARM_STEPS, self.steps.keys())
 
-    def test_saves_follow_their_build_and_precede_the_tests(self):
+    def test_saves_follow_their_build(self):
         names = list(self.steps)
-        for build, save in (("Build Rust tests", "Save Rust build cache"), ("Warm Go caches", "Save Go build cache")):
+        for build, save in (("Build the libraries Rust tests link", "Save Rust build cache"),
+                            ("Warm Go caches", "Save Go build cache")):
             self.assertEqual(names.index(save), names.index(build) + 1)
-        self.assertGreater(names.index("Test Rust workspace"), names.index("Save Rust build cache"))
+
+    def test_warming_links_and_runs_no_tests(self):
+        """The cache drops linked test binaries, and ci.yml already tests every push to main."""
+        text = (GITHUB / "workflows/ci-cache.yml").read_text()
+        self.assertNotIn("nextest", text)
+        for command in re.findall(r"cargo test .*(?:\n {10}.*)*", text):
+            self.assertRegex(command, r"--doc [\s\S]*-- --list", command)
 
     def test_failed_save_is_reported(self):
         """The plan reads step conclusions, which `continue-on-error` turns into successes."""

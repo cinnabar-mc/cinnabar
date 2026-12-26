@@ -320,9 +320,9 @@ fn shader_fixture() -> (App, Entity) {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(PreUpdate, touch_screen_input_system)
         .add_systems(Update, drive_menu_input);
     let window = app
@@ -517,7 +517,7 @@ fn fixture(test: &str) -> Option<(App, Entity)> {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(PreUpdate, touch_screen_input_system)
         .add_systems(Update, drive_menu_input);
     let window = app

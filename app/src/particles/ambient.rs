@@ -96,9 +96,10 @@ impl AmbientParticles {
             self.kinds.clear();
             self.kinds_mode = Some(mode);
         }
+        let position = view.position.map(|component| component as f32);
         for _ in 0..due {
             let started = Instant::now();
-            let plan = self.sampler.plan(view.position, view.forward);
+            let plan = self.sampler.plan(position, view.forward);
             for index in 0..plan.sample_count {
                 let Some(block) = plan.sample(index, &mut self.random) else {
                     continue;
@@ -139,7 +140,7 @@ impl AmbientParticles {
                     self.try_ender_chest(block, system);
                 }
             }
-            self.sampler.finish(view.position, started.elapsed());
+            self.sampler.finish(position, started.elapsed());
         }
         self.report(elapsed, due, leaf_effect_present, view_valid, system);
     }
@@ -236,10 +237,8 @@ impl AmbientParticles {
 }
 
 fn valid_view(view: &ParticleView) -> bool {
-    view.position
-        .iter()
-        .chain(&view.forward)
-        .all(|component| component.is_finite())
+    view.position.iter().all(|component| component.is_finite())
+        && view.forward.iter().all(|component| component.is_finite())
 }
 
 #[cfg(test)]

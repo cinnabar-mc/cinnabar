@@ -28,7 +28,7 @@ linking or eliminate that downstream compilation.
 The times above come from Cargo's HTML reports and exclude the shared limiter's
 queue time. There is one sample per case. Other agents were compiling on the same
 machine, so these elapsed-time differences are observations, not an isolated or
-statistically established speedup. The compiled-unit lists directly demonstrate
+statistically established speedup. The compiled units above directly demonstrate
 that UI edits leave the new inventory crate fresh.
 
 ## Reproduction and artifacts
@@ -56,10 +56,7 @@ The limiter sets `CARGO_PROFILE_DEV_DEBUG=0`. Clearing `RUSTC_WRAPPER` after ent
 the limiter disables its default sccache wrapper. Preserve
 `target/cargo-timings/cargo-timing.html` after each invocation.
 
-[Structured results](inventory-build-timings.json) contain each compiled unit,
-report hashes, command, environment and real exit status, with limiter-inclusive
-wall time stored separately. The complete HTML reports, logs, `measure.py` runner
-and `summarize.py` parser remain in `/private/tmp/cinnabar-inventory-timings/`:
+The complete HTML reports, logs, `measure.py` runner and `summarize.py` parser remain in `/private/tmp/cinnabar-inventory-timings/`:
 
 - [Before inventory edit](/private/tmp/cinnabar-inventory-timings/before-inventory-edit.html)
 - [After inventory edit](/private/tmp/cinnabar-inventory-timings/after-inventory-edit.html)

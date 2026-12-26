@@ -292,6 +292,7 @@ fn armour_with_named_empty_registry_data_can_be_equipped() {
         let registry = protocol::test_support::items::named_empty_item_registry(
             identifier,
             i16::try_from(retail.network_id).unwrap(),
+            false,
         );
         let entry = &registry.entries[0];
         let target = InventoryTarget::Armor(row);

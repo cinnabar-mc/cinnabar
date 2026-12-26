@@ -35,11 +35,34 @@ fn cutout_mip_coverage(alpha: f32, threshold: f32) -> f32 {
 // Minification keeps mip coverage; magnification filters only the binary alpha contour.
 fn cutout_alpha_array(image: texture_2d_array<f32>, uv: vec2<f32>, layer: i32, dx: vec2<f32>, dy: vec2<f32>, sampled: vec4<f32>, repeat_uv: bool, threshold: f32) -> CutoutSample {
     let limit = vec2<i32>(textureDimensions(image, 0)) - vec2(1);
-    return cutout_alpha_array_region(image, uv, layer, dx, dy, sampled, repeat_uv, threshold, vec4(vec2(0), limit));
+    return cutout_contour_array(image, uv, layer, dx, dy, sampled, repeat_uv, threshold, vec4(vec2(0), limit));
+}
+
+// Clearance from a texel's edge that covers nearest samplers snapping to 1/256 texel.
+const CUTOUT_SNAP_TEXELS: f32 = 1.0 / 128.0;
+
+// Whether the texel at `position` alone decides a pixel: both contour weights are then 0 or 1.
+fn cutout_inside_texel(position: vec2<f32>, footprint: vec2<f32>, bounds: vec4<i32>) -> bool {
+    let clearance = vec2(0.5) - abs(fract(position) - vec2(0.5));
+    let texel = vec2<i32>(floor(position));
+    return all(clearance >= footprint * 0.5 + vec2(CUTOUT_SNAP_TEXELS)) && all(texel >= bounds.xy) && all(texel <= bounds.zw);
+}
+
+// Equals `cutout_contour_array` without its reads inside a texel. `sampled` must be the nearest
+// level-zero texel of `image` at `uv`, which blended animation frames are not.
+fn cutout_alpha_array_region(image: texture_2d_array<f32>, uv: vec2<f32>, layer: i32, dx: vec2<f32>, dy: vec2<f32>, sampled: vec4<f32>, repeat_uv: bool, threshold: f32, region: vec4<i32>) -> CutoutSample {
+    let size = vec2<f32>(textureDimensions(image, 0));
+    let texel_dx = dx * size;
+    let texel_dy = dy * size;
+    let bounds = select(region, vec4(vec2(0), vec2<i32>(size) - vec2(1)), repeat_uv);
+    if (max(length(texel_dx), length(texel_dy)) < 1.0 && cutout_inside_texel(uv * size, abs(texel_dx) + abs(texel_dy), bounds)) {
+        return CutoutSample(select(0.0, 1.0, sampled.a >= threshold), sampled);
+    }
+    return cutout_contour_array(image, uv, layer, dx, dy, sampled, repeat_uv, threshold, region);
 }
 
 // An authored face chart repeats its border texels, preserving contours inside that chart.
-fn cutout_alpha_array_region(image: texture_2d_array<f32>, uv: vec2<f32>, layer: i32, dx: vec2<f32>, dy: vec2<f32>, sampled: vec4<f32>, repeat_uv: bool, threshold: f32, region: vec4<i32>) -> CutoutSample {
+fn cutout_contour_array(image: texture_2d_array<f32>, uv: vec2<f32>, layer: i32, dx: vec2<f32>, dy: vec2<f32>, sampled: vec4<f32>, repeat_uv: bool, threshold: f32, region: vec4<i32>) -> CutoutSample {
     let size = vec2<f32>(textureDimensions(image, 0));
     let texel_dx = dx * size;
     let texel_dy = dy * size;
@@ -234,11 +257,23 @@ fn actor_light_colour(sample: u32) -> vec3<f32> {
 
 // Dropped items keep actor-table sampling while gaining a fractional dynamic block level.
 fn point_lit_actor_light_colour(sample: u32, position: vec3<f32>) -> vec3<f32> {
-    let block = sample & 15u;
-    let sky = (sample >> 4u) & 15u;
-    let block_level = max(f32(block), point_light_block_level(position));
     let base = actor_light_colour(sample);
-    if (block_level <= f32(block)) { return base; }
+    let block_level = point_light_block_level(position);
+    if (block_level <= f32(sample & 15u)) { return base; }
+    return actor_light_at_block_level(base, sample, block_level);
+}
+
+// Scale from vertex-lit to point-lit actor light; one, without table reads, where no light adds any.
+fn point_light_actor_gain(sample: u32, position: vec3<f32>) -> vec3<f32> {
+    let block_level = point_light_block_level(position);
+    if (block_level <= f32(sample & 15u)) { return vec3(1.0); }
+    let base = actor_light_colour(sample);
+    return actor_light_at_block_level(base, sample, block_level) / max(base, vec3(0.0001));
+}
+
+// Raises a sample's actor light, `base`, to a brighter fractional block level.
+fn actor_light_at_block_level(base: vec3<f32>, sample: u32, block_level: f32) -> vec3<f32> {
+    let sky = (sample >> 4u) & 15u;
     let lower = u32(floor(block_level));
     let upper = min(lower + 1u, 15u);
     let dynamic = mix(
@@ -284,8 +319,15 @@ fn material_ambient_occlusion(ao: f32, flags: u32) -> f32 {
     return select(ao, 1.0, (flags & MATERIAL_DISABLE_AO_FLAG) != 0u);
 }
 
+// Vanilla coefficient of a component block's face, whose normal may leave the block axes.
+fn normal_shade(normal: vec3<f32>) -> f32 {
+    return length(normal * vec3(0.6, select(0.5, 1.0, normal.y > 0.0), 0.8));
+}
+
 fn material_face_shade(normal: vec3<f32>, emitting: bool, flags: u32) -> f32 {
-    return select(face_shade(normal, emitting), 1.0, (flags & MATERIAL_DISABLE_FACE_DIMMING_FLAG) != 0u);
+    if (flags & MATERIAL_DISABLE_FACE_DIMMING_FLAG) != 0u { return 1.0; }
+    if (flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u { return normal_shade(normal); }
+    return face_shade(normal, emitting);
 }
 
 struct WorldAtmosphere {

@@ -82,7 +82,7 @@ fn a_missing_guest_downloads_once_and_then_works_from_cache() {
 }
 
 #[test]
-fn wrong_download_lengths_preserve_the_previous_library_and_legacy_archive() {
+fn wrong_download_lengths_preserve_the_previous_library() {
     let (_, library) = library_fixture();
     for bytes in [
         library[..library.len() - 1].to_vec(),
@@ -94,7 +94,6 @@ fn wrong_download_lengths_preserve_the_previous_library_and_legacy_archive() {
         pin.guest_base_url = format!("{}/bin-linux/", service.base);
         let translation = Translation::new(dir.path().join("unused"), dir.path().into(), pin);
         fs::write(dir.path().join("libguest.so"), b"previous").unwrap();
-        fs::write(dir.path().join(LEGACY_SOURCE_ARCHIVE), b"legacy").unwrap();
         assert!(
             translation
                 .ensure_library(
@@ -108,10 +107,6 @@ fn wrong_download_lengths_preserve_the_previous_library_and_legacy_archive() {
         assert_eq!(
             fs::read(dir.path().join("libguest.so")).unwrap(),
             b"previous"
-        );
-        assert_eq!(
-            fs::read(dir.path().join(LEGACY_SOURCE_ARCHIVE)).unwrap(),
-            b"legacy"
         );
     }
 }
@@ -222,7 +217,6 @@ trap '[ "$BOX64_DYNACACHE" != 1 ] || printf code > "$BOX64_DYNACACHE_FOLDER/bedr
     let guest_dir = cache.join(&pin.revision);
     fs::create_dir_all(&guest_dir).unwrap();
     fs::write(guest_dir.join(&pin.guest_library), &library).unwrap();
-    fs::write(guest_dir.join(LEGACY_SOURCE_ARCHIVE), b"legacy archive").unwrap();
     let cache_launches = || {
         fs::read_to_string(helper.with_extension("cache"))
             .unwrap()
@@ -291,7 +285,6 @@ trap '[ "$BOX64_DYNACACHE" != 1 ] || printf code > "$BOX64_DYNACACHE_FOLDER/bedr
     assert!(fs::symlink_metadata(install.join("worlds").join(&world.world.id)).is_err());
     assert!(world.dir.join(super::super::store::LEVEL_DIR).is_dir());
 
-    assert!(!guest_dir.join(LEGACY_SOURCE_ARCHIVE).exists());
     assert_eq!(service.hits.load(std::sync::atomic::Ordering::SeqCst), 0);
 
     // A changed cached library is replaced only by the verified direct download.

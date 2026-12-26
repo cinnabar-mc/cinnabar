@@ -46,7 +46,9 @@ pub struct FirstPersonHandMotion {
     /// Sampled Java 1.7 or Bedrock 1.12 Hurt × Bob for the hand; Minimal keeps its bob off the
     /// camera.
     pub legacy_effect: Option<Mat4>,
+    /// The view's walk bob, which the camera shares.
     pub bob: ViewEffect,
+    pub bob_scale: f32, // How much of the walk bob the hand shows; the camera keeps all of it.
     pub hurt: Mat4,
     /// Airborne tilt between the bob and the sway; it never turns the world camera.
     pub fall_pitch_radians: f32,
@@ -67,6 +69,7 @@ impl Default for FirstPersonHandMotion {
         Self {
             legacy_effect: None,
             bob: ViewEffect::NONE,
+            bob_scale: 1.0,
             hurt: Mat4::IDENTITY,
             fall_pitch_radians: 0.0,
             sway_pitch_radians: 0.0,
@@ -240,8 +243,10 @@ pub fn advance_presentation_state(
     let alpha = physics.map_or(1.0, |physics| physics.tick_alpha());
     let simulated = physics.and_then(|physics| physics.state()).is_some();
     let hand_bobs = settings.feel().view_bobbing.hand_enabled();
+    let scales = settings.hand_motion();
+    hand.bob_scale = scales.bob;
     hand.fall_pitch_radians = if hand_bobs {
-        java.fall_pitch(alpha)
+        java.fall_pitch(alpha) * scales.bob
     } else {
         0.0
     };
@@ -251,11 +256,12 @@ pub fn advance_presentation_state(
     } else {
         hand.sway_spring = HandSwaySpring::default();
     }
-    (hand.sway_pitch_radians, hand.sway_yaw_radians) = if simulated && java_mode {
+    let (pitch, yaw) = if simulated && java_mode {
         java.sway(alpha, look)
     } else {
         hand.sway_spring.radians()
     };
+    (hand.sway_pitch_radians, hand.sway_yaw_radians) = (pitch * scales.sway, yaw * scales.sway);
     if !modern {
         // The actor damage pass samples the Java 1.7 and Bedrock 1.12 bob and hurt.
         hand.bob = ViewEffect::NONE;
@@ -319,7 +325,6 @@ pub fn update_screen_overlays(
 
     let mut active = [false; 4];
     let mut sky_hidden = false;
-    let mut freezing = 0.0;
     let mut pumpkin = false;
     let mut confusion_duration = None;
     if let Some(ui) = ui {
@@ -345,11 +350,10 @@ pub fn update_screen_overlays(
                 _ => {}
             }
         }
-        freezing = hud.freezing_strength();
         let helmet = ui.local_armor(player_runtime).helmet;
         pumpkin = stream
             .filter(|_| !helmet.is_empty())
-            .and_then(|stream| stream.authority().canonical_item_stack(&helmet)?.identifier)
+            .and_then(|stream| stream.authority().stack_identifier(&helmet))
             .is_some_and(|identifier| &*identifier == CARVED_PUMPKIN_IDENTIFIER);
     }
     let step = if dt.is_finite() && dt > 0.0 {
@@ -376,7 +380,6 @@ pub fn update_screen_overlays(
         carved_pumpkin_worn: pumpkin,
         on_fire: facts.on_fire,
         spyglass_scoping: fov_inputs.spyglass_scoping,
-        freezing_strength: freezing,
         portal_progress: portal.value(),
         confusion_active: active[0],
         server_fade: server.fade_overlay(),
@@ -393,6 +396,12 @@ fn effect_hides_sky(
         && effect.visible_at_tick(now_tick)
 }
 
+/// The player camera's pose and projection as [`apply_camera_presentation`] composes them.
+pub type PresentedCamera = (
+    super::PlacedCamera,
+    Option<&'static mut bevy::prelude::Projection>,
+);
+
 /// Composes camera motion while portal distortion stays in the projection.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_camera_presentation(
@@ -405,13 +414,13 @@ pub fn apply_camera_presentation(
     client_world: Option<crate::observations::WorldObservation<'_>>,
     collisions: Option<&dyn crate::observations::CollisionLookup>,
     mut server: ResMut<ServerCameraView>,
-    mut cameras: Query<(&mut Transform, Option<&mut bevy::prelude::Projection>), With<FlyCamera>>,
+    mut cameras: Query<PresentedCamera, With<FlyCamera>>,
 ) {
-    let Ok((mut transform, projection)) = cameras.single_mut() else {
+    let Ok((mut camera, projection)) = cameras.single_mut() else {
         return;
     };
     let dt = time.delta_secs();
-    let base = *transform;
+    let base = camera.aimed_pose();
     let stream = client_world
         .as_ref()
         .and_then(|world| world.stream.as_ref());
@@ -448,6 +457,10 @@ pub fn apply_camera_presentation(
 
     let override_pose = server.pose_override(&context);
     let mut pose = override_pose.unwrap_or(base);
+    let base_remainder = match override_pose {
+        Some(_) => Vec3::ZERO,
+        None => camera.remainder.at(base.translation),
+    };
     if let (Some(stream), Some(collisions)) = (stream, collisions) {
         let world = sim::PaletteWorld::new(
             stream.collision_store(),
@@ -458,12 +471,19 @@ pub fn apply_camera_presentation(
         pose = server.collision_safe_pose(&context, pose, &world);
     }
     let mut changed = override_pose.is_some();
+    // Whatever turns the aim below turns the drawn look alike.
+    let mut drawn = match override_pose {
+        Some(_) => pose,
+        None => *camera.transform,
+    };
 
     if override_pose.is_none()
         && let Some(rig) = settings.rig()
         && rig.roll_radians != 0.0
     {
-        pose.rotation = (pose.rotation * Quat::from_rotation_z(rig.roll_radians)).normalize();
+        for look in [&mut pose.rotation, &mut drawn.rotation] {
+            *look = (*look * Quat::from_rotation_z(rig.roll_radians)).normalize();
+        }
         changed = true;
     }
 
@@ -484,16 +504,19 @@ pub fn apply_camera_presentation(
         }
     }
 
+    let mut exact = pose.translation.as_dvec3() + base_remainder.as_dvec3();
     let shake = server.shake_offset();
     if settings.feel().camera_shake
         && (shake.translation != Vec3::ZERO || shake.rotation_radians.is_some())
     {
+        exact += shake.translation.as_dvec3();
         shake.apply(&mut pose);
+        shake.apply(&mut drawn);
         changed = true;
     }
 
     if changed && pose.translation.is_finite() && pose.rotation.is_finite() {
-        *transform = pose;
+        camera.place(pose, exact, drawn.rotation);
     }
 }
 
@@ -549,7 +572,7 @@ mod tests {
         view: Res<LocalViewPose>,
         clock: Res<crate::environment::WorldClock>,
         server: ResMut<ServerCameraView>,
-        cameras: Query<(&mut Transform, Option<&mut bevy::prelude::Projection>), With<FlyCamera>>,
+        cameras: Query<PresentedCamera, With<FlyCamera>>,
     ) {
         apply_camera_presentation(
             time,

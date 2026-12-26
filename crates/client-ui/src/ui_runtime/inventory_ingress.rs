@@ -87,7 +87,7 @@ impl UiRuntime {
         player_runtime.inventory.crafting_match()
     }
 
-    /// Crafts the grid's unique recipe once into the cursor.
+    /// Crafts the grid's matching recipe once into the cursor.
     pub fn begin_crafting(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
@@ -95,7 +95,7 @@ impl UiRuntime {
         player_runtime.inventory.begin_crafting()
     }
 
-    /// Crafts the grid's unique recipe once into `sink`.
+    /// Crafts the grid's matching recipe once into `sink`.
     pub fn begin_crafting_into(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
@@ -104,7 +104,7 @@ impl UiRuntime {
         player_runtime.inventory.begin_crafting_into(sink)
     }
 
-    /// Crafts the grid's unique recipe as many times as it fits, shift-click style.
+    /// Crafts the grid's matching recipe as many times as it fits, shift-click style.
     pub fn begin_crafting_all(
         &mut self,
         player_runtime: &mut player_state::PlayerState,

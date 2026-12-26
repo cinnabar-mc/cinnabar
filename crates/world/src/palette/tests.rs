@@ -4,6 +4,42 @@ mod batch_layout;
 mod lazy_compaction;
 mod memory;
 
+/// Padding must not shift the first or last slot of any packed word.
+#[test]
+fn packed_addresses_match_integer_division() {
+    for bits in PACKED_BITS {
+        let per_word = u32::BITS as usize / usize::from(bits);
+        assert_eq!(word_count(bits), BLOCKS_PER_SUB_CHUNK.div_ceil(per_word));
+        for linear in 0..BLOCKS_PER_SUB_CHUNK {
+            assert_eq!(
+                packing(bits).locate(linear),
+                (linear / per_word, linear % per_word),
+                "bits={bits} cell={linear}"
+            );
+        }
+    }
+}
+
+/// Borrowed indices skip word padding and never build an edited layer's canonical cache.
+#[test]
+fn packed_views_require_direct_complete_words() {
+    assert!(PalettedStorage::uniform(0).packed_indices().is_none());
+    for bits in PACKED_BITS {
+        let mask = (1_usize << bits) - 1;
+        let mut layer = packed(bits, vec![0, 1], |i| (i * 37) & mask);
+        let view = layer.packed_indices().unwrap();
+        for i in 0..BLOCKS_PER_SUB_CHUNK {
+            assert_eq!(Some(view.index(i)), layer.palette_index(i));
+        }
+        layer.words = Box::new([]);
+        assert!(layer.packed_indices().is_none());
+    }
+    let mut layer = packed(2, vec![0, 1, 2], |i| i.min(2));
+    assert!(layer.apply_runtime_update(0, 3));
+    assert!(layer.packed_indices().is_none());
+    assert!(layer.edits.unwrap().canonical_words.get().is_none());
+}
+
 /// Column decoding agrees with per-block lookup at every width, including truncated words.
 #[test]
 fn column_indices_match_block_lookup() {

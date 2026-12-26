@@ -114,7 +114,7 @@ mod tests {
         let session = PanelUiOwner::PacketSession(1);
         let frame = PanelUiOwner::Environment(0);
         let mut presentation =
-            UiPresentationResource(client_ui::test_support::mini_engine_presentation());
+            UiPresentationResource(Box::new(client_ui::test_support::mini_engine_presentation()));
         for current in [session, frame] {
             presentation
                 .mod_ui_mut()

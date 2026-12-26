@@ -533,17 +533,6 @@ fn summary_submission_wakes_background_waiters() {
     });
 }
 
-/// A core cap only ever shrinks the pools; malformed or zero caps keep the machine's count.
-#[test]
-fn core_cap_shrinks_pools_and_ignores_invalid_values() {
-    assert_eq!(capped_cores(12, None), 12);
-    assert_eq!(capped_cores(12, Some("2")), 2);
-    assert_eq!(capped_cores(12, Some(" 4 ")), 4);
-    assert_eq!(capped_cores(4, Some("16")), 4);
-    assert_eq!(capped_cores(12, Some("0")), 12);
-    assert_eq!(capped_cores(12, Some("two")), 12);
-}
-
 /// Idle release uses supplied observations and leaves previously returned geometry intact.
 #[test]
 fn cooperative_worker_reuses_mesh_scratch_until_the_idle_interval_expires() {

@@ -8,9 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 )
 
@@ -33,16 +35,12 @@ func requireNetherNetServerOnline(t *testing.T, address string) {
 	}
 }
 
-// A server without RakNet answers with the status of its NetherNet signaling endpoint.
 func TestNetherNetServersReadOnline(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(serveNetherNetStatus))
 	defer server.Close()
 	address := server.Listener.Addr().String()
 	requireNetherNetServerOnline(t, address)
 	requireNetherNetServerOnline(t, bridgecontract.NetherNetTargetPrefix+bridgecontract.NetherNetSignalingHTTP+"/"+address)
-	if result := PingServers(t.Context(), []string{bridgecontract.RakNetTargetPrefix + address})[0]; result.Online {
-		t.Fatalf("explicit RakNet target answered over NetherNet: %+v", result)
-	}
 }
 
 // tlsStallListener never answers TLS clients, like a firewall that drops HTTPS.
@@ -105,25 +103,25 @@ func TestRoundTripIsTheFastestSuccessfulConnect(t *testing.T) {
 	}
 }
 
-// A malformed pong reads offline instead of as a zero-player server.
-func TestPongsParseThroughTheLibraryAndFailuresReadOffline(t *testing.T) {
-	ping := func(_ context.Context, address string) ([]byte, time.Duration, error) {
+// A failed ping reads offline, and counts below zero read as none.
+func TestStatusesFillRowsAndFailuresReadOffline(t *testing.T) {
+	ping := func(_ context.Context, address string) (endpoint.Status, time.Duration, error) {
 		switch address {
 		case "a.test:19132":
-			return []byte("MCPE;A Server;900;1.26.30;12;100;123;sub;Survival;1;19132;19133;"), 0, nil
+			return endpoint.Status{ServerName: " A; Server ", PlayerCount: 12, MaxPlayerCount: 100}, 40 * time.Millisecond, nil
 		case "b.test:19133":
-			return []byte("MCPE;short"), 0, nil
-		case "d.test:19132":
-			return []byte("MCPE;D;900;1.26.30;many;100;123;sub;Survival;"), 0, nil
+			return endpoint.Status{ServerName: "B", PlayerCount: -1, MaxPlayerCount: -1}, 0, nil
 		}
-		return nil, 0, errors.New("timeout")
+		return endpoint.Status{ServerName: "unreachable"}, time.Second, errors.New("timeout")
 	}
-	results := pingWith(context.Background(), []string{"a.test", "b.test:19133", "c.test:1", "d.test"}, ping)
-	if !results[0].Online || results[0].Players != 12 || results[0].MaxPlayers != 100 || results[0].MOTD != "A Server" {
-		t.Fatalf("a = %+v", results[0])
+	got := pingWith(context.Background(), []string{"a.test", "b.test:19133", "c.test:1"}, ping)
+	want := []PingResult{
+		{Address: "a.test", Online: true, Players: 12, MaxPlayers: 100, PingMillis: 40, MOTD: "A; Server"},
+		{Address: "b.test:19133", Online: true, MOTD: "B"},
+		{Address: "c.test:1"},
 	}
-	if results[1].Online || results[2].Online || results[2].Address != "c.test:1" || results[3].Online || results[3].PingMillis != 0 {
-		t.Fatalf("b/c/d = %+v %+v %+v", results[1], results[2], results[3])
+	if !slices.Equal(got, want) {
+		t.Fatalf("results = %+v, want %+v", got, want)
 	}
 }
 

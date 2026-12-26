@@ -90,7 +90,7 @@ impl GpuCullQueue<'_, '_> {
         &mut self,
         draw_mode: ChunkDrawMode,
         probing: bool,
-        candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView, bool)>,
+        candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView)>,
     ) -> Option<Entity> {
         if let Some(frame) = self.frame.as_deref_mut() {
             frame.view = None;
@@ -139,7 +139,7 @@ impl GpuCullQueue<'_, '_> {
         &mut self,
         draw_mode: ChunkDrawMode,
         probing: bool,
-        candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView, bool)>,
+        candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView)>,
     ) -> Option<Entity> {
         self.direct.as_deref_mut()?.clear();
         let supported = self

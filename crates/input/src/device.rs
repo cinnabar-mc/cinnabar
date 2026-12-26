@@ -174,10 +174,12 @@ impl Default for TouchControlLayout {
 /// change counter and retains its last value while that source is unchanged.
 /// A new or changed source must advance strictly past the global watermark;
 /// an unchanged source may retain an older stamp.
-/// Equal stamps retain the current input mode; if it is absent, ties resolve
+/// Without a detected mode, equal stamps retain the current mode or fall back
 /// in `KeyboardMouse`, `GamePad`, then `Touch` order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceFrame {
+    /// Set when the platform already selected a device before hit-testing this frame.
+    pub detected_mode: Option<crate::InputMode>,
     /// Present when a backend supplies ordered desktop events; held state stays in the sample.
     pub desktop_events: Option<crate::DesktopEvents>,
     pub keyboard_mouse: Option<KeyboardMouseFrame>,

@@ -135,7 +135,6 @@ fn modeled_items_retain_their_separate_raw_atlas_source() {
             .unwrap();
     let raw = catalog
         .sources()
-        .unwrap()
         .iter()
         .find(|source| source.path.as_ref() == "textures/items/flat.png")
         .map(|source| &catalog.sprites()[source.sprite as usize])

@@ -8,7 +8,11 @@ const NORTH: f32 = 0.0;
 const SOUTH: f32 = 16.0;
 
 fn full_cube(uv: Value) -> Cube {
-    parse_cube(&json!({ "origin": [-8, 0, -8], "size": [16, 16, 16], "uv": uv })).unwrap()
+    parse_cube(
+        &json!({ "origin": [-8, 0, -8], "size": [16, 16, 16], "uv": uv }),
+        &Default::default(),
+    )
+    .unwrap()
 }
 
 fn face(cube: &Cube, index: usize) -> FaceQuad {
@@ -65,11 +69,53 @@ fn half_turned_per_face_top_starts_at_the_opposite_corner() {
     );
 }
 
+/// Opposite turns and a flipped V span put the same texel at each X/Z corner.
+#[test]
+fn block_face_quarter_turns_preserve_signed_uv_rectangles() {
+    let source = br#"{
+        "format_version": "1.21.0",
+        "minecraft:geometry": [{
+            "description": {"identifier": "geometry.panel", "texture_width": 16, "texture_height": 16},
+            "bones": [{"name": "panel", "cubes": [{
+                "origin": [-8, 0, -8], "size": [16, 4, 16],
+                "uv": {
+                    "up":    {"uv": [4, 8],  "uv_size": [2, 3],  "uv_rotation": 270},
+                    "down":  {"uv": [4, 11], "uv_size": [2, -3], "uv_rotation": 90},
+                    "south": {"uv": [4, 8],  "uv_size": [2, 3],  "uv_rotation": 90}
+                }
+            }]}]
+        }]
+    }"#;
+    let models = super::parse_geometry_file(source);
+    let cube = &models[0].1.cubes[0];
+    let expected = [[6.0, 8.0], [4.0, 8.0], [4.0, 11.0], [6.0, 11.0]];
+    assert_eq!(corners(&face(cube, 3)), expected);
+    assert_eq!(corners(&face(cube, 2)), expected);
+    assert_eq!(
+        face(cube, 5).uvs,
+        [[6.0, 11.0], [6.0, 8.0], [4.0, 8.0], [4.0, 11.0]],
+    );
+}
+
+#[test]
+fn unsupported_face_rotations_leave_the_mapping_unchanged() {
+    let plain = full_cube(json!({"south": {"uv": [1, 2], "uv_size": [4, 3]}}));
+    for rotation in [json!(45), json!(90.0), json!(90.5), json!("270")] {
+        let cube = full_cube(json!({
+            "south": {"uv": [1, 2], "uv_size": [4, 3], "uv_rotation": rotation}
+        }));
+        assert_eq!(face(&cube, 5).uvs, face(&plain, 5).uvs);
+    }
+}
+
 #[test]
 fn box_layout_maps_top_and_bottom_from_the_cross() {
-    let cube = parse_cube(&json!({
-        "origin": [-8, 0, -8], "size": [16, 2, 16], "uv": [10, 20],
-    }))
+    let cube = parse_cube(
+        &json!({
+            "origin": [-8, 0, -8], "size": [16, 2, 16], "uv": [10, 20],
+        }),
+        &Default::default(),
+    )
     .unwrap();
     assert_eq!(
         corners(&face(&cube, 3)),
@@ -127,7 +173,7 @@ fn builtin_cross_is_two_diagonal_planes_using_the_whole_texture() {
         .iter()
         .zip([[[inset, far], [far, inset]], [[inset, inset], [far, far]]])
     {
-        assert_eq!((cube.bone.as_str(), cube.per_face_uv), ("cube", true));
+        assert_eq!((cube.bone.as_ref(), cube.per_face_uv), ("cube", true));
         let [(pivot, angles)] = cube.rotations[..] else {
             panic!("cross planes turn once each");
         };

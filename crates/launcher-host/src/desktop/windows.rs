@@ -15,8 +15,9 @@ use windows_sys::Win32::{
     },
     UI::{
         Controls::Dialogs::{
-            CommDlgExtendedError, GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER,
-            OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+            CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT,
+            OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
+            OFN_PATHMUSTEXIST, OPENFILENAMEW,
         },
         Shell::ShellExecuteW,
         WindowsAndMessaging::{
@@ -79,6 +80,44 @@ pub fn physical_memory() -> Option<u64> {
     (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.ullTotalPhys)
 }
 
+/// Shows the Save dialog; `Ok(None)` on cancel, `Err` with the dialog error code on failure.
+/// `filter` has the same double-NUL-terminated format as `pick_file`. A name typed without an
+/// extension is returned without one.
+pub fn pick_save_file(
+    title: &str,
+    default_name: &str,
+    filter: &str,
+) -> Result<Option<PathBuf>, u32> {
+    let filter = super::windows_filter::encode(filter).map_err(|()| ERROR_INVALID_PARAMETER)?;
+    let _apartment = ComApartment::enter();
+    let title = wide(title);
+    let mut file = vec![0u16; PATH_CAPACITY];
+    let def_units = wide(default_name);
+    let copy_len = def_units.len().min(file.len() - 1);
+    file[..copy_len].copy_from_slice(&def_units[..copy_len]);
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        lpstrFilter: filter.as_ref().map_or(ptr::null(), |units| units.as_ptr()),
+        nFilterIndex: 1,
+        lpstrFile: file.as_mut_ptr(),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: title.as_ptr(),
+        // Only three characters of a default extension are appended, cutting `mcworld` short.
+        lpstrDefExt: ptr::null(),
+        Flags: OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT,
+        ..Default::default()
+    };
+    // SAFETY: every pointer in `dialog` refers to a live, NUL-terminated buffer owned above.
+    if unsafe { GetSaveFileNameW(&mut dialog) } != 0 {
+        return Ok(Some(saved_path(&file)));
+    }
+    // SAFETY: reads the calling thread's last common-dialog error.
+    match unsafe { CommDlgExtendedError() } {
+        0 => Ok(None),
+        code => Err(code),
+    }
+}
+
 /// Shows the Open dialog; `Ok(None)` on cancel, `Err` with the dialog error code on failure.
 /// `filter` is a double-NUL-terminated list of `name\0patterns\0` pairs.
 /// Empty input disables filtering; malformed pairs return `ERROR_INVALID_PARAMETER`.
@@ -127,6 +166,13 @@ fn file_chooser(title: &str, filter: &str, multiple: bool) -> Result<Vec<PathBuf
         0 => Ok(Vec::new()),
         code => Err(code),
     }
+}
+
+/// Reads the one path a Save dialog wrote. It ends at the first NUL; a longer default name may
+/// remain after it.
+fn saved_path(buffer: &[u16]) -> PathBuf {
+    let path = buffer.split(|&unit| unit == 0).next().unwrap_or_default();
+    PathBuf::from(OsString::from_wide(path))
 }
 
 /// Reads an Explorer-style result: one full path, or a directory followed by file names.
@@ -231,6 +277,20 @@ impl Drop for ComApartment {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chosen path shorter than the default name leaves that name's tail in the buffer.
+    #[test]
+    fn a_saved_path_ends_at_the_first_nul() {
+        let buffer = "C:\\W\\a.mcworld\0 Survival World.mcworld\0\0";
+        assert_eq!(
+            saved_path(&buffer.encode_utf16().collect::<Vec<_>>()),
+            PathBuf::from(r"C:\W\a.mcworld")
+        );
+        assert_eq!(
+            saved_path(&"C:\\a".encode_utf16().collect::<Vec<_>>()),
+            PathBuf::from(r"C:\a")
+        );
+    }
 
     #[test]
     fn single_selection_is_already_a_full_path() {

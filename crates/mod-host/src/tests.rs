@@ -43,9 +43,12 @@ mod collection_reveal;
 use super::*;
 mod drawing_policy;
 mod embedded_assets;
+mod files;
+mod fog;
 mod fuel_recovery;
 mod fullbright;
 mod gameplay;
+mod gui_scale;
 mod handlers;
 mod hud_surface;
 mod item_use;
@@ -59,6 +62,18 @@ mod server_policy;
 mod terrain;
 mod touch;
 mod world;
+
+/// Derives interface identities from the WIT package instead of repeating its version.
+pub(crate) fn interface(name: &str) -> String {
+    let package = include_str!("../../mod-api/wit/extension.wit")
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("package ")
+        .trim_end_matches(';');
+    let (package, version) = package.split_once('@').unwrap();
+    format!("{package}/{name}@{version}")
+}
 
 /// Builds a tiny component with the same canonical imports as the guest SDK.
 pub(crate) fn fixture(frame: &str, text: &str) -> String {

@@ -457,8 +457,10 @@ fn riptide_eye_replay_preserves_a_collision_pause() {
         &Unloaded,
     );
     assert!(frame.blocked.is_some());
-    assert!(frame.samples.is_empty());
-    let held = physics.clone();
+    assert_eq!(frame.samples.len(), 1);
+    // The waiting tick retained the live eye, which a replay rebuilds like any other tick's.
+    let mut held = physics.clone();
+    held.replay_retained_from(facing, &world).unwrap();
     for tick in [facing, physics.state().unwrap().tick, facing] {
         physics.replay_retained_from(tick, &world).unwrap();
         assert_camera(&physics, &held);

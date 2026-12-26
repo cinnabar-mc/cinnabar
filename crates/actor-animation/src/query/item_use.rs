@@ -1,14 +1,32 @@
 use super::*;
 
+/// Scale of the use-duration queries: 20 per tick, so one second reads 400.
+const DURATION_PER_TICK: f32 = simulation_clock::TICKS_PER_SECOND as f32;
+
 /// Returns the active main-hand counter in ticks, including attachable use state.
 pub(super) fn remaining_ticks(evaluator: &QueryInputs<'_>) -> f32 {
-    let duration = evaluator
+    let duration = max_ticks(evaluator);
+    elapsed_ticks(evaluator).map_or(0, |elapsed| duration.saturating_sub(elapsed)) as f32
+}
+
+fn max_ticks(evaluator: &QueryInputs<'_>) -> u32 {
+    evaluator
         .context
         .attachable
         .map_or(evaluator.context.main_hand_max_use_ticks, |attachable| {
             attachable.max_use_ticks
-        });
-    elapsed_ticks(evaluator).map_or(0, |elapsed| duration.saturating_sub(elapsed)) as f32
+        })
+}
+
+/// The main-hand item's longest use, scaled by [`DURATION_PER_TICK`].
+pub(super) fn max_duration(evaluator: &QueryInputs<'_>) -> f32 {
+    max_ticks(evaluator) as f32 * DURATION_PER_TICK
+}
+
+/// The main-hand item's use so far, scaled by [`DURATION_PER_TICK`]; zero while it is idle.
+pub(super) fn elapsed_duration(evaluator: &QueryInputs<'_>) -> f32 {
+    elapsed_ticks(evaluator).map_or(0, |elapsed| elapsed.min(max_ticks(evaluator))) as f32
+        * DURATION_PER_TICK
 }
 
 /// Reads the caller-owned use clock and distinguishes inactive use from its first tick.
@@ -70,7 +88,7 @@ pub(super) fn remaining(evaluator: &QueryInputs<'_>, arguments: &[MolangValue]) 
     } else if arguments.is_empty() {
         ACTOR_TICK_DURATION.as_secs_f32()
     } else {
-        ACTOR_TICK_DURATION.as_secs_f32().recip()
+        DURATION_PER_TICK
     };
     if duration == 0 {
         return 0.0;

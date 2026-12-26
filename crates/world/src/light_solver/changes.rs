@@ -8,10 +8,10 @@ use crate::LightChannel;
 
 use super::{
     scratch::LightSolverScratch,
-    solve::{NEIGHBOURS, enqueue_counted},
     types::{
         BlockPos, DimensionLightProfile, LightBlockAccess, LightBounds, LightReadAccess,
-        LightSolveError, SolverLimits, light_axis_len, light_channel_index, light_dense_index,
+        LightSolveError, NEIGHBOURS, SolverLimits, enqueue_counted, light_axis_len,
+        light_channel_index, light_dense_index,
     },
 };
 

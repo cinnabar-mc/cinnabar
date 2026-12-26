@@ -62,7 +62,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     upload_queue: TerrainUploadQueue,
     retirement_fence: Res<TransparentRetirementFence>,
     mut fairness: ResMut<GpuUpdateFairness>,
-    mut writes: Local<ArenaWrites>,
+    (mut writes, mut partition): (
+        Local<ArenaWrites>,
+        Local<super::model_layout::ModelPartition>,
+    ),
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let budget = &*limits.budget;
@@ -599,7 +602,8 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             plan.liquid_lighting_start,
         )
         .expect("aligned arena layout and bounded biome offset produce a valid origin record");
-        writes.collect_chunk(instance, &plan, metadata_index, biome_words, origin);
+        let (draws, model_layout) = partition.prepare(instance, texture_assets.assets());
+        writes.collect_chunk(instance, draws, &plan, metadata_index, biome_words, origin);
         // Ice and other transparent models interleave with the water's own face order.
         let order_independent_liquid = instance.has_transparent_liquid
             && transparent_model_draw_range.is_none()
@@ -618,6 +622,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             generation: instance.generation,
             tint_identity: instance.tint_identity,
             quad_range,
+            model_layout,
             cube_layout: instance
                 .cube_layout
                 .checked(&instance.cube_quads, texture_assets.assets().materials()),
@@ -635,7 +640,11 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             metadata_index,
         };
         commands.entity(entity).insert(gpu.clone());
-        arena.tint_cache.queue_bake(entity, &gpu.quad_range);
+        arena.tint_cache.queue_bake(
+            entity,
+            gpu.cube_lighting_range.is_some(),
+            gpu.model_draw_range.is_some(),
+        );
         if let Some(coverage) = coverage.as_deref_mut() {
             // A reused entity may leave another column.
             if let Some(old) = &old {

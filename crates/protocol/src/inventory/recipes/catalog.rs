@@ -130,10 +130,11 @@ impl RecipeCatalog {
     /// Resolves one exact eligible name. Cross-tag ambiguity remains unsupported.
     pub fn resolve_unlock_identifier(&self, name: &str) -> Option<RecipeIdentityHandle> {
         let identities = &self.storage.as_ref()?.identities;
-        let start = identities.partition_point(|entry| entry.identity().identifier() < name);
+        let name = name.as_bytes();
+        let start = identities.partition_point(|entry| entry.identity().id_bytes() < name);
         let mut matches = identities[start..]
             .iter()
-            .take_while(|entry| entry.identity().identifier() == name)
+            .take_while(|entry| entry.identity().id_bytes() == name)
             .filter(|entry| entry.identity().accepts_unlocks());
         let first = matches.next()?;
         matches.next().is_none().then(|| first.clone())
@@ -160,18 +161,6 @@ impl RecipeCatalog {
             .iter()
             .flat_map(|storage| &storage.entries)
             .filter_map(|entry| entry.handle.as_ref())
-    }
-    pub(super) fn observation_entries(&self) -> impl Iterator<Item = (u32, &super::model::Recipe)> {
-        self.storage
-            .iter()
-            .flat_map(|storage| &storage.entries)
-            .filter_map(|entry| {
-                entry
-                    .handle
-                    .as_ref()
-                    .map(|handle| (entry.id, handle.recipe()))
-                    .filter(|(_, recipe)| recipe.is_personal_named())
-            })
     }
     /// Every accepted FIFO update advances authority, including unavailable-only
     /// replacements. A policy refusal retires the complete previous catalog.

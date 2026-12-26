@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use json_ui::{
-    BindState, ControlLibrary, ControlRef, DataSource, Factory, ResolvedControl, bind,
-    bind_stateful,
+    BindState, CollectionItem, ControlLibrary, ControlRef, DataSource, Factory, ResolvedControl,
+    bind, bind_stateful,
 };
 use serde_json::{Value, json};
 
@@ -127,6 +127,60 @@ fn nested_capped_factories_share_one_node_budget_without_queueing() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// `leaf` under `levels` nested panels.
+fn nested(levels: usize, leaf: ResolvedControl) -> ResolvedControl {
+    (0..levels).fold(leaf, |child, _| ResolvedControl {
+        children: vec![child],
+        ..panel()
+    })
+}
+
+fn depth(control: &ResolvedControl) -> usize {
+    1 + control.children.iter().map(depth).max().unwrap_or(0)
+}
+
+// A server pack's nested dropdown form once overflowed the main thread's 1 MiB stack on Windows.
+#[test]
+fn a_deeply_nested_dropdown_form_binds_on_a_1_mib_stack() {
+    const LEVELS: usize = 20;
+    let list = |collection: &str, factory| {
+        control(
+            "stack_panel",
+            json!({ "collection_name": collection }),
+            Some(factory),
+        )
+    };
+    let form = list(
+        "custom_form",
+        Factory {
+            control_ids: [("dropdown".to_owned(), ControlRef::new("a", "dropdown"))].into(),
+            ..Default::default()
+        },
+    );
+    let options = list(
+        "custom_dropdown",
+        Factory {
+            control_name: Some(ControlRef::new("a", "option")),
+            ..Default::default()
+        },
+    );
+    let library = Library::new([
+        ("a.dropdown".to_owned(), nested(LEVELS, options)),
+        ("a.option".to_owned(), nested(LEVELS, panel())),
+    ]);
+    let mut data = DataSource::default();
+    data.set_collection("custom_form", vec![CollectionItem::new("dropdown")]);
+    data.set_collection("custom_dropdown", vec![CollectionItem::default(); 2]);
+    let bound = std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(move || bind(&form, &data, &library))
+        .unwrap()
+        .join()
+        .unwrap();
+    // The form, the dropdown's panels and option list, then an option's panels and leaf.
+    assert_eq!(depth(&bound), 1 + 2 * (LEVELS + 1));
 }
 
 #[test]

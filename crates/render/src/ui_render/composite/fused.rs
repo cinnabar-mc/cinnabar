@@ -1,6 +1,5 @@
 //! The final UI composite reading the scene's two samples instead of its resolved texture, so
-//! the frame needs no separate resolve pass. Exact by construction: the samples resolve through
-//! the device's own tabulated resolve ([`crate::scene_target::resolve_lut`]).
+//! the frame needs no separate resolve pass. Mixed samples use the device's tabulated resolve.
 
 use super::*;
 #[cfg(test)]
@@ -41,7 +40,13 @@ impl Default for FusedComposite {
         Self {
             layout: BindGroupLayoutDescriptor::new(
                 "fused UI composite layout",
-                &[texture(0, false), texture(3, true), texture(4, false)],
+                &[
+                    texture(0, false),
+                    texture(3, true),
+                    texture(4, false),
+                    TILE_LAYOUT,
+                    texture(6, true),
+                ],
             ),
             pipelines: Mutex::default(),
             bindings: Mutex::default(),
@@ -65,7 +70,7 @@ impl FusedComposite {
                 let mut descriptor = composite_pipeline_descriptor(self.layout.clone());
                 descriptor.label = Some("fused gamma-space UI composite".into());
                 let fragment = descriptor.fragment.as_mut().unwrap();
-                fragment.entry_point = Some("fused_composite_fragment".into());
+                fragment.entry_point = Some("tiled_fused_composite_fragment".into());
                 fragment.targets[0].as_mut().unwrap().format = format;
                 cache.queue_render_pipeline(descriptor)
             });
@@ -79,7 +84,12 @@ impl FusedComposite {
         context: &'c mut RenderContext,
         world: &World,
         view: Entity,
-        (layer, samples, table): (&UiLayerTexture, &TextureView, &TextureView),
+        (layer, samples, linear, table): (
+            &UiLayerTexture,
+            &TextureView,
+            &TextureView,
+            &TextureView,
+        ),
         destination: RenderPassColorAttachment<'_>,
         pipeline: &'c RenderPipeline,
     ) -> TrackedRenderPass<'c> {
@@ -91,10 +101,17 @@ impl FusedComposite {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let targets = [layer.view.id(), samples.id()];
             let create = || {
+                let layer_bindings = layer.bindings.lock().expect("UI composite bindings lock");
                 context.render_device().create_bind_group(
                     Some("fused UI composite bindings"),
                     &cache.get_bind_group_layout(&self.layout),
-                    &BindGroupEntries::with_indices(((0, &layer.view), (3, samples), (4, table))),
+                    &BindGroupEntries::with_indices((
+                        (0, &layer.view),
+                        (3, samples),
+                        (4, table),
+                        (TILE_BINDING, layer_bindings.tiles().as_entire_binding()),
+                        (6, linear),
+                    )),
                 )
             };
             let binding = bindings.entry(view).or_insert_with(|| FusedBinding {

@@ -41,6 +41,7 @@ fn a_label_a_pack_font_cannot_draw_moves_to_the_default_font() {
         scale: 1.0,
         line_padding: 0.0,
         hide_hyphen: false,
+        caret_line: false,
     };
     let width = |text: &str, face: &str| {
         json_ui::TextMeasure::named_label(&measure, text, face, None, None, shape)[0]

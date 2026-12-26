@@ -182,6 +182,7 @@ impl PlayerInventoryLedger {
     }
 
     /// Restores client-authority views after unsent work is discarded; server owners stay sparse.
+    /// Cells the server restated since keep its value.
     pub(in crate::inventory_ledger) fn restore_local_prediction_owners(&mut self) {
         if self.authority != Some(protocol::InventoryAuthority::Client) {
             return;
@@ -194,7 +195,7 @@ impl PlayerInventoryLedger {
             .filter(|request| request.mining.is_none())
             .flat_map(|request| request.predicted.iter_mut().rev())
         {
-            prediction.active = !owned.contains(&prediction.cell);
+            prediction.active = prediction.current && !owned.contains(&prediction.cell);
             if prediction.active {
                 owned.push(prediction.cell);
             }

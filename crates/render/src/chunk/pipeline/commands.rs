@@ -217,7 +217,6 @@ pub(in crate::chunk) type DrawChunkCommands = crate::gpu_timing::GpuDrawSpan<
         crate::chunk::gpu_cull::SkipOccludedTerrain,
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawPackedChunk,
     ),
 >;
@@ -226,7 +225,6 @@ pub(in crate::chunk) type DrawChunkIndirectCommands = crate::gpu_timing::GpuDraw
     (
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawPackedChunksIndirect,
     ),
 >;
@@ -236,7 +234,6 @@ pub(in crate::chunk) type DrawModelCommands = crate::gpu_timing::GpuDrawSpan<
         crate::chunk::gpu_cull::SkipOccludedTerrain,
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawPackedModel,
     ),
 >;
@@ -245,7 +242,6 @@ pub(in crate::chunk) type DrawModelIndirectCommands = crate::gpu_timing::GpuDraw
     (
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawPackedModelsIndirect,
     ),
 >;
@@ -254,7 +250,6 @@ pub(in crate::chunk) type DrawTransparentModelCommands = crate::gpu_timing::GpuD
     (
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawPackedTransparentModel,
     ),
 >;
@@ -264,7 +259,6 @@ pub(in crate::chunk) type DrawDepthLiquidCommands = crate::gpu_timing::GpuDrawSp
         crate::chunk::gpu_cull::SkipOccludedTerrain,
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawDepthLiquid,
     ),
 >;
@@ -273,7 +267,6 @@ pub(in crate::chunk) type DrawDepthLiquidIndirectCommands = crate::gpu_timing::G
     (
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawDepthLiquidsIndirect,
     ),
 >;
@@ -282,7 +275,6 @@ pub(in crate::chunk) type DrawTransparentLiquidCommands = crate::gpu_timing::Gpu
     (
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawTransparentLiquid,
     ),
 >;
@@ -291,7 +283,6 @@ pub(in crate::chunk) type DrawTransparentLiquidDirectCommands = crate::gpu_timin
     (
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawTransparentLiquidDirect,
     ),
 >;
@@ -300,7 +291,6 @@ pub(in crate::chunk) type DrawTransparentLiquidIndirectCommands = crate::gpu_tim
     (
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawTransparentLiquidIndirect,
     ),
 >;

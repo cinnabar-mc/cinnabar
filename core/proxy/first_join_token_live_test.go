@@ -19,7 +19,7 @@ import (
 
 var errTokenProfileBoundary = errors.New("token profile reached the transport boundary")
 
-type tokenProfileNetwork struct{ minecraft.RakNet }
+type tokenProfileNetwork struct{ minecraft.Network }
 
 func (tokenProfileNetwork) DialContext(context.Context, string) (net.Conn, error) {
 	return nil, errTokenProfileBoundary

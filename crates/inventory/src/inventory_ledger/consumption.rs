@@ -104,7 +104,7 @@ struct ConsumptionPosition {
 
 impl PendingRequest {
     /// Removes consumption from a retained screen result once; local drops already include it.
-    fn transaction_result(&self, prediction: &CellPrediction) -> Option<Held> {
+    pub(super) fn transaction_result(&self, prediction: &CellPrediction) -> Option<Held> {
         let amount = if self.locally_committed() {
             0
         } else {

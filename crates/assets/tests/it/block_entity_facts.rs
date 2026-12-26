@@ -156,32 +156,6 @@ fn block_entity_facts_reject_stale_registry_bindings_and_duplicate_states() {
 }
 
 #[test]
-fn block_entity_facts_preserve_the_pinned_source_inventory_backings() {
-    let source: serde_json::Value =
-        serde_json::from_str(include_str!("../../data/block-entities-v1001.json")).unwrap();
-    let records = records();
-    for entry in source["entries"].as_array().unwrap() {
-        let id = entry["nbt_id"]
-            .as_str()
-            .unwrap_or_else(|| entry["source_key"].as_str().unwrap());
-        for block in entry["backing_blocks"].as_array().unwrap() {
-            let name = block["name"].as_str().unwrap();
-            for record in records.iter().filter(|r| r.name.as_ref() == name) {
-                assert_eq!(
-                    BlockEntityFacts::pinned()
-                        .get(record.sequential_id)
-                        .unwrap()
-                        .entity
-                        .nbt_id,
-                    id,
-                    "{name}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn block_entity_facts_resolve_both_id_modes_without_world_artwork() {
     use sha2::{Digest, Sha256};
     let hash: [u8; 32] = Sha256::digest(assets::pinned_block_registry_bytes()).into();

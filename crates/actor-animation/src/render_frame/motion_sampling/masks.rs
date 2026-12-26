@@ -161,6 +161,7 @@ fn weighted(clip: usize) -> tick::WeightedClip {
         started_tick: 0,
         clock: clock::Basis::Direct,
         time: 0.0,
+        loop_ends: 0.0,
         blend: None,
     }
 }

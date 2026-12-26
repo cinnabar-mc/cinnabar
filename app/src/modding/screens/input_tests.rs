@@ -55,9 +55,9 @@ fn input_app() -> (App, Entity) {
         .init_resource::<render_scene::mod_scene::retained::DrawingFrame>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ));
+        )));
     let window = app
         .world_mut()
         .spawn((
@@ -238,7 +238,7 @@ fn draw_package_view(
             ui::DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    app.insert_resource(UiPresentationResource(presentation));
+    app.insert_resource(UiPresentationResource(Box::new(presentation)));
     true
 }
 

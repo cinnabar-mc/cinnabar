@@ -27,6 +27,7 @@ impl Binder<'_> {
     /// One `grid_item_template` instance per cell the grid holds (columns × rows,
     /// or `maximum_grid_items` when rescaling), then the template itself, kept
     /// for layout to measure. A grid filling its extent holds one per item.
+    #[inline(never)]
     pub(super) fn expand_grid(
         &mut self,
         src: &Src,

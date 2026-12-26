@@ -1,11 +1,10 @@
 //! Per-view render targets of a loaded pack and the bind groups that read them.
 //!
-//! Like Enhanced's persistent post targets, everything here lives as long as the view keeps
-//! its size and pack: colour buffers (main and, when the plan ping-pongs them, alternate
-//! textures with optional mip chains), the geometry depth attachment and the `depthtex*`
-//! copies, the screen `final` draws, custom images, storage buffers, per-program and
-//! per-draw uniform buffers and every pass's bind groups. A resize or pack change replaces
-//! the whole set.
+//! Everything here lives as long as the view keeps its size and pack: colour buffers (main
+//! and, when the plan ping-pongs them, alternate textures with optional mip chains), the
+//! geometry depth attachment and the `depthtex*` copies, the screen `final` draws, custom
+//! images, storage buffers, per-program and per-draw uniform buffers and every pass's bind
+//! groups. A resize or pack change replaces the whole set.
 
 use super::draws::{DrawKind, GeometryDraw};
 use super::loader::PackGpu;

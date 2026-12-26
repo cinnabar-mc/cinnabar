@@ -69,6 +69,38 @@ fn isolation_prepares_each_source_once() {
     assert_eq!(SOURCE_PARSES.get(), expected);
 }
 
+/// Real pack stacks pass 16,384 symbols, in one large file or summed over several.
+#[test]
+fn a_stack_with_more_than_sixteen_thousand_definitions_compiles() {
+    for counts in [vec![20_000], vec![10_000, 10_000]] {
+        let mut files = cyclic_pack();
+        files.pop();
+        for (source, count) in counts.iter().enumerate() {
+            let controllers = (0..*count)
+                .map(|index| {
+                    (
+                        format!("controller.render.fixture_{source}_{index}"),
+                        json!({}),
+                    )
+                })
+                .collect::<serde_json::Map<_, _>>();
+            files.push(file(
+                &format!("render_controllers/{source}.json"),
+                &json!({"format_version":"1.8.0", "render_controllers":controllers}).to_string(),
+            ));
+        }
+        let compiled = compile_entity_pack(files).unwrap().unwrap();
+        assert_eq!(compiled.skipped, EntityPackSkips::default());
+        let admitted = compiled
+            .assets
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.identifier.starts_with("controller.render.fixture_"))
+            .count();
+        assert_eq!(admitted, counts.iter().sum::<usize>());
+    }
+}
+
 #[test]
 fn impossible_aggregate_count_skips_isolation() {
     let per_source = assets::MAX_ENTITY_ASSET_SYMBOLS / 2 + 1;

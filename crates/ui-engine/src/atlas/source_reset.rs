@@ -34,7 +34,6 @@ impl ServerAtlas {
         self.fallbacks.local_reads = Default::default();
         self.decodes = Default::default();
         self.native = Default::default();
-        self.outlines = Default::default();
         self.residency.resident.clear();
         self.residency.pages.clear();
         self.residency.images.clear();

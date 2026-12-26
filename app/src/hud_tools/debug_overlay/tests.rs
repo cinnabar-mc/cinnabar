@@ -132,9 +132,9 @@ fn configured_debug_keys_and_mouse_toggle_once_and_refresh_the_hint() {
         .insert_resource(ClientWorld::default())
         .init_resource::<FatalError>()
         .insert_resource(LocalPlayerFrameCarrier::default())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ));
+        )));
     configure(&mut app);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
@@ -242,9 +242,9 @@ fn f3_toggles_rendered_overlay_and_hidden_frames_leave_presentation_untouched() 
         .insert_resource(ClientWorld::default())
         .init_resource::<FatalError>()
         .insert_resource(LocalPlayerFrameCarrier::default())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ));
+        )));
     configure(&mut app);
     let player = player_state::PlayerState::new(1);
     let runtime = client_ui::ui_runtime::UiRuntime::new(1);
@@ -306,9 +306,9 @@ fn f3_requests_per_pass_gpu_timing_only_for_its_refreshes() {
         .insert_resource(ClientWorld::default())
         .init_resource::<FatalError>()
         .insert_resource(LocalPlayerFrameCarrier::default())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ))
+        )))
         .init_resource::<render::DetailedGpuTiming>();
     // The first clock update only anchors it; later updates carry their duration as delta.
     app.world_mut()
@@ -358,9 +358,9 @@ fn visible_frames_between_diagnostic_ticks_leave_presentation_untouched() {
     world.init_resource::<FatalError>();
     world.insert_resource(LocalPlayerFrameCarrier::default());
     world.insert_resource(DebugOverlayState::default());
-    world.insert_resource(UiPresentationResource(
+    world.insert_resource(UiPresentationResource(Box::new(
         client_ui::test_support::mini_engine_presentation(),
-    ));
+    )));
     let mut system = IntoSystem::into_system(publish_debug_overlay);
     system.initialize(&mut world);
     world
@@ -390,9 +390,9 @@ fn diagnostics_sample_once_per_tick_and_skip_hidden_frames() {
         .insert_resource(ClientWorld::default())
         .init_resource::<FatalError>()
         .insert_resource(LocalPlayerFrameCarrier::default())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ));
+        )));
     configure(&mut app);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
@@ -508,9 +508,9 @@ fn warmed_diagnostic_publication_allocates_nothing_when_values_stay_equal() {
     world.init_resource::<FatalError>();
     world.insert_resource(LocalPlayerFrameCarrier::default());
     world.insert_resource(DebugOverlayState::default());
-    world.insert_resource(UiPresentationResource(
+    world.insert_resource(UiPresentationResource(Box::new(
         client_ui::test_support::mini_engine_presentation(),
-    ));
+    )));
     let mut system = IntoSystem::into_system(publish_debug_overlay);
     system.initialize(&mut world);
     world
@@ -591,9 +591,9 @@ fn covering_screens_skip_expensive_diagnostic_gathers() {
         .insert_resource(LocalPlayerFrameCarrier::default())
         .insert_resource(PlayerRuntime(player_state::PlayerState::new(1)))
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ));
+        )));
     configure(&mut app);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
@@ -655,9 +655,9 @@ fn first_unchanged_diagnostic_tick_allocates_nothing() {
     world.init_resource::<FatalError>();
     world.insert_resource(LocalPlayerFrameCarrier::default());
     world.insert_resource(DebugOverlayState::default());
-    world.insert_resource(UiPresentationResource(
+    world.insert_resource(UiPresentationResource(Box::new(
         client_ui::test_support::mini_engine_presentation(),
-    ));
+    )));
     let mut system = IntoSystem::into_system(publish_debug_overlay);
     system.initialize(&mut world);
     world
@@ -691,9 +691,9 @@ fn ui_frame_counters_wait_for_the_frame_statistics_window() {
     world.init_resource::<FatalError>();
     world.insert_resource(LocalPlayerFrameCarrier::default());
     world.insert_resource(DebugOverlayState::default());
-    world.insert_resource(UiPresentationResource(
+    world.insert_resource(UiPresentationResource(Box::new(
         client_ui::test_support::mini_engine_presentation(),
-    ));
+    )));
     world.insert_resource(UiRenderStatsResource::default());
     let mut system = IntoSystem::into_system(publish_debug_overlay);
     system.initialize(&mut world);
@@ -748,9 +748,9 @@ fn first_eligible_publication_samples_frame_counters() {
     world.insert_resource(PlayerRuntime(player_state::PlayerState::new(1)));
     world.insert_resource(UiRuntimeResource(UiRuntime::new(1)));
     world.insert_resource(UiRenderStatsResource::default());
-    world.insert_resource(UiPresentationResource(
+    world.insert_resource(UiPresentationResource(Box::new(
         client_ui::test_support::mini_engine_presentation(),
-    ));
+    )));
     let mut menu = MenuView::new(true, "Player".into());
     menu.screen = MenuScreen::Pause;
     menu.over_world = true;
@@ -791,9 +791,9 @@ fn changed_diagnostic_rows_warm_both_buffers_before_the_next_unchanged_tick() {
     world.init_resource::<FatalError>();
     world.insert_resource(LocalPlayerFrameCarrier::default());
     world.insert_resource(DebugOverlayState::default());
-    world.insert_resource(UiPresentationResource(
+    world.insert_resource(UiPresentationResource(Box::new(
         client_ui::test_support::mini_engine_presentation(),
-    ));
+    )));
     let mut system = IntoSystem::into_system(publish_debug_overlay);
     system.initialize(&mut world);
     world
@@ -850,9 +850,9 @@ fn touch_menu_and_desktop_binding_toggle_the_same_overlay() {
         .insert_resource(ClientWorld::default())
         .init_resource::<FatalError>()
         .insert_resource(LocalPlayerFrameCarrier::default())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ));
+        )));
     configure(&mut app);
     app.world_mut()
         .resource_mut::<UiPresentationResource>()

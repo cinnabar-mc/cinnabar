@@ -13,4 +13,4 @@ exactly one category label: `new`, `fix`, `performance` or `internal`.
 The release workflow produces the entries from that record; do not add a
 handwritten entry here for each PR.
 
-Current scope and unfinished acceptance belong in [the roadmap](plan.md).
+Current scope and unfinished acceptance belong in [the roadmap](docs/roadmap.md).

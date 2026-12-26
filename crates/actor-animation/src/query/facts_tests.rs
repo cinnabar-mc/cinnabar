@@ -14,6 +14,7 @@ fn read(context: &ActorTickContext, query_id: Q, arguments: &[MolangValue]) -> f
             life_tick: 0,
             finished: (false, false),
             state_time: 0.0,
+            rest_pivots: None,
             bones: &[],
             bone_names: &[],
         },
@@ -48,6 +49,39 @@ fn equipped_tag_queries_use_both_admitted_hands_and_any_pinned_tag() {
         assert_eq!(
             read(&context, Q::EquippedItemAnyTag, &arguments(slot, tag)),
             expected
+        );
+    }
+}
+
+#[test]
+fn equipped_tag_queries_keep_custom_names_scoped_to_their_hand() {
+    let facts = assets::facts::ItemFacts::builtin().unwrap();
+    let context = ActorTickContext {
+        held_item_facts: [
+            *facts.by_identifier("minecraft:iron_sword").unwrap(),
+            Default::default(),
+        ],
+        held_custom_tags: ["example:tool", "example:light"].map(|name| {
+            Some(Arc::new(std::collections::BTreeSet::from([Arc::from(
+                name,
+            )])))
+        }),
+        ..Default::default()
+    };
+    for (slot, tag, expected) in [
+        ("slot.weapon.mainhand", "example:tool", 1.0),
+        ("slot.weapon.mainhand", "minecraft:is_sword", 1.0),
+        ("slot.weapon.mainhand", "example:light", 0.0),
+        ("slot.weapon.offhand", "example:light", 1.0),
+        ("slot.weapon.offhand", "example:tool", 0.0),
+        ("slot.weapon.offhand", "minecraft:is_sword", 0.0),
+        ("slot.armor.head", "example:tool", 0.0),
+    ] {
+        let args = [slot, "example:missing", tag].map(|name| MolangValue::String(name.into()));
+        assert_eq!(
+            read(&context, Q::EquippedItemAnyTag, &args),
+            expected,
+            "{slot} {tag}"
         );
     }
 }
@@ -108,6 +142,7 @@ fn enderman_carrying_air_is_empty_handed_in_both_id_modes() {
                 life_tick: 0,
                 finished: (false, false),
                 state_time: 0.0,
+                rest_pivots: None,
                 bones: &[],
                 bone_names: &[],
             },

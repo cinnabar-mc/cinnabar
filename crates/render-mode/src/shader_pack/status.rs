@@ -6,7 +6,7 @@ use std::path::Path;
 use bevy::prelude::*;
 use client_shell::ui_resources::UiRuntimeResource;
 use launcher::menu::shader_pack_status::PackLoad;
-use render_scene::shaderpack::{ShaderPackLoadProgress, ShaderPackStatus};
+use render_scene::shaderpack::{ShaderPackLoadProgress, ShaderPackRequest, ShaderPackStatus};
 
 use super::super::{MenuRuntime, RenderModeConfig};
 
@@ -55,13 +55,26 @@ fn pack_load<'a>(
     }
 }
 
+/// Whether `status` answers `request`, not the one the host has yet to leave.
+fn answers(status: &ShaderPackStatus, request: &ShaderPackRequest) -> bool {
+    match status {
+        ShaderPackStatus::Idle => request.pack.is_none(),
+        ShaderPackStatus::Loading(pack)
+        | ShaderPackStatus::Ready(pack)
+        | ShaderPackStatus::Failed { pack, .. } => request.pack.as_ref() == Some(pack),
+    }
+}
+
 /// Mirrors the load state into the menu each frame; a missing host status stays on Vanilla.
+/// The comparison panel shows its own loads, so only their failures, which carry a reason, are
+/// mirrored.
 #[expect(
     clippy::too_many_arguments,
     reason = "Bevy supplies the pack state, load feedback and menu resources"
 )]
 pub(in super::super) fn sync_shader_pack_status(
     config: Res<RenderModeConfig>,
+    request: Res<ShaderPackRequest>,
     status: Option<Res<ShaderPackStatus>>,
     progress: Option<Res<ShaderPackLoadProgress>>,
     warnings: Option<Res<render_scene::shaderpack::ShaderPackWarnings>>,
@@ -73,10 +86,15 @@ pub(in super::super) fn sync_shader_pack_status(
     let (Some(status), Some(mut menu), Some(mut runtime)) = (status, menu, runtime) else {
         return;
     };
-    let load = pack_load(&config, &status, progress.as_deref(), warnings.as_deref());
     let revision = progress
         .as_deref()
         .map_or(0, ShaderPackLoadProgress::revision);
+    let shown_by_panel = request.preview && !matches!(*status, ShaderPackStatus::Failed { .. });
+    if shown_by_panel || !answers(&status, &request) {
+        *seen = Some(revision);
+        return;
+    }
+    let load = pack_load(&config, &status, progress.as_deref(), warnings.as_deref());
     if seen
         .replace(revision)
         .is_some_and(|previous| previous != revision)
@@ -172,6 +190,10 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(config())
             .insert_resource(ShaderPackStatus::Ready("Dusk.zip".into()))
+            .insert_resource(ShaderPackRequest {
+                pack: Some("Dusk.zip".into()),
+                ..default()
+            })
             .init_resource::<ShaderPackLoadProgress>()
             .insert_resource(MenuRuntime::new(true, 2, "Test".into()))
             .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
@@ -207,5 +229,51 @@ mod tests {
                 .len(),
             before + 1
         );
+    }
+
+    #[test]
+    fn a_comparison_toasts_only_its_failures() {
+        let mut app = App::new();
+        app.insert_resource(config())
+            .init_resource::<ShaderPackLoadProgress>()
+            .insert_resource(MenuRuntime::new(true, 2, "Test".into()))
+            .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, sync_shader_pack_status);
+        let ready = |pack: &str| ShaderPackStatus::Ready(pack.into());
+        let loading = |pack: &str| ShaderPackStatus::Loading(pack.into());
+        let mut toasts = |pack: Option<&str>, preview: bool, status: ShaderPackStatus| {
+            let starts = matches!(status, ShaderPackStatus::Loading(_));
+            app.insert_resource(ShaderPackRequest {
+                pack: pack.map(Into::into),
+                preview,
+                ..default()
+            })
+            .insert_resource(status);
+            app.update();
+            if starts {
+                let mut progress = app.world_mut().resource_mut::<ShaderPackLoadProgress>();
+                progress.start();
+                progress.finish();
+            }
+            let runtime = app.world().resource::<UiRuntimeResource>();
+            runtime.hud().toasts().len()
+        };
+        let before = toasts(Some("Dusk.zip"), false, ready("Dusk.zip"));
+        for (pack, preview, status) in [
+            (None, true, ready("Dusk.zip")),
+            (None, true, ShaderPackStatus::Idle),
+            (Some("Lumen"), true, loading("Lumen")),
+            (Some("Lumen"), true, ready("Lumen")),
+            (Some("Dusk.zip"), false, ready("Lumen")),
+            (Some("Dusk.zip"), false, ready("Dusk.zip")),
+        ] {
+            assert_eq!(toasts(pack, preview, status), before);
+        }
+        let failed = ShaderPackStatus::Failed {
+            pack: "Lumen".into(),
+            reason: "no shaders folder".into(),
+        };
+        assert_eq!(toasts(Some("Lumen"), true, failed), before + 1);
     }
 }

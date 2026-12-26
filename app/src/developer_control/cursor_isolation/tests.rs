@@ -426,7 +426,7 @@ fn synthetic_pointer_click_activates_the_production_menu_hit() {
         .unwrap();
     app.insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(menu)
         .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .add_systems(Update, drive_menu_input);

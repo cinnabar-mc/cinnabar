@@ -14,6 +14,43 @@ impl super::PhysicsCollisionRegistries {
         entries.get(&runtime_id)?.states.as_deref()
     }
 
+    /// A custom block state's values in the canonical JSON [`Self::block_canonical_state`]
+    /// reports for vanilla states; none for vanilla and incomplete states.
+    pub fn custom_block_canonical_state(
+        &self,
+        mode: assets::NetworkIdMode,
+        runtime_id: u32,
+    ) -> Option<String> {
+        use protocol::CustomStateValue as Value;
+        let entries = match mode {
+            assets::NetworkIdMode::Sequential => &self.interaction_blocks,
+            assets::NetworkIdMode::Hashed => &self.hashed_interaction_blocks,
+        };
+        let block = entries.get(&runtime_id)?;
+        block.custom_state.as_ref()?;
+        let states: std::collections::BTreeMap<&str, serde_json::Value> = block
+            .states
+            .as_deref()?
+            .iter()
+            .map(|(name, value)| {
+                let value = match value {
+                    Value::String(value) => {
+                        serde_json::json!({"type": "string", "value": value.as_ref()})
+                    }
+                    Value::Int(value) => {
+                        let value = Value::stored_int(*value);
+                        serde_json::json!({"type": "int", "value": value})
+                    }
+                    Value::Bool(value) => {
+                        serde_json::json!({"type": "byte", "value": u8::from(*value)})
+                    }
+                };
+                (name.as_ref(), value)
+            })
+            .collect();
+        serde_json::to_string(&states).ok()
+    }
+
     /// Only fully decoded custom tag sets can prove that an unlisted tag is absent.
     pub fn block_tags_complete(&self, mode: assets::NetworkIdMode, runtime_id: u32) -> bool {
         let entries = match mode {

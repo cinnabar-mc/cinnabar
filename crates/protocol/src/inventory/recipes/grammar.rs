@@ -79,7 +79,7 @@ impl WireOutput<'_> {
 
 /// Borrowed identity metadata carried beside the numeric recipe it describes.
 pub(super) struct Identity<'a> {
-    pub(super) name: &'a str,
+    pub(super) name: &'a [u8],
     pub(super) tag: &'a str,
     pub(super) context: i32,
 }
@@ -248,7 +248,7 @@ fn normal<'a>(
     shaped: bool,
     eligible: bool,
 ) -> ReadResult<ParsedRecipe<'a>> {
-    let name = reader.text()?;
+    let name = reader.text_bytes()?;
     let (width, height) = if shaped {
         (reader.int()?, reader.int()?)
     } else {
@@ -317,8 +317,7 @@ fn normal<'a>(
         && (!shaped
             || (width >= 0 && height >= 0 && width.checked_mul(height) == Some(count as i32)))
     {
-        name.zip(tag)
-            .map(|(name, tag)| Identity { name, tag, context })
+        tag.map(|tag| Identity { name, tag, context })
     } else {
         None
     };
@@ -413,7 +412,7 @@ pub(super) fn walk<'a>(
                     record(id, None, None)?;
                 }
                 6 | 7 => {
-                    let name = reader.text()?;
+                    let name = reader.text_bytes()?;
                     let mut ingredients = [Ingredient::default(); 3];
                     for slot in &mut ingredients {
                         *slot = ingredient(reader)?;
@@ -421,15 +420,11 @@ pub(super) fn walk<'a>(
                     let result = if family == 6 { output(reader)? } else { None };
                     let tag = reader.text()?;
                     let id = reader.uint()?;
-                    let identity =
-                        (id != 0)
-                            .then_some(name.zip(tag))
-                            .flatten()
-                            .map(|(name, tag)| Identity {
-                                name,
-                                tag,
-                                context: 0,
-                            });
+                    let identity = tag.filter(|_| id != 0).map(|tag| Identity {
+                        name,
+                        tag,
+                        context: 0,
+                    });
                     let sound = ingredients.iter().all(|item| item.valid && item.count == 1)
                         && id != 0
                         && (family == 7 || result.is_some());

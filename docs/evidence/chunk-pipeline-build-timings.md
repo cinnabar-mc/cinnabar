@@ -31,7 +31,8 @@ consumer in every case.
 
 These are single samples on a shared machine, where other agents may compile at
 the same time. Elapsed differences are observations, not an isolated or established
-speedup. The compiled-unit lists provide the evidence for the new build boundaries.
+speedup. The recompiled crates listed above are the evidence for the new build
+boundaries.
 
 ## Reproduction and artifacts
 
@@ -57,12 +58,10 @@ CARGO_BUILD_JOBS=3 "$build_slot" env RUSTC_WRAPPER= CARGO_INCREMENTAL=0 \
 ```
 
 The limiter sets `CARGO_PROFILE_DEV_DEBUG=0`. Clearing `RUSTC_WRAPPER` inside it
-disables its default sccache wrapper. Cargo's elapsed times exclude the limiter's
-queue wait; the recorded invocation wall times include it.
+disables its default sccache wrapper. The times above are Cargo's elapsed times, which
+exclude the limiter's queue wait.
 
-[Structured results](chunk-pipeline-build-timings.json) record the environment,
-commands, real exit codes, compiled units, per-unit timings and report SHA-256
-hashes. Complete reports, logs, `measure.py`, `measure_pipeline.py` and
+Complete reports, logs, `measure.py`, `measure_pipeline.py` and
 `summarize.py` remain in `/private/tmp/cinnabar-chunk-pipeline-timings/`:
 
 - [Before stream edit](/private/tmp/cinnabar-chunk-pipeline-timings/before-stream-edit.html)
@@ -72,7 +71,7 @@ hashes. Complete reports, logs, `measure.py`, `measure_pipeline.py` and
 - [Additional lower world edit](/private/tmp/cinnabar-chunk-pipeline-timings/after-stream-edit.html)
 
 The additional world report retains the runner's `after-stream-edit` label; the
-source paths above and in the JSON distinguish it from the moved stream probe.
+source paths above distinguish it from the moved stream probe.
 See [ownership, ordering and vanilla references](../architecture/chunk-pipeline.md)
 and [reusable pack compilation](../architecture/pack-compiler.md). No client or
 live server was run.

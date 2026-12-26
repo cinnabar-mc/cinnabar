@@ -536,8 +536,7 @@ pub(crate) fn install_graph(world: &mut World) {
                     .run_if(has_passes)
                     .in_set(ModPassLabel)
                     .after(Core3dSystems::PostProcess)
-                    .before(crate::ui_render::UiOverlayLabel)
-                    .before(crate::ui_render::overlay::UiOverlayPostLabel),
+                    .before(crate::ui_render::UiOverlayLabel),
             );
         })
         .is_ok();

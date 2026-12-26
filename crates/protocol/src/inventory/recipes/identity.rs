@@ -31,15 +31,20 @@ impl RecipeUnlockingContext {
 /// Named metadata retained even when a recipe has no supported crafting handle.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RecipeIdentity {
-    pub(super) name: String,
+    pub(super) name: Vec<u8>, // some servers send binary IDs
     pub(super) tag: String,
     pub(super) context: RecipeUnlockingContext,
     pub(super) network_id: u32,
 }
 
 impl RecipeIdentity {
-    /// The exact recipe string received from the server.
-    pub fn identifier(&self) -> &str {
+    /// The exact recipe ID received from the server, or `None` when it is not UTF-8.
+    pub fn identifier(&self) -> Option<&str> {
+        std::str::from_utf8(&self.name).ok()
+    }
+
+    /// The exact recipe ID bytes received from the server, UTF-8 or not.
+    pub fn id_bytes(&self) -> &[u8] {
         &self.name
     }
 

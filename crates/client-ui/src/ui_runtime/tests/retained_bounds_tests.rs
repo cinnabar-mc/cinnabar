@@ -5,8 +5,8 @@
 //! These are deterministic structural bounds, not wall-clock claims: retained
 //! bytes stay inside the documented store budgets, the draw list stays inside
 //! the render limits, and a steady-state rebuild reuses the text-layout cache
-//! without growing it. Release-profile frame-time measurement against the
-//! plan.md budgets remains a separate performance gate.
+//! without growing it. Release-profile frame-time measurement remains a separate
+//! performance gate.
 
 use std::sync::Arc;
 
@@ -39,6 +39,7 @@ fn saturated_runtime(player_runtime: &mut player_state::PlayerState) -> UiRuntim
     // Chat at its retention cap.
     for index in 0..(MAX_CHAT_MESSAGES + 32) {
         let _ = runtime.session.chat.push(ChatMessage {
+            display_text: None,
             fifo_sequence: index as u64,
             received_millis: index as u64,
             kind: ChatMessageKind::Chat,

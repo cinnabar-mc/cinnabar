@@ -97,11 +97,6 @@ impl WorldStream {
         }
         if camera_position.iter().all(|value| value.is_finite()) {
             self.priority.last_camera_position = camera_position;
-            self.requests.last_player_chunk = Some(ChunkKey::new(
-                self.authority.current_dimension(),
-                floor_to_i32(camera_position[0]).div_euclid(16),
-                floor_to_i32(camera_position[2]).div_euclid(16),
-            ));
         }
         let intake_deadline = self.budget.poll_deadline;
         let workers_first = std::mem::replace(&mut self.budget.worker_service_due, true);
@@ -542,6 +537,27 @@ impl WorldStream {
     /// Sets the overworld range StartGame's generator selects; call before terrain arrives.
     pub fn set_start_game_overworld_range(&mut self, range: DimensionRange) {
         self.authority.set_start_game_overworld_range(range);
+    }
+
+    /// Sets StartGame's base game version, which pins older interaction rules; `None` is any
+    /// version.
+    pub fn set_base_game_version(&mut self, version: Option<[u16; 3]>) {
+        self.authority.set_base_game_version(version);
+    }
+
+    /// Sets the login UUID the server lists the local player under; call before its player list.
+    pub fn set_local_player_uuid(&mut self, uuid: Option<[u8; 16]>) {
+        self.authority.set_local_player_uuid(uuid);
+    }
+
+    /// Commits what a sent use on an actor changes locally.
+    pub fn commit_actor_use(&mut self, sent: client_world::ActorUseDecision) {
+        self.authority.commit_actor_use(sent);
+    }
+
+    /// Runs one client tick with no live actor hovered while `held` is the held network item.
+    pub fn refresh_interact_text(&mut self, held: i32) {
+        self.authority.refresh_interact_text(held);
     }
 
     pub fn dimension_transfer_area_ready(&self, position: [f32; 3]) -> bool {

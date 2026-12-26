@@ -37,6 +37,7 @@ pub(super) struct TestStatus {
     pub fluid: Option<(bool, bool)>,
     pub dead: bool,
     pub on_fire: bool,
+    pub on_fire_time: Option<u32>,
     pub sleeping: bool,
     pub hurt_time: u8,
     pub shake_time: i32,
@@ -63,6 +64,7 @@ impl Default for TestStatus {
             fluid: None,
             dead: false,
             on_fire: false,
+            on_fire_time: None,
             sleeping: false,
             hurt_time: 0,
             shake_time: 0,
@@ -231,6 +233,10 @@ impl AnimatedActor for TestActor {
 
     fn is_on_fire(&self) -> bool {
         self.status.on_fire
+    }
+
+    fn on_fire_time(&self) -> Option<u32> {
+        self.status.on_fire_time
     }
 
     fn is_sleeping(&self) -> bool {

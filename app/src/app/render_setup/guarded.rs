@@ -13,6 +13,7 @@ use super::selection::{
     Candidate, FlaggedDrivers, VideoFallback, matches_request, probe_backend, rank, summary,
     try_apis, try_candidates, with_recovery, with_video_fallback,
 };
+use crate::app::startup::world::WorldReady;
 use anyhow::{Context, Result};
 use bevy::{
     app::OnAppExitSystems,
@@ -263,7 +264,8 @@ pub(super) fn render_plugin(
         chosen: info,
         reason,
     });
-    install_guard(app, guard);
+    let automatic = environment.is_none() && (video.is_none() || fallback.is_some());
+    install_guard(app, guard, platform == Platform::Android && automatic);
     if let Some(fallback) = fallback {
         install_notice(app, notice(&fallback, chosen, platform));
     } else if environment.is_none() {
@@ -351,9 +353,16 @@ fn show_fallback_notice(
 }
 
 /// Tracks presentation and device loss before cancelling controlled exits during teardown.
-fn install_guard(app: &mut App, guard: StartupGuard) {
+/// `through_warmup` keeps the attempt pending until the world pipelines behind the menu have
+/// compiled too, since an Android driver can end the process there.
+fn install_guard(app: &mut App, guard: StartupGuard, through_warmup: bool) {
+    let mark = if through_warmup {
+        mark_presented.run_if(warmup_settled)
+    } else {
+        mark_presented.into_configs()
+    };
     app.insert_resource(RendererGuard::new(guard))
-        .add_systems(Update, (mark_presented, record_device_loss).chain())
+        .add_systems(Update, (mark, record_device_loss).chain())
         .add_systems(Last, cancel_on_exit.in_set(OnAppExitSystems));
 }
 
@@ -467,6 +476,23 @@ async fn create_renderer(
     ))
 }
 
+/// Whether the world's pipelines have finished compiling. Readiness trails the render world by up
+/// to two updates, so it must hold for one more once the last world resources are installed.
+fn warmup_settled(
+    world: Option<Res<WorldReady>>,
+    pipelines: Option<Res<render_scene::PipelineWarmupReadiness>>,
+    mut ready_updates: Local<u8>,
+) -> bool {
+    const SETTLED_UPDATES: u8 = 3;
+    let ready = world.is_some() && pipelines.is_some_and(|pipelines| pipelines.is_ready());
+    *ready_updates = if ready {
+        ready_updates.saturating_add(1)
+    } else {
+        0
+    };
+    *ready_updates >= SETTLED_UPDATES
+}
+
 /// Clears the guard after a GPU-completed primary-window presentation. The save syncs files to
 /// storage (a full flush on macOS, tens of milliseconds), so it runs on a worker.
 fn mark_presented(
@@ -487,7 +513,7 @@ fn mark_presented(
             .presented();
         match result {
             Ok(()) => log(format_args!(
-                "Renderer first frame completed {:.1} ms after launch; saved working backend and adapter",
+                "Renderer startup confirmed {:.1} ms after launch; saved working backend and adapter",
                 elapsed.as_secs_f64() * 1e3
             )),
             Err(error) => log(format_args!(

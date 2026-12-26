@@ -39,6 +39,19 @@ pub trait AnimatedActor: Send + Sync + std::fmt::Debug {
     fn is_creeper(&self) -> bool;
     fn is_horse(&self) -> bool;
     fn is_on_fire(&self) -> bool;
+    /// Completed ticks since the actor caught fire or was extinguished, kept through the fade after
+    /// extinguishing. Always `None` for a thrown trident, which vanilla never tints.
+    fn on_fire_time(&self) -> Option<u32>;
+    /// Whether a render controller's `on_fire_color` replaces its `overlay_color`; damage comes first.
+    fn shows_fire(&self) -> bool {
+        self.on_fire_time().is_some_and(|ticks| {
+            if self.is_on_fire() {
+                ticks > 0
+            } else {
+                ticks < crate::FIRE_FADE_TICKS
+            }
+        })
+    }
     fn is_sleeping(&self) -> bool;
     fn is_using_item(&self) -> bool;
     fn is_dead(&self) -> bool;

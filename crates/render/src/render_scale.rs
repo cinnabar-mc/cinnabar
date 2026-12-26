@@ -10,9 +10,9 @@ pub struct RenderScaleOutput(pub UVec2);
 #[derive(Component, Clone, Copy, Debug)]
 pub struct RenderScaleReserve(pub UVec2);
 
-/// Selects RCAS sharpness in stops; `None` resolves EASU without sharpening.
+/// Selects how reduced views are enlarged; [`render_api::UpscalingMode::DEFAULT`] when absent.
 #[derive(bevy::prelude::Resource)]
-pub struct RenderScaleSharpen(pub Option<f32>);
+pub struct RenderScaleUpscaling(pub render_api::UpscalingMode);
 
 /// Applies internal camera sizes before allocation fallbacks inspect those dimensions.
 #[derive(bevy::prelude::SystemSet, Clone, Debug, PartialEq, Eq, Hash)]

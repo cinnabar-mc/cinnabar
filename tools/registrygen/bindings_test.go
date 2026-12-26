@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -74,7 +75,7 @@ func TestNewRegistryDependentsCannotKeepStalePins(t *testing.T) {
 		}
 	}
 	runGit("init", "--quiet")
-	for _, kind := range []string{"json", "tsv", "bin", "unrecognized"} {
+	for _, kind := range []string{"json", "tsv", "bin", "javamap", "unrecognized"} {
 		t.Run(kind, func(t *testing.T) {
 			path := fmt.Sprintf("crates/assets/data/additional-binding-v%d.%s", target.WireProtocol, kind)
 			makeBinding := func(hash [32]byte) []byte {
@@ -87,6 +88,11 @@ func TestNewRegistryDependentsCannotKeepStalePins(t *testing.T) {
 					data := bytes.Clone(read(target.Artifacts["light_registry"]))
 					copy(data[16:48], hash[:])
 					return data
+				case "javamap":
+					digits := strings.Join(strings.Fields(strings.Trim(fmt.Sprint(hash), "[]")), ",")
+					content := fmt.Sprintf(`JAVAMAP4{"protocol":%d,"block_registry_sha256":[%s]}`, target.WireProtocol, digits)
+					checksum := sha256.Sum256([]byte(content))
+					return append([]byte(content), checksum[:]...)
 				default:
 					return hash[:]
 				}

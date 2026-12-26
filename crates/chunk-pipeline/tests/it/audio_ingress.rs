@@ -8,10 +8,7 @@ use protocol::{
     AudioEvent, BlockUpdateEvent, PlayAudioEvent, WeatherChannel, WeatherUpdateEvent,
     WorldBootstrap, WorldEvent,
 };
-use {
-    chunk_pipeline::WorldStream,
-    client_world::ingestion::{MAX_ADMITTED_WORLD_EVENTS, WorldStreamError},
-};
+use {chunk_pipeline::WorldStream, client_world::ingestion::WorldStreamError};
 
 fn stream() -> WorldStream {
     WorldStream::new(WorldBootstrap {
@@ -90,17 +87,17 @@ fn audio_fifo_survives_interleaved_weather_and_block_updates() {
 
 #[test]
 fn bounded_audio_commit_queue_applies_backpressure_and_recovers_after_drain() {
-    assert_eq!(COMMITTED_AUDIO_CAPACITY, MAX_ADMITTED_WORLD_EVENTS);
     let mut stream = stream();
-    for sequence in 1..=MAX_ADMITTED_WORLD_EVENTS as u64 {
+    for sequence in 1..=COMMITTED_AUDIO_CAPACITY as u64 {
         stream.submit(sequence, audio("queued")).unwrap();
     }
     assert_eq!(
         stream.stats().committed_audio_events,
         COMMITTED_AUDIO_CAPACITY
     );
+    assert!(stream.can_admit(&WorldEvent::NetworkStackLatency(1)));
     assert!(matches!(
-        stream.submit(MAX_ADMITTED_WORLD_EVENTS as u64 + 1, audio("blocked")),
+        stream.submit(COMMITTED_AUDIO_CAPACITY as u64 + 1, audio("blocked")),
         Err(WorldStreamError::AdmissionFull { .. })
     ));
 
@@ -110,11 +107,11 @@ fn bounded_audio_commit_queue_applies_backpressure_and_recovers_after_drain() {
     );
     assert_eq!(stream.stats().committed_audio_events, 0);
     stream
-        .submit(MAX_ADMITTED_WORLD_EVENTS as u64 + 1, audio("recovered"))
+        .submit(COMMITTED_AUDIO_CAPACITY as u64 + 1, audio("recovered"))
         .unwrap();
     let recovered = stream.take_committed_audio();
     assert_eq!(recovered.len(), 1);
-    assert_eq!(recovered[0].sequence, MAX_ADMITTED_WORLD_EVENTS as u64 + 1);
+    assert_eq!(recovered[0].sequence, COMMITTED_AUDIO_CAPACITY as u64 + 1);
 }
 
 #[test]

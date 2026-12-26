@@ -31,6 +31,8 @@ const MAX_PENDING_HITCHES: usize = HITCH_POST_FRAMES as usize + 1;
 /// a burst of reports, then one more per refill period of frames.
 const HITCH_REPORT_BURST: u32 = 4;
 const HITCH_REPORT_REFILL_FRAMES: u64 = 1800;
+/// Shorter spans cannot explain a hitch, so its report only counts them.
+const HITCH_MIN_SPAN: Duration = Duration::from_micros(20);
 
 /// Invalid or excessive requests retain the default bounded recording budget.
 fn trace_capacity(value: Option<&str>) -> usize {
@@ -466,7 +468,9 @@ impl std::fmt::Display for HitchReport {
     /// Serializes the captured window without touching live recording state.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut value = self.snapshot.json();
+        let short_spans = omit_short_spans(&mut value["traceEvents"]);
         value["hitch"] = json!({
+            "omitted_short_spans": short_spans,
             "frame_id": self.frame_id, "requested_pre_frames": HITCH_PRE_FRAMES,
             "requested_post_frames": HITCH_POST_FRAMES, "pre_complete": self.pre_complete,
             "post_complete": self.post_complete, "hitch_retained": self.hitch_retained,
@@ -476,6 +480,19 @@ impl std::fmt::Display for HitchReport {
         });
         write!(f, "CINNABAR_HITCH {value}")
     }
+}
+
+/// Drops completed spans shorter than [`HITCH_MIN_SPAN`] and returns how many there were.
+fn omit_short_spans(events: &mut serde_json::Value) -> usize {
+    let Some(events) = events.as_array_mut() else {
+        return 0;
+    };
+    let recorded = events.len();
+    let shortest = HITCH_MIN_SPAN.as_secs_f64() * 1e6;
+    events.retain(|event| {
+        event["ph"] != "X" || event["dur"].as_f64().is_some_and(|dur| dur >= shortest)
+    });
+    recorded - events.len()
 }
 
 #[derive(Debug)]

@@ -12,7 +12,7 @@ use bevy::{
         view::ViewTarget,
     },
 };
-use render_scene::{CameraMotionBlur, EnhancedRendering};
+use render_scene::CameraMotionBlur;
 use wgpu::DownlevelFlags;
 
 /// A single-sample camera whose scene colour is prepared once per [`Self::frame`].
@@ -187,7 +187,7 @@ fn unsupported_views_keep_separate_scene_colour() {
     assert!(Fixture::new(transient, true).separate());
 
     let mut fixture = Fixture::reusing();
-    let allowed = |flags| reuse::allowed(fixture.target(), flags, 1, (false, false, false));
+    let allowed = |flags| reuse::allowed(fixture.target(), flags, 1, (false, false));
     assert!(allowed(DownlevelFlags::all()));
     assert!(!allowed(
         DownlevelFlags::all().difference(DownlevelFlags::VIEW_FORMATS)
@@ -199,8 +199,8 @@ fn unsupported_views_keep_separate_scene_colour() {
     assert_eq!(fixture.scene().texture.sample_count(), 4);
 }
 
-/// SMAA and motion blur sample the main texture while drawing into the scene, and the Enhanced
-/// hand layer clears the scene before the main texture is read, so each needs two textures.
+/// SMAA and motion blur sample the main texture while drawing into the scene, so each needs two
+/// textures.
 #[test]
 fn effects_that_read_the_main_texture_keep_a_distinct_scene_texture() {
     fn check<E: Component>(effect: E) {
@@ -220,5 +220,4 @@ fn effects_that_read_the_main_texture_keep_a_distinct_scene_texture() {
         reset_epoch: 1,
         delta_seconds: 1.0 / 60.0,
     });
-    check(EnhancedRendering::default());
 }

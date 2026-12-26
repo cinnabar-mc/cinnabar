@@ -1,6 +1,7 @@
 use hashbrown::HashMap;
 use std::sync::Arc;
 
+use crate::actor_store::{ActorApplyResult, ActorStore};
 use actor_animation::{ActorAnimationStore, ActorTickContext};
 use assets::{CompiledMolangExpression, MolangCall, MolangOp, MolangSymbol, MolangSymbolKind};
 
@@ -10,7 +11,7 @@ fn name(bytes: &mut Vec<u8>, value: &str) {
     bytes.extend_from_slice(value.as_bytes());
 }
 
-/// Writes the supported list encoding using real tags from the pinned item census.
+/// Writes the supported list encoding of the given tag names.
 fn tags(bytes: &mut Vec<u8>, field: &str, values: &[&str]) {
     bytes.push(9);
     name(bytes, field);
@@ -45,8 +46,8 @@ fn registry(legacy: bool, authored: bool) -> protocol::ItemRegistryEvent {
     )
 }
 
-/// Makes the hand-tag query visible in a rig's red tint channel.
-fn query_assets() -> Arc<assets::RuntimeEntityAssets> {
+/// Makes the main-hand query for `tag` visible in a rig's red tint channel.
+fn query_assets(tag: &str) -> Arc<assets::RuntimeEntityAssets> {
     let mut compiled =
         actor_animation::test_support::counting_random_compiled("minecraft:iron_golem");
     compiled.molang_symbols = vec![
@@ -64,7 +65,7 @@ fn query_assets() -> Arc<assets::RuntimeEntityAssets> {
         },
         MolangSymbol {
             kind: MolangSymbolKind::String,
-            identifier: "minecraft:is_spear".into(),
+            identifier: tag.into(),
         },
         MolangSymbol {
             kind: MolangSymbolKind::String,
@@ -106,7 +107,7 @@ fn component_registry_tag_encodings_reach_the_numeric_hand_query() {
         identifier: "minecraft:iron_golem".into(),
     };
     let actors = HashMap::from([(actor.runtime_id, actor)]);
-    let mut animation = ActorAnimationStore::with_assets(query_assets());
+    let mut animation = ActorAnimationStore::with_assets(query_assets("minecraft:is_spear"));
     animation.insert(1, 0, &actors[&1]);
     let mut items = crate::item::ItemStateStore::diagnostic();
     for (legacy, authored) in [(true, false), (false, true), (true, true), (false, false)] {
@@ -141,5 +142,71 @@ fn component_registry_tag_encodings_reach_the_numeric_hand_query() {
                 }
             );
         }
+    }
+}
+
+/// A server tag outside the pinned vocabulary reaches the equipped hand on a remote rig.
+#[test]
+fn custom_registry_tags_reach_a_remote_actors_main_hand_query() {
+    let mut bytes = vec![10, 0, 10];
+    name(&mut bytes, "components");
+    bytes.push(10);
+    name(&mut bytes, "minecraft:tags");
+    tags(&mut bytes, "tags", &["example:tools"]);
+    bytes.extend([0, 0, 0]);
+    let registry = protocol::test_support::items::component_item_registry_payload(
+        "example:tool",
+        10_001,
+        bytes,
+    );
+    for (tag, hand, expected) in [
+        ("example:tools", protocol::ActorHandedness::Right, 1.0),
+        ("example:absent", protocol::ActorHandedness::Right, 0.0),
+        ("example:tools", protocol::ActorHandedness::Left, 0.0),
+    ] {
+        let mut store = ActorStore::new_with_entity_assets(1, 0, query_assets(tag));
+        assert!(store.seed_item_registry(registry.clone()));
+        let spawn = protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
+            dimension: 0,
+            unique_id: 1,
+            runtime_id: 1,
+            kind: protocol::ActorKind::Entity {
+                identifier: "minecraft:iron_golem".into(),
+            },
+            position: [0.0; 3],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            held_item: Default::default(),
+            metadata: Default::default(),
+            attributes: Default::default(),
+            properties: Default::default(),
+            links: Default::default(),
+        });
+        assert_eq!(store.apply(1, 1, spawn), ActorApplyResult::Inserted);
+        let equipment = protocol::EquipmentEvent {
+            actor_runtime_id: 1,
+            stack: protocol::NetworkItemStack {
+                network_id: 10_001,
+                count: 1,
+                ..Default::default()
+            },
+            inventory_slot: 0,
+            selected_slot: 0,
+            window_id: 0,
+            handedness: Some(hand),
+        };
+        assert_eq!(
+            store.apply_equipment(1, 2, equipment),
+            ActorApplyResult::Updated
+        );
+        store.advance_interpolation_ticks(1);
+        assert_eq!(
+            store.actor_rig(1).unwrap().render[0].color[0],
+            expected,
+            "{tag} in the {hand:?} hand"
+        );
     }
 }

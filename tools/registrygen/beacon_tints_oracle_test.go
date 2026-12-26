@@ -8,9 +8,7 @@ import (
 	"strings"
 )
 
-var beaconTints, beaconTintError = loadBeaconTints(".")
-
-// loadBeaconTints validates the eligibility table found above start, before tests or commands change directories.
+// loadBeaconTints validates the eligibility table found above start.
 func loadBeaconTints(start string) (map[string]BeaconTint, error) {
 	data, err := readAssetData(start, "beacon-tints.json")
 	if err != nil {
@@ -53,27 +51,4 @@ func loadBeaconTints(start string) (map[string]BeaconTint, error) {
 		}
 	}
 	return entries, nil
-}
-
-// applyBeaconTints binds every canonical state to a tint or a known non-tinting disposition.
-func applyBeaconTints(records, source []Record) error {
-	if beaconTintError != nil {
-		return beaconTintError
-	}
-	identities := make(map[uint32]string, len(source))
-	for _, record := range source {
-		identities[record.NetworkHash] = record.Name
-	}
-	for index := range records {
-		name, known := identities[records[index].NetworkHash]
-		if !known {
-			return fmt.Errorf("beacon disposition has no source identity for hash %d", records[index].NetworkHash)
-		}
-		tint, found := beaconTints[name]
-		if !found {
-			tint = BeaconTintNoTinting
-		}
-		records[index].BeaconTint = tint
-	}
-	return nil
 }

@@ -42,7 +42,6 @@ fn manifest(
     let mut built = 0;
     let allocations = runtime.resident_manifest(
         arena,
-        false,
         TINT,
         camera_chunk,
         |resident| {

@@ -185,7 +185,7 @@ const JUMP_BAR_STEPS: f32 = 182.0;
 fn sheet_sprite(sheet: &HudTexturePages, role: HudTextureRole) -> SheetSprite {
     SheetSprite {
         page: sheet.page,
-        uv: sheet.sprite(role).uv,
+        uv: sheet.uv(role),
     }
 }
 

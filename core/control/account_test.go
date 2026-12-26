@@ -126,14 +126,14 @@ func TestConnectValidatesAndForwardsTarget(t *testing.T) {
 		t.Fatalf("gathering connect = %+v kind=%q", reply.Error, stub.kind)
 	}
 	for _, params := range []string{
-		`{"kind":"bogus","value":"x"}`, `{"kind":"raknet","value":""}`,
-		`{"kind":"raknet","value":"` + strings.Repeat("a", 300) + `"}`,
+		`{"kind":"bogus","value":"x"}`, `{"kind":"server","value":""}`,
+		`{"kind":"server","value":"` + strings.Repeat("a", 300) + `"}`,
 	} {
 		if reply := rpc(t, dir, methodConnect, params); reply.Error == nil || reply.Error.Code != codeInvalidTarget {
 			t.Fatalf("params %q error = %+v", params, reply.Error)
 		}
 	}
-	for _, params := range []string{``, `{"kind":"raknet"}`, `{"kind":"raknet","value":"a:1","extra":1}`} {
+	for _, params := range []string{``, `{"kind":"server"}`, `{"kind":"server","value":"a:1","extra":1}`} {
 		if reply := rpc(t, dir, methodConnect, params); reply.Error == nil || reply.Error.Code != -32602 {
 			t.Fatalf("params %q error = %+v", params, reply.Error)
 		}

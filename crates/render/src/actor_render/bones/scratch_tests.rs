@@ -94,9 +94,6 @@ fn unused_render_frames_release_peak_scratch_and_publications() {
         let (instances, manifest, peak) = {
             let gpu = world.resource::<ActorGpu>();
             assert_eq!(gpu.instance_count as usize, populated.rig.instances.len());
-            let mut receipts = gpu.receipt_scratch.lock().unwrap();
-            receipts.extend_from_slice(&gpu.spans);
-            receipts.record_usage();
             (
                 Arc::downgrade(&gpu.instances),
                 Arc::downgrade(&gpu.manifest),
@@ -128,7 +125,6 @@ fn unused_render_frames_release_peak_scratch_and_publications() {
             );
         }
         let gpu = world.resource::<ActorGpu>();
-        assert_eq!(gpu.receipt_scratch.lock().unwrap().capacity(), 0);
         assert_eq!(gpu.bones.scratch.keys.capacity(), 0);
         assert!(instances.upgrade().is_none());
         assert!(manifest.upgrade().is_none());

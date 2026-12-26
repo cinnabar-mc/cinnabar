@@ -21,7 +21,7 @@ func writeFilteredFallback(inputPath, outputPath, bregPath string) error {
 	if err != nil {
 		return fmt.Errorf("read fallback BREG: %w", err)
 	}
-	records, err := readBREG1003LightIdentities(breg)
+	records, err := readBREG1003IdentitiesForProtocol(breg, registryProtocol)
 	if err != nil {
 		return err
 	}

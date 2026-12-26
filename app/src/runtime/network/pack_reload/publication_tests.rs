@@ -47,6 +47,7 @@ fn shared_frame_publishes_server_visuals_before_consumers() {
     let environment = prepare_environment(
         &view,
         &EnvironmentBase::new(Default::default(), None, weather.clone()),
+        None,
         true,
         false,
     );

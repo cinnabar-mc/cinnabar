@@ -259,3 +259,34 @@ fn a_refused_session_sprite_never_draws_its_predecessors_mesh() {
     assert_eq!(hand.geometry(old.id), Some(&fitting));
     assert_eq!(hand.build(0.0, None, [draw]).instances.len(), 1);
 }
+
+#[test]
+fn faint_texels_of_a_cut_out_icon_are_holes_in_the_hand() {
+    let icon = |identifier: &str| SessionIcon {
+        identifier: identifier.into(),
+        metadata: 0,
+        width: 4,
+        height: 1,
+        rgba8: [0, 1, 2, 255]
+            .into_iter()
+            .flat_map(|alpha| [90, 60, 30, alpha])
+            .collect(),
+    };
+    let icons = SessionIcons {
+        icons: vec![icon("test:gun"), icon("test:dyed")],
+        cut_out: [Arc::from("test:gun")].into(),
+        ..Default::default()
+    };
+    let staged = StagedSessionIcons::stage_icons(&icons).unwrap();
+    let (_, locations) = ActorArtworkPages::default().with_equipment_rasters(staged.rasters());
+    let (mut runtime, _, _) = block_fixture();
+    runtime.set_session_items(None, Some(staged), locations);
+    for (identifier, expected) in [
+        ("test:gun", [0, 0, 255, 255]),
+        ("test:dyed", [0, 1, 2, 255]),
+    ] {
+        let (index, _, _) = runtime.session_sprite(identifier, 0).unwrap();
+        let sprite = runtime.session_sprite_pixels(index).unwrap();
+        assert!(sprite.rgba8.iter().skip(3).step_by(4).eq(&expected));
+    }
+}

@@ -1,5 +1,5 @@
 use crate::chunk::*;
-use render_scene::{TransparentSortMetrics, TransparentWitnessRequest};
+use render_scene::TransparentSortMetrics;
 
 pub(in crate::chunk) fn record_encoded_transparent_generation(
     metrics: &TransparentSortMetrics,
@@ -213,35 +213,6 @@ pub(in crate::chunk) fn transparent_allocation_is_exact(
         && identity.metadata_index == allocation.metadata_index
         && allocation.liquid_range.as_ref() == Some(&identity.liquid_range)
         && allocation.liquid_lighting_range.as_ref() == Some(&identity.lighting_range)
-}
-
-#[cfg(test)]
-pub(in crate::chunk) fn transparent_view_key_satisfies_witness(
-    key: &ViewSortKey,
-    request: &TransparentWitnessRequest,
-) -> bool {
-    request.enabled()
-        && request
-            .keys
-            .iter()
-            .all(|required| key.allocation(*required).is_some())
-}
-
-/// Witness keys whose water is neither in `committed`'s sort nor drawn directly in any order.
-pub(in crate::chunk) fn transparent_view_missing_witness_keys(
-    committed: Option<&ViewSortKey>,
-    request: &TransparentWitnessRequest,
-    drawn_directly: impl Fn(SubChunkKey) -> bool,
-) -> Vec<SubChunkKey> {
-    request
-        .keys
-        .iter()
-        .copied()
-        .filter(|&required| {
-            committed.is_none_or(|key| key.allocation(required).is_none())
-                && !drawn_directly(required)
-        })
-        .collect()
 }
 
 /// Arms unread retired allocations with one fence epoch, or returns None if none can arm.

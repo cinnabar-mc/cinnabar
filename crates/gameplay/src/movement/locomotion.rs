@@ -332,7 +332,11 @@ impl ModeTracker {
     /// Vanilla replays the sprint decision from the flag the replayed tick starts with. A sprint
     /// that is on continues without a request, and only the sprint control or a double tap
     /// starts one, so the live request stands only where the tick starts as it did live.
-    pub(super) const fn replay_sprint_request(&self, sprinting_live: bool, requested: bool) -> bool {
+    pub(super) const fn replay_sprint_request(
+        &self,
+        sprinting_live: bool,
+        requested: bool,
+    ) -> bool {
         if self.sprinting == sprinting_live {
             requested
         } else {

@@ -22,7 +22,7 @@ use {
 const EXPERIENCE: &str = r#"
 id = "benergistics"
 version = "0.1.0"
-api = "0.3"
+api = "0.12"
 data-schema = 1
 
 [client]

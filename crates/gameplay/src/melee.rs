@@ -447,16 +447,9 @@ impl MeleeRuntime {
                 None => {
                     swing(&mut outcome, SwingSource::Mine);
                 }
-                // A refused start swings as an attack, reports a denial, and misses.
-                Some(refused) => {
+                // The tick carries the abort. A denied press has no standalone player action.
+                Some(_) => {
                     swing(&mut outcome, SwingSource::Attack);
-                    if refused.reason == RefusedDestroyReason::Denied {
-                        outcome.packets.push(protocol::deny_destroy_block_packet(
-                            press.local_runtime_id,
-                            refused.position,
-                            refused.face,
-                        ));
-                    }
                     outcome.missed_swing = true;
                 }
             },

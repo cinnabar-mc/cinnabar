@@ -155,6 +155,20 @@ pub(super) const STATES: &[State] = &[
         gui_scale: GUI_SCALE,
         fixture: || Fixture::TouchEditor { phase: 3 },
     },
+    #[cfg(feature = "test-support")]
+    State {
+        name: "touch-layout-share",
+        size: [854, 480],
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::TouchEditor { phase: 6 },
+    },
+    #[cfg(feature = "test-support")]
+    State {
+        name: "touch-layout-import",
+        size: [720, 1600],
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::TouchEditor { phase: 7 },
+    },
     State {
         name: "settings-touch",
         size: SIZE,

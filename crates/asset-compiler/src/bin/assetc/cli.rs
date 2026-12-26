@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 #[derive(Debug, Parser)]
 #[command(
     about = "Compile verified local Bedrock resource-pack assets",
-    after_help = "Compile inputs:\n  assetc compile --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --registry <BLOCK_REGISTRY_BIN> --light-registry <LIGHT_REGISTRY_BIN> --biome-registry <BIOME_REGISTRY_BIN> --out <IGNORED_DIR>/vanilla-v2259.mcbea\n\nAtmosphere inputs:\n  assetc atmosphere --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbeatm --report <IGNORED_DIR>/atmosphere-assets.json\n\nEntity catalog and geometry payloads:\n  assetc entity-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbeent --report <IGNORED_DIR>/entity-assets.json\n\nDormant sound-definition lookup:\n  assetc audio-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbeaud --report <IGNORED_DIR>/audio-assets.json\n\nBitmap font payloads:\n  assetc font-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbefont --report <IGNORED_DIR>/font-assets.json\n\nPinned official Mojang sample HUD sprites:\n  assetc hud-assets --pack <RESOURCE_PACK> --source-manifest assets/hud-source-v2259.json --out <IGNORED_DIR>/vanilla-v1.mcbehud --report <IGNORED_DIR>/hud-assets.json\n\nJSON-UI atlas, sidecars, and raw ui json:\n  assetc ui-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbeui --report <IGNORED_DIR>/ui-assets.json\n\nParticle effects and textures:\n  assetc particle-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbept --report <IGNORED_DIR>/particle-assets.json\n\nAnimation inventory:\n  assetc animation-inventory --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --max-layers-per-page 1024 --max-pages 2 --out <IGNORED_DIR>/animation-inventory.json"
+    after_help = "Compile inputs:\n  assetc compile --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --registry <BLOCK_REGISTRY_BIN> --light-registry <LIGHT_REGISTRY_BIN> --biome-registry <BIOME_REGISTRY_BIN> --out <IGNORED_DIR>/vanilla-v2259.mcbea\n\nAtmosphere inputs:\n  assetc atmosphere --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbeatm --report <IGNORED_DIR>/atmosphere-assets.json\n\nEntity catalog and geometry payloads:\n  assetc entity-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbeent --report <IGNORED_DIR>/entity-assets.json\n\nDormant sound-definition lookup:\n  assetc audio-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbeaud --report <IGNORED_DIR>/audio-assets.json\n\nBitmap font payloads:\n  assetc font-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbefont --report <IGNORED_DIR>/font-assets.json\n\nPinned official Mojang sample HUD sprites:\n  assetc hud-assets --pack <RESOURCE_PACK> --source-manifest assets/hud-source-v2259.json --out <IGNORED_DIR>/vanilla-v1.mcbehud --report <IGNORED_DIR>/hud-assets.json\n\nJSON-UI atlas, sidecars, and raw ui json:\n  assetc ui-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbeui --report <IGNORED_DIR>/ui-assets.json\n\nParticle effects and textures:\n  assetc particle-assets --pack <RESOURCE_PACK> --source-manifest <VANILLA_SOURCE_JSON> --out <IGNORED_DIR>/vanilla-v1.mcbept --report <IGNORED_DIR>/particle-assets.json"
 )]
 pub(super) struct Cli {
     #[command(subcommand)]
@@ -146,13 +146,6 @@ pub(super) enum Command {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Compile the optional hardcore-heart sprite carrier.
-    HudExtrasAssets {
-        #[arg(long)]
-        pack: PathBuf,
-        #[arg(long)]
-        out: PathBuf,
-    },
     HudAssets {
         #[arg(long)]
         pack: PathBuf,
@@ -278,40 +271,6 @@ pub(super) enum Command {
         #[arg(long)]
         report: PathBuf,
     },
-    /// Compile one reviewed sample into finite PCM; does not activate playback.
-    AudioPcmAssets {
-        #[arg(long)]
-        pack: PathBuf,
-        #[arg(long)]
-        catalog: PathBuf,
-        #[arg(long)]
-        source_manifest: PathBuf,
-        #[arg(long)]
-        out: PathBuf,
-        #[arg(long)]
-        report: PathBuf,
-    },
-    /// Rasterize a pinned open-licensed outline font into a bounded bitmap carrier.
-    OutlineFontAssets {
-        /// Exact hash-verified local TTF/OTF source.
-        #[arg(long)]
-        font: PathBuf,
-        /// Exact hash-verified secondary source required by a fallback manifest.
-        #[arg(long)]
-        fallback_font: Option<PathBuf>,
-        /// Compile the primary font alone even when the manifest declares a fallback.
-        #[arg(long)]
-        primary_only: bool,
-        /// Tracked manifest pinning font URL, hash, license, and raster settings.
-        #[arg(long)]
-        source_manifest: PathBuf,
-        /// Ignored/local MCBEFONT1 output path.
-        #[arg(long)]
-        out: PathBuf,
-        /// Ignored/local deterministic JSON provenance report path.
-        #[arg(long)]
-        report: PathBuf,
-    },
     /// Compile a resource pack and Dragonfly registry into a runtime blob.
     Compile {
         /// Root containing blocks.json and the textures directory.
@@ -333,30 +292,12 @@ pub(super) enum Command {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Compile a bounded read-only animation plan and write its deterministic inventory.
-    AnimationInventory {
-        /// Root containing blocks.json and the textures directory.
-        #[arg(long)]
-        pack: PathBuf,
-        /// Pinned source manifest whose exact bytes identify the local pack source.
-        #[arg(long)]
-        source_manifest: PathBuf,
-        /// Maximum physical array layers in each texture page, up to the carrier page budget.
-        #[arg(long)]
-        max_layers_per_page: u32,
-        /// Maximum physical texture pages (1..=2).
-        #[arg(long)]
-        max_pages: u32,
-        /// Ignored/local deterministic JSON report path.
-        #[arg(long)]
-        out: PathBuf,
-    },
     /// Build every stale carrier in the carrier table in one parallel pass.
     Prepare {
         /// Checkout that tracked inputs and the pinned pack resolve against.
         #[arg(long, default_value = ".", conflicts_with = "kit")]
         root: PathBuf,
-        /// Installer preparation kit holding the tracked inputs; builds installed carriers only.
+        /// Installer preparation kit holding the tracked inputs.
         #[arg(long, requires = "workspace")]
         kit: Option<PathBuf>,
         /// Directory the pinned pack unpacks below when building from a kit.

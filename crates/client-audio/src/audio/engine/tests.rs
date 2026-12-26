@@ -6,6 +6,7 @@ use assets::{
 };
 
 use assets::audio_category::AudioCategory;
+mod actor_ambience;
 mod notifications;
 mod polyphony;
 mod weather;

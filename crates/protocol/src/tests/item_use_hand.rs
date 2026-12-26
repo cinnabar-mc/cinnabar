@@ -185,7 +185,7 @@ fn item_use_hand_embedded_bytes_preserve_hand_stack_and_following_fields() {
             )
             .unwrap();
             let mut expected = vec![0; 32]; // Rotation, position, movement and head yaw.
-            expected.extend([2, 68, 70, 1, 0, 2]); // Flags, mouse, normal, crosshair.
+            expected.extend([2, 68, 70, 1, 2, 2]); // Flags, mouse, screen, crosshair.
             floats(&mut expected, &[0.0; 2]); // Interaction rotation.
             expected.push(41);
             floats(&mut expected, &[0.0; 3]); // Position delta.

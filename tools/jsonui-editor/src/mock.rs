@@ -390,7 +390,6 @@ impl MockHud {
                 fade_in: 0.5,
                 stay: 3.5,
                 fade_out: 1.0,
-                background_alpha: 0.0,
                 born: 0.0,
             }),
             actionbar: timed(&self.actionbar),

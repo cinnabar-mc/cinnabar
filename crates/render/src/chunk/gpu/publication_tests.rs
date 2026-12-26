@@ -41,8 +41,6 @@ pub(in crate::chunk) fn noop_gpu_publication_app(
         .insert_resource(TransparentPresentationFence::default())
         .insert_resource(TransparentRetirementFence::default())
         .insert_resource(TransparentSortRuntime::default())
-        .insert_resource(TransparentWitnessRequest::default())
-        .insert_resource(TransparentWitnessEvidence::default())
         .insert_resource(GpuUpdateFairness::default())
         .init_resource::<render_scene::ChunkInstanceChanges>();
     app.world_mut()
@@ -886,7 +884,6 @@ fn manual_transfer_downstream_gpu_subgate_prepares_exact_6951_allocation_manifes
         cohort: RenderViewCohort::new(0, [65, 65], 16),
         source_cohort: None,
         target_columns: None,
-        target_keys: Some(Arc::from(expected.keys().copied().collect::<Vec<_>>())),
         manifest: Arc::from(
             expected
                 .iter()

@@ -18,7 +18,6 @@ impl HudEditor {
             return Err("Factory reflow must retain control identities".into());
         }
         self.cancel_pointer_input();
-        self.settle_anchor_motion();
         let old = self.draft.cards.clone();
         let rebase = |placement: &mut Placement| {
             let previous = old.iter().find(|card| card.id == placement.id).unwrap();
@@ -29,16 +28,13 @@ impl HudEditor {
             rebase_placement(placement, previous, next, self.viewport);
         };
         self.history.reflow_factory(rebase);
-        for hud in [&mut self.draft, &mut self.committed] {
-            for card in &mut hud.cards {
-                let mut placement = Placement::capture(card);
-                rebase(&mut placement);
-                let next = geometry.iter().find(|next| next.id == card.id).unwrap();
-                card.clone_from(next);
-                placement.apply_to(card);
-            }
+        for card in &mut self.draft.cards {
+            let mut placement = Placement::capture(card);
+            rebase(&mut placement);
+            let next = geometry.iter().find(|next| next.id == card.id).unwrap();
+            card.clone_from(next);
+            placement.apply_to(card);
         }
-        self.anchor_motion = None;
         self.catalog = None;
         self.frame = None;
         self.data_dirty = true;

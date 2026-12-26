@@ -431,7 +431,7 @@ func TestListenerBoundaryContainsDialPanicBeforeLoginPackets(t *testing.T) {
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{
 			address: "unused.invalid:19132",
-			network: minecraft.RakNet{},
+			network: minecraft.NetherNetHTTP{},
 			friend: closerFunc(func() error {
 				targetCloses.Add(1)
 				return nil
@@ -487,7 +487,7 @@ func TestListenerBoundaryConnectedLogPanicCleansAllOwnershipBeforeLogin(t *testi
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{
 			address: "unused.invalid:19132",
-			network: minecraft.RakNet{},
+			network: minecraft.NetherNetHTTP{},
 			friend: closerFunc(func() error {
 				targetCloses.Add(1)
 				return nil
@@ -1034,7 +1034,7 @@ func TestPreparedConnectionDialPanicClosesTargetAndReportsTelemetry(t *testing.T
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{
 			address: "unused.invalid:19132",
-			network: minecraft.RakNet{},
+			network: minecraft.NetherNetHTTP{},
 			friend: closerFunc(func() error {
 				targetCloses.Add(1)
 				return nil
@@ -1057,7 +1057,7 @@ func TestPreparedConnectionDialPanicClosesTargetAndReportsTelemetry(t *testing.T
 func TestPostCaptureFailureReleasesSelectedStackReferences(t *testing.T) {
 	connections := newPreparedConnections("unused.invalid:19132", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
-		return &resolvedUpstreamTarget{address: "unused.invalid:19132", network: minecraft.RakNet{}}, nil
+		return &resolvedUpstreamTarget{address: "unused.invalid:19132", network: minecraft.NetherNetHTTP{}}, nil
 	}
 	upstream := &panicOfferUpstream{fakeUpstream: newFakeUpstream(nil), resourcePacksPanic: "offer telemetry panic"}
 	connections.dialTarget = func(context.Context, *resolvedUpstreamTarget, minecraft.Dialer) (upstreamSession, error) {
@@ -1111,7 +1111,7 @@ func TestDialMinecraftUpstreamNormalizesNilConnectionAndPreservesError(t *testin
 	dialErr := errors.New("dial failed")
 	upstream, err := dialMinecraftUpstream(
 		context.Background(),
-		minecraft.RakNet{},
+		minecraft.NetherNetHTTP{},
 		"unused.invalid:19132",
 		func(context.Context, minecraft.Network, string) (*minecraft.Conn, error) {
 			return nil, dialErr
@@ -1127,7 +1127,7 @@ func TestDialMinecraftUpstreamPreservesPartialConnectionAndError(t *testing.T) {
 	connection := new(minecraft.Conn)
 	upstream, err := dialMinecraftUpstream(
 		context.Background(),
-		minecraft.RakNet{},
+		minecraft.NetherNetHTTP{},
 		"unused.invalid:19132",
 		func(context.Context, minecraft.Network, string) (*minecraft.Conn, error) {
 			return connection, dialErr
@@ -1260,7 +1260,7 @@ func TestConnectFailureAttemptsEveryCleanupCallbackWhenCallbacksPanic(t *testing
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{
 			address: "unused.invalid:19132",
-			network: minecraft.RakNet{},
+			network: minecraft.NetherNetHTTP{},
 			friend: closerFunc(func() error {
 				targetCalls.Add(1)
 				panic(panicValue)

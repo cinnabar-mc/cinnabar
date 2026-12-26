@@ -75,6 +75,9 @@ fn draw_layout(kind: DrawKind, terrain: TerrainLayout) -> TerrainLayout {
 /// The pipeline, colour targets and alpha test built for one geometry draw.
 pub(crate) struct BuiltDrawPipeline {
     pub pipeline: wgpu::RenderPipeline,
+    /// The same pipeline rejecting a depth equal to the stored one
+    /// (see [`DrawKind::strict_layers`]).
+    pub strict: Option<wgpu::RenderPipeline>,
     pub outputs: Vec<Option<u32>>,
     pub alpha_test: Option<AlphaTest>,
     /// The depth-only pipeline drawn before this one; with it, this pipeline tests the
@@ -257,32 +260,44 @@ pub(crate) fn draw_pipeline(
                 cache: inputs.cache,
             })
     });
-    let pipeline = inputs
-        .device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(&label),
-            layout: Some(inputs.layout),
-            vertex,
-            primitive,
-            depth_stencil: kind.depth().then_some(wgpu::DepthStencilState {
-                format: TextureFormat::Depth32Float,
-                depth_write_enabled: Some(kind.depth_write(inputs.effects) && prepass.is_none()),
-                depth_compare: Some(kind.depth_compare()),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &fragment,
-                entry_point: entry(StageKind::Fragment),
-                compilation_options: Default::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: inputs.cache,
-        });
+    let pipeline = |label: &str, compare| {
+        inputs
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(inputs.layout),
+                vertex: vertex.clone(),
+                primitive,
+                depth_stencil: kind.depth().then_some(wgpu::DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(
+                        kind.depth_write(inputs.effects) && prepass.is_none(),
+                    ),
+                    depth_compare: Some(compare),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &fragment,
+                    entry_point: entry(StageKind::Fragment),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
+                multiview_mask: None,
+                cache: inputs.cache,
+            })
+    };
+    let strict = kind.strict_layers().then(|| {
+        pipeline(
+            &format!("{label} strict depth"),
+            wgpu::CompareFunction::Less,
+        )
+    });
+    let pipeline = pipeline(&label, kind.depth_compare());
     Ok(BuiltDrawPipeline {
         pipeline,
+        strict,
         outputs,
         alpha_test: alpha,
         prepass,

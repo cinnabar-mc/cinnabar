@@ -278,3 +278,21 @@ fn a_reanchor_drops_a_flag_latched_for_the_next_tick() {
         assert_eq!(flagged, !reanchor);
     }
 }
+
+/// One off-hand swap press reaches the server on exactly the next tick's input.
+#[test]
+fn an_offhand_swap_flags_only_the_next_tick() {
+    use crate::test_support::survival_mining::{completed, ticker_with_ticks};
+    let mut ticker = ticker_with_ticks(0);
+    let next = ticker.completed_tick() + 1;
+    assert!(ticker.mark_offhand_swap());
+    for tick in [next, next + 1] {
+        ticker.enqueue_completed_physics(completed(tick)).unwrap();
+    }
+    let flagged: Vec<_> = ticker
+        .pending_snapshots()
+        .iter()
+        .map(|sample| sample.flags.bits() & PlayerInputFlags::SWAP_OFFHAND.bits() != 0)
+        .collect();
+    assert_eq!(flagged, [true, false]);
+}

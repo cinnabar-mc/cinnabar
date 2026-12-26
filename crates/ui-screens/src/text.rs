@@ -8,13 +8,19 @@ use ui::{ChatMessage, ChatMessageKind};
 /// The presentation budget for compact text surfaces; chat messages do not use it.
 pub const MAX_PRESENTED_TEXT_BYTES: usize = 512;
 
-/// The presented text for one chat row. `Translation`/command-output rows
-/// resolve their key against `translate` and splice their ordered parameters
-/// (an unknown key presents verbatim, as the vanilla client does); a `Chat`
-/// row with a source gains the `<name>` prefix via `chat.type.text`. Other
-/// kinds present their message unchanged. Bedrock `§` codes in the result are
-/// parsed later at layout time.
+/// The complete HUD line, including any rewrite made when the row arrived.
 pub fn resolve_chat_line<'a>(
+    node: &'a ChatMessage,
+    translate: impl Fn(&str) -> Option<Arc<str>>,
+) -> Cow<'a, str> {
+    match &node.display_text {
+        Some(text) => Cow::Borrowed(text),
+        None => original_chat_line(node, translate),
+    }
+}
+
+/// Resolves server translation parameters and sender formatting for the original bindings.
+pub fn original_chat_line<'a>(
     node: &'a ChatMessage,
     translate: impl Fn(&str) -> Option<Arc<str>>,
 ) -> Cow<'a, str> {
@@ -214,6 +220,7 @@ mod tests {
         parameters: &[&str],
     ) -> ChatMessage {
         ChatMessage {
+            display_text: None,
             fifo_sequence: 0,
             received_millis: 0,
             kind,

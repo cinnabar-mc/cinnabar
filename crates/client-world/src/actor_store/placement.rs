@@ -2,6 +2,7 @@ use protocol::ActorMetadataValue;
 use protocol_ids::{ActorDataKey, ActorFlag};
 
 use super::ActorStore;
+use crate::Presented;
 
 /// Head turn, in degrees either side of the body, at or beyond which a seat does not limit it.
 const UNLOCKED_HEAD_DEGREES: f32 = 180.0;
@@ -215,6 +216,47 @@ impl ActorStore {
         ))
     }
 
+    /// Feet of `rider_unique_id` on its mount's seat as the mount draws this frame, `alpha`
+    /// of the way through the actor clock's tick: the mount's staged or live previous and
+    /// current poses, eased as its own render eases them. The view and picks read it; the
+    /// rider's sent position keeps the seat of the tick the mount last completed.
+    /// `None` when the seat is unknown, the mount is itself seated, or the client predicts the
+    /// mount's pose on the rider's own clock, which the rider already follows.
+    pub(crate) fn rider_render_seat(
+        &self,
+        rider_unique_id: i64,
+        alpha: f32,
+    ) -> Option<Presented<[f32; 3]>> {
+        let ridden = self.ridden_unique_id(rider_unique_id)?;
+        let mount = self.actors.get(self.unique_to_runtime.get(&ridden)?)?;
+        if self.local_vehicle_renders_on_rider_clock(mount.runtime_id)
+            || self.riding.rider_to_ridden.contains_key(&mount.unique_id)
+        {
+            return None;
+        }
+        let alpha = alpha.clamp(0.0, 1.0);
+        let ease = |from: [f32; 3], to: [f32; 3]| {
+            std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * alpha)
+        };
+        let (feet, previous_yaw, yaw) = match self.pick_ahead(mount.runtime_id) {
+            Some(pick) => (
+                ease(pick.previous_position, pick.state.pose.position),
+                pick.previous_yaw,
+                pick.state.pose.yaw,
+            ),
+            None => (
+                mount.interpolated_position(alpha)?.into_inner(),
+                mount.previous_pose.yaw,
+                mount.yaw,
+            ),
+        };
+        let yaw = previous_yaw + wrap_degrees(yaw - previous_yaw) * alpha;
+        let (seat, _) = self.rider_seat_on(rider_unique_id, feet, yaw)?;
+        seat.iter()
+            .all(|axis| axis.is_finite())
+            .then_some(Presented::new(seat))
+    }
+
     /// The view lock of `rider_unique_id`'s seat, with its vehicle's yaw `alpha` of the way
     /// through the current tick; `None` unless the server locks the seat's rotation.
     pub(crate) fn rider_view_lock(&self, rider_unique_id: i64, alpha: f32) -> Option<SeatViewLock> {
@@ -379,14 +421,7 @@ impl ActorStore {
 
     /// Authoritative body boxes for the caller's native liquid-contact sampling.
     pub(crate) fn fluid_probes(&self) -> impl Iterator<Item = ActorFluidProbe> + '_ {
-        self.actors.values().filter_map(|actor| {
-            let (min, max) = actor.bounding_box()?;
-            Some(ActorFluidProbe {
-                runtime_id: actor.runtime_id,
-                min,
-                max,
-            })
-        })
+        self.actors.values().filter_map(|actor| actor.fluid_probe())
     }
 
     /// The streamed bed block of every sleeping actor; sleepers without a bed position are skipped.
@@ -435,6 +470,11 @@ impl ActorStore {
         self.view.combat_visuals = visuals;
     }
 
+    /// Records the level's day time for clock-driven animation queries.
+    pub(crate) fn set_world_time(&mut self, ticks: Option<i64>) {
+        self.view.world_time = ticks;
+    }
+
     /// Records the view's world position for camera-relative animation queries.
     pub(crate) fn set_camera_position(&mut self, position: [f32; 3]) {
         if position.iter().all(|value| value.is_finite())
@@ -466,6 +506,19 @@ pub struct ActorFluidProbe {
     pub runtime_id: u64,
     pub min: [f32; 3],
     pub max: [f32; 3],
+}
+
+impl ActorFluidProbe {
+    /// The body-box point tested for submersion: the eye at nine tenths of the height, as vanilla
+    /// places a mob's eyes by default; per-entity breathing offsets are not modelled.
+    #[must_use]
+    pub fn breathing_point(&self) -> [f32; 3] {
+        [
+            (self.min[0] + self.max[0]) * 0.5,
+            self.min[1] + (self.max[1] - self.min[1]) * 0.9,
+            (self.min[2] + self.max[2]) * 0.5,
+        ]
+    }
 }
 
 #[cfg(test)]
@@ -676,6 +729,17 @@ impl ActorStore {
 mod compiled_seat_tests;
 
 impl super::ActorSnapshot {
+    /// Current body bounds for liquid sampling, if its collision size is usable.
+    #[must_use]
+    pub fn fluid_probe(&self) -> Option<ActorFluidProbe> {
+        let (min, max) = self.bounding_box()?;
+        Some(ActorFluidProbe {
+            runtime_id: self.runtime_id,
+            min,
+            max,
+        })
+    }
+
     /// The bed block the server streams for this actor.
     #[must_use]
     pub fn bed_position(&self) -> Option<[i32; 3]> {

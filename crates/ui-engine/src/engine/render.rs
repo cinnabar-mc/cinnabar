@@ -105,7 +105,9 @@ fn prepare_with<R: Borrow<FormRender>>(
     ];
     let render = {
         let cache = RefCell::new(&mut *frame.layouts);
-        let atlas = textures.set.lock();
+        let mut atlas = textures.set.lock();
+        // A layout omits images whose size is unknown, so finished reads must arrive before it.
+        atlas.poll_native_images();
         let view = Textures {
             assets: textures.assets,
             set: textures.set,
@@ -193,10 +195,9 @@ fn paint(
     let inputs = retained.is_some().then(|| PaintInputs::of(&*frame, &art));
     let start = frame.nodes.len();
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
-    let mut atlas = textures.set.lock();
+    let atlas = textures.set.lock();
     let layouts = &mut *frame.layouts;
     let mut canvas = Canvas {
-        prepared: Default::default(),
         textures: Textures {
             assets: textures.assets,
             set: textures.set,
@@ -205,9 +206,11 @@ fn paint(
         },
         solid_page: frame.solid_page,
         edit: host_edit::Target::from_frame(render, art),
+        edit_layout: None,
         art,
         now: frame.now,
         screen: [0.0, 0.0, frame.content[0], frame.content[1]],
+        window: frame.safe_area.window_bounds(frame.content),
         layouts,
         font: frame.font,
         metrics: frame.metrics,
@@ -232,17 +235,13 @@ fn paint(
     // Recording stops even when painting failed, so later samples are not collected.
     let animation = inputs.is_some().then(|| canvas.animator.finish_record());
     let top = painted?;
-    let prepared = std::mem::take(&mut canvas.prepared);
+    // Presses land where controls are drawn, not where a moving screen will settle.
+    let hits = canvas.animator.drawn_hits(&render.hits);
+    let edit_layout = canvas.edit_layout.take();
     drop(canvas);
-    let rasters = prepared.publish(
-        &mut atlas,
-        textures.set.server_page,
-        frame.nodes,
-        textures.set,
-    )?;
     let origin = [frame.safe_area.left(), frame.safe_area.top()];
     let painted = EngineFrame {
-        hits: render.hits.clone(),
+        hits,
         report: render.report.clone(),
         cancel_target: render.cancel_target.clone(),
         origin,
@@ -257,6 +256,9 @@ fn paint(
             frame.metrics,
             frame.font,
             frame.translate,
+            art.view
+                .and_then(|view| view.focused.as_deref())
+                .zip(edit_layout.as_ref()),
         ),
         top,
     };
@@ -273,7 +275,6 @@ fn paint(
                 .unwrap_or_else(|poison| poison.into_inner())
                 .events_fired(),
             animation,
-            rasters,
             nodes: frame.nodes[start..].to_vec(),
             next: *frame.next,
             frame: painted.clone(),
@@ -324,7 +325,8 @@ fn paint_nodes(
     Ok(top)
 }
 
-/// Each edit box's text label as painted, including its effective scale and named face.
+/// Each edit box's text label as painted, including its effective scale and named face. `edited`
+/// is the focused box and the layout its text painted with.
 fn edit_texts(
     hits: &[HitRegion],
     nodes: &[DrawNode],
@@ -332,11 +334,12 @@ fn edit_texts(
     metrics: TextMetrics,
     font: &assets::RuntimeFontCatalog,
     translate: &dyn Fn(&str) -> Option<std::sync::Arc<str>>,
+    edited: Option<(&str, &Arc<ui::TextLayout>)>,
 ) -> Vec<EditText> {
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     hits.iter()
         .filter_map(|region| {
-            let (target, _) = region.widget.edit.as_ref()?.text_target.as_ref()?;
+            let (target, ..) = region.widget.edit.as_ref()?.text_target.as_ref()?;
             nodes.iter().find_map(|node| match &node.draw {
                 Draw::Text {
                     text,
@@ -361,6 +364,9 @@ fn edit_texts(
                         scale: label.factor(),
                         effect_scale_1024: label.effect_scale_1024(),
                         font: (!std::ptr::eq(face, font)).then(|| name.to_owned()),
+                        layout: edited
+                            .filter(|(key, _)| *key == region.key)
+                            .map(|(_, layout)| Arc::clone(layout)),
                     })
                 }
                 _ => None,

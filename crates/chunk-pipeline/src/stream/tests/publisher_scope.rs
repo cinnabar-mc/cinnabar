@@ -227,7 +227,7 @@ fn publisher_cohort_accessor_is_exposed_only_after_fifo_commit() {
 }
 
 #[test]
-fn source_capture_occurs_at_move_fifo_commit_before_later_publisher_eviction() {
+fn move_commits_its_source_cohort_before_a_later_publisher_eviction() {
     let mut stream = WorldStream::new(WorldBootstrap {
         local_player_unique_id: 1,
         dimension: 0,
@@ -249,7 +249,6 @@ fn source_capture_occurs_at_move_fifo_commit_before_later_publisher_eviction() {
     };
     stream.residency.loaded_columns.insert(source);
     stream.retention.chunk_radius = Some(16);
-    stream.schedule_source_capture(2);
 
     stream
         .submit(
@@ -282,7 +281,6 @@ fn source_capture_occurs_at_move_fifo_commit_before_later_publisher_eviction() {
         )
         .unwrap();
 
-    assert!(stream.publisher.source_columns.contains(&source));
     assert!(matches!(
         stream.take_committed_controls().as_slice(),
         [super::CommittedControlEvent::MovePlayer {
@@ -293,7 +291,6 @@ fn source_capture_occurs_at_move_fifo_commit_before_later_publisher_eviction() {
     ));
     assert!(stream.retain_local([1_040.5, 70.0, 1_040.5]));
     assert!(!stream.tracked_columns().contains(&source));
-    assert!(stream.publisher.source_columns.contains(&source));
 }
 
 #[test]
@@ -352,11 +349,10 @@ fn only_disjoint_local_teleports_may_provisionally_rebase_publisher_retention() 
         let mut stream = stream_at_origin();
         stream.submit(1, WorldEvent::MovePlayer(movement)).unwrap();
         // None of these moves is a disjoint local teleport, so none provisionally
-        // rebases the publisher: the publisher center, armed local resets, and
-        // rebase flag are all left untouched. Chunk-grid retention recenters on
+        // rebases the publisher: the publisher center and rebase flag are left
+        // untouched. Chunk-grid retention recenters on
         // the local player independently and is covered by its own tests.
         assert_eq!(stream.publisher.center, Some([0, 70, 0]));
-        assert_eq!(stream.publisher.local_reset.armed, 0);
         assert!(!stream.publisher.provisional_rebase);
     }
 }

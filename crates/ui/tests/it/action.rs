@@ -42,19 +42,7 @@ fn derived_display_scale_covers_dpi_without_expanding_user_preferences() {
 }
 
 #[test]
-fn actions_are_device_neutral_and_limits_are_fixed() {
-    assert_eq!(UiAction::Accept, UiAction::Accept);
-    let point = UiPoint::new(10.0, 20.0).unwrap();
-    assert_eq!(
-        UiAction::PointerPrimary {
-            position: point,
-            phase: PointerPhase::Pressed
-        },
-        UiAction::PointerPrimary {
-            position: point,
-            phase: PointerPhase::Pressed
-        }
-    );
+fn limits_are_fixed() {
     assert_eq!(UiLimits::MAX_NODES, 65_536);
     assert_eq!(UiLimits::MAX_TEXT_BYTES, 16_384);
     assert_eq!(UiLimits::MAX_FOCUSABLE, 4_096);

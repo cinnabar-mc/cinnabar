@@ -33,6 +33,7 @@ fn fixture(path: &std::path::Path, selected: Option<&str>) -> App {
             packs,
             cache: path.join("cache"),
             discovered: Vec::new(),
+            releases_unread: false,
         }),
     })
     .insert_resource(menu)

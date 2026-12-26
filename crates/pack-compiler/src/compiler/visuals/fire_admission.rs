@@ -3,7 +3,7 @@ use super::state::{exact_tagged_byte, exact_tagged_string};
 use assets::facts::BlockProperty;
 
 /// Compile independent top-support and catch-chance facts for fire geometry.
-/// The cube support fallback remains provisional; complete admission is tracked in plan.md.
+/// The cube support fallback remains provisional, and admission is incomplete.
 pub(in crate::compiler) fn apply(record: &RegistryRecord, visual: &mut BlockVisual) {
     visual
         .flags

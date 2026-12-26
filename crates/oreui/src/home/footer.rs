@@ -1,6 +1,7 @@
 //! Account and utility controls beneath the home panels.
 
 use super::super::icons::{self, Icon};
+use super::super::motion::Kind;
 use super::super::theme::SECONDARY_BUTTON;
 use launcher::menu::auth::AuthState;
 use {

@@ -49,17 +49,38 @@ fn paint(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2]) {
     .unwrap();
 }
 /// Repaints the gameplay overlay before Settings, as an in-world HUD may do on resize.
-fn paint_overlay(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2]) {
+fn paint_overlay(
+    p: &mut UiPresentationRuntime,
+    runtime: &UiRuntime,
+    size: [u32; 2],
+) -> Vec<UiNode> {
+    let mut nodes = Vec::new();
     p.enable_touch_controls(true);
     let metrics = TextMetrics::for_viewport(size, ui::DpiScale::new(1.).unwrap(), None);
     p.append_touch_controls(
         runtime,
-        &mut Vec::new(),
+        &mut nodes,
         &mut 0,
         metrics,
         size.map(|side| side as f32),
     )
     .unwrap();
+    nodes
+}
+
+#[test]
+fn touch_editor_hides_gameplay_toggles_without_clearing_them() {
+    let size = [1280, 720];
+    let Some((mut p, runtime, _)) = setup(size) else {
+        return;
+    };
+    let preview = paint_overlay(&mut p, &runtime, size);
+    p.set_touch_toggles((true, true));
+    assert_eq!(paint_overlay(&mut p, &runtime, size), preview);
+    p.close_touch_editor();
+    let toggled = paint_overlay(&mut p, &runtime, size);
+    p.set_touch_toggles((false, false));
+    assert_ne!(paint_overlay(&mut p, &runtime, size), toggled);
 }
 
 /// Sends a complete gesture through the shared editor's retained hit regions.
@@ -233,6 +254,23 @@ fn touch_editor_keeps_the_fitted_dpad_position() {
         (painted[0] - x).abs() < 0.1 && (painted[1] - y).abs() < 0.1,
         "gameplay {painted:?} != editor {fitted:?}"
     );
+}
+
+/// A size saved on another screen opens at the size gameplay shows here, inside the edges.
+#[test]
+fn touch_editor_opens_an_oversized_saved_control_at_its_fitted_size() {
+    let size = [1280, 720];
+    let Some((mut p, runtime, mut view)) = setup_mode(size, TouchControlMode::Classic) else {
+        return;
+    };
+    p.close_touch_editor();
+    let mut layout = TouchLayout::default();
+    layout.set_scaled("dpad", [0.5, 0.5], 3.);
+    Arc::make_mut(&mut view.settings_options).set_touch_layout(layout);
+    p.set_menu_view(Some(view));
+    paint(&mut p, &runtime, size);
+    let [_, y, _, h] = p.touch_editor_bounds("dpad").unwrap();
+    assert!(y.abs() < 0.1 && (h - 720.).abs() < 0.1, "{y} {h}");
 }
 
 /// Every editable control must move its actual artwork and hit area, including packed utilities.

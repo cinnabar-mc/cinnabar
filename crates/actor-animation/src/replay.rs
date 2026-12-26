@@ -38,7 +38,7 @@ impl Replay {
             std::mem::take(&mut evaluated.server_animations),
         );
         let clocks = std::mem::replace(
-            &mut state.clip_clocks,
+            &mut state.clips.clocks,
             std::mem::take(&mut evaluated.clip_clocks),
         );
         if !retain {

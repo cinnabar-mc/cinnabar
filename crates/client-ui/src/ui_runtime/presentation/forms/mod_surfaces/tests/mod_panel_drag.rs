@@ -75,11 +75,15 @@ fn pointer(presentation: &UiPresentationRuntime, logical: [f32; 2]) -> [f32; 2] 
 
 /// Publishes a fresh worker-prepared catalog atomically with its active packet panel.
 fn publish(presentation: &mut UiPresentationRuntime, panel: &Panel) {
-    let prepared = PreparedPanelUi::prepare(Arc::new(PanelBundle {
-        panel: panel.clone(),
-        surfaces: Default::default(),
-        control_schemas: Default::default(),
-    }))
+    let prepared = PreparedPanelUi::prepare(Arc::new(
+        PanelBundle {
+            panel: panel.clone(),
+            surfaces: Default::default(),
+            control_schemas: Default::default(),
+        }
+        .validated()
+        .unwrap(),
+    ))
     .unwrap();
     presentation
         .mod_ui_mut()

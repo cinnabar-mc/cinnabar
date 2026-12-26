@@ -1,10 +1,9 @@
-//! Server texture sets' normal, height and material layers for the Enhanced renderer.
+//! Server texture sets' normal, height and material layers.
 //!
 //! A static overlay texture whose colour came from a pack texture set with surface layers is
 //! decoded again into authored PBR layers once the overlay's colour pages are placed. The layers
-//! go into sparse Enhanced pages keyed by the overlay texture reference, charged to the same
-//! terrain byte budget as the colour pages. Builds that cannot draw Enhanced skip the work, and
-//! a set that no longer fits keeps only its colour.
+//! go into sparse PBR pages keyed by the overlay texture reference, charged to the same terrain
+//! byte budget as the colour pages. A set that no longer fits keeps only its colour.
 
 use std::collections::BTreeMap;
 
@@ -14,10 +13,9 @@ use resource_pack::LayeredPackView;
 
 use super::Builder;
 
-/// Whether this build decodes server texture-set surfaces; only the Enhanced renderer reads
-/// them. Tests always do, so the CPU path stays covered while Enhanced is disabled.
-pub(super) const DECODE_SERVER_SURFACES: bool =
-    render_model::ENHANCED_RENDERING_ENABLED || cfg!(any(test, feature = "test-support"));
+/// Whether this build decodes server texture-set surfaces. No renderer is given them yet, so
+/// only tests do, which keeps the CPU path covered.
+pub(super) const DECODE_SERVER_SURFACES: bool = cfg!(any(test, feature = "test-support"));
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -60,9 +58,9 @@ impl PbrCandidates {
 }
 
 impl Builder<'_> {
-    /// Decodes the recorded texture sets' surfaces into the overlay's sparse Enhanced pages,
+    /// Decodes the recorded texture sets' surfaces into the overlay's sparse PBR pages,
     /// in texture-reference order, until the terrain byte budget is spent. Sets past the budget
-    /// keep only their colour; that budget is not a verified native limit (see `plan.md`).
+    /// keep only their colour; that budget is not a verified native limit.
     pub(super) fn build_server_surfaces(&mut self, view: &LayeredPackView) {
         let candidates = std::mem::take(&mut self.pbr).sets;
         let mut pages = PbrPages::default();

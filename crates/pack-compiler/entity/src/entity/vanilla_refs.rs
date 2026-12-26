@@ -10,9 +10,13 @@ use super::*;
 
 const MAX_GEOMETRY_TEXT_BYTES: usize = 8 * 1024 * 1024;
 
-/// Reads the pack's named render controllers, animations, animation controllers and geometry.
+/// Reads the pack's client entities, and its named render controllers, animations, animation controllers and geometry.
 pub fn compile_vanilla_entity_refs(root: &Path) -> Result<VanillaEntityRefs, AssetError> {
     let mut refs = VanillaEntityRefs::new();
+    refs.entities = load_vanilla_entity_definitions(root)?
+        .into_iter()
+        .map(|(identifier, versions)| (identifier.into(), versions))
+        .collect();
     for (family, key) in [
         ("render_controllers", "render_controllers"),
         ("animations", "animations"),

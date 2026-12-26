@@ -62,6 +62,7 @@ struct PreparedAtmosphere {
 pub fn prepare_environment(
     view: &LayeredPackView,
     base: &EnvironmentBase,
+    vanilla: Option<&assets::VanillaEntityRefs>,
     atmosphere_changed: bool,
     particles_changed: bool,
 ) -> PreparedEnvironment {
@@ -82,7 +83,7 @@ pub fn prepare_environment(
     });
     let particles = particles_changed.then(|| {
         compile(Subscriber::Particles, &stack, &mut dependencies, |view| {
-            particles::prepare_particles(view, base.particles.as_deref())
+            particles::prepare_particles(view, base.particles.as_deref(), vanilla)
         })
     });
     PreparedEnvironment {

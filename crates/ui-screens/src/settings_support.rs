@@ -1,44 +1,7 @@
-//! General settings links and Help Center use the pinned pack's authored controls.
+//! The Help Center prompt uses the pinned pack's authored rating prompt.
 
-use json_ui::{DataSource, HitRegion, Scalar};
-use launcher::menu::{
-    MenuAction,
-    settings_support::{SupportAction, SupportDialog, SupportLink},
-};
+use json_ui::{DataSource, Scalar};
 use ui_engine::engine::screen::{Translate, translated};
-
-/// Resolves each authored hyperlink control without accepting arbitrary destinations.
-pub(super) fn action(region: &HitRegion) -> Option<MenuAction> {
-    let action = match region.pressed.as_deref() {
-        Some("button.feedback_link") => SupportAction::Dialog(SupportDialog::Help),
-        Some("button.font_license_popup") => SupportAction::Dialog(SupportDialog::FontLicense),
-        Some("change_gamertag_button") => SupportAction::Open(SupportLink::Gamertag),
-        Some("manage_account_button") => SupportAction::Open(SupportLink::Account),
-        _ => SupportAction::Open(link_for_key(&region.key)?),
-    };
-    Some(MenuAction::SettingsSupport(action))
-}
-
-/// Matches named pack controls, including their inherited internal button region.
-fn link_for_key(key: &str) -> Option<SupportLink> {
-    let contains = |control| {
-        key.split('/')
-            .any(|segment| segment.split('@').next() == Some(control))
-    };
-    if contains("attribution_link_button") {
-        Some(SupportLink::Attribution)
-    } else if contains("licensed_content_link_button") {
-        Some(SupportLink::LicensedContent)
-    } else if contains("change_gamertag_button_mobile") {
-        Some(SupportLink::Gamertag)
-    } else if contains("manage_account_button_mobile")
-        || (contains("gamertag_controls") && contains("link_button"))
-    {
-        Some(SupportLink::Account)
-    } else {
-        None
-    }
-}
 
 /// Populates vanilla's three feedback prompt bindings on the actual rating prompt.
 pub fn help_data(data: &mut DataSource, translate: Translate<'_>) {

@@ -104,7 +104,7 @@ fn vendor_neutral_snapshot_maps_to_protocol_2168_player_auth_input() {
     );
     assert_eq!(input.interact_rotation.to_array(), [-32.0, 87.0]);
     assert_eq!(input.input_mode, InputMode::Mouse);
-    assert_eq!(input.play_mode, ClientPlayMode::Normal);
+    assert_eq!(input.play_mode, ClientPlayMode::Screen);
     // The protocol-1001 Unknown(-1) workaround is gone: gophertunnel writes
     // this with io.Varint32 (zigzag), which the generated enum now matches.
     assert_eq!(input.new_interaction_model, NewInteractionModel::Crosshair);

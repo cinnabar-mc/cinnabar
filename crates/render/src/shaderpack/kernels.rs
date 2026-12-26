@@ -2,7 +2,9 @@
 
 use super::{geometry::ShaderpackGeometrySettings, plugin::LoadedShaderPack};
 use bevy::{
-    prelude::*,
+    prelude::{
+        AssetEvent, Assets, Commands, MessageReader, Query, Res, ResMut, Resource, Shader, With,
+    },
     render::{render_resource::PipelineCache, renderer::RenderDevice},
 };
 use render_scene::shaderpack::ShaderPackRendering;
@@ -13,7 +15,7 @@ static REQUIRED_STORAGE_BUFFERS: std::sync::LazyLock<u32> = std::sync::LazyLock:
 });
 
 /// Rejects devices whose per-stage storage budget cannot run the optional helper kernels.
-pub(super) fn validate_device(limits: &wgpu::Limits) -> Result<(), String> {
+pub fn validate_device(limits: &wgpu::Limits) -> Result<(), String> {
     let required = *REQUIRED_STORAGE_BUFFERS;
     let available = limits.max_storage_buffers_per_shader_stage;
     if available < required {
@@ -105,7 +107,7 @@ pub(super) fn prepare_kernels(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::ecs::system::RunSystemOnce;
+    use bevy::{ecs::system::RunSystemOnce, prelude::*};
 
     /// Checks complete pipeline budgets, including output groups, at the device boundary.
     #[test]

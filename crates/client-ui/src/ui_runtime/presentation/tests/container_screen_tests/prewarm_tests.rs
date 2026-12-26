@@ -17,7 +17,7 @@ fn fixed_labels() -> Vec<serde_json::Value> {
 }
 
 /// Installs an original inventory definition over the in-memory engine carrier.
-fn inventory_fixture(
+pub(super) fn inventory_fixture(
     definition: serde_json::Value,
 ) -> (UiPresentationRuntime, UiRuntime, player_state::PlayerState) {
     let mut player = player_state::PlayerState::new(1);
@@ -58,7 +58,7 @@ fn draw(
 }
 
 /// Builds exactly one frame, allowing tests to observe unfinished preparation.
-fn draw_frame(
+pub(super) fn draw_frame(
     presentation: &mut UiPresentationRuntime,
     runtime: &UiRuntime,
     player: &player_state::PlayerState,

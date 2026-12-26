@@ -43,7 +43,8 @@ impl SettingsOptions {
 #[cfg(test)]
 mod tests {
     use crate::menu::settings_options::{
-        SETTINGS_FILE, SettingId, SettingsGroup, SettingsOptions, video_presets::VideoPreset,
+        SETTINGS_FILE, SETTINGS_SCHEMA, SettingId, SettingsGroup, SettingsOptions,
+        video_presets::VideoPreset,
     };
 
     const EXPECTED_SCALE: u8 = if cfg!(target_os = "android") { 75 } else { 100 };
@@ -236,26 +237,64 @@ mod tests {
             EXPECTED_SCALE
         );
     }
+
+    /// Players who set the former FSR sharpness toggle keep that filter; everyone else gets Fast.
     #[test]
-    fn sharpening_persists_and_resets_with_video_settings() {
-        let mut saved = SettingsOptions::default();
+    fn saved_sharpness_choices_keep_their_filter_and_unsaved_files_use_fast() {
+        use render_api::UpscalingMode::{Fast, Fsr1, Fsr1Sharp};
+        const KEY: &str = "render_scale_sharpen";
         assert_eq!(
-            saved.user_settings().video.render_scale_sharpen,
-            ui::DEFAULT_RENDER_SCALE_SHARPEN
+            SettingsOptions::default().user_settings().video.upscaling,
+            Fast
         );
-        saved.set(SettingId::RenderResolution.index(), 37);
-        saved.set(SettingId::RenderScaleSharpen.index(), 0);
-        let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&saved).unwrap()).unwrap();
-        assert_eq!(loaded.user_settings().video.render_scale_percent, 37);
-        assert!(!loaded.user_settings().video.render_scale_sharpen);
-        loaded.reset_group(SettingsGroup::Video);
-        assert_eq!(
-            loaded.user_settings().video.render_scale_percent,
-            EXPECTED_SCALE
-        );
-        assert_eq!(
-            loaded.user_settings().video.render_scale_sharpen,
-            ui::DEFAULT_RENDER_SCALE_SHARPEN
-        );
+        for schema in 1..=SETTINGS_SCHEMA {
+            for (saved, expected) in [
+                (Some(0), Fsr1),
+                (Some(1), Fsr1Sharp),
+                (Some(2), Fast),
+                (None, Fast),
+            ] {
+                let mut file =
+                    serde_json::json!({"schema": schema, "values": {"render_resolution": 50}});
+                if let Some(value) = saved {
+                    file["values"][KEY] = value.into();
+                }
+                let loaded = SettingsOptions::decode(&serde_json::to_vec(&file).unwrap()).unwrap();
+                for options in [&loaded, &reload(&loaded)] {
+                    assert_eq!(
+                        options.user_settings().video.upscaling,
+                        expected,
+                        "schema {schema}, saved {saved:?}"
+                    );
+                    let stored = serde_json::to_value(options).unwrap();
+                    assert_eq!(
+                        stored["values"].get(KEY),
+                        saved.map(serde_json::Value::from).as_ref(),
+                        "loading must not save a choice the player never made"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_upscaling_mode_persists_and_resets_with_video_settings() {
+        for mode in render_api::UpscalingMode::ALL {
+            let mut saved = SettingsOptions::default();
+            saved.set(SettingId::RenderResolution.index(), 37);
+            saved.set(SettingId::Upscaling.index(), mode as i32);
+            let mut loaded = reload(&saved);
+            assert_eq!(loaded.user_settings().video.render_scale_percent, 37);
+            assert_eq!(loaded.user_settings().video.upscaling, mode);
+            loaded.reset_group(SettingsGroup::Video);
+            assert_eq!(
+                loaded.user_settings().video.render_scale_percent,
+                EXPECTED_SCALE
+            );
+            assert_eq!(
+                loaded.user_settings().video.upscaling,
+                render_api::UpscalingMode::DEFAULT
+            );
+        }
     }
 }

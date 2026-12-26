@@ -1,6 +1,6 @@
 use world::{
     BlockEntityNbt, BlockEntityNbtError, MAX_BLOCK_ENTITY_NBT_BYTES, MAX_NBT_COLLECTION_LENGTH,
-    MAX_NBT_DEPTH, MAX_NBT_STRING_BYTES, RootByteCandidate,
+    MAX_NBT_DEPTH, MAX_NBT_STRING_BYTES,
 };
 
 fn var_u32(mut value: u32, out: &mut Vec<u8>) {
@@ -77,24 +77,18 @@ fn idless_note_nbt(note: u8, powered: u8) -> Vec<u8> {
 }
 
 #[test]
-fn idless_note_requires_bounded_typed_note_fields() {
+fn idless_note_fields_decode_without_an_id() {
     for (note, powered) in [(0, 0), (24, 1), (25, 2)] {
         let encoded = idless_note_nbt(note, powered);
-        let (nbt, consumed) = BlockEntityNbt::decode_prefix(&encoded).expect("typed candidates");
+        let (nbt, consumed) = BlockEntityNbt::decode_prefix(&encoded).expect("note fields");
         assert_eq!(consumed, encoded.len());
         assert_eq!(nbt.bytes(), encoded);
         assert_eq!(nbt.id(), None);
-        assert_eq!(nbt.note_candidate(), RootByteCandidate::Value(note));
-        assert_eq!(nbt.powered_candidate(), RootByteCandidate::Value(powered));
     }
-
-    let (unrelated, _) = BlockEntityNbt::decode_prefix(&[10, 0, 0]).expect("empty compound");
-    assert_eq!(unrelated.note_candidate(), RootByteCandidate::Absent);
-    assert_eq!(unrelated.powered_candidate(), RootByteCandidate::Absent);
 }
 
 #[test]
-fn note_candidates_record_wrong_types_and_duplicates_without_rejecting_other_ids() {
+fn note_fields_of_other_types_and_duplicates_do_not_reject_other_ids() {
     let mut encoded = vec![10, 0];
     named_header(8, b"id", &mut encoded);
     string(b"Chest", &mut encoded);
@@ -112,8 +106,6 @@ fn note_candidates_record_wrong_types_and_duplicates_without_rejecting_other_ids
     assert_eq!(consumed, encoded.len());
     assert_eq!(nbt.bytes(), encoded);
     assert_eq!(nbt.id(), Some("Chest"));
-    assert_eq!(nbt.note_candidate(), RootByteCandidate::Invalid);
-    assert_eq!(nbt.powered_candidate(), RootByteCandidate::Invalid);
 }
 
 #[test]

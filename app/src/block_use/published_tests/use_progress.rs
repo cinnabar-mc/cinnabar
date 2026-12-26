@@ -84,6 +84,19 @@ fn eating_progress_precedes_each_due_input_in_a_catchup_frame() {
         progress(&packets),
         [108, 112, 116, 120, 124, 128, 132].map(|tick| (tick, 42, 300 << 16)),
     );
+    // One frame's catch-up sounds only its last step.
+    let mut item_use = app
+        .world_mut()
+        .resource_mut::<client_interaction::item_use::ItemUseRuntime>();
+    assert_eq!(
+        item_use.take_consume_step(),
+        Some(client_world::ConsumeStep {
+            network_id: 300,
+            metadata: 0,
+            finishes: true,
+        })
+    );
+    assert_eq!(item_use.take_consume_step(), None);
 }
 
 #[test]

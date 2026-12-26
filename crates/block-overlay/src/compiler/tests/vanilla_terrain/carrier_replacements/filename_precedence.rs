@@ -63,6 +63,7 @@ fn builder<'a>(
         slots: Default::default(),
         materials: Default::default(),
         state_masks: Default::default(),
+        legacy_faces: false,
         unresolved_masks: Default::default(),
         pbr: Default::default(),
         visuals: Default::default(),

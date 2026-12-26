@@ -155,6 +155,7 @@ impl Translation {
                 ready: |line| line.contains(BDS_READY_MARKER),
                 label: "bds setup".to_owned(),
                 on_exit: Some(on_exit),
+                tap: None,
             },
             cancel,
         )
@@ -207,6 +208,7 @@ fn scratch_spec(dir: PathBuf) -> StartSpec {
         view_distance: Some(super::bds::MIN_BDS_VIEW),
         options_unapplied: true,
         host_xuid: None,
+        local_terrain: Default::default(),
     }
 }
 

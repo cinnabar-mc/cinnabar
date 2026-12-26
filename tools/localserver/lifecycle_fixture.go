@@ -36,7 +36,10 @@ func (netherFixture) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		}
 		tx.RemoveEntity(e)
 		nether.Do(func(tx *world.Tx) {
-			tx.AddEntityAt(handle, mgl64.Vec3{0.5, float64(tx.HighestBlock(0, 0) + 1), 0.5})
+			pos := mgl64.Vec3{0.5, float64(tx.HighestBlock(0, 0) + 1), 0.5}
+			// The teleport makes the session drop movement the client sent from the old dimension,
+			// which would otherwise count as a deadly fall through the Nether's floor.
+			tx.AddEntityAt(handle, pos).(*player.Player).Teleport(pos)
 		})
 	})
 }

@@ -121,7 +121,6 @@ fn forbidden_overlay_edit_boxes_release_focus_and_reject_focus_requests() {
 /// A shown mod view hides the inventory, so no cell is left for a named click to press.
 #[test]
 fn a_shown_mod_view_leaves_no_inventory_cell_pressable() {
-    use crate::ui_runtime::presentation::inventory_pointer::InventoryScreen;
     let Some(mut presentation) = crate::test_support::engine_presentation() else {
         eprintln!("skipping mod view cell test: missing installed UI carrier; make assets");
         return;
@@ -135,8 +134,7 @@ fn a_shown_mod_view_leaves_no_inventory_cell_pressable() {
             .build(&player, &runtime, now, [1920, 1080], dpi)
             .unwrap();
     }
-    let screen = InventoryScreen::of_runtime(&player, &runtime);
-    assert!(!presentation.inventory_screen_cells(screen).is_empty());
+    assert!(!presentation.inventory_screen_cells().is_empty());
 
     let template = serde_json::json!({"namespace":"view_test",
         "view": {"type":"panel", "size":["100%","100%"]}});
@@ -163,5 +161,5 @@ fn a_shown_mod_view_leaves_no_inventory_cell_pressable() {
         .build(&player, &runtime, 1000, [1920, 1080], dpi)
         .unwrap();
     assert!(presentation.mod_ui().mod_view_shown());
-    assert!(presentation.inventory_screen_cells(screen).is_empty());
+    assert!(presentation.inventory_screen_cells().is_empty());
 }

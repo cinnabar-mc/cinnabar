@@ -43,10 +43,6 @@ impl ModelWorkloadMetrics {
             .visible
             .model_draw_ref_count
             .max(visible.model_draw_ref_count);
-        snapshot.visible.legacy_fixed_slot_quad_invocations_avoided = snapshot
-            .visible
-            .legacy_fixed_slot_quad_invocations_avoided
-            .max(visible.legacy_fixed_slot_quad_invocations_avoided);
     }
 }
 

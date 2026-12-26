@@ -65,11 +65,10 @@ impl ActorStore {
                     Some(ActorMetadataValue::Int(color)) => *color as u32,
                     _ => 0,
                 };
-                let [alpha, red, green, blue] = color
-                    .to_be_bytes()
-                    .map(|byte| f32::from(byte) / f32::from(u8::MAX));
+                let [alpha, red, green, blue] = color.to_be_bytes();
                 format!(
-                    ",\"variable.color.r\":{red},\"variable.color.g\":{green},\"variable.color.b\":{blue},\"variable.color.a\":{alpha}"
+                    ",{}",
+                    super::dragon_particles::color_members([red, green, blue, alpha])
                 )
             };
             let variables = format!(

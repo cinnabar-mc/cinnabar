@@ -58,7 +58,7 @@ fn pause_quit_uses_vanilla_label_and_neutral_style_for_local_and_multiplayer() {
 fn main_quit_uses_existing_destructive_style_without_recoloring_friends() {
     let view = MenuView::new(true, "Player".into());
     let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
-        super::home::draw(canvas, &view, [1280.0, 720.0], None, &|_| None).unwrap();
+        super::home::draw(canvas, &view, [1280.0, 720.0], None).unwrap();
     });
     let bounds = |action| hits.iter().find(|(found, _)| *found == action).unwrap().1;
     let quit = bounds(MenuAction::OpenExitDialog);

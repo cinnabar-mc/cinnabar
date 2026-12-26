@@ -30,8 +30,7 @@ pub(super) fn apply(view: &mut DressingRoomView, job: Job) -> Result<(), String>
             if entry.model == SkinModel::Custom || model == SkinModel::Custom {
                 return Err("Custom models keep their authored geometry.".into());
             }
-            entry.model = model;
-            entry.skin.geometry = geometry;
+            crate::player_skin::catalog::change_model(entry, model, geometry)?;
             view.skins = skins.into();
         }
         Job::Rename(index, name) => {

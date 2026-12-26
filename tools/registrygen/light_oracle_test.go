@@ -1,21 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
+	"fmt"
 )
 
-// Dragonfly reports (emission 0, filter 15) for a state it has no block implementation
-// for, so unimplemented translucent plants (glow lichen, cave vines, hanging roots, ...)
-// inherited a full light filter. The pinned retail block table carries their real values.
-const (
-	unknownBlockEmission = 0
-	unknownBlockFilter   = 15
-)
+const lightRegistryHeader = "LREG1001"
 
-// applyRetailLightCorrections applies identified native corrections, then replaces
-// unimplemented-block defaults in properties (emission | filter<<4, parallel to
-// records) with retail values. It returns the number of changed states.
-func applyRetailLightCorrections(records []Record, properties []byte, retail map[string]PMMPLightProperties) (int, error) {
+// applyRetailLightCorrections applies identified native corrections to properties (emission | filter<<4,
+// parallel to records) and returns the number of changed states.
+func applyRetailLightCorrections(records []Record, properties []byte) (int, error) {
 	if len(records) != len(properties) {
 		return 0, errors.New("light property count does not match records")
 	}
@@ -70,37 +67,27 @@ func applyRetailLightCorrections(records []Record, properties []byte, retail map
 		}
 		if stateResolved {
 			next := current&0xf0 | emission
-			if record.Name == "minecraft:sculk_sensor" || record.Name == "minecraft:calibrated_sculk_sensor" {
-				if exact, ok := retail[record.Name]; ok {
-					_, filter, err := checkedPMMPLight(record.Name, exact)
-					if err != nil {
-						return 0, err
-					}
-					next = filter<<4 | emission
-				}
-			}
 			if next != current {
 				properties[index] = next
 				changed++
 			}
-			continue
-		}
-		if current&0x0f != unknownBlockEmission || current>>4 != unknownBlockFilter {
-			continue
-		}
-		exact, ok := retail[record.Name]
-		if !ok {
-			continue
-		}
-		emission, filter, err := checkedPMMPLight(record.Name, exact)
-		if err != nil {
-			return 0, err
-		}
-		next := emission | filter<<4
-		if next != current {
-			properties[index] = next
-			changed++
 		}
 	}
 	return changed, nil
+}
+
+func decodeLREGProperties(data, breg []byte, expectedProtocol uint32, expectedCount int) ([]byte, error) {
+	if expectedCount > maxRecordCount || len(data) != 48+expectedCount+sha256.Size || string(data[:8]) != lightRegistryHeader || binary.LittleEndian.Uint32(data[8:12]) != expectedProtocol || int(binary.LittleEndian.Uint32(data[12:16])) != expectedCount {
+		return nil, fmt.Errorf("input is not protocol-%d LREG1001 with %d records", expectedProtocol, expectedCount)
+	}
+	bregDigest := sha256.Sum256(breg)
+	if !bytes.Equal(data[16:48], bregDigest[:]) {
+		return nil, errors.New("LREG BREG binding mismatch")
+	}
+	payloadEnd := 48 + expectedCount
+	payloadDigest := sha256.Sum256(data[:payloadEnd])
+	if !bytes.Equal(data[payloadEnd:], payloadDigest[:]) {
+		return nil, errors.New("LREG payload digest mismatch")
+	}
+	return append([]byte(nil), data[48:payloadEnd]...), nil
 }

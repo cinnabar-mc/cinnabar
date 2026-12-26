@@ -8,10 +8,11 @@ use bevy::{
     prelude::{
         ButtonInput, KeyCode, MouseButton, Query, Res, ResMut, Resource, Single, Window, With,
     },
+    time::{Real, Time},
     window::{CursorOptions, PrimaryWindow},
 };
 use semantic_input::{
-    ButtonEdges, ControllerFrame, DeviceFrame, KeyboardMouseFrame, MAX_CONTROLLERS,
+    ButtonEdges, ControllerFrame, DeviceFrame, InputMode, KeyboardMouseFrame, MAX_CONTROLLERS,
     MAX_TOUCH_CONTACTS, ModifierChord, TouchContact,
 };
 
@@ -69,6 +70,13 @@ pub(crate) struct SemanticPhysicalInputs<'w, 's> {
     reserved: Option<Res<'w, crate::semantic_controls::ReservedControls>>,
     effective_mode: Option<Res<'w, client_state::EffectiveGameplayInputMode>>,
     platform_buttons: Option<Res<'w, crate::platform_devices::PlatformButtonModifiers>>,
+    settings: Option<Res<'w, client_state::RuntimeSettings>>,
+    time: Option<Res<'w, Time<Real>>>,
+}
+
+/// Ordered events and held keys must come from the same device family.
+fn admits_keyboard_mouse_input(mode: Option<InputMode>) -> bool {
+    mode.is_none_or(|mode| mode == InputMode::KeyboardMouse)
 }
 
 pub(crate) fn collect_raw_input(
@@ -77,13 +85,14 @@ pub(crate) fn collect_raw_input(
     mut input_gated: bevy::prelude::Local<bool>,
     events: Option<Res<bevy::prelude::Messages<bevy::window::WindowEvent>>>,
     mut cursor: bevy::prelude::Local<bevy::ecs::message::MessageCursor<bevy::window::WindowEvent>>,
+    mut wheel: bevy::prelude::Local<client_interaction::hotbar::WheelSteps>,
 ) {
     let mode = inputs.effective_mode.as_ref().map(|m| m.0);
-    let ordered = ordered::collect(&inputs, events.as_deref(), &mut cursor);
+    let ordered = ordered::collect(&inputs, events.as_deref(), &mut cursor, &mut wheel);
     let mut translated = translate_device_frame(inputs);
     if let Some((events, lost)) = ordered {
         translated.frame.window_focus_lost |= lost;
-        if mode != Some(semantic_input::InputMode::Touch) {
+        if admits_keyboard_mouse_input(mode) {
             translated.frame.desktop_events = Some(events);
         }
     }
@@ -107,9 +116,14 @@ pub(crate) fn route_semantic_input(
     mut route: ResMut<SemanticRouteState>,
     consent: Option<Res<client_state::ConsentInput>>,
     effective_mode: Option<Res<client_state::EffectiveGameplayInputMode>>,
+    detected_mode: Option<Res<client_state::DetectedGameplayInputMode>>,
 ) {
-    if let Some(mode) = effective_mode {
-        let preferred = Some(mode.0);
+    if let Some(mode) = detected_mode {
+        if let Some(frame) = pending.frame.as_mut() {
+            frame.detected_mode = Some(mode.0);
+        }
+    } else if let Some(mode) = effective_mode {
+        let preferred = (mode.0 != InputMode::GamePad).then_some(mode.0);
         if runtime.preferred_input_mode() != preferred {
             runtime.set_preferred_input_mode(preferred);
         }
@@ -247,8 +261,10 @@ fn translate_device_frame(inputs: SemanticPhysicalInputs) -> TranslatedDeviceFra
         reserved: _,
         effective_mode,
         platform_buttons: _,
+        settings: _,
+        time: _,
     } = inputs;
-    let mode = effective_mode.as_ref().map(|m| m.0);
+    let input_mode = effective_mode.as_ref().map(|m| m.0);
     let (_, window, cursor) = window.into_inner();
     let focused = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
@@ -266,8 +282,8 @@ fn translate_device_frame(inputs: SemanticPhysicalInputs) -> TranslatedDeviceFra
         };
     }
 
-    let keyboard_mouse = (gates.keyboard_mouse && mode != Some(semantic_input::InputMode::Touch))
-        .then(|| {
+    let keyboard_mouse =
+        (gates.keyboard_mouse && admits_keyboard_mouse_input(input_mode)).then(|| {
             let mut keyboard_keys = keys
                 .get_pressed()
                 .filter_map(|key| keyboard_usage(*key))
@@ -347,7 +363,7 @@ fn translate_device_frame(inputs: SemanticPhysicalInputs) -> TranslatedDeviceFra
         });
     }
     let mut holding = Vec::new();
-    let (touches, ignored_touches) = if mode == Some(semantic_input::InputMode::KeyboardMouse) {
+    let (touches, ignored_touches) = if input_mode.is_some_and(|mode| mode != InputMode::Touch) {
         touch_targets.release_all();
         (Vec::new(), 0)
     } else {

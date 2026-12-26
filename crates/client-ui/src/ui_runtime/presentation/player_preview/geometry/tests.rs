@@ -64,9 +64,7 @@ fn source_counts_match_projected_skin_cape_armor_and_fire() {
                     );
                     let mesh = mesh_from_sources(
                         &sources,
-                        Default::default(),
-                        PreviewView::default(),
-                        0.0,
+                        Rig::new(Default::default(), PreviewView::default(), 0.0, [false; 2]),
                         [None; 2],
                         true,
                         [0.0; 4],

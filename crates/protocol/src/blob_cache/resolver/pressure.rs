@@ -114,32 +114,86 @@ impl BlobCacheResolver {
         }
     }
 
-    pub(super) fn relieve_cached_ready_pressure(&mut self) -> Result<bool, BlobCacheError> {
+    /// Check all ready columns on reaching the bound, then only each newly reconstructed one.
+    pub(super) fn relieve_cached_ready_pressure(
+        &mut self,
+        pressure: &mut CachedPressure,
+        added: Option<u64>,
+    ) -> Result<(), BlobCacheError> {
         if self.retained_cached_transaction_count() < MAX_CLIENT_BLOB_PENDING_TRANSACTIONS {
-            return Ok(false);
+            return Ok(());
         }
-        self.unblock_cached_ready_lane()
+        let (Some(&oldest), Some((&newest, _))) =
+            (self.pending_order.first(), self.ready.last_key_value())
+        else {
+            return Ok(());
+        };
+        if oldest >= added.unwrap_or(newest) {
+            return Ok(());
+        }
+        let mut blockers = Vec::new();
+        for (_, ready) in self
+            .ready
+            .range(added.unwrap_or(oldest)..=added.unwrap_or(newest))
+        {
+            pressure.collect(self, ready, &mut blockers);
+        }
+        for sequence in blockers {
+            self.abandon_pending_transaction(sequence)?;
+        }
+        Ok(())
     }
+}
 
-    /// Under transaction pressure, abandons only unresolved cached work that prevents an already
-    /// reconstructed cached packet from being emitted. This preserves per-column ordering while
-    /// ensuring the fixed transaction bound cannot permanently retain a blocked ready packet.
-    fn unblock_cached_ready_lane(&mut self) -> Result<bool, BlobCacheError> {
-        let blockers = self
-            .pending
-            .iter()
-            .filter(|(pending_sequence, pending)| {
-                self.ready.values().any(|ready| {
-                    **pending_sequence < ready.sequence
-                        && pending_blocks(pending, &ready.value, &ready.columns)
-                })
-            })
-            .map(|(sequence, _)| *sequence)
-            .collect::<Vec<_>>();
-        for sequence in &blockers {
-            self.abandon_pending_transaction(*sequence)?;
+/// Within one oldest-first pass, each pending column enters the index at most once.
+#[derive(Default)]
+pub(super) struct CachedPressure {
+    scanned_before: u64,
+    by_column: HashMap<ColumnKey, ColumnWaiters>,
+}
+
+#[derive(Default)]
+struct ColumnWaiters {
+    levels: Vec<u64>,
+    sub_chunks: Vec<u64>,
+}
+
+impl CachedPressure {
+    /// All waiters of the same kind in a column share the SubChunk replacement exception.
+    fn collect(
+        &mut self,
+        resolver: &BlobCacheResolver,
+        ready: &ReadyTransaction,
+        blockers: &mut Vec<u64>,
+    ) {
+        #[cfg(test)]
+        ORDERING_VISITS.set(ORDERING_VISITS.get() + 1);
+        for &sequence in resolver
+            .pending_order
+            .range(self.scanned_before..ready.sequence)
+        {
+            #[cfg(test)]
+            ORDERING_VISITS.set(ORDERING_VISITS.get() + 1);
+            let pending = &resolver.pending[&sequence];
+            for &column in &pending.columns {
+                let waiters = self.by_column.entry(column).or_default();
+                match pending.packet {
+                    PendingPacket::LevelChunk(_) => waiters.levels.push(sequence),
+                    PendingPacket::SubChunk(_) => waiters.sub_chunks.push(sequence),
+                }
+            }
         }
-        self.refresh_pending_accounting()?;
-        Ok(!blockers.is_empty())
+        self.scanned_before = ready.sequence;
+        for column in &ready.columns {
+            let Some(waiters) = self.by_column.get_mut(column) else {
+                continue;
+            };
+            blockers.append(&mut waiters.levels);
+            if let Some(first) = waiters.sub_chunks.first()
+                && pending_blocks(&resolver.pending[first], &ready.value, &ready.columns)
+            {
+                blockers.append(&mut waiters.sub_chunks);
+            }
+        }
     }
 }

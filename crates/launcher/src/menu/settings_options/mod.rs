@@ -21,6 +21,7 @@ pub mod reset;
 pub mod runtime;
 pub mod touch_control_mode;
 pub mod touch_layout;
+pub mod transfer;
 pub mod video_presets;
 pub use chat::{CHAT_INPUT_OPTION, CHAT_POSITION_OPTION};
 pub use reset::SettingsGroup;
@@ -40,7 +41,7 @@ pub use command_macros::{
     COMMAND_MACRO_COUNT, MAX_COMMAND_MACRO_BYTES, macro_message, macro_row, macro_row_index,
     macro_title,
 };
-pub use control_bindings::{GAMEPAD_OFFSET, control_emoticon, gamepad_icon};
+pub use control_bindings::{GAMEPAD_OFFSET, control_emoticon};
 pub use definitions::{
     ANIMATION_CHOICES, ANIMATIONS_OPTION, AUTO_UPDATE_OPTION, BEDROCK_HOTBAR_OPTION,
     CINNABAR_VISIBILITY_OPTION, DISCORD_ALLOW_JOINS_OPTION, DISCORD_PARTY_SIZE_OPTION,
@@ -88,10 +89,7 @@ pub struct SettingsOptions {
     #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
-    #[serde(
-        skip_serializing_if = "favorites::Favorites::is_empty",
-        deserialize_with = "persistence::deserialize_favorites"
-    )]
+    #[serde(skip_serializing_if = "favorites::Favorites::is_empty")]
     favorites: favorites::Favorites,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,
@@ -113,6 +111,7 @@ pub struct SettingsOptions {
     emote_slots: Option<[Option<String>; EMOTE_SLOT_COUNT]>,
     server_list: super::server_list::ServerListPreferences,
     touch_layout: touch_layout::TouchLayout,
+    touch_profiles: touch_layout::TouchProfiles,
     #[serde(skip)]
     detected_hardware: video_presets::DetectedHardware,
 }
@@ -134,6 +133,7 @@ impl Default for SettingsOptions {
             emote_slots: None,
             server_list: super::server_list::ServerListPreferences::default(),
             touch_layout: Default::default(),
+            touch_profiles: Default::default(),
             detected_hardware: Default::default(),
         }
     }

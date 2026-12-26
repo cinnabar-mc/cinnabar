@@ -252,6 +252,28 @@ fn late_font_and_unload_keep_live_server_glyphs_and_other_named_fonts() {
     );
 }
 
+/// A label never draws a server font the panel's replaces, so its glyphs stop counting as ink.
+#[test]
+fn a_replaced_server_font_draws_nothing_until_the_panel_font_unloads() {
+    let mut runtime = UiPresentationRuntime::new(fixture_font()).unwrap();
+    let space = |side: u32| assets::CellGlyph {
+        authored: false,
+        codepoint: '\u{2002}',
+        size: [side; 2],
+        bearing: [0, 0],
+        advance_64: 4 * 64,
+        draw_size_64: [side * 64; 2],
+        rgba8: vec![255; (side * side * 4) as usize].into(),
+    };
+    let named = [(ui::mod_panel::FONT_NAME.to_owned(), vec![space(3)])].into();
+    let sheets = Arc::new(SessionGlyphSheets::with_named(vec![space(0)], named));
+    session_glyphs::observe(&mut runtime, Some(&sheets));
+    for (font, draws) in [(None, true), (Some(private_font(29)), false), (None, true)] {
+        runtime.set_mod_panel_font(font).unwrap();
+        assert_eq!(runtime.installed_font_draws('\u{2002}'), draws);
+    }
+}
+
 #[test]
 fn invalid_late_font_retains_the_installed_catalog_and_pixels() {
     let mut runtime = UiPresentationRuntime::new(fixture_font()).unwrap();

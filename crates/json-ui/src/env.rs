@@ -8,6 +8,8 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 use serde_json::Value;
 
+use crate::predicate::Operand;
+
 /// A stack of variable frames, cheap to clone and extend.
 #[derive(Clone, Debug, Default)]
 pub struct Env {
@@ -294,9 +296,34 @@ fn operand_token(value: &Value) -> String {
         Value::String(text) if !text.contains('\'') => format!("'{text}'"),
         Value::String(text) => format!("\"{text}\""),
         Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => number.to_string(),
+        Value::Number(number) => match Operand::from_json(value) {
+            Operand::Float(real) => float_token(real),
+            _ => number.to_string(),
+        },
         _ => "''".to_owned(),
     }
+}
+
+/// A leading digit parses as an integer prefix, and an exponent sign splits
+/// the token. Write a JSON float like `0.5` as `.5` and `12.5` as `.125e2`.
+fn float_token(value: f32) -> String {
+    if !value.is_finite() {
+        return value.to_string();
+    }
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let text = value.abs().to_string();
+    if let Some(fraction) = text.strip_prefix("0.") {
+        return format!("{sign}.{fraction}");
+    }
+    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
+    if fraction.is_empty() {
+        let digits = whole.trim_end_matches('0');
+        if digits.is_empty() {
+            return format!("{sign}.0");
+        }
+        return format!("{sign}.{digits}e{}", whole.len());
+    }
+    format!("{sign}.{whole}{fraction}e{}", whole.len())
 }
 
 #[cfg(test)]

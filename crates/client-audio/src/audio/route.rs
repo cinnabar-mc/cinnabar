@@ -97,14 +97,23 @@ pub(super) fn level_sound_request_with_component_material(
         .map(|route| from_level_route(route, event, position))
 }
 
+/// An actor's pack route, raised in pitch for babies.
+pub(super) fn from_actor_route(
+    route: SoundRoute,
+    position: Option<[f32; 3]>,
+    is_baby: bool,
+) -> SoundRequest {
+    from_route(route, position).scaled(1.0, if is_baby { BABY_PITCH } else { 1.0 })
+}
+
 /// Water events carry their actor-computed volume and use the pack pitch without baby scaling.
 fn from_level_route(
     route: SoundRoute,
     event: &LevelAudioEvent,
     position: Option<[f32; 3]>,
 ) -> SoundRequest {
-    let mut request = from_route(route, position);
     if matches!(event.sound_event.as_ref(), SPLASH_EVENT | "swim") {
+        let mut request = from_route(route, position);
         let actor = event
             .actor_identifier
             .strip_prefix("minecraft:")
@@ -123,7 +132,7 @@ fn from_level_route(
         }
         request
     } else {
-        request.scaled(1.0, if event.is_baby { BABY_PITCH } else { 1.0 })
+        from_actor_route(route, position, event.is_baby)
     }
 }
 

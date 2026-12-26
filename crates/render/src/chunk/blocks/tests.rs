@@ -79,7 +79,7 @@ fn portal_resources_release_a_block_placement_after_an_instance_changes_geometry
 fn portal_resources_preserve_outward_faces_under_a_mirrored_transform() {
     let key = Key {
         msaa: Msaa::Off,
-        hdr: false,
+        format: render_scene::SCENE_COLOR_FORMAT,
         clipped: false,
         always: false,
         additive: false,
@@ -205,7 +205,7 @@ fn retained_additive_terrain_weights_straight_alpha_only_for_blended_variants() 
         for msaa in [Msaa::Off, Msaa::Sample4] {
             let key = Key {
                 msaa,
-                hdr: false,
+                format: render_scene::SCENE_COLOR_FORMAT,
                 clipped,
                 always: false,
                 additive: true,

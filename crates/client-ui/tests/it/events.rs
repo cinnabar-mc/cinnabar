@@ -10,6 +10,7 @@ use protocol::{
 use semantic_input::{Action, DeviceFrame, InputContext, KeyboardMouseFrame, SemanticInputRouter};
 use ui::BoundedStat;
 
+use client_ui::ui_runtime::event_apply::ChatDecision;
 use client_ui::ui_runtime::{SequencedLocalAttributes, UiApplyOutcome, UiRuntime, UiRuntimeError};
 
 use super::fixtures::envelope;
@@ -121,6 +122,117 @@ fn command_output_rows_from_one_packet_reach_chat_in_order() {
     runtime
         .apply(&mut player_runtime, envelope(1, 2, text("later")))
         .unwrap();
+}
+
+#[test]
+fn command_output_filters_resolved_rows_before_assigning_identities() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    let lang = b"test.output=result %s\n";
+    runtime.set_server_lang(assets::ServerLangOverlay::read(lang.len(), |target| {
+        target.copy_from_slice(lang);
+        true
+    }));
+    let output = UiEvent::CommandOutput(CommandOutputEvent {
+        output_type: "all_output".into(),
+        success_count: 3,
+        messages: ["first", "hide", "last"]
+            .map(|value| CommandOutputMessage {
+                message_id: "test.output".into(),
+                success: true,
+                parameters: Arc::from([Arc::from(value)]),
+            })
+            .into(),
+        data: None,
+    });
+    let mut seen = Vec::new();
+    let mut handler = |kind, source: Option<&str>, text: &str| {
+        assert_eq!(kind, ui::ChatMessageKind::Translation);
+        assert_eq!(source, None);
+        seen.push(text.to_owned());
+        if text == "result hide" {
+            ChatDecision::Cancel
+        } else {
+            ChatDecision::Replace(format!("§a+ {text}"))
+        }
+    };
+    runtime
+        .apply_with_chat(&mut player, envelope(1, 1, output), Some(&mut handler))
+        .unwrap();
+    assert_eq!(seen, ["result first", "result hide", "result last"]);
+    let rows: Vec<_> = runtime.chat().observed_rows().collect();
+    assert_eq!(rows.len(), 2);
+    for ((id, row), (expected_id, expected)) in rows.into_iter().zip([(1, "first"), (2, "last")]) {
+        assert_eq!(id, expected_id);
+        assert_eq!(row.fifo_sequence, 1);
+        assert_eq!(row.message.as_ref(), "test.output");
+        assert_eq!(row.parameters[0].as_ref(), expected);
+        assert_eq!(
+            ui_screens::text::resolve_chat_line(row, |_| None),
+            format!("§a+ result {expected}")
+        );
+    }
+}
+
+#[test]
+fn client_warning_is_outside_the_rewrite_and_observations_keep_the_original() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    let original = "[Unverified] <Sam> first\nsecond";
+    let UiEvent::Text(mut event) = text(original) else {
+        unreachable!()
+    };
+    event.source = None;
+    event.category = protocol::TextCategory::Authored;
+    runtime
+        .apply_with_chat(
+            &mut player,
+            envelope(1, 1, UiEvent::Text(event)),
+            Some(&mut |kind, source, line| {
+                assert_eq!(kind, ui::ChatMessageKind::Chat);
+                assert_eq!(source, None);
+                assert_eq!(line, "<Sam> first\nsecond");
+                ChatDecision::Replace("§e[mod]\nnew".into())
+            }),
+        )
+        .unwrap();
+    let row = &runtime.chat().messages()[0];
+    let shown = "[Unverified] §e[mod]\nnew";
+    assert_eq!(row.message.as_ref(), original);
+    assert_eq!(row.display_text.as_deref(), Some(shown));
+    assert_eq!(
+        runtime.chat().retained_bytes(),
+        original.len() + shown.len()
+    );
+}
+
+#[test]
+fn cancelled_raw_text_advances_fifo_and_no_handler_keeps_normal_chat() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    let raw = literal_raw_text(TextKind::Json, r#"{"rawtext":[{"text":"raw"}]}"#);
+    let outcome = runtime
+        .apply_with_chat(
+            &mut player,
+            envelope(1, 1, raw),
+            Some(&mut |_, _, line| {
+                assert_eq!(line, "raw");
+                ChatDecision::Cancel
+            }),
+        )
+        .unwrap();
+    assert_eq!(outcome, UiApplyOutcome::IgnoredByReceiveStore);
+    assert!(runtime.chat().messages().is_empty());
+    assert!(matches!(
+        runtime.apply(&mut player, envelope(1, 1, text("stale"))),
+        Err(UiRuntimeError::StaleFifoSequence { .. })
+    ));
+    runtime
+        .apply_with_chat(&mut player, envelope(1, 2, text("unchanged")), None)
+        .unwrap();
+    let row = &runtime.chat().messages()[0];
+    assert_eq!(row.message.as_ref(), "unchanged");
+    assert_eq!(row.display_text, None);
 }
 
 #[test]

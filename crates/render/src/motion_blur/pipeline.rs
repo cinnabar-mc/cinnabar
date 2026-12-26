@@ -201,11 +201,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for BlurPipeline {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), BevyError> {
-        let format = if view.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        let format = view.format;
         ids.push(self.specialize(cache, format, view.msaa.samples()));
         for id in self.footprint(cache) {
             ids.push(id);

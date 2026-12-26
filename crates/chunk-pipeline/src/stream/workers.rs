@@ -263,17 +263,14 @@ pub fn world_worker_threads(cores: usize) -> usize {
     PoolSize::for_cores(cores).threads()
 }
 
-/// Diagnostic cap on the logical processors every thread pool sizes itself for.
-const CORES_ENV: &str = "CINNABAR_CPU_CORES";
-
 /// Logical processors the client's pools are sized for: the machine's count, or fewer when
-/// [`CORES_ENV`] asks for a smaller machine.
+/// [`cpu_cores::CORES_ENV`] asks for a smaller machine.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn logical_cores() -> usize {
     let available = std::thread::available_parallelism().map_or(1, usize::from);
     worker_core_budget(
         available,
-        std::env::var(CORES_ENV).ok().as_deref(),
+        std::env::var(cpu_cores::CORES_ENV).ok().as_deref(),
         cfg!(target_os = "android"),
     )
 }
@@ -282,16 +279,7 @@ pub fn logical_cores() -> usize {
 #[cfg(any(test, not(target_arch = "wasm32")))]
 fn worker_core_budget(available: usize, requested: Option<&str>, android: bool) -> usize {
     let available = if android { available.min(4) } else { available };
-    capped_cores(available, requested)
-}
-
-/// Applies a positive integer cap below `available`; anything else keeps `available`.
-#[cfg(any(test, not(target_arch = "wasm32")))]
-fn capped_cores(available: usize, requested: Option<&str>) -> usize {
-    requested
-        .and_then(|value| value.trim().parse::<usize>().ok())
-        .filter(|&cores| cores > 0)
-        .map_or(available, |cores| cores.min(available))
+    cpu_cores::capped_cores(available, requested)
 }
 
 /// Runs pre-stream work on a temporary normal-priority pool sized like the world pool.

@@ -26,10 +26,8 @@ use assets::{
 
 use {
     crate::{
-        AnimationInventory,
         animation::{
-            AnimationLimits, AnimationPlan, DecodedImage, compile_animation_plan,
-            compile_animation_plan_selected,
+            AnimationLimits, AnimationPlan, DecodedImage, compile_animation_plan_selected,
         },
         compile_biome_assets,
     },
@@ -109,13 +107,6 @@ use visuals::{
 
 const MAX_VISUALS: usize = 65_536;
 
-/// Registry wire protocol whose stamped fallback inventory backs
-/// [`compile_pack`]. Library-level compilation without a header-derived
-/// protocol can only bind the pinned legacy inventory; production compiles
-/// pass the block registry's own protocol through
-/// [`compile_pack_with_biomes`].
-const LEGACY_REGISTRY_PROTOCOL: u32 = 1001;
-
 /// Complete placeholder identity embedded by library-level compilation. The
 /// `assetc compile` command overwrites this with the exact canonical manifest
 /// and registry input hashes before encoding; decode rejects incomplete
@@ -148,7 +139,7 @@ type CompiledVisuals = (
 type CompiledAnimations = (Box<[Animation]>, Box<[TextureRef]>);
 
 /// Compiles the cube-geometry subset of a bounded Bedrock resource pack
-/// against the legacy protocol-1001 fallback inventory.
+/// against the active protocol's fallback inventory.
 pub fn compile_pack(
     root: &Path,
     records: &[RegistryRecord],
@@ -159,14 +150,13 @@ pub fn compile_pack(
         records,
         light_properties,
         CompiledBiomeAssets::diagnostic(),
-        LEGACY_REGISTRY_PROTOCOL,
+        assets::active_content_registry_protocol(),
     )
     .map(|(compiled, _)| compiled)
 }
 
-/// Compiles the complete v3 block and biome asset set, consuming the
-/// provisional fallback inventory stamped for the block registry's own
-/// header-derived wire protocol.
+/// Compiles the complete v3 block and biome asset set. `registry_protocol` is the block
+/// registry's own wire protocol, which must be the one the fallback inventory serves.
 pub fn compile_pack_with_biomes(
     root: &Path,
     behavior_pack: &Path,
@@ -206,53 +196,6 @@ pub fn compile_pack_with_material_keys(
         biomes,
         registry_protocol,
     )
-}
-
-/// Reads and compiles a bounded animation staging plan without changing the
-/// runtime asset schema or installing animation layers into [`CompiledAssets`].
-pub fn inspect_animation_inventory(
-    root: &Path,
-    max_layers_per_page: u32,
-    max_pages: u32,
-) -> Result<AnimationInventory, AssetError> {
-    let pack = read_pack(root)?;
-    let mut source_paths = pack
-        .terrain
-        .source_paths()
-        .chain(
-            pack.flipbooks
-                .iter()
-                .map(|flipbook| flipbook.texture_path.as_ref()),
-        )
-        .map(Box::<str>::from)
-        .collect::<BTreeSet<_>>();
-    let mut decoded_images = Vec::with_capacity(source_paths.len());
-    for source_path in std::mem::take(&mut source_paths) {
-        let path = static_texture_path(root, &source_path, &source_path)?;
-        if !path.try_exists().map_err(|source| AssetError::TextureIo {
-            key: source_path.clone(),
-            path: path.clone(),
-            source,
-        })? {
-            continue;
-        }
-        let decoded = decode_texture(&path, &source_path)?;
-        decoded_images.push(DecodedImage {
-            source_path,
-            width: decoded.width,
-            height: decoded.height,
-            rgba8: decoded.rgba8,
-        });
-    }
-    let plan = compile_animation_plan(
-        &pack,
-        &decoded_images,
-        AnimationLimits {
-            max_layers_per_page,
-            max_pages,
-        },
-    )?;
-    Ok(plan.inventory)
 }
 
 fn compile_pack_inner(
@@ -356,6 +299,14 @@ fn compile_pack_sources(
     }) {
         if visuals::beacon::is_record(record) {
             if let Some(descriptors) = visuals::beacon::descriptors(&pack, record) {
+                for (descriptor, key) in descriptors {
+                    descriptor_keys.insert(descriptor, key);
+                }
+            }
+            continue;
+        }
+        if visuals::icicle::is_record(record) {
+            if let Some(descriptors) = visuals::icicle::material_descriptors(&pack) {
                 for (descriptor, key) in descriptors {
                     descriptor_keys.insert(descriptor, key);
                 }

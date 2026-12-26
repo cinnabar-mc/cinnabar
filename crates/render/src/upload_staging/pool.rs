@@ -147,6 +147,12 @@ impl Pool {
         self.shape.slot_bytes
     }
 
+    /// Destroys a slot's buffer as a lost device does, leaving its recorded state unchanged.
+    #[cfg(test)]
+    pub(super) fn destroy_slot(&self, index: usize) {
+        self.slots[index].buffer.destroy();
+    }
+
     /// Names the pool in trace zones.
     #[cfg(feature = "tracy")]
     pub(super) fn name(&self) -> &'static str {
@@ -230,7 +236,8 @@ impl Pool {
     }
 
     /// Copies as many of `bytes` as fit, extending the newest copy when it abuts; returns
-    /// the staged length, always a whole number of copy-aligned words.
+    /// the staged length, always a whole number of copy-aligned words. A slot that cannot be
+    /// written is retired and ends the write there.
     fn stage(&mut self, target: &wgpu::Buffer, mut offset: u64, mut bytes: &[u8]) -> u64 {
         let mut staged = 0;
         while !bytes.is_empty() {
@@ -242,16 +249,24 @@ impl Pool {
             }
             let (head, rest) = bytes.split_at(piece.bytes as usize);
             let slot = &mut self.slots[piece.slot];
-            slot.state.store(ACTIVE, Ordering::Release);
-            slot.offset = piece.start + piece.bytes;
+            let end = piece.start + piece.bytes;
             // An extending piece may start mid-word of the mapping granularity.
             let mapped = piece.start - piece.start % wgpu::MAP_ALIGNMENT;
-            slot.buffer
-                .slice(mapped..slot.offset)
+            let written = slot
+                .buffer
+                .slice(mapped..end)
                 .get_mapped_range_mut()
-                .expect("staging range is mapped and unaliased")
-                .slice((piece.start - mapped) as usize..)
-                .copy_from_slice(head);
+                .map(|mut range| {
+                    range
+                        .slice((piece.start - mapped) as usize..)
+                        .copy_from_slice(head);
+                });
+            if let Err(error) = written {
+                self.retire(piece.slot, &error);
+                break;
+            }
+            slot.state.store(ACTIVE, Ordering::Release);
+            slot.offset = end;
             if piece.extends {
                 let newest = self
                     .copies
@@ -273,6 +288,22 @@ impl Pool {
             bytes = rest;
         }
         staged
+    }
+
+    /// Quarantines a slot whose buffer a lost device destroyed. Its queued copies go too: their
+    /// bytes are gone, and copying from it would invalidate the whole command buffer.
+    #[cold]
+    fn retire(&mut self, index: usize, error: &wgpu::MapRangeError) {
+        let slot = &mut self.slots[index];
+        slot.state.store(FAILED, Ordering::Release);
+        slot.offset = 0;
+        self.copies.retain(|copy| copy.slot != index);
+        // Losing the device fails every slot at once.
+        bevy::log::warn_once!(
+            pool = self.shape.name,
+            %error,
+            "Upload staging slot is no longer mapped; using queue writes"
+        );
     }
 
     /// Reports pending command work without creating an encoder for an empty frame.
@@ -388,11 +419,19 @@ impl Pool {
             total_fallback_bytes = self.stats.fallback_bytes,
         )
         .entered();
-        for slot in self.slots.iter() {
-            if slot.state.load(Ordering::Acquire) == ACTIVE {
-                slot.buffer.unmap();
-                slot.state.store(PENDING, Ordering::Release);
+        for index in 0..self.slots.len() {
+            let slot = &self.slots[index];
+            if slot.state.load(Ordering::Acquire) != ACTIVE {
+                continue;
             }
+            // Unmapping a destroyed buffer raises a validation error, so check it first.
+            let mapped = slot.buffer.slice(..wgpu::MAP_ALIGNMENT).get_mapped_range();
+            if let Some(error) = mapped.err() {
+                self.retire(index, &error);
+                continue;
+            }
+            slot.buffer.unmap();
+            slot.state.store(PENDING, Ordering::Release);
         }
         self.stats.encoded_copies += self.copies.len() as u64;
         for copy in self.copies.drain(..) {

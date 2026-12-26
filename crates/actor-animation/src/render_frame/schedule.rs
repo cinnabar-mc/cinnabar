@@ -10,7 +10,7 @@ const MIN_PARALLEL_SAMPLES: usize = 8;
 struct Sample<'a> {
     id: u64,
     request: layers::Request,
-    layers: Option<ActorRenderLayers<'a>>,
+    layers: Option<SharedRenderLayers<'a>>,
     used: usize,
 }
 
@@ -74,7 +74,7 @@ impl<'a> ActorRenderFrame<'a> {
                 });
                 None
             };
-            self.sampled_layers.insert(id, layers.map(Arc::new));
+            self.sampled_layers.insert(id, layers);
         }
         let mut next = 0;
         while next < samples.len() {
@@ -115,8 +115,7 @@ impl<'a> ActorRenderFrame<'a> {
             }
         }
         for sample in samples {
-            self.sampled_layers
-                .insert(sample.id, sample.layers.map(Arc::new));
+            self.sampled_layers.insert(sample.id, sample.layers);
         }
     }
 
@@ -149,7 +148,7 @@ impl<'a> ActorRenderFrame<'a> {
                 .filter(|state| !state.reset_pending)
                 .is_some_and(|state| {
                     state.render_frame.as_ref().is_some_and(|frame| {
-                        state.samples_render_frames
+                        state.samples_layers(actor)
                             || state.samples_swing_poses
                             || frame.needs_swell_sampling(actor)
                             || frame.needs_rotation_sampling()

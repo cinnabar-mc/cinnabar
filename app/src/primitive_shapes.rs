@@ -197,9 +197,9 @@ mod tests {
             .init_resource::<ActorFramePartialTick>()
             .init_resource::<LocalViewPose>()
             .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-            ))
+            )))
             .insert_resource(ClientWorld::with_stream(stream()))
             .add_systems(
                 Update,

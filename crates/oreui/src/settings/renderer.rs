@@ -1,4 +1,4 @@
-//! Video renderer choices and the shader-pack library use separate settings tabs.
+//! Video's shader shortcut and the shader-pack library use separate settings tabs.
 
 use super::super::icons::Icon;
 use super::super::motion::{Kind, mix, opacity};
@@ -17,33 +17,8 @@ use ui_engine::engine::screen::PaintError;
 #[cfg(test)]
 mod tests;
 
-/// Keeps the renderer switch in Video and links to the selected shader pack.
+/// Links Video to the selected shader pack.
 pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    if render_model::ENHANCED_RENDERING_ENABLED {
-        let description = if content.view.render_mode == ui::RenderMode::ShaderPack {
-            format!(
-                "Shader pack active: {}. Select Vanilla or Enhanced to turn shaders off.",
-                content
-                    .view
-                    .shader_pack
-                    .as_deref()
-                    .map_or("Unknown", pack_label)
-            )
-        } else {
-            "Enhanced improves lighting, shadows, sky and reflections.".to_owned()
-        };
-        picker(
-            content,
-            "Renderer",
-            &description,
-            [
-                (RendererChoice::Vanilla, "Vanilla"),
-                (RendererChoice::Enhanced, "Enhanced"),
-            ]
-            .into_iter(),
-            content.view.renderer,
-        )?;
-    }
     let selected = (content.view.render_mode == ui::RenderMode::ShaderPack)
         .then_some(content.view.shader_pack.as_deref())
         .flatten()
@@ -60,7 +35,11 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
 
 /// Draws Off and every pack as one pick-one list, ending in the host's import controls.
 pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
+    use launcher::menu::shader_catalog::{Action as CatalogAction, Category, Page};
     let view = content.view;
+    if view.shader_catalog.page != Page::Library {
+        return super::shader_catalog::draw(content, view.shader_catalog.page);
+    }
     content.heading(
         "Shader pack",
         "Change your world's lighting with Java shader packs.",
@@ -69,6 +48,17 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         content,
         "Shader packs are experimental. If a pack can't load, the game uses Vanilla rendering.",
     )?;
+    super::resources::actions(
+        content,
+        &[(
+            "Discover shaders",
+            Variant::Primary,
+            Some(MenuAction::ShaderCatalog(CatalogAction::Discover(
+                Category::All,
+            ))),
+        )],
+    )?;
+    content.y += content.canvas.r(1.2);
     let active = view.render_mode == ui::RenderMode::ShaderPack;
     let removing = view.shader_pack_removing.as_deref();
     let status = if let Some(issue) = &view.renderer_issue {
@@ -91,6 +81,7 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             selected: !active,
             select: Some(MenuAction::SelectRenderer(RendererChoice::Vanilla)),
             remove: None,
+            compare: None,
             controls: false,
         },
     )?;
@@ -106,6 +97,7 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                 selected: true,
                 select: None,
                 remove: None,
+                compare: None,
                 controls: true,
             },
         )?;
@@ -149,6 +141,7 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                     index,
                     view.shader_packs_revision,
                 )),
+                compare: super::shader_catalog::compare_action(view, index),
                 controls: selected,
             },
         )?;
@@ -245,6 +238,7 @@ struct Entry<'a> {
     selected: bool,
     select: Option<MenuAction>,
     remove: Option<MenuAction>, // shown in the card's corner; locked while a removal runs
+    compare: Option<MenuAction>,
     controls: bool,
 }
 
@@ -335,6 +329,12 @@ fn entry(content: &mut Content<'_, '_>, entry: Entry<'_>) -> Result<(), PaintErr
         {
             controls.push((Control::Delete(remove), button));
         }
+    }
+    if let Some(compare) = entry.compare {
+        controls.push((
+            Control::Compare(compare),
+            canvas.measure("Compare", BODY)? + canvas.r(6.4),
+        ));
     }
     let row_width = controls.iter().map(|(_, width)| width + gap).sum::<f32>() - gap;
     let inner = if right - pad - text_left >= row_width {
@@ -505,6 +505,14 @@ fn entry(content: &mut Content<'_, '_>, entry: Entry<'_>) -> Result<(), PaintErr
                 "Settings",
                 (!locked).then_some(MenuAction::ShaderOptions(Action::Open)),
             )?,
+            Control::Compare(action) => widgets::button(
+                canvas,
+                view,
+                bounds,
+                Variant::Secondary,
+                "Compare",
+                Some(action),
+            )?,
             Control::Reload => widgets::icon_button(
                 canvas,
                 view,
@@ -532,6 +540,7 @@ fn entry(content: &mut Content<'_, '_>, entry: Entry<'_>) -> Result<(), PaintErr
 enum Control {
     Settings,
     Reload,
+    Compare(MenuAction),
     Delete(MenuAction),
 }
 
@@ -745,67 +754,6 @@ fn dashed_frame(canvas: &mut Canvas<'_>, b: Bounds, color: theme::Rgba) -> Resul
         canvas.fill([b[0], y, b[0] + edge, end], color)?;
         canvas.fill([b[2] - edge, y, b[2], end], color)?;
         y += step;
-    }
-    Ok(())
-}
-
-/// Draws the Video renderer choices with the shared segmented-control focus behavior.
-fn picker<'a>(
-    content: &mut Content<'_, '_>,
-    title: &str,
-    description: &str,
-    choices: impl Iterator<Item = (RendererChoice, &'a str)> + Clone,
-    selected: Option<RendererChoice>,
-) -> Result<(), PaintError> {
-    let view = content.view;
-    let count = choices.clone().count();
-    let [left, right] = content.inset();
-    let vertical = content.column_width < content.canvas.r(15.0 * count as f32);
-    let cell_width = (right - left) / if vertical { 1.0 } else { count as f32 };
-    let height = choices.clone().try_fold(0.0_f32, |height, (_, label)| {
-        widgets::choice_height(content.canvas, label, cell_width).map(|choice| height.max(choice))
-    })?;
-    let control_height = height * if vertical { count as f32 } else { 1.0 };
-    let extra = control_height + content.canvas.r(0.4);
-    let bounds = content.row(title, description, right - left, None, extra)?;
-    content.texts(bounds, title, description, right - left, extra)?;
-    let top = bounds[3] - control_height - content.canvas.r(1.2);
-    let overlap = content.canvas.r(0.2);
-    let cell = |index: usize| {
-        if vertical {
-            [
-                left,
-                top + index as f32 * height,
-                right,
-                top + (index + 1) as f32 * height,
-            ]
-        } else {
-            [
-                left + index as f32 * cell_width - overlap,
-                top,
-                left + (index + 1) as f32 * cell_width,
-                top + height,
-            ]
-        }
-    };
-    for (index, (choice, label)) in choices.clone().enumerate() {
-        widgets::choice(
-            content.canvas,
-            view,
-            cell(index),
-            label,
-            selected == Some(choice),
-            MenuAction::SelectRenderer(choice),
-        )?;
-    }
-    for (index, (choice, _)) in choices.clone().enumerate() {
-        widgets::choice_focus(
-            content.canvas,
-            view,
-            cell(index),
-            selected == Some(choice),
-            MenuAction::SelectRenderer(choice),
-        )?;
     }
     Ok(())
 }

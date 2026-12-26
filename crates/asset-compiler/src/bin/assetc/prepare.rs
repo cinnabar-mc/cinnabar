@@ -17,7 +17,7 @@ use serde_json::json;
 
 use super::{
     Command,
-    prepare_plan::{Context, Entry, Plan, Scope, Stamp, plan, read_stamp, write_stamp},
+    prepare_plan::{Context, Entry, Plan, Stamp, plan, read_stamp, write_stamp},
 };
 
 /// Digest of the compiler's own sources, from the build script.
@@ -54,12 +54,8 @@ pub(super) fn prepare(options: Options) -> Result<(), Box<dyn Error>> {
         .clone()
         .unwrap_or_else(|| workspace.join(COMPILED_DIR));
     let context = Context::new(sources, workspace, out, options.clouds_override.clone())?;
-    let scope = Scope {
-        installed_only: options.kit.is_some(),
-        only: &options.only,
-    };
     let mut stamp = read_stamp(&context.out);
-    let plan = plan(&context, COMPILER, &scope, &stamp)?;
+    let plan = plan(&context, COMPILER, &options.only, &stamp)?;
     let report = Reporter { json: options.json };
     if options.check {
         let stale: Vec<_> = plan.stale.iter().map(|carrier| carrier.name).collect();
@@ -399,19 +395,11 @@ pub(super) fn command(carrier: &Carrier, context: &Context) -> Result<Command, B
             report: report(),
         },
         Recipe::Weather => Command::WeatherAssets { pack, out },
-        Recipe::HudExtras => Command::HudExtrasAssets { pack, out },
         Recipe::OreUiIcons => Command::OreuiIconsAssets {
             source_manifest: manifest(),
             out,
         },
         Recipe::StarterSkins => Command::StarterSkinAssets { pack, out },
-        Recipe::AudioPcm => Command::AudioPcmAssets {
-            pack,
-            catalog: read(carriers::AUDIO.name),
-            source_manifest: manifest(),
-            out,
-            report: report(),
-        },
     })
 }
 

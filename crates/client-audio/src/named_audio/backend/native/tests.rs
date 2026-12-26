@@ -29,6 +29,12 @@ fn open(device: &u32, source: MixerLease) -> Option<(TestStream, StreamFailure)>
     ))
 }
 
+/// A short steady source that holds `owner` until the mixer drops it.
+fn voice(owner: Arc<()>) -> impl Source<Item = f32> + Send + 'static {
+    rodio::buffer::SamplesBuffer::new(CAPTURE_CHANNELS, MIXER_RATE, vec![0.25_f32; 128])
+        .periodic_access(Duration::from_secs(1), move |_| drop(Arc::clone(&owner)))
+}
+
 #[test]
 fn changing_default_output_preserves_active_and_pending_sources() {
     let (mut route, controller) = route();
@@ -109,29 +115,25 @@ fn replacement_waits_for_the_old_callback_to_release_the_mixer() {
 #[test]
 fn unplug_and_failed_reopens_retain_voice_ownership_until_recovery() {
     let (mut route, controller) = route();
-    let pool = Arc::new(super::super::PermitPool::default());
-    let (source, control) =
-        super::super::CancelablePcm::prepare(&crate::named_audio::test_support::sample(), &pool)
-            .unwrap();
-    controller.add(source.convert_samples::<f32>());
+    let owner = Arc::new(());
+    controller.add(voice(Arc::clone(&owner)));
     route.refresh(Some(MIXER_RATE), PartialEq::eq, open);
     route.stream.as_mut().unwrap().1.next();
     route.refresh(None, PartialEq::eq, open);
     assert!(route.stream.is_none());
-    assert_eq!(pool.occupied(), 1);
+    assert_eq!(Arc::strong_count(&owner), 2);
     route.refresh(Some(44_100), PartialEq::eq, |_, _| None);
     assert!(route.stream.is_none());
-    assert_eq!(pool.occupied(), 1);
-    control.cancel();
+    assert_eq!(Arc::strong_count(&owner), 2);
     route.refresh(Some(44_100), PartialEq::eq, open);
     assert!(route.stream.is_some());
     for _ in 0..1024 {
         route.stream.as_mut().unwrap().1.next();
-        if pool.occupied() == 0 {
+        if Arc::strong_count(&owner) == 1 {
             break;
         }
     }
-    assert_eq!(pool.occupied(), 0);
+    assert_eq!(Arc::strong_count(&owner), 1);
 }
 
 #[test]
@@ -140,14 +142,12 @@ fn no_initial_device_can_recover_and_shutdown_releases_pending_sources() {
     route.refresh(None, PartialEq::eq, open);
     assert!(route.stream.is_none());
     route.refresh(Some(MIXER_RATE), PartialEq::eq, open);
-    let pool = Arc::new(super::super::PermitPool::default());
-    let (source, _) =
-        super::super::CancelablePcm::prepare(&crate::named_audio::test_support::sample(), &pool)
-            .unwrap();
-    controller.add(source.convert_samples::<f32>());
+    let owner = Arc::new(());
+    controller.add(voice(Arc::clone(&owner)));
+    assert_eq!(Arc::strong_count(&owner), 2);
     drop(route);
     drop(controller);
-    assert_eq!(pool.occupied(), 0);
+    assert_eq!(Arc::strong_count(&owner), 1);
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn a_temporary_output_gap_does_not_discard_the_owner() {
 }
 
 #[test]
-fn a_device_change_during_named_submission_preserves_all_sources() {
+fn a_device_change_during_submission_preserves_all_sources() {
     let (mut route, controller) = route();
     let (release, _released) = mpsc::channel();
     let mut device = super::super::AudioDevice {
@@ -192,44 +192,20 @@ fn a_device_change_during_named_submission_preserves_all_sources() {
         ..super::super::AudioDevice::disabled()
     };
     route.refresh(Some(MIXER_RATE), PartialEq::eq, open);
-    let sample = crate::named_audio::test_support::sample();
-    let mut audio = crate::named_audio::NamedAudio::new(None);
-    for slot in 0..2 {
-        let (source, control) = super::super::CancelablePcm::prepare(&sample, &audio.pool).unwrap();
-        audio.controls[slot] = Some(control);
-        audio.pending[slot] = Some(source);
-    }
     // The owner can replace the output after the game thread has checked readiness.
     assert!(!device.is_opening());
-    audio.flush(|source| {
+    let owner = Arc::new(());
+    for _ in 0..2 {
         route.refresh(None, PartialEq::eq, open);
-        device.submit(source)
-    });
-    assert_eq!(audio.stats.backend_failed, 0);
-    assert_eq!(audio.stats.submitted, 2);
-    assert!(
-        audio
-            .controls
-            .iter()
-            .flatten()
-            .all(|control| !control.cancel.load(Ordering::Acquire))
-    );
-    assert_eq!(audio.pool.occupied(), 2);
+        assert!(device.play_source(voice(Arc::clone(&owner))));
+    }
+    assert_eq!(Arc::strong_count(&owner), 3);
     route.refresh(Some(MIXER_RATE), PartialEq::eq, open);
-    assert!(
-        route
-            .stream
-            .as_mut()
-            .unwrap()
-            .1
-            .by_ref()
-            .take(64)
-            .any(|sample| sample > 0.0)
-    );
+    assert_eq!(route.stream.as_mut().unwrap().1.next(), Some(0.5));
 }
 
 #[test]
-fn named_sources_queue_without_failure_during_an_output_gap() {
+fn sources_queue_until_the_first_output_opens() {
     let (mut route, controller) = route();
     let (release, _released) = mpsc::channel();
     let mut device = super::super::AudioDevice {
@@ -240,29 +216,11 @@ fn named_sources_queue_without_failure_during_an_output_gap() {
         }),
         ..super::super::AudioDevice::disabled()
     };
-    let sample = crate::named_audio::test_support::sample();
-    let mut audio = crate::named_audio::NamedAudio::new(None);
-    let (source, control) = super::super::CancelablePcm::prepare(&sample, &audio.pool).unwrap();
-    audio.controls[0] = Some(control);
-    audio.pending[0] = Some(source);
-    audio.flush_device(&mut device);
-    assert_eq!(audio.stats.submitted, 1);
-    assert_eq!(audio.stats.backend_failed, 0);
-    assert_eq!(audio.pool.occupied(), 1);
+    let owner = Arc::new(());
+    assert!(device.play_source(voice(Arc::clone(&owner))));
+    assert_eq!(Arc::strong_count(&owner), 2);
     route.refresh(Some(MIXER_RATE), PartialEq::eq, open);
-    audio.flush_device(&mut device);
-    assert_eq!(audio.stats.submitted, 1);
-    assert_eq!(audio.stats.backend_failed, 0);
-    assert!(
-        route
-            .stream
-            .as_mut()
-            .unwrap()
-            .1
-            .by_ref()
-            .take(64)
-            .any(|sample| sample > 0.0)
-    );
+    assert_eq!(route.stream.as_mut().unwrap().1.next(), Some(0.25));
 }
 
 /// Supplies a backend error without accessing an actual sound device.

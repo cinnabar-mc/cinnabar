@@ -189,9 +189,11 @@ fn dpad_directions_route_as_touch_movement() {
     }
 }
 
-/// Joystick and processed movement retain their separately rounded float products.
+/// The stick's own vector passes through whole; only processed movement is normalized, with
+/// separately rounded float products.
 #[test]
 fn touch_movement_normalization_keeps_float_product_rounding() {
+    let stick = [0.701, 0.714];
     let mut router = SemanticInputRouter::default();
     router
         .route(DeviceFrame {
@@ -199,17 +201,16 @@ fn touch_movement_normalization_keeps_float_product_rounding() {
                 contact_id: 1,
                 activity_sequence: 1,
                 position: [0.25, 0.75],
-                delta: [0.701, 0.714],
+                delta: stick,
                 hit_id: Some(semantic_input::touch::JOYSTICK),
             }],
             ..Default::default()
         })
         .unwrap();
     let input = router.finalize().unwrap();
-    let expected = [0x3f33_5945, 0x3f36_acbb];
-    assert_eq!(input.movement.map(f32::to_bits), [0x3f33_5944, 0x3f36_acba]);
-    assert_eq!(input.raw_movement.map(f32::to_bits), expected);
-    assert_eq!(input.analogue_movement.map(f32::to_bits), expected);
+    assert_eq!(input.movement.map(f32::to_bits), [0x3f33_5945, 0x3f36_acbb]);
+    assert_eq!(input.raw_movement, stick);
+    assert_eq!(input.analogue_movement, stick);
 }
 
 #[test]

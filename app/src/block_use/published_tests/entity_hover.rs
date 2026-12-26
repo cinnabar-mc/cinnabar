@@ -130,6 +130,31 @@ fn entity_hover_leaving_an_actor_clears_without_a_position() {
     assert!(hover_tick(&mut app, &mut captured, 104).is_empty());
 }
 
+/// The server repeats its interact text only when it changes, so the first tick that hovers
+/// nothing must drop it before the next actor is used.
+#[test]
+fn a_tick_that_hovers_nothing_drops_the_servers_interact_text() {
+    use client_world::ActorUseOutcome::{Blocked, Interacts};
+    let (mut app, mut captured) = hover_app();
+    item_use_tests::hold_snowball(app.world_mut());
+    actor_use_tests::sync_local_player(
+        app.world_mut(),
+        protocol_ids::ActorDataKey::InteractText,
+        protocol::ActorMetadataValue::String("action.interact.trade".into()),
+    );
+    assert_eq!(hover_tick(&mut app, &mut captured, 102).len(), 1);
+    assert_eq!(actor_use_tests::outcome(app.world()), Interacts);
+    app.world_mut()
+        .resource_mut::<InteractionOriginSnapshot>()
+        .assist_direction(Vec3::X);
+    // Publish the look-away frame; the next local tick reads that retained pick.
+    app.world_mut().run_schedule(Update);
+    captured.drain();
+    assert_eq!(hover_tick(&mut app, &mut captured, 103), [(0, None)]);
+    // The fixture's villager never takes a held item.
+    assert_eq!(actor_use_tests::outcome(app.world()), Blocked);
+}
+
 #[test]
 fn entity_hover_transport_resume_preserves_block_occlusion() {
     for pending_backing in [false, true] {

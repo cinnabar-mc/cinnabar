@@ -15,7 +15,9 @@ import (
 
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 
+	"github.com/df-mc/go-xsapi/v2"
 	"github.com/hashimthearab/rust-mcbe/core/internal/lockfile"
+	"github.com/sandertv/gophertunnel/minecraft/service"
 	"golang.org/x/oauth2"
 )
 
@@ -206,6 +208,57 @@ func TestAccountLifetimeCancellationInterruptsOAuthWait(t *testing.T) {
 	}
 	if err := account.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Cancelling a cache lease wait must not make the rejected token reusable.
+func TestAccountServiceTokenInvalidationEndsWithContext(t *testing.T) {
+	path := filepath.Join(derivedTestDir(t), "derived")
+	oauth := testOAuthToken("account")
+	writeDerivedState(t, path, oauth, time.Now().Add(time.Hour))
+	var exchanges atomic.Int32
+	deps := derivedDeps{
+		discover: func(context.Context) (*service.AuthorizationEnvironment, error) { return testEnvironment(), nil },
+		services: fakeServices(func(context.Context, *service.AuthorizationEnvironment, xsapi.TokenAndSignaturer) (*service.Token, error) {
+			exchanges.Add(1)
+			return &service.Token{AuthorizationHeader: "MCToken replacement", ValidUntil: time.Now().Add(time.Hour)}, nil
+		}),
+	}
+	account := newAccount(t.Context(), path, oauth2.StaticTokenSource(oauth), nil, deps)
+	defer account.Close()
+	rejected, err := account.ServiceToken(t.Context())
+	if err != nil || exchanges.Load() != 0 {
+		t.Fatalf("could not resume cached token: %v", err)
+	}
+	lease, err := lockfile.Acquire(path+cacheLockSuffix, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		account.InvalidateServiceTokenContext(ctx, rejected)
+		close(done)
+	}()
+	waitForAccountOperation(t, account)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("service-token invalidation outlived its context")
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := account.ServiceToken(t.Context())
+	if err != nil || replacement.AuthorizationHeader == rejected.AuthorizationHeader || exchanges.Load() != 1 {
+		t.Fatalf("cancelled invalidation left the rejected token usable: exchanges=%d, err=%v", exchanges.Load(), err)
+	}
+	account.InvalidateServiceTokenContext(ctx, rejected)
+	if got, err := account.ServiceToken(t.Context()); err != nil || got != replacement || exchanges.Load() != 1 {
+		t.Fatalf("late rejection evicted the replacement: exchanges=%d, err=%v", exchanges.Load(), err)
 	}
 }
 

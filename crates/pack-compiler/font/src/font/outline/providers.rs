@@ -1,38 +1,8 @@
-//! Optional outline providers and shared raster admission.
+//! Shared raster admission and hash-bound coverage pages.
 
 use super::*;
 
 const MAX_ALPHA_BYTES: usize = 64 * 1024 * 1024;
-
-/// Compiles both complete character maps, preferring the primary face on overlap.
-pub fn compile_outline_font_with_fallback(
-    primary_path: &Path,
-    primary_bytes: &[u8],
-    fallback_path: &Path,
-    fallback_bytes: &[u8],
-    manifest: [u8; 32],
-    config: OutlineFontConfig,
-) -> Result<CompiledFontCarrier, FontCompileError> {
-    validate_config(primary_bytes, manifest, config)?;
-    validate_config(fallback_bytes, manifest, config)?;
-    if primary_bytes
-        .len()
-        .checked_add(fallback_bytes.len())
-        .is_none_or(|bytes| bytes as u64 > MAX_FONT_SOURCE_BYTES)
-    {
-        return Err(invalid("outline providers exceed source byte bound"));
-    }
-    let primary = source::parse(primary_path, primary_bytes)?;
-    let fallback = source::parse(fallback_path, fallback_bytes)?;
-    complete::compile(
-        &[
-            (primary_path, primary_bytes, &primary),
-            (fallback_path, fallback_bytes, &fallback),
-        ],
-        manifest,
-        config,
-    )
-}
 
 /// Admits raster scratch before allocating any coverage buffers.
 pub(super) fn add_charge(previous: usize, amount: usize) -> Result<usize, FontCompileError> {

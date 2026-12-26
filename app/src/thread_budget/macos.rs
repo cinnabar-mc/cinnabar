@@ -17,8 +17,9 @@ mod tests {
     use crate::thread_budget::ThreadBudget;
     use bevy::{
         app::SubApp,
-        prelude::App,
-        render::{Render, RenderApp},
+        ecs::schedule::{MainThreadExecutor, MultiThreadedExecutor},
+        prelude::{App, IntoScheduleConfigs, World},
+        render::{Render, RenderApp, RenderSystems},
     };
 
     /// Establishes a lower starting class on this isolated test thread only.
@@ -30,7 +31,7 @@ mod tests {
     }
 
     /// Reads the requested native class without relying on scheduling or elapsed time.
-    fn assert_qos(expected: libc::qos_class_t) {
+    fn requested_qos() -> (u32, i32) {
         let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
         let mut relative = 0;
         // SAFETY: Both outputs are valid and pthread_self identifies this live thread.
@@ -38,7 +39,11 @@ mod tests {
             libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative)
         };
         assert_eq!(status, 0);
-        assert_eq!(class as u32, expected as u32);
+        (class as u32, relative)
+    }
+
+    fn assert_qos(expected: libc::qos_class_t) {
+        assert_eq!(requested_qos(), (expected as u32, 0));
     }
 
     #[test]
@@ -73,18 +78,33 @@ mod tests {
 
     #[test]
     fn render_executor_requests_interactive_qos_on_its_own_thread() {
-        std::thread::spawn(|| {
+        let mut app = App::new();
+        let mut render = SubApp::new();
+        render
+            .insert_resource(MainThreadExecutor::new())
+            .add_schedule(Render::base_schedule())
+            .edit_schedule(Render, |schedule| {
+                schedule.set_executor(MultiThreadedExecutor::new());
+            });
+        app.insert_sub_app(RenderApp, render);
+        let setup_qos = requested_qos();
+        ThreadBudget::configure_frame_threads(&mut app);
+        assert_eq!(requested_qos(), setup_qos);
+        let mut render = app.remove_sub_app(RenderApp).unwrap();
+        std::thread::spawn(move || {
             start_at_default_qos();
-            let mut app = App::new();
-            let mut render = SubApp::new();
-            render.init_schedule(Render);
-            app.insert_sub_app(RenderApp, render);
-            ThreadBudget::configure_frame_threads(&mut app);
-            assert_qos(libc::qos_class_t::QOS_CLASS_DEFAULT);
-            app.sub_app_mut(RenderApp).world_mut().run_schedule(Render);
+            render.add_systems(
+                Render,
+                (|_: &mut World| {
+                    assert_qos(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE);
+                })
+                .in_set(RenderSystems::ExtractCommands)
+                .run_if(bevy::ecs::schedule::common_conditions::run_once),
+            );
+            render.world_mut().run_schedule(Render);
             assert_qos(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE);
             start_at_default_qos();
-            app.sub_app_mut(RenderApp).world_mut().run_schedule(Render);
+            render.world_mut().run_schedule(Render);
             assert_qos(libc::qos_class_t::QOS_CLASS_DEFAULT);
         })
         .join()

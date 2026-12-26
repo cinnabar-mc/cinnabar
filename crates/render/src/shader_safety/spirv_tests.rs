@@ -102,12 +102,7 @@ fn terrain_programs_keep_bools_out_of_structs_for_mali() {
         ("liquid", include_str!("../liquid.wesl")),
         ("transparent", include_str!("../transparent_terrain.wesl")),
     ] {
-        for definitions in [
-            &[][..],
-            &["PACKED_TERRAIN"][..],
-            &["TERRAIN_UNITS"][..],
-            &["ENHANCED"][..],
-        ] {
+        for definitions in [&[][..], &["PACKED_TERRAIN"][..], &["TERRAIN_UNITS"][..]] {
             let source = crate::shader_source::composed(source, definitions);
             let module = naga::front::wgsl::parse_str(&source).unwrap();
             for (_, ty) in module.types.iter() {

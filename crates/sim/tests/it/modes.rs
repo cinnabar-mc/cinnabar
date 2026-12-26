@@ -373,7 +373,7 @@ fn a_sprinting_fall_steers_with_vanilla_rounding() {
 }
 
 #[test]
-fn a_body_enters_a_low_opening_one_tick_after_it_crouches() {
+fn a_body_enters_a_low_opening_on_the_tick_it_crouches() {
     let lintel = Aabb::new(Vec3::new(-8.0, 2.5, 3.0), Vec3::new(8.0, 4.0, 8.0));
     let world = Solids {
         boxes: vec![(unit_block(), [0, 0, 0]), (lintel, [0, 2, 3])],
@@ -387,17 +387,14 @@ fn a_body_enters_a_low_opening_one_tick_after_it_crouches() {
         ..Default::default()
     };
     let blocked = state.position.z;
-    for sneaking in [false, true] {
-        let result = tick(&mut state, walk(sneaking), &world);
-        assert!(result.collisions.z, "sneaking {sneaking}");
-        assert_eq!(state.position.z, blocked, "sneaking {sneaking}");
-    }
+    assert!(tick(&mut state, walk(false), &world).collisions.z);
+    assert_eq!(state.position.z, blocked);
     assert!(!tick(&mut state, walk(true), &world).collisions.z);
     assert!(state.position.z > blocked);
 }
 
 #[test]
-fn a_placement_keeps_the_body_height_until_the_next_move() {
+fn the_move_after_a_placement_uses_the_new_pose() {
     let world = empty(BlockPhysicsFlags::default());
     let roof = Solids {
         boxes: vec![(
@@ -418,8 +415,8 @@ fn a_placement_keeps_the_body_height_until_the_next_move() {
         input.mode = mode;
         tick(&mut state, input, &roof).collisions.y
     };
-    assert!(rise(MovementMode::Swimming, 10.0));
-    assert!(!rise(MovementMode::Swimming, 9.0));
+    assert!(rise(MovementMode::Flying, 10.0));
+    assert!(!rise(MovementMode::Swimming, 10.0));
 }
 
 /// Heights and speeds recorded from a retail client sinking to the bottom of a pool.

@@ -58,10 +58,7 @@ are observations, not an isolated or statistically established speedup.
 ## Artifacts
 
 The complete HTML reports, logs, `measure.py` runner and `summarize.py` parser remain
-in `/private/tmp/cinnabar-launcher-ui-timings/`. Structured results record compiled
-units, report hashes, command, environment and real exit status, with
-limiter-inclusive wall time stored separately in
-[the structured results](launcher-ui-build-timings.json).
+in `/private/tmp/cinnabar-launcher-ui-timings/`.
 
 - [Before UI edit report](/private/tmp/cinnabar-launcher-ui-timings/before-ui-edit.html)
 - [After UI edit report](/private/tmp/cinnabar-launcher-ui-timings/after-ui-edit.html)

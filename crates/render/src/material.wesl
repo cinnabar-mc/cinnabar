@@ -90,6 +90,15 @@ fn material_ao_shade(ao_face: f32, exponent_bits: u32) -> f32 {
     return pow(ao_face, exponent);
 }
 
+// Shade of a vertex from its ambient occlusion and face coefficient. A component block raises
+// only the occlusion to the exponent, so exponent 0 still leaves its sides dimmed.
+fn material_vertex_shade(ao: f32, dimming: f32, flags: u32, exponent_bits: u32) -> f32 {
+    if ((flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
+        return dimming * material_ao_shade(ao, exponent_bits);
+    }
+    return material_ao_shade(ao * dimming, exponent_bits);
+}
+
 // Vanilla uses wrapping coordinates, subtractive weights, last fallback.
 fn positional_material_id(id: u32, position: vec3<i32>) -> u32 {
     let base = materials(id);

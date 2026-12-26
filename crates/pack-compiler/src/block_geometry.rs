@@ -5,7 +5,7 @@
 //! `v` downward. An up face starts its texture at the south-east corner and a down
 //! face at the north-east corner, each with `v` running along Z.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use serde_json::Value;
 
@@ -13,8 +13,13 @@ use serde_json::Value;
 pub const MAX_GEOMETRY_FILES: usize = 4096;
 /// Maximum bytes read from one geometry document.
 pub const MAX_GEOMETRY_FILE_BYTES: usize = 1024 * 1024;
-const MAX_CUBES: usize = 256;
 const MAX_BONES: usize = 256;
+
+/// Share the model's node budget between bones and cubes. At most MAX_BONES squared
+/// bone transforms can be inherited across all cubes, even in a single deep chain.
+fn cube_budget(bones: usize) -> usize {
+    2 * MAX_BONES - bones
+}
 
 /// Face order matches `assets::BlockFace`: west, east, down, up, north, south.
 pub const FACE_NAMES: [&str; 6] = ["west", "east", "down", "up", "north", "south"];
@@ -23,13 +28,15 @@ pub const FACE_NAMES: [&str; 6] = ["west", "east", "down", "up", "north", "south
 pub struct FaceUv {
     pub uv: [f32; 2],
     pub size: [f32; 2],
+    /// Clockwise quarter turns as seen from outside the cube.
+    quarter_turns: usize,
     pub material_instance: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cube {
     /// The bone that owns the cube, which bone visibility hides by name.
-    pub bone: String,
+    pub bone: Arc<str>,
     /// Block-local pixel bounds in world orientation (0..16 spans the block).
     pub min: [f32; 3],
     pub max: [f32; 3],
@@ -57,7 +64,7 @@ impl Geometry {
         Self {
             texture_size: [16.0; 2],
             cubes: vec![Cube {
-                bone: String::new(),
+                bone: Arc::default(),
                 min: [0.0; 3],
                 max: [16.0; 3],
                 faces: std::array::from_fn(|face| {
@@ -69,6 +76,7 @@ impl Geometry {
                     Some(FaceUv {
                         uv,
                         size,
+                        quarter_turns: 0,
                         material_instance: None,
                     })
                 }),
@@ -87,13 +95,14 @@ impl Geometry {
             texture_size: [16.0; 2],
             cubes: [45.0, -45.0]
                 .map(|turn| Cube {
-                    bone: "cube".to_owned(),
+                    bone: "cube".into(),
                     min: [-2.2, 0.0, 8.0],
                     max: [18.2, 16.0, 8.0],
                     faces: FACE_NAMES.map(|face| {
                         matches!(face, "north" | "south").then(|| FaceUv {
                             uv: [0.0; 2],
                             size: [16.0; 2],
+                            quarter_turns: 0,
                             material_instance: Some("cross".to_owned()),
                         })
                     }),
@@ -181,11 +190,12 @@ fn parse_bones(bones: &Value, texture_size: [f32; 2]) -> Geometry {
                 .as_str()
                 .and_then(|name| by_name.get(name).copied());
         }
+        let name: Arc<str> = bone["name"].as_str().unwrap_or_default().into();
         for cube in bone["cubes"].as_array().map_or(&[][..], Vec::as_slice) {
-            if geometry.cubes.len() >= MAX_CUBES {
+            if geometry.cubes.len() >= cube_budget(bones.len()) {
                 return geometry;
             }
-            let Some(mut parsed) = parse_cube(cube) else {
+            let Some(mut parsed) = parse_cube(cube, &name) else {
                 geometry.skipped_cubes = geometry.skipped_cubes.saturating_add(1);
                 continue;
             };
@@ -200,10 +210,6 @@ fn parse_bones(bones: &Value, texture_size: [f32; 2]) -> Geometry {
                     .push((world_pivot(pivot), world_angles(rotation)));
             }
             parsed.rotations.extend(chain.iter().copied());
-            bone["name"]
-                .as_str()
-                .unwrap_or_default()
-                .clone_into(&mut parsed.bone);
             geometry.cubes.push(parsed);
         }
     }
@@ -228,7 +234,7 @@ fn rotate_around(point: [f32; 3], pivot: [f32; 3], degrees: [f32; 3]) -> [f32; 3
 }
 
 /// Admits a finite cube and its per-face or box UV mapping.
-fn parse_cube(cube: &Value) -> Option<Cube> {
+fn parse_cube(cube: &Value, bone: &Arc<str>) -> Option<Cube> {
     let origin = vector(&cube["origin"])?;
     let size = vector(&cube["size"])?;
     let inflate = number(&cube["inflate"]).unwrap_or(0.0);
@@ -255,20 +261,18 @@ fn parse_cube(cube: &Value) -> Option<Cube> {
         Value::Object(faces) => FACE_NAMES.map(|name| {
             let face = faces.get(name)?;
             let uv = face["uv"].as_array()?;
-            let mut uv = [number(uv.first()?)?, number(uv.get(1)?)?];
-            let mut size = face["uv_size"]
-                .as_array()
-                .and_then(|size| Some([number(size.first()?)?, number(size.get(1)?)?]))
-                .unwrap_or([0.0, 0.0]);
-            if number(&face["uv_rotation"]) == Some(180.0) {
-                for axis in 0..2 {
-                    uv[axis] += size[axis];
-                    size[axis] = -size[axis];
-                }
-            }
             Some(FaceUv {
-                uv,
-                size,
+                uv: [number(uv.first()?)?, number(uv.get(1)?)?],
+                size: face["uv_size"]
+                    .as_array()
+                    .and_then(|size| Some([number(size.first()?)?, number(size.get(1)?)?]))
+                    .unwrap_or([0.0, 0.0]),
+                quarter_turns: match face["uv_rotation"].as_i64() {
+                    Some(90) => 1,
+                    Some(180) => 2,
+                    Some(270) => 3,
+                    _ => 0,
+                },
                 material_instance: face["material_instance"].as_str().map(str::to_owned),
             })
         }),
@@ -276,7 +280,7 @@ fn parse_cube(cube: &Value) -> Option<Cube> {
         _ => return None,
     };
     Some(Cube {
-        bone: String::new(),
+        bone: Arc::clone(bone),
         min,
         max,
         faces,
@@ -293,6 +297,7 @@ fn box_uv(offset: [f32; 2], size: [f32; 3]) -> [Option<FaceUv>; 6] {
         Some(FaceUv {
             uv,
             size,
+            quarter_turns: 0,
             material_instance: None,
         })
     };
@@ -339,7 +344,7 @@ impl Cube {
             let (u0, v0) = (uv.uv[0], uv.uv[1]);
             let (u1, v1) = (u0 + uv.size[0], v0 + uv.size[1]);
             // Corner UVs per face in the same order as `positions`.
-            let uvs = match face {
+            let mut uvs = match face {
                 0 => [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
                 1 => [[u1, v1], [u1, v0], [u0, v0], [u0, v1]],
                 2 => [[u1, v0], [u0, v0], [u0, v1], [u1, v1]],
@@ -347,6 +352,8 @@ impl Cube {
                 4 => [[u1, v1], [u1, v0], [u0, v0], [u0, v1]],
                 _ => [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
             };
+            // The quad winds counterclockwise, so a clockwise turn takes the next corner's UV.
+            uvs.rotate_left(uv.quarter_turns);
             quads.push((
                 FaceQuad {
                     face,

@@ -12,24 +12,25 @@ pub(super) fn backdrop(
     stage: LoadingStage,
     destination: Option<i32>,
 ) -> Result<(), PaintError> {
-    if stage == LoadingStage::ChangingDimension
-        && let Some(art) = destination.and_then(dimensions::destination)
-        && canvas.cover_sprite(art.background, [0.0, 0.0, size[0], size[1]])?
-    {
-        return canvas.gradient(
-            [0.0, 0.0, size[0], size[1]],
-            SCENERY_TINT.map(|color| canvas.appearance.backdrop(color)),
-        );
-    }
-    let colors = match stage {
-        LoadingStage::Connecting => return Ok(()),
-        LoadingStage::BuildingTerrain => TERRAIN_TINT,
-        LoadingStage::ChangingDimension => DIMENSION_TINT,
-    };
-    canvas.gradient(
-        [0.0, 0.0, size[0], size[1]],
-        colors.map(|color| canvas.appearance.backdrop(color)),
-    )
+    canvas.over_window(size, |canvas, bounds| {
+        let colors = match stage {
+            LoadingStage::Connecting => return Ok(()),
+            LoadingStage::BuildingTerrain => TERRAIN_TINT,
+            LoadingStage::ChangingDimension => {
+                if let Some(art) = destination.and_then(dimensions::destination)
+                    && canvas.cover_sprite(art.background, bounds)?
+                {
+                    SCENERY_TINT
+                } else {
+                    DIMENSION_TINT
+                }
+            }
+        };
+        canvas.gradient(
+            bounds,
+            colors.map(|color| canvas.appearance.backdrop(color)),
+        )
+    })
 }
 
 pub(super) fn panel(

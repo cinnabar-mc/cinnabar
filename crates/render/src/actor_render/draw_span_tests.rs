@@ -133,6 +133,34 @@ fn merged_opaque_rigs_encode_one_span_and_receipt_for_every_instance() {
     );
 }
 
+/// A hidden world still prepares actors but queues none, so the last visible frame's draws must
+/// not count for it.
+#[test]
+fn a_hidden_world_reports_no_draws_from_the_last_visible_frame() {
+    use super::super::ActorGpu;
+    use super::allocation_fault_tests::{draw_frame, fixture, publication};
+    use bevy::render::RenderApp;
+    use render_scene::panorama::PanoramaScene;
+
+    let mut app = fixture();
+    for (generation, visible, drawn) in [(1, true, 2), (2, false, 0), (3, true, 2)] {
+        let mut panorama = PanoramaScene::default();
+        panorama.set_game_visible(visible);
+        app.sub_app_mut(RenderApp)
+            .world_mut()
+            .insert_resource(panorama);
+        let spans = draw_frame(&mut app, &publication(generation, &[20, 40], 1));
+        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+        assert_eq!(gpu.main_manifest.len(), 2, "preparation still runs");
+        assert_eq!(spans.len(), drawn);
+        assert_eq!(
+            gpu.executed_instances
+                .load(std::sync::atomic::Ordering::Relaxed) as usize,
+            drawn
+        );
+    }
+}
+
 #[test]
 fn incompatible_or_sorted_instances_split_adjacent_opaque_runs_without_reordering() {
     let opaque = assets::EntityRenderMaterial::Default as u32;
@@ -289,14 +317,16 @@ fn merged_distinct_rigs_match_separate_draw_pixels() {
                 draws,
             },
             actor_raster::RasterScene {
-                clip_from_world: Mat4::from_cols(
-                    Vec4::new(2.0, 0.0, 0.0, 0.0),
-                    Vec4::ZERO,
-                    Vec4::new(0.0, -2.0, 0.0, 0.0),
-                    Vec4::new(0.0, 0.0, 0.5, 1.0),
+                view: &gpu_snapshot::view(
+                    Mat4::from_cols(
+                        Vec4::new(2.0, 0.0, 0.0, 0.0),
+                        Vec4::ZERO,
+                        Vec4::new(0.0, -2.0, 0.0, 0.0),
+                        Vec4::new(0.0, 0.0, 0.5, 1.0),
+                    ),
+                    Vec3::ZERO,
                 ),
                 world_from_actor,
-                camera_position: Vec3::ZERO,
                 texture_size: [2, 1],
                 texels: &[[220, 0, 0, 255], [0, 220, 0, 255]],
             },

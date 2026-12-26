@@ -40,9 +40,18 @@ pub struct EditText {
     pub effect_scale_1024: u32,
     /// The label's named font, or the default when absent.
     pub font: Option<String>,
+    /// The painted layout, for the box taking typed text.
+    pub layout: Option<Arc<ui::TextLayout>>,
 }
 
 impl EngineFrame {
+    /// The layout the box taking typed text painted with.
+    pub fn edit_layout(&self) -> Option<&ui::TextLayout> {
+        self.edit_texts
+            .iter()
+            .find_map(|text| text.layout.as_deref())
+    }
+
     pub fn to_virtual(&self, point: UiPoint) -> [f64; 2] {
         [
             f64::from((point.x() - self.origin[0]) / self.scale),

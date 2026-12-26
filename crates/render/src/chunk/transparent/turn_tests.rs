@@ -378,33 +378,6 @@ fn staged_snapshot_keeps_its_retired_allocations() {
     ));
 }
 
-/// Water drawn straight from its records satisfies a witness as committed water does.
-#[test]
-fn witness_counts_water_drawn_without_a_sort() {
-    let flat = SubChunkKey::new(0, 1, 0, 0);
-    let shore = SubChunkKey::new(0, 2, 0, 0);
-    let request = TransparentWitnessRequest::try_new(1, vec![flat, shore]).unwrap();
-    assert_eq!(
-        transparent_view_missing_witness_keys(None, &request, |key| key == flat),
-        [shore]
-    );
-    let sorted = ViewSortKey::try_new(
-        [0.0; 3],
-        vec![TransparentAllocationIdentity::new(shore, 1, 0..4, 4..6, 0)],
-        ChunkTextureAssetIdentity::new(1, 1),
-        ChunkBiomeTintIdentity::new(1, 1),
-    )
-    .unwrap();
-    assert!(
-        transparent_view_missing_witness_keys(Some(&sorted), &request, |key| key == flat)
-            .is_empty()
-    );
-    assert_eq!(
-        transparent_view_missing_witness_keys(Some(&sorted), &request, |_| false),
-        [flat]
-    );
-}
-
 /// A direct water draw covers the transparent records only and flags them as water records for
 /// the shared transparent pipeline, at base vertex zero: the records name their own metadata
 /// slot, so the shader never reads the ref buffer or the builtin vertex index for it.

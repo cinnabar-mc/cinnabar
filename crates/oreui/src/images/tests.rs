@@ -65,6 +65,22 @@ fn shipped_carrier_packs_masks_animations_and_loading_frames_without_game_files(
     assert!(shipped::decode(&corrupt).is_err());
 }
 
+/// A page costs the rows its images use, not the whole square.
+#[test]
+fn last_shared_page_is_cut_to_its_used_rows() {
+    let mut pages = packing::Pages::new(8, usize::MAX);
+    let full = pages.insert(&[10; 8 * 8 * 4], 8, 8).unwrap();
+    let tall = pages.insert(&[20; 3 * 2 * 4], 3, 2).unwrap();
+    let short = pages.insert(&[30; 3 * 4], 3, 1).unwrap();
+    let pages = pages.finish();
+    assert_eq!([full.page, tall.page, short.page], [0, 1, 1]);
+    assert_eq!(pages[0].dimensions, [8, 8]);
+    assert_eq!(pages[1].dimensions, [8, 2]);
+    assert_eq!(pages[1].pixels.len(), 8 * 2 * 4);
+    let start = usize::from(short.bounds[0]) * 4;
+    assert_eq!(pages[1].pixels[start..start + 4], [30; 4]);
+}
+
 /// Every key a screen draws must ship, so no art is ever read from an installed game.
 #[test]
 fn every_referenced_key_ships_in_the_source_manifest() {

@@ -34,6 +34,7 @@ fn dragging_off_the_attack_button_turns_while_attacking_until_lift() {
             min: [0.7, 0.6],
             max: [0.9, 0.8],
         },
+        can_look: true,
     };
     let mut capture = TouchControlState::default();
     let mut router = SemanticInputRouter::default();
@@ -215,5 +216,38 @@ fn touch_presses_follow_their_contacts() {
             }),
             Err(RouterError::InvalidFrame(error))
         );
+    }
+}
+
+/// A finger steers from its first movement, through the dead zone, until it lifts.
+#[test]
+fn a_steering_finger_steers_until_it_lifts() {
+    use semantic_input::touch;
+
+    for control in [touch::JOYSTICK, touch::DPAD, touch::JUMP] {
+        let mut router = SemanticInputRouter::default();
+        let mut steering = |delta: Option<[f32; 2]>| {
+            router
+                .route(DeviceFrame {
+                    touches: delta
+                        .map(|delta| semantic_input::TouchContact {
+                            contact_id: 1,
+                            activity_sequence: 1,
+                            position: [0.1, 0.8],
+                            delta,
+                            hit_id: Some(control),
+                        })
+                        .into_iter()
+                        .collect(),
+                    ..DeviceFrame::default()
+                })
+                .unwrap();
+            router.finalize().unwrap().touch_steering
+        };
+        let moves = control != touch::JUMP;
+        assert!(!steering(Some([0.0; 2])), "{control}: resting");
+        assert_eq!(steering(Some([0.0, 1.0])), moves, "{control}: moving");
+        assert_eq!(steering(Some([0.0; 2])), moves, "{control}: dead zone");
+        assert!(!steering(None), "{control}: lifted");
     }
 }

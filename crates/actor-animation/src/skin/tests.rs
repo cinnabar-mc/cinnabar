@@ -77,6 +77,41 @@ fn prepared_model(
 }
 
 #[test]
+fn strip_using_the_player_model_samples_one_frame_of_the_body_texture() {
+    let mut store = ActorAnimationStore::with_assets(crate::test_support::counting_random_assets());
+    let mut source = skin_source(SKIN_MODEL);
+    let skin = Arc::make_mut(&mut source);
+    skin.resource_patch =
+        r#"{"geometry":{"default":"geometry.skin_cache","animated_32x32":"geometry.skin_cache"}}"#
+            .into();
+    skin.animations = [render_api::SkinAnimation {
+        kind: render_api::SkinAnimationKind::Body32,
+        width: 32,
+        height: 64,
+        frames: 2,
+        blinking: false,
+        rgba8: vec![255; 32 * 64 * 4].into(),
+    }]
+    .into();
+    let actor = super::super::tests::actor_with_metadata(HashMap::new());
+    let runtime_id = actor.runtime_id;
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(runtime_id, actor)]);
+    warm_source(&mut store, &source);
+    store.advance_tick(&actors, None, None, true, true, |_| ActorTickContext {
+        skin_geometry: Some(Arc::clone(&source)),
+        ..ActorTickContext::default()
+    });
+    let rig = store.get(runtime_id).unwrap();
+    let body = rig.skin_geometry.unwrap();
+    let [layer] = rig.skin_layers else {
+        panic!("missing animated body")
+    };
+    assert_eq!(layer.geometry.identifier, body.identifier);
+    assert_eq!(layer.uv_anim[3], 0.5);
+}
+
+#[test]
 fn skin_preparation_is_owned_by_the_catalog_and_session_lifetime() {
     let assets = crate::test_support::counting_random_assets();
     let mut first_store = ActorAnimationStore::with_assets(assets.clone());
@@ -126,7 +161,7 @@ fn an_equal_source_update_becomes_the_next_unchanged_pointer_fast_path() {
         store.rigs[&lifetime].current, before,
         "equal source replacement preserves pose history"
     );
-    let model = store.rigs[&lifetime].skin.as_ref().unwrap();
+    let model = store.rigs[&lifetime].skin.model.as_ref().unwrap();
     assert!(
         Arc::ptr_eq(model.source(), &replacement),
         "accept equal replacement once so later ticks do not compare its bytes again"
@@ -261,6 +296,7 @@ fn legacy_attack_targets_preserve_custom_skin_and_persona_geometry() {
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &state.bones,
         bone_names: &state.bone_names,
         camera_read: None,

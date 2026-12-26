@@ -14,7 +14,7 @@ fn connect_encoding_matches_the_core_fixture() {
     let request = ConnectRequest {
         join_profile_id: None,
         protocol: crate::PROTOCOL_VERSION,
-        target: Some(ConnectTarget::RakNet("play.example.net:19132".into())),
+        target: Some(ConnectTarget::Server("play.example.net:19132".into())),
         client_cache: true,
         client_data: serde_json::json!({"DeviceOS": 7, "GameVersion": bridge::contract::GAME_VERSION}),
     };
@@ -406,4 +406,23 @@ fn content_keys_decode_from_base64_bytes() {
     );
     assert_eq!(pack("").unwrap().content_key.expose(), b"");
     assert!(pack("not base64!").is_err());
+}
+
+/// Cores without a login UUID send an empty or nil one, which must not name a listed player.
+#[test]
+fn player_uuid_reads_only_a_reported_login_uuid() {
+    let identity = |uuid: &str| SessionIdentity {
+        uuid: uuid.into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        identity("00112233-4455-6677-8899-aabbccddeeff").player_uuid(),
+        Some([
+            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+            0xee, 0xff,
+        ])
+    );
+    for absent in ["", "Steve", "00000000-0000-0000-0000-000000000000"] {
+        assert_eq!(identity(absent).player_uuid(), None);
+    }
 }

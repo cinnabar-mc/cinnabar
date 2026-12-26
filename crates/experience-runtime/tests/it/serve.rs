@@ -178,9 +178,9 @@ fn load_then_callback_round_trip() {
             version: loaded.manifest.version,
             blocks: loaded.blocks,
             items: loaded.items,
-            focus: loaded.focus,
-            worlds: loaded.worlds,
-            overlays: loaded.overlays,
+            focus: true,
+            worlds: Some(loaded.worlds),
+            overlays: Some(loaded.overlays),
         }
     );
     session.send(&interact(0));

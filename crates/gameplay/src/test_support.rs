@@ -1,5 +1,6 @@
 //! Fixtures shared with application adapter tests, unavailable in production.
 
+pub mod lake;
 pub mod survival_mining;
 
 /// Builds a movement packet with explicit current, default and sprint authority.

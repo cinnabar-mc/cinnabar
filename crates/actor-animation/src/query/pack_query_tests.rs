@@ -28,6 +28,7 @@ fn read_actor(
             life_tick: 0,
             finished: (false, false),
             state_time: 0.0,
+            rest_pivots: None,
             bones: &[],
             bone_names: &[],
         },
@@ -201,6 +202,7 @@ fn trade_tier_queries_read_their_own_metadata_keys() {
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
     };
@@ -272,4 +274,121 @@ fn equipment_count_reads_worn_slots_independently_of_hands_and_models() {
     context.main_hand = None;
     context.off_hand = None;
     assert_eq!(read(&context, "query.equipment_count", &[]), 5.0);
+}
+
+#[test]
+fn item_name_lists_hold_dozens_of_names() {
+    let context = ActorTickContext {
+        main_hand: Some("minecraft:crossbow".into()),
+        ..ActorTickContext::default()
+    };
+    let text = |value: &str| MolangValue::String(value.into());
+    let any = |names: &[MolangValue]| read(&context, "query.is_item_name_any", names);
+    let mut many = vec![text("slot.weapon.mainhand"), MolangValue::Number(0.0)];
+    many.extend((0..77).map(|index| text(&format!("pack:item_{index}"))));
+    assert_eq!(any(&many), 0.0);
+    many.push(text("minecraft:crossbow"));
+    assert_eq!(any(&many), 1.0);
+}
+
+#[test]
+fn item_names_match_in_every_slot_an_actor_shows() {
+    let text = |value: &str| MolangValue::String(value.into());
+    let worn = |item: &str| crate::WornArmor {
+        item: item.into(),
+        fact: Default::default(),
+        dye_rgb: None,
+    };
+    let mut slots = crate::SlotItems::default();
+    slots.armor[0] = Some("pack:goggles".into());
+    slots.hotbar[8] = Some("pack:scope".into());
+    slots.inventory[2] = Some("pack:ammo".into());
+    let remote = ActorTickContext {
+        armor: [None, Some(worn("pack:vest")), None, None, None],
+        ..ActorTickContext::default()
+    };
+    let local = ActorTickContext {
+        slot_items: Some(slots.into()),
+        ..remote.clone()
+    };
+    for (slot, index, item, by_local, by_remote) in [
+        ("slot.armor.head", 0.0, "pack:goggles", 1.0, 0.0),
+        ("slot.armor.chest", 0.0, "pack:vest", 0.0, 1.0),
+        ("slot.hotbar", 8.0, "pack:scope", 1.0, 0.0),
+        ("slot.hotbar", 0.0, "pack:scope", 0.0, 0.0),
+        ("slot.hotbar", -1.0, "pack:scope", 0.0, 0.0),
+        ("slot.hotbar", 9.0, "pack:scope", 0.0, 0.0),
+        ("slot.inventory", 2.0, "pack:ammo", 1.0, 0.0),
+    ] {
+        for (context, expected) in [(&local, by_local), (&remote, by_remote)] {
+            let arguments = [text(slot), MolangValue::Number(index), text(item)];
+            assert_eq!(
+                read(context, "query.is_item_name_any", &arguments),
+                expected,
+                "{slot} {index}"
+            );
+        }
+    }
+}
+
+#[test]
+fn first_person_reads_the_local_view() {
+    for first_person in [false, true] {
+        let context = ActorTickContext {
+            is_local_first_person: first_person,
+            ..ActorTickContext::default()
+        };
+        assert_eq!(
+            read(&context, "query.is_first_person", &[]),
+            f32::from(first_person)
+        );
+    }
+}
+
+#[test]
+fn max_health_rounds_up() {
+    let context = ActorTickContext::default();
+    assert_eq!(read(&context, "query.max_health", &[]), 0.0);
+    for (max, expected) in [(19.5, 20.0), (20.0, 20.0), (20.1, 21.0)] {
+        let mut actor = crate::tests::actor_with_metadata(HashMap::new());
+        actor.attributes.insert(
+            "minecraft:health".into(),
+            protocol::ActorAttribute {
+                name: "minecraft:health".into(),
+                min: 0.0,
+                max,
+                current: 1.0,
+                default: None,
+                modifiers: Arc::from([]),
+            },
+        );
+        assert_eq!(
+            read_actor(&actor, &context, "query.max_health", &[]),
+            expected,
+            "{max}"
+        );
+    }
+}
+
+#[test]
+fn owner_identifiers_match_until_an_argument_is_no_string() {
+    let text = |value: &str| MolangValue::String(value.into());
+    let context = ActorTickContext::default();
+    let mut actor = crate::tests::actor_with_metadata(HashMap::new());
+    actor.kind = protocol::ActorKind::Entity {
+        identifier: "minecraft:pig".into(),
+    };
+    let any = |actor: &TestActor, arguments: &[MolangValue]| {
+        read_actor(actor, &context, "query.is_owner_identifier_any", arguments)
+    };
+    let (pig, player) = (text("minecraft:pig"), text("minecraft:player"));
+    assert_eq!(any(&actor, &[player.clone(), pig.clone()]), 1.0);
+    assert_eq!(any(&actor, std::slice::from_ref(&player)), 0.0);
+    assert_eq!(any(&actor, &[]), 0.0);
+    assert_eq!(any(&actor, &[MolangValue::Number(1.0), pig.clone()]), 0.0);
+    actor.kind = protocol::ActorKind::Player {
+        uuid: [0; 16],
+        username: "fixture".into(),
+    };
+    assert_eq!(any(&actor, &[pig, player]), 1.0);
 }

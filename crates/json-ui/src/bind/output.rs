@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::Node;
 use super::bag::Bag;
+use super::feed::label_text;
 use super::source::Patch;
 use crate::lru::Lru;
 use crate::tree::Properties;
@@ -15,6 +16,7 @@ use crate::tree::Properties;
 struct Entry {
     owner: Weak<BTreeMap<String, Value>>,
     own: Bag,
+    display_text: Option<Arc<str>>,
     incarnation: Option<u64>,
     custom_instance: Option<u64>,
     native: BTreeMap<String, Value>,
@@ -38,6 +40,7 @@ pub(super) fn get(node: &Node) -> Option<Properties> {
         (entry.incarnation == node.scope.incarnation
             && entry.custom_instance == node.memory.custom_instance
             && entry.own == node.own
+            && entry.display_text.as_ref() == label_text(node)
             && entry.native == node.native.props
             && entry.patch == node.src.patch)
             .then(|| entry.properties.clone())
@@ -55,6 +58,7 @@ pub(super) fn put(node: &Node, properties: Properties) {
             Entry {
                 owner: node.src.get().properties.weak(),
                 own: node.own.clone(),
+                display_text: label_text(node).cloned(),
                 incarnation: node.scope.incarnation,
                 custom_instance: node.memory.custom_instance,
                 native: node.native.props.clone(),

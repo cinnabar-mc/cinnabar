@@ -53,29 +53,6 @@ impl ChunkStore {
         self.revise_columns(changed)
     }
 
-    /// The piston arm actors stored at positions from `min` to `max` inclusive.
-    pub fn piston_actors_in(
-        &self,
-        dimension: i32,
-        min: [i32; 3],
-        max: [i32; 3],
-    ) -> impl Iterator<Item = (BlockEntityKey, PistonMotion)> + '_ {
-        let columns = (min[0] >> 4..=max[0] >> 4)
-            .flat_map(move |x| (min[2] >> 4..=max[2] >> 4).map(move |z| (x, z)));
-        columns
-            .filter_map(move |(x, z)| self.chunks.get(&ChunkKey::new(dimension, x, z)))
-            .flat_map(move |chunk| {
-                (min[0]..=max[0]).flat_map(move |x| {
-                    chunk.block_entities.range(
-                        BlockEntityKey::new(dimension, x, min[1], i32::MIN)
-                            ..=BlockEntityKey::new(dimension, x, max[1], i32::MAX),
-                    )
-                })
-            })
-            .filter(move |(key, _)| (min[2]..=max[2]).contains(&key.z))
-            .filter_map(|(&key, nbt)| Some((key, *nbt.piston_motion()?)))
-    }
-
     /// The piston arm actors in `dimension` whose motion may still move them or their attached
     /// blocks after the simulation tick.
     pub fn moving_piston_actors(
@@ -114,8 +91,7 @@ impl ChunkStore {
         for &column in &columns {
             let chunk = self
                 .chunks
-                .edit(&mut self.content_revision)
-                .get_mut(&column)
+                .column_mut(&mut self.content, column)
                 .expect("listed columns are stored");
             for (&key, nbt) in Arc::make_mut(&mut chunk.block_entities) {
                 if let Some(motion) = nbt.piston_motion() {

@@ -54,7 +54,7 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_menu_input);
     let window = app
         .world_mut()
@@ -302,7 +302,7 @@ fn settings_slider_drag_keeps_tracking_outside_hover_until_released() {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_menu_input);
     let window = app
         .world_mut()
@@ -411,7 +411,7 @@ fn native_gui_scale_slider_drag_relayouts_and_clamps_until_released() {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, (drive_menu_input, apply_gui_scale_setting).chain());
     let window = app
         .world_mut()

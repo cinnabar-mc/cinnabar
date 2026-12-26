@@ -118,6 +118,23 @@ fn renderer_errors_reach_the_entry_point_without_a_panic() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
 }
 
+// The linker's 1 MiB default overflows while a deeply nested server form builds.
+#[cfg(target_env = "msvc")]
+#[test]
+fn the_windows_client_reserves_8_mib_for_its_main_thread() {
+    use std::io::Read;
+    let mut header = [0; 4096];
+    fs::File::open(env!("CARGO_BIN_EXE_cinnabar"))
+        .unwrap()
+        .read_exact(&mut header)
+        .unwrap();
+    let pe = u32::from_le_bytes(header[0x3c..0x40].try_into().unwrap()) as usize;
+    // `SizeOfStackReserve` in a 64-bit image's optional header.
+    let field = pe + 24 + 72;
+    let reserve = u64::from_le_bytes(header[field..field + 8].try_into().unwrap());
+    assert!(reserve >= 8 * 1024 * 1024, "reserved {reserve} bytes");
+}
+
 #[test]
 fn opening_a_replay_leaves_the_running_clients_logs_in_place() {
     let root = tempfile::tempdir().unwrap();

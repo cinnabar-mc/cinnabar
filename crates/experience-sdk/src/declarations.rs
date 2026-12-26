@@ -331,7 +331,7 @@ mod tests {
     use super::{constant, mod_source, source};
     use crate::mod_manifest::API;
 
-    const HEADER: &str = "id = \"demo\"\nversion = \"0.1.0\"\napi = \"0.3\"\ndata-schema = 1\n";
+    const HEADER: &str = "id = \"demo\"\nversion = \"0.1.0\"\napi = \"0.12\"\ndata-schema = 1\n";
 
     /// A `[[client.channels]]` entry without fields.
     fn channel(id: &str, schema: u16) -> String {

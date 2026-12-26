@@ -213,3 +213,33 @@ fn immobility_defaults_false_and_round_trips_when_captured() {
         captured
     );
 }
+
+/// Missing terrain holds the body without reading it, and keeps the velocity and jump delay it
+/// resumes with, whether or not jump is held.
+#[test]
+fn waiting_for_terrain_only_advances_the_tick() {
+    for jumping in [true, false] {
+        let mut state = PlayerState::new(Vec3::new(1.5, 17.25, -3.5));
+        state.velocity = Vec3::new(0.4, 0.4, 0.0);
+        state.collisions.y = true;
+        state.jump_delay = 7;
+        let before = state.clone();
+        let input = MovementInput {
+            terrain_wait: true,
+            immobile: false,
+            jumping,
+            ..moving_frozen_input()
+        };
+        for tick in 1..=3 {
+            let output = Simulator::default()
+                .tick_with_controls(&mut state, input, &Unqueried)
+                .unwrap();
+            assert_eq!(state.tick, before.tick + tick);
+            assert_eq!(state.position, before.position);
+            assert_eq!(state.velocity, before.velocity);
+            assert_eq!(state.jump_delay, before.jump_delay);
+            assert_eq!(output.tick_result.velocity, before.velocity);
+            assert!(output.tick_result.collisions.y && !output.jump_initiated);
+        }
+    }
+}

@@ -219,7 +219,7 @@ fn fence_meshes_keep_surface_order_for_both_fence_shapes() {
 #[test]
 fn review_rejected_mesh_does_not_consume_atlas_capacity() {
     let mut atlas = Atlas::new(7, 1);
-    let tile_side = assets::gui_item::MAX_GUI_TILE_SIDE;
+    let tile_side = MAX_ATLAS_TILE_SIDE;
     let filler = render_model::UI_MODEL_ATLAS_SIDE as usize - tile_side + SIDE as usize;
     atlas
         .insert([filler as u16; 2], &vec![255; filler * filler * 4])

@@ -182,18 +182,9 @@ impl OreUiScreen {
         loop {
             frame.nodes.truncate(rollback.0);
             *frame.next = rollback.1;
-            let mut canvas = Canvas::new(
-                &mut *frame.nodes,
-                &mut *frame.next,
-                &mut *frame.layouts,
-                frame.font,
-                self.accessibility_metrics(frame.metrics),
-                frame.solid_page,
-                originals.as_deref(),
-            );
+            let mut canvas = Canvas::for_frame(self, frame, originals.as_deref());
             canvas.appearance =
                 super::theme::Appearance::from_dark(view.settings_options.oreui_dark_mode());
-            canvas.seconds = frame.now;
             canvas.transitions = Some(&mut self.transitions);
             canvas.offsets = offsets.clone();
             let focused = super::modal::draw(&mut canvas, view, size, &picker)?;

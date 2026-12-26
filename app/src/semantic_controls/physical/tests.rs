@@ -677,6 +677,45 @@ fn gamepad_remains_available_in_both_touch_and_keyboard_mouse_modes() {
     }
 }
 
+/// A controller's right trigger attacks and its left trigger uses.
+#[test]
+fn physical_triggers_reach_their_default_actions() {
+    for (trigger, held, idle) in [
+        (GamepadButton::RightTrigger2, Action::Attack, Action::Use),
+        (GamepadButton::LeftTrigger2, Action::Use, Action::Attack),
+    ] {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Touches>()
+            .init_resource::<SemanticTouchTargets>()
+            .init_resource::<PendingDeviceFrame>()
+            .init_resource::<SemanticInputRuntime>()
+            .init_resource::<SemanticRouteState>()
+            .add_systems(Update, (collect_raw_input, route_semantic_input).chain());
+        app.world_mut().spawn((
+            Window {
+                focused: true,
+                ..Default::default()
+            },
+            CursorOptions::default(),
+            PrimaryWindow,
+        ));
+        let mut pad = Gamepad::default();
+        pad.analog_mut().set(trigger, 1.0);
+        app.world_mut().spawn(pad);
+
+        app.update();
+
+        let mut runtime = app.world_mut().resource_mut::<SemanticInputRuntime>();
+        let snapshot = runtime.finalize_routed_input().unwrap();
+        assert_eq!(snapshot.input_mode, InputMode::GamePad);
+        assert!(snapshot.phases[held as usize].held, "{trigger:?}");
+        assert!(!snapshot.phases[idle as usize].held, "{trigger:?}");
+    }
+}
+
 #[test]
 fn clearing_preference_with_none_restores_previous_behaviour() {
     let mut app = App::new();

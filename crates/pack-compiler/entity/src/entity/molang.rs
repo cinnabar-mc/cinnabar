@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use assets::{
-    AssetError, CompiledMolangExpression, EntityGeometryScalar, MAX_MOLANG_EXPRESSIONS,
-    MAX_MOLANG_OPS, MAX_MOLANG_OPS_PER_EXPRESSION, MolangBranch, MolangCall, MolangOp,
-    MolangProgram, MolangSymbol, MolangSymbolKind, molang_call, molang_program_stack,
+    AssetError, CompiledMolangExpression, MAX_MOLANG_EXPRESSIONS, MAX_MOLANG_OPS,
+    MAX_MOLANG_OPS_PER_EXPRESSION, MolangBranch, MolangCall, MolangOp, MolangProgram, MolangSymbol,
+    MolangSymbolKind, molang_call, molang_program_stack,
 };
 
 use super::invalid;
@@ -475,10 +475,8 @@ fn lower(
         u16::try_from(offset).map_err(|_| invalid("Molang jump target exceeds bound"))
     };
     Ok(match op {
-        IrOp::Push(value) => MolangOp::Push(
-            EntityGeometryScalar::new(value)
-                .ok_or_else(|| invalid("non-finite Molang constant"))?,
-        ),
+        IrOp::Push(value) => MolangOp::push_number(value)
+            .ok_or_else(|| invalid("Molang constant exceeds the carrier bound"))?,
         IrOp::PushString(text) => MolangOp::PushString(index(MolangSymbolKind::String, &text)?),
         IrOp::LoadThis => MolangOp::LoadThis,
         IrOp::LoadQuery(name) => MolangOp::LoadQuery(index(MolangSymbolKind::Query, &name)?),

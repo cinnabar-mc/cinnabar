@@ -8,7 +8,7 @@ pub(in crate::app) struct MenuBoot {
     pub hud: Result<LoadedHudAssets, AssetStartupError>,
     pub icons: Result<LoadedIconAssets, AssetStartupError>,
     pub lang: Result<LoadedLangAssets, AssetStartupError>,
-    pub audio: Result<AudioCarriers>,
+    pub audio: Result<Option<client_audio::audio::SoundBank>>,
     pub ui: Result<PreparingJsonUi>,
     pub world: world::WorldInput,
     pub path: PathBuf,

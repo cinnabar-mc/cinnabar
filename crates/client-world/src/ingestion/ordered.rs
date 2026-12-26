@@ -2,6 +2,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 mod ingress;
 
+use crate::CommitSlots;
 use protocol::{BlockUpdateEvent, SyncedBlockUpdateEvent, WorldEvent};
 
 use super::{
@@ -126,6 +127,7 @@ pub struct OrderedCommitState {
     ingress: usize,
     /// Light slots reserved by payloads still owned by the ingress adapter.
     ingress_light: usize,
+    reserved_commits: CommitSlots,
     pending_sub_chunks: Option<PendingSubChunkCommit>,
     /// The block batch awaiting decode, with the last sequence it merged.
     blocking_block_updates: Option<(u64, u64)>,
@@ -153,6 +155,7 @@ impl OrderedCommitState {
             deferred: 0,
             ingress: 0,
             ingress_light: 0,
+            reserved_commits: CommitSlots::default(),
             pending_sub_chunks: None,
             blocking_block_updates: None,
             block_update_range_end: None,
@@ -275,13 +278,12 @@ impl OrderedCommitState {
         }
     }
 
-    /// Reserves one slot in the event's lane: heavy terrain against its own bound, every
-    /// other event against the light bound shared with retained committed consumers.
+    /// Reserves ordering and output capacity before starting preparation.
     pub fn admit(
         &mut self,
         sequence: u64,
         footprint: Footprint,
-        retained_commits: usize,
+        queued: CommitSlots,
     ) -> Result<(), WorldStreamError> {
         self.validate_sequence(sequence)?;
         let held = if footprint.heavy {
@@ -291,9 +293,10 @@ impl OrderedCommitState {
             self.heavy += 1;
             Held::Heavy
         } else {
-            if self.light_capacity(retained_commits) == 0 {
+            if !self.can_admit_light(&footprint, queued) {
                 return Err(self.full(sequence));
             }
+            self.reserved_commits.reserve(footprint.commits);
             self.light += 1;
             Held::Light
         };
@@ -308,23 +311,17 @@ impl OrderedCommitState {
         &mut self,
         sequence: u64,
         footprint: Footprint,
-        retained_commits: usize,
+        queued: CommitSlots,
     ) -> Result<(), WorldStreamError> {
+        if !footprint.heavy {
+            return self.admit(sequence, footprint, queued);
+        }
         self.validate_sequence(sequence)?;
-        let held = if footprint.heavy {
-            if self.deferred_capacity() == 0 {
-                return Err(self.full(sequence));
-            }
-            self.deferred += 1;
-            Held::Deferred
-        } else {
-            if self.light_capacity(retained_commits) == 0 {
-                return Err(self.full(sequence));
-            }
-            self.light += 1;
-            Held::Light
-        };
-        self.insert_entry(sequence, footprint, held);
+        if self.deferred_capacity() == 0 {
+            return Err(self.full(sequence));
+        }
+        self.deferred += 1;
+        self.insert_entry(sequence, footprint, Held::Deferred);
         Ok(())
     }
 
@@ -402,14 +399,20 @@ impl OrderedCommitState {
         }
     }
 
-    fn release_held(&mut self, held: Held) {
-        match held {
-            Held::Light => self.light -= 1,
+    fn release_held(&mut self, entry: &Entry) {
+        match entry.held {
+            Held::Light => {
+                self.light -= 1;
+                self.reserved_commits.release(entry.footprint.commits);
+            }
             Held::Heavy => self.heavy -= 1,
             Held::Deferred => self.deferred -= 1,
             Held::Ingress { light_reserved } => {
                 self.ingress -= 1;
-                self.ingress_light -= usize::from(light_reserved);
+                if light_reserved {
+                    self.ingress_light -= 1;
+                    self.reserved_commits.release(entry.footprint.commits);
+                }
             }
         }
         self.debug_check_accounting();
@@ -419,7 +422,7 @@ impl OrderedCommitState {
     pub fn cancel_admission(&mut self, sequence: u64) {
         if let Some(entry) = self.entries.remove(&sequence) {
             self.unfinished -= 1;
-            self.release_held(entry.held);
+            self.release_held(&entry);
         }
     }
 
@@ -782,7 +785,7 @@ impl OrderedCommitState {
                 continue;
             };
             self.unfinished -= 1;
-            self.release_held(entry.held);
+            self.release_held(&entry);
             match self.completion_observer {
                 Some(observer) if announce => observer(sequence),
                 Some(_) => self.unannounced.push(sequence),
@@ -880,23 +883,19 @@ impl OrderedCommitState {
             .count()
     }
 
-    /// Light-lane headroom left after retained committed consumers.
+    /// Ordering slots held only until an event finishes.
     #[must_use]
-    pub const fn light_capacity(&self, retained_commits: usize) -> usize {
-        self.light_capacity_with_reservations(retained_commits, self.ingress_light)
+    pub const fn light_capacity(&self) -> usize {
+        MAX_ADMITTED_WORLD_EVENTS - self.light - self.ingress_light
     }
 
-    /// Counts ordinary and reserved light credit against the same consumer bound.
-    const fn light_capacity_with_reservations(
-        &self,
-        retained_commits: usize,
-        reservations: usize,
-    ) -> usize {
-        MAX_ADMITTED_WORLD_EVENTS.saturating_sub(
-            self.light
-                .saturating_add(retained_commits)
-                .saturating_add(reservations),
-        )
+    /// Both the ordering slot and this event's own output queues must have room.
+    #[must_use]
+    pub fn can_admit_light(&self, footprint: &Footprint, queued: CommitSlots) -> bool {
+        self.light_capacity() > 0
+            && queued
+                .available(self.reserved_commits)
+                .covers(footprint.commits)
     }
 
     /// Heavy decode admission headroom.
@@ -913,7 +912,7 @@ impl OrderedCommitState {
 
     /// Headroom for any next event, light or terrain, before the outbound-request bound.
     #[must_use]
-    pub const fn remaining_admission_capacity(&self, retained_commits: usize) -> usize {
+    pub fn remaining_admission_capacity(&self, queued: CommitSlots) -> usize {
         let terrain = self
             .deferred_capacity()
             .saturating_add(if self.deferred == 0 {
@@ -921,8 +920,9 @@ impl OrderedCommitState {
             } else {
                 0
             });
-        let light = self.light_capacity(retained_commits);
-        if light < terrain { light } else { terrain }
+        self.light_capacity()
+            .min(terrain)
+            .min(queued.available(self.reserved_commits).guaranteed())
     }
 }
 

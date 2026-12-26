@@ -1,7 +1,7 @@
 //! Spatial queries for retained actor snapshots.
 
 use super::*;
-use crate::timing::Observed;
+use crate::timing::{Observed, Presented};
 use protocol_ids::ActorDataKey;
 
 /// Collision dimensions retain a small positive extent after server scaling.

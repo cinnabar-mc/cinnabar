@@ -120,7 +120,7 @@ impl UnlockingFixture {
 /// One shaped or shapeless recipe.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecipeFixture {
-    pub recipe_id: String,
+    pub recipe_id: Vec<u8>, // need not be UTF-8
     /// `(width, height)` for a shaped recipe; `None` for a shapeless one.
     pub shape: Option<(i32, i32)>,
     /// Shaped only: whether the horizontal mirror also matches.
@@ -203,7 +203,7 @@ impl CraftingDataFixture {
             let net_id = RecipeNetID(recipe.net_id);
             match recipe.shape {
                 Some((width, height)) => packet.shaped_recipes.push(ShapedRecipe {
-                    recipe_id: recipe.recipe_id.as_str().into(),
+                    recipe_id: Bytes::copy_from_slice(&recipe.recipe_id).into(),
                     width: wire::ZigZag32(width),
                     height: wire::ZigZag32(height),
                     ingredients: ingredients.collect(),
@@ -216,7 +216,7 @@ impl CraftingDataFixture {
                     ..Default::default()
                 }),
                 None => packet.shapeless_recipes.push(ShapelessRecipe {
-                    recipe_id: recipe.recipe_id.as_str().into(),
+                    recipe_id: Bytes::copy_from_slice(&recipe.recipe_id).into(),
                     ingredients: ingredients.collect(),
                     results,
                     tag: recipe.tag.as_str().into(),
@@ -281,13 +281,6 @@ pub fn multi_recipe_update(identifier: u128, network_id: u32) -> RecipeUpdate {
         ..Default::default()
     };
     decode_recipe_update(&packet.encode_to_vec().unwrap()).unwrap()
-}
-
-/// `packet` with its subclient header set, for comparing against captured wire.
-pub fn with_subclients(mut packet: Packet, from_subclient: u32, to_subclient: u32) -> Packet {
-    packet.header.from_subclient = from_subclient;
-    packet.header.to_subclient = to_subclient;
-    packet
 }
 
 /// A slot an outbound stack request action names.

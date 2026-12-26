@@ -113,7 +113,7 @@ First GPU transfers, pipeline creation, UI publication, exact page comparisons a
 first-use persona half-height expansion remain cold costs. A bounded admission
 count is not a frame-time guarantee. Readiness-gated first appearance is still
 provisional; these synthetic captures do not close whole-join, no-pop-in, native
-presentation or release frame-budget gates in [the performance plan](../../plan.md).
+presentation or release frame-budget gates in [the rendering ledger](gates/rendering.toml).
 
 Use the [original local-server fixtures](../../tools/localserver/actor-burst.md)
 with the [headless MCP workflow](../agents/client-mcp.md). No remote server or owner

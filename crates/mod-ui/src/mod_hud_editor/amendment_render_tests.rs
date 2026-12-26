@@ -53,7 +53,6 @@ fn paint(
             next: &mut 1,
             renderers: &mut [],
         },
-        true,
     );
     assert!(ui.is_open());
 }
@@ -95,8 +94,8 @@ fn measurement_captions_keep_selected_and_neighboring_artwork_clear() {
             panic!("caption position")
         };
         let point: [f64; 2] = serde_json::from_value(value.clone()).unwrap();
-        for (index, card) in editor.draft.cards.iter().enumerate() {
-            let at = editor.card_origin(index);
+        for card in &editor.draft.cards {
+            let at = cards::origin(card, editor.viewport);
             let size = cards::dimensions(card);
             assert!(
                 point[0] + feedback::pill_size(if axis == 0 { "12" } else { "37" })[0] <= at[0]
@@ -299,7 +298,7 @@ fn card_outlines_follow_hover_and_selection_without_rebuilding() {
         (hit.rect.x + hit.rect.w * 0.5) as f32 * frame.scale + frame.origin[0],
         (hit.rect.y + hit.rect.h * 0.5) as f32 * frame.scale + frame.origin[1],
     ];
-    ui.pointer(at, false, false, &mut []);
+    ui.pointer(at, false, false);
     paint(&mut ui, &engine, &font, &mut layouts, 2.);
     assert_eq!(color(&ui, 0), style.outline);
     assert_eq!(color(&ui, 1), [0.; 4]);
@@ -356,7 +355,6 @@ fn fixed_touch_preview_retains_geometry_and_chrome_without_a_personal_panel() {
     editor.host_key("Enter", Default::default());
     let result = editor.take_result().unwrap();
     assert!(result.saved);
-    result.validate().unwrap();
     assert_eq!(
         result.placements[0].anchor,
         ui::mod_hud::Anchor::BottomRight

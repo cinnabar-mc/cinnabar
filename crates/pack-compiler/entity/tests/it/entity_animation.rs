@@ -14,6 +14,7 @@ mod legacy_scales;
 mod partial_roots;
 mod player_attack;
 mod render_visibility;
+mod skin_animations;
 
 const MANIFEST: &[u8] = include_bytes!("../../../../../assets/vanilla-source.json");
 
@@ -79,6 +80,29 @@ fn compile_entity_assets_after_write(
 ) -> assets::CompiledEntityAssets {
     fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
     compile_entity_assets(root, MANIFEST).unwrap()
+}
+
+#[test]
+fn packed_property_constants_survive_the_entity_carrier() {
+    let pack = animation_pack(false);
+    let path = pack.path().join("entity/test.entity.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    value["minecraft:client_entity"]["description"]["scripts"]["pre_animation"] =
+        serde_json::json!(["v.field = math.floor(q.property('example:packed') / 2097152);"]);
+    let compiled = compile_entity_assets_after_write(pack.path(), &path, &value);
+    let script = compiled.rig_bindings[0]
+        .pre_animation
+        .expect("retained script");
+    let runtime =
+        assets::RuntimeEntityAssets::decode(&encode_entity_blob(&compiled).unwrap()).unwrap();
+    let expression = &runtime.molang_expressions()[script as usize];
+    let ops =
+        &runtime.molang_ops()[expression.first_op as usize..][..usize::from(expression.op_count)];
+    assert!(
+        ops.iter()
+            .any(|op| matches!(op, MolangOp::Push(n) if n.get() == 2_097_152.0))
+    );
+    assert!(EntityGeometryScalar::new(2_097_152.0).is_none());
 }
 
 #[test]

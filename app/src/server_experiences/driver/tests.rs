@@ -111,9 +111,9 @@ fn join_app(state: State) -> App {
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ))
+        )))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
         .init_resource::<session_world::FatalError>()
@@ -363,9 +363,9 @@ fn committed_dimension_transition_revokes_live_runtime_in_the_same_frame() {
     app.insert_resource(MenuRuntime::new(false, 2, "Test".into()))
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .insert_resource(ClientWorld::with_stream(stream))
         .init_resource::<session_world::FatalError>()
@@ -440,7 +440,7 @@ fn unadvertised_experience_preserves_input_and_rendered_menu() {
     app.insert_resource(menu)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
         .init_resource::<session_world::FatalError>()

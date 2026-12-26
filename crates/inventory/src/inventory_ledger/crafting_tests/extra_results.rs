@@ -7,7 +7,7 @@ use protocol::test_support::recipes::{
 };
 
 /// Two cobblestone make a furnace and give back two planks, like a cake's buckets.
-fn recipe() -> protocol::RecipeHandle {
+pub(super) fn recipe() -> protocol::RecipeHandle {
     let mut fixture = RecipeFixture::shapeless(
         "test:with_extra",
         vec![

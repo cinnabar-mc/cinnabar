@@ -3,9 +3,10 @@
 
 use json_ui::{
     AnimEvent, Animated, Animator, AsepriteFrame, AsepriteSheet, Catalog, Context, Draw, DrawNode,
-    LayoutEnv, TextMeasure, TextureMeta, TextureSource, emit, layout, resolve,
+    LayoutEnv, ResolvedControl, TextMeasure, TextureMeta, TextureSource, emit, layout, resolve,
 };
 
+mod entrance;
 mod fade_hold;
 mod render_wait;
 mod wait_hold;
@@ -58,8 +59,8 @@ fn env() -> LayoutEnv<'static> {
     }
 }
 
-/// The draws of `root` resolved from the `audit` namespace `body`.
-fn draws(body: &str, root: &str) -> Vec<DrawNode> {
+/// `root` resolved from the `audit` namespace `body`.
+fn resolved(body: &str, root: &str) -> ResolvedControl {
     let screen = format!(r#"{{ "namespace": "audit", {body} }}"#);
     let catalog = Catalog::from_files([
         ("ui/_global_variables.json", b"{}".as_slice()),
@@ -70,9 +71,14 @@ fn draws(body: &str, root: &str) -> Vec<DrawNode> {
         ("ui/audit.json", screen.as_bytes()),
     ])
     .expect("catalog");
-    let control = resolve(&catalog, &format!("audit.{root}"), &Context::desktop())
+    resolve(&catalog, &format!("audit.{root}"), &Context::desktop())
         .control
-        .expect("control");
+        .expect("control")
+}
+
+/// The draws of `root` resolved from the `audit` namespace `body`.
+fn draws(body: &str, root: &str) -> Vec<DrawNode> {
+    let control = resolved(body, root);
     let env = env();
     emit(&layout(&control, [200.0, 200.0], &env), &env)
 }

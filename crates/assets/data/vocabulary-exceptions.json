@@ -3,28 +3,6 @@
   "entries": [
     {
       "reference": {
-        "file": "block-item-routes-v1001.json",
-        "location": {
-          "pointer": "/routes/11/identifier"
-        },
-        "domain": "item",
-        "identifier": "minecraft:air"
-      },
-      "reason": "Generated block-state route without a corresponding pack item; retain the placeholder route."
-    },
-    {
-      "reference": {
-        "file": "block-item-routes-v1001.json",
-        "location": {
-          "pointer": "/routes/368/identifier"
-        },
-        "domain": "item",
-        "identifier": "minecraft:invisible_bedrock"
-      },
-      "reason": "Generated block-state route without a corresponding pack item; retain the placeholder route."
-    },
-    {
-      "reference": {
         "file": "block-item-routes-v2259.json",
         "location": {
           "pointer": "/routes/14/identifier"
@@ -1265,7 +1243,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1280,7 +1258,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1295,7 +1273,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1310,7 +1288,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1325,7 +1303,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1340,7 +1318,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1355,7 +1333,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "unresolved-use",
+            "id": "leash-knot-use",
             "field": "/members"
           }
         },
@@ -1370,7 +1348,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1385,7 +1363,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1400,7 +1378,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1415,7 +1393,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },

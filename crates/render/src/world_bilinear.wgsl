@@ -1,4 +1,4 @@
-// Independent bilinear fallback for a failed FSR shader module.
+// Bilinear world upscale, in its own module so a failed FSR shader cannot break it.
 @group(0) @binding(0) var world_image: texture_2d<f32>;
 @group(0) @binding(1) var linear_sampler: sampler;
 

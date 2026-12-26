@@ -1,6 +1,7 @@
 //! Retained GPU resources, uploads and pipeline variants for the camera-local hand.
 
 use crate::queue_writes::ProfiledQueue as _;
+use crate::scene_target::HAND_VARIANTS;
 use render_scene::{
     ViewmodelCompletionGate, ViewmodelScene, ViewmodelToken, viewmodel_depth_bytes,
 };
@@ -37,7 +38,7 @@ pub(super) struct HandGpu {
     pub(super) bind_group: Option<BindGroup>,
     pub(super) token: Option<ViewmodelToken>,
     pub(super) pipeline: Option<CachedRenderPipelineId>,
-    pub(super) pipeline_variants: [Option<CachedRenderPipelineId>; 8],
+    pub(super) pipeline_variants: [Option<CachedRenderPipelineId>; HAND_VARIANTS],
     pub(super) vertex_count: u32,
 }
 
@@ -82,7 +83,7 @@ pub(super) fn init_gpu(
         bind_group: None,
         token: None,
         pipeline: None,
-        pipeline_variants: [None; 8],
+        pipeline_variants: [None; HAND_VARIANTS],
         vertex_count: 0,
     });
 }
@@ -138,7 +139,6 @@ pub(super) fn prepare(params: PrepareViewmodel) {
     }
     *drawn.0.lock().expect("hand drawn lock") = None;
     if !device_valid {
-        ViewmodelCompletionGate::observe_stage(2, 1, scene.frame.as_ref().map(|frame| frame.token));
         if let Some(frame) = &scene.frame {
             gate.reject(frame.token);
         }
@@ -150,13 +150,11 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         return;
     }
     let Some(frame) = &scene.frame else {
-        ViewmodelCompletionGate::observe_stage(2, 2, None);
         deactivate_hand(&mut gpu);
         return;
     };
     let token = frame.token;
     if frame.fallback.is_none() {
-        ViewmodelCompletionGate::observe_stage(2, 3, Some(token));
         gate.reject(token);
         gpu.token = None;
         return;
@@ -166,7 +164,6 @@ pub(super) fn prepare(params: PrepareViewmodel) {
             && !std::sync::Arc::ptr_eq(&old.pixels, &frame.skin.rgba8)
             && old.pixels != frame.skin.rgba8
     }) {
-        ViewmodelCompletionGate::observe_stage(2, 4, Some(token));
         gate.reject(token);
         gpu.token = None;
         return;
@@ -188,9 +185,9 @@ pub(super) fn prepare(params: PrepareViewmodel) {
                 scaled.map(|scaled| scaled.0.to_array()),
                 [main.width, main.height],
             )
+            .map(|size| (size, target.main_texture_format()))
         });
-    let Some(render_size) = render_size else {
-        ViewmodelCompletionGate::observe_stage(2, 5, Some(token));
+    let Some((render_size, format)) = render_size else {
         gate.reject(token);
         gpu.token = None;
         gpu.depth = None;
@@ -205,19 +202,19 @@ pub(super) fn prepare(params: PrepareViewmodel) {
             .allowed_usages
             .contains(TextureUsages::RENDER_ATTACHMENT)
     {
-        ViewmodelCompletionGate::observe_stage(2, 5, Some(token));
         gate.reject(token);
         gpu.token = None;
         gpu.depth = None;
         return;
     }
     if gpu.token == Some(token)
+        && crate::scene_target::hand_slot(token.samples, format)
+            .is_some_and(|slot| gpu.pipeline_variants[slot] == gpu.pipeline)
         && gpu
             .depth
             .as_ref()
             .is_some_and(|depth| depth.size == render_size && depth.samples == token.samples)
     {
-        ViewmodelCompletionGate::observe_stage(2, 0, Some(token));
         return;
     }
     if gpu.geometry != Some(token.geometry) {
@@ -298,21 +295,19 @@ pub(super) fn prepare(params: PrepareViewmodel) {
     let gpu = &mut *gpu;
     let layout = &gpu.layout;
     gpu.pipeline =
-        memoized_hand_pipeline(&mut gpu.pipeline_variants, token.samples, token.hdr, || {
+        memoized_hand_pipeline(&mut gpu.pipeline_variants, token.samples, format, || {
             cache.queue_render_pipeline(specialized_hand_pipeline(
                 layout.clone(),
                 token.samples,
-                token.hdr,
+                format,
             ))
         });
     if gpu.pipeline.is_none() {
-        ViewmodelCompletionGate::observe_stage(2, 6, Some(token));
         gate.reject(token);
         gpu.token = None;
         return;
     }
     gpu.token = Some(token);
-    ViewmodelCompletionGate::observe_stage(2, 0, Some(token));
 }
 
 /// Keeps the published output identity while admitting a bounded internal hand attachment.
@@ -389,7 +384,7 @@ pub(super) fn invalidate_hand_resources(gpu: &mut HandGpu) {
     gpu.skin = None;
     gpu.geometry = None;
     gpu.pipeline = None;
-    gpu.pipeline_variants = [None; 8];
+    gpu.pipeline_variants = [None; HAND_VARIANTS];
     gpu.vertex_count = 0;
 }
 
@@ -402,19 +397,12 @@ pub(super) fn deactivate_hand(gpu: &mut HandGpu) {
 
 /// Keeps one pipeline per supported sample count and colour format.
 pub(super) fn memoized_hand_pipeline<T: Copy>(
-    entries: &mut [Option<T>; 8],
+    entries: &mut [Option<T>; HAND_VARIANTS],
     samples: u32,
-    hdr: bool,
+    format: TextureFormat,
     create: impl FnOnce() -> T,
 ) -> Option<T> {
-    let sample = match samples {
-        1 => 0,
-        2 => 1,
-        4 => 2,
-        8 => 3,
-        _ => return None,
-    };
-    let entry = &mut entries[sample + usize::from(hdr) * 4];
+    let entry = &mut entries[crate::scene_target::hand_slot(samples, format)?];
     Some(*entry.get_or_insert_with(create))
 }
 
@@ -422,18 +410,14 @@ pub(super) fn memoized_hand_pipeline<T: Copy>(
 pub(super) fn specialized_hand_pipeline(
     layout: BindGroupLayoutDescriptor,
     samples: u32,
-    hdr: bool,
+    format: TextureFormat,
 ) -> RenderPipelineDescriptor {
     let mut descriptor = hand_pipeline_descriptor(layout);
     descriptor.multisample.count = samples;
     descriptor.fragment.as_mut().unwrap().targets[0]
         .as_mut()
         .unwrap()
-        .format = if hdr {
-        render_scene::SCENE_HDR_FORMAT
-    } else {
-        render_scene::SCENE_COLOR_FORMAT
-    };
+        .format = format;
     descriptor
 }
 
@@ -545,12 +529,5 @@ pub(super) fn submit_completion(
             let _span = bevy::log::info_span!("viewmodel.completion_callback").entered();
             callback.complete(reservation);
         });
-        ViewmodelCompletionGate::observe_stage(4, 1, token);
-    } else {
-        ViewmodelCompletionGate::observe_stage(
-            4,
-            if token.is_some() { 2 } else { 3 },
-            token.or(gpu.token),
-        );
     }
 }

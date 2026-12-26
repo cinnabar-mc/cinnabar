@@ -2,8 +2,13 @@
 
 use super::debug_overlay::top_gpu_passes;
 use crate::camera::dynamic_resolution;
-use bevy::{prelude::*, time::Real, window::PrimaryWindow};
+use bevy::{
+    prelude::*,
+    time::Real,
+    window::{PrimaryWindow, WindowMode},
+};
 use client_shell::{
+    fullscreen::NativeFullscreen,
     menu::{MenuClipboard, MenuRuntime},
     ui_resources::UiRuntimeResource,
 };
@@ -12,8 +17,9 @@ use diagnostics::performance_report::{
     Percentiles, PerformanceReport, Recent, Settings, StageRow,
 };
 use render_scene::{
-    ChunkOcclusionCulling, FrameLane, RecentPerformance, RuntimeStageProfiler, TerrainCulling,
-    TerrainDrawPath, device_memory::DedicatedGraphicsMemory, shaderpack::ShaderPackStatus,
+    ChunkOcclusionCulling, FrameLane, GpuFrameTimes, RecentPerformance, RuntimeStage,
+    RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::DedicatedGraphicsMemory,
+    shaderpack::ShaderPackStatus,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -116,11 +122,12 @@ fn adapter(info: &wgpu::AdapterInfo) -> Adapter {
         driver: info.driver.clone(),
         driver_info: info.driver_info.clone(),
         software: info.device_type == wgpu::DeviceType::Cpu,
+        metal: info.backend == wgpu::Backend::Metal,
     }
 }
 
 fn display(world: &mut World) -> Display {
-    use bevy::window::{PresentMode, WindowMode};
+    use bevy::window::PresentMode;
     let vrr = world
         .get_resource::<client_state::RuntimeSettings>()
         .map(|settings| settings.user_settings_update().1.video.vrr)
@@ -140,17 +147,18 @@ fn display(world: &mut World) -> Display {
             PresentMode::Fifo | PresentMode::FifoRelaxed | PresentMode::AutoVsync
         )
     });
+    let native = world.get_resource::<NativeFullscreen>();
     Display {
         refresh_hz: timing
             .refresh
             .map(|rate| f64::from(rate.millihertz()) / 1e3),
         resolution: window.map(|window| [window.physical_width(), window.physical_height()]),
-        window_mode: match window.map(|window| window.mode) {
-            Some(WindowMode::Windowed) => "windowed",
-            Some(WindowMode::BorderlessFullscreen(_)) => "borderless fullscreen",
-            Some(WindowMode::Fullscreen(..)) => "exclusive fullscreen",
-            None => "no window",
-        }
+        window_mode: window_mode(
+            window.map(|window| window.mode),
+            native.is_some_and(NativeFullscreen::borderless),
+            native.is_some_and(NativeFullscreen::space),
+            cfg!(target_os = "macos"),
+        )
         .to_owned(),
         present_mode: window
             .map_or_else(String::new, |window| format!("{:?}", window.present_mode)),
@@ -168,6 +176,25 @@ fn display(world: &mut World) -> Display {
         held_at_refresh: world
             .get_resource::<crate::frame_pacing::refresh_cap::RefreshCapWatch>()
             .is_some_and(crate::frame_pacing::refresh_cap::RefreshCapWatch::held),
+    }
+}
+
+/// Names the mode as Settings does. On macOS, Bevy's borderless mode opens a native Space, while
+/// in-place `borderless` and a `space` entered from the title bar leave Bevy reporting Windowed.
+fn window_mode(
+    mode: Option<WindowMode>,
+    borderless: bool,
+    space: bool,
+    macos: bool,
+) -> &'static str {
+    match mode {
+        None => "no window",
+        Some(_) if macos && borderless => "borderless fullscreen",
+        Some(WindowMode::Fullscreen(..)) => "exclusive fullscreen",
+        Some(WindowMode::BorderlessFullscreen(_)) if macos => "fullscreen",
+        Some(WindowMode::BorderlessFullscreen(_)) => "borderless fullscreen",
+        Some(WindowMode::Windowed) if macos && space => "fullscreen",
+        Some(WindowMode::Windowed) => "windowed",
     }
 }
 
@@ -284,13 +311,24 @@ fn frame_map(recent: &RecentPerformance) -> FrameMap {
     }
 }
 
+/// The slowest passes, then the opaque world pass if it was timed but is not among them.
+fn reported_gpu_passes(frame: &GpuFrameTimes) -> Vec<(RuntimeStage, Duration)> {
+    let mut passes: Vec<_> = top_gpu_passes(frame.iter()).into_iter().flatten().collect();
+    if let Some(opaque) = frame.get(RuntimeStage::GpuOpaque)
+        && passes
+            .iter()
+            .all(|(stage, _)| *stage != RuntimeStage::GpuOpaque)
+    {
+        passes.push((RuntimeStage::GpuOpaque, opaque));
+    }
+    passes
+}
+
 fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
     let recent = profiler.recent_performance()?;
     let frames = recent.frames?;
     let frame_map = frame_map(&recent);
-    let named = |(stage, elapsed): (render_scene::RuntimeStage, Duration)| {
-        (stage.name().to_owned(), elapsed)
-    };
+    let named = |(stage, elapsed): (RuntimeStage, Duration)| (stage.name().to_owned(), elapsed);
     Some(Recent {
         covered: recent.covered,
         average_fps: frames.average_fps,
@@ -301,11 +339,7 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
         gpu: recent.gpu.map(times),
         slowest_stages: recent.slowest_stages.into_iter().map(named).collect(),
         gpu_passes: profiler.latest_pass_frame().map_or_else(Vec::new, |frame| {
-            top_gpu_passes(frame.iter())
-                .into_iter()
-                .flatten()
-                .map(named)
-                .collect()
+            reported_gpu_passes(&frame).into_iter().map(named).collect()
         }),
         slow_frames: recent.slow_frames.slow,
         hitches: recent.slow_frames.hitches,
@@ -325,7 +359,6 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
 mod tests {
     use super::*;
     use launcher::menu::{MenuAction, settings_support::SupportAction};
-    use render_scene::RuntimeStage;
     use std::sync::Mutex;
 
     /// Builds the report systems with a captured clipboard, and `menu` when given.
@@ -366,6 +399,51 @@ mod tests {
             messages[0].message.as_ref(),
             "[Debug] Performance report copied to the clipboard"
         );
+    }
+
+    /// Bevy's mode alone mislabels both macOS fullscreen settings.
+    #[test]
+    fn the_window_mode_follows_native_state_only_on_macos() {
+        use bevy::window::{MonitorSelection, VideoModeSelection};
+        let monitor = MonitorSelection::Current;
+        let windowed = Some(WindowMode::Windowed);
+        let borderless = Some(WindowMode::BorderlessFullscreen(monitor));
+        let exclusive = Some(WindowMode::Fullscreen(monitor, VideoModeSelection::Current));
+        for (mode, in_place, space, macos, elsewhere) in [
+            (None, false, false, "no window", "no window"),
+            (windowed, false, false, "windowed", "windowed"),
+            (windowed, true, false, "borderless fullscreen", "windowed"),
+            (windowed, false, true, "fullscreen", "windowed"),
+            (
+                borderless,
+                false,
+                false,
+                "fullscreen",
+                "borderless fullscreen",
+            ),
+            (
+                borderless,
+                false,
+                true,
+                "fullscreen",
+                "borderless fullscreen",
+            ),
+            (
+                exclusive,
+                false,
+                true,
+                "exclusive fullscreen",
+                "exclusive fullscreen",
+            ),
+        ] {
+            for (is_macos, expected) in [(true, macos), (false, elsewhere)] {
+                assert_eq!(
+                    window_mode(mode, in_place, space, is_macos),
+                    expected,
+                    "{mode:?}, in place {in_place}, space {space}, macOS {is_macos}"
+                );
+            }
+        }
     }
 
     /// A report must name the size actually drawn, not only the saved maximum.
@@ -468,6 +546,60 @@ mod tests {
             "[Bottleneck]\nSoftware rendering\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+        }
+    }
+
+    /// Slower passes once pushed the opaque world pass off the line.
+    #[test]
+    fn the_opaque_gpu_pass_is_always_listed_once_and_metal_marks_overlap() {
+        use RuntimeStage::{GpuFrame, GpuHand, GpuOpaque, GpuTransparent, GpuUi};
+        const PLAIN: &str = "GPU passes (last timed frame)";
+        const METAL: &str = "GPU passes (last timed frame, overlapping on Metal)";
+        let fourth = [
+            (GpuFrame, 16),
+            (GpuUi, 14),
+            (GpuHand, 12),
+            (GpuTransparent, 11),
+            (GpuOpaque, 9),
+        ];
+        let second = [
+            (GpuFrame, 16),
+            (GpuUi, 14),
+            (GpuHand, 8),
+            (GpuTransparent, 7),
+            (GpuOpaque, 9),
+        ];
+        let fourth_line =
+            "gpu_ui 14.00 ms, gpu_hand 12.00 ms, gpu_transparent 11.00 ms, gpu_opaque 9.00 ms";
+        let second_line = "gpu_ui 14.00 ms, gpu_opaque 9.00 ms, gpu_hand 8.00 ms";
+        let untimed_line = "gpu_ui 14.00 ms, gpu_hand 12.00 ms, gpu_transparent 11.00 ms";
+        for (backend, passes, heading, expected) in [
+            (wgpu::Backend::Metal, &fourth[..], METAL, fourth_line),
+            (wgpu::Backend::Metal, &second[..], METAL, second_line),
+            (wgpu::Backend::Vulkan, &fourth[..], PLAIN, fourth_line),
+            (wgpu::Backend::Dx12, &second[..], PLAIN, second_line),
+            (wgpu::Backend::Dx12, &fourth[..4], PLAIN, untimed_line),
+        ] {
+            let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+            profiler.begin_frame(true, false);
+            profiler.begin_frame(true, false);
+            // One tick is a millisecond, and every pass starts on the first.
+            profiler.record_gpu_frame(&render_scene::gpu_times::decode_spans(
+                passes.iter().map(|&(stage, millis)| (stage, 1, 1 + millis)),
+                1e6,
+                false,
+            ));
+            let info = wgpu::AdapterInfo::new(wgpu::DeviceType::IntegratedGpu, backend);
+            let mut world = World::new();
+            world.insert_resource(profiler);
+            world.insert_resource(crate::app::RendererSelection {
+                adapters: vec![info.clone()],
+                chosen: info,
+                reason: String::new(),
+            });
+            let text = sample(&mut world).text(None);
+            let expected = format!("\n{heading}: {expected}\n");
+            assert!(text.contains(&expected), "missing {expected:?} in:\n{text}");
         }
     }
 

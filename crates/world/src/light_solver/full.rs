@@ -1,6 +1,6 @@
 //! A full solve: light computed from the blocks, sky seeds and trusted halo alone. Light is a
-//! fixed point of those inputs, so this equals [`super::solve_light_with_scratch`] for any prior,
-//! without reading or darkening the retained interior light, which costs more than solving afresh.
+//! fixed point of those inputs, so the retained interior light is never read or darkened, which
+//! costs more than solving afresh.
 //!
 //! Cells live in a dense grid padded by one blocked cell on every side, so neighbour steps need
 //! no bounds checks. Direct sky is one top-down pass per column; the rest of each channel spreads
@@ -11,14 +11,12 @@ use std::ops::RangeInclusive;
 use crate::{BLOCKS_PER_SUB_CHUNK, LightChannel, SUB_CHUNK_SIDE, SubChunkKey};
 
 use super::{
-    cache::DensePositionSet,
-    output::{LightSolveOutput, MutableOutput},
+    output::{DensePositionSet, LightSolveOutput, MutableOutput},
     scratch::LightSolverScratch,
-    solve::enqueue_counted,
     types::{
         BlockPos, BoundaryLightSection, DimensionLightProfile, LightBlockAccess, LightBlockSample,
-        LightBounds, LightReadAccess, LightSolveError, LightSolveStats, SolverLimits,
-        light_axis_len,
+        LightBounds, LightReadAccess, LightSolveError, LightSolveStats, NEIGHBOURS, SolverLimits,
+        enqueue_counted, light_axis_len,
     },
 };
 
@@ -77,7 +75,7 @@ impl Grid {
         (x + 1) * self.x_step + (y + 1) * self.y_step + z + 1
     }
 
-    /// Index offsets to the six face neighbours, in [`super::solve::NEIGHBOURS`] order.
+    /// Index offsets to the six face neighbours, in [`NEIGHBOURS`] order.
     fn steps(self) -> [isize; 6] {
         let (x, y) = (self.x_step as isize, self.y_step as isize);
         [-x, x, -y, y, -1, 1]
@@ -85,7 +83,7 @@ impl Grid {
 }
 
 /// Solves `bounds` from `blocks` and the trusted halo of `prior`, ignoring `prior`'s interior
-/// light; the result matches [`super::solve_light_with_scratch`] with the same inputs.
+/// light.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_light_full_with_scratch<A: LightBlockAccess, P: LightReadAccess>(
     blocks: &A,
@@ -264,7 +262,7 @@ fn seed_halo<A: LightBlockAccess, P: LightReadAccess>(
     full: &mut FullSolveScratch,
 ) {
     let (min, max) = (bounds.min(), bounds.max());
-    for (direction, offset) in super::solve::NEIGHBOURS.into_iter().enumerate() {
+    for (direction, offset) in NEIGHBOURS.into_iter().enumerate() {
         let face = if direction % 2 == 0 { min } else { max };
         let Some(outside) = face.checked_offset(offset) else {
             continue;
@@ -304,7 +302,7 @@ fn seed_halo<A: LightBlockAccess, P: LightReadAccess>(
 
 /// The one-cell layer beyond one face of the bounds, as inclusive world coordinates.
 struct Halo {
-    /// Index of the face's outward step in [`super::solve::NEIGHBOURS`].
+    /// Index of the face's outward step in [`NEIGHBOURS`].
     direction: usize,
     low: [i32; 3],
     high: [i32; 3],
@@ -338,7 +336,7 @@ fn seed_halo_section(
     sample: impl Fn(BlockPos, usize, LightChannel) -> Option<(u8, bool)>,
 ) {
     let min = bounds.min();
-    let [step_x, step_y, step_z] = super::solve::NEIGHBOURS[halo.direction];
+    let [step_x, step_y, step_z] = NEIGHBOURS[halo.direction];
     let local = |value: i32| value.rem_euclid(SUB_CHUNK_SIDE as i32) as usize;
     for halo_x in halo.clip(0, key.x) {
         for halo_y in halo.clip(1, key.y) {

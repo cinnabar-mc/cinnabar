@@ -165,4 +165,29 @@ mod tests {
         view.feeds.server_trust = Some(super::super::ServerTrustPrompt::default());
         assert_eq!(view.join_request_prompt(), None);
     }
+
+    /// A layout preview replaces Settings alone, never a layer that covers it.
+    #[test]
+    fn layers_over_settings_hide_a_touch_layout_preview() {
+        use super::super::settings_options::touch_layout::TouchLayoutPreview;
+
+        let mut view = super::super::MenuView::new(true, "Host".into());
+        view.screen = super::super::MenuScreen::Settings;
+        view.touch_layout.preview = Some(TouchLayoutPreview::Share);
+        assert_eq!(
+            view.touch_layout_preview(),
+            Some(&TouchLayoutPreview::Share)
+        );
+        let covers: [fn(&mut super::super::MenuView); 4] = [
+            |view| view.join_request = Some("friend".into()),
+            |view| view.dialog = Some(super::super::MenuDialog::Exit),
+            |view| view.disconnect_message = Some("Closed".into()),
+            |view| view.connecting = true,
+        ];
+        for cover in covers {
+            let mut covered = view.clone();
+            cover(&mut covered);
+            assert_eq!(covered.touch_layout_preview(), None);
+        }
+    }
 }

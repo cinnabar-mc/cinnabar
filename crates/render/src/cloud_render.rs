@@ -54,9 +54,7 @@ mod mesh_cache;
 use mesh_cache::CloudMeshCache;
 use {
     crate::atmosphere_render::AtmosphereGpu,
-    render_scene::{
-        AtmosphereFrame, AtmosphereTextureAssets, CloudGeometryDiagnostic, CloudRenderConfig,
-    },
+    render_scene::{AtmosphereFrame, AtmosphereTextureAssets, CloudRenderConfig},
 };
 
 const CLOUD_SHADER_HANDLE: Handle<Shader> = uuid_handle!("8dcfe9d0-c182-44cc-ae4c-7e5233b68659");
@@ -106,7 +104,6 @@ pub(crate) struct CloudGpu {
     pub(crate) views: HashMap<Entity, CloudViewGpu>,
     colour_buffer: Buffer,
     colour: [f32; 8],
-    diagnostics: bool,
     work: CloudWork,
     #[cfg(test)]
     colour_uploads: u64,
@@ -125,7 +122,6 @@ struct CloudWork {
 pub(crate) struct CloudViewGpu {
     pub(crate) record_buffer: Option<Buffer>,
     pub(crate) record_count: u32,
-    pub(crate) geometry_diagnostic: Option<CloudGeometryDiagnostic>,
     prepared_identity: Option<[u8; 32]>,
     mesh_cache: CloudMeshCache,
     viewport: CloudViewport,
@@ -144,8 +140,6 @@ fn init_cloud_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         }),
         colour: [0.0; 8],
-        diagnostics: std::env::var_os("CINNABAR_CLOUD_DIAGNOSTICS")
-            .is_some_and(|value| value == "1"),
         work: CloudWork::default(),
         #[cfg(test)]
         colour_uploads: 0,
@@ -180,7 +174,6 @@ pub(crate) fn prepare_cloud_records(
     };
     let CloudGpu {
         views: prepared_views,
-        diagnostics,
         work,
         ..
     } = &mut *gpu;
@@ -209,7 +202,6 @@ pub(crate) fn prepare_cloud_records(
             .or_insert_with(|| CloudViewGpu {
                 record_buffer: None,
                 record_count: 0,
-                geometry_diagnostic: None,
                 prepared_identity: None,
                 mesh_cache: CloudMeshCache::default(),
                 viewport,
@@ -229,18 +221,11 @@ pub(crate) fn prepare_cloud_records(
                 uploaded_bytes = work.uploaded_bytes
             );
             let _guard = span.enter();
-            let Some((mesh, waited)) =
-                prepared
-                    .mesh_cache
-                    .get(runtime, viewport, above, *diagnostics)
-            else {
+            let Some((mesh, waited)) = prepared.mesh_cache.get(runtime, viewport, above) else {
                 prepared.record_count = 0;
                 prepared.prepared_identity = None;
-                prepared.geometry_diagnostic = None;
                 prepared.bind_group = None;
-                prepared
-                    .mesh_cache
-                    .prefetch(runtime, viewport, *diagnostics);
+                prepared.mesh_cache.prefetch(runtime, viewport);
                 continue;
             };
             let records = &mesh.records;
@@ -271,10 +256,6 @@ pub(crate) fn prepare_cloud_records(
             }
             prepared.record_count =
                 u32::try_from(records.len()).expect("bounded cloud records fit u32");
-            prepared.geometry_diagnostic = mesh.diagnostic.clone();
-            if let Some(diagnostic) = &prepared.geometry_diagnostic {
-                bevy::log::info!("CLOUD_GEOMETRY_EVIDENCE {}", diagnostic.marker_fields());
-            }
             prepared.prepared_identity = Some(identity);
             prepared.viewport = viewport;
             work.rebuilds += 1;
@@ -288,9 +269,7 @@ pub(crate) fn prepare_cloud_records(
                 uploaded_views += 1;
             }
         }
-        prepared
-            .mesh_cache
-            .prefetch(runtime, viewport, *diagnostics);
+        prepared.mesh_cache.prefetch(runtime, viewport);
     }
     #[cfg(test)]
     {
@@ -427,7 +406,7 @@ impl FromWorld for CloudPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct CloudPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
 }
 
 impl Specializer<RenderPipeline> for CloudPipelineSpecializer {
@@ -442,11 +421,7 @@ impl Specializer<RenderPipeline> for CloudPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -539,7 +514,7 @@ fn queue_clouds(
         return;
     }
     let draw_function = draw_functions.read().id::<DrawCloudCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         if pack.replaces(view_entity, |drawn| drawn.clouds) {
             continue;
         }
@@ -549,9 +524,6 @@ fn queue_clouds(
         if prepared.record_count == 0 {
             continue;
         }
-        if let Some(diagnostic) = &prepared.geometry_diagnostic {
-            debug_assert_eq!(diagnostic.quad_count(), prepared.record_count);
-        }
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -559,7 +531,7 @@ fn queue_clouds(
             &pipeline_cache,
             CloudPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
             },
         ) else {
             continue;
@@ -678,7 +650,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for CloudPipeline {
             cache,
             CloudPipelineKey {
                 msaa: view.msaa,
-                hdr: view.hdr,
+                format: view.format,
             },
         )?);
         Ok(())

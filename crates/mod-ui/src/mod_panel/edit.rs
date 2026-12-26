@@ -296,7 +296,7 @@ impl ModPanel {
         if matches!(&self.edit, Some(Editor::Field { state, .. }) if state.composing) {
             return Vec::new();
         }
-        let passthrough = self.field_navigation(key);
+        let passthrough = self.field_navigation(key, modifiers);
         if matches!(key, "Enter" | "NumpadEnter") {
             let id = self
                 .edit
@@ -366,7 +366,7 @@ impl ModPanel {
     }
 
     /// Returns whether this key belongs to the guest instead of native caret movement.
-    fn field_navigation(&self, key: &str) -> bool {
+    fn field_navigation(&self, key: &str, modifiers: ui::mod_panel::FieldModifiers) -> bool {
         let Some(Editor::Field { control, state, .. }) = &self.edit else {
             return false;
         };
@@ -379,8 +379,11 @@ impl ModPanel {
         ) && !state.composing
             && ui::mod_panel::is_field_navigation_key(key)
             && match key {
-                "ArrowLeft" => state.selection().is_empty() && state.cursor == 0,
-                "ArrowRight" => state.selection().is_empty() && state.cursor == state.text.len(),
+                "ArrowLeft" | "ArrowRight" => {
+                    let word = modifiers.alt || modifiers.control;
+                    state.selection().is_empty()
+                        && state.step(key == "ArrowLeft", word) == state.cursor
+                }
                 _ => true,
             }
     }

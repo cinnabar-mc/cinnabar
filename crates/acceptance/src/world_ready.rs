@@ -7,29 +7,19 @@ use bevy::{
 };
 use chunk_pipeline::ViewCohortStatus;
 use render_scene::{
-    ChunkRenderQueue, PresentedFrameAck, PresentedFrameGate, TargetRenderExpectation,
+    ChunkRenderQueue, PresentedFrameAck, PresentedFrameGate, RenderViewCohort,
+    TargetRenderExpectation,
 };
 
-use crate::world_observation::{WorldReadyCommands, WorldReadyObservation};
+use crate::world_observation::WorldReadyObservation;
 use client_presentation::camera;
 use diagnostics::metrics::{DiagnosticQuadTracker, MetricsCollector};
 use {
     super::{
         AcceptanceRun,
         mutation::{MutationTracker, world_ready_markers},
-        proofs::{
-            forced_remesh_proof, forced_remesh_settled_marker, teleport_proof,
-            teleport_settled_marker,
-        },
-        remesh::FullViewRemeshTracker,
-        teleport::{
-            FullViewTeleportTracker, TeleportReadySnapshot, presented_ack_matches,
-            render_view_cohort, teleport_global_stage_diagnostic_marker,
-        },
     },
-    diagnostics::{
-        EVIDENCE_REQUESTED_RADIUS_CHUNKS, markers::GALLERY_ANCHOR_READY, write_stdout_marker,
-    },
+    diagnostics::EVIDENCE_REQUESTED_RADIUS_CHUNKS,
 };
 
 pub const WORLD_READY_QUIET_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
@@ -56,19 +46,7 @@ impl AcceptanceRun {
         self.deadline = None;
         self.mutation_cohort = None;
         self.world_ready_settler = WorldReadySettler::default();
-        self.full_view_remesh = FullViewRemeshTracker::default();
-        let teleport_enabled = self.full_view_teleport.enabled;
-        let source_mutation_coordinate = self.source_mutation_coordinate;
-        self.full_view_teleport = FullViewTeleportTracker::new(teleport_enabled);
-        if let Some(coordinate) = source_mutation_coordinate {
-            self.full_view_teleport
-                .set_source_mutation_coordinate(coordinate);
-        }
-        self.mutation = if teleport_enabled {
-            None
-        } else {
-            source_mutation_coordinate.map(MutationTracker::new)
-        };
+        self.mutation = self.mutation_coordinate().map(MutationTracker::new);
         true
     }
 }
@@ -154,14 +132,6 @@ impl WorldReadyWork {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SubChunkTimeoutProgress {
-    pub awaiting_responses: usize,
-    pub timeouts: u64,
-    pub retries_scheduled: u64,
-    pub retry_exhaustions: u64,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorldReadySnapshot {
     pub mutation_coordinate: Option<[i32; 3]>,
@@ -240,7 +210,6 @@ impl WorldReadySettler {
             && candidate.expectation.cohort == proposed.cohort
             && candidate.expectation.source_cohort == proposed.source_cohort
             && candidate.expectation.target_columns == proposed.target_columns
-            && candidate.expectation.target_keys == proposed.target_keys
             && candidate.expectation.manifest == proposed.manifest
         {
             return Some(candidate.expectation.clone());
@@ -261,11 +230,7 @@ impl WorldReadySettler {
         let Some(candidate) = &mut self.presentation else {
             return false;
         };
-        if !presented_ack_matches(
-            candidate.expectation.render_ready_at,
-            &candidate.expectation,
-            &acknowledgement,
-        ) {
+        if !presented_ack_matches(&candidate.expectation, &acknowledgement) {
             debug!(
                 cohort_match = acknowledgement.cohort == candidate.expectation.cohort,
                 expected_view_generation = candidate.expectation.view_generation,
@@ -349,37 +314,33 @@ impl WorldReadySettler {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct GalleryAnchorEmitter {
-    pub emitted: bool,
+/// Requires a complete frame drawn from the expected manifest, with ordered timestamps.
+fn presented_ack_matches(
+    expectation: &TargetRenderExpectation,
+    acknowledgement: &PresentedFrameAck,
+) -> bool {
+    acknowledgement.cohort == expectation.cohort
+        && acknowledgement.view_generation == expectation.view_generation
+        && acknowledgement.render_ready_at == expectation.render_ready_at
+        && acknowledgement.allocation_manifest == expectation.manifest
+        && acknowledgement.is_exact()
+        && acknowledgement
+            .present_returned_at
+            .checked_duration_since(acknowledgement.render_ready_at)
+            .is_some()
+        && acknowledgement
+            .gpu_completed_at
+            .checked_duration_since(acknowledgement.present_returned_at)
+            .is_some()
 }
 
-impl GalleryAnchorEmitter {
-    pub fn observe(&mut self, enabled: bool, snapshot: WorldReadySnapshot) -> Option<String> {
-        if self.emitted
-            || !enabled
-            || !snapshot.mutation_target_rendered
-            || !snapshot.mutation_target_clean
-        {
-            return None;
-        }
-        let coordinate = snapshot.mutation_coordinate?;
-        self.emitted = true;
-        Some(format!(
-            "{GALLERY_ANCHOR_READY} coordinate={},{},{} rendered=true visible={} clean=true",
-            coordinate[0], coordinate[1], coordinate[2], snapshot.mutation_target_visible
-        ))
-    }
-}
-
-/// Advances evidence from one frame's observations and narrowly scoped world commands.
+/// Advances evidence from one frame's observations, calling `begin_timed_session` once settled.
 #[allow(clippy::too_many_arguments)]
 pub fn observe_world_ready(
     observation: WorldReadyObservation,
-    commands: &mut impl WorldReadyCommands,
+    begin_timed_session: impl FnOnce(),
     diagnostic_quads: &DiagnosticQuadTracker,
     render_queue: &ChunkRenderQueue,
-    model_witness_configured: bool,
     presented_frames: &PresentedFrameGate,
     acceptance: &mut AcceptanceRun,
     auto_fly: &mut camera::AutoFly,
@@ -389,19 +350,14 @@ pub fn observe_world_ready(
     let WorldReadyObservation {
         stats,
         missing_mapping_count,
-        timeout_progress,
         work,
         committed_cohort,
         required_columns,
-        target_cohort,
-        loaded_columns,
         rendered_sub_chunks,
         visible_sub_chunks,
         mutation_target_rendered,
         mutation_target_visible,
         mutation_target_clean,
-        position,
-        local_player_runtime_id,
         readiness_produced,
         readiness_consumed,
     } = observation;
@@ -410,227 +366,6 @@ pub fn observe_world_ready(
         return;
     }
     if acceptance.world_ready {
-        let cohort = target_cohort;
-        let snapshot = TeleportReadySnapshot {
-            received_radius_chunks: stats.received_radius_chunks,
-            publisher_radius_chunks: stats.publisher_radius_chunks,
-            rendered_sub_chunks,
-            resident_sub_chunks: stats.resident_sub_chunks,
-            visible_sub_chunks,
-            loaded_columns,
-            cohort,
-            last_chunk_commit_at: stats.last_chunk_commit_at,
-            last_mesh_dispatch_at: stats.last_mesh_dispatch_at,
-            last_mesh_completion_at: stats.last_mesh_completion_at,
-            last_mesh_ack_at: stats.last_mesh_ack_at,
-            work,
-            readiness_produced,
-            readiness_consumed,
-        };
-        let observed_at = Instant::now();
-        let frame_count = metrics.frame_count();
-        acceptance.full_view_teleport.note_frame(frame_count);
-        let teleport = if let Some(pending) = acceptance.full_view_teleport.pending.as_ref() {
-            let proposed = render_queue.freeze_target_expectation_for_columns(
-                render_view_cohort(pending.target),
-                Some(render_view_cohort(pending.source)),
-                required_columns.iter().copied(),
-                0,
-                observed_at,
-            );
-            let expectation = proposed.and_then(|proposed| {
-                acceptance
-                    .full_view_teleport
-                    .reconcile_presented_expectation(snapshot, proposed, observed_at)
-            });
-            if let Some(expectation) = expectation {
-                presented_frames.set_expectation(expectation);
-            } else {
-                presented_frames.clear();
-            }
-            presented_frames
-                .drain()
-                .into_iter()
-                .find_map(|acknowledgement| {
-                    acceptance
-                        .full_view_teleport
-                        .observe_presented_frame(acknowledgement)
-                })
-        } else {
-            None
-        };
-        if let Some(teleport) = teleport {
-            presented_frames.clear();
-            let cohort = snapshot
-                .cohort
-                .expect("teleport completion requires an exact cohort");
-            let Some(remesh_manifest) =
-                commands.remesh_published_manifest(&teleport.expectation.manifest, Instant::now())
-            else {
-                error!(
-                    "could not start exact full-view remesh: frozen published manifest is stale"
-                );
-                return;
-            };
-            if !acceptance.full_view_remesh.start(
-                Some(&teleport),
-                cohort,
-                remesh_manifest,
-                frame_count,
-            ) {
-                error!("could not start exact full-view remesh gate after binding teleport");
-                return;
-            }
-            let proof = teleport_proof(cohort, &teleport);
-            metrics.record_teleport_proof(proof.clone());
-            let mut stdout = diagnostics::console::stdout();
-            let _ = writeln!(stdout, "{}", teleport_settled_marker(&proof));
-            let _ = writeln!(
-                stdout,
-                "{}",
-                teleport_global_stage_diagnostic_marker(cohort.target, &teleport)
-            );
-            let _ = stdout.flush();
-            return;
-        }
-
-        if let Some(status) = snapshot.cohort
-            && let Some(marker) = acceptance.full_view_teleport.cohort_progress_line(
-                status,
-                snapshot.work,
-                timeout_progress,
-                observed_at,
-            )
-        {
-            let mut stdout = diagnostics::console::stdout();
-            let _ = writeln!(stdout, "{marker}");
-            let _ = stdout.flush();
-        }
-
-        let remesh_manifest = acceptance
-            .full_view_remesh
-            .pending
-            .as_ref()
-            .map(|pending| pending.manifest.clone());
-        if let Some(remesh_manifest) = remesh_manifest {
-            let manifest_state = commands.forced_remesh_manifest_state(&remesh_manifest);
-            let proposal_target = acceptance.full_view_remesh.pending.as_ref().map(|pending| {
-                (
-                    render_view_cohort(pending.cohort.target),
-                    pending.source_cohort,
-                )
-            });
-            let proposed = if manifest_state == chunk_pipeline::ForcedRemeshManifestState::Complete
-            {
-                proposal_target.and_then(|(target, source)| {
-                    render_queue.freeze_target_expectation_for_columns(
-                        target,
-                        source,
-                        required_columns.iter().copied(),
-                        0,
-                        observed_at,
-                    )
-                })
-            } else {
-                None
-            };
-            let expectation = acceptance.full_view_remesh.reconcile_presented_expectation(
-                snapshot,
-                manifest_state,
-                proposed,
-                observed_at,
-                frame_count,
-            );
-            if let Some(expectation) = expectation {
-                presented_frames.set_expectation(expectation);
-            } else {
-                presented_frames.clear();
-            }
-            let completion = presented_frames
-                .drain()
-                .into_iter()
-                .find_map(|acknowledgement| {
-                    acceptance
-                        .full_view_remesh
-                        .observe_presented_frame(acknowledgement, frame_count)
-                });
-            if let Some(completion) = completion {
-                presented_frames.clear();
-                let cohort = snapshot
-                    .cohort
-                    .expect("forced remesh completion requires the frozen exact cohort");
-                let proof = forced_remesh_proof(cohort, &completion);
-                metrics.record_forced_full_view_remesh_proof(proof.clone());
-                let Some(target) = acceptance.full_view_teleport.completed_target_mutation else {
-                    error!("forced remesh completed without deterministic mutation coordinates");
-                    return;
-                };
-                if !acceptance.bind_mutation_cohort(cohort) {
-                    error!("could not bind target mutation to the exact raw publisher cohort");
-                    return;
-                }
-                if !acceptance.retarget_mutation(target, completion.stable_frame.gpu_completed_at) {
-                    error!(
-                        ?target,
-                        "could not arm target-only mutation after forced remesh"
-                    );
-                    return;
-                }
-                let Some(mutation_marker) = acceptance.target_mutation_marker() else {
-                    error!("target mutation armed without complete manifest-comparable evidence");
-                    return;
-                };
-                let mut stdout = diagnostics::console::stdout();
-                let _ = writeln!(stdout, "{}", forced_remesh_settled_marker(&proof));
-                let _ = writeln!(stdout, "{mutation_marker}");
-                let _ = stdout.flush();
-            }
-        }
-
-        let completed_remesh_target =
-            acceptance
-                .full_view_remesh
-                .completed
-                .as_ref()
-                .map(|completion| {
-                    (
-                        completion.expectation.cohort,
-                        completion.expectation.source_cohort,
-                    )
-                });
-        if let Some((target, source)) = completed_remesh_target {
-            let expectation = render_queue
-                .freeze_target_expectation_for_columns(
-                    target,
-                    source,
-                    required_columns.iter().copied(),
-                    0,
-                    observed_at,
-                )
-                .and_then(|proposed| {
-                    acceptance.reconcile_mutation_presented_expectation(
-                        proposed,
-                        snapshot.cohort,
-                        observed_at,
-                    )
-                });
-            if let Some(expectation) = expectation {
-                presented_frames.set_expectation(expectation);
-                if let Some(latency) =
-                    presented_frames
-                        .drain()
-                        .into_iter()
-                        .find_map(|acknowledgement| {
-                            acceptance.observe_presented_mutation(acknowledgement)
-                        })
-                {
-                    presented_frames.clear();
-                    metrics.record_mutation_to_visible(latency);
-                }
-            } else {
-                presented_frames.clear();
-            }
-        }
         return;
     }
     let mutation_coordinate = acceptance.mutation_coordinate();
@@ -661,7 +396,11 @@ pub fn observe_world_ready(
     }
     let proposed = snapshot.cohort.and_then(|status| {
         render_queue.freeze_target_expectation_for_columns(
-            render_view_cohort(status.target),
+            RenderViewCohort::new(
+                status.target.dimension,
+                status.target.center,
+                status.target.radius,
+            ),
             None,
             required_columns.iter().copied(),
             0,
@@ -686,13 +425,6 @@ pub fn observe_world_ready(
             .world_ready_settler
             .observe_presented_frame(acknowledgement);
     }
-    if let Some(marker) = acceptance
-        .gallery_anchor
-        .observe(model_witness_configured, snapshot)
-    {
-        let mut stdout = diagnostics::console::stdout();
-        write_stdout_marker(&mut stdout, &marker);
-    }
     let Some(markers) = acceptance.world_ready_settler.observe(snapshot, ready_at) else {
         return;
     };
@@ -714,7 +446,7 @@ pub fn observe_world_ready(
     }
     let _ = writeln!(stdout, "{asset_marker}");
     let _ = stdout.flush();
-    commands.begin_timed_session();
+    begin_timed_session();
     metrics.begin_timed_session(ready_at);
     let Some(cohort) = snapshot.cohort else {
         error!("world-ready markers emitted without an exact raw publisher cohort");
@@ -724,6 +456,6 @@ pub fn observe_world_ready(
         error!("world-ready markers emitted with an inexact raw publisher cohort");
         return;
     }
-    acceptance.begin_world_ready(ready_at, position, local_player_runtime_id);
+    acceptance.begin_world_ready(ready_at);
     auto_fly.resume_after_stable_presentation();
 }

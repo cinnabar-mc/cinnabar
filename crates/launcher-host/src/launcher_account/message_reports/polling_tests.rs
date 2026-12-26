@@ -70,7 +70,7 @@ fn slow_inbox_report_does_not_block_join_polling() {
         ..Default::default()
     });
     let mut stage = None;
-    test_time::wait_until(Duration::from_secs(5), || {
+    let joined = test_time::wait_until(Duration::from_secs(5), || {
         stage = account.join_stage();
         stage == Some(JoinStage::Realm)
     });
@@ -79,9 +79,8 @@ fn slow_inbox_report_does_not_block_join_polling() {
     done.store(true, Ordering::Relaxed);
     fixture.join().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
-    assert_eq!(
-        stage,
-        Some(JoinStage::Realm),
-        "join polling stalled behind the held message report"
+    assert!(
+        joined,
+        "join polling stalled at {stage:?} behind the held message report"
     );
 }

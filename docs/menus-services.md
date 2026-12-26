@@ -22,7 +22,7 @@ also send `Session-Id` and, for messaging, `Accept-Language`.
 | Friend worlds | `sessiondirectory.xboxlive.com` activity handles | XSTS(`http://xboxlive.com`) | `friends_list.v1` |
 | Profile | `peoplehub.xboxlive.com` (gamertag, gamerpic, gamerscore, presence), social friends/followers | XSTS(xboxlive) | `profile.v1` |
 | Persona head | `GET {persona}/api/v1.0/profile/xuid/<xuid>/image/head` (image bytes) | MCToken | `home.v1` `persona_head` |
-| Server rows | NetherNet `GET /v1/join` status and RakNet unconnected ping at once, first answer wins (players, max, round trip) | none | `ping.v1` |
+| Server rows | NetherNet `GET /v1/join` status (players, max, round trip) | none | `ping.v1` |
 
 Cinnabar maps `PlayButton` to start-button art and `InboxMessage` to the available
 News, Realms, Invites and Feedback categories. Other message surfaces remain unused.

@@ -6,7 +6,7 @@
 
 use ui::UiRect;
 
-use super::paint::Canvas;
+use super::paint::{Bounds, Canvas};
 use super::theme::{HEADER5, TEXT};
 use super::widgets::{Interaction, Variant, button_face};
 use ui_engine::engine::{rect, screen::PaintError};
@@ -120,24 +120,7 @@ fn draw_fitted(
 ) -> Result<Vec<(BedHit, UiRect)>, PaintError> {
     let [width, height] = size;
     let elapsed = state.elapsed as f32;
-    let band = height * ease_in(elapsed / BANDS_IN_MILLIS);
-    // Each band is dark at its edge and clear at its far end.
-    for strip in 0..BAND_STRIPS {
-        let from = strip as f32 / BAND_STRIPS as f32;
-        let to = (strip + 1) as f32 / BAND_STRIPS as f32;
-        let mid = (from + to) * 0.5;
-        let strength = if mid <= BAND_SOLID {
-            1.0
-        } else {
-            1.0 - (mid - BAND_SOLID) / (1.0 - BAND_SOLID)
-        };
-        let colour = [0, 0, 0, (BAND_ALPHA * strength * 255.0).round() as u8];
-        canvas.fill([0.0, band * from, width, band * to], colour)?;
-        canvas.fill(
-            [0.0, height - band * to, width, height - band * from],
-            colour,
-        )?;
-    }
+    canvas.over_window(size, |canvas, window| bands(canvas, window, elapsed))?;
     let column = canvas.r(COLUMN_WIDTH).min(width);
     let left = (width - column) * 0.5;
     canvas.alpha = fade(elapsed, STATUS_DELAY_MILLIS);
@@ -181,6 +164,30 @@ fn draw_fitted(
     }
     canvas.alpha = 1.0;
     Ok(hits)
+}
+
+/// Sweeps a band in from the top and bottom of `window`, each dark at its edge and clear at its
+/// far end.
+fn bands(canvas: &mut Canvas<'_>, window: Bounds, elapsed: f32) -> Result<(), PaintError> {
+    let [left, top, right, bottom] = window;
+    let band = (bottom - top) * ease_in(elapsed / BANDS_IN_MILLIS);
+    for strip in 0..BAND_STRIPS {
+        let from = strip as f32 / BAND_STRIPS as f32;
+        let to = (strip + 1) as f32 / BAND_STRIPS as f32;
+        let mid = (from + to) * 0.5;
+        let strength = if mid <= BAND_SOLID {
+            1.0
+        } else {
+            1.0 - (mid - BAND_SOLID) / (1.0 - BAND_SOLID)
+        };
+        let colour = [0, 0, 0, (BAND_ALPHA * strength * 255.0).round() as u8];
+        canvas.fill([left, top + band * from, right, top + band * to], colour)?;
+        canvas.fill(
+            [left, bottom - band * to, right, bottom - band * from],
+            colour,
+        )?;
+    }
+    Ok(())
 }
 
 /// The status line, chosen as the bedtime screen chooses it.

@@ -21,6 +21,9 @@ import (
 	"github.com/google/uuid"
 )
 
+// serverKeyFile holds the private key that identifies this server to clients.
+const serverKeyFile = "server_identity_key.pem"
+
 // view is a typed world choice carried on the bundle's declared to-client channel.
 type view struct {
 	route cinnabarext.Route
@@ -58,7 +61,7 @@ func main() {
 func run() error {
 	keyPath := flag.String("key", "server.seed", "signing seed file")
 	bundlesPath := flag.String("bundles", "bundles", "validated client bundles")
-	data := flag.String("data", "server-data", "revision and resource pack directory")
+	data := flag.String("data", "server-data", "revision, resource pack and server identity key directory")
 	address := flag.String("address", "127.0.0.1:19132", "listen address and offer audience")
 	flag.Parse()
 	seed, err := os.ReadFile(*keyPath)
@@ -85,11 +88,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	resources := filepath.Join(*data, "resources")
-	if err := ext.WriteMarkerPack(resources); err != nil {
+	uc := exampleConfig(*address, *data)
+	if err := ext.WriteMarkerPack(uc.Resources.Folder); err != nil {
 		return err
 	}
-	uc := exampleConfig(*address, resources)
 	conf, err := uc.Config(slog.Default())
 	if err != nil {
 		return err
@@ -143,13 +145,15 @@ func run() error {
 	return nil
 }
 
-// exampleConfig configures the sample server without world or player persistence.
-func exampleConfig(address, resources string) server.UserConfig {
+// exampleConfig configures the sample server without world or player persistence. Its resource
+// packs and identity key live under data.
+func exampleConfig(address, data string) server.UserConfig {
 	uc := server.DefaultConfig()
 	uc.Network.Address = address
+	uc.Network.NetherNet.KeyFile = filepath.Join(data, serverKeyFile)
 	uc.World.SaveData = false
 	uc.Players.SaveData = false
-	uc.Resources.Folder = resources
+	uc.Resources.Folder = filepath.Join(data, "resources")
 	uc.Resources.Required = false
 	return uc
 }

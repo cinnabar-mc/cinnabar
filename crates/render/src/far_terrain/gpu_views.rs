@@ -63,7 +63,6 @@ type FarViews<'w, 's> = Query<
         &'static ExtractedView,
         &'static Msaa,
         &'static crate::scene_target::SceneTarget,
-        Has<render_scene::EnhancedRendering>,
         Option<&'static mut FarTerrainView>,
     ),
     With<Camera3d>,
@@ -103,8 +102,8 @@ pub(crate) fn prepare_far_terrain_views(
         colours: gpu.colours_view.id(),
         mask: gpu.mask.id(),
     };
-    for (entity, view, msaa, scene, enhanced, state) in &mut views {
-        let gamma = FarPass::blends_gamma(scene.format(), *msaa, enhanced);
+    for (entity, view, msaa, scene, state) in &mut views {
+        let gamma = FarPass::blends_gamma(scene.format(), *msaa);
         let [steady, handoff, translucent] = [
             FarPass::Steady,
             FarPass::Fading,

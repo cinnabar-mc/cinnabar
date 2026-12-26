@@ -396,7 +396,7 @@ fn unlocated_trident_effects_start_at_its_position_and_located_ones_follow_the_m
             .unwrap()
             .world_from_model;
         for locator in [None, Some("missing")] {
-            let emitter =
+            let (emitter, _) =
                 super::super::actor_emitter_transform(actor, Some(&rig), &[], locator, 0.5)
                     .unwrap();
             assert!(

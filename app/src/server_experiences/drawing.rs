@@ -117,9 +117,7 @@ pub(super) fn present(
         *environment = ClientPartEnvironment::default();
         return;
     };
-    let (time, weather) = live.environment();
-    environment.time = time;
-    environment.weather = weather;
+    *environment = live.environment();
     let (output, revision) = live.drawing();
     if scene
         .bypass_change_detection()

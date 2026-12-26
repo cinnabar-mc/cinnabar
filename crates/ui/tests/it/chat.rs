@@ -7,6 +7,7 @@ use ui::{
 
 fn message(sequence: u64, text: impl Into<Arc<str>>) -> ChatMessage {
     ChatMessage {
+        display_text: None,
         fifo_sequence: sequence,
         received_millis: sequence * 10,
         kind: ChatMessageKind::Chat,

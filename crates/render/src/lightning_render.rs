@@ -40,6 +40,7 @@ const RECORD_BYTES: usize = std::mem::size_of::<BoltRecord>();
 pub(crate) fn install_lightning_render(app: &mut App) {
     crate::upload_staging::install(app);
     crate::pipeline_warmup::register::<LightningPipeline>(app);
+    crate::world_projection::install_shader(app);
     load_internal_asset!(
         app,
         LIGHTNING_SHADER_HANDLE,
@@ -199,7 +200,7 @@ impl FromWorld for LightningPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct LightningPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
 }
 
 impl Specializer<RenderPipeline> for LightningPipelineSpecializer {
@@ -214,11 +215,7 @@ impl Specializer<RenderPipeline> for LightningPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -281,7 +278,7 @@ fn queue_lightning(
         return;
     }
     let draw_function = draw_functions.read().id::<DrawLightningCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         if pack.replaces(view_entity, |drawn| drawn.lightning) {
             continue;
         }
@@ -292,7 +289,7 @@ fn queue_lightning(
             &pipeline_cache,
             LightningPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
             },
         ) else {
             continue;
@@ -373,7 +370,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for LightningPipeline {
             cache,
             LightningPipelineKey {
                 msaa: view.msaa,
-                hdr: view.hdr,
+                format: view.format,
             },
         )?);
         Ok(())

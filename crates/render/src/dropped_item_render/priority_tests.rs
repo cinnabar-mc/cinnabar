@@ -11,6 +11,7 @@ fn instance(model: u32) -> DroppedItemInstance {
     DroppedItemInstance {
         model,
         world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 1.0),
+        position_remainder: [0.0; 3],
         block_level: 15,
         sky_level: 15,
         overlay_rgba8: 0,

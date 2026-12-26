@@ -9,13 +9,40 @@ use wasmtime::Trap;
 use wasmtime::component::{Component, Linker};
 
 use super::{axes, block_type, engine, validate_blocks, validate_registration, wit};
-use crate::host::{Api, HostState};
+use crate::host::{self, HostState};
 use crate::limits::{
     MAX_BLOCK_NAME_BYTES, MAX_BLOCKS, MAX_BONES, MAX_CONDITION_TESTS, MAX_DISPLAY_NAME_BYTES,
     MAX_ITEMS, MAX_PERMUTATIONS, MAX_STATE_VALUES,
 };
 use crate::manifest::Manifest;
 use crate::protocol::{ItemDef, PlacementState, StateDef, StateValues};
+
+/// Frees the global rayon pool even when the test fails.
+struct Release(std::sync::Arc<std::sync::Barrier>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.wait();
+    }
+}
+
+#[test]
+fn components_compile_without_the_global_pool() {
+    let held = std::sync::Arc::new(std::sync::Barrier::new(rayon::current_num_threads() + 1));
+    let busy = std::sync::Arc::clone(&held);
+    rayon::spawn_broadcast(move |_| {
+        busy.wait();
+        busy.wait();
+    });
+    held.wait();
+    let _release = Release(held);
+    let compile = std::thread::spawn(|| {
+        let (engine, _ticker) = engine().unwrap();
+        Component::new(&engine, "(component (core module (func) (func)))").unwrap();
+    });
+    test_time::eventually("the component to compile", || compile.is_finished());
+    compile.join().unwrap();
+}
 
 #[test]
 fn returned_guest_lists_share_the_protocol_copy_ceiling() {
@@ -117,7 +144,7 @@ fn block(name: &str) -> wit::BlockDef {
     }
 }
 
-/// A cube block type of `def`, as every world before 0.5 declares its blocks.
+/// A stateless cube block type of `def`.
 fn cube(def: wit::BlockDef) -> wit::BlockType {
     wit::BlockType {
         def,
@@ -223,7 +250,7 @@ fn rule_assets(dir: &Path) -> Manifest {
     Manifest {
         id: "probe".to_owned(),
         version: "0.1.0".to_owned(),
-        api: Api::V0_2.api().to_owned(),
+        api: host::api().to_owned(),
         data_schema: DATA_SCHEMA,
         files: index
             .into_iter()

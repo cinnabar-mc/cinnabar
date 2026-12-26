@@ -1,5 +1,6 @@
 import bevy_render::view::View;
 import render::lighting::{lit_colour, light_colour};
+import render::world_projection::camera_offset_clip;
 
 // Port of the vanilla RenderDragon `Weather` material: wrapped particle streaks stretched along
 // the layer velocity, hidden below each column's occlusion height.
@@ -93,9 +94,8 @@ fn weather_vertex(
     let relative = wrap_box(particle.xyz + layer.base_offset.xyz)
         - vec3(PARTICLE_BOX * 0.5)
         + weather.forward.xyz;
-    let world = view.world_position + relative;
-    let bottom = view.clip_from_world * vec4(world, 1.0);
-    let top = view.clip_from_world * vec4(world + layer.velocity.xyz * layer.dimensions.y, 1.0);
+    let bottom = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], relative);
+    let top = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], relative + layer.velocity.xyz * layer.dimensions.y);
     let direction = top.xy / top.w - bottom.xy / bottom.w;
     var across = vec2(1.0, 0.0);
     if (dot(direction, direction) > 1.0e-20) {
@@ -106,7 +106,7 @@ fn weather_vertex(
     position = vec4(position.xy + across * (0.5 - corner.x) * width, position.zw);
 
     out.position = position;
-    out.world_position = world;
+    out.world_position = view.world_position + relative;
     out.uv = layer.uv_rect.xy + corner * layer.uv_rect.zw;
     out.uv.x += particle.w * layer.uv_rect.z;
     out.cell_u = corner.x;

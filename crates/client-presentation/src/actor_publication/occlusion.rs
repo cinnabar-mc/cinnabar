@@ -19,19 +19,14 @@ pub(super) struct PreparationWork {
 }
 
 impl PreparationWork {
-    /// Records the admitted bodies and returns their count before extra layers are attached.
-    pub(super) fn record_selection(
-        &self,
-        batch: &ActorPresentationBatch,
-        local_runtime_id: u64,
-    ) -> usize {
+    /// Records the admitted bodies before extra layers are attached.
+    pub(super) fn record_selection(&self, batch: &ActorPresentationBatch, local_runtime_id: u64) {
         record_work(
             self.candidates,
             self.hidden_by_occlusion,
             batch,
             local_runtime_id,
         );
-        batch.submissions.len()
     }
 }
 

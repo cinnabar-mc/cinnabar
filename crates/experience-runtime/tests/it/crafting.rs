@@ -1,5 +1,5 @@
-//! Server WIT 0.6 on the probe: the server's crafting recipes (x=28) and scheduled updates
-//! (x=29, and the update itself).
+//! The server's crafting recipes (x=28) and scheduled updates (x=29, and the update itself) on the
+//! probe.
 
 use crate::common;
 

@@ -444,6 +444,34 @@ fn scrolling_reaches_last_imported_skin_on_narrow_and_wide_screens() {
 }
 
 #[test]
+fn a_full_library_draws_only_visible_cards_and_keeps_every_skin_focusable() {
+    let full = STARTER_SKIN_NAMES.len() + launcher::skin_import::MAX_IMPORTED_SKINS;
+    for size in [[1280.0, 720.0], [480.0, 720.0]] {
+        let [short, long] = [100, full].map(|count| {
+            let view = view(count);
+            let mut focus = Vec::new();
+            let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+                canvas.capture_focus = true;
+                draw(canvas, &view, size).unwrap();
+                focus = canvas.focus_hits.clone();
+            });
+            for index in 0..count {
+                let target = command(Action::Select(index));
+                assert!(
+                    focus
+                        .iter()
+                        .skip(index)
+                        .any(|(action, _)| *action == target),
+                    "keys reach skin {index}"
+                );
+            }
+            nodes.len()
+        });
+        assert_eq!(short, long, "off-screen cards draw nothing");
+    }
+}
+
+#[test]
 fn only_imported_skins_offer_a_model_choice_and_busy_state_blocks_changes() {
     let imported = STARTER_SKIN_NAMES.len();
     let mut view = view(imported + 1);

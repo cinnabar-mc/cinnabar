@@ -109,8 +109,7 @@ fn definition_range(height: &DimensionHeightDiagnostic) -> Option<DimensionRange
         return None;
     }
     let sub_chunk_count = usize::try_from(block_height / 16).ok()?;
-    // Inline columns address their slots through an unsigned byte.
-    if sub_chunk_count > usize::from(u8::MAX) + 1 {
+    if sub_chunk_count > world::MAX_COLUMN_SUB_CHUNKS {
         return None;
     }
     Some(DimensionRange {

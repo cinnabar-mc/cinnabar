@@ -48,7 +48,14 @@ domain!(PackTexture {
     MyceliumSide,
     ResinClump,
     PowderSnow,
-    StrawBed
+    StrawBed,
+    IcicleTop,
+    IcicleSide,
+    IcicleTip,
+    IcicleFrustum,
+    IcicleMiddle,
+    IcicleBase,
+    IcicleTipMerge,
 });
 domain!(PackBlock {
     RedstoneTorch,
@@ -73,6 +80,7 @@ domain!(PackBlock {
     CarvedPumpkin,
     ChorusFlower,
     PointedDripstone,
+    Icicle,
     SulfurSpike,
     WeepingVines,
     TwistingVines,
@@ -161,6 +169,9 @@ pub struct NativeMaterialState {
     /// `depthFunc` is `Equal`.
     #[serde(default)]
     pub depth_equal: bool,
+    /// `depthFunc` is `LessEqual`: the layer draws over an earlier one at the same depth.
+    #[serde(default)]
+    pub depth_less_equal: bool,
     /// `DisableAlphaWrite` is present.
     #[serde(default)]
     pub disable_alpha_write: bool,
@@ -210,6 +221,8 @@ impl NativeMaterialState {
             definition.depth_func = EntityMaterialCompare::Always;
         } else if self.depth_equal {
             definition.depth_func = EntityMaterialCompare::Equal;
+        } else if self.depth_less_equal {
+            definition.depth_func = EntityMaterialCompare::LessEqual;
         }
         if self.additive {
             let source = if self.additive_alpha {

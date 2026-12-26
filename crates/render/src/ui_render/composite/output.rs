@@ -28,6 +28,11 @@ pub(crate) fn ui_present(
         layer.presented.store(false, Ordering::Relaxed);
         layer.content_presented.store(false, Ordering::Relaxed);
         layer.composited.store(false, Ordering::Relaxed);
+        if let Some(direct) = scene.and_then(|scene| scene.direct_output()) {
+            direct.present(world, &mut context, output, layer);
+            layer.presented.store(true, Ordering::Relaxed);
+            return;
+        }
     }
     let native = native.filter(|native| native.is_ready());
     let target = UiTarget::new(output, native);
@@ -69,25 +74,18 @@ pub(crate) fn ui_present(
                     let extent = crate::render_bounds::extent(attachment.view);
                     // A full-output composite over a pending two-sample resolve resolves the
                     // samples itself, so the frame encodes no resolve pass.
-                    let fused = scissor
-                        .is_none()
-                        .then_some(())
-                        .and(scene.and_then(crate::scene_target::SceneTarget::pending_samples))
-                        .zip(world.get_resource::<crate::scene_target::resolve_lut::ResolveLut>())
-                        .zip(output.out_texture_view_format())
-                        .and_then(|((samples, table), format)| {
-                            let fused = world.resource::<super::fused::FusedComposite>();
-                            Some((fused, samples, table, fused.pipeline(cache, format)?))
-                        });
-                    let mut pass = if let Some((fused, samples, table, pipeline)) = fused {
-                        fused.encode(
-                            &mut context,
-                            world,
-                            entity,
-                            (layer, samples, &table.view),
-                            attachment,
-                            pipeline,
-                        )
+                    let fused = scene.filter(|_| scissor.is_none()).and_then(|scene| {
+                        let samples = scene.pending_samples()?;
+                        let table = world
+                            .get_resource::<crate::scene_target::resolve_lut::ResolveLut>()?
+                            .get(scene.format())?;
+                        let format = output.out_texture_view_format()?;
+                        let fused = world.resource::<super::fused::FusedComposite>();
+                        let sources = (layer, samples, scene.color_view(false), table);
+                        Some((fused, sources, fused.pipeline(cache, format)?))
+                    });
+                    let mut pass = if let Some((fused, sources, pipeline)) = fused {
+                        fused.encode(&mut context, world, entity, sources, attachment, pipeline)
                     } else {
                         crate::scene_target::ensure_resolved(world, entity, &mut context);
                         encode_composite(
@@ -240,8 +238,7 @@ pub(crate) fn install_present_node(world: &mut World) {
                     "UiPresent",
                 )
                 .after(Core3dSystems::PostProcess)
-                .after(super::overlay::UiOverlayLabel)
-                .after(super::overlay::UiOverlayPostLabel),
+                .after(super::overlay::UiOverlayLabel),
                 crate::gpu_timing::profiled(
                     upscaling,
                     (!cfg!(target_os = "macos")).then_some(render_scene::RuntimeStage::GpuBlit),

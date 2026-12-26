@@ -52,10 +52,8 @@ The existing provisional lighting and fog limitations still apply.
 ## Evidence and optional builds
 
 `diagnostics` owns ordinary metrics and shared marker names. The optional
-`acceptance` crate owns acceptance trackers, proofs, witness parsing and evidence
-formatting. App adapters provide observations and apply returned commands at the
-existing runtime boundaries. The model witness does not own the client world or
-session transport.
+`acceptance` crate owns [timed runs](acceptance.md). App adapters provide
+observations and apply returned commands at the existing runtime boundaries.
 
 The app's `acceptance` feature preserves the existing evidence-enabled build.
 A build with `--no-default-features` excludes the acceptance dependency. Normal

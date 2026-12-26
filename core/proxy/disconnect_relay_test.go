@@ -202,28 +202,30 @@ func TestRelayPreLoginDisconnectForwardsServerReason(t *testing.T) {
 }
 
 // A failed join reads as vanilla's lang key, a clock key when the local clock rejects the sign-in
-// token, or an offline key when the local server offers no route; a cancelled one gets no packet.
+// token, an offline key when the local server offers no route, or an unanswered key when the server stops
+// answering; a cancelled one gets no packet.
 func TestRelayPreLoginDisconnectWordsJoinFailuresAsVanilla(t *testing.T) {
 	var rec recordingDisconnecter
-	relayPreLoginDisconnect(&rec, errors.New("dial raknet: i/o timeout"))
+	relayPreLoginDisconnect(&rec, errors.New("dial nethernet: i/o timeout"))
 	relayPreLoginDisconnect(&rec, &realmJoinError{err: errors.New("remote peer notified connection failure (code: 37)")})
 	relayPreLoginDisconnect(&rec, fmt.Errorf("dial: %w", errResourcePackSizeUnsupported))
 	relayPreLoginDisconnect(&rec, &net.OpError{Op: "dial", Net: "minecraft", Err: fmt.Errorf("validate ID token: %w", jwt.ErrIssuedInTheFuture)})
 	relayPreLoginDisconnect(&rec, &net.OpError{Op: "dial", Net: "minecraft", Err: fmt.Errorf("signal offer: %w", errLocalServerNoRoute)})
+	relayPreLoginDisconnect(&rec, &realmJoinError{err: &net.OpError{Op: "dial", Net: "minecraft", Err: errLoginUnanswered}})
 	relayPreLoginDisconnect(&rec, &preparationCancellationError{cause: context.Canceled})
 	relayPreLoginDisconnect(&rec, nil)
 	var got []string
 	for _, pk := range rec.got {
 		got = append(got, pk.Message)
 	}
-	want := []string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline"}
+	want := []string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline", "cinnabar.disconnect.loginUnanswered"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("messages = %q, want %q", got, want)
 	}
 }
 
-// A transfer hop names a plain host:port, which vanilla probes for NetherNet like any addressed server.
-func TestNetworkForAddressSelectsTransferTransportLikeAnAddressedServer(t *testing.T) {
+// A transfer hop names a plain host:port, which is probed for its endpoint like any addressed server.
+func TestNetworkForAddressProbesATransferLikeAnAddressedServer(t *testing.T) {
 	target := &resolvedUpstreamTarget{address: "Host:1", network: scopedNetherNetNetwork{}}
 	if _, ok := networkForAddress(target, "host:1", nil).(scopedNetherNetNetwork); !ok {
 		t.Fatal("resolved address lost its transport")
@@ -232,13 +234,13 @@ func TestNetworkForAddressSelectsTransferTransportLikeAnAddressedServer(t *testi
 	defer signaling.Close()
 	hop, ok := networkForAddress(target, signaling.Listener.Addr().String(), nil).(addressedServerNetwork)
 	if !ok {
-		t.Fatal("transfer target skipped transport selection")
+		t.Fatal("transfer target skipped the probe")
 	}
 	selected, err := hop.Select(t.Context(), signaling.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := selected.(identityProviderDialer); !ok {
-		t.Fatalf("transfer to a NetherNet server selected %T", selected)
+	if bound, ok := selected.(minecraft.NetherNetHTTP); !ok || bound.URL != signaling.URL {
+		t.Fatalf("transfer selected %#v, want the endpoint %s", selected, signaling.URL)
 	}
 }

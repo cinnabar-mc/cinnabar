@@ -346,7 +346,9 @@ fn compile_selected(
     }
     // With no budget skips, omission only removes the file's own entries. Otherwise
     // it can admit a larger file that displaces several later sources.
-    let excess_symbols = symbols.len().saturating_sub(MAX_ENTITY_ASSET_SYMBOLS);
+    let excess_symbols = symbols
+        .len()
+        .saturating_sub(assets::MAX_ENTITY_ASSET_SYMBOLS);
     *can_isolate = skipped.over_budget > 0
         || selected
             .iter()
@@ -621,6 +623,36 @@ mod tests {
         let bytes = assets::encode_entity_blob(&compiled.assets).unwrap();
         let runtime = assets::RuntimeEntityAssets::decode(&bytes).unwrap();
         assert_eq!(runtime.geometries()[0].bones[0].cubes.len(), 16_384);
+    }
+
+    #[test]
+    fn a_player_naming_more_than_a_thousand_clips_keeps_its_description() {
+        let animations: serde_json::Map<_, _> = (0..1_200)
+            .map(|index| {
+                (
+                    format!("clip_{index}"),
+                    json!(format!("animation.fixture.{index}")),
+                )
+            })
+            .collect();
+        let entity = json!({"format_version":"1.10.0","minecraft:client_entity":{
+            "description":{"identifier":"minecraft:player",
+                "geometry":{"default":"geometry.marker"},
+                "animations":animations,
+                "render_controllers":["controller.render.marker"]}
+        }});
+        let compiled = compile_entity_pack(vec![file("entity/player.json", &entity.to_string())])
+            .unwrap()
+            .expect("the player is a usable entity");
+        assert_eq!(compiled.skipped.unparsable, 0);
+        let bytes = assets::encode_entity_blob(&compiled.assets).unwrap();
+        let runtime = assets::RuntimeEntityAssets::decode(&bytes).unwrap();
+        let player = runtime
+            .symbols()
+            .iter()
+            .find(|symbol| symbol.identifier.as_ref() == "minecraft:player")
+            .expect("the player's description is kept");
+        assert_eq!(player.dependencies.len(), 1_202);
     }
 
     #[test]

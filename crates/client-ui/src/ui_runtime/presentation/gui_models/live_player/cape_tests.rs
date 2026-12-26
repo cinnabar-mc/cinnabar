@@ -109,6 +109,7 @@ pub(super) fn feed() -> client_world::LocalPlayerFeed {
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         main_hand_metadata: 0,
@@ -392,8 +393,7 @@ fn raster_mesh(presentation: &UiPresentationRuntime, mesh: Arc<ui::UiMesh>) -> i
     )
     .unwrap();
     let models = super::super::hud_model::model_poses(
-        &presentation.gui_models.hud_model,
-        &presentation.gui_models.screen_model,
+        presentation.gui_models.skinned_models(),
         &draw,
         &nodes,
         1.,

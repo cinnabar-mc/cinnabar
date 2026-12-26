@@ -121,15 +121,21 @@ fn static_outline(record: &RegistryRecord, shapes: ShapeTraits) -> Option<ShapeB
             ],
             [1.0; 3],
         ),
-        _ if shapes.contains(ShapeTraits::ANVIL) => {
-            if State::read(record)?.direction()? % 2 == 0 {
-                bounds([0.125, 0.0, 0.0], [0.875, 1.0, 1.0])
-            } else {
-                bounds([0.0, 0.0, 0.125], [1.0, 1.0, 0.875])
-            }
-        }
+        _ if shapes.contains(ShapeTraits::ANVIL) => anvil_shape(record, shapes)?,
         _ if record.model_family == assets::ModelFamily::Gate => gate_shape(record)?,
         _ => return None,
+    })
+}
+
+/// Anvil picking and outlines share the two-pixel-inset body along one horizontal axis.
+pub(super) fn anvil_shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<ShapeBox> {
+    if !shapes.contains(ShapeTraits::ANVIL) {
+        return None;
+    }
+    Some(if State::read(record)?.direction()? % 2 == 0 {
+        bounds([0.125, 0.0, 0.0], [0.875, 1.0, 1.0])
+    } else {
+        bounds([0.0, 0.0, 0.125], [1.0, 1.0, 0.875])
     })
 }
 

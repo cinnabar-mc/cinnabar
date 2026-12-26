@@ -189,7 +189,7 @@ fn numeric_tombstones_retire_station_entries_but_keep_named_batch_credit() {
         assert!(current.apply_with_credits(1, 2, &replacement, &owner));
         assert!(current.screen_recipe_entries().is_empty());
         assert!(current.recipe_identities().any(|identity| {
-            identity.identifier() == "test:station"
+            identity.identifier() == Some("test:station")
                 && identity.tag() == "stonecutter"
                 && identity.network_id() == 5
         }));

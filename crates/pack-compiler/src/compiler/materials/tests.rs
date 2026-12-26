@@ -22,7 +22,7 @@ fn identical_pixels_keep_distinct_state_source_identities() {
         height: assets::TILE_SIZE,
         rgba8: vec![255; (assets::TILE_SIZE * assets::TILE_SIZE * 4) as usize].into(),
     };
-    let plan = compile_animation_plan(
+    let plan = crate::animation::compile_animation_plan(
         &pack,
         &[image],
         AnimationLimits {

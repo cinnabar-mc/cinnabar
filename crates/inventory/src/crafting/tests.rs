@@ -142,15 +142,30 @@ fn shaped_recipes_keep_their_empty_edges() {
     }
 }
 
-/// A wide recipe with an empty edge still fits the personal grid; a full one does not.
+/// A recipe's declared size decides whether it needs the table, even when its edge is empty.
 #[test]
-fn personal_grid_accepts_wide_recipes_with_an_empty_edge() {
-    let oak = "minecraft:oak_planks";
-    let grid = [item(oak), item(oak), None, None];
-    let edge = catalog(vec![recipe(3, 1, false, &[Some(oak), Some(oak), None])]);
-    assert_eq!(unique_id(match_crafting_grid(&edge, 2, &grid)), Some(1));
-    let gap = catalog(vec![recipe(3, 1, false, &[Some(oak), None, Some(oak)])]);
-    assert_eq!(unique_id(match_crafting_grid(&gap, 2, &grid)), None);
+fn personal_grid_refuses_recipes_declared_larger_than_it() {
+    let oak = Some("minecraft:oak_planks");
+    let row = [oak, oak, None];
+    for (width, height, column) in [(3, 1, false), (1, 3, true)] {
+        let catalog = catalog(vec![recipe(width, height, false, &row)]);
+        let mut personal = [None; 4];
+        let mut table = [None; 9];
+        for cell in 0..2 {
+            personal[if column { cell * 2 } else { cell }] = item("minecraft:oak_planks");
+            table[if column { cell * 3 } else { cell }] = item("minecraft:oak_planks");
+        }
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 2, &personal)),
+            None,
+            "{width}x{height} in the personal grid"
+        );
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 3, &table)),
+            Some(1),
+            "{width}x{height} on the table"
+        );
+    }
 }
 
 /// Shapeless recipes have no cells to leave empty, so one stays unsupported.
@@ -281,9 +296,9 @@ fn shapeless_recipes_assign_each_cell_once() {
     }
 }
 
-/// Unknown tags and wrong metadata cannot match; equal-priority different outputs are ambiguous.
+/// Unknown tags and wrong metadata cannot match.
 #[test]
-fn tags_metadata_and_duplicates_fail_closed() {
+fn tags_and_metadata_fail_closed() {
     let mut unknown = recipe(1, 1, false, &[Some("custom:unknown_tag")]);
     unknown.ingredients[0].descriptor[0].0 = "item_tag".into();
     let catalog_with_tag = catalog(vec![unknown]);
@@ -301,13 +316,6 @@ fn tags_metadata_and_duplicates_fail_closed() {
     assert!(matches!(
         match_crafting_grid(&catalog_with_tag, 2, &[member, None, None, None]),
         CraftGridMatch::Unique(_)
-    ));
-    let mut other_output = recipe(0, 0, true, &[Some("a:x")]);
-    other_output.results[0].network_id = 10;
-    let duplicates = catalog(vec![recipe(1, 1, false, &[Some("a:x")]), other_output]);
-    assert!(matches!(
-        match_crafting_grid(&duplicates, 2, &[item("a:x"), None, None, None]),
-        CraftGridMatch::Ambiguous
     ));
     let single = catalog(vec![recipe(1, 1, false, &[Some("a:x")])]);
     let mut variant = item("a:x");
@@ -394,8 +402,10 @@ fn mirror_flag_allows_the_horizontal_mirror_only() {
 #[test]
 fn lowest_priority_wins_among_matches() {
     let mut generic = recipe(1, 1, false, &[Some("a:x")]);
+    generic.recipe_id = "test:b".into();
     generic.priority = -1;
     let mut specific = recipe(0, 0, true, &[Some("a:x")]);
+    specific.recipe_id = "test:a".into();
     specific.priority = 2;
     specific.results[0].network_id = 10;
     let catalog = catalog(vec![specific, generic]);
@@ -409,25 +419,75 @@ fn lowest_priority_wins_among_matches() {
     );
 }
 
-/// Recipes tied at the lowest priority are one match only when every result agrees.
+/// Tied recipes craft the first recipe ID, whatever their shape, results or network IDs.
 #[test]
-fn tied_recipes_with_different_extra_results_are_ambiguous() {
-    let plain = recipe(1, 1, false, &[Some("a:x")]);
-    let mut with_extra = recipe(1, 1, false, &[Some("a:x")]);
-    with_extra.results.push(OutputFixture::new(10, 1));
+fn tied_recipes_craft_the_first_recipe_id() {
+    let grid = [None, item("a:log"), None, None];
+    let single = recipe(1, 1, false, &[Some("a:log")]);
+    let wide = recipe(2, 1, false, &[Some("a:log"), None]);
+    let shapeless = recipe(0, 0, true, &[Some("a:log")]);
+    for (first, second) in [
+        (&single, &wide),
+        (&wide, &single),
+        (&single, &shapeless),
+        (&shapeless, &single),
+    ] {
+        let (mut first, mut second) = (first.clone(), second.clone());
+        first.recipe_id = "test:a".into();
+        second.recipe_id = "test:b".into();
+        second.results = vec![OutputFixture::new(10, 1), OutputFixture::new(11, 1)];
+        let ahead = catalog(vec![first.clone(), second.clone()]);
+        assert_eq!(unique_id(match_crafting_grid(&ahead, 2, &grid)), Some(1));
+        let behind = catalog(vec![second, first]);
+        assert_eq!(unique_id(match_crafting_grid(&behind, 2, &grid)), Some(2));
+    }
+}
+
+/// Recipe IDs compare byte by byte, and only between equal priorities.
+#[test]
+fn tied_recipe_ids_compare_in_byte_order_after_priority() {
     let grid = [item("a:x"), None, None, None];
-    assert!(matches!(
-        match_crafting_grid(&catalog(vec![plain.clone(), with_extra.clone()]), 2, &grid),
-        CraftGridMatch::Ambiguous
-    ));
-    assert!(
-        unique_id(match_crafting_grid(
-            &catalog(vec![with_extra.clone(), with_extra]),
-            2,
-            &grid
-        ))
-        .is_some()
-    );
+    let tied = |recipe_id: &str, priority| RecipeFixture {
+        recipe_id: recipe_id.into(),
+        priority,
+        ..recipe(1, 1, false, &[Some("a:x")])
+    };
+    for (winner, loser) in [
+        (("test:Z", 0), ("test:a", 0)),
+        (("test:10", 0), ("test:9", 0)),
+        (("test:a", 0), ("test:a_b", 0)),
+        (("a:z", 0), ("b:a", 0)),
+        (("test:b", 0), ("test:a", 1)),
+    ] {
+        let catalog = catalog(vec![tied(loser.0, loser.1), tied(winner.0, winner.1)]);
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 2, &grid)),
+            Some(2),
+            "{winner:?} before {loser:?}"
+        );
+    }
+}
+
+/// Binary recipe IDs, which need not be UTF-8, compare by their raw bytes too.
+#[test]
+fn tied_binary_recipe_ids_compare_in_byte_order() {
+    let grid = [item("a:x"), None, None, None];
+    let tied = |recipe_id: [u8; 4]| RecipeFixture {
+        recipe_id: recipe_id.into(),
+        ..recipe(1, 1, false, &[Some("a:x")])
+    };
+    for (winner, loser) in [
+        ([0, 0, 0, 0x7f], [0, 0, 0, 0x80]),
+        ([0, 0, 0, 0x80], [0, 0, 0, 0x81]),
+        ([0, 0, 0, 0xff], [0, 0, 1, 0]),
+    ] {
+        let catalog = catalog(vec![tied(loser), tied(winner)]);
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 2, &grid)),
+            Some(2),
+            "{winner:?} before {loser:?}"
+        );
+    }
 }
 
 /// Vanilla tag membership comes from the pinned table.

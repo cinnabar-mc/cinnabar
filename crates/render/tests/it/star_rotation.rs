@@ -22,15 +22,17 @@ fn star_vertex_stage_reads_the_celestial_frame() {
 
 #[test]
 fn celestial_time_moves_the_star_mesh_on_the_gpu() {
-    use bevy::math::{Mat4, Vec3};
+    use bevy::math::{Mat4, Vec3, Vec4};
     use gpu_snapshot::{Draw, Gpu};
     let Some(gpu) = Gpu::for_fixture("celestial_time_moves_the_star_mesh_on_the_gpu") else {
         return;
     };
     let mut source = shader_source::standalone(include_str!("../../src/atmosphere.wesl"), &[]);
     source.push_str("\n@fragment fn star_probe(input: VertexOutput) -> @location(0) vec4<f32> { return vec4(vec3(input.star_alpha), 1.0); }");
+    // A lens along +Z that keeps the coordinates of points 0.6 blocks ahead, where the star lies.
+    let lens = Mat4::from_cols(Vec4::X * 0.6, Vec4::Y * 0.6, Vec4::W, Vec4::Z);
     let uniform = gpu.buffer(
-        &gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO),
+        &gpu_snapshot::view(lens, Vec3::ZERO),
         wgpu::BufferUsages::UNIFORM,
     );
     let stars = [

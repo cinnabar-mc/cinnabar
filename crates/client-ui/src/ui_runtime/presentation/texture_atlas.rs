@@ -15,23 +15,17 @@ use super::UiPresentationError;
 use render_model::UI_DYNAMIC_PAGE_SIDE as VANILLA_HUD_ATLAS_SIDE;
 const HUD_ATLAS_GUTTER: u32 = 1;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct HudSprite {
-    pub(super) uv: [u16; 4],
-    pub(super) size: [u16; 2],
-}
-
 use ui::IconRef;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HudTexturePages {
     pub(super) page: u16,
-    pub(super) sprites: [HudSprite; HudTextureRole::ALL.len()],
+    uvs: [[u16; 4]; HudTextureRole::ALL.len()],
 }
 
 impl HudTexturePages {
-    pub(super) fn sprite(&self, role: HudTextureRole) -> HudSprite {
-        self.sprites[role as usize]
+    pub(super) fn uv(&self, role: HudTextureRole) -> [u16; 4] {
+        self.uvs[role as usize]
     }
 }
 
@@ -234,7 +228,7 @@ pub(super) fn font_texture_array_with_hud_and_icons(
         let layer_start = (usize::from(page) - font_layers as usize) * layer_bytes;
         let mut cursor = [0u32, 0u32];
         let mut row_height = 0u32;
-        let mut sprites = [HudSprite::default(); HudTextureRole::ALL.len()];
+        let mut uvs = [[0; 4]; HudTextureRole::ALL.len()];
         for texture in hud.textures() {
             let gutter_span = HUD_ATLAS_GUTTER
                 .checked_mul(2)
@@ -296,24 +290,16 @@ pub(super) fn font_texture_array_with_hud_and_icons(
                         .copy_from_slice(&texture.rgba8[source_start..source_start + 4]);
                 }
             }
-            sprites[texture.role as usize] = HudSprite {
-                uv: [
-                    u16::try_from(left).map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                    u16::try_from(top).map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                    u16::try_from(right).map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                    u16::try_from(bottom).map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                ],
-                size: [
-                    u16::try_from(texture.width)
-                        .map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                    u16::try_from(texture.height)
-                        .map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                ],
-            };
+            uvs[texture.role as usize] = [
+                u16::try_from(left).map_err(|_| UiPresentationError::InvalidFontTexture)?,
+                u16::try_from(top).map_err(|_| UiPresentationError::InvalidFontTexture)?,
+                u16::try_from(right).map_err(|_| UiPresentationError::InvalidFontTexture)?,
+                u16::try_from(bottom).map_err(|_| UiPresentationError::InvalidFontTexture)?,
+            ];
             cursor[0] = padded_right;
             row_height = row_height.max(padded_height);
         }
-        Some(HudTexturePages { page, sprites })
+        Some(HudTexturePages { page, uvs })
     } else {
         None
     };

@@ -109,7 +109,7 @@ fn controller_and_touch_attacks_record_the_admitted_actor_for_storage() {
                 controllers: vec![semantic_input::ControllerFrame {
                     device_id: 1,
                     activity_sequence: 1,
-                    axes: [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+                    axes: [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
                     ..Default::default()
                 }],
                 ..Default::default()

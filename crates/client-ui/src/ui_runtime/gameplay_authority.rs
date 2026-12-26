@@ -273,7 +273,6 @@ impl UiRuntime {
     ) -> bool {
         let mut changed = self.drain_inventory_prefix(player_runtime, None);
         changed |= player_runtime.inventory.finish_drain();
-        self.sample_crafting_observation(player_runtime);
         changed | self.sync_anvil_name(player_runtime)
     }
 
@@ -290,17 +289,8 @@ impl UiRuntime {
             None => player_runtime.inventory.apply_next(),
         } {
             applied = true;
-            let event = match sequenced.event {
-                inventory::InventoryAuthorityEvent::Inventory(event) => event,
-                inventory::InventoryAuthorityEvent::Registry(registry) => {
-                    self.observe_use_on_identity(
-                        player_runtime,
-                        sequenced.session_generation,
-                        sequenced.fifo_sequence,
-                        &inventory::InventoryAuthorityEvent::Registry(registry),
-                    );
-                    continue;
-                }
+            let inventory::InventoryAuthorityEvent::Inventory(event) = sequenced.event else {
+                continue;
             };
             let ledger = player_runtime.inventory.ledger();
             self.session.inventory_open = self.session.screen.book.is_some()
@@ -311,12 +301,6 @@ impl UiRuntime {
             }
             self.observe_inventory_window(player_runtime);
             self.session.gameplay_hud.apply_inventory(&event);
-            self.observe_use_on_identity(
-                player_runtime,
-                sequenced.session_generation,
-                sequenced.fifo_sequence,
-                &inventory::InventoryAuthorityEvent::Inventory(event),
-            );
         }
         applied
     }

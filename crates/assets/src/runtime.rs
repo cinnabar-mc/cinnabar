@@ -158,7 +158,7 @@ pub struct RuntimeAssets {
     provenance: BlobProvenance,
     /// Sorted base visual ids whose face art a session overlay changed.
     retextured_visuals: Box<[u32]>,
-    /// Server texture-set maps of the applied block overlay, for the Enhanced renderer.
+    /// Server texture-set maps of the applied block overlay.
     server_enhanced: Option<std::sync::Arc<crate::texture::EnhancedTextureAssets>>,
     missing: AtomicU64,
 }

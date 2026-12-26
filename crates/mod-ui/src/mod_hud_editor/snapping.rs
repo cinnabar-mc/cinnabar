@@ -17,9 +17,7 @@ pub(super) fn targets(
     index: usize,
     at: [f64; 2],
     viewport: [f64; 2],
-    keep_out: &[[f64; 4]],
     bypass: bool,
-    hidden: &std::collections::HashSet<String>,
 ) -> [Option<Target>; 2] {
     let mut best: [Option<Target>; 2] = [None; 2];
     if bypass {
@@ -54,7 +52,7 @@ pub(super) fn targets(
         .cards
         .iter()
         .enumerate()
-        .filter(|(other, card)| *other != index && !hidden.contains(&card.id))
+        .filter(|(other, _)| *other != index)
     {
         let origin = cards::origin(card, viewport);
         let extent = cards::dimensions(card);
@@ -88,22 +86,6 @@ pub(super) fn targets(
                         card: Some(other),
                     },
                 );
-            }
-        }
-    }
-    for rect in keep_out {
-        for axis in 0..2 {
-            for guide in [rect[axis], rect[axis] + rect[axis + 2]] {
-                for edge in [0., size[axis]] {
-                    consider(
-                        axis,
-                        Target {
-                            at: guide - edge,
-                            guide,
-                            card: None,
-                        },
-                    );
-                }
             }
         }
     }

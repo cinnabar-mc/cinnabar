@@ -4,7 +4,7 @@ use assets::{
     facts::{BlockFact, BlockProperty as P, ItemTraits, PlacementRule as R, SupportKind},
     registry::{BlockTraits as T, ModelFamily},
 };
-use client_world::game_mode_capabilities::GameModeCapabilities;
+use client_world::{ActorUseOutcome, game_mode_capabilities::GameModeCapabilities};
 use protocol::{BlockUseRequest, ItemUseTrigger, SwingSource, VerifiedNetworkItemStack};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 use std::{collections::HashSet, time::Duration};
@@ -282,20 +282,12 @@ impl LocalUse {
         }
     }
 
-    /// A verified absent offering falls through after the actor transaction. Unresolved
-    /// component or native state retains the conservative interaction behavior.
-    pub const fn for_actor(
-        target: &protocol::ActorKind,
-        interact_text: bool,
-        offered: assets::entity::offered_use::OfferedUse,
-    ) -> Self {
-        if interact_text
-            || (!matches!(target, protocol::ActorKind::Player { .. })
-                && !matches!(offered, assets::entity::offered_use::OfferedUse::Absent))
-        {
-            Self::Interact
-        } else {
-            Self::Nothing
+    /// The local outcome of a use on an actor; whether the press goes on to the held item is
+    /// [`ActorUseOutcome::takes_press`].
+    pub const fn for_actor(outcome: ActorUseOutcome) -> Self {
+        match outcome {
+            ActorUseOutcome::Interacts => Self::Interact,
+            ActorUseOutcome::UsesItem | ActorUseOutcome::Blocked => Self::Nothing,
         }
     }
 

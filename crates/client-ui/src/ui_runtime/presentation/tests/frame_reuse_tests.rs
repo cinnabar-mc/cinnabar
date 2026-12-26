@@ -171,8 +171,8 @@ fn fixture_presentation_with(
 struct Harness {
     player: player_state::PlayerState,
     runtime: UiRuntime,
-    repeating: UiPresentationRuntime,
-    building: UiPresentationRuntime,
+    repeating: Box<UiPresentationRuntime>,
+    building: Box<UiPresentationRuntime>,
     now: u64,
     size: [u32; 2],
     perspective: semantic_input::PerspectiveMode,
@@ -195,7 +195,8 @@ impl Harness {
         presentation: impl Fn() -> Option<UiPresentationRuntime>,
         reuse: FrameReuse,
     ) -> Option<Self> {
-        let [mut repeating, mut building] = [presentation()?, presentation()?];
+        let mut repeating = Box::new(presentation()?);
+        let mut building = Box::new(presentation()?);
         repeating.set_frame_reuse(reuse);
         building.set_frame_reuse(FrameReuse::Off);
         let mut player = player_state::PlayerState::new(1);
@@ -250,9 +251,7 @@ impl Harness {
         // Background artwork packing and image decodes land at the same frame on both
         // presentations, so neither draws work the other has not received.
         for presentation in [&mut self.repeating, &mut self.building] {
-            if !presentation.menu.menu_artwork_loader.settled() {
-                presentation.menu.menu_artwork_loader.wait();
-            }
+            presentation.menu.menu_artwork_loader.wait();
             if let Some(engine) = presentation.engine.as_deref() {
                 test_time::eventually("background image work", || !engine.image_work_in_flight());
             }

@@ -65,7 +65,7 @@ pub struct BlockOverlay {
     /// laid out for one adapter never reaches a smaller one.
     pub max_page_layers: u32,
     /// Normal, height and material layers of server texture sets, keyed by the overlay
-    /// texture references their colour layers occupy; only the Enhanced renderer reads them.
+    /// texture references their colour layers occupy.
     pub enhanced: Option<std::sync::Arc<crate::texture::EnhancedTextureAssets>>,
 }
 
@@ -653,7 +653,7 @@ fn validate_server_enhanced(
 ) -> Result<(), AssetError> {
     use crate::texture::EnhancedTextureAssets as Maps;
     if enhanced.texture_refs.len() != Maps::REFERENCE_BASE_WORDS {
-        return Err(invalid("server Enhanced maps carry material overrides"));
+        return Err(invalid("server PBR maps carry material overrides"));
     }
     let foreign = enhanced
         .texture_refs
@@ -667,9 +667,7 @@ fn validate_server_enhanced(
                 .is_none_or(|shard| layer >= shard.layers as usize)
         });
     if foreign {
-        return Err(invalid(
-            "server Enhanced maps name a slot outside the overlay",
-        ));
+        return Err(invalid("server PBR maps name a slot outside the overlay"));
     }
     Ok(())
 }

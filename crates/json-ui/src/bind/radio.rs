@@ -69,7 +69,7 @@ fn radio_index(
     forced
         .and_then(Value::as_f64)
         .or_else(|| match own.get(forced?.as_str()?)? {
-            Scalar::Text(text) => text.parse().ok(),
+            Scalar::Text(text) | Scalar::LiteralText(text) => text.parse().ok(),
             other => other.as_number(),
         })
         .filter(|index| *index >= 0.0)

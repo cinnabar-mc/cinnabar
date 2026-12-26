@@ -189,6 +189,29 @@ fn rebinding_a_form_resolves_nothing_from_the_catalog() {
     );
 }
 
+/// A pack worker prepares templates, so the frame that opens a session's first form must not
+/// resolve anything.
+#[test]
+fn prepared_templates_open_every_first_form_without_the_catalog() {
+    let context = Context::desktop();
+    let components = Components::default();
+    for screen in [true, false] {
+        let catalog = catalog(screen, "hello");
+        for model in session() {
+            let mut templates = FormTemplates::prepare(&catalog, &context);
+            let empty = Catalog::default();
+            let bound = bind_form_over(&model, &empty, &context, &components, &mut templates);
+            assert_eq!(
+                bound,
+                Some(cold(&model, &catalog, &components)),
+                "{model:?}"
+            );
+            let route = screen.then_some("hello");
+            assert_eq!(templates.screen_cancel(&empty), route);
+        }
+    }
+}
+
 #[test]
 fn component_writes_bind_over_kept_templates_without_staying_in_them() {
     let context = Context::desktop();

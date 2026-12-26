@@ -10,21 +10,21 @@ use std::{
 };
 
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
-/// Root searched for `*.test.mjs` suites, so a new suite cannot be skipped silently.
-const JS_TEST_ROOT: &str = "web";
+/// Roots searched for `*.test.mjs` suites, so a new suite cannot be skipped silently.
+const JS_TEST_ROOTS: [&str; 2] = ["web", "crates"];
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// Checks the actual browser target and every browser JavaScript suite.
+/// Checks the actual browser target and every JavaScript suite.
 pub(crate) fn check(args: &[String]) -> std::result::Result<(), DevtoolError> {
     let checks = || -> Result<()> {
         if !args.is_empty() {
             return Err("check-web takes no arguments".into());
         }
-        execute(
-            Command::new("node")
-                .arg("--test")
-                .args(js_tests(Path::new(JS_TEST_ROOT))?),
-        )?;
+        let mut suites = Vec::new();
+        for root in JS_TEST_ROOTS {
+            suites.extend(js_tests(Path::new(root))?);
+        }
+        execute(Command::new("node").arg("--test").args(suites))?;
         execute(Command::new("cargo").args([
             "check",
             "--locked",

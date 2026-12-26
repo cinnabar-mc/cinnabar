@@ -10,13 +10,25 @@ pub(in super::super) struct EditableLine {
 }
 
 impl EditableLine {
-    /// Returns the source byte's pen position in the retained layout.
-    pub fn caret(&self, byte: usize) -> f32 {
+    /// Where a caret at `byte` of the field's `value` draws, from the text's left edge.
+    pub fn caret(&self, value: &str, byte: usize) -> f32 {
         if self.placeholder {
             0.0
         } else {
-            self.layout.first_line_caret_x_64(byte) as f32 / 64.0
+            self.layout.carets(value).stop(byte).x_64 as f32 / 64.0
         }
+    }
+
+    /// The horizontal extents of the runs that draw `selection` of the field's `value`.
+    pub fn selected(&self, value: &str, selection: [usize; 2]) -> Vec<[f32; 2]> {
+        if self.placeholder {
+            return Vec::new();
+        }
+        self.layout
+            .range_boxes_64(value, selection[0]..selection[1])
+            .into_iter()
+            .map(|[left, _, right, _]| [left, right].map(|edge| self.at[0] + edge as f32 / 64.0))
+            .collect()
     }
 
     /// Reveals the animated caret within the current text extent; placeholders stay anchored.
@@ -68,7 +80,7 @@ mod tests {
             let viewport = [20.0, 20.0, 120.0, 60.0];
             let value = "02".repeat(40);
             let mut before = canvas.editable_line(&value, "", viewport, BODY).unwrap();
-            let caret = before.caret(value.len());
+            let caret = before.caret(&value, value.len());
             before.reveal_caret(caret, viewport);
             assert!(before.at[0] < viewport[0], "the original field is scrolled");
 
@@ -87,7 +99,7 @@ mod tests {
             let original = [20.0, 20.0, 120.0, 60.0];
             let value = "02".repeat(40);
             let before = canvas.editable_line(&value, "", original, BODY).unwrap();
-            let caret = before.caret(value.len());
+            let caret = before.caret(&value, value.len());
             let full_width = before.layout.size_64()[0] as f32 / 64.0;
             let placeholder = "Long placeholder ".repeat(10);
             for (text, viewport) in [

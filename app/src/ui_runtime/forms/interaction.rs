@@ -745,7 +745,7 @@ mod focus_tests {
             .init_resource::<AccumulatedMouseMotion>()
             .insert_resource(player)
             .insert_resource(UiRuntimeResource(runtime))
-            .insert_resource(UiPresentationResource(mini_engine_presentation()))
+            .insert_resource(UiPresentationResource(Box::new(mini_engine_presentation())))
             .add_systems(Update, drive_server_form_input);
         let entity = app
             .world_mut()

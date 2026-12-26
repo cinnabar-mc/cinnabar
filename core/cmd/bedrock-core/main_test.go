@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -856,5 +857,53 @@ func TestRunKeepsOneDeviceAcrossAuthCaches(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(install, "auth", "account-manager", "device.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("pending account wrote its own device profile: %v", err)
+	}
+}
+
+type tokenFunc func() (*oauth2.Token, error)
+
+func (f tokenFunc) Token() (*oauth2.Token, error) { return f() }
+
+func TestRunStartsOfflineWithAnExpiredSignInAndRecovers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token.json")
+	expired := &oauth2.Token{AccessToken: "old", RefreshToken: "saved", Expiry: time.Now().Add(-time.Hour)}
+	if _, err := authcache.Source(context.Background(), authcache.Config{
+		Path:    path,
+		Request: func(context.Context, io.Writer) (*oauth2.Token, error) { return expired, nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var online atomic.Bool
+	served := false
+	err := run(
+		context.Background(),
+		[]string{"-socket-dir", t.TempDir(), "-upstream", "example.test:19132", "-auth-cache", path},
+		io.Discard, io.Discard,
+		func(ctx context.Context, config authcache.Config) (oauth2.TokenSource, error) {
+			config.Request = func(context.Context, io.Writer) (*oauth2.Token, error) {
+				t.Error("an offline start requested a new sign-in")
+				return nil, errors.New("offline")
+			}
+			config.Refresh = func(*oauth2.Token, io.Writer) oauth2.TokenSource {
+				return tokenFunc(func() (*oauth2.Token, error) {
+					if !online.Load() {
+						return nil, errors.New("offline")
+					}
+					return &oauth2.Token{AccessToken: "new", RefreshToken: "saved", Expiry: time.Now().Add(time.Hour)}, nil
+				})
+			}
+			return authcache.Source(ctx, config)
+		},
+		func(_ context.Context, cfg proxy.Config) error {
+			served = true
+			online.Store(true)
+			if token, err := cfg.Account.Token(); err != nil || token.AccessToken != "new" {
+				t.Errorf("Token() once online = %v, %v; want the refreshed sign-in", token, err)
+			}
+			return nil
+		},
+	)
+	if err != nil || !served {
+		t.Fatalf("run() = %v, served %v; want a core that starts offline", err, served)
 	}
 }

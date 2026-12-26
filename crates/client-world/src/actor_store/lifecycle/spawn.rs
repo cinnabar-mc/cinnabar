@@ -35,7 +35,7 @@ impl ActorStore {
             self.facts.entity_assets.as_deref(),
             &self.facts.custom_actor_facts,
         );
-        let fact = self.resolve_entity_fact(&spawn.kind);
+        let fact = self.facts.entity_fact(&spawn.kind);
         let render_revision = self.allocate_render_revision();
         let mut actor = ActorSnapshot::from_spawn(
             spawn,

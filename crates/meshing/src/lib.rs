@@ -45,8 +45,7 @@ pub use chunk::build::{
 pub use classifier::BlockClassifier;
 pub use cloud::{
     CLOUD_CELL_BLOCKS, CLOUD_MASK_SIZE, CLOUD_THICKNESS_BLOCKS, CLOUD_TOP_Y, CLOUD_UNDERSIDE_Y,
-    CLOUD_WORLD_PERIOD, CloudFace, CloudMeshError, MAX_CLOUD_BYTES, MAX_CLOUD_QUADS,
-    PackedCloudQuad, cloud_face_shade, cloud_instance_origins, mesh_cloud_texture,
+    CLOUD_WORLD_PERIOD, CloudFace, CloudMeshError, MAX_CLOUD_QUADS, cloud_face_shade,
 };
 pub use color::debug_color;
 pub use contributors::{
@@ -64,7 +63,8 @@ pub use liquid::{CameraMedium, LiquidLevel, sample_camera_medium};
 pub use publication::{CHUNK_PUBLICATION_ORIGIN_BYTES, chunk_publication_byte_len};
 pub use types::{
     ChunkMesh, ChunkMeshStreamError, ChunkMeshStreams, DiagnosticGeometryCount,
-    DiagnosticGeometrySummary, Face, FaceConnectivity, LIGHT_SAMPLE_SHADE_FACE_SHIFT,
-    MAX_DIAGNOSTIC_IDENTITIES_PER_MESH, MODEL_REF_FLAG_RANDOM_OFFSET, Neighbourhood,
-    PackedLiquidQuad, PackedModelDrawRef, PackedModelRef, PackedQuad, PackedQuadLighting,
+    DiagnosticGeometrySummary, Face, FaceConnectivity, LIGHT_SAMPLE_DARKNESS_SHIFT,
+    LIGHT_SAMPLE_SHADE_FACE_SHIFT, MAX_DIAGNOSTIC_IDENTITIES_PER_MESH,
+    MODEL_REF_FLAG_RANDOM_OFFSET, Neighbourhood, PackedLiquidQuad, PackedModelDrawRef,
+    PackedModelRef, PackedQuad, PackedQuadLighting,
 };

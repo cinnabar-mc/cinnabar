@@ -84,7 +84,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
     pub(super) fn absorb_terminal(&mut self, terminal: Terminal) -> Result<bool, ProtocolError> {
         let name = match terminal {
             Terminal::Transfer(transfer) => {
-                self.packet_id_trace.observe(PacketId::Transfer);
                 match ServerTransferEvent::from_target(
                     &transfer.address,
                     transfer.port,
@@ -99,7 +98,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                 PacketId::Transfer
             }
             Terminal::Disconnect(disconnect) => {
-                self.packet_id_trace.observe(PacketId::Disconnect);
                 self.server_disconnect = Some(ServerDisconnectEvent::from_session(&disconnect));
                 PacketId::Disconnect
             }

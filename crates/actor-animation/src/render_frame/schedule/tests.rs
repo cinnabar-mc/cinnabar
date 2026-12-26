@@ -403,6 +403,7 @@ fn add_controller(compiled: &mut CompiledEntityAssets) {
         EntityControllerAnimation {
             target: EntityControllerAnimationTarget::Clip(0),
             weight: Some(2),
+            alias: None,
         };
         2
     ]
@@ -446,7 +447,7 @@ fn authored_state(store: &ActorAnimationStore) -> String {
             .map(|state| (
                 &state.variables,
                 &state.controllers,
-                &state.clip_clocks,
+                &state.clips.clocks,
                 &state.current,
             ))
             .collect::<Vec<_>>()

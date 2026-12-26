@@ -31,6 +31,7 @@ impl UiPresentationRuntime {
         let view: &ViewState = &runtime.server_forms().engine().view;
         let translate = |key: &str| runtime.translation(key);
         let rollback = (nodes.len(), *next);
+        let mut portrait = self.gui_models.npc_portrait.renderer();
         let mut paint_frame = PaintFrame {
             layouts: &mut self.text.layouts,
             font: &self.text.font,
@@ -43,7 +44,7 @@ impl UiPresentationRuntime {
             now: self.time.clock.seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
-            renderers: &mut [],
+            renderers: &mut [&mut portrait],
         };
         match ui_screens::npc::paint(
             renderer,
@@ -54,6 +55,7 @@ impl UiPresentationRuntime {
         ) {
             Ok(Some(frame)) => {
                 self.projections.form.frame = Some((identity, frame));
+                self.gui_models.npc_portrait.placed = portrait.placed;
                 Ok(true)
             }
             Ok(None) | Err(_) => {

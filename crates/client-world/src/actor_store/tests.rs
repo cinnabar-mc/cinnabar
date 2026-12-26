@@ -1104,6 +1104,7 @@ fn brightness_sample_uses_interpolated_feet_and_body_height() {
     }
 }
 
+mod action_admission;
 mod bounds;
 mod local_server_swings;
 mod player_list;

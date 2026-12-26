@@ -20,13 +20,8 @@ impl ServerAtlas {
         self.set_client_rasters(LOCAL_PLAYER_HEAD, &images);
     }
 
-    /// Checks the shared tile and byte budget before a painter allocates a namespace's pixels.
-    pub(crate) fn admits_client_rasters(
-        &self,
-        namespace: &str,
-        count: usize,
-        bytes: usize,
-    ) -> bool {
+    /// Whether a namespace's images fit the tile and byte budget every painter shares.
+    fn admits_client_rasters(&self, namespace: &str, count: usize, bytes: usize) -> bool {
         let (other_count, other_bytes) = self
             .client_rasters
             .iter()

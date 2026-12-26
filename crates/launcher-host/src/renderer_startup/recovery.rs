@@ -28,6 +28,25 @@ impl Recovery {
         }
     }
 
+    /// Counts a startup that never finished against its backend, given how its process ended.
+    pub(super) fn interrupted(
+        &mut self,
+        pending: &Attempt,
+        environment_override: bool,
+        exit: Exit,
+    ) {
+        match exit {
+            Exit::Closed => {}
+            Exit::Unknown if self.unexplained != Some(pending.backend) => {
+                self.unexplained = Some(pending.backend);
+            }
+            Exit::Crashed | Exit::Unknown => {
+                self.unexplained = None;
+                self.recover_attempt(pending, environment_override);
+            }
+        }
+    }
+
     /// Returns the APIs excluded after interrupted automatic startup or device loss.
     pub fn failed_backends(&self) -> &[Backend] {
         &self.failed
@@ -43,11 +62,14 @@ impl Recovery {
         self.failed.clear();
         self.working = None;
         self.crashed_choice = None;
+        self.unexplained = None;
     }
 
     /// Only an unforced success clears crash exclusions for the working API.
     pub(super) fn succeeded(&mut self, mut attempt: Attempt, environment_override: bool) {
         attempt.stage = Stage::Ready;
+        self.unexplained
+            .take_if(|backend| *backend == attempt.backend);
         if !environment_override {
             self.failed.retain(|backend| *backend != attempt.backend);
             self.crashed_choice

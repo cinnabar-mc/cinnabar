@@ -1,14 +1,14 @@
 //! Environment-selected component reloads prepare guests, fonts and UI together off-frame.
 
-use super::{ModRuntime, RELOAD_INTERVAL, admission};
+use super::{ModRuntime, RELOAD_INTERVAL, admission, registration::Retired};
 use bevy::prelude::*;
 use client_extensions::modding::font;
 use client_shell::ui_resources::UiPresentationResource;
-use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, select};
-use mod_host::{ModGrants, ModHost, SettingsSnapshot};
+use crossbeam_channel::{Receiver, Sender, bounded, select};
+use mod_host::{ModGrants, ModHost, SettingsSnapshot, packet_mod::CompiledPacketMod};
 #[cfg(test)]
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::PathBuf, thread::JoinHandle, time::Instant};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, thread::JoinHandle, time::Instant};
 
 mod inputs;
 
@@ -39,12 +39,22 @@ struct Request {
     previous: [u8; 32],
     settings: Option<SettingsSnapshot>,
     drawing: Option<admission::DrawingContext>,
+    /// The packet selection's own grants, when it names this component.
+    packets: Option<ModGrants>,
 }
 struct Update {
     drawing: Option<admission::DrawingContext>,
     source: Source,
     previous: [u8; 32],
     result: Result<admission::PreparedMod, String>,
+    /// The changed component's packet callbacks, compiled from the same bytes as `result`.
+    packets: Option<Arc<CompiledPacketMod>>,
+}
+/// What an update leaves for the worker to free, whether or not it was applied.
+#[derive(Default)]
+struct Displaced {
+    host: Option<ModHost>,
+    packets: Option<Arc<CompiledPacketMod>>,
 }
 enum Message {
     Updated(Box<Update>),
@@ -56,8 +66,8 @@ pub(super) struct Loader {
     sources: Vec<Source>,
     requests: Option<Sender<Vec<Request>>>,
     results: Receiver<Message>,
-    retired: Sender<ModHost>,
-    pending_retired: Vec<ModHost>,
+    retired: Sender<Retired>,
+    pending_retired: Vec<Retired>,
     thread: Option<JoinHandle<()>>,
     pending: bool,
     last_poll: Instant,
@@ -72,14 +82,14 @@ impl Loader {
         let (requests, incoming) = bounded::<Vec<Request>>(1);
         // One outstanding batch contains at most MAX_LOADED_MODS results plus its completion.
         let (results, completed) = bounded(mod_api::MAX_LOADED_MODS + 1);
-        let (retired, retiring) = bounded(mod_api::MAX_LOADED_MODS * 2);
+        let (retired, retiring) = bounded::<Retired>(mod_api::MAX_LOADED_MODS * 2);
         let thread = std::thread::Builder::new().name("mod-environment-loader".into())
             .spawn(move || {
                 let mut state = WorkerState::default();
                 loop {
                     select! {
-                        recv(retiring) -> host => match host {
-                            Ok(host) => drop(host),
+                        recv(retiring) -> retired => match retired {
+                            Ok(retired) => retired.dispose(),
                             Err(_) => break,
                         },
                         recv(incoming) -> batch => match batch {
@@ -111,12 +121,10 @@ impl Loader {
         })
     }
 
-    /// Hands retired hosts back to the worker without joining their execution/settings lanes.
-    fn retire(&mut self, host: ModHost) {
-        match self.retired.try_send(host) {
-            Ok(()) => {}
-            Err(TrySendError::Full(host)) => self.pending_retired.push(host),
-            Err(TrySendError::Disconnected(host)) => self.pending_retired.push(host),
+    /// Hands retired resources back to the worker without joining their execution/settings lanes.
+    fn retire(&mut self, retired: Retired) {
+        if let Err(error) = self.retired.try_send(retired) {
+            self.pending_retired.push(error.into_inner());
         }
     }
 }
@@ -167,6 +175,7 @@ impl WorkerState {
 fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Update> {
     let key = (request.source.owner, request.source.location.clone());
     let mut candidate_identity = None;
+    let mut packets = None;
     let result = (|| {
         let (bytes, hash, package) = match &request.source.location {
             mod_host::Source::Component(path) => {
@@ -183,7 +192,7 @@ fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Up
                     .or_default()
                     .read(path, now)
                     .map_err(|error| format!("{error:#}"))?;
-                (std::sync::Arc::from([]), package.digest, Some(package))
+                (Arc::from([]), package.digest, Some(package))
             }
         };
         if hash == request.previous
@@ -210,6 +219,14 @@ fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Up
         let settings = settings
             .as_ref()
             .map(|seed| (seed.path.as_path(), seed.json.as_str()));
+        if hash != request.previous
+            && let Some(grants) = &request.packets
+            && mod_host::handles_packets(&bytes)
+        {
+            let program =
+                CompiledPacketMod::compile(&bytes, grants).map_err(|error| format!("{error:#}"))?;
+            packets = Some(Arc::new(program));
+        }
         let prepared = match &request.source.location {
             mod_host::Source::Component(path) => admission::prepare(
                 path,
@@ -239,6 +256,7 @@ fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Up
             source: request.source,
             previous: request.previous,
             result: Ok(prepared),
+            packets,
         }),
         Err(error) => {
             if let Some(identity) = candidate_identity {
@@ -249,13 +267,14 @@ fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Up
                 source: request.source,
                 previous: request.previous,
                 result: Err(error),
+                packets: None,
             })
         }
     }
 }
 
 /// Publishes an accepted guest and both resources together before native input sampling.
-fn apply(world: &mut World, update: Update) -> Option<ModHost> {
+fn apply(world: &mut World, update: Update) -> Displaced {
     let index = world.get_resource::<ModRuntime>().and_then(|runtime| {
         runtime
             .metadata
@@ -273,7 +292,10 @@ fn apply(world: &mut World, update: Update) -> Option<ModHost> {
             })
     });
     let Some(index) = index else {
-        return update.result.ok().map(|prepared| prepared.host);
+        return Displaced {
+            host: update.result.ok().map(|prepared| prepared.host),
+            packets: update.packets,
+        };
     };
     let prepared = match update.result {
         Ok(prepared) => prepared,
@@ -281,7 +303,7 @@ fn apply(world: &mut World, update: Update) -> Option<ModHost> {
             warn!(
                 "Cinnabar environment component reload rejected; previous guest retained: {error}"
             );
-            return None;
+            return Displaced::default();
         }
     };
     let old = world.resource::<ModRuntime>().hosts.host(index);
@@ -291,21 +313,38 @@ fn apply(world: &mut World, update: Update) -> Option<ModHost> {
     {
         // Successful preparation is never cached as a failed attempt, so the next
         // bounded poll retries this source with the current committed preferences.
-        return Some(prepared.host);
+        return Displaced {
+            host: Some(prepared.host),
+            packets: update.packets,
+        };
     }
+    let replaced_source = prepared.host.source_digest() != update.previous;
     let Some(mut presentation) = world.remove_resource::<UiPresentationResource>() else {
-        return Some(prepared.host);
+        return Displaced {
+            host: Some(prepared.host),
+            packets: update.packets,
+        };
     };
     let retired = {
         let mut runtime = world.resource_mut::<ModRuntime>();
         runtime.replace_host(index, prepared, &mut presentation)
     };
+    let mut displaced = Displaced {
+        host: Some(retired),
+        packets: update.packets,
+    };
     world.insert_resource(presentation);
+    if replaced_source
+        && let mod_host::Source::Component(path) = &update.source.location
+        && let Some(mut packets) = world.get_resource_mut::<super::packets::PacketMods>()
+    {
+        displaced.packets = packets.replace_environment(path, displaced.packets);
+    }
     if let Some(mut cues) = world.get_resource_mut::<super::ModCueFeed>() {
         cues.0.clear();
     }
     super::registration::presentation::refresh_presentation(world);
-    Some(retired)
+    displaced
 }
 
 /// Polls bounded channels each frame; source reads, parsing, compilation and rasterization stay off-frame.
@@ -316,16 +355,19 @@ pub(super) fn poll(world: &mut World) {
     while let Ok(message) = loader.results.try_recv() {
         match message {
             Message::Updated(update) => {
-                if let Some(retired) = apply(world, *update) {
-                    loader.retire(retired);
+                let displaced = apply(world, *update);
+                if let Some(host) = displaced.host {
+                    loader.retire(host.into());
+                }
+                if let Some(program) = displaced.packets {
+                    loader.retire(Retired::Packet(program));
                 }
             }
             Message::Complete => loader.pending = false,
         }
     }
-    let retired = std::mem::take(&mut loader.pending_retired);
-    for host in retired {
-        loader.retire(host);
+    for retired in std::mem::take(&mut loader.pending_retired) {
+        loader.retire(retired);
     }
     if !loader.pending
         && loader.pending_retired.is_empty()
@@ -333,6 +375,7 @@ pub(super) fn poll(world: &mut World) {
     {
         loader.last_poll = Instant::now();
         if let Some(runtime) = world.get_resource::<ModRuntime>() {
+            let packets = world.get_resource::<super::packets::PacketMods>();
             let requests = loader
                 .sources
                 .iter()
@@ -348,6 +391,8 @@ pub(super) fn poll(world: &mut World) {
                         source: source.clone(),
                         previous: host.source_digest(),
                         settings: SettingsSnapshot::capture(host),
+                        packets: packets
+                            .and_then(|packets| packets.environment_grants(host.source())),
                     })
                 })
                 .collect();

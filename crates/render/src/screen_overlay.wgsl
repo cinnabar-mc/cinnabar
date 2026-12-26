@@ -31,7 +31,6 @@ struct Overlays {
 @group(0) @binding(5) var portal_textures: texture_2d_array<f32>;
 @group(0) @binding(6) var portal_sampler: sampler;
 
-const KIND_POWDER_SNOW: u32 = 1u;
 const KIND_FIRE: u32 = 2u;
 const KIND_PORTAL: u32 = 3u;
 const KIND_PUMPKIN: u32 = 4u;
@@ -121,9 +120,7 @@ fn shade(kind: u32, tint: vec3<f32>, uv: vec2<f32>, aspect: f32, clock: f32, tex
     let centred = uv - vec2<f32>(0.5);
     let round_r = length(centred * vec2<f32>(aspect, 1.0));
     var result = vec4<f32>(tint, 1.0);
-    if kind == KIND_POWDER_SNOW {
-        result = vec4<f32>(tint, smoothstep(0.3, 0.75, round_r * 1.4));
-    } else if kind == KIND_FIRE {
+    if kind == KIND_FIRE {
         let flame = camera_fire(uv);
         result = vec4<f32>(flame.rgb * tint, flame.a);
     } else if kind == KIND_PORTAL {

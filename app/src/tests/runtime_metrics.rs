@@ -34,10 +34,7 @@ fn frame_metrics_observe_real_time_instead_of_the_virtual_delta() {
         .init_resource::<client_runtime::publication::PublicationController>()
         .init_resource::<WorldStreamFramePoll>();
     #[cfg(feature = "acceptance")]
-    app.insert_resource(::acceptance::AcceptanceRun::new(None, None, false, false))
-        .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
-        .init_resource::<render_scene::TransparentWitnessEvidence>()
-        .init_resource::<render_scene::ModelWitnessEvidence>();
+    app.insert_resource(::acceptance::AcceptanceRun::new(None, None, false));
     app.add_systems(Update, record_metrics);
     app.update();
     let metrics = &app.world().resource::<AppMetrics>().0;

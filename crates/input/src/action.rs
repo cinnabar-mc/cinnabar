@@ -265,16 +265,16 @@ pub struct ActionSnapshot {
     pub movement: [f32; 2],
     /// Controlling-device differential before magnitude normalization.
     ///
-    /// The controlling device is [`Self::input_mode`]: one deterministic
-    /// per-frame selection (latest activity sequence wins, ties retain the
-    /// active mode, fixed fallback order otherwise), so exactly one device
-    /// class contributes to these carriers.
+    /// Only [`Self::input_mode`] contributes. The platform can select it before
+    /// hit-testing, otherwise the latest activity sequence wins.
     pub raw_movement: [f32; 2],
     /// Analog-axis contribution of the controlling device (post-deadzone
     /// gamepad axes). Keyboard buttons leave this vector empty.
     pub analogue_movement: [f32; 2],
     /// Digital direction buttons, independent of analogue axes and opposing-key cancellation.
     pub movement_buttons: MovementButtons,
+    /// A stick or D-pad finger that moved the player is still down, even back in the dead zone.
+    pub touch_steering: bool,
     pub look_delta: [f32; 2],
     pub input_mode: InputMode,
     pub phases: [ActionPhase; Action::COUNT],

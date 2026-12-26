@@ -2,7 +2,7 @@
 use super::*;
 
 /// Builds all terrain variants before specialization adds per-view shader definitions.
-/// `tint_cache` binds the per-quad tint cache in the opaque layout and enables it in the cube
+/// `tint_cache` binds the per-quad tint cache in the opaque layout and enables it in the cube and model
 /// programs; see [`crate::chunk::gpu::tint_cache`].
 pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelineDescriptor; 5] {
     let transparent_bind_group_layout = if compact {
@@ -77,15 +77,7 @@ pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelin
         .expect("model fragment")
         .entry_point = Some("fragment".into());
     model_descriptor.primitive.cull_mode = None;
-    // Single-sided opaque cube runs: hardware culling replaces both fragment discards.
-    let mut solid_descriptor = descriptor.clone();
-    solid_descriptor.label = Some("packed solid chunk pipeline".into());
-    solid_descriptor.primitive.cull_mode = Some(bevy::render::render_resource::Face::Back);
-    solid_descriptor
-        .fragment
-        .as_mut()
-        .expect("solid fragment")
-        .entry_point = Some("fragment_solid".into());
+    let mut solid_descriptor = solid(&descriptor, "packed solid chunk pipeline");
     let mut transparent_descriptor = descriptor.clone();
     transparent_descriptor.label = Some("packed transparent terrain pipeline".into());
     transparent_descriptor.vertex.shader = TRANSPARENT_SHADER_HANDLE;
@@ -114,8 +106,13 @@ pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelin
     depth_liquid_descriptor.primitive.cull_mode = None;
     depth_liquid_descriptor.primitive.front_face = LIQUID_FRONT_FACE;
     if tint_cache {
-        for cube in [&mut descriptor, &mut solid_descriptor] {
-            cube.vertex
+        for opaque in [
+            &mut descriptor,
+            &mut solid_descriptor,
+            &mut model_descriptor,
+        ] {
+            opaque
+                .vertex
                 .shader_defs
                 .push(crate::chunk::gpu::tint_cache::SHADER_DEF.into());
         }
@@ -130,6 +127,22 @@ pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelin
         transparent_descriptor,
         depth_liquid_descriptor,
     ]
+}
+
+/// The cube and model index buffers use the same winding.
+pub(super) fn solid(
+    source: &RenderPipelineDescriptor,
+    label: &'static str,
+) -> RenderPipelineDescriptor {
+    let mut descriptor = source.clone();
+    descriptor.label = Some(label.into());
+    descriptor.primitive.cull_mode = Some(bevy::render::render_resource::Face::Back);
+    descriptor
+        .fragment
+        .as_mut()
+        .expect("solid fragment")
+        .entry_point = Some("fragment_solid".into());
+    descriptor
 }
 
 #[cfg(test)]

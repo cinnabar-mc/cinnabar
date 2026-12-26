@@ -23,9 +23,6 @@ fn crouch_eye_and_actor_feet_are_frozen_independently() {
     let snapshot = visibility.snapshot().unwrap();
     assert_eq!(snapshot.eye(), crouched.eye);
     assert_eq!(snapshot.feet(), standing.feet);
-    let mut scene = ActorRenderScene::default();
-    let rendered = update_actor_render_scene(&mut scene, 1.0, None, vec![], Some(snapshot));
-    assert_eq!(rendered.instances[0].position, standing.feet.to_array());
 
     let prior = carrier.clone();
     crouched.feet = Vec3::NAN;
@@ -53,6 +50,37 @@ fn local_view_pose_moves_both_origins_but_accepts_a_separate_crouch_eye() {
     assert_eq!(view, prior);
     view.set_subject_position(eye, Vec3::NAN);
     assert_eq!(view, prior);
+}
+
+/// A streamed mount's offset moves the whole subject, so nothing can aim from another eye than
+/// the drawn one, and the next pose from physics or a correction replaces it.
+#[test]
+fn a_ride_offset_moves_the_whole_subject_until_its_next_pose() {
+    let feet = Vec3::new(4.0, 70.0, -2.0);
+    let eye = feet + Vec3::Y * protocol::PLAYER_NETWORK_OFFSET;
+    let offset = Vec3::new(0.2, 0.0, -0.1);
+    let mut ticked = LocalViewPose::default();
+    ticked.set_subject_position(eye, feet);
+    let mut riding = ticked;
+    riding.set_ride_offset(offset);
+    assert_eq!(riding.eye_translation(), eye + offset);
+    assert_eq!(riding.feet_translation(), feet + offset);
+    assert_eq!(
+        riding.actor_positions(Some(eye.to_array()), Some(feet.to_array())),
+        (
+            Some((eye + offset).to_array()),
+            Some((feet + offset).to_array())
+        )
+    );
+    let mut view = riding;
+    view.set_subject_position(eye, feet);
+    assert_eq!(view, ticked);
+    let mut view = riding;
+    view.set_eye_translation(eye);
+    assert_eq!(view, ticked);
+    let mut view = riding;
+    view.set_ride_offset(Vec3::NAN);
+    assert_eq!(view, ticked);
 }
 
 #[test]

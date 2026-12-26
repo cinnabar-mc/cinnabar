@@ -44,7 +44,6 @@ There is no texture sampling, vertex output, depth output, storage writing,
 recursion or looping. The validator counts expanded call costs. Instance depth
 and blend remain host-owned; a material grants no through-wall authority.
 
-World emission reaches the world HDR pipeline and participates in Enhanced bloom
-when enabled. It does not promise a halo in every render mode. Halos independent
-of render mode belong to the separate mask path. Existing post-pass effects keep
+World emission adds to the world scene colour. It does not promise a halo; halos
+belong to the separate mask path. Existing post-pass effects keep
 their current timing and shader contract.

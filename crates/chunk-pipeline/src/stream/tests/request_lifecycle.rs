@@ -108,33 +108,26 @@ fn publication_snapshot_separates_every_stage_and_subchunk_outcome() {
     }
     .classifier_columns();
 
-    let snapshot = stream.publication_snapshot(keys[0].chunk());
-    assert_eq!(
-        snapshot.session_generation,
-        stream.authority().actor_session_id()
+    assert_eq!(stream.publisher.radius_blocks, Some(16));
+    assert_eq!(stream.publisher.radius_chunks, Some(1));
+    assert_eq!(stream.publisher.epoch, 1);
+    assert_eq!(stream.required_columns().len(), 5);
+    assert!(
+        stream
+            .residency
+            .loaded_columns
+            .is_disjoint(stream.required_columns())
     );
-    assert_eq!(snapshot.player_column, keys[0].chunk());
-    assert_eq!(snapshot.publisher_radius_blocks, Some(16));
-    assert_eq!(snapshot.publisher_radius_chunks, Some(1));
-    assert_eq!(snapshot.publisher_epoch, 1);
-    assert_eq!(snapshot.required_columns, 5);
-    assert_eq!(snapshot.loaded_required_columns, 0);
-    assert!(!snapshot.required_cohort_stable);
-    assert_eq!(snapshot.outcomes.success, 2);
-    assert_eq!(snapshot.outcomes.all_air, 1);
-    assert_eq!(snapshot.outcomes.unavailable, 1);
-    assert_eq!(snapshot.outcomes.malformed, 0);
-    assert_eq!(snapshot.outcomes.stale, 1);
-    assert_eq!(snapshot.outcomes.timed_out, 1);
-    assert!(snapshot.stages.requests_sent <= snapshot.stages.requests_constructed);
-    assert_eq!(snapshot.stages.subchunks_awaiting_response, 0);
-
-    let other_dimension = stream.publication_snapshot(ChunkKey::new(1, keys[0].x, keys[0].z));
-    assert_eq!(other_dimension.required_columns, 0);
-    assert_ne!(
-        other_dimension.required_cohort_hash,
-        snapshot.required_cohort_hash
-    );
+    let outcomes = stream.stats.publication_outcomes;
+    assert_eq!(outcomes.success, 2);
+    assert_eq!(outcomes.all_air, 1);
+    assert_eq!(outcomes.unavailable, 1);
+    assert_eq!(outcomes.malformed, 0);
+    assert_eq!(outcomes.stale, 1);
+    assert_eq!(outcomes.timed_out, 1);
+    let stages = stream.stats.publication_stages;
+    assert!(stages.requests_sent <= stages.requests_constructed);
+    assert!(stream.requests.deadlines.is_empty());
 }
 
 #[test]

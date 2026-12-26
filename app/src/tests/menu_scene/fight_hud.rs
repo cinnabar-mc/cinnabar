@@ -77,7 +77,7 @@ fn show_survival_hud(world: &mut World) {
     )
     .unwrap();
     presentation.enable_json_ui_inline(hud_carrier()).unwrap();
-    world.insert_resource(UiPresentationResource(presentation));
+    world.insert_resource(UiPresentationResource(Box::new(presentation)));
     enter_fight(world);
     // Empty saturation shakes the hunger row, which builds on the frames it moves on.
     let attributes = [

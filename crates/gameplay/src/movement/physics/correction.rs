@@ -134,11 +134,7 @@ impl LocalPhysicsController {
             return Err(PhysicsCorrectionError::NotRetained { tick });
         }
         if tick < current_tick {
-            self.record_spatial(
-                tick,
-                rewind::SpatialEdit::Correction(anchor),
-                Edit::Rewinds,
-            );
+            self.record_spatial(tick, rewind::SpatialEdit::Correction(anchor), Edit::Rewinds);
             return self.replay(tick, Some(anchor), world);
         }
         // No frame follows the correction, so it moves the live player.
@@ -236,8 +232,10 @@ impl LocalPhysicsController {
         let mut baselines = Vec::new();
         // The item-use bit the last replayed word carries.
         let mut replayed_using: Option<bool> = None;
+        let mut travel_still_skipped = false;
         let boosts = self.boosts.clone();
         let mut effective_climber = start.climber;
+        let mut environment = start.environment;
         let mut network_height = start.network_height;
         let (replay, replayed_ticks) = self
             .retained
@@ -259,20 +257,17 @@ impl LocalPhysicsController {
                         network_height =
                             network_height.filter(|height| height.matches(state.position.y));
                         frame.network_height = network_height;
-                        frame.environment = previous.tick_result.environment;
-                        frame.climber = ClimberFlags::after_tick(
-                            &frame.input,
-                            &frame.environment,
+                        frame.finish_environment(
+                            previous.tick_result.environment,
+                            environment,
                             effective_climber,
                         );
+                        environment = frame.environment;
                         effective_climber = frame.climber;
                         frame.finish_eye(&mut eye, state);
                         sync_state.complete_tick(frame, state);
                         frame.sync_state = sync_state;
                     }
-                    let environment = previous.map_or(start.environment, |output| {
-                        output.tick_result.environment
-                    });
                     input.liquid_attach_height = Some(f64::from(eye.height(1.0)));
                     let next_tick = state.tick + 1;
                     let frame = controller_frames
@@ -311,20 +306,23 @@ impl LocalPhysicsController {
                     // Accepted pose changes resize before local producers can end them.
                     // Replay them with dimensions in their original arrival order.
                     sync_state.replay_server(&frame.sync_server);
-                    let mut entry_modes = modes;
-                    posture::replay_actor_modes(&frame.sync_server, &mut entry_modes);
-                    baselines.push((
-                        frame.tick,
-                        modes.mode(),
-                        modes.pose_flags(),
-                        state.spin_attack_ticks.is_some(),
-                        entry_modes.sneaking(),
-                    ));
-                    frame.input.skip_travel = frame.entered_by_teleport
-                        || frame
-                            .spatial
-                            .iter()
-                            .any(|write| write.holds_travel());
+                    // A tick without terrain reports its held controls against no baseline.
+                    if !input.terrain_wait {
+                        let mut entry_modes = modes;
+                        posture::replay_actor_modes(&frame.sync_server, &mut entry_modes);
+                        baselines.push((
+                            frame.tick,
+                            modes.mode(),
+                            modes.pose_flags(),
+                            state.spin_attack_ticks.is_some(),
+                            entry_modes.sneaking(),
+                        ));
+                    }
+                    // Ticks without terrain pass a teleport's skipped travel on to the first one
+                    // that has it.
+                    frame.input.skip_travel = travel_still_skipped
+                        || frame.entered_by_teleport
+                        || frame.spatial.iter().any(|write| write.holds_travel());
                     frame.prepare_speed(&mut movement_speed, modes.sprinting());
                     frame.network_height = network_height;
                     frame.prepare(
@@ -336,6 +334,7 @@ impl LocalPhysicsController {
                         &mut movement_lerp,
                         world,
                     )?;
+                    travel_still_skipped = input.skip_travel && input.terrain_wait;
                     frame.finish_speed(&mut movement_speed, input);
                     network_height = frame.network_height;
                     Ok(())
@@ -370,9 +369,7 @@ impl LocalPhysicsController {
                 .expect("successful replay retains state");
             network_height = network_height.filter(|height| height.matches(state.position.y));
             frame.network_height = network_height;
-            frame.environment = last.tick_result.environment;
-            frame.climber =
-                ClimberFlags::after_tick(&frame.input, &frame.environment, effective_climber);
+            frame.finish_environment(last.tick_result.environment, environment, effective_climber);
             frame.finish_eye(&mut eye, state);
             sync_state.complete_tick(frame, state);
             frame.sync_state = sync_state;
@@ -455,34 +452,35 @@ impl LocalPhysicsController {
                 jump_fold = ReplayJumpArcFold::seed(true, false, false);
             }
             let (initiated, arc_active) = jump_fold.step(output.jump_initiated, result.on_ground);
-            retained.sneaking = frame_input.sneaking;
+            let frame = controller_frames
+                .iter()
+                .find(|frame| frame.tick == result.tick);
             retained.sprinting = frame_input.sprinting;
-            retained.processed.sneaking = frame_input.sneaking;
             retained.processed.sprinting = frame_input.sprinting;
-            retained.processed.mode = frame_input.mode;
-            retained.processed.pose_flags = controller_frames
-                .iter()
-                .find(|frame| frame.tick == result.tick)
-                .map(|frame| frame.modes.pose_flags());
-            retained.processed.spin_started = frame_input.riptide.is_some()
-                && frame_input.mode != sim::MovementMode::Riding
-                && !frame_input.spectator;
-            retained.processed.spinning = self
-                .retained
-                .history
-                .state_at(result.tick)
-                .is_some_and(|state| state.spin_attack_ticks.is_some());
-            if let Some(frame) = controller_frames
-                .iter()
-                .find(|frame| frame.tick == result.tick)
-            {
+            // A tick without terrain still reports the other controls and the pose it held live,
+            // whatever the server has set since.
+            if !frame_input.terrain_wait {
+                retained.sneaking = frame_input.sneaking;
+                retained.processed.sneaking = frame_input.sneaking;
+                retained.processed.mode = frame_input.mode;
+                retained.processed.pose_flags = frame.map(|frame| frame.modes.pose_flags());
+                retained.processed.spin_started = frame_input.riptide.is_some()
+                    && frame_input.mode != sim::MovementMode::Riding
+                    && !frame_input.spectator;
+                retained.processed.spinning = self
+                    .retained
+                    .history
+                    .state_at(result.tick)
+                    .is_some_and(|state| state.spin_attack_ticks.is_some());
+                retained.input.server_sprinting = frame.and_then(|frame| frame.server_sprinting);
+            }
+            if let Some(frame) = frame {
                 retained.grounded_before_tick = frame.grounded_before_tick;
                 retained.jump_repeated = frame.jump_repeated;
                 retained.processed.forced_sneak = frame.forced_sneak;
                 retained.processed.flight_request = frame.flight_request;
                 retained.processed.refused_sprint = frame.refused_sprint;
                 retained.processed.ride = frame.intent.ride;
-                retained.input.server_sprinting = frame.server_sprinting;
                 if let Some(delta) = frame.ride_delta {
                     retained.movement = delta;
                 }
@@ -538,6 +536,9 @@ impl LocalPhysicsController {
         }
         self.modes = modes;
         self.settle_rewound_sprint(prior_sprinting);
+        if replay.replayed_ticks != 0 {
+            self.hold_sprinting(self.modes.sprinting());
+        }
         if !keep_live_flags && let Some(using) = replayed_using {
             self.adopt_replayed_using_item(using);
         }

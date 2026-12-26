@@ -130,6 +130,7 @@ fn draw_with_factory(
                     hunger_update: Some(&advance_hunger),
                     bounds: None,
                     effect_bounds: None,
+                    cursors: None,
                 }],
             },
             |env, root| {

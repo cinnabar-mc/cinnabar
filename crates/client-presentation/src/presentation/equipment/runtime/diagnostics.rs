@@ -5,6 +5,9 @@ use super::*;
 /// Distinct `(identifier, reason)` lines kept; later misses go unlogged.
 const MAX_LOGGED_MISSES: usize = 512;
 
+/// Why a held model's later controllers go undrawn.
+const CONTROLLER_LIMIT: &str = "more render controllers than a hand has layers";
+
 impl EquipmentRuntime {
     /// Logs the first unmet precondition for an item that produced no layer.
     pub(super) fn note_missing_layer(
@@ -14,11 +17,7 @@ impl EquipmentRuntime {
         bone: Option<usize>,
     ) {
         let reason = self.missing_reason(item, slot, bone);
-        if self.logged_misses.len() >= MAX_LOGGED_MISSES
-            || !self
-                .logged_misses
-                .insert((item.identifier.as_ref().into(), reason))
-        {
+        if !self.first_miss(item, reason) {
             return;
         }
         bevy::log::info!(
@@ -28,6 +27,36 @@ impl EquipmentRuntime {
             kind = ?item.kind,
             "equipment drew no layer: {reason}"
         );
+    }
+
+    /// Logs, once per item, how many controllers past the per-hand limit a held model lost.
+    pub(super) fn note_undrawn_controllers(&mut self, item: &WornItem, undrawn: usize) {
+        if undrawn == 0 || !self.first_miss(item, CONTROLLER_LIMIT) {
+            return;
+        }
+        bevy::log::warn!(
+            identifier = item.identifier.as_ref(),
+            undrawn,
+            "held model lost layers: {CONTROLLER_LIMIT}"
+        );
+    }
+
+    /// Whether a held model of `identifier` was logged as losing layers.
+    #[cfg(test)]
+    pub(in crate::presentation::equipment) fn noted_controller_limit(
+        &self,
+        identifier: &str,
+    ) -> bool {
+        self.logged_misses
+            .contains(&(Box::<str>::from(identifier), CONTROLLER_LIMIT))
+    }
+
+    /// Whether this item and reason are new and still fit the log.
+    fn first_miss(&mut self, item: &WornItem, reason: &'static str) -> bool {
+        self.logged_misses.len() < MAX_LOGGED_MISSES
+            && self
+                .logged_misses
+                .insert((item.identifier.as_ref().into(), reason))
     }
 
     fn missing_reason(

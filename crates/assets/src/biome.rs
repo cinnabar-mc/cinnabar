@@ -483,7 +483,7 @@ impl CompiledBiomeAssets {
             grass = ((grass & 0x00fe_fefe) + 0x0028_340a) >> 1;
         }
         // Vanilla leaves render layer: snow eligibility and palette blend strength are independent. The
-        // remaining altitude/regional temperature path is tracked in plan.md.
+        // altitude and regional temperature path is still missing.
         let seasonal = max_snow_accumulation.is_some_and(|maximum| maximum > 0.0)
             && temperature < crate::seasonal_foliage::SEASONAL_FOLIAGE_COLD_THRESHOLD;
         let seasonal_foliage = std::array::from_fn(|index| {

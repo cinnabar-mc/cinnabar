@@ -68,9 +68,7 @@ The limiter sets `CARGO_PROFILE_DEV_DEBUG=0`. Clearing `RUSTC_WRAPPER` after ent
 the limiter disables its default sccache wrapper for both measurements. Preserve
 `target/cargo-timings/cargo-timing.html` after each invocation before cleaning again.
 
-[Structured results](render-api-build-timings.json) retain the relevant Cargo unit
-records, report hashes, environment and exit statuses. Full reports and logs are
-preserved locally in `/private/tmp/cinnabar-render-api-timings/`:
+Full reports and logs are preserved locally in `/private/tmp/cinnabar-render-api-timings/`:
 
 - [Before clean](/private/tmp/cinnabar-render-api-timings/before-clean.html)
 - [Before edit](/private/tmp/cinnabar-render-api-timings/before-edit.html)

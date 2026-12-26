@@ -1,6 +1,6 @@
 //! Exact recipe allocation shared by availability, grid placement and auto-craft requests.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use protocol::{ItemRegistryEntry, NetworkItemStack, RecipeHandle, RecipeIngredientView};
 
@@ -26,6 +26,10 @@ struct Variant<'a> {
 pub(crate) struct RecipeInputs<'a> {
     variants: Vec<Variant<'a>>,
 }
+
+/// Whether the held variants satisfy each distinct `(name, is tag, metadata)` ingredient. One book
+/// build shares it, since thousands of recipes use a few hundred ingredients.
+pub(crate) type HeldIngredients<'r> = HashMap<(&'r str, bool, u16), bool>;
 
 /// At most nine ingredient cells and the concrete variants each accepts.
 pub(super) struct RecipeAllocation<'a> {
@@ -63,11 +67,28 @@ impl<'a> RecipeInputs<'a> {
         Self { variants }
     }
 
-    /// Whether the admitted sources can supply one complete craft of this candidate.
-    pub(crate) fn can_craft(&self, recipe: &RecipeHandle) -> bool {
-        self.allocation(&recipe.ingredient_views())
-            .plan(1, false)
-            .is_some()
+    /// Whether the admitted sources can supply one complete craft of this candidate, and whether
+    /// they hold any of its ingredients.
+    pub(crate) fn availability<'r>(
+        &self,
+        recipe: &'r RecipeHandle,
+        held: &mut HeldIngredients<'r>,
+    ) -> (bool, bool) {
+        let (mut all, mut any) = (true, false);
+        for ingredient in recipe.recipe().ingredients().iter().flatten() {
+            let (name, tag, aux) = (ingredient.name(), ingredient.is_tag(), ingredient.aux());
+            let accepted = *held.entry((name, tag, aux)).or_insert_with(|| {
+                (self.variants.iter()).any(|variant| variant.accepts_name(name, tag, aux))
+            });
+            all &= accepted || ingredient.count() == 0;
+            any |= accepted;
+        }
+        // The search only decides whether the accepted variants hold enough.
+        let craftable = all
+            && (self.allocation(&recipe.ingredient_views()))
+                .plan(1, false)
+                .is_some();
+        (craftable, craftable || any)
     }
 
     /// Whether any admitted variant matches an ingredient, without revalidating source bytes.
@@ -115,8 +136,15 @@ impl<'a> RecipeInputs<'a> {
 impl Variant<'_> {
     /// Matches an ingredient against the variant's retained registry binding and metadata.
     fn accepts(&self, ingredient: &RecipeIngredientView) -> bool {
-        crate::ingredient_accepts(
-            ingredient,
+        self.accepts_name(&ingredient.name, ingredient.tag, ingredient.aux)
+    }
+
+    /// [`Self::accepts`] for an ingredient borrowed from its recipe.
+    fn accepts_name(&self, name: &str, tag: bool, aux: u16) -> bool {
+        crate::crafting::accepts_name(
+            name,
+            tag,
+            aux,
             &self.entry.identifier,
             self.stack.metadata,
             &self.entry.item_tags,

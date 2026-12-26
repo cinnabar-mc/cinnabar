@@ -74,7 +74,6 @@ wasm-bindgen-futures = "0.4.77"
 [dev-dependencies]
 mod-api = { path = "../mod-api" }
 chunk-pipeline = { path = "../chunk-pipeline" }
-update-manifest = { path = "../update-manifest" }
 cosmetics = { path = "../cosmetics", features = ["test-support"] }
 render-model = { path = "../render-model", features = ["test-support"] }
 test-alloc = { path = "../test-alloc" }

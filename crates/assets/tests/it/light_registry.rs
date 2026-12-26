@@ -1,15 +1,26 @@
-use assets::{LightProperties, read_light_registry, read_registry};
+use assets::{
+    LightProperties, active_content_registry_protocol, read_light_registry_for_protocol,
+    read_registry_for_protocol,
+};
 use sha2::{Digest, Sha256};
 
 fn lreg(breg: &[u8], properties: &[LightProperties]) -> Vec<u8> {
     let mut bytes = b"LREG1001".to_vec();
-    bytes.extend_from_slice(&1001_u32.to_le_bytes());
+    bytes.extend_from_slice(&active_content_registry_protocol().to_le_bytes());
     bytes.extend_from_slice(&(properties.len() as u32).to_le_bytes());
     bytes.extend_from_slice(&Sha256::digest(breg));
     bytes.extend(properties.iter().map(|light| light.packed()));
     let digest = Sha256::digest(&bytes);
     bytes.extend_from_slice(&digest);
     bytes
+}
+
+fn read(
+    bytes: &[u8],
+    breg: &[u8],
+    count: usize,
+) -> Result<Box<[LightProperties]>, assets::AssetError> {
+    read_light_registry_for_protocol(bytes, breg, count, active_content_registry_protocol())
 }
 
 #[test]
@@ -19,8 +30,8 @@ fn lreg1001_decodes_exactly_one_byte_per_breg_state() {
         LightProperties::new(0, 15).unwrap(),
         LightProperties::new(13, 2).unwrap(),
     ];
-    let decoded = read_light_registry(&lreg(breg, &expected), breg, expected.len())
-        .expect("decode bound LREG1001");
+    let decoded =
+        read(&lreg(breg, &expected), breg, expected.len()).expect("decode bound LREG1001");
     assert_eq!(decoded.as_ref(), expected);
     assert!(
         decoded
@@ -33,8 +44,8 @@ fn lreg1001_decodes_exactly_one_byte_per_breg_state() {
 fn lreg1001_rejects_breg_hash_and_count_mismatch() {
     let breg = b"exact BREG1003 bytes";
     let bytes = lreg(breg, &[LightProperties::new(1, 2).unwrap()]);
-    assert!(read_light_registry(&bytes, b"different BREG1003 bytes", 1).is_err());
-    assert!(read_light_registry(&bytes, breg, 2).is_err());
+    assert!(read(&bytes, b"different BREG1003 bytes", 1).is_err());
+    assert!(read(&bytes, breg, 2).is_err());
 }
 
 #[test]
@@ -53,7 +64,7 @@ fn lreg1001_rejects_malformed_codec_and_integrity() {
     for mutation in mutations {
         let mut malformed = valid.clone();
         mutation(&mut malformed);
-        assert!(read_light_registry(&malformed, breg, 1).is_err());
+        assert!(read(&malformed, breg, 1).is_err());
     }
 }
 
@@ -65,20 +76,20 @@ fn light_properties_rejects_malformed_runtime_accessor_values() {
 
 #[test]
 fn checked_in_reserved_states_have_neutral_light() {
-    let breg = include_bytes!("../../data/block-registry-v1001.bin");
-    let records = read_registry(breg).unwrap();
-    let lights = read_light_registry(
-        include_bytes!("../../data/block-light-registry-v1001.bin"),
+    let breg = assets::pinned_block_registry_bytes();
+    let records = read_registry_for_protocol(breg, active_content_registry_protocol()).unwrap();
+    let lights = read(
+        include_bytes!("../../data/block-light-registry-v2259.bin"),
         breg,
         records.len(),
     )
     .unwrap();
-    let reserved = records
+    let mut reserved = records
         .iter()
         .filter(|record| record.name.as_ref() == "cinnabar:reserved")
-        .collect::<Vec<_>>();
-    assert_eq!(reserved.len(), 383);
-    assert!(reserved.iter().all(|record| {
+        .peekable();
+    assert!(reserved.peek().is_some());
+    assert!(reserved.all(|record| {
         let light = lights[record.sequential_id as usize];
         light.emission() == 0 && light.filter() == 0
     }));

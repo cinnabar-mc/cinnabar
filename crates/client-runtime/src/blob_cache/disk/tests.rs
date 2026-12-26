@@ -93,6 +93,7 @@ fn blob_cache_corrupt_body_becomes_miss_and_is_deleted() {
     drop(cache);
     let store = Store::open(&path, CLIENT_BLOB_DISK_CAP_BYTES).unwrap();
     assert!(!store.index.contains_key(&hash));
+    assert!(store.ages.is_empty());
     assert!(store.read(hash).unwrap().is_none());
 }
 
@@ -173,6 +174,40 @@ fn blob_cache_disk_cap_evicts_least_recently_used() {
     drop(store);
     let reopened = Store::open(&path, cap).unwrap();
     assert!(!reopened.index.contains_key(&hashes[1]));
+}
+
+/// Rewrites, removals and stale touches must leave one age per live hash across restarts.
+#[test]
+fn blob_cache_evicts_in_stamp_then_hash_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("blobs.redb");
+    let cap = 21 * 1024 * 1024;
+    let mut store = Store::open(&path, cap).unwrap();
+    let mut writes = HashMap::new();
+    for (hash, stamp) in [(1, 1), (2, 2), (3, 5), (4, 5), (5, 3), (6, 4)] {
+        writes.insert(hash, (Arc::<[u8]>::from([hash as u8]), stamp));
+    }
+    store.flush(writes, HashMap::new()).unwrap();
+    store.remove(1).unwrap();
+    store
+        .flush(
+            HashMap::from([(2, (Arc::from([2]), 7))]),
+            HashMap::from([(5, 8), (2, 1), (1, 10)]),
+        )
+        .unwrap();
+    let expected = [(4, 6), (5, 3), (5, 4), (7, 2), (8, 5)];
+    assert!(store.ages.iter().copied().eq(expected));
+    drop(store);
+    let mut store = Store::open(&path, cap).unwrap();
+    assert!(store.ages.iter().copied().eq(expected));
+
+    // Leave space for exactly the two newest records beside the new body.
+    let charge = store.bytes / expected.len() as u64;
+    let body = vec![0; (cap / 4 - 3 * charge + 1) as usize];
+    let victims = store.flush(batch(&body, 9), HashMap::new()).unwrap();
+    assert_eq!(victims, [6, 3, 4]);
+    assert_eq!(store.bytes, cap / 4);
+    assert_eq!(store.ages.len(), store.index.len());
 }
 
 /// The backend's hard ceiling also bounds physical growth inside an unfinished transaction.

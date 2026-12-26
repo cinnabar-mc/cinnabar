@@ -35,7 +35,7 @@ fn exhausted_store_rejects_load_before_mutation() {
         collision_generation: 0,
         collision_revision_allocator: allocator,
         collision_snapshot: Default::default(),
-        content_revision: 0,
+        content: Default::default(),
         simulation_tick: 0,
         moving_pistons: Default::default(),
     };
@@ -85,7 +85,7 @@ fn exhausted_loaded_store(key: ChunkKey) -> ChunkStore {
         collision_generation: 0,
         collision_revision_allocator: Arc::new(CollisionRevisionAllocator::with_next(0)),
         collision_snapshot: Default::default(),
-        content_revision: 0,
+        content: Default::default(),
         simulation_tick: 0,
         moving_pistons: Default::default(),
     }
@@ -166,7 +166,7 @@ fn batch_reservation_is_atomic_and_assigns_sorted_columns() {
         collision_generation: 0,
         collision_revision_allocator: allocator,
         collision_snapshot: Default::default(),
-        content_revision: 0,
+        content: Default::default(),
         simulation_tick: 0,
         moving_pistons: Default::default(),
     };
@@ -206,7 +206,7 @@ fn successful_batch_assigns_revisions_in_sorted_column_order() {
         collision_generation: 0,
         collision_revision_allocator: Arc::new(CollisionRevisionAllocator::with_next(100)),
         collision_snapshot: Default::default(),
-        content_revision: 0,
+        content: Default::default(),
         simulation_tick: 0,
         moving_pistons: Default::default(),
     };

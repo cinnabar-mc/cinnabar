@@ -332,7 +332,7 @@ fn settings_handoff_preserves_native_window_and_viewport_preferences() {
     let mut runtime = RuntimeSettings::default();
     let mut user = ui::UserSettings::default();
     user.video.ui_scale = 3.0;
-    user.video.render_mode = ui::RenderMode::Enhanced;
+    user.video.render_mode = ui::RenderMode::ShaderPack;
     runtime.replace_user_settings(user);
     let mut app = App::new();
     app.insert_resource(menu)
@@ -346,7 +346,7 @@ fn settings_handoff_preserves_native_window_and_viewport_preferences() {
         .1;
     assert!(settings.video.fullscreen);
     assert_eq!(settings.video.ui_scale, 3.0);
-    assert_eq!(settings.video.render_mode, ui::RenderMode::Enhanced);
+    assert_eq!(settings.video.render_mode, ui::RenderMode::ShaderPack);
     assert_eq!(settings.video.brightness, 0.8);
     assert_eq!(
         app.world().resource::<MenuRuntime>().gui_scale_preference(),
@@ -488,38 +488,4 @@ fn exit_message_flushes_edits_before_the_menu_is_dropped() {
     assert_eq!(SettingsOptions::load(&path).value(SettingId::Gamma), 80);
     drop(app);
     std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn launcher_imports_legacy_pins_once_without_touching_the_old_file() {
-    let layout = launcher::test_support::scratch("legacy-pins");
-    let path = layout.user_config_root.join(SETTINGS_FILE);
-    let legacy = path.with_added_extension("favorites.json");
-    std::fs::create_dir_all(&layout.user_config_root).unwrap();
-    std::fs::write(&path, b"{}").unwrap();
-    let original = br#"["gamma"]"#;
-    std::fs::write(&legacy, original).unwrap();
-    assert!(!SettingsOptions::load(&path).favorite(SettingId::Gamma));
-    let open = || {
-        let skin = crate::player_skin::LocalPlayerSkin::generated_default("Favorites");
-        crate::menu::MenuRuntime::new_with_layout(
-            true,
-            Some(2),
-            "Favorites".into(),
-            layout.clone(),
-            skin,
-        )
-    };
-    let mut menu = open();
-    assert!(menu.settings_snapshot().0.favorite(SettingId::Gamma));
-    menu.activate(launcher::menu::MenuAction::Navigate(
-        launcher::menu::MenuScreen::Settings,
-    ));
-    menu.activate(launcher::menu::MenuAction::SettingsFavorite(
-        SettingId::Gamma,
-    ));
-    menu.sync_user_settings(None);
-    menu.flush_user_settings().unwrap();
-    assert!(!open().settings_snapshot().0.favorite(SettingId::Gamma));
-    assert_eq!(std::fs::read(&legacy).unwrap(), original);
 }

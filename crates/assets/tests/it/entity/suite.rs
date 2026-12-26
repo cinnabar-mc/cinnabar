@@ -77,6 +77,7 @@ pub(super) fn fixture() -> CompiledEntityAssets {
         rig_bindings: Box::new([]),
         rig_geometries: Box::new([]),
         rig_animations: Box::new([]),
+        clip_schedules: Box::new([]),
         rig_controllers: Box::new([]),
         item_visuals: Box::new([]),
         item_visual_aliases: Box::new([]),
@@ -613,6 +614,7 @@ pub(super) fn carrier_v4_fixture() -> CompiledEntityAssetsV4 {
         controller_animations: vec![EntityControllerAnimation {
             target: assets::EntityControllerAnimationTarget::Clip(0),
             weight: Some(0),
+            alias: None,
         }]
         .into_boxed_slice(),
         controller_transitions: vec![EntityControllerTransition {
@@ -634,6 +636,7 @@ pub(super) fn carrier_v4_fixture() -> CompiledEntityAssetsV4 {
             scale_expressions: None,
             held_item_scale: None,
             hide_held_items: None,
+            offscreen: Default::default(),
         }]
         .into_boxed_slice(),
         rig_geometries: vec![EntityRigGeometryBinding {
@@ -652,6 +655,7 @@ pub(super) fn carrier_v4_fixture() -> CompiledEntityAssetsV4 {
             order: 0,
         }]
         .into_boxed_slice(),
+        clip_schedules: Box::new([]),
         rig_controllers: vec![EntityRigControllerBinding {
             name: 0,
             controller: 0,

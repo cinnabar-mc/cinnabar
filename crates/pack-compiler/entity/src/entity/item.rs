@@ -26,6 +26,7 @@ const ROUTE_PROTOCOL: u32 = 2259;
 const DRAGONFLY_VERSION: &str = "v0.11.5";
 const DRAGONFLY_MODULE_SUM: &str = "h1:amqepXVBRBi/e5j1K2H8GjNFgpMs6FP1RQgNH0Myfn0=";
 
+#[derive(Default)]
 pub(super) struct ItemPayload {
     pub block_visual_count: u32,
     pub visuals: Box<[ItemVisualDefinition]>,

@@ -25,6 +25,8 @@ pub struct HandRigFrame {
 pub struct HandRigScene {
     /// Private, so every change goes through a method that advances the publication token.
     frame: Option<HandRigFrame>,
+    /// Field of view of the player's model layers in the actor frame, while the hand draws any.
+    model_layers: Option<f32>,
     /// The last publication token handed out.
     publications: u64,
 }
@@ -32,6 +34,17 @@ pub struct HandRigScene {
 impl HandRigScene {
     pub fn clear(&mut self) {
         self.frame = None;
+    }
+
+    /// Draws the actor frame's hand layers with this field of view, or none of them.
+    pub fn set_model_layers(&mut self, fov_radians: Option<f32>) {
+        self.model_layers = fov_radians;
+    }
+
+    /// Field of view of the player's model layers drawn with the hand, if there are any.
+    #[must_use]
+    pub fn model_layers(&self) -> Option<f32> {
+        self.model_layers
     }
 
     /// Shares the skin and projection admission used by early first-person readiness.
@@ -148,6 +161,6 @@ impl HandRigScene {
 
     #[must_use]
     pub fn is_active(&self) -> bool {
-        self.frame.is_some()
+        self.frame.is_some() || self.model_layers.is_some()
     }
 }

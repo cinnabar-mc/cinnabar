@@ -134,10 +134,16 @@ fn block_property_permutations_rotate_each_runtime_vine_state() {
 
 #[test]
 fn custom_model_preserves_faces_beyond_two_visibility_masks() {
-    let cubes = (0..15)
+    check_compound_model(15);
+    check_compound_model(8 * 7 * 7);
+}
+
+/// Publish the complete chain of visibility masks for a single-bone block.
+fn check_compound_model(count: usize) {
+    let cubes = (0..count)
         .map(|index| {
             serde_json::json!({
-                "origin":[index,0,0], "size":[1,1,1], "uv":[0,0]
+                "origin":[index % 8, index / 8 % 7, index / 56], "size":[1,1,1], "uv":[0,0]
             })
         })
         .collect::<Vec<_>>();

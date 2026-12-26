@@ -953,6 +953,21 @@ fn mapped_frame(
     timestamps.ring.submit(index);
 }
 
+/// A lost device can destroy a readback after it maps; its frame reports no spans.
+#[test]
+fn destroyed_mapped_readbacks_count_as_failed() {
+    let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
+    let mut timestamps = GpuTimestamps::new(&device, &queue, false).unwrap();
+    timestamps.begin(42, |_, _, _| unreachable!("first frame has no readback"));
+    mapped_frame(&mut timestamps, &device, 100, 160, true);
+    let slot = timestamps.ring.oldest_in_flight().unwrap();
+    timestamps.slots[slot].buffer.destroy();
+    let mut frames = Vec::new();
+    timestamps.begin(43, |id, frame, whole| frames.push((id, *frame, whole)));
+    assert_eq!(frames, [(42, GpuFrameTimes::default(), false)]);
+    assert_eq!(timestamps.ring.oldest_in_flight(), None);
+}
+
 #[test]
 fn idle_pairing_preserves_recording_identity_and_coverage() {
     let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);

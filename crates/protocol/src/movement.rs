@@ -98,6 +98,9 @@ impl PlayerInputFlags {
     pub const SNEAK_RELEASED_RAW: Self = Self(1 << 62);
     pub const SNEAK_PRESSED_RAW: Self = Self(1 << 63);
     pub const SNEAK_CURRENT_RAW: Self = Self(1 << 64);
+    /// Wire ordinal 65: the player asked the server to swap the held and off-hand items.
+    pub const SWAP_OFFHAND: Self = Self(1 << 65);
+
     #[must_use]
     pub const fn bits(self) -> u128 {
         self.0
@@ -300,7 +303,8 @@ pub fn player_auth_input_with_mining_request(
             PlayerInputMode::Touch => InputMode::Touch,
             PlayerInputMode::GamePad => InputMode::GamePad,
         },
-        play_mode: ClientPlayMode::Normal,
+        // Vanilla reports the screen mode once the world is shown, on every tick after that.
+        play_mode: ClientPlayMode::Screen,
         // 1.26.40 agrees with gophertunnel here, which writes the interaction
         // model with io.Varint32 (zigzag) in packet/player_auth_input.go. The
         // protocol-1001 code sent Unknown(-1) because the generated definition
@@ -479,6 +483,7 @@ mod locomotion_flag_tests {
                 "BlockBreakingDelayEnabled",
             ),
             (PlayerInputFlags::START_USING_ITEM, "StartUsingItem"),
+            (PlayerInputFlags::SWAP_OFFHAND, "SwapOffhand"),
             (PlayerInputFlags::START_SPIN_ATTACK, "StartSpinAttack"),
             (PlayerInputFlags::STOP_SPIN_ATTACK, "StopSpinAttack"),
             (PlayerInputFlags::SNEAK_CURRENT_RAW, "SneakCurrentRaw"),

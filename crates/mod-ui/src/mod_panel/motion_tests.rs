@@ -54,11 +54,15 @@ fn sample(ui: &mut ModUi, now: f64) -> f64 {
 #[test]
 fn motion_preference_snaps_feedback_and_resumes_only_future_transitions() {
     let panel = content(true);
-    let bundle = Arc::new(PanelBundle {
-        panel: panel.clone(),
-        surfaces: Default::default(),
-        control_schemas: Default::default(),
-    });
+    let bundle = Arc::new(
+        PanelBundle {
+            panel: panel.clone(),
+            surfaces: Default::default(),
+            control_schemas: Default::default(),
+        }
+        .validated()
+        .unwrap(),
+    );
     let prepared = prepared::PreparedPanelUi::prepare(bundle).unwrap();
     let mut ui = ModUi::default();
     let owner = PanelUiOwner::Environment(0);

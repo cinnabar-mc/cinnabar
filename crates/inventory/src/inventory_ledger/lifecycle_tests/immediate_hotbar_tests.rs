@@ -94,12 +94,12 @@ fn close_before_open_reply_keeps_predicted_returns_behind_the_handshake() {
         session
             .ledger_mut()
             .apply(&InventoryEvent::Open(personal_open(2)));
-        assert!(
-            session
-                .flush_inventory_send(21, |_| Ok::<_, ()>(()))
-                .unwrap()
-        );
+        // The returns leave once the window exists, then the close the player asked for.
+        let names = flushed_packet_names(&mut session, 21);
+        assert!(names.len() > 1);
+        assert_eq!(names.last().unwrap(), "ContainerClosePacket");
         assert!(session.ledger().pending_batch().unwrap().is_none());
+        assert!(!session.ledger().personal_inventory_desired_open());
     }
 }
 

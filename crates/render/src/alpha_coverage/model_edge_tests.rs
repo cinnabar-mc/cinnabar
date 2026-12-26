@@ -83,7 +83,7 @@ fn edge_cases() -> [EdgeCase; CASE_COUNT as usize] {
 }
 
 /// Draws the production model cutout coverage for each edge case, one column per case.
-fn edge_raster(gpu: &Gpu, enhanced: bool) -> Vec<u8> {
+fn edge_raster(gpu: &Gpu) -> Vec<u8> {
     let reference = crate::material_shader::gpu_texture_ref(
         assets::TextureRef::new(0, 0).unwrap(),
         [TILE_SIDE; 2],
@@ -99,11 +99,7 @@ fn edge_raster(gpu: &Gpu, enhanced: bool) -> Vec<u8> {
     let mut bindings = Vec::new();
     for (page, view) in views.iter().enumerate() {
         bindings.push(wgpu::BindGroupEntry {
-            binding: if enhanced {
-                crate::material_shader::SAMPLED_TEXTURE_BINDINGS[page]
-            } else {
-                crate::material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[page]
-            },
+            binding: crate::material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[page],
             resource: wgpu::BindingResource::TextureView(view),
         });
     }
@@ -117,12 +113,7 @@ fn edge_raster(gpu: &Gpu, enhanced: bool) -> Vec<u8> {
         binding: EDGE_CASES_BINDING,
         resource: data.as_entire_binding(),
     });
-    let definitions: &[&str] = if enhanced {
-        &[SHADER_DEF, "ENHANCED"]
-    } else {
-        &[SHADER_DEF]
-    };
-    let mut source = crate::shader_source::standalone(include_str!("../model.wesl"), definitions);
+    let mut source = crate::shader_source::standalone(include_str!("../model.wesl"), &[SHADER_DEF]);
     source.push_str(&format!(
         r#"
 @group(0) @binding({EDGE_CASES_BINDING}) var<storage, read> edge_cases: array<vec4<u32>>;
@@ -174,25 +165,23 @@ fn single_tile_model_cutout_edges_do_not_wrap_to_the_opposite_row() {
     else {
         return;
     };
-    for enhanced in [false, true] {
-        let frame = edge_raster(&gpu, enhanced);
-        let red = |index: usize| {
-            let row = SNAPSHOT_SIDE as usize / 2;
-            let column = index * CELL_SIDE as usize + CELL_SIDE as usize / 2;
-            frame[(row * SNAPSHOT_SIDE as usize + column) * 4]
+    let frame = edge_raster(&gpu);
+    let red = |index: usize| {
+        let row = SNAPSHOT_SIDE as usize / 2;
+        let column = index * CELL_SIDE as usize + CELL_SIDE as usize / 2;
+        frame[(row * SNAPSHOT_SIDE as usize + column) * 4]
+    };
+    for (index, case) in edge_cases().iter().enumerate() {
+        let actual = match red(index) {
+            0 => Coverage::None,
+            255 => Coverage::Full,
+            _ => Coverage::Partial,
         };
-        for (index, case) in edge_cases().iter().enumerate() {
-            let actual = match red(index) {
-                0 => Coverage::None,
-                255 => Coverage::Full,
-                _ => Coverage::Partial,
-            };
-            assert_eq!(
-                actual, case.coverage,
-                "Enhanced={enhanced} v={} wrapped={}: cutout coverage must stay on the quad's own texels",
-                case.v, case.wrapped
-            );
-        }
+        assert_eq!(
+            actual, case.coverage,
+            "v={} wrapped={}: cutout coverage must stay on the quad's own texels",
+            case.v, case.wrapped
+        );
     }
 }
 

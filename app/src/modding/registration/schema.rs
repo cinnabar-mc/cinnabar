@@ -17,10 +17,29 @@ pub(in crate::modding) struct Entry {
     pub font: Option<PathBuf>,
     #[serde(default)]
     pub ui: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "mod_host::saved_grants")]
     pub grants: ModGrants,
     #[serde(default)]
     pub reload: u64,
+    /// The file has no packet callbacks, so packet consent in `grants` waits for one that does.
+    #[serde(skip)]
+    pub ordinary_only: bool,
+}
+
+impl Entry {
+    /// The consent that the current file can use.
+    pub(in crate::modding) fn applicable_grants(&self) -> ModGrants {
+        let mut grants = self.grants.clone();
+        if self.ordinary_only {
+            grants.retain_applicable(false);
+        }
+        grants
+    }
+
+    /// Whether this mod is enabled and allowed to handle packets with its current file.
+    fn handles_packets(&self) -> bool {
+        self.enabled && self.grants.packets && !self.ordinary_only
+    }
 }
 
 /// Entries retain grants while disabled; enabled entries run in list order.
@@ -46,7 +65,7 @@ struct Single {
     font: Option<PathBuf>,
     #[serde(default)]
     ui: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "mod_host::saved_grants")]
     grants: ModGrants,
 }
 
@@ -79,19 +98,17 @@ impl Registration {
                     font: old.font,
                     ui: old.ui,
                     grants: old.grants,
-                    reload: 0,
+                    ..Default::default()
                 }],
             }
         } else {
             serde_json::from_slice(bytes).map_err(|error| error.to_string())?
         };
+        // The saved consent stays whole: a session may still run the replaced file under it.
         for entry in &mut result.mods {
-            if entry.grants.has_packet_only()
+            entry.ordinary_only = entry.grants.has_packet_only()
                 && mod_host::read_source(&entry.component)
-                    .is_ok_and(|bytes| mod_host::is_frame_source(&bytes))
-            {
-                entry.grants.retain_applicable(false);
-            }
+                    .is_ok_and(|bytes| mod_host::is_frame_source(&bytes));
         }
         result.validate()?;
         Ok(result)
@@ -108,6 +125,30 @@ impl Registration {
         }
     }
 
+    /// Counts the mods that can handle packets. A saved list may hold several, and its order then
+    /// decides which one does.
+    pub(super) fn packet_mods(&self) -> usize {
+        self.mods
+            .iter()
+            .filter(|entry| entry.handles_packets())
+            .count()
+    }
+
+    /// Rejects an edit that adds a packet mod beside the `before` ones. While a mod handles packets,
+    /// drops consent that other mods' files cannot use, so a later file cannot take it up.
+    pub(super) fn keep_one_packet_mod(&mut self, before: usize) -> Result<(), String> {
+        let after = self.packet_mods();
+        if after > before.max(1) {
+            return Err("Only one packet mod can be enabled at a time.".into());
+        }
+        if after > 0 {
+            for entry in &mut self.mods {
+                entry.grants = entry.applicable_grants();
+            }
+        }
+        Ok(())
+    }
+
     /// Rejects ambiguous identities, unbounded counts and relative source paths.
     pub(super) fn validate(&self) -> Result<(), String> {
         if self.version != VERSION {
@@ -121,15 +162,6 @@ impl Registration {
         }
         if self.mods.len() > mod_api::MAX_LOADED_MODS {
             return Err("local extension limit reached".into());
-        }
-        if self
-            .mods
-            .iter()
-            .filter(|entry| entry.enabled && entry.grants.packets)
-            .count()
-            > 1
-        {
-            return Err("Only one packet mod can be enabled at a time.".into());
         }
         for (index, entry) in self.mods.iter().enumerate() {
             if !entry.component.is_absolute()

@@ -18,7 +18,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Only a launcher-owned BDS without verification keys may retry with local identity.
+// Only a server on this device may retry with local identity, once, when account services fail
+// before the login reaches it or when it lacks verification keys.
 func TestLocalBDSKeylessLoginRetry(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -173,5 +174,32 @@ func TestLocalBDSOfflineRetryRestoresAccountOnPreLoginTransfer(t *testing.T) {
 	})
 	if !errors.Is(err, stopped) || attempts != 2 || hops != 2 {
 		t.Fatalf("connect = %v; attempts = %d; transfer hops = %d", err, attempts, hops)
+	}
+}
+
+func TestJoinsUseTheAccountOfANewSignIn(t *testing.T) {
+	first := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "first"}), nil)
+	defer first.Close()
+	second := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "second"}), nil)
+	defer second.Close()
+	current := first
+	connections := newPreparedConnections("unused.invalid:19132", first, slog.New(slog.DiscardHandler))
+	defer connections.shutdown()
+	connections.currentAccount = func() *authcache.Account { return current }
+	connections.resolveTarget = onlineStub("remote.invalid:19132")
+	var used oauth2.TokenSource
+	stopped := errors.New("account inspected")
+	connections.dialTarget = func(_ context.Context, _ *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
+		used = dialer.TokenSource
+		return nil, stopped
+	}
+	for _, account := range []*authcache.Account{first, second} {
+		current = account
+		if _, err := connections.connect(t.Context(), dialerTestDownstream{protocol: minecraft.DefaultProtocol}); !errors.Is(err, stopped) {
+			t.Fatalf("connect() = %v", err)
+		}
+		if used != account {
+			t.Fatal("the join used another account than the current one")
+		}
 	}
 }

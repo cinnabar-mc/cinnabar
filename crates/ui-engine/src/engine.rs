@@ -6,8 +6,6 @@
 mod scene_policy;
 pub mod tooltip;
 
-pub(crate) mod masks;
-
 use std::{borrow::Borrow, sync::Arc};
 
 use assets::{RuntimeFontCatalog, RuntimeUiAssets};
@@ -105,7 +103,7 @@ pub struct FormEngine {
 pub enum ImageUpdate {
     /// No image readiness or dimensions changed.
     None,
-    /// Artwork or masks settled without changing layout inputs.
+    /// Artwork settled without changing layout inputs.
     Readiness,
     /// Image dimensions or source metadata changed, including during the previous paint.
     Metadata,
@@ -269,7 +267,7 @@ impl FormEngine {
     }
 
     /// Everything paints resolve textures from, as a value that changes whenever any of it does:
-    /// residency, finished decodes, original sheets, outlines and the installed atlas.
+    /// residency, finished decodes, original sheets and the installed atlas.
     pub fn texture_stamp(&self) -> TextureStamp {
         TextureStamp(self.textures.revision(&self.textures.lock()))
     }
@@ -328,7 +326,8 @@ impl FormEngine {
         self.catalog = catalog;
         self.cache = None;
         self.form_paint.forget();
-        self.form_templates = json_ui::FormTemplates::default();
+        self.form_templates =
+            crate::prepared::take_forms(&self.catalog, &self.form_context).unwrap_or_default();
         self.screens = screen_cache::ScreenCache::default();
         *self
             .dependencies
@@ -421,7 +420,6 @@ impl FormEngine {
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let dpi_scale = frame.metrics.dpi_scale.get();
         let text = frame.language;
-        let texture_metadata = self.textures.metadata_revision();
         render_with(self.art(), frame, art, |env, root| {
             let key = screen_cache::ScreenKey {
                 reference,
@@ -433,7 +431,7 @@ impl FormEngine {
                 px,
                 dpi_scale,
                 text,
-                texture_metadata,
+                texture_metadata: env.textures.metadata_revision(),
             };
             self.screens.render(key, env, self.registry)
         })
@@ -486,25 +484,35 @@ pub struct ScreenArt<'a> {
 impl ScreenArt<'_> {
     /// Whether the caller replaced this drawn control or an ancestor with native artwork.
     fn omits(&self, node: &DrawNode) -> bool {
-        self.omit_controls.iter().any(|name| {
-            node.key
-                .split('/')
-                .any(|part| part.split(['[', '~']).next() == Some(*name))
-        })
+        self.omit_controls
+            .iter()
+            .any(|name| under_control(&node.key, name))
     }
 }
+
+/// Whether the layout `key` names `control` or something inside it.
+fn under_control(key: &str, control: &str) -> bool {
+    key.split('/')
+        .any(|part| part.split(['[', '~']).next() == Some(control))
+}
+
+/// Logical px a rect rounded through GUI px may miss the content edge by.
+const EDGE_ROUNDING: f32 = 0.01;
 
 /// Turns draw nodes into retained UI nodes, opening a clip group per clip change to keep
 /// order; custom renderers draw through it.
 pub struct Canvas<'a> {
-    prepared: masks::PreparedRasters,
     edit: Option<host_edit::Target<'a>>,
+    /// The layout the edited text painted with, which its next key press steps along.
+    edit_layout: Option<Arc<ui::TextLayout>>,
     textures: Textures<'a>,
     solid_page: u16,
     art: ScreenArt<'a>,
     now: f64,
     /// The whole content area, the clip for unclipped tooltips.
     screen: [f32; 4],
+    /// The whole window in content coordinates: `screen` grown by the safe-area insets.
+    window: [f32; 4],
     layouts: &'a mut TextLayoutCache,
     font: &'a RuntimeFontCatalog,
     metrics: TextMetrics,
@@ -554,6 +562,11 @@ impl<'a> Canvas<'a> {
     /// The current clip group's bounds.
     pub fn clip(&self) -> Option<[f32; 4]> {
         self.clip.map(|(bounds, _)| bounds)
+    }
+
+    /// The id the next painted node takes; ids only grow while a frame paints.
+    pub fn next_id(&self) -> u32 {
+        *self.next
     }
 
     /// The pointer in virtual px, when the caller tracks one.
@@ -715,6 +728,44 @@ impl Canvas<'_> {
         Ok(())
     }
 
+    /// Push `visual` over the whole window, past the safe area its screen lays out in. A clipping
+    /// ancestor still cuts it, except along the content area's own edges.
+    pub fn push_over_window(&mut self, visual: UiVisual) -> Result<(), PaintError> {
+        let Some((clip, _)) = self.clip else {
+            return Ok(());
+        };
+        let (screen, window) = (self.screen, self.window);
+        // A viewport clip is absolute, so it counts from the window's corner.
+        let [left, top, right, bottom]: [f32; 4] = std::array::from_fn(|edge| {
+            let unclipped = (clip[edge] - screen[edge]).abs() < EDGE_ROUNDING;
+            let bound = if unclipped { window[edge] } else { clip[edge] };
+            bound - window[edge % 2]
+        });
+        let clip = rect(left, top, right, bottom)?;
+        self.push(visual, window)?;
+        if let Some(node) = self.nodes.pop() {
+            self.nodes.push(node.with_viewport_clip(clip));
+        }
+        Ok(())
+    }
+
+    /// Whether `node` is an image filling the content area as its screen's backdrop, which vanilla
+    /// lays out beside the safe zone, not inside it. Stretching a tiled one would resize its tiles.
+    fn is_window_backdrop(&self, node: &DrawNode, drawn: &json_ui::Animated) -> bool {
+        self.window != self.screen
+            && drawn.repeat.is_none()
+            && drawn.transform.is_none()
+            && self
+                .logical(&drawn.dest)
+                .iter()
+                .zip(self.screen)
+                .all(|(edge, screen)| (edge - screen).abs() < EDGE_ROUNDING)
+            && under_control(
+                &node.key,
+                json_ui::vanilla::Control::BgNoSafezoneScreenPanel.as_str(),
+            )
+    }
+
     /// A solid rect in the current clip group.
     pub fn solid(&mut self, bounds: [f32; 4], color: [u8; 4]) -> Result<(), PaintError> {
         let visual = UiVisual::Solid {
@@ -845,8 +896,15 @@ impl Canvas<'_> {
                 .edit
                 .filter(|edit| edit.text == node.key)
                 .map(|edit| edit.feedback);
-            let formatted = self.art.text_format.and_then(|format| format(node, &text));
-            let text = formatted.as_deref().unwrap_or(&text);
+            // A caret appended to right-to-left text would shift the line with every blink.
+            let entered = text_paint::before_caret(&text, options)
+                .filter(|entered| ui::may_be_bidirectional(entered));
+            let feedback = entered
+                .map(|entered| host_edit::Feedback::caret(entered.len()))
+                .or(feedback);
+            let text = entered.unwrap_or(&text);
+            let formatted = self.art.text_format.and_then(|format| format(node, text));
+            let text = formatted.as_deref().unwrap_or(text);
             let style = TextPaint {
                 edit: feedback,
                 color: alpha(*color),
@@ -921,6 +979,9 @@ impl Canvas<'_> {
                 return self.custom(&custom, renderers);
             }
         };
+        if self.is_window_backdrop(node, &drawn) {
+            return self.push_over_window(visual);
+        }
         self.push(visual, bounds)
     }
 }

@@ -118,12 +118,21 @@ impl ServerAtlas {
     pub fn image_work_in_flight(&self) -> bool {
         self.decodes.jobs.in_flight()
             || self.native.in_flight()
-            || self.outlines.in_flight()
             || self.fallbacks.local_reads.in_flight()
             || self
                 .pack
                 .as_ref()
                 .is_some_and(|pack| pack.reads.in_flight())
+    }
+
+    /// Whether a full worker queue refused image work this atlas asked for, so nothing finishes
+    /// until a later frame asks again.
+    #[cfg(test)]
+    pub(crate) fn image_work_refused(&self) -> bool {
+        self.decodes.jobs.refused()
+            || self.native.refused()
+            || self.fallbacks.local_reads.refused()
+            || self.pack.as_ref().is_some_and(|pack| pack.reads.refused())
     }
 }
 

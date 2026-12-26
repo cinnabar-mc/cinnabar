@@ -1,0 +1,12 @@
+[package]
+name = "cpu-cores"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

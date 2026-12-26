@@ -59,13 +59,24 @@ impl FileScan {
         resources: bool,
     ) -> Option<Self> {
         let file = syn::parse_file(source).ok()?;
+        Some(Self::of(path, &file, test_features, events, resources))
+    }
+
+    /// Like [`Self::parse`] for a source that is already parsed.
+    pub(super) fn of(
+        path: &str,
+        file: &syn::File,
+        test_features: &BTreeSet<String>,
+        events: &[String],
+        resources: bool,
+    ) -> Self {
         let test = is_rust_test(path)
             || path.split('/').any(|part| part == "benches")
             || marks_test_scope(&file.attrs, test_features);
         let mut visitor = Visitor {
             test_features,
-            events: local_names(events.iter().map(String::as_str), &file),
-            containers: local_names(GLOBAL_CONTAINERS, &file),
+            events: local_names(events.iter().map(String::as_str), file),
+            containers: local_names(GLOBAL_CONTAINERS, file),
             in_test: test,
             module_paths: ModulePaths::new(Path::new(path)),
             owner: None,
@@ -73,15 +84,15 @@ impl FileScan {
             scan: Self {
                 test,
                 lifetimes: if resources {
-                    LifetimeScan::of(&file, test_features, test)
+                    LifetimeScan::of(file, test_features, test)
                 } else {
                     LifetimeScan::default()
                 },
                 ..Self::default()
             },
         };
-        visitor.visit_file(&file);
-        Some(visitor.scan)
+        visitor.visit_file(file);
+        visitor.scan
     }
 }
 

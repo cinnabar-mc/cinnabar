@@ -66,7 +66,7 @@ func TestTargetWaitsForTheStartAndHonoursContext(t *testing.T) {
 		target, _, _ := local.ConnectionTarget(context.Background())
 		got <- target.Address
 	}()
-	if _, err := local.SetLocal(running(ConnectionTarget{Address: "127.0.0.1:1", Transport: TransportRakNet})); err != nil {
+	if _, err := local.SetLocal(running(ConnectionTarget{Address: "127.0.0.1:1", Transport: TransportNetherNetHTTP})); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -82,7 +82,7 @@ func TestTargetWaitsForTheStartAndHonoursContext(t *testing.T) {
 // Opening supersedes other routes once per world: a start, not its own progress to running.
 func TestOpeningIsReportedOncePerWorld(t *testing.T) {
 	local := NewLocal()
-	target := ConnectionTarget{Address: "127.0.0.1:1", Transport: TransportRakNet}
+	target := ConnectionTarget{Address: "127.0.0.1:1", Transport: TransportNetherNetHTTP}
 	for _, step := range []struct {
 		status Status
 		opened bool
@@ -112,7 +112,7 @@ func TestReportsThatCannotBeRoutedAreRejected(t *testing.T) {
 		{State: "paused", World: home},
 		{State: StateStarting},
 		{State: StateRunning, World: home},
-		running(ConnectionTarget{Transport: TransportRakNet}),
+		running(ConnectionTarget{Transport: TransportNetherNetHTTP}),
 		running(ConnectionTarget{Address: "127.0.0.1:1", Transport: "quic"}),
 	} {
 		if _, err := local.SetLocal(status); !errors.Is(err, ErrInvalid) {

@@ -1,4 +1,4 @@
-//! Authored material decoding and mip filtering for the optional Enhanced texture arrays.
+//! Authored material decoding and mip filtering for the optional PBR texture arrays.
 
 use std::{
     collections::BTreeMap,

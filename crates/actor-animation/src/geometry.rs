@@ -54,7 +54,6 @@ pub(super) fn resolve_binding(
         actor_left: MAX_MOLANG_OPS_PER_ACTOR_TICK,
         world_left: &mut world_left,
         work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-        transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
         used: 0,
         stack: OperandStack::lease(),
         static_draw: None,
@@ -92,6 +91,7 @@ pub(super) fn resolve_binding(
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
         camera_read: None,
@@ -126,10 +126,10 @@ pub(super) fn resolve_binding(
     let controllers = plan.controllers.to_vec();
     let mut motion = MotionState::spawn(actor.body_yaw(), actor.head_yaw());
     motion.horse = super::horse::AnimationState::new(random_seed);
-    let samples_camera_poses = plan.camera;
+    let may_sample_camera = plan.camera;
     let samples_swing_poses = plan.swing;
     // Live camera, swing and authored motion inputs need retained tick endpoints.
-    let motion_sampling = (samples_camera_poses
+    let motion_sampling = (may_sample_camera
         || samples_swing_poses
         || render_frame::sampling::needs_motion_sampling(assets, rig_binding)
         || actor.is_creeper()
@@ -153,7 +153,10 @@ pub(super) fn resolve_binding(
         may_use_occlusion_bypass_material: plan.occlusion_bypass,
         scale: None,
         held_item_scale: None,
-        layer_skeletons: plan.skeletons.iter().cloned().collect(),
+        layer_models: rest_pivots::LayerModels {
+            skeletons: plan.skeletons.iter().cloned().collect(),
+            rest_pivots: Arc::clone(&plan.rest_pivots),
+        },
         controllers,
         server_animations: Vec::new(),
         previous: current.clone(),
@@ -184,8 +187,7 @@ pub(super) fn resolve_binding(
             attack_time: 0.0,
             arm_height: 0.0,
         }; 2],
-        skin: None,
-        skin_layers: Vec::new(),
+        skin: Default::default(),
         variables,
         replay: None,
         complete_spear_variables: super::spear::needs_completion(
@@ -194,12 +196,12 @@ pub(super) fn resolve_binding(
             actor.entity_fact().native_class,
         ),
         samples_render_frames: plan.frames,
-        samples_camera_poses,
+        may_sample_camera,
         presentation_expressions: plan.presentation,
         samples_swing_poses,
         motion_sampling,
         render_frame: None,
-        clip_clocks: BTreeMap::new(),
+        clips: Default::default(),
         initialized: false,
         culled: false,
         java: super::java::JavaMotionState::spawn(actor.body_yaw()),
@@ -271,6 +273,14 @@ pub(super) fn resolve_bones(
     assets: &RuntimeEntityAssets,
     geometry_index: usize,
 ) -> Option<(Vec<RuntimeBone>, Vec<Box<str>>)> {
+    skeleton(&merged_bones(assets, geometry_index)?)
+}
+
+/// Bone defaults of a geometry and its ancestors, in skeleton order.
+pub(super) fn merged_bones(
+    assets: &RuntimeEntityAssets,
+    geometry_index: usize,
+) -> Option<Vec<EntityGeometryBone>> {
     let parents = assets.geometry_parents();
     let mut chain = Vec::new();
     let mut current = geometry_index;
@@ -307,7 +317,7 @@ pub(super) fn resolve_bones(
             }
         }
     }
-    skeleton(&merged)
+    Some(merged)
 }
 
 /// Position of bone `name` in the skeleton [`resolve_bones`] builds for `geometry`: ancestors'
@@ -554,8 +564,9 @@ fn reselect_geometry_with_checkpoint(
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
-        bones: &state.bones,
-        bone_names: &state.bone_names,
+        rest_pivots: Some(&state.layer_models.rest_pivots),
+        bones: state.posed_bones(),
+        bone_names: state.posed_bone_names(),
         camera_read: None,
     };
     let replay = match mode {
@@ -594,10 +605,10 @@ fn reselect_geometry_with_checkpoint(
     let checkpoint =
         matches!(mode, GeometrySelectionMode::Preview).then(|| GeometryCheckpoint::capture(state));
     state.rig = EntityRigId(rig_id);
-    state.samples_camera_poses = plan.camera;
+    state.may_sample_camera = plan.camera;
     state.presentation_expressions = plan.presentation;
     state.samples_swing_poses = plan.swing;
-    state.motion_sampling = (state.samples_camera_poses
+    state.motion_sampling = (state.may_sample_camera
         || state.samples_swing_poses
         || render_frame::sampling::needs_motion_sampling(assets, state.rig_binding)
         || actor.is_creeper()
@@ -618,6 +629,7 @@ fn reselect_geometry_with_checkpoint(
     state.bone_names = bone_names;
     state.channel_bindings = Arc::clone(&plan.channels);
     state.attachment_bindings = Arc::clone(&plan.attachments);
+    state.layer_models.rest_pivots = Arc::clone(&plan.rest_pivots);
     state.controllers = controllers;
     state.head_rotation = HeadRotation::rest(actor, &state.bones, &state.bone_names);
     state.reset_to_skeleton(pose);

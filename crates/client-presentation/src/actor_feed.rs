@@ -52,6 +52,7 @@ pub fn build_local_player_feed(
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         main_hand_metadata: 0,
@@ -131,6 +132,26 @@ pub fn prepare_local_player_feed(
             })
             .filter(|stack| !stack.is_empty())
             .count() as u8;
+        let ledger = player.inventory.ledger();
+        let network_id = |target| {
+            ledger
+                .target_stack(target)
+                .map_or(0, |stack| stack.network_id)
+        };
+        let own_slot = |slot| {
+            ledger
+                .displayed_stack(slot)
+                .map_or(0, |stack| stack.network_id)
+        };
+        feed.slot_network_ids = client_world::LocalSlotIds {
+            armor: std::array::from_fn(|slot| {
+                network_id(inventory::inventory_ledger::InventoryTarget::Armor(
+                    slot as u8,
+                ))
+            }),
+            hotbar: std::array::from_fn(|slot| own_slot(slot as u8)),
+            inventory: std::array::from_fn(|slot| own_slot(slot as u8 + 9)),
+        };
         feed.held_network_ids = [
             equipment
                 .main

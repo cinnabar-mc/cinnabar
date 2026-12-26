@@ -2,14 +2,13 @@
 #[cfg(test)]
 use protocol_ids::{HASHED_AIR_NETWORK_ID, SEQUENTIAL_AIR_NETWORK_ID};
 
-use crate::ingestion::MAX_ADMITTED_WORLD_EVENTS;
 use crate::{
     ActorArmorSnapshot, ActorEquipmentSnapshot, ActorSnapshot, LocalPlayerFeed, PlayerProfile,
-    RemoteActionSnapshot, RemoteActionStats, ResolvedServerPosition, actor_store::ActorStore,
-    server_position::resolve_server_position,
+    ResolvedServerPosition, actor_store::ActorStore, server_position::resolve_server_position,
 };
 use actor_animation::{ActorAnimationStats, ActorRigSnapshot};
 use assets::{NetworkIdMode, ResolvedBiomeTints, RuntimeAssets, RuntimeEntityAssets};
+use protocol::WORLD_EVENT_CAPACITY;
 use protocol::{
     ActorAttribute, ActorEvent, ActorHandedness, AudioEvent, BiomeDefinitionEvent, BlockCrackEvent,
     ChangeDimensionEvent, CustomBlocks, DaylightCycleUpdateEvent, DimensionHeightDiagnostic,
@@ -39,6 +38,7 @@ mod access;
 pub use access::BlockPaletteIdentity;
 mod actor_lives;
 mod actor_movement;
+mod actor_use;
 mod actors;
 mod biomes;
 mod block_events;
@@ -65,6 +65,8 @@ mod pickup_tests;
 #[cfg(test)]
 mod primitive_shape_tests;
 mod queues;
+pub use queues::CommitSlots;
+use queues::QueuedControl;
 #[cfg(test)]
 mod server_fog_tests;
 #[cfg(test)]
@@ -78,6 +80,7 @@ mod tests;
 #[cfg(test)]
 mod world_spawn_tests;
 pub use actor_lives::{ActorLife, MAX_ACTOR_LIVES};
+pub use actor_use::{ActorUseDecision, ActorUseOutcome};
 pub use biomes::BiomeCommitReport;
 pub use block_events::BlockEventCue;
 pub use combat::{ActorCombatEvidence, ActorCombatKind};
@@ -100,11 +103,10 @@ pub(crate) fn allocate_actor_session_id() -> u64 {
         })
         .expect("actor session identity space exhausted")
 }
-/// A local spawn can publish item use, movement attributes and a local death.
-pub const COMMITTED_CONTROL_CAPACITY: usize = 3 * MAX_ADMITTED_WORLD_EVENTS;
-pub const COMMITTED_UI_CAPACITY: usize = MAX_ADMITTED_WORLD_EVENTS;
-pub const COMMITTED_AUDIO_CAPACITY: usize = MAX_ADMITTED_WORLD_EVENTS;
-pub const COMMITTED_CAMERA_CAPACITY: usize = MAX_ADMITTED_WORLD_EVENTS;
+pub const COMMITTED_CONTROL_CAPACITY: usize = WORLD_EVENT_CAPACITY;
+pub const COMMITTED_UI_CAPACITY: usize = WORLD_EVENT_CAPACITY;
+pub const COMMITTED_AUDIO_CAPACITY: usize = WORLD_EVENT_CAPACITY;
+pub const COMMITTED_CAMERA_CAPACITY: usize = WORLD_EVENT_CAPACITY;
 pub const COMMITTED_PARTICLE_CAPACITY: usize = 512;
 
 /// Block network ids, names and remaps for the session's palette.
@@ -161,11 +163,12 @@ struct LocalActor {
     latest_movement_correction_tick: Option<u64>,
     /// Logical life state starts unknown and survives synthetic actor replacement.
     local_player_dead: Option<bool>,
+    server_offer: actor_use::ServerOffer,
 }
 
 /// Committed events waiting for their consumers.
 struct CommittedQueues {
-    committed_controls: VecDeque<CommittedControlEvent>,
+    committed_controls: VecDeque<QueuedControl>,
     committed_ui: VecDeque<CommittedUiEvent>,
     committed_audio: VecDeque<CommittedAudioEvent>,
     committed_camera: VecDeque<CommittedCameraEvent>,
@@ -184,7 +187,6 @@ pub struct WorldAuthority {
     block_events: block_events::BlockEvents,
     map_images: map_data::MapImages,
     pending_sign_edit: Option<SignEditRequest>,
-    audio_nondefault_camera_observed: bool,
     blocks: BlockIdentities,
     runtime_assets: Arc<RuntimeAssets>,
     decode_diagnostics: Arc<crate::ingestion::DecodeDiagnostics>,
@@ -192,6 +194,7 @@ pub struct WorldAuthority {
     current_dimension: i32,
     /// The level's default spawn, which compasses point at.
     world_spawn: [i32; 3],
+    base_game_version: Option<[u16; 3]>, // absent for any version
     server: ServerRules,
     dimensions: DimensionRanges,
     form_dimension_epoch: u64,
@@ -267,7 +270,6 @@ impl WorldAuthority {
             block_events: block_events::BlockEvents::default(),
             map_images: map_data::MapImages::default(),
             pending_sign_edit: None,
-            audio_nondefault_camera_observed: false,
             blocks: BlockIdentities {
                 network_id_mode,
                 air_block_id,
@@ -286,6 +288,7 @@ impl WorldAuthority {
             },
             current_dimension: bootstrap.dimension,
             world_spawn: bootstrap.world_spawn_position,
+            base_game_version: None,
             server: ServerRules {
                 server_fog: Arc::from([]),
                 server_policy: ServerPolicy::default(),
@@ -309,6 +312,7 @@ impl WorldAuthority {
                 published_local_actor_revision: 0,
                 latest_movement_correction_tick: None,
                 local_player_dead: None,
+                server_offer: Default::default(),
             },
             resolved_server_position,
             actor_session_id,

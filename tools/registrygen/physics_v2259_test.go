@@ -6,13 +6,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"github.com/hashimthearab/rust-mcbe/tools/registrygen/internal/targetpin"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hashimthearab/rust-mcbe/tools/registrygen/internal/targetpin"
 )
 
 func loadV2259PhysicsInputs(t *testing.T) ([]byte, []Record) {
@@ -416,19 +417,6 @@ func TestProjectV2259PhysicsRecordsAppliesSharedFactsAtNewIdentifiers(t *testing
 	if got := binary.LittleEndian.Uint32(first[12:16]); got != uint32(v2259BlockStateCount) {
 		t.Fatalf("stamped count = %d, want %d", got, v2259BlockStateCount)
 	}
-
-	// The shared encoder keeps stamping the legacy protocol unchanged so the
-	// protocol-1001 generation path stays byte-reproducible.
-	legacy, err := encodePhysicsRegistry([]byte("breg"), []PhysicsRecord{{
-		SequentialID: 0, NetworkHash: 1, FrictionQ1E8: 60_000_000,
-		HorizontalSpeedQ1E8: defaultSpeedQ1E8, VerticalSpeedQ1E8: defaultSpeedQ1E8, Flags: physicsFlagPassable,
-	}}, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := binary.LittleEndian.Uint32(legacy[8:12]); got != registryProtocol {
-		t.Fatalf("legacy encoder protocol = %d, want %d", got, registryProtocol)
-	}
 }
 
 func TestWriteV2259PhysicsProjectionRejectsWrongProtocolAndMutatedInput(t *testing.T) {
@@ -459,9 +447,6 @@ func TestWriteV2259PhysicsProjectionRejectsWrongProtocolAndMutatedInput(t *testi
 	}
 }
 
-// syntheticV2259PhysicsCorpus builds a full-size v2259 identity space whose
-// non-reserved records carry the complete reviewed override families plus
-// minecraft:stone padding, so production coverage semantics hold end to end.
 // TestV2259PhysicsUsesSharedCollision checks every retained state, including connection variants and new blocks.
 func TestV2259PhysicsUsesSharedCollision(t *testing.T) {
 	_, records := loadV2259PhysicsInputs(t)
@@ -535,46 +520,5 @@ func TestV2259PhysicsManifestCrossCheckRejectsDrift(t *testing.T) {
 	}
 	if err := crossCheckV2259PhysicsManifest(rebound); err == nil || !strings.Contains(err.Error(), "BREG") {
 		t.Fatalf("drifted BREG binding rejection = %v", err)
-	}
-}
-
-func TestV2259PhysicsManifestFollowsTargetBlockPin(t *testing.T) {
-	payload, err := os.ReadFile(filepath.Join("..", "..", "assets", "block-projection-v2259.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var manifest v2259BlockProjectionManifest
-	if err := json.Unmarshal(payload, &manifest); err != nil {
-		t.Fatal(err)
-	}
-	original := manifest.Output.SHA256
-	changed := strings.Repeat("a", 64)
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "assets"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	target, err := json.Marshal(map[string]any{"hashes": map[string]string{"block_registry": changed}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "assets", "bedrock-target.json"), target, 0644); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(dir)
-	manifest.Output.SHA256 = changed
-	rebound, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := crossCheckV2259PhysicsManifest(rebound); err != nil {
-		t.Fatalf("rejected current target block binding: %v", err)
-	}
-	manifest.Output.SHA256 = original
-	stale, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := crossCheckV2259PhysicsManifest(stale); err == nil {
-		t.Fatal("accepted stale target block binding")
 	}
 }

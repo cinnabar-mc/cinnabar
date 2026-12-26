@@ -16,7 +16,8 @@ Catch chance and top support are independent effective block properties.
 Destroy chance does not select flame attachments. Upper slabs and upper stairs
 provide top support; double slabs support every face. Leaves reject top support.
 Soul sand retains top support despite its lowered model. The current cube
-fallback and incomplete flammability admission remain provisional in `plan.md`.
+fallback and incomplete flammability admission remain provisional in
+[the world ledger](../evidence/gates/world.toml).
 
 Up binds `fire_0`; Down binds `fire_1`. Soul fire uses the corresponding
 `soul_fire_0` and `soul_fire_1` with the same topology. Each binding retains
@@ -84,7 +85,7 @@ Ambient crackle audio and soul-fire smoke remain separate work.
 The carrier quantizes coordinates to `1/256`, so height 1.4 becomes
 `358/256`. This precision difference, complete support/flammability admission,
 the final material permutation and a target-version live comparison remain
-open gates in `plan.md`. The installed Vanilla app is 1.26.51.01; its accepted
+open gates. The installed Vanilla app is 1.26.51.01; its accepted
 live comparison does not close exact-version parity. Camera and actor flames
 have separate contracts: [camera fire](camera-fire.md) and
 [HUD paper doll](hud-paper-doll.md).

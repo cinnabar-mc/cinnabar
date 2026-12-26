@@ -111,7 +111,7 @@ impl Canvas<'_> {
         width: f32,
         color: Rgba,
     ) -> Result<(), PaintError> {
-        if let Some((_, clip)) = self.clip {
+        if let Some((_, clip)) = self.area.clip {
             bounds = [
                 bounds[0].max(clip[0]),
                 bounds[1].max(clip[1]),
@@ -124,13 +124,13 @@ impl Canvas<'_> {
         }
         let id = UiNodeId::new(*self.next);
         self.nodes.push(
-            UiNode::new(id, self.clip.map(|(id, _)| id), self.local(bounds)?)
+            UiNode::new(id, self.area.clip.map(|(id, _)| id), self.local(bounds)?)
                 .with_clip_children(true),
         );
         *self.next = self.next.saturating_add(1);
-        let previous = self.clip.replace((id, bounds));
+        let previous = self.area.clip.replace((id, bounds));
         let result = self.place_text(layout, at, width + 1.0, color, false);
-        self.clip = previous;
+        self.area.clip = previous;
         result.map(|_| ())
     }
 }

@@ -333,6 +333,21 @@ pub fn overlay_block_icon(
         .map(|model| model.raster())
 }
 
+/// The inventory thumbnail of `world`'s state `visual` with its current textures, as the icon
+/// carrier baked it; `None` when it has no drawable geometry or needs a biome tint.
+#[must_use]
+pub fn world_block_icon(
+    world: &assets::RuntimeAssets,
+    visual: assets::BlockVisualId,
+) -> Option<IconSprite> {
+    let kind = assets::pinned_block_identity(visual.0)
+        .map(|(name, _)| assets::facts::block_render_fact(name).kind)
+        .unwrap_or_default();
+    model::Model::read(world, visual, kind)
+        .ok()
+        .map(|model| model.raster())
+}
+
 /// Draws a carried cube from six overlay-local materials without changing its world binding.
 #[must_use]
 pub fn overlay_cube_icon(

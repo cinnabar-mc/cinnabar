@@ -46,8 +46,8 @@ allowed_dependencies = []
 [[markers]]
 literal = "CINNABAR_READY"
 kind = "parsed"
-producer = "app/src/acceptance/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
+producer = "app/src/markers.rs"
+consumer = "scripts/Markers.ps1"
 "#,
     );
     policy
@@ -71,11 +71,11 @@ fn rejects_each_structural_policy_violation_with_sorted_diagnostics() {
         "pub use hidden::*;\npub fn exposed_for_test() {}\npub fn for_test() {}\nuse crate::*;\ninclude!(\"fragment.rs\");\ninclude!(concat!(env!(\"OUT_DIR\"), \"/generated.rs\"));\n",
     );
     write(
-        &root.join("app/src/acceptance/markers.rs"),
+        &root.join("app/src/markers.rs"),
         "const A: &str = \"CINNABAR_READY\";\nconst B: &str = \"CINNABAR_READY\";\n",
     );
     write(
-        &root.join("scripts/acceptance/Markers.ps1"),
+        &root.join("scripts/Markers.ps1"),
         "$marker = 'CINNABAR_READY'\n",
     );
     write(&root.join("app/captured.png"), "not really an image");
@@ -183,11 +183,11 @@ fn resolves_inherited_workspace_dependencies_before_enforcing_edges() {
     );
     write(&root.join("crates/alpha/src/lib.rs"), "pub fn api() {}\n");
     write(
-        &root.join("app/src/acceptance/markers.rs"),
+        &root.join("app/src/markers.rs"),
         "const A: &str = \"CINNABAR_READY\";\n",
     );
     write(
-        &root.join("scripts/acceptance/Markers.ps1"),
+        &root.join("scripts/Markers.ps1"),
         "$marker = 'CINNABAR_READY'\n",
     );
     write(
@@ -227,11 +227,11 @@ fn permits_declared_vendor_and_log_only_markers() {
     );
     write(&root.join("crates/alpha/src/lib.rs"), "pub fn api() {}\n");
     write(
-        &root.join("app/src/acceptance/markers.rs"),
+        &root.join("app/src/markers.rs"),
         "const A: &str = \"CINNABAR_READY\";\n",
     );
     write(
-        &root.join("scripts/acceptance/Markers.ps1"),
+        &root.join("scripts/Markers.ps1"),
         "$marker = 'CINNABAR_READY'\n",
     );
 
@@ -265,11 +265,11 @@ fn grandfathered_line_baseline_allows_only_the_recorded_size() {
         &"// line\n".repeat(8),
     );
     write(
-        &root.join("app/src/acceptance/markers.rs"),
+        &root.join("app/src/markers.rs"),
         "const A: &str = \"CINNABAR_READY\";\n",
     );
     write(
-        &root.join("scripts/acceptance/Markers.ps1"),
+        &root.join("scripts/Markers.ps1"),
         "$marker = 'CINNABAR_READY'\n",
     );
     write(

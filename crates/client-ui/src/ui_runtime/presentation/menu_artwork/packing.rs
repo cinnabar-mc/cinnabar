@@ -46,6 +46,11 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
                 .as_ref()
                 .map(|logo| (MOD_MENU_TITLE_KEY.to_owned(), logo.as_ref(), false)),
         )
+        .chain(
+            set.layers
+                .iter()
+                .map(|layer| (layer.key.clone(), &layer.art, true)),
+        )
         .chain(rest)
         .collect();
     let page_bytes = side as usize * side as usize * 4;

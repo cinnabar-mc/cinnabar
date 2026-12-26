@@ -18,15 +18,15 @@ use assets::{Material, ModelQuad, ModelTemplate};
 use meshing::{PackedLiquidQuad, PackedModelDrawRef, PackedModelRef, PackedQuad};
 
 /// Job flag: the slot after the face holds a grass-side overlay face.
-pub(crate) const JOB_OVERLAY_FACE: u32 = 1 << 16;
+pub(crate) const JOB_OVERLAY_FACE: u32 = 1 << 20;
 /// Job flag: the last slot holds the back of a two-sided face.
-pub(crate) const JOB_REVERSE_FACE: u32 = 1 << 17;
+pub(crate) const JOB_REVERSE_FACE: u32 = 1 << 21;
 /// Job flag: the job's only slot holds the back of a two-sided face, as its own job because
 /// it faces the other way and so belongs to the opposite facing group.
-pub(crate) const JOB_BACK_ONLY: u32 = 1 << 18;
-/// Model jobs store the template quad index below the face flags.
+pub(crate) const JOB_BACK_ONLY: u32 = 1 << 22;
+/// Model jobs store the whole packed draw word below the face flags.
 pub(crate) const JOB_MODEL_QUAD_MASK: u32 = JOB_OVERLAY_FACE - 1;
-const _: () = assert!(assets::MAX_MODEL_TEMPLATE_QUADS <= JOB_MODEL_QUAD_MASK as usize + 1);
+const _: () = assert!(meshing::surface::DRAW_WORD_MASK <= JOB_MODEL_QUAD_MASK);
 
 /// Iris geometry categories, in the order a section's faces are stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

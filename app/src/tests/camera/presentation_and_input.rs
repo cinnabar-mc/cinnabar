@@ -36,69 +36,8 @@ fn local_avatar_publishes_only_frozen_visibility_without_owning_the_render_arena
 
     let local_player_source = include_str!("../../local_player.rs");
     let network_source = include_str!("../../runtime/network.rs");
-    assert!(!local_player_source.contains("ActorRenderSource"));
     assert!(!local_player_source.contains("MAX_RENDERED_PLAYERS"));
     assert!(!network_source.contains("reconcile_sources"));
-}
-
-#[test]
-fn actor_culling_precedes_the_remote_cap_and_preserves_visible_high_id_and_local_avatar() {
-    let mut presentation = LocalAvatarPresentation::default();
-    presentation.begin_session(SessionGeneration::new(7), 91);
-    let mut local_frame = LocalPlayerFrameCarrier::default();
-    let mut sample = frozen_local_player_sample();
-    sample.eye = Vec3::new(0.0, 65.62, 0.0);
-    sample.feet = Vec3::new(0.0, 64.0, 0.0);
-    sample.rotation = Quat::IDENTITY;
-    sample.pose = perspective_pose(sample.eye, sample.rotation, sample.perspective);
-    local_frame.publish(sample).unwrap();
-    let mut local_visibility = LocalAvatarVisibilityCarrier::default();
-    presentation.publish_visibility(local_frame.snapshot().unwrap(), &mut local_visibility);
-
-    let source = |runtime_id: u64, position: [f32; 3]| ActorRenderSource {
-        runtime_id,
-        unique_id: i64::try_from(runtime_id).unwrap(),
-        spawn_revision: std::num::NonZeroU64::MIN,
-        movement_revision: 1,
-        previous_position: position,
-        previous_pitch_degrees: 0.0,
-        previous_yaw_degrees: 0.0,
-        previous_head_yaw_degrees: 0.0,
-        position,
-        pitch_degrees: 0.0,
-        yaw_degrees: 0.0,
-        head_yaw_degrees: 0.0,
-        teleported: false,
-        skin: None,
-    };
-    let mut remote_sources = (1..=u64::try_from(MAX_RENDERED_PLAYERS + 1).unwrap())
-        .map(|runtime_id| source(runtime_id, [500.0, 64.0, 0.0]))
-        .collect::<Vec<_>>();
-    remote_sources.push(source(999, [1.0, 64.0, 0.0]));
-    let cull_view = ActorCullView {
-        clip_from_world: Mat4::from_translation(Vec3::new(0.0, -64.0, 0.0)),
-        camera_position: Vec3::new(0.0, 65.0, 0.0),
-        max_distance: 192.0,
-    };
-    let mut scene = ActorRenderScene::default();
-
-    let frame = update_actor_render_scene(
-        &mut scene,
-        1.0,
-        Some(cull_view),
-        remote_sources,
-        local_visibility.snapshot(),
-    );
-
-    assert_eq!(
-        frame
-            .instances
-            .iter()
-            .map(|actor| actor.runtime_id)
-            .collect::<Vec<_>>(),
-        vec![999, 91],
-        "the actor render arena must cull and cap remote actors before consuming the frozen local carrier",
-    );
 }
 
 #[test]

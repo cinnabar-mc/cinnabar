@@ -10,6 +10,10 @@ pub(super) fn ignored_directory(relative: &str) -> bool {
         .any(|part| matches!(part, ".git" | ".local" | ".worktrees" | "build" | "target"))
 }
 
+pub(super) fn is_rust(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "rs")
+}
+
 pub(super) fn is_vendored(relative: &str, policy: &Policy) -> bool {
     policy
         .vendored

@@ -274,11 +274,6 @@ fn tall_columns_split_at_the_dispatch_limit_and_keep_their_queue_place() {
     assert_encoded_positions(&first, &column_positions(0..8, 0..height));
     stream.record_sub_chunk_request_transport_pending(&first);
     assert_eq!(stream.pending_request_count(), 8);
-    let waiting = stream.requests.queue.evidence(None, &BTreeSet::new());
-    assert!(
-        !waiting.next_is_transport_retry,
-        "columns past the limit were never handed to transport"
-    );
 
     let second = stream.prepare_sub_chunk_request([0; 3], 16).unwrap();
     assert_encoded_positions(&second, &column_positions(8..16, 0..height));
@@ -837,11 +832,7 @@ fn disjoint_local_teleport_accepts_destination_chunks_before_publisher_update() 
     assert!(!stream.tracked_columns().contains(&source));
     assert!(stream.requests.deadlines.is_empty());
     assert_eq!(stream.outstanding_sub_chunk_count(), 0);
-    let armed = stream.publication_snapshot(destination);
-    assert!(armed.local_reset_armed);
-    assert_eq!(armed.local_resets_armed, 1);
-    assert_eq!(armed.local_resets_consumed, 0);
-    assert_eq!(armed.publisher_center, Some([1_040, 70, 1_040]));
+    assert!(stream.publisher.provisional_rebase);
 
     let inactive_before = stream.stats().normalization_reasons.inactive_level_chunks;
     stream
@@ -879,47 +870,11 @@ fn disjoint_local_teleport_accepts_destination_chunks_before_publisher_update() 
     assert!(stream.publisher.required_columns.contains(&destination));
     assert_eq!(stream.publisher.epoch, 2);
     assert_eq!(stream.committed_view_cohort().unwrap().center, [65, 65]);
-    let consumed = stream.publication_snapshot(destination);
-    assert!(!consumed.local_reset_armed);
-    assert_eq!(consumed.local_resets_armed, 1);
-    assert_eq!(consumed.local_resets_consumed, 1);
-    assert!(consumed.player_column_required);
+    assert!(!stream.publisher.provisional_rebase);
 
     stream.poll([1_040.5, 70.0, 1_040.5], 0);
     let request = stream.pop_next_request().unwrap();
     assert_eq!(request.chunk, destination);
-    assert_eq!(
-        stream
-            .publication_snapshot(destination)
-            .local_reset_dispatch_total,
-        0,
-        "selection alone is not successful-send evidence",
-    );
-    record_request_transport(&mut stream, &request);
-    let dispatched = stream.publication_snapshot(destination);
-    assert_eq!(dispatched.local_reset_dispatch_count, 1);
-    assert_eq!(dispatched.local_reset_dispatch_total, 1);
-    assert!(!dispatched.local_reset_dispatch_trace_overflowed);
-    assert_eq!(
-        dispatched.local_reset_dispatch_classes[0],
-        Some(RequestClass::PlayerInitial)
-    );
-
-    stream
-        .submit(
-            7,
-            WorldEvent::ChangeDimension(ChangeDimensionEvent {
-                dimension: 1,
-                position: [8.0, 80.0, 9.0],
-                ..Default::default()
-            }),
-        )
-        .unwrap();
-    let changed_dimension = stream.publication_snapshot(ChunkKey::new(1, 0, 0));
-    assert_eq!(changed_dimension.local_resets_armed, 0);
-    assert_eq!(changed_dimension.local_resets_consumed, 0);
-    assert_eq!(changed_dimension.local_reset_dispatch_count, 0);
-    assert_eq!(changed_dimension.local_reset_dispatch_total, 0);
 }
 
 #[test]
@@ -1010,24 +965,21 @@ fn publication_distinguishes_ready_from_transport_pending_requests() {
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
 
-    let ready = stream.publication_snapshot(chunk).stages;
-    assert_eq!(ready.requests_constructed, 1);
-    assert_eq!(ready.requests_ready, 1);
-    assert_eq!(ready.requests_transport_pending, 0);
-    assert_eq!(ready.requests_sent, 0);
+    assert_eq!(stream.stats.publication_stages.requests_constructed, 1);
+    assert_eq!(stream.pending_request_count(), 1);
+    assert_eq!(stream.requests.transport.len(), 0);
+    assert_eq!(stream.stats.publication_stages.requests_sent, 0);
 
     let request = stream.pop_next_request().unwrap();
     let receipt = record_request_transport(&mut stream, &request);
-    let pending = stream.publication_snapshot(chunk).stages;
-    assert_eq!(pending.requests_constructed, 1);
-    assert_eq!(pending.requests_ready, 0);
-    assert_eq!(pending.requests_transport_pending, 1);
-    assert_eq!(pending.requests_sent, 0);
+    assert_eq!(stream.stats.publication_stages.requests_constructed, 1);
+    assert_eq!(stream.pending_request_count(), 0);
+    assert_eq!(stream.requests.transport.len(), 1);
+    assert_eq!(stream.stats.publication_stages.requests_sent, 0);
 
     stream.acknowledge_sub_chunk_request_sent(&receipt, Instant::now());
-    let sent = stream.publication_snapshot(chunk).stages;
-    assert_eq!(sent.requests_constructed, 1);
-    assert_eq!(sent.requests_ready, 0);
-    assert_eq!(sent.requests_transport_pending, 0);
-    assert_eq!(sent.requests_sent, 1);
+    assert_eq!(stream.stats.publication_stages.requests_constructed, 1);
+    assert_eq!(stream.pending_request_count(), 0);
+    assert_eq!(stream.requests.transport.len(), 0);
+    assert_eq!(stream.stats.publication_stages.requests_sent, 1);
 }

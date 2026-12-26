@@ -47,13 +47,3 @@ pub trait ParticleAudioObservation {
     /// Drains the audio copy of level effects.
     fn take_level_audio(&mut self) -> Vec<(i32, [f32; 3], i32)>;
 }
-
-/// The current local session generation, sampled without retaining its owner.
-#[derive(Clone, Copy)]
-pub struct SessionObservation(pub u64);
-impl SessionObservation {
-    /// Returns the session generation supplied for this system invocation.
-    pub const fn session_generation(self) -> u64 {
-        self.0
-    }
-}

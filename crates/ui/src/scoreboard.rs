@@ -373,6 +373,16 @@ impl ScoreboardStore {
             .map(|score| score.score)
     }
 
+    /// Whether a displayed objective already holds `entry`'s score for the same owner.
+    pub fn displays(&self, entry: &ScoreEntry) -> bool {
+        let objective = (self.slots.values())
+            .find(|name| **name == entry.objective_name)
+            .and_then(|name| self.objectives.get(name))
+            .filter(|objective| !matches!(objective.sort_order, ScoreSortOrder::Unsupported(_)));
+        let held = objective.and_then(|objective| objective.scores.get(&entry.scoreboard_id));
+        held.is_some_and(|held| held.score == entry.score && held.owner == entry.owner)
+    }
+
     pub fn projection(&self, slot: DisplaySlot) -> Option<ScoreboardProjection> {
         self.projection_bounded(slot, MAX_SCORES, |_| true)
     }

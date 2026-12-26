@@ -259,10 +259,11 @@ fn caret_stops_follow_source_bytes_and_pens_instead_of_ink_widths() {
         let text = "界§c界\u{200b}";
         let drawn = layout(&mut cache, &font, text, scale, 4096);
         let unit = (64.0 * scale) as i32;
-        assert_eq!(drawn.first_line_caret_x_64(0), unit);
-        assert_eq!(drawn.first_line_caret_x_64("界".len()), 3 * unit);
-        assert_eq!(drawn.first_line_caret_x_64("界§c".len()), 3 * unit);
-        assert_eq!(drawn.first_line_caret_x_64(text.len()), 5 * unit);
+        let carets = drawn.carets(text);
+        assert_eq!(carets.stop(0).x_64, unit);
+        assert_eq!(carets.stop("界".len()).x_64, 3 * unit);
+        assert_eq!(carets.stop("界§c".len()).x_64, 3 * unit);
+        assert_eq!(carets.stop(text.len()).x_64, 5 * unit);
         assert_eq!(drawn.glyphs()[1].bounds_64[0], 2 * unit);
         assert_eq!(drawn.size_64()[0], 6 * unit as u32);
     }

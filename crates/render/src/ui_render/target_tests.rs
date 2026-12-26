@@ -519,20 +519,18 @@ fn pixels(world: &World, entity: Entity) -> Vec<[u8; 4]> {
 
 #[test]
 fn native_one_pixel_hud_survives_ten_percent_world_upscale_and_empty_next_frame() {
-    for sharpen in [false, true] {
-        native_one_pixel_hud(sharpen);
+    for mode in UpscalingMode::ALL {
+        native_one_pixel_hud(mode);
     }
 }
 
-/// Checks both filters through real GPU draws and output readback, including an empty next HUD.
-fn native_one_pixel_hud(sharpen: bool) {
+/// Checks a filter through real GPU draws and output readback, including an empty next HUD.
+fn native_one_pixel_hud(mode: UpscalingMode) {
     let Some(mut app) = raster_fixture() else {
         return;
     };
     let world = app.sub_app_mut(RenderApp).world_mut();
-    world.insert_resource(crate::render_scale::RenderScaleSharpen(
-        sharpen.then_some(0.0),
-    ));
+    world.insert_resource(RenderScaleUpscaling(mode));
     let entity = view(world, [40, 30], [4, 3]);
     ready_pipelines(world);
     let device = world.resource::<RenderDevice>().clone();
@@ -698,7 +696,8 @@ fn native_one_pixel_hud(sharpen: bool) {
                 .lock()
                 .unwrap()
                 .len(),
-            1 + usize::from(sharpen)
+            1 + usize::from(mode == UpscalingMode::Fsr1Sharp),
+            "only sharpening binds the second native texture"
         );
     }
 }
@@ -799,10 +798,8 @@ fn native_ui_supports_scaled_hdr_views() {
     );
     ready_pipelines(world);
     let device = world.resource::<RenderDevice>().clone();
-    for sharpen in [false, true] {
-        world.insert_resource(crate::render_scale::RenderScaleSharpen(
-            sharpen.then_some(0.0),
-        ));
+    for mode in UpscalingMode::ALL {
+        world.insert_resource(RenderScaleUpscaling(mode));
         world.run_system_once(prepare_native_ui_targets).unwrap();
         let (_, commands) = crate::render_test_support::record(world, &device, |world, context| {
             let target = world.get::<ViewTarget>(entity).unwrap();
@@ -889,7 +886,7 @@ fn reconstruct(world: &mut World, entity: Entity, bilinear: bool) -> Vec<[u8; 4]
 }
 
 #[test]
-fn easu_keeps_diagonal_edges_sharper_than_bilinear_and_rcas_changes_only_detail() {
+fn fast_is_bilinear_easu_keeps_edges_sharper_and_rcas_changes_only_detail() {
     let Some(mut app) = raster_fixture() else {
         return;
     };
@@ -923,10 +920,22 @@ fn easu_keeps_diagonal_edges_sharper_than_bilinear_and_rcas_changes_only_detail(
         },
     );
     let bilinear = reconstruct(world, entity, true);
-    world.insert_resource(crate::render_scale::RenderScaleSharpen(None));
-    let easu = reconstruct(world, entity, false);
-    world.insert_resource(crate::render_scale::RenderScaleSharpen(Some(0.0)));
-    let rcas = reconstruct(world, entity, false);
+    assert_eq!(
+        reconstruct(world, entity, false),
+        bilinear,
+        "an unset filter must stay bilinear while FSR is ready"
+    );
+    let mut upscaled = |mode| {
+        world.insert_resource(RenderScaleUpscaling(mode));
+        reconstruct(world, entity, false)
+    };
+    let easu = upscaled(UpscalingMode::Fsr1);
+    let rcas = upscaled(UpscalingMode::Fsr1Sharp);
+    assert_eq!(
+        upscaled(UpscalingMode::Fast),
+        bilinear,
+        "Fast must stay bilinear after FSR has drawn"
+    );
     let changed = easu
         .iter()
         .zip(&bilinear)
@@ -972,7 +981,7 @@ fn fsr_preserves_solid_black_and_white_with_sharpening_enabled() {
     let world = app.sub_app_mut(RenderApp).world_mut();
     let entity = view(world, [16, 16], [4, 4]);
     ready_pipelines(world);
-    world.insert_resource(crate::render_scale::RenderScaleSharpen(Some(0.0)));
+    world.insert_resource(RenderScaleUpscaling(UpscalingMode::Fsr1Sharp));
     for value in [0, 255] {
         let source = [[value, value, value, 255]; 16];
         world.resource::<RenderQueue>().write_texture(
@@ -1052,9 +1061,11 @@ fn a_failed_fsr_shader_still_reconstructs_with_the_independent_bilinear_fallback
         },
     );
     let control = reconstruct(world, entity, true);
-    let fallback = reconstruct(world, entity, false);
-    assert_eq!(fallback, control);
-    assert!(fallback.iter().all(|p| *p == source[0]));
+    assert!(control.iter().all(|p| *p == source[0]));
+    for mode in UpscalingMode::ALL {
+        world.insert_resource(RenderScaleUpscaling(mode));
+        assert_eq!(reconstruct(world, entity, false), control, "{mode:?}");
+    }
 }
 
 /// Loads real GPU resources and the presentation shaders before offscreen comparisons.

@@ -53,7 +53,7 @@ fn death_discards_a_same_frame_pause_settings_click() {
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_menu_input);
     let mut window = Window {
         focused: true,
@@ -122,9 +122,9 @@ fn death_controls_advance_on_real_time_while_simulation_is_paused() {
     .init_resource::<ButtonInput<KeyCode>>()
     .init_resource::<ButtonInput<MouseButton>>()
     .init_resource::<Touches>()
-    .insert_resource(UiPresentationResource(
+    .insert_resource(UiPresentationResource(Box::new(
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-    ))
+    )))
     .insert_resource(MenuRuntime::new(false, 2, "Player".into()))
     .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
     .add_systems(Update, drive_menu_input);
@@ -178,9 +178,9 @@ fn death_respawn_retains_explicit_cursor_return_until_recovery() {
     .init_resource::<ButtonInput<KeyCode>>()
     .init_resource::<ButtonInput<MouseButton>>()
     .init_resource::<Touches>()
-    .insert_resource(UiPresentationResource(
+    .insert_resource(UiPresentationResource(Box::new(
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-    ))
+    )))
     .insert_resource(MenuRuntime::new(false, 2, "Player".into()))
     .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
     .add_systems(Update, drive_menu_input);
@@ -244,7 +244,7 @@ fn resource_pack_cover_blocks_escape_in_the_launcher_menu() {
         )))
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_menu_input);
     let window = app
         .world_mut()

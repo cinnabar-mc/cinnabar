@@ -1,6 +1,6 @@
 //! Optional pinned sound-definition carrier acceptance witnesses.
 //!
-//! Per the owner decision for VPA-017, this carrier binds optionally: absence
+//! By owner decision this carrier binds optionally: absence
 //! falls back to a bounded empty catalog with a one-time startup notice, while
 //! a present-but-malformed, oversized, or stale-provenance carrier fails
 //! startup closed with the exact path and rebuild command.
@@ -131,7 +131,7 @@ fn missing_audio_notice_names_the_exact_path_and_repairs_without_fatal_language(
     assert!(notice.contains("make assets"));
     // Optional binding must not claim the client refuses to start.
     assert!(!notice.contains("will not start"));
-    assert!(notice.contains("skips"));
+    assert!(notice.contains("silent"));
 }
 
 #[test]

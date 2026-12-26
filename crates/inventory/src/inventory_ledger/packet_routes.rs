@@ -8,12 +8,15 @@ use super::admission::ui_cell;
 use super::cells::{Cell, CellSurface, Held};
 
 impl PlayerInventoryLedger {
-    /// The UI window replaces all 54 backing cells, regardless of its packet name.
+    /// A complete UI window replaces every backing cell, regardless of its packet name.
     pub(super) fn apply_ui_content(&mut self, content: &InventoryContentEvent) -> bool {
         if content.container.window_id != Some(protocol::UI_INVENTORY_WINDOW_ID) {
             return false;
         }
-        if content.slots.len() != protocol::UI_SLOT_COUNT {
+        if !protocol::is_complete_ui_content(content.slots.len()) {
+            tracing::warn!(target: "cinnabar::inventory_requests",
+                slots = content.slots.len(), expected = protocol::UI_SLOT_COUNT,
+                "skipped incomplete UI inventory contents");
             self.note_unrouted_container();
             return true;
         }

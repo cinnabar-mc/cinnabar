@@ -130,6 +130,33 @@ hardware gets lower resolution or view distance, never permission to stutter.
 For repeatable FPS comparisons of graphics backends, culling modes and DX12 shader compilers,
 use the [renderer matrix](../benchmarks.md#renderer-matrix).
 
+## Deterministic work tests
+
+For a performance, cache or fast-path change, exercise representative production
+inputs and an adversarial workload. Use checked-in registry data where available.
+Drive bounded caches past twice their capacity and revisit hot keys. Mutate
+invalidation-sensitive inputs every tick. Check warm allocations separately.
+
+Match the direct or reference path's output and order. Assert the work saved
+with a counter such as draws, misses, cell reads, evaluations or rebuilds.
+A skipped installed-carrier fixture leaves its acceptance evidence outstanding.
+
+## Performance review
+
+Answer all three questions in the review outcomes.
+
+1. Can direct computation remove the cache or fast path at comparable cost?
+2. What work survives capacity pressure and repeated invalidation? Show a bound
+   on repeated work, including any whole-cache reset.
+3. Which production inputs exercise the optimization, and which measured
+   counter proves the saving while preserving results?
+
+Shader changes and claimed rendering gains require target-hardware A/B evidence.
+Compare each [foliage view](../../tools/localserver/opaque-overdraw.md#hardware-comparison)
+with `--compare --base-binary BASE --head-binary HEAD` for terrain and shaders.
+Use the [FFA crowd](../benchmarks.md#ffa-crowd-scene) for actors. Report each
+scene separately and keep profiling runs separate from throughput measurements.
+
 ## Tracy frame attribution
 
 Tracy is the standard interactive frame/stall trace. `make play TRACY=1` enables
@@ -203,10 +230,12 @@ were built, repeated or repeated with only the paper doll's pose moved, with the
 rebuild causes; a build counts under every input that had changed. After hard hitches the report
 also splits their mean time between the main update and the rest of the frame, gives the render
 thread's `surface wait` for a drawable, which overlaps both, and names the slowest stages timed
-before the main update ended. Its
-critical-path frame map names the lane that sets the pace, splits main updates by whether they ran a
-simulation tick, and breaks down each lane by stage; `unattributed` is time no top-level stage
-covers. Ask players for it when they report low or uneven frame rates.
+before the main update ended. `GPU passes` lists the last timed frame's three slowest passes, plus
+`gpu_opaque` whenever it was timed. On Metal that line says `overlapping`: each pass is timed from
+vertex start to fragment end, so never add the times up. The critical-path frame map names the lane
+that sets the pace, splits main updates by whether they ran a simulation tick, and breaks down each
+lane by stage; `unattributed` is time no top-level stage covers. Ask players for the report when
+they describe low or uneven frame rates.
 
 Every client also starts a `--crash-monitor` process that exits with it and logs to
 `logs/crash-monitor.log`. A crash, abort or kill opens the crash window once the client is gone;
@@ -258,7 +287,8 @@ suppressed slow frames and the violated budgets. `main_ms` covers frame-start ti
 `Last`; `between_updates_ms` covers the rest of the preceding start-to-start
 interval. `main_stages` lists spans completed during that update, and
 `window_stages` includes the intervening render work, both in descending
-milliseconds. `main_first`, `main_pre_update`, `main_fixed_update`, `main_update`,
+milliseconds without stages under 0.05 ms. `CINNABAR_HITCH` reports count spans under 20 µs
+instead of listing them; full exported traces keep every span. `main_first`, `main_pre_update`, `main_fixed_update`, `main_update`,
 `main_post_update` and `main_last` split `main_frame` by schedule phase, so work no named stage
 covers still shows which phase spent it. The `update_*` stages divide the part of `main_update`
 outside every named stage between the frame's sections, and `render_setup`, `render_prepare` and
@@ -292,9 +322,9 @@ show it as a background-work counter at receipt, not a continuous execution span
 Both `main_frame` and input pacing's main-thread estimate include that wait.
 `CINNABAR_WORLD_SERVICE=0` keeps every world-stream poll on the main thread, a
 same-binary control for chunk-streaming comparisons.
-`CINNABAR_CPU_CORES=<n>` sizes every thread pool (rayon, Bevy task pools, world workers) as on a
-machine with `n` logical processors, at most the real count, to check pool starvation on low-core
-laptops. It does not limit the cores the OS schedules on.
+`CINNABAR_CPU_CORES=<n>` sizes every thread pool (rayon, Bevy task pools, world workers, mod
+compiles, panel loads) as on a machine with `n` logical processors, at most the real count, to
+check pool starvation on low-core laptops. It does not limit the cores the OS schedules on.
 
 GPU timing uses timestamp queries when the adapter supports them, read back
 asynchronously, so `gpu_*` stages describe a frame a few frames older than the
@@ -368,12 +398,8 @@ totals at that interval (target `cinnabar::gpu_memory`), its largest allocations
 label, and the memory blocks with the most reserved-but-unused room with what holds each.
 Backends without an allocator report (Metal, GL) log nothing.
 
-After the startup visibility probe stops, ordinary world-publication logs keep
-current stream and upload counters but mark the inactive visibility witness as
-`visibility_snapshot_valid=false`, with null frame, pose, view and draw-mode
-identities. Frozen startup visibility markers are no longer printed as current
-gameplay evidence. Explicit acceptance and metrics probes retain their existing
-snapshot schema.
+The once-a-second `CINNABAR_VISIBILITY_SNAPSHOT` line stops with the startup visibility
+probe. Runs with `--acceptance-seconds` or `--metrics-out` keep it for the whole session.
 
 For frame-level attribution, also set `CINNABAR_STAGE_PROFILE_FRAMES` to a
 scratch JSON path. The profiler keeps a bounded, preallocated trace in memory
@@ -444,7 +470,7 @@ each write `<role>-<pid>.trace` there. Both stamp events with Unix nanoseconds r
 startup plus monotonic time since, so the files join on one clock. Inbound, they follow each
 packet from the core's decoded relay batch through the bridge frame, world ingress sequencing, the
 app's drain and commit, to the frame handoff and the presented frame; outbound, from the frame's
-time sample through the PlayerAuthInput send, frame flush and bridge write to the core's RakNet
+time sample through the PlayerAuthInput send, frame flush and bridge write to the core's transport
 hand-off. The connection ID the core sends in its handoff, with bridge frame numbers and slots,
 links the two files. Event kinds and fields are listed in `crates/bridge/src/latency_trace.rs`
 and `core/internal/latencytrace`. Traces hold packet IDs, these identifiers and timings only, no

@@ -17,6 +17,7 @@ fn publish_caps_instances_and_keeps_models_until_the_revision_changes() {
     let instance = DroppedItemInstance {
         model: 0,
         world_from_item: dropped_item_transform([0.0; 3], 0.0, 1.0),
+        position_remainder: [0.0; 3],
         block_level: 0,
         sky_level: 15,
         overlay_rgba8: 0,
@@ -65,6 +66,7 @@ fn empty_terrain_publications_keep_their_list_until_candidates_arrive() {
         instance: DroppedItemInstance {
             model: 0,
             world_from_item: dropped_item_transform([0.0; 3], 0.0, 1.0),
+            position_remainder: [0.0; 3],
             block_level: 0,
             sky_level: 15,
             overlay_rgba8: 0,
@@ -97,6 +99,7 @@ fn steady_empty_frames_publish_the_same_scene() {
     let instance = DroppedItemInstance {
         model: 0,
         world_from_item: dropped_item_transform([0.0; 3], 0.0, 1.0),
+        position_remainder: [0.0; 3],
         block_level: 0,
         sky_level: 15,
         overlay_rgba8: 0,
@@ -120,6 +123,7 @@ fn settled_lists_keep_their_allocations_until_a_value_changes() {
     let instance = DroppedItemInstance {
         model: 1,
         world_from_item: dropped_item_transform([1.0, 2.0, 3.0], 0.5, 1.0),
+        position_remainder: [0.0; 3],
         block_level: 4,
         sky_level: 12,
         overlay_rgba8: 0,
@@ -172,9 +176,10 @@ fn settled_lists_keep_their_allocations_until_a_value_changes() {
         scene.publishes_same(&before)
     };
     assert!(!publish(&mut scene, &lists, 0.0));
-    let changes: [Change; 13] = [
+    let changes: [Change; 14] = [
         ("model", &|l| l.0[2].model = 0),
         ("pose", &|l| l.0[1].world_from_item[2][3] += 0.5),
+        ("remainder", &|l| l.0[1].position_remainder[2] = 0.004),
         ("block light", &|l| l.0[0].block_level = 5),
         ("sky light", &|l| l.0[0].sky_level = 0),
         ("overlay", &|l| l.0[2].overlay_rgba8 = 1),

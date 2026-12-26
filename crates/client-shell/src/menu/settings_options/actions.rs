@@ -35,11 +35,13 @@ impl MenuRuntime {
     /// Applies settings navigation and edits without starting a game session.
     pub(in crate::menu) fn activate_settings(&mut self, action: MenuAction) {
         match action {
+            MenuAction::TouchLayout(action) => self.activate_touch_layout(action),
             MenuAction::EditTouchControls
                 if self.nav.touch_available
                     && self.nav.screen == launcher::menu::MenuScreen::Settings =>
             {
                 self.text.field = None;
+                self.preferences.touch_layout.close_preview();
                 self.nav.touch_editor_open = true;
             }
             MenuAction::SearchSettings => {

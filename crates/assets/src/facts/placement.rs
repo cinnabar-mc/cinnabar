@@ -61,7 +61,8 @@ named_facts!(
     Button,
     WaterSurface,
     WeepingVines,
-    TwistingVines
+    TwistingVines,
+    Ladder
 });
 
 named_facts!(

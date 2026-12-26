@@ -404,11 +404,7 @@ impl LocalPhysicsController {
             TimelineSlot::Rewind(tick) => Some(tick),
             TimelineSlot::Stale => self.oldest_frame(),
         }
-        .filter(|tick| {
-            self.state
-                .as_ref()
-                .is_some_and(|state| *tick < state.tick)
-        });
+        .filter(|tick| self.state.as_ref().is_some_and(|state| *tick < state.tick));
         let climber = flags
             .extended_flags
             .is_some_and(|word| self.adopt_climber_flags(retained, word));
@@ -603,6 +599,9 @@ impl LocalPhysicsController {
             ..Default::default()
         };
         self.modes.adopt_actor_flags(flags);
+        if let Some(sprinting) = flags.sprinting {
+            self.hold_sprinting(sprinting);
+        }
         self.posture
             .sync_pending
             .push(posture::ServerWrite::Controls(

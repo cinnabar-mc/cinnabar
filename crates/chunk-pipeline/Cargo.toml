@@ -22,6 +22,7 @@ benchmark-mimalloc = ["runtime-profile"]
 
 [dependencies]
 web-time.workspace = true
+cpu-cores = { path = "../cpu-cores" }
 simulation-clock = { path = "../simulation-clock" }
 render-api = { path = "../render-api" }
 assets = { path = "../assets" }

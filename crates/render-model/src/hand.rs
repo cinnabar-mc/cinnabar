@@ -6,6 +6,10 @@ pub const HAND_ITEM_LAYER_FLAG: u32 = 0x8000_0000;
 
 pub const HAND_OFFHAND_LAYER_FLAG: u32 = 0x4000_0000;
 
+/// Runtime id of the local player's model layers drawn with the first-person hand. They share the
+/// actor frame's geometry, artwork and materials, and no world pass draws them.
+pub const HAND_LAYER_RUNTIME_ID: u64 = u64::MAX;
+
 /// Selects the shared map paper texture, independently of either hand image.
 pub const HAND_MAP_BACKGROUND_FLAG: u32 = 0x0800_0000;
 

@@ -216,7 +216,7 @@ pub(super) const NATIVE_ENVIRONMENTAL_TEXT_DEPTH_BIAS: i32 =
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 pub(super) struct UiPipelineKey {
     pub(super) msaa: Msaa,
-    pub(super) hdr: bool,
+    pub(super) format: wgpu::TextureFormat,
     pub(super) invert_blend: bool,
     pub(super) layer: bool,
     pub(super) depth_test: bool,
@@ -269,10 +269,8 @@ impl Specializer<RenderPipeline> for UiPipelineSpecializer {
             .unwrap();
         target.format = if key.layer {
             composite::UI_LAYER_FORMAT
-        } else if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
         } else {
-            render_scene::SCENE_COLOR_FORMAT
+            key.format
         };
         target.blend = Some(if key.invert_blend {
             ui_invert_blend_state()
@@ -293,7 +291,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for UiPipeline {
     ) -> Result<(), BevyError> {
         let hud = UiPipelineKey {
             msaa: view.msaa,
-            hdr: view.hdr,
+            format: view.format,
             invert_blend: false,
             layer: true,
             depth_test: false,
@@ -304,7 +302,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for UiPipeline {
         ids.push(self.variants.specialize(cache, hud)?);
         ids.push(
             self.variants
-                .specialize(cache, super::overlay::hud_invert_pipeline_key(view.hdr))?,
+                .specialize(cache, super::overlay::hud_invert_pipeline_key(view.format))?,
         );
         for depth_test in [false, true] {
             for depth_write in [false, true] {
@@ -362,7 +360,7 @@ mod tests {
             .specialize(
                 UiPipelineKey {
                     msaa: Msaa::Sample4,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     invert_blend: false,
                     layer: false,
                     depth_test: false,
@@ -389,7 +387,7 @@ mod tests {
                 .specialize(
                     UiPipelineKey {
                         msaa: Msaa::Sample4,
-                        hdr: true,
+                        format: render_scene::SCENE_HDR_FORMAT,
                         invert_blend: false,
                         layer,
                         depth_test: !layer,
@@ -434,7 +432,7 @@ mod tests {
                     .specialize(
                         UiPipelineKey {
                             msaa,
-                            hdr: false,
+                            format: render_scene::SCENE_COLOR_FORMAT,
                             invert_blend: false,
                             layer: true,
                             depth_test,

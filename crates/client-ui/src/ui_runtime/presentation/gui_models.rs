@@ -27,6 +27,7 @@ mod live_equipment;
 mod live_player;
 #[cfg(debug_assertions)]
 pub(super) use live_player::debug_digest;
+mod npc_portrait;
 mod pack_equipment;
 mod player_layers;
 mod preparation;
@@ -149,6 +150,9 @@ pub(super) struct GuiModels {
     pub(super) hud_model: std::sync::Mutex<hud_model::HudModel>,
     /// A screen's live renderer draws beside the HUD doll with its own head turn.
     pub(super) screen_model: std::sync::Mutex<hud_model::HudModel>,
+    /// The NPC an open dialogue shows, and its retained model.
+    pub(super) npc_portrait: npc_portrait::NpcPortrait,
+    portrait_model: std::sync::Mutex<hud_model::HudModel>,
     live_renderer_shown: std::sync::atomic::AtomicBool,
     /// Whether the last build drew the player model in any preview.
     player_model_drawn: std::sync::atomic::AtomicBool,
@@ -156,7 +160,6 @@ pub(super) struct GuiModels {
     screen_model_drawn: std::sync::atomic::AtomicBool,
     cosmetics: cosmetic_previews::Previews,
     pub(super) particles: cosmetic_particles::PreviewParticles,
-    pub(super) wearing_elytra: bool,
     /// The last dressing of the player model, which an unchanged dressing repeats.
     pub(in super::super) dress_record: Option<super::player_preview::dress_reuse::DressRecord>,
     /// Dressings that ran rather than repeated.
@@ -206,6 +209,11 @@ impl GuiModels {
         } else {
             &self.screen_model
         }
+    }
+
+    /// Every retained model a frame may place, the HUD's doll first.
+    pub(super) fn skinned_models(&self) -> [&std::sync::Mutex<hud_model::HudModel>; 3] {
+        [&self.hud_model, &self.screen_model, &self.portrait_model]
     }
 
     /// Clears selected hand models when their equipment catalog changes.
@@ -358,14 +366,14 @@ impl UiPresentationRuntime {
         self.gui_models
             .screen_model_drawn
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        // Node identities change between frames, so no doll keeps another frame's controls.
-        for in_hud in [true, false] {
-            self.gui_models
-                .doll_model(in_hud)
+        // Node identities change between frames, so no model keeps another frame's controls.
+        for model in self.gui_models.skinned_models() {
+            model
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clear_scopes();
         }
+        self.apply_npc_portrait(nodes);
         if !self.gui_models.enabled {
             return;
         }
@@ -464,7 +472,7 @@ impl UiPresentationRuntime {
                 view,
                 targets.in_hud,
                 held,
-                |cache, mask, indices, batches| {
+                |cache, kept, indices, batches| {
                     let prospective = ui::UiTree::check_visual_budget_with_mesh(
                         nodes
                             .iter()
@@ -478,7 +486,7 @@ impl UiPresentationRuntime {
                     match prospective {
                         Ok(bound) if bound <= UiLimits::MAX_DRAW_BATCHES => true,
                         Ok(_) => {
-                            let Some(probe) = cache.batch_probe(mask) else {
+                            let Some(probe) = cache.batch_probe(kept) else {
                                 return false;
                             };
                             let mut baseline = nodes.to_vec();
@@ -736,7 +744,7 @@ impl UiPresentationRuntime {
             .cape_key
             .as_deref()
             .and_then(|key| {
-                if self.gui_models.wearing_elytra {
+                if self.preview.player_preview_gear.elytra.is_some() {
                     return None;
                 }
                 let vertices = if let Some(_live) = live {
@@ -765,6 +773,16 @@ impl UiPresentationRuntime {
             self.gui_fire_frame(view),
             cape,
         );
+        if live.is_none() {
+            for layer in self.preview.menu_preview_model.layers.iter() {
+                if let Some(icon) = self.menu_artwork_icon(&layer.key) {
+                    sources = sources.with_attachment(
+                        &layer.vertices,
+                        layer.frame(icon, self.time.clock.seconds()),
+                    );
+                }
+            }
+        }
         for &hat in &self.preview.menu_preview_model.cosmetics {
             if render_model::hats::rig(hat).is_ground_effect() {
                 continue;
@@ -800,11 +818,15 @@ impl UiPresentationRuntime {
         held: [Option<player_preview::PreviewHeldModel>; 2],
         view: player_preview::PreviewView,
     ) -> Option<Arc<UiMesh>> {
-        player_preview::geometry::mesh_from_sources(
-            sources,
+        let rig = self.preview.menu_preview_model.rig(
             self.preview.player_preview_pose.unwrap_or_default(),
             view,
             self.preview.player_preview_bob,
+            held.each_ref().map(Option::is_some),
+        );
+        player_preview::geometry::mesh_from_sources(
+            sources,
+            rig,
             held.each_ref().map(Option::as_ref),
             true, // Current desktop default is the native Fancy material group.
             if view == player_preview::PreviewView::Hud {

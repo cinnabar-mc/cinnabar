@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/df-mc/go-xsapi/v2/xal"
+	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/sandertv/gophertunnel/minecraft/auth/mcservices"
 	"golang.org/x/oauth2"
 )
@@ -60,6 +61,6 @@ func classifyEntitlements(entitlements *mcservices.Entitlements, err error) Lice
 	case errors.As(err, &status):
 		return LicenseCheck{Result: ResultUnverifiable, Reason: fmt.Sprintf("http_%d", status.StatusCode)}
 	default:
-		return LicenseCheck{Result: ResultUnverifiable, Reason: failureReason(err)}
+		return LicenseCheck{Result: ResultUnverifiable, Reason: authcache.OAuthFailureReason(err)}
 	}
 }

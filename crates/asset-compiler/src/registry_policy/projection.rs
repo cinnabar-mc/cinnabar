@@ -89,6 +89,9 @@ fn reduced(name: &str, state: &str) -> Result<String> {
         "minecraft:powered_repeater" | "minecraft:unpowered_repeater" => {
             fields.remove("locked");
         }
+        "minecraft:icicle" => {
+            fields.remove("attached_bit");
+        }
         _ => {}
     }
     Ok(serde_json::to_string(&fields)?)

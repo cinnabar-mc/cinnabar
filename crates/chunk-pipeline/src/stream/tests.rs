@@ -58,6 +58,26 @@ const RAW_IDS: RawBlockIds = RawBlockIds {
 };
 const RAW_BIOMES: RawBiomeIds = RawBiomeIds { default_biome: 0 };
 
+/// Solves `bounds` whole with fresh worker buffers.
+fn solve_light(
+    blocks: &impl LightBlockAccess,
+    prior: &impl LightReadAccess,
+    bounds: LightBounds,
+    generation: u64,
+    profile: DimensionLightProfile,
+    limits: SolverLimits,
+) -> Result<LightSolveOutput, LightSolveError> {
+    world::solve_light_full_with_scratch(
+        blocks,
+        prior,
+        bounds,
+        generation,
+        profile,
+        limits,
+        &mut world::LightSolverScratch::default(),
+    )
+}
+
 fn test_decode_ids() -> super::DecodeIds {
     WorldStream::new(WorldBootstrap {
         dimension: 0,
@@ -438,7 +458,7 @@ fn block_entity_runtime_id(name: &str) -> u32 {
 }
 
 /// Gives synthetic artwork the pinned registry's state and hash identities: cubes, except
-/// model-only block-entity backings, which are models so their admitted geometry matches.
+/// model-only block-entity backings, which are models.
 fn block_entity_visual_assets() -> RuntimeAssets {
     let visual = BlockVisual {
         native_material: assets::native_material::NativeMaterialFacts::Unresolved,

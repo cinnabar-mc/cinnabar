@@ -598,15 +598,11 @@ impl GpuTimestamps {
             let slot = &self.slots[index];
             match slot.state.load(Ordering::Acquire) {
                 PENDING | WRITTEN | RESOLVED => break,
-                MAPPED => {
+                // A lost device destroys mapped buffers; that readback counts as failed.
+                MAPPED if let Ok(bytes) = slot.buffer.slice(..).get_mapped_range() => {
                     if let Some(health) = &mut self.health {
                         health.readback();
                     }
-                    let bytes = slot
-                        .buffer
-                        .slice(..)
-                        .get_mapped_range()
-                        .expect("readback buffer is mapped");
                     let tick = |query: u32| {
                         let start = query as usize * TIMESTAMP_BYTES as usize;
                         u64::from_le_bytes(

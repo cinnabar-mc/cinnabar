@@ -232,6 +232,7 @@ fn carried_blocks_draw_world_models_at_their_placement_and_skip_air() {
     let carried = |block_runtime_id| crate::actor_publication::carried_blocks::CarriedBlock {
         block: crate::actor_publication::carried_blocks::CarriedBlockId::Wire(block_runtime_id),
         world_from_block: placement,
+        position_remainder: [0.0; 3],
         light: (4, 12),
     };
     for (block_runtime_id, drawn) in [(1, true), (0, false)] {
@@ -288,6 +289,7 @@ fn minecart_chest_contents_publish_geometry_from_current_block_entity_artwork() 
             let carried = crate::actor_publication::carried_blocks::CarriedBlock {
                 block,
                 world_from_block: placement,
+                position_remainder: [0.0; 3],
                 light: (4, 12),
             };
             publisher.get_mut(&mut world).unwrap().publish(

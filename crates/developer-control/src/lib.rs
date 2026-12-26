@@ -33,8 +33,37 @@ pub fn parse_size(value: &str) -> Option<[u32; 2]> {
         .then_some(size)
 }
 
+/// Whether a `host[:port]` address names this machine.
+pub fn is_loopback(address: &str) -> bool {
+    let host = match address.rsplit_once(':') {
+        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host,
+        _ => address,
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loopback_addresses_name_this_machine() {
+        for address in [
+            "127.0.0.1:19132",
+            "127.0.0.1",
+            "localhost:19132",
+            "[::1]:19132",
+            "[::1]",
+        ] {
+            assert!(super::is_loopback(address), "{address}");
+        }
+        for address in ["zeqa.net:19132", "10.0.0.2:19132"] {
+            assert!(!super::is_loopback(address), "{address}");
+        }
+    }
+
     #[test]
     fn sizes_parse_within_bounds() {
         assert_eq!(super::parse_size("1920x1080"), Some([1920, 1080]));

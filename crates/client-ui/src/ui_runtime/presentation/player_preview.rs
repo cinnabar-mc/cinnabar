@@ -232,7 +232,7 @@ impl UiPresentationRuntime {
     /// Shares owner selection, artwork fallback and atlas placement for every preview caller.
     pub(in crate::ui_runtime::presentation) fn set_preview_gear(
         &mut self,
-        armor: [Option<PreviewArmor<'_>>; 4],
+        armor: [Option<equipment::PreviewArmor<'_>>; 4],
         hands: [Option<(PreviewHandItem, bool)>; 2],
         owner: Option<PreviewEquipmentOwner<'_>>,
     ) {
@@ -241,7 +241,6 @@ impl UiPresentationRuntime {
         let pack = self.gui_models.pack_equipment.source.clone();
         let base = self.preview.equipment_catalog.clone();
         let show_custom_item_models = self.preview.player_preview_gear.show_custom_item_models;
-        self.gui_models.wearing_elytra = false;
         let selected: [_; 4] = std::array::from_fn(|slot| {
             let (identifier, _, enchanted, _) = armor[slot]?;
             let mut budget = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK;
@@ -258,13 +257,18 @@ impl UiPresentationRuntime {
         let resolved: [_; 4] = std::array::from_fn(|slot| {
             let (_, dye, _, _) = armor[slot]?;
             let selection = selected[slot].as_ref()?;
-            worn_armor(selection.binding, pack.as_deref(), base.as_deref(), dye)
-                .map(|(preview, path)| (selection.binding, preview, path))
-                .or_else(|| {
-                    let binding = selection.startup?;
-                    worn_armor(binding, None, base.as_deref(), dye)
-                        .map(|(preview, path)| (binding, preview, path))
-                })
+            equipment::worn_armor(selection.binding, pack.as_deref(), base.as_deref(), dye)
+                .or_else(|| equipment::worn_armor(selection.startup?, None, base.as_deref(), dye))
+        });
+        let models = std::array::from_fn(|slot| {
+            let (identifier, _, _, trim) = armor[slot]?;
+            equipment::PreviewWornModel::armor(
+                slot,
+                resolved[slot].as_ref()?,
+                selected[slot].as_ref()?,
+                self.gui_models.trim_icons.wearable_slot(identifier),
+                trim.is_some(),
+            )
         });
         self.prepare_preview_hands(
             &hands,
@@ -275,6 +279,7 @@ impl UiPresentationRuntime {
                 Some(*texture)
             }),
         );
+        let mut elytra = None;
         let armor = std::array::from_fn(|slot| {
             let selection = selected[slot].as_ref()?;
             // A supplied image that could not fit the GUI atlas retains base artwork.
@@ -286,16 +291,14 @@ impl UiPresentationRuntime {
                 && self.gui_models.pack_equipment.region(slot).is_none()
             {
                 let (_, dye, _, _) = armor[slot]?;
-                let binding = selection.startup?;
-                let (preview, path) = worn_armor(binding, None, base.as_deref(), dye)?;
-                (binding, preview, path)
+                equipment::worn_armor(selection.startup?, None, base.as_deref(), dye)?
             } else {
                 let (binding, preview, path) = resolved[slot].as_ref()?;
                 (*binding, preview.clone(), *path)
             };
-            if slot == assets::ArmorSlot::Chestplate as usize {
-                self.gui_models.wearing_elytra =
-                    binding.category == assets::EquipmentCategory::Elytra;
+            if let Some(worn) = equipment::PreviewWornModel::elytra(slot, binding, selection) {
+                elytra = Some(worn);
+                return None;
             }
             let (identifier, _, _, trim) = armor[slot]?;
             Some(
@@ -340,6 +343,8 @@ impl UiPresentationRuntime {
         });
         self.preview.player_preview_gear = PreviewEquipment {
             armor,
+            models,
+            elytra,
             armor_glint: [false; 4],
             held,
             hands: hands.map(|hand| hand.map(|(hand, _)| hand)),
@@ -356,33 +361,6 @@ impl UiPresentationRuntime {
             .as_ref()
             .map_or_else(Vec::new, |rasters| rasters.preview.clone())
     }
-}
-
-/// The selected worn texture, tinted only when the binding's
-/// material is a color mask, and that texture's identifier.
-/// One worn armor piece: item identifier, leather dye, enchantment glint and trim.
-pub(in crate::ui_runtime::presentation) type PreviewArmor<'a> =
-    (&'a str, Option<u32>, bool, Option<&'a render_api::ItemTrim>);
-
-fn worn_armor<'a>(
-    binding: &assets::EquipmentBinding,
-    artwork: Option<&'a RuntimeEquipmentCatalog>,
-    base: Option<&'a RuntimeEquipmentCatalog>,
-    dye: Option<u32>,
-) -> Option<(PreviewTexture, &'a str)> {
-    let texture = artwork
-        .and_then(|artwork| artwork.texture(&binding.texture.identifier))
-        .or_else(|| base?.texture(&binding.texture.identifier))?;
-    let tint = binding
-        .color_mask_rgb(dye)
-        .map(|rgb| [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]);
-    let preview = PreviewTexture {
-        rgba: Arc::clone(&texture.rgba8),
-        width: texture.width,
-        height: texture.height,
-        tint,
-    };
-    Some((preview, &*texture.identifier))
 }
 
 pub const PREVIEW_WIDTH: u32 = 96;
@@ -626,16 +604,14 @@ pub(super) fn render_body(
     bob: f32,
     gear: &PreviewEquipment,
 ) -> Vec<u8> {
-    render_body_with_cape(vertices, skin, pose, view, bob, gear, None)
+    let rig = Rig::new(pose, view, bob, [gear.held.is_some(), false]);
+    render_body_with_cape(vertices, skin, &rig, gear, None)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_body_with_cape(
     vertices: &[ActorVertex],
     skin: &[u8],
-    pose: PlayerPreviewPose,
-    view: PreviewView,
-    bob: f32,
+    rig: &Rig,
     gear: &PreviewEquipment,
     cape: Option<&render_api::CapeImage>,
 ) -> Vec<u8> {
@@ -643,7 +619,6 @@ pub(super) fn render_body_with_cape(
     let height = PREVIEW_HEIGHT as usize;
     let mut pixels = vec![0u8; width * height * 4];
     let mut depth = vec![f32::NEG_INFINITY; width * height];
-    let rig = Rig::new(pose, view, bob, [gear.held.is_some(), false]);
     let mut draw = |vertices: &[ActorVertex], sample: &dyn Fn([f32; 2]) -> Option<[u8; 4]>| {
         for triangle in vertices.as_chunks::<3>().0 {
             let projected = [0, 1, 2].map(|corner| rig.project(triangle[corner]));
@@ -670,6 +645,7 @@ pub(super) fn render_body_with_cape(
 /// A posed, viewer-facing biped.
 pub(super) struct Rig {
     pub(super) parts: [Option<glam::Affine3A>; 6],
+    arm_pose: model::ArmPose,
     body: f32,
     head_yaw: f32,
     head_pitch: f32,
@@ -698,6 +674,7 @@ impl Rig {
         );
         Self {
             parts: [None; 6],
+            arm_pose: model::ArmPose::default(),
             body: body.to_radians(),
             head_yaw: (head_yaw - body).to_radians(),
             head_pitch: head_pitch.to_radians(),
@@ -718,7 +695,7 @@ impl Rig {
     }
 
     pub(super) fn project(&self, vertex: ActorVertex) -> ProjectedVertex {
-        let mut local = vertex.position;
+        let mut local = self.arm_pose.position(vertex);
         if let Some(Some(transform)) = self.parts.get(vertex.part as usize) {
             local = transform
                 .transform_point3(glam::Vec3::from_array(local))
