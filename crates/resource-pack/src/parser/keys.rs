@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 use super::MountedSubpack;
 use crate::{
     AdmissionError,
-    crypto::{ContentKey, contents_file_keys, is_encrypted_index},
+    crypto::{ContentKey, FileKeys, contents_file_keys, decrypted_file_keys, is_encrypted_index},
     pack::{EntryIndex, ValidatedPack, read_entry},
 };
 
@@ -14,11 +14,27 @@ pub(super) const CONTENTS_INDEX_NAME: &str = "contents.json";
 
 pub(super) struct ArchiveKey {
     pub(super) cipher: ContentKey,
+    pub(super) legacy: Option<ContentKey>,
     pub(super) requires_encrypted_index: bool,
 }
 
+impl ArchiveKey {
+    /// Keeps both interpretations of an advertised key until an index identifies its cipher.
+    #[cfg(feature = "handoff")]
+    pub(super) fn advertised(bytes: &[u8]) -> Result<Option<Self>, AdmissionError> {
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        let cipher = ContentKey::new(bytes).ok_or(AdmissionError::InvalidContentKey)?;
+        Ok(Some(Self {
+            legacy: cipher.legacy_fallback(bytes),
+            cipher,
+            requires_encrypted_index: !ContentKey::valid_legacy_length(bytes),
+        }))
+    }
+}
+
 type IndexEntry<'a> = (&'a str, Option<&'a EntryIndex>);
-type FileKeys = HashMap<Box<str>, ContentKey>;
 type KeyPositions = HashMap<Box<str>, usize>;
 
 /// Matches the index name within the chosen directory.
@@ -46,6 +62,24 @@ pub(super) fn loose_index<'a>(
         })
 }
 
+/// Selects a mounted index, preferring a readable archived member over a loose file.
+pub(super) fn selected_index<'a>(
+    pack: &'a ValidatedPack,
+    loose_indexes: impl Iterator<Item = IndexEntry<'a>>,
+    subpack: MountedSubpack<'_>,
+    unreadable_archived_index: bool,
+) -> Result<Option<IndexEntry<'a>>, AdmissionError> {
+    let archived = pack.files.iter().find_map(|(path, entry)| {
+        (entry.member.is_some() && is_contents_index(path, subpack))
+            .then_some((path.as_ref(), Some(entry)))
+    });
+    let index = archived.or_else(|| loose_index(loose_indexes, subpack));
+    if unreadable_archived_index && index.is_none_or(|(_, entry)| entry.is_none()) {
+        return Err(AdmissionError::MissingContentsIndex);
+    }
+    Ok(index)
+}
+
 /// Returns listed keys and whether parsing used the advertised cipher.
 pub(super) fn load_index_keys(
     pack: &ValidatedPack,
@@ -68,12 +102,22 @@ pub(super) fn load_index_keys(
     {
         let mut body = Zeroizing::new(raw.to_vec());
         pack.keys[binding].decrypt(&mut body);
-        let encrypted = is_encrypted_index(&body);
-        if encrypted || pack_json::validate_jsonc(&body).is_ok() {
-            return Ok((contents_file_keys(&body, &key.cipher)?, encrypted));
+        if is_encrypted_index(&body) {
+            return Ok((
+                contents_file_keys(&body, &key.cipher, key.legacy.as_ref())?,
+                true,
+            ));
+        }
+        match decrypted_file_keys(&body) {
+            Ok(keys) => return Ok((keys, false)),
+            Err(AdmissionError::MalformedContentsIndex) => {}
+            Err(error) => return Err(error),
         }
     }
-    Ok((contents_file_keys(&raw, &key.cipher)?, encrypted))
+    Ok((
+        contents_file_keys(&raw, &key.cipher, key.legacy.as_ref())?,
+        encrypted,
+    ))
 }
 
 /// Moves the keys into the pack before its first clone.

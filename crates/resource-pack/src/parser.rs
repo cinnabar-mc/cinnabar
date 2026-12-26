@@ -31,8 +31,8 @@ use crate::{PackRejection, ValidatedPackStack, fingerprint::ContentHash};
 mod keys;
 
 use keys::{
-    ArchiveKey, CONTENTS_INDEX_NAME, attach_file_keys, is_contents_index, load_index_keys,
-    loose_index, store_file_keys,
+    ArchiveKey, CONTENTS_INDEX_NAME, attach_file_keys, load_index_keys, loose_index,
+    selected_index, store_file_keys,
 };
 
 /// Validates one unencrypted archive under a nil identity; used by fuzzing.
@@ -131,15 +131,7 @@ pub(super) fn validate_stack(
                 if identity.is_some_and(|id| seen.contains(&id)) {
                     return Err(AdmissionError::DuplicatePack);
                 }
-                let key = archive.content_key.expose();
-                let key = if key.is_empty() {
-                    None
-                } else {
-                    Some(ArchiveKey {
-                        cipher: ContentKey::new(key).ok_or(AdmissionError::InvalidContentKey)?,
-                        requires_encrypted_index: !ContentKey::valid_legacy_length(key),
-                    })
-                };
+                let key = ArchiveKey::advertised(archive.content_key.expose())?;
                 let bytes = std::mem::replace(&mut archive.archive, Vec::new().into());
                 let verified = bytes.verified_sha256().map(|digest| (bytes.len(), digest));
                 let index = index_archive(bytes.into_bytes(), &caches.files, key.is_some())?;
@@ -254,6 +246,7 @@ pub(crate) fn validate_archive_parts_cached(
         indexed,
         key.map(|cipher| ArchiveKey {
             cipher,
+            legacy: None,
             requires_encrypted_index: false,
         }),
         memory,
@@ -491,17 +484,12 @@ fn admit_index(
             .and_then(brarchive_subpack_folder)
             .is_none_or(|folder| mounted.contains(folder) && (key.is_some() || folder == selected))
     });
-    if caches.expand_containers && !containers.is_empty() {
-        expand_brarchives(&mut pack, &containers, &root, mounted, room)?;
-    }
+    let unreadable_archived_index = caches.expand_containers
+        && expand_brarchives(&mut pack, &containers, &root, mounted, room)?;
     let (keys, subpack_encrypted) = if selected.is_empty() || key.is_none() {
         (Default::default(), false)
     } else {
-        let archived_index = pack.files.iter().find_map(|(path, entry)| {
-            (entry.member.is_some() && is_contents_index(path, mounted))
-                .then_some((path.as_ref(), Some(entry)))
-        });
-        let index = archived_index.or_else(|| loose_index(loose_indexes, mounted));
+        let index = selected_index(&pack, loose_indexes, mounted, unreadable_archived_index)?;
         load_index_keys(&pack, key.as_ref(), index, Some(&file_keys))?
     };
     if key.is_some_and(|key| key.requires_encrypted_index) && !root_encrypted && !subpack_encrypted
@@ -616,21 +604,24 @@ fn verify_brarchive(
 }
 
 /// Expands every readable container into the rooted files of a pack whose loose metadata is
-/// already valid, where `selected` names the mounted subpack. Unreadable containers are skipped
-/// and counted. Containers are verified in parallel batches so a pack that outgrows `room`
-/// stops before the rest are decoded.
+/// already valid, reporting unreadable members named as the mounted subpack's index.
+/// Bounded verification batches stop inflating containers once a pack outgrows `room`.
 fn expand_brarchives(
     pack: &mut ValidatedPack,
     mut containers: &[BrArchiveContainer],
     root: &str,
     selected: MountedSubpack<'_>,
     room: StackRoom,
-) -> Result<(), AdmissionError> {
+) -> Result<bool, AdmissionError> {
+    if containers.is_empty() {
+        return Ok(false);
+    }
     let mut folded = pack
         .files
         .keys()
         .map(|path| (path.to_ascii_lowercase(), path.clone()))
         .collect();
+    let mut unreadable_index = false;
     while !containers.is_empty() {
         let mut batch_bytes = 0;
         let batch_len = containers
@@ -650,13 +641,14 @@ fn expand_brarchives(
         for container in verified {
             match container {
                 Some(container) => {
-                    index_brarchive(pack, &mut folded, &container, selected, room)?;
+                    unreadable_index |=
+                        index_brarchive(pack, &mut folded, &container, selected, room)?;
                 }
                 None => pack.skipped_entries += 1,
             }
         }
     }
-    Ok(())
+    Ok(unreadable_index)
 }
 
 /// Validates a container header and returns the length of the descriptor table after it.
@@ -672,7 +664,7 @@ fn brarchive_table_len(bytes: &[u8], declared_size: u64) -> Option<u64> {
         .then_some(table_len)
 }
 
-/// Indexes a container's members in the rooted pack files, skipping and counting malformed ones.
+/// Indexes a container's members and reports any unreadable selected contents index.
 ///
 /// Declared bytes already include the container, so they only grow when members share ranges
 /// and together outsize it; an optimized pack thus meets the same limits as its loose equivalent.
@@ -682,7 +674,7 @@ fn index_brarchive(
     archive: &VerifiedBrArchive,
     selected: MountedSubpack<'_>,
     room: StackRoom,
-) -> Result<(), AdmissionError> {
+) -> Result<bool, AdmissionError> {
     let directory = &archive.directory;
     // Lookups use the mounted path, without the selected subpack's folder. The folder is held
     // to the same limit because every member's indexed path repeats it.
@@ -692,11 +684,13 @@ fn index_brarchive(
     };
     if folder > BRARCHIVE_MAX_PATH_BYTES {
         pack.skipped_entries += 1;
-        return Ok(());
+        return Ok(false);
     }
+    let at_subpack_root = folder == directory.len() + 1;
     let table_start = BRARCHIVE_HEADER_BYTES as u64;
     let content_start = table_start + archive.table_len;
     let mut member_bytes = 0u64;
+    let mut unreadable_index = false;
     let mut table = Box::<[u8]>::default();
     for start in (table_start..content_start).step_by(BRARCHIVE_DESCRIPTOR_BYTES) {
         let position = (start - table_start) as usize % BRARCHIVE_TABLE_CHUNK_BYTES;
@@ -733,6 +727,9 @@ fn index_brarchive(
         if offset + len > archive.declared_size
             || directory.len() + 1 + name.len() - folder > BRARCHIVE_MAX_PATH_BYTES
         {
+            if at_subpack_root && name.eq_ignore_ascii_case(CONTENTS_INDEX_NAME) {
+                unreadable_index = true;
+            }
             pack.skipped_entries += 1;
             continue;
         }
@@ -772,7 +769,8 @@ fn index_brarchive(
         .checked_add(member_bytes.saturating_sub(archive.declared_size))
         .filter(|total| *total <= MAX_DECLARED_BYTES_PER_PACK)
         .ok_or(AdmissionError::DeclaredSizeTooLarge)?;
-    room.check(pack.admitted_entry_count, pack.declared_bytes)
+    room.check(pack.admitted_entry_count, pack.declared_bytes)?;
+    Ok(unreadable_index)
 }
 
 /// Returns the directory a container inside the pack `root` expands into.

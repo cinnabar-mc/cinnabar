@@ -32,6 +32,20 @@ impl ContentKey {
         Self::valid_legacy_length(bytes).then(|| Self(bytes.trim_ascii().into()))
     }
 
+    /// Returns the legacy interpretation only when it uses a different AES key.
+    #[cfg(feature = "handoff")]
+    pub(crate) fn legacy_fallback(&self, bytes: &[u8]) -> Option<Self> {
+        if bytes.trim_ascii() == self.0.as_ref() {
+            return None;
+        }
+        Self::from_trimmed(bytes)
+    }
+
+    /// Short AES keys use the legacy whitespace rules for listed keys.
+    pub(crate) fn is_short(&self) -> bool {
+        self.0.len() < 32
+    }
+
     /// Plaintext packs require a full advertised AES key even when they have no index.
     pub(crate) fn valid_legacy_length(bytes: &[u8]) -> bool {
         matches!(bytes.trim_ascii().len(), 16 | 24 | 32)
@@ -201,41 +215,77 @@ fn encrypted_entry(row: &RawValue) -> ContentsEntry {
     }
 }
 
-/// Reads a version-zero index. The packet already supplied the key for this archive.
-fn encrypted_contents(raw: &[u8], pack_key: &ContentKey) -> Option<Contents> {
+/// Returns the payload of a version-zero index with a valid content ID length.
+fn encrypted_payload(raw: &[u8]) -> Option<&[u8]> {
     let (header, payload) = raw.split_at_checked(CONTENTS_HEADER_BYTES)?;
     let id = &header[17..];
-    if id.iter().position(|&byte| byte == 0).unwrap_or(id.len()) != usize::from(header[16]) {
-        return None;
-    }
+    (id.iter().position(|&byte| byte == 0).unwrap_or(id.len()) == usize::from(header[16]))
+        .then_some(payload)
+}
+
+/// Opens one encrypted index object, tolerating padding after it.
+fn decrypt_contents(payload: &[u8], pack_key: &ContentKey) -> Option<Contents> {
     let mut body = Zeroizing::new(payload.to_vec());
     pack_key.decrypt(&mut body);
-    parse_jsonc::<EncryptedContents>(index_object(&body)?)
+    parse_decrypted_contents(&body)
+}
+
+/// Applies the encrypted schema to bytes already decrypted by the caller.
+fn parse_decrypted_contents(body: &[u8]) -> Option<Contents> {
+    parse_jsonc::<EncryptedContents>(index_object(body)?)
         .ok()
         .map(|index| index.0)
 }
 
-/// Retains usable file keys even when other entries have no usable key or path.
+pub(crate) type FileKeys = HashMap<Box<str>, ContentKey>;
+
+/// Uses the trimmed cipher only if the advertised cipher cannot open the envelope.
 pub(crate) fn contents_file_keys(
     raw: &[u8],
     pack_key: &ContentKey,
-) -> Result<HashMap<Box<str>, ContentKey>, AdmissionError> {
-    let encrypted = is_encrypted_index(raw);
-    let contents = if encrypted {
-        encrypted_contents(raw, pack_key)
-    } else {
-        parse_jsonc::<Contents>(raw).ok()
+    legacy: Option<&ContentKey>,
+) -> Result<FileKeys, AdmissionError> {
+    if !is_encrypted_index(raw) {
+        let contents =
+            parse_jsonc::<Contents>(raw).map_err(|_| AdmissionError::MalformedContentsIndex)?;
+        return file_keys(contents, false, ContentKey::from_trimmed);
     }
-    .ok_or(AdmissionError::MalformedContentsIndex)?;
+    let payload = encrypted_payload(raw).ok_or(AdmissionError::MalformedContentsIndex)?;
+    if let Some(contents) = decrypt_contents(payload, pack_key) {
+        return encrypted_file_keys(contents, pack_key.is_short());
+    }
+    let contents = legacy
+        .and_then(|key| decrypt_contents(payload, key))
+        .ok_or(AdmissionError::MalformedContentsIndex)?;
+    encrypted_file_keys(contents, true)
+}
+
+/// Reads a headerless index after decryption, preserving ordinary file key normalization.
+pub(crate) fn decrypted_file_keys(body: &[u8]) -> Result<FileKeys, AdmissionError> {
+    let contents = parse_decrypted_contents(body).ok_or(AdmissionError::MalformedContentsIndex)?;
+    file_keys(contents, true, ContentKey::from_trimmed)
+}
+
+/// Preserves byte-exact keys for current encrypted indexes and trimmed keys for legacy ones.
+fn encrypted_file_keys(contents: Contents, legacy: bool) -> Result<FileKeys, AdmissionError> {
+    let parse_key = if legacy {
+        ContentKey::from_trimmed
+    } else {
+        ContentKey::new
+    };
+    file_keys(contents, true, parse_key)
+}
+
+/// Retains usable file keys even when other entries have no usable key or path.
+fn file_keys(
+    contents: Contents,
+    keep_first: bool,
+    parse_key: fn(&[u8]) -> Option<ContentKey>,
+) -> Result<FileKeys, AdmissionError> {
     if contents.content.len() > MAX_ENTRIES_PER_PACK {
         return Err(AdmissionError::TooManyEntries);
     }
     let mut keys = HashMap::with_capacity(contents.content.len());
-    let parse_key = if encrypted {
-        ContentKey::new
-    } else {
-        ContentKey::from_trimmed
-    };
     for entry in contents.content {
         let Some(key) = entry
             .key
@@ -245,7 +295,7 @@ pub(crate) fn contents_file_keys(
             continue;
         };
         if let Some(path) = canonical_path(entry.path.as_bytes()) {
-            if encrypted {
+            if keep_first {
                 keys.entry(path).or_insert(key);
             } else {
                 keys.insert(path, key);
@@ -264,9 +314,26 @@ pub(crate) fn is_encrypted_index(raw: &[u8]) -> bool {
 pub(crate) mod tests {
     use super::*;
 
+    /// Opens a fixture with one supplied cipher.
+    fn contents_file_keys(raw: &[u8], key: &ContentKey) -> Result<FileKeys, AdmissionError> {
+        super::contents_file_keys(raw, key, None)
+    }
+
     /// CFB8 encryption, the inverse of `ContentKey::decrypt`.
     pub(crate) fn encrypt(key: &[u8], data: &mut [u8]) {
-        let cipher = aes::Aes256::new_from_slice(key).expect("test key is 32 bytes");
+        match key.len() {
+            16 => encrypt_with(&aes::Aes128::new_from_slice(key).unwrap(), key, data),
+            24 => encrypt_with(&aes::Aes192::new_from_slice(key).unwrap(), key, data),
+            _ => encrypt_with(&aes::Aes256::new_from_slice(key).unwrap(), key, data),
+        }
+    }
+
+    /// Encrypts test bytes serially to verify the batched reader.
+    fn encrypt_with<C: BlockCipherEncrypt<BlockSize = aes::cipher::consts::U16>>(
+        cipher: &C,
+        key: &[u8],
+        data: &mut [u8],
+    ) {
         let mut register = [0u8; 16];
         register.copy_from_slice(&key[..16]);
         let mut block = aes::Block::default();
@@ -282,7 +349,7 @@ pub(crate) mod tests {
     const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
 
     /// Builds a version-zero index with a length-prefixed, NUL-padded content ID.
-    pub(crate) fn encrypted_index(key: &[u8; 32], body: &[u8]) -> Vec<u8> {
+    pub(crate) fn encrypted_index(key: &[u8], body: &[u8]) -> Vec<u8> {
         let mut raw = vec![0; CONTENTS_HEADER_BYTES];
         raw[..CONTENTS_PREFIX.len()].copy_from_slice(CONTENTS_PREFIX);
         let id = b"11111111-2222-3333-4444-555555555555";

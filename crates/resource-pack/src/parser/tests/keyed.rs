@@ -611,6 +611,44 @@ fn optimized_selected_subpack_loads_its_mounted_index() {
 }
 
 #[test]
+fn unreadable_archived_index_requires_a_readable_selected_index() {
+    const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    let manifest =
+        manifest(r#", "subpacks":[{"folder_name":"high","name":"High","memory_tier":1}]"#);
+    let mut container = optimizer_fixture(&[("CoNTENTS.JSON", b"{}"), ("data.txt", b"data")]);
+    let offset = BRARCHIVE_HEADER_BYTES + BRARCHIVE_OFFSET_FIELD.start;
+    container[offset..offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let container_path = brarchive_path("subpacks/high");
+    let mut files = vec![
+        ("manifest.json", manifest.as_bytes()),
+        (container_path.as_str(), container.as_slice()),
+    ];
+    let admit = |files: &[(&str, &[u8])], selected: &str| {
+        validate_archive_parts(
+            PACK_ID,
+            Version([1, 2, 3]),
+            selected,
+            zip_files(files),
+            ContentKey::new(KEY),
+            None,
+        )
+    };
+    assert_eq!(
+        admit(files.as_slice(), "high").unwrap_err(),
+        AdmissionError::MissingContentsIndex
+    );
+    let (unselected, _) = admit(files.as_slice(), "").unwrap();
+    assert!(unselected.read_file("data.txt").unwrap().is_none());
+
+    files.push(("subpacks/high/contents.json", b"{}"));
+    let (selected, _) = admit(files.as_slice(), "high").unwrap();
+    assert_eq!(
+        selected.read_file("data.txt").unwrap().as_deref(),
+        Some(b"data".as_slice())
+    );
+}
+
+#[test]
 fn selected_key_beats_root_key_across_both_archive_member_spellings() {
     use crate::crypto::tests::{encrypt, encrypted_index};
 
@@ -673,41 +711,49 @@ fn selected_subpack_index_can_be_encrypted_as_a_root_listed_file() {
         KEY,
         br#"{"content":[{"path":"subpacks/high/CONTENTS.JSON","key":"abcdefghijklmnopqrstuvwxyz012345"}]}"#,
     );
-    let body = br#"{"content":[{"path":"data.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#;
-    let mut index = body.to_vec();
-    encrypt(INDEX_KEY, &mut index);
     let mut data = b"selected file".to_vec();
     encrypt(KEY, &mut data);
     let container_path = brarchive_path("subpacks/high");
-    for optimized in [false, true] {
-        let container = optimizer_fixture(&[("CONTENTS.JSON", &index), ("data.txt", &data)]);
-        let mut files = vec![
-            ("manifest.json", manifest.as_bytes()),
-            ("contents.json", root_index.as_slice()),
-        ];
-        if optimized {
-            files.push(("subpacks/high/contents.json", b"replaced"));
-            files.push((&container_path, &container));
-        } else {
-            files.push(("subpacks/high/CONTENTS.JSON", &index));
-            files.push(("subpacks/high/data.txt", &data));
+    for body in [
+        br#"{"content":[{"path":"data.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#.as_slice(),
+        b"{\"content\":[{\"path\":\"data.txt\",\"key\":\" 0123456789abcdefghijklmnopqrstuv\"}]}\0pad",
+        br#"{"content":null,"content":[null,{},false,
+            {"path":null,"key":5},
+            {"path":"ignored.txt","path":"data.txt",
+             "key":"abcdefghijklmnopqrstuvwxyz012345","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
+    ] {
+        let mut index = body.to_vec();
+        encrypt(INDEX_KEY, &mut index);
+        for optimized in [false, true] {
+            let container = optimizer_fixture(&[("CONTENTS.JSON", &index), ("data.txt", &data)]);
+            let mut files = vec![
+                ("manifest.json", manifest.as_bytes()),
+                ("contents.json", root_index.as_slice()),
+            ];
+            if optimized {
+                files.push(("subpacks/high/contents.json", b"replaced"));
+                files.push((&container_path, &container));
+            } else {
+                files.push(("subpacks/high/CONTENTS.JSON", &index));
+                files.push(("subpacks/high/data.txt", &data));
+            }
+            let (pack, _) = validate_archive_parts(
+                PACK_ID,
+                Version([1, 2, 3]),
+                "high",
+                zip_files(&files),
+                ContentKey::new(KEY),
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                pack.read_file("contents.json").unwrap().as_deref(),
+                Some(body)
+            );
+            assert_eq!(
+                pack.read_file("data.txt").unwrap().as_deref(),
+                Some(b"selected file".as_slice())
+            );
         }
-        let (pack, _) = validate_archive_parts(
-            PACK_ID,
-            Version([1, 2, 3]),
-            "high",
-            zip_files(&files),
-            ContentKey::new(KEY),
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            pack.read_file("contents.json").unwrap().as_deref(),
-            Some(body.as_slice())
-        );
-        assert_eq!(
-            pack.read_file("data.txt").unwrap().as_deref(),
-            Some(b"selected file".as_slice())
-        );
     }
 }

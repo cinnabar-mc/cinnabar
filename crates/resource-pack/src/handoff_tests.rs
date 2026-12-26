@@ -277,6 +277,35 @@ fn encrypted_index_keeps_the_first_32_advertised_key_bytes() {
 }
 
 #[test]
+fn required_encrypted_pack_preserves_whitespace_padded_legacy_keys() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const PACK_KEY: &str = "0123456789abcdef";
+    const FILE_KEY: &str = "legacy-file-key-24-bytes";
+    let index = encrypted_index(
+        PACK_KEY.as_bytes(),
+        format!(r#"{{"content":[{{"path":"data.bin","key":"{FILE_KEY:>32}"}}]}}"#).as_bytes(),
+    );
+    let mut data = b"legacy asset\0\xff".to_vec();
+    encrypt(FILE_KEY.as_bytes(), &mut data);
+    for advertised in [PACK_KEY.to_owned(), format!("{PACK_KEY:<32}")] {
+        let archive = ResourcePackArchive::with_content_key(
+            PACK_ID,
+            "1.2.3".into(),
+            String::new(),
+            pack_zip(PACK_ID, &[("contents.json", &index), ("data.bin", &data)]),
+            advertised.into_bytes(),
+        );
+        let stack = validate_handoff(handoff(vec![archive]).with_required(true));
+        assert!(stack.rejections().is_empty(), "{:?}", stack.rejections());
+        assert_eq!(
+            stack.packs()[0].read_file("data.bin").unwrap().as_deref(),
+            Some(b"legacy asset\0\xff".as_slice())
+        );
+    }
+}
+
+#[test]
 fn required_stack_with_undeclared_subpack_labels_keeps_root_layers() {
     let upper = Uuid::from_u128(2);
     let archives = [
