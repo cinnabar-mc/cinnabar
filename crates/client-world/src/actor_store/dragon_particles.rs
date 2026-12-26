@@ -36,7 +36,7 @@ impl ActorStore {
                     self.latest_sequence,
                     self.dimension,
                     SpawnParticleEffectEvent {
-                        dimension,
+                        dimension: dimension.into(),
                         actor_unique_id: None,
                         position,
                         effect: DEATH_EXPLOSION.into(),
@@ -57,7 +57,7 @@ impl ActorStore {
                 self.latest_sequence,
                 self.dimension,
                 SpawnParticleEffectEvent {
-                    dimension,
+                    dimension: dimension.into(),
                     actor_unique_id: None,
                     position,
                     effect: DYING_EXPLOSION.into(),

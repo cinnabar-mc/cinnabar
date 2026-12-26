@@ -12,14 +12,12 @@ const SWIRL_DIRECTION: &str =
 impl ActorStore {
     /// Emits world-space particles from the pose at this simulation tick.
     pub(super) fn advance_wither_particles(&mut self) {
-        let Ok(dimension) = u8::try_from(self.dimension) else {
-            return;
-        };
         for runtime in &self.effect_members.withers {
             let Some(actor) = self.actors.get(runtime) else {
                 continue;
             };
-            if !actor.body_yaw.is_finite() || !actor.position.iter().all(|v| v.is_finite()) {
+            let yaw = self.animation.tick_body_yaw(*runtime).unwrap_or(actor.yaw);
+            if !yaw.is_finite() || !actor.position.iter().all(|v| v.is_finite()) {
                 continue;
             }
             let shield = actor_animation::wither_shield_powered(actor);
@@ -31,7 +29,7 @@ impl ActorStore {
                     self.latest_sequence,
                     self.dimension,
                     SpawnParticleEffectEvent {
-                        dimension,
+                        dimension: self.dimension,
                         actor_unique_id: None,
                         position,
                         effect: effect.identifier().into(),
@@ -40,7 +38,7 @@ impl ActorStore {
                     },
                 );
             };
-            for head in heads(actor.position, actor.body_yaw) {
+            for head in heads(actor.position, yaw) {
                 emit(jitter(head, &mut seed), ParticleEffect::BasicSmokeParticle);
                 if shield {
                     emit(

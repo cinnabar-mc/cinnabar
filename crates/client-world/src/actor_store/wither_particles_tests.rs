@@ -1,44 +1,59 @@
 use assets::facts::ParticleEffect;
-use protocol::{ActorMetadata, ActorMetadataValue, ParticleEvent, SpawnParticleEffectEvent};
+use protocol::{
+    ActorEvent, ActorMetadata, ActorMetadataValue, ParticleEvent, SpawnParticleEffectEvent,
+};
 use protocol_ids::ActorDataKey;
 
-use crate::actor_store::{ActorStore, tests::entity_spawn};
+use crate::actor_store::{
+    ActorStore,
+    tests::{entity_spawn, network_move},
+};
 
 fn wither(flying: i16, invulnerable: i32) -> ActorStore {
     let mut store = ActorStore::new(1, 0);
-    store.apply(
-        1,
-        1,
-        entity_spawn(
-            7,
-            17,
-            "minecraft:wither",
-            [
-                ActorMetadata {
-                    key: ActorDataKey::AerialAttack.wire_value(),
-                    value: ActorMetadataValue::Short(flying),
-                },
-                ActorMetadata {
-                    key: ActorDataKey::InvulnerableTicks.wire_value(),
-                    value: ActorMetadataValue::Int(invulnerable),
-                },
-            ]
-            .into(),
-        ),
-    );
+    spawn_wither(&mut store, flying, invulnerable);
     store
+}
+
+fn spawn_wither(store: &mut ActorStore, flying: i16, invulnerable: i32) {
+    let ActorEvent::Spawn(mut spawn) = entity_spawn(
+        7,
+        17,
+        "minecraft:wither",
+        [
+            ActorMetadata {
+                key: ActorDataKey::AerialAttack.wire_value(),
+                value: ActorMetadataValue::Short(flying),
+            },
+            ActorMetadata {
+                key: ActorDataKey::InvulnerableTicks.wire_value(),
+                value: ActorMetadataValue::Int(invulnerable),
+            },
+        ]
+        .into(),
+    ) else {
+        unreachable!()
+    };
+    spawn.dimension = store.dimension;
+    store.apply(1, 1, ActorEvent::Spawn(spawn));
 }
 
 fn tick(store: &mut ActorStore) -> Vec<SpawnParticleEffectEvent> {
     store.advance_interpolation_ticks(1);
+    take_effects(store)
+}
+
+fn take_effects(store: &mut ActorStore) -> Vec<SpawnParticleEffectEvent> {
+    let dimension = store.dimension;
     store
         .take_particle_effects()
         .into_iter()
         .map(|event| {
+            assert_eq!(event.dimension, dimension);
             let ParticleEvent::Spawn(effect) = event.event else {
                 unreachable!()
             };
-            assert_eq!(effect.dimension, 0);
+            assert_eq!(i64::from(effect.dimension), i64::from(dimension));
             assert_eq!(effect.actor_unique_id, None);
             assert!(effect.position.iter().all(|value| value.is_finite()));
             effect
@@ -99,6 +114,81 @@ fn side_heads_rotate_around_the_body_below_the_center_head() {
 }
 
 #[test]
+fn smoke_follows_the_body_through_interpolated_movement() {
+    let compiled = actor_animation::test_support::counting_random_compiled("minecraft:wither");
+    let assets = std::sync::Arc::new(
+        assets::RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
+    );
+    for rigged in [true, false] {
+        let make_store = |yaw| {
+            let mut store = if rigged {
+                ActorStore::new_with_entity_assets(1, 0, assets.clone())
+            } else {
+                ActorStore::new(1, 0)
+            };
+            spawn_wither(&mut store, 1, 0);
+            assert_eq!(tick(&mut store).len(), 3);
+            let ActorEvent::Move(mut movement) = network_move(7, 64.0, false) else {
+                unreachable!()
+            };
+            movement.position = [Some(3.0), None, None];
+            movement.yaw = Some(yaw);
+            movement.head_yaw = Some(yaw);
+            store.apply(1, 2, ActorEvent::Move(movement));
+            store
+        };
+        let mut turning = make_store(120.0);
+        let mut straight = make_store(0.0);
+        let mut batched = make_store(120.0);
+        let mut stepped = Vec::new();
+        for _ in 0..4 {
+            let turned = tick(&mut turning);
+            let unturned = tick(&mut straight);
+            assert_eq!(turned.len(), 3);
+            assert_eq!(unturned.len(), 3);
+            let rig = turning.actor_rig(7);
+            assert_eq!(rig.is_some(), rigged);
+            let yaw = rig.map_or_else(|| turning.get(7).unwrap().yaw, |rig| rig.body_yaw);
+            assert!(yaw > 0.0);
+            let (sin, cos) = yaw.to_radians().sin_cos();
+            let offset = [1.3 * (cos - 1.0), 0.0, 1.3 * sin];
+            for ((turned, unturned), sign) in turned.iter().zip(&unturned).zip([0.0, 1.0, -1.0]) {
+                for (axis, delta) in offset.into_iter().enumerate() {
+                    let actual = turned.position[axis] - unturned.position[axis];
+                    assert!(
+                        (actual - delta * sign).abs() < 1e-5,
+                        "body yaw={yaw}, axis={axis}"
+                    );
+                }
+            }
+            stepped.extend(turned);
+        }
+        batched.advance_interpolation_frame(4);
+        assert_eq!(take_effects(&mut batched), stepped);
+    }
+}
+
+#[test]
+fn smoke_and_swirls_are_committed_in_custom_dimensions() {
+    for dimension in [1000, i32::from(u16::MAX)] {
+        let mut store = ActorStore::new(1, dimension);
+        spawn_wither(&mut store, 0, 10);
+        assert!(store.get(7).is_some());
+        store.advance_interpolation_frame(1);
+        let effects = take_effects(&mut store);
+        assert_eq!(effects.len(), 9);
+        for (index, effect) in effects.into_iter().enumerate() {
+            let expected = if index.is_multiple_of(3) {
+                ParticleEffect::BasicSmokeParticle
+            } else {
+                ParticleEffect::WitherBossInvulnerable
+            };
+            assert_eq!(effect.effect.as_ref(), expected.identifier());
+        }
+    }
+}
+
+#[test]
 fn wither_effects_stop_on_removal_or_dimension_change() {
     let mut store = wither(0, 10);
     assert_eq!(tick(&mut store).len(), 9);
@@ -124,7 +214,7 @@ fn smoke_varies_between_ticks_and_skips_invalid_poses() {
     let mut store = wither(1, 0);
     let first = tick(&mut store);
     assert_ne!(first, tick(&mut store));
-    store.actors.get_mut(&7).unwrap().body_yaw = f32::NAN;
+    store.actors.get_mut(&7).unwrap().yaw = f32::NAN;
     store.advance_wither_particles();
     assert!(store.take_particle_effects().is_empty());
 }
