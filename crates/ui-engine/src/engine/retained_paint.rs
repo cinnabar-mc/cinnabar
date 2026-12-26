@@ -19,6 +19,7 @@ mod tests;
 #[derive(Default)]
 pub struct RetainedPaint {
     last: Option<Painted>,
+    pub(super) controls: super::control_paint::Controls,
     /// Paints run rather than reused, for cache tests and profiling.
     pub paints: usize,
     /// The atlas keys the screen last required, kept across paints and replays.
@@ -111,6 +112,17 @@ pub(super) fn reusable(art: &ScreenArt<'_>) -> bool {
 impl RetainedPaint {
     /// Drops the last paint, so the next one runs in full, and the keys resolved for its layout.
     pub fn forget(&mut self) {
+        self.controls = Default::default();
+        self.invalidate();
+    }
+
+    /// Number of eligible leaves painted from scratch in the last partial paint.
+    pub fn rebuilt_controls(&self) -> usize {
+        self.controls.rebuilt
+    }
+
+    /// A failed or incomplete paint cannot be replayed as a whole.
+    pub(super) fn invalidate(&mut self) {
         self.last = None;
         self.required.clear();
     }

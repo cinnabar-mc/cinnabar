@@ -813,3 +813,29 @@ fn an_image_read_during_a_paint_is_laid_out_by_the_next_frame() {
         );
     }
 }
+
+#[test]
+fn changing_a_hud_timer_only_rebuilds_its_own_leaf() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture",
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"title":{"type":"label","size":[50,20],"text":"heading"}},
+                {"timer":{"type":"label","size":[50,20],"text":"#text",
+                    "bindings":[{"binding_name":"#timer","binding_name_override":"#text"}]}},
+                {"score":{"type":"label","size":[50,20],"text":"score"}}
+            ]}
+        }),
+    );
+    fixture.layouts = TextLayoutCache::new(32, 1 << 20);
+    for (step, timer) in ["10", "09", "08"].into_iter().enumerate() {
+        Arc::make_mut(&mut fixture.data).set_global("#timer", json_ui::Scalar::Text(timer.into()));
+        let actual = fixture.frame(0.0, false, true);
+        assert_eq!(
+            fixture.retained.rebuilt_controls(),
+            if step == 0 { 3 } else { 1 }
+        );
+        assert_eq!(actual, fixture.frame(0.0, false, false));
+    }
+}

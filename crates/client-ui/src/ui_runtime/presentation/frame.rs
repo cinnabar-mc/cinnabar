@@ -636,10 +636,7 @@ enum Redrawn {
 /// the last frame's viewport and lists its nodes in draw order; `None` asks for a full build.
 fn redraw_changed(
     last: Option<&mut BuiltFrame>,
-    (previous, buffers): (
-        Option<&UiRenderInput>,
-        &mut render_model::FrameBuffers<render_model::UiRenderVertex>,
-    ),
+    (previous, buffers): (Option<&UiRenderInput>, &mut render_model::UiVertexBuffers),
     textures: &Arc<UiRenderTextureArray>,
     nodes: &[UiNode],
     frame: ([u32; 2], f32, SafeArea),

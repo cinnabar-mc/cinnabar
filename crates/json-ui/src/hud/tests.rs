@@ -390,7 +390,7 @@ fn closed_chat_lines_use_the_chosen_font_size_and_line_spacing() {
         chat_text,
         ..Default::default()
     });
-    let vars = &data.factories["chat_item_factory"][0].vars;
+    let vars = &data.factories["chat_item_factory"].get(0).unwrap().vars;
     assert_eq!(vars["chat_font_scale_factor"], json!(chat_text.font_scale));
     assert_eq!(vars["chat_line_spacing"], json!(chat_text.line_spacing));
 }

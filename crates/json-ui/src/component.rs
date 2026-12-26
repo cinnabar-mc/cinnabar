@@ -33,7 +33,7 @@ pub use slider::{SliderManager, SliderMeta};
 pub use sound::SoundMeta;
 pub use toggle::{ToggleManager, ToggleMeta};
 pub use tooltip::{TooltipMeta, TooltipPopup};
-pub(crate) use tooltip::{holds_trigger, place_popups, popup_visibility};
+pub(crate) use tooltip::{holds_trigger, place_popups, popup_visibility, try_place_popups};
 
 /// What a control's components write into property bags, keyed by layout key.
 /// Binding reads these over the screen's data, as vanilla's bag writes persist

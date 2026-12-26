@@ -7,6 +7,9 @@ use std::{
 
 use bytemuck::{Pod, Zeroable};
 
+mod patch;
+pub use patch::UiVertexBuffers;
+
 pub const MAX_UI_VERTICES: usize = 262_144;
 pub const MAX_UI_INDICES: usize = 393_216;
 pub const MAX_UI_BATCHES: usize = 8_192;
@@ -283,7 +286,9 @@ impl UiRenderInput {
         {
             return self.validate();
         }
-        if !Arc::ptr_eq(&self.vertices, &previous.vertices) {
+        if !Arc::ptr_eq(&self.vertices, &previous.vertices)
+            && !patch::checked(&previous.vertices, &self.vertices)
+        {
             match admit_changed_vertices(&previous.vertices, &self.vertices) {
                 VertexUpdate::Admitted => {}
                 VertexUpdate::NonFinite => return Err(UiRenderRejectReason::NonFiniteVertex),

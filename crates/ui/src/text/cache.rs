@@ -28,6 +28,7 @@ pub struct TextLayoutCache {
     byte_cap: usize,
     retained_bytes: usize,
     next_id: u64,
+    shaped: u64,
     clock: u64,
     visual_overflows: u64,
     entries: BTreeMap<CacheKey, CacheEntry>,
@@ -52,6 +53,7 @@ impl TextLayoutCache {
             byte_cap,
             retained_bytes: 0,
             next_id: 1,
+            shaped: 0,
             clock: 0,
             visual_overflows: 0,
             entries: BTreeMap::new(),
@@ -81,6 +83,21 @@ impl TextLayoutCache {
             .next_id
             .checked_add(1)
             .ok_or(TextError::CacheCounterOverflow)?;
+        if let Some(limit) = request.wrap.max_lines {
+            let mut measured = key.clone();
+            measured.parameters.wrap.max_lines = None;
+            measured.parameters.wrap.align = TextLineAlign::Left;
+            measured.parameters.wrap.align_grid_65536 = 0;
+            if let Some(layout) = self.lookup(&measured, request.text)
+                && !layout.ellipsized()
+                && layout.lines_needed <= usize::from(limit)
+            {
+                let painted = layout_key(request, layout.key.content_sha256);
+                let layout = Arc::new(layout::align_measured(&layout, painted, id)?);
+                return self.retain(key, request.text, layout);
+            }
+        }
+        self.shaped += 1;
         #[cfg(test)]
         {
             self.work.sha256_calls += 1;
@@ -100,7 +117,7 @@ impl TextLayoutCache {
 
     /// Counts shaping attempts, including failed and uncached layouts.
     pub const fn built_layout_count(&self) -> u64 {
-        self.next_id - 1
+        self.shaped
     }
 
     /// Indexes content without calculating the published SHA-256 layout digest.
@@ -262,6 +279,7 @@ fn retained_layout_bytes(layout: &TextLayout, source_bytes: usize) -> Result<usi
         .glyphs
         .len()
         .checked_mul(size_of::<GlyphQuad>())
+        .and_then(|bytes| bytes.checked_add(2 * size_of::<usize>()))
         .ok_or(TextError::FixedPointOverflow)?;
     let arc_allocation = conservative_allocation_bytes(
         size_of::<TextLayout>()
@@ -271,11 +289,13 @@ fn retained_layout_bytes(layout: &TextLayout, source_bytes: usize) -> Result<usi
     [
         arc_allocation,
         conservative_allocation_bytes(glyph_bytes)?,
+        conservative_allocation_bytes(std::mem::size_of_val(&*layout.widths_64))?,
         conservative_allocation_bytes(
             layout
                 .source_indices
                 .len()
                 .checked_mul(size_of::<Option<usize>>())
+                .and_then(|bytes| bytes.checked_add(2 * size_of::<usize>()))
                 .ok_or(TextError::FixedPointOverflow)?,
         )?,
         conservative_allocation_bytes(source_bytes)?,

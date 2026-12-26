@@ -55,12 +55,12 @@ impl CollectionItem {
 
 /// An immutable collection whose unchanged publications compare in constant time.
 #[derive(Clone, Debug)]
-pub(crate) enum SharedCollection {
-    Whole(Arc<[CollectionItem]>),
-    Rows(Arc<[Arc<CollectionItem>]>),
+pub(crate) enum SharedCollection<T = CollectionItem> {
+    Whole(Arc<[T]>),
+    Rows(Arc<[Arc<T>]>),
 }
 
-impl SharedCollection {
+impl<T: PartialEq> SharedCollection<T> {
     /// Whether both publications share the entire backing array.
     pub(crate) fn shares(&self, other: &Self) -> bool {
         match (self, other) {
@@ -71,7 +71,7 @@ impl SharedCollection {
     }
 
     /// Reused rows can skip the property map comparison even after a neighbour changes.
-    pub(super) fn same_item(left: Option<&CollectionItem>, right: Option<&CollectionItem>) -> bool {
+    pub(super) fn same_item(left: Option<&T>, right: Option<&T>) -> bool {
         left.zip(right).is_some_and(|(a, b)| std::ptr::eq(a, b)) || left == right
     }
 
@@ -82,7 +82,7 @@ impl SharedCollection {
         }
     }
 
-    pub(super) fn get(&self, index: usize) -> Option<&CollectionItem> {
+    pub(crate) fn get(&self, index: usize) -> Option<&T> {
         match self {
             Self::Whole(items) => items.get(index),
             Self::Rows(items) => items.get(index).map(AsRef::as_ref),
@@ -90,7 +90,7 @@ impl SharedCollection {
     }
 }
 
-impl PartialEq for SharedCollection {
+impl<T: PartialEq> PartialEq for SharedCollection<T> {
     fn eq(&self, other: &Self) -> bool {
         self.shares(other)
             || (self.len() == other.len()
@@ -112,7 +112,7 @@ pub struct DataSource {
     pub(super) controls: BTreeMap<String, BTreeMap<String, Scalar>>,
     pub(crate) collection_defaults: BTreeMap<String, BTreeMap<String, Scalar>>,
     /// Controls created through named factories (`chat_item_factory`, …).
-    pub(crate) factories: BTreeMap<String, Arc<[FactoryItem]>>,
+    pub(crate) factories: BTreeMap<String, SharedCollection<FactoryItem>>,
     /// Screen-controller semantics: an unbound `#name` reads as `false` rather
     /// than leaving the template's literal in place.
     pub(super) strict: bool,
@@ -241,7 +241,14 @@ impl DataSource {
 
     /// The controls the factory named `name` holds, oldest first.
     pub fn set_factory(&mut self, name: impl Into<String>, items: Vec<FactoryItem>) {
-        self.factories.insert(name.into(), items.into());
+        self.factories
+            .insert(name.into(), SharedCollection::Whole(items.into()));
+    }
+
+    /// Publishes immutable factory rows shared with earlier frames, oldest first.
+    pub fn set_shared_factory(&mut self, name: impl Into<String>, items: Arc<[Arc<FactoryItem>]>) {
+        self.factories
+            .insert(name.into(), SharedCollection::Rows(items));
     }
 
     /// Answer the global a `grid_dimension_binding` named `name` (with its `#`)

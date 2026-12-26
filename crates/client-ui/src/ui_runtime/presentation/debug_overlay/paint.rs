@@ -18,6 +18,7 @@ pub(in super::super) struct PaintKey {
 /// Painted JSON-UI nodes retain their shared glyph runs between publications.
 #[derive(Default)]
 pub(in super::super) struct PaintedOverlay {
+    pub(in super::super) controls: ui_engine::engine::RetainedPaint,
     pub(in super::super) key: Option<PaintKey>,
     pub(in super::super) nodes: Vec<UiNode>,
     pub(in super::super) count: u32,

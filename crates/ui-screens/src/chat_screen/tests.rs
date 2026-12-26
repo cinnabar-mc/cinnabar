@@ -527,3 +527,46 @@ fn bedrock_chat_input_draws_vanilla_chat_screen_content() {
         }
     }
 }
+
+#[test]
+fn history_reuses_unchanged_rows_across_typing_and_fifo_rollover() {
+    let editor = ui::ChatEditor::new(ui::MAX_CHAT_INPUT_BYTES).unwrap();
+    let clocks = BTreeMap::new();
+    let settings = ChatSettings::default();
+    let mut rows = history::Rows::default();
+    let message = |id: usize| ui::ChatMessage {
+        display_text: None,
+        fifo_sequence: id as u64,
+        received_millis: 0,
+        kind: ui::ChatMessageKind::System,
+        source: None,
+        message: format!("row {id}").into(),
+        parameters: Arc::from([]),
+    };
+    let mut messages: VecDeque<_> = (0..MAX_MESSAGES).map(message).collect();
+    let mut check = |messages: &VecDeque<_>, first, language, rebuilt| {
+        let input = ChatInput {
+            local_player: "Alex",
+            editor: &editor,
+            messages,
+            first_message_id: first,
+            suggestions: &[],
+            usage: None,
+            selected_suggestion: None,
+            annotations: &[],
+            clocks: &clocks,
+            now_millis: 100,
+        };
+        let cached = chat_data_with_history(&input, &settings, &|_| None, &mut rows, language);
+        assert_eq!(rows.rebuilt, rebuilt);
+        assert_eq!(cached, chat_data(&input, &settings, &|_| None));
+    };
+    check(&messages, 0, [0; 3], MAX_MESSAGES);
+    check(&messages, 0, [0; 3], 0);
+    messages.pop_front();
+    messages.push_back(message(MAX_MESSAGES));
+    check(&messages, 1, [0; 3], 1);
+    messages[12].message = "changed".into();
+    check(&messages, 1, [0; 3], 1);
+    check(&messages, 1, [1; 3], MAX_MESSAGES);
+}

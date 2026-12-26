@@ -82,10 +82,6 @@ pub(super) fn draw_reusing<R: Borrow<FormRender>>(
         return Ok(Some(painted));
     }
     retained.paints += 1;
-    if !reusable(&art) {
-        retained.forget();
-        return paint(textures, frame, art, render, None);
-    }
     paint(textures, frame, art, render, Some(retained))
 }
 
@@ -190,12 +186,24 @@ fn paint(
 ) -> Result<Option<EngineFrame>, PaintError> {
     // A paint that fails part-way leaves nothing to reuse.
     if let Some(retained) = retained.as_deref_mut() {
-        retained.forget();
+        retained.invalidate();
     }
-    let inputs = retained.is_some().then(|| PaintInputs::of(&*frame, &art));
+    let inputs = (retained.is_some() && reusable(&art)).then(|| PaintInputs::of(&*frame, &art));
     let start = frame.nodes.len();
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     let atlas = textures.set.lock();
+    let controls = retained
+        .as_deref_mut()
+        .filter(|_| art.images.is_none())
+        .map(|retained| {
+            retained.controls.begin(
+                frame,
+                art,
+                textures.set.revision(&atlas),
+                render.nodes.len(),
+            );
+            &mut retained.controls
+        });
     let layouts = &mut *frame.layouts;
     let mut canvas = Canvas {
         textures: Textures {
@@ -231,7 +239,7 @@ fn paint(
     if inputs.is_some() {
         canvas.animator.record();
     }
-    let painted = paint_nodes(&mut canvas, render, art, &mut *frame.renderers);
+    let painted = paint_nodes(&mut canvas, render, art, &mut *frame.renderers, controls);
     // Recording stops even when painting failed, so later samples are not collected.
     let animation = inputs.is_some().then(|| canvas.animator.finish_record());
     let top = painted?;
@@ -290,6 +298,7 @@ fn paint_nodes(
     render: &FormRender,
     art: ScreenArt<'_>,
     renderers: &mut [&mut dyn CustomRenderer],
+    mut controls: Option<&mut super::control_paint::Controls>,
 ) -> Result<Vec<Range<usize>>, PaintError> {
     let view = art.view;
     let mut top: Vec<Range<usize>> = Vec::new();
@@ -303,13 +312,16 @@ fn paint_nodes(
                 .filter(|observer| node.paint_region == Some(observer.region))
             {
                 let (painted, bounds) =
-                    canvas.capture_paint_bounds(|canvas| canvas.paint(node, renderers));
+                    canvas.capture_paint_bounds(|canvas| canvas.paint(node, renderers, None));
                 if let Some(bounds) = bounds {
                     observer.bounds.include(bounds);
                 }
                 painted?;
             } else {
-                canvas.paint(node, renderers)?;
+                let slot = controls
+                    .as_deref_mut()
+                    .and_then(|controls| controls.slot(index, node));
+                canvas.paint(node, renderers, slot)?;
             }
             let lifted = index >= overlay_start
                 || matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == tooltip::RENDERER);
