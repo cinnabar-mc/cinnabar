@@ -69,6 +69,33 @@ fn identical_stacks_reuse_recorded_subscribers_without_reads() {
 }
 
 #[test]
+fn a_middle_edit_skips_unchanged_layers_and_checks_the_exact_deferred_read() {
+    let path = "textures/a.png";
+    let below = stack(&[(path, b"lower")]);
+    let above = stack(&[(path, b"upper")]);
+    let compose = |middle: &[u8]| {
+        let stack = ValidatedPackStack::compose(&below, &stack(&[(path, middle)])).unwrap();
+        Arc::new(ValidatedPackStack::compose(&stack, &above).unwrap())
+    };
+    let before = compose(b"old");
+    let after = compose(b"new");
+    let mut dependencies = Dependencies::new();
+    compile(Subscriber::Ui, &before, &mut dependencies, |view| {
+        view.track_file(path, 10)
+    });
+    let admission = PackAdmission::Validated(before.clone());
+    assert!(Changes::between(&after, Some((&admission, &dependencies))).ui);
+    for stack in [&before, &after] {
+        let reads: Vec<_> = stack
+            .packs()
+            .iter()
+            .map(|pack| resource_pack::test_support::file_read_count(pack, path).unwrap())
+            .collect();
+        assert_eq!(reads, [0, 1, 0]);
+    }
+}
+
+#[test]
 fn changed_blocks_skip_icon_comparison_reads() {
     let before = stack(&[
         ("blocks.json", b"old blocks"),

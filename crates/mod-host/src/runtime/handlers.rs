@@ -184,9 +184,10 @@ impl Instance {
         CallLimits { fuel, result_bytes }: CallLimits,
         call: impl FnOnce(&exports::Exports, &mut Store<State>) -> Result<R>,
     ) -> Result<R> {
-        crate::execution::arm(&mut self.store, fuel, false)?;
-        self.store.set_hostcall_fuel(result_bytes);
-        self.store.call_hook(|_, hook| {
+        let guest = self.store.guest_mut();
+        crate::execution::arm(guest, fuel, false)?;
+        guest.set_hostcall_fuel(result_bytes);
+        guest.call_hook(|_, hook| {
             anyhow::ensure!(
                 !matches!(hook, wasmtime::CallHook::CallingHost),
                 "event handlers cannot call host imports"
@@ -194,10 +195,11 @@ impl Instance {
             Ok(())
         });
         let timing = self.callback_timing();
-        let result = call(&self.exports, &mut self.store);
+        let result = call(&self.exports, self.store.guest_mut());
         self.charge_callback_time(timing);
-        self.store.call_hook(|_, _| Ok(()));
-        self.last_fuel = fuel - self.store.get_fuel().unwrap_or(0).min(fuel);
+        let guest = self.store.guest_mut();
+        guest.call_hook(|_, _| Ok(()));
+        self.last_fuel = fuel - guest.get_fuel().unwrap_or(0).min(fuel);
         result.map_err(|error| self.stop_handler(error))
     }
 }

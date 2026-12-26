@@ -36,8 +36,9 @@ impl Instance {
             "action filter authority denied"
         );
         let count = frame.transitions.len();
-        crate::execution::arm(&mut self.store, FILTER_FUEL, false)?;
-        self.store.call_hook(|_, hook| {
+        let guest = self.store.guest_mut();
+        crate::execution::arm(guest, FILTER_FUEL, false)?;
+        guest.call_hook(|_, hook| {
             anyhow::ensure!(
                 !matches!(hook, wasmtime::CallHook::CallingHost),
                 "action filters cannot call host imports"
@@ -45,16 +46,20 @@ impl Instance {
             Ok(())
         });
         let timing = self.callback_timing();
-        let result = self.exports.filter(&mut self.store, frame).and_then(|v| {
-            anyhow::ensure!(
-                v.accepted.len() == count,
-                "action verdict length differs from observed transitions"
-            );
-            Ok(v)
-        });
+        let result = self
+            .exports
+            .filter(self.store.guest_mut(), frame)
+            .and_then(|v| {
+                anyhow::ensure!(
+                    v.accepted.len() == count,
+                    "action verdict length differs from observed transitions"
+                );
+                Ok(v)
+            });
         self.charge_callback_time(timing);
-        self.store.call_hook(|_, _| Ok(()));
-        self.last_fuel = FILTER_FUEL - self.store.get_fuel().unwrap_or(0).min(FILTER_FUEL);
+        let guest = self.store.guest_mut();
+        guest.call_hook(|_, _| Ok(()));
+        self.last_fuel = FILTER_FUEL - guest.get_fuel().unwrap_or(0).min(FILTER_FUEL);
         if result.is_err() {
             self.quarantine();
         }

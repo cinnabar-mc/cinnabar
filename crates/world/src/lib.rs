@@ -15,7 +15,6 @@ mod light;
 mod light_solver;
 mod mesh_neighbourhood;
 mod mutation;
-mod nbt_tree;
 mod palette;
 mod section_snapshot;
 mod store;
@@ -28,8 +27,8 @@ pub use block_entity::{
     CELL_OVERLAYS_BLOCK_ENTITY_ID, CellOverlay, CellOverlays, DecodedBlockEntities,
     DecodedSubChunk, MAX_BLOCK_ENTITIES_PER_CHUNK, MAX_BLOCK_ENTITIES_PER_SUB_CHUNK,
     MAX_BLOCK_ENTITY_BYTES_PER_CHUNK, MAX_BLOCK_ENTITY_NBT_BYTES, MAX_BLOCK_ENTITY_TAIL_BYTES,
-    MAX_NBT_COLLECTION_LENGTH, MAX_NBT_DEPTH, MAX_NBT_STRING_BYTES, MAX_NBT_TAGS, OverlayItem,
-    OverlayLook, PistonMotion, PistonStep, ResolvedCellOverlays, ShapeActor,
+    MAX_NBT_COLLECTION_LENGTH, MAX_NBT_DEPTH, MAX_NBT_STRING_BYTES, MAX_NBT_TAGS, NbtCompound,
+    NbtValue, OverlayItem, OverlayLook, PistonMotion, PistonStep, ResolvedCellOverlays, ShapeActor,
 };
 pub use block_search::LoadedBlockScan;
 pub use chunk::{Chunk, ChunkKey, SubChunkKey};
@@ -50,7 +49,6 @@ pub use light_solver::{
 };
 pub use mesh_neighbourhood::{MeshDependencyMask, MeshNeighbourhood, MeshSample};
 pub use mutation::{BlockUpdate, NeighbourReach};
-pub use nbt_tree::{NbtCompound, NbtValue};
 pub use palette::{BLOCKS_PER_SUB_CHUNK, PackedIndices, Palette, PalettedStorage, SUB_CHUNK_SIDE};
 pub use section_snapshot::SectionSnapshot;
 pub use store::{

@@ -11669,6 +11669,7 @@ dependencies = [
  "sha2",
  "test-alloc",
  "thiserror 2.0.18",
+ "xxhash-rust",
 ]
 
 [[package]]

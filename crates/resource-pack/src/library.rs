@@ -447,7 +447,6 @@ impl GlobalPackLibrary {
             };
             stack = ValidatedPackStack::compose(&stack, &next)?;
         }
-        let _ = stack.fingerprint();
         Ok(Arc::new(stack))
     }
 
