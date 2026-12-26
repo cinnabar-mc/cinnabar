@@ -452,6 +452,35 @@ fn an_end_portal_eye_extends_neither_collision_nor_selection() {
     }
 }
 
+/// The seed insets the far face of a trapdoor by a millionth of a block, which vanilla does not.
+#[test]
+fn an_open_trapdoor_is_as_thick_on_every_side() {
+    let thickness = f64::from(assets::door::THICKNESS);
+    for record in fixture()
+        .0
+        .iter()
+        .filter(|record| record.name.as_ref() == "minecraft:trapdoor")
+    {
+        let input = fixture().1.by_sequential_id(record.sequential_id).unwrap();
+        let output = compile(record, input);
+        let [shape] = output.boxes.as_ref() else {
+            panic!("{}", record.canonical_state);
+        };
+        let extents = [
+            shape.max_x - shape.min_x,
+            shape.max_y - shape.min_y,
+            shape.max_z - shape.min_z,
+        ];
+        let units = f64::from(assets::block_shapes::COLLISION_UNITS_PER_BLOCK);
+        assert_eq!(
+            extents.into_iter().min(),
+            Some((thickness * units).round() as i32),
+            "{}",
+            record.canonical_state
+        );
+    }
+}
+
 #[test]
 fn pane_clipping_keeps_the_centre_extent_for_one_sided_connections() {
     let mut pane = record("minecraft:glass_pane").clone();

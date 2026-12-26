@@ -76,6 +76,8 @@ pub fn compile(record: &RegistryRecord, input: &BlockPhysicsRecord) -> BlockPhys
         output.boxes = Box::new([collision_box(visual::bamboo_stalk(state))]);
     } else if let Some(collision) = collision {
         output.boxes = collision.into_iter().map(collision_box).collect();
+    } else {
+        output.boxes.iter_mut().for_each(restore_inset_faces);
     }
     let mut flags = ShapeFlags::empty();
     flags.set(
@@ -201,6 +203,26 @@ fn pick_rule(record: &RegistryRecord, shapes: ShapeTraits) -> PickRule {
         PickRule::Creative
     } else {
         PickRule::Always
+    }
+}
+
+/// Moves faces the seed insets by a millionth of a block back to where vanilla has them.
+fn restore_inset_faces(shape: &mut CollisionBox) {
+    /// A ten-thousandth of a block, which every other face this close to it sits on.
+    const GRID: i32 = (assets::block_shapes::COLLISION_UNITS_PER_BLOCK / 10_000) as i32;
+    const INSET: i32 = GRID / 50;
+    for face in [
+        &mut shape.min_x,
+        &mut shape.min_y,
+        &mut shape.min_z,
+        &mut shape.max_x,
+        &mut shape.max_y,
+        &mut shape.max_z,
+    ] {
+        let near = (*face + GRID / 2).div_euclid(GRID) * GRID;
+        if (*face - near).abs() <= INSET {
+            *face = near;
+        }
     }
 }
 
