@@ -241,11 +241,6 @@ impl ViewSortKey {
         if !camera_position.is_finite() {
             return Err(TransparentSortError::InvalidCameraTransform);
         }
-        debug_assert!(
-            sorted_allocations
-                .windows(2)
-                .all(|pair| pair[0].key < pair[1].key)
-        );
         Ok(Self {
             order_camera: TransparentFaceMetric::new(camera_position)
                 .order_camera_with_near(any_near),

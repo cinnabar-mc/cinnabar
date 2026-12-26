@@ -4,13 +4,13 @@ use super::plan::{MixedStream, model_reference, water_reference};
 use super::*;
 use crate::queue_writes::ProfiledQueue as _;
 use render_scene::TransparentSortMetrics;
-use std::sync::Weak;
 
 /// A plan fixes both face order and absolute addresses. Weak pointers let invisible plans expire.
 #[derive(Debug)]
 pub(in crate::chunk) struct MixedUpload {
     buffer: BufferId,
-    plans: Vec<Weak<CachedMixedPlan>>,
+    /// Absolute start and plan at each batched draw, in submission order.
+    plans: Vec<(u32, Weak<CachedMixedPlan>)>,
 }
 
 impl CachedMixedPlan {
@@ -85,7 +85,8 @@ impl MixedTerrainRuntime {
         );
     }
 
-    /// Publishes ranges only for a complete upload or an identical resident sequence.
+    /// Rewrites one span from the first changed section through the last.
+    /// A failed write invalidates the slot and falls back to the original segments.
     pub(super) fn prepare_batch(
         &mut self,
         state: &mut TransparentSortState,
@@ -101,57 +102,67 @@ impl MixedTerrainRuntime {
         let slot = 1 - snapshot.buffer_slot();
         let base = u32::from(slot) * slot_refs as u32;
         let capacity = slot_refs.min(DEFAULT_TRANSPARENT_UPLOAD_REFS_PER_FRAME);
+        let resident = state
+            .mixed_upload
+            .as_ref()
+            .filter(|last| last.buffer == buffer);
         let mut count = 0;
         let mut saved = 0;
+        let mut batched = 0;
+        let mut dirty = capacity..0;
         for draw in &mut self.frame {
             let end = count + draw.plan.face_count();
             if draw.plan.fragmented() && end <= capacity {
-                draw.batch = Some((pipeline, base + count as u32..base + end as u32));
+                let start = base + count as u32;
+                let unchanged = resident
+                    .and_then(|last| last.plans.get(batched))
+                    .is_some_and(|(offset, plan)| {
+                        *offset == start && plan.as_ptr() == Arc::as_ptr(&draw.plan)
+                    });
+                if !unchanged {
+                    dirty.start = dirty.start.min(count);
+                    dirty.end = end;
+                }
+                draw.batch = Some((pipeline, start..base + end as u32));
                 saved += draw.plan.segments.len() - 1;
                 count = end;
+                batched += 1;
             }
         }
-        if count == 0 {
-            return;
-        }
-        let plans = || {
-            self.frame
-                .iter()
-                .filter(|draw| draw.batch.is_some())
-                .map(|draw| &draw.plan)
-        };
-        let resident = state.mixed_upload.as_ref().is_some_and(|last| {
-            last.buffer == buffer
-                && last
-                    .plans
-                    .iter()
-                    .map(Weak::as_ptr)
-                    .eq(plans().map(Arc::as_ptr))
-        });
-        if !resident {
-            if !budget.consume(count) {
+        if !dirty.is_empty() {
+            if !budget.consume(dirty.len()) {
                 for draw in &mut self.frame {
                     draw.batch = None;
                 }
                 return;
             }
             self.batch_refs.clear();
-            self.batch_refs.reserve(count);
-            for plan in plans() {
-                plan.append(&mut self.batch_refs);
+            self.batch_refs.reserve(dirty.len());
+            let mut last = state.mixed_upload.take().unwrap_or_else(|| MixedUpload {
+                buffer,
+                plans: Vec::with_capacity(batched),
+            });
+            last.buffer = buffer;
+            last.plans.clear();
+            for draw in &self.frame {
+                if let Some((_, range)) = &draw.batch {
+                    last.plans.push((range.start, Arc::downgrade(&draw.plan)));
+                    if dirty.contains(&((range.start - base) as usize)) {
+                        draw.plan.append(&mut self.batch_refs);
+                    }
+                }
             }
-            debug_assert_eq!(self.batch_refs.len(), count);
-            state.mixed_upload = None;
-            if !upload(transparent_ref_offset(slot, slot_refs, 0), &self.batch_refs) {
+            debug_assert_eq!(self.batch_refs.len(), dirty.len());
+            if !upload(
+                transparent_ref_offset(slot, slot_refs, dirty.start),
+                &self.batch_refs,
+            ) {
                 for draw in &mut self.frame {
                     draw.batch = None;
                 }
                 return;
             }
-            state.mixed_upload = Some(MixedUpload {
-                buffer,
-                plans: plans().map(Arc::downgrade).collect(),
-            });
+            state.mixed_upload = Some(last);
         }
         self.stats.draws_saved = saved;
     }

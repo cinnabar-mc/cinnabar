@@ -479,3 +479,191 @@ fn sorting_with_cached_distances_matches_pairwise_distance_order() {
         assert_eq!(sorted, expected);
     }
 }
+
+/// A changed middle order fits its own budget even when the whole mixed batch would not.
+#[test]
+fn one_resort_only_uploads_its_own_mixed_faces() {
+    let segments = merge_faces(
+        SubChunkKey::new(0, 0, 0, 0),
+        Vec3::ZERO,
+        ice_and_water(Vec3::ZERO, 0),
+        usize::MAX,
+    )
+    .unwrap();
+    let (plan, mut state) = batch_fixture(segments);
+    let mut replacement = CachedMixedPlan {
+        identity: plan.identity.clone(),
+        water_refs: plan.water_refs.clone(),
+        segments: plan.segments.clone(),
+    };
+    replacement.water_refs.reverse();
+    let changed = Arc::new(replacement);
+    let pipeline = CachedRenderPipelineId::new(1);
+    let buffer = BufferId::new();
+    let width: usize = plan.segments.iter().map(|s| s.range.len()).sum();
+    let sections = DEFAULT_TRANSPARENT_UPLOAD_REFS_PER_FRAME / width;
+    let slot = width * sections;
+    let middle = sections / 2;
+    let make_frame = |state: &TransparentSortState, centre: &Arc<CachedMixedPlan>| {
+        let mut mixed = MixedTerrainRuntime::default();
+        for i in 0..sections {
+            let current = if i == middle { centre } else { &plan };
+            mixed.frame.append(&mut frame(state, current).frame);
+        }
+        mixed
+    };
+    let mut budget = TransparentUploadBudget::default();
+    let mut before = make_frame(&state, &plan);
+    let mut gpu = Vec::new();
+    before.prepare_batch(
+        &mut state,
+        slot,
+        buffer,
+        pipeline,
+        &mut budget,
+        |offset, refs| {
+            assert_eq!(offset, transparent_ref_offset(1, slot, 0));
+            assert_eq!(refs.len(), slot);
+            gpu.extend_from_slice(refs);
+            true
+        },
+    );
+    assert_eq!(gpu.len(), slot);
+    let mut after = make_frame(&state, &changed);
+    budget.remaining_refs = width;
+    after.prepare_batch(
+        &mut state,
+        slot,
+        buffer,
+        pipeline,
+        &mut budget,
+        |offset, refs| {
+            assert_eq!(offset, transparent_ref_offset(1, slot, middle * width));
+            assert_eq!(refs.len(), width);
+            gpu[middle * width..(middle + 1) * width].copy_from_slice(refs);
+            true
+        },
+    );
+    assert_eq!(budget.remaining(), 0);
+    assert!(after.frame.iter().all(|draw| draw.batch.is_some()));
+    let mut warm = make_frame(&state, &changed);
+    let (_, calls) = test_alloc::count(|| {
+        warm.prepare_batch(&mut state, slot, buffer, pipeline, &mut budget, |_, _| {
+            panic!("unchanged section uploaded")
+        });
+        warm.finish_frame();
+    });
+    assert_eq!(calls, 0);
+    assert!(warm.frame.iter().all(|draw| draw.batch.is_some()));
+    let mut full = make_frame(&state, &changed);
+    let mut fresh = TransparentUploadBudget::default();
+    full.prepare_batch(
+        &mut state,
+        slot,
+        BufferId::new(),
+        pipeline,
+        &mut fresh,
+        |_, refs| {
+            assert_eq!(refs, gpu);
+            true
+        },
+    );
+    assert_eq!(
+        fresh.remaining(),
+        DEFAULT_TRANSPARENT_UPLOAD_REFS_PER_FRAME - slot
+    );
+}
+
+/// A length change moves the suffix, and a failed partial write leaves no reusable upload.
+#[test]
+fn shifted_mixed_ranges_and_partial_failures_require_fresh_uploads() {
+    let segments = |count: u32| {
+        (0..count)
+            .map(|i| MixedTerrainSegment {
+                stream: if i.is_multiple_of(2) {
+                    MixedStream::Model
+                } else {
+                    MixedStream::Water
+                },
+                range: i / 2..i / 2 + 1,
+            })
+            .collect()
+    };
+    let (plan, mut state) = batch_fixture(segments(4));
+    let (longer, _) = batch_fixture(segments(6));
+    let buffer = BufferId::new();
+    let pipeline = CachedRenderPipelineId::new(1);
+    let mut budget = TransparentUploadBudget::default();
+    for (middle, len, start, success) in [
+        (&plan, 12, 0, true),
+        (&longer, 10, 4, false),
+        (&plan, 12, 0, true),
+    ] {
+        let mut mixed = frame(&state, &plan);
+        mixed.frame.append(&mut frame(&state, middle).frame);
+        mixed.frame.append(&mut frame(&state, &plan).frame);
+        let before = budget.remaining();
+        mixed.prepare_batch(
+            &mut state,
+            64,
+            buffer,
+            pipeline,
+            &mut budget,
+            |offset, refs| {
+                assert_eq!(offset, transparent_ref_offset(1, 64, start));
+                assert_eq!(refs.len(), len);
+                success
+            },
+        );
+        assert_eq!(before - budget.remaining(), len);
+        assert_eq!(state.mixed_upload.is_some(), success);
+        assert!(
+            mixed
+                .frame
+                .iter()
+                .all(|draw| draw.batch.is_some() == success)
+        );
+    }
+}
+
+/// A skipped key never shifts another draw onto its plan, even if slot generations repeat.
+#[test]
+fn previous_plans_match_by_key_and_immutable_source() {
+    let make_plan = |x| {
+        let (mut plan, state) = batch_fixture(vec![
+            MixedTerrainSegment {
+                stream: MixedStream::Water,
+                range: 0..1,
+            },
+            MixedTerrainSegment {
+                stream: MixedStream::Model,
+                range: 0..1,
+            },
+        ]);
+        let identity = &mut Arc::get_mut(&mut plan).unwrap().identity;
+        identity.model.key.x = x;
+        identity.water.key.x = x;
+        (plan, state)
+    };
+    let (first, state) = make_plan(1);
+    let (last, replacement) = make_plan(3);
+    let mut mixed = frame(&state, &first);
+    mixed.frame.append(&mut frame(&state, &last).frame);
+    mixed.water = Some(WaterSource::new(state.committed().unwrap()));
+    mixed.finish_frame();
+    mixed.begin_frame();
+    let previous = &mut mixed.previous;
+    let source = previous.water.as_ref().unwrap();
+    assert!(source.matches(state.committed().unwrap()));
+    assert!(!source.matches(replacement.committed().unwrap()));
+    for x in [0, 2, 3, 5] {
+        let found = previous.find(SubChunkKey::new(0, x, 0, 0));
+        if x == 3 {
+            assert!(Arc::ptr_eq(&found.unwrap().plan, &last));
+        } else {
+            assert!(found.is_none());
+        }
+    }
+    mixed.finish_frame();
+    assert_eq!(Arc::strong_count(&last), 1);
+}

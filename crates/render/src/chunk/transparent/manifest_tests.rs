@@ -160,3 +160,60 @@ fn the_near_check_matches_a_full_scan() {
         );
     }
 }
+
+/// Distant streaming must leave both shared arrays intact until the admission boundary moves.
+#[test]
+fn beyond_ceiling_edits_keep_the_manifest_and_retry_missing_groups() {
+    let mut arena = arena();
+    for x in 0..10_000 {
+        record(&mut arena, x, 1);
+    }
+    let mut runtime = TransparentSortRuntime {
+        ref_ceiling: 10_000,
+        ..default()
+    };
+    let metrics = TransparentSortMetrics::default();
+    let (first, built) = manifest(&mut runtime, &arena, [0; 3], &metrics);
+    assert_eq!(built, 5_000);
+    let groups = runtime.manifest_groups();
+    for x in 10_000..10_016 {
+        record(&mut arena, x, 1);
+        let (same, built) = manifest(&mut runtime, &arena, [0; 3], &metrics);
+        assert_eq!(built, 0);
+        assert!(Arc::ptr_eq(&first, &same));
+        assert!(Arc::ptr_eq(&groups, &runtime.manifest_groups()));
+    }
+    assert_eq!(metrics.snapshot().ceiling_reject_count, 17);
+    let (_, calls) = test_alloc::count(|| {
+        for _ in 0..32 {
+            let (same, built) = manifest(&mut runtime, &arena, [0; 3], &metrics);
+            assert_eq!(built, 0);
+            assert!(Arc::ptr_eq(&first, &same));
+        }
+    });
+    assert_eq!(calls, 0);
+
+    // Removing the first rejected section changes which later edits can affect admission.
+    arena
+        .transparent_liquids
+        .forget(Entity::from_bits(5_001), identity(5_000, 1).key);
+    let (still, _) = manifest(&mut runtime, &arena, [0; 3], &metrics);
+    assert_eq!(first, still);
+    arena
+        .transparent_liquids
+        .forget(Entity::from_bits(1), identity(0, 1).key);
+    let (shifted, built) = manifest(&mut runtime, &arena, [0; 3], &metrics);
+    assert_eq!(built, 1);
+    assert_eq!(shifted.last(), Some(&identity(5_001, 1)));
+
+    record(&mut arena, 2, 2);
+    let pending = runtime.resident_manifest(&arena, TINT, [0; 3], |_| None, &metrics);
+    assert_eq!(pending.len(), first.len() - 1);
+    record(&mut arena, 20_000, 1);
+    let (retried, built) = manifest(&mut runtime, &arena, [0; 3], &metrics);
+    assert_eq!(built, 1);
+    assert_eq!(retried[1], identity(2, 2));
+    let (moved, _) = manifest(&mut runtime, &arena, [10_000, 0, 0], &metrics);
+    assert_eq!(moved.last(), Some(&identity(10_015, 1)));
+    assert_eq!(moved.first(), Some(&identity(5_016, 1)));
+}
