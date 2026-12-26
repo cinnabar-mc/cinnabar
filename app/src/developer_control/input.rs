@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use bevy::{
+    ecs::message::MessageCursor,
     input::{
         ButtonState, InputSystems,
         keyboard::{Key, KeyboardFocusLost, KeyboardInput, NativeKey, NativeKeyCode},
@@ -254,7 +255,10 @@ fn configure_events(app: &mut App) {
         PreUpdate,
         (
             inject.before(WindowEventSystems),
-            update_focus.after(WindowEventSystems).before(InputSystems),
+            update_focus
+                .after(WindowEventSystems)
+                .after(super::cursor_isolation::begin)
+                .before(InputSystems),
         ),
     );
 }
@@ -294,7 +298,9 @@ fn inject(
     mut driver: ResMut<Driver>,
     mut isolation: Option<ResMut<super::cursor_isolation::Isolation>>,
     window: Query<(Entity, &Window), With<PrimaryWindow>>,
-    mut ordered: MessageWriter<WindowEvent>,
+    presentation: Option<Res<client_shell::ui_resources::UiPresentationResource>>,
+    mut native: Local<MessageCursor<WindowEvent>>,
+    mut ordered: ResMut<Messages<WindowEvent>>,
 ) {
     let Ok((entity, window)) = window.single() else {
         return;
@@ -307,6 +313,14 @@ fn inject(
         .collect();
     for physical in expired {
         driver.release(physical);
+    }
+    if let Some(isolation) = isolation.as_deref_mut()
+        && driver
+            .events
+            .iter()
+            .any(|event| matches!(event, InputEvent::Pointer(_)))
+    {
+        isolation.before_pointer(entity, window, native.read(&ordered));
     }
     while let Some(event) = driver.events.pop_front() {
         match event {
@@ -352,11 +366,17 @@ fn inject(
         }
     }
     while let Some(text) = driver.text.pop_front() {
-        // Native fields accept explicit text commits; other editors retain their keyboard mirror.
-        ordered.write(WindowEvent::Ime(Ime::Commit {
-            window: entity,
-            value: text.clone(),
-        }));
+        // Native panel fields reject unidentified keys. Menu fields accept both streams.
+        if presentation
+            .as_ref()
+            .is_some_and(|ui| ui.mod_ui().mod_panel_field_focused())
+        {
+            ordered.write(WindowEvent::Ime(Ime::Commit {
+                window: entity,
+                value: text,
+            }));
+            continue;
+        }
         ordered.write(WindowEvent::KeyboardInput(KeyboardInput {
             key_code: KeyCode::Unidentified(NativeKeyCode::Unidentified),
             logical_key: Key::Character(text.clone().into()),
@@ -366,6 +386,7 @@ fn inject(
             window: entity,
         }));
     }
+    native.clear(&ordered);
     for (_, frames) in &mut driver.held {
         if let Some(frames) = frames {
             *frames = frames.saturating_sub(1);
@@ -618,9 +639,7 @@ mod tests {
             .filter_map(|event| event.text.as_deref())
             .collect();
         assert_eq!(typed, ["azalea"]);
-        let ordered = app.world().resource::<Messages<WindowEvent>>();
-        assert!(ordered.get_cursor().read(ordered).any(|event|
-            matches!(event, WindowEvent::Ime(Ime::Commit { window, value }) if *window == entity && value == "azalea")));
+        assert!(app.world().resource::<Messages<Ime>>().is_empty());
 
         app.update();
         assert!(app.world().resource::<Driver>().text.is_empty());

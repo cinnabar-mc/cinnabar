@@ -7,21 +7,30 @@ use bevy::anti_alias::fxaa::Fxaa;
 fn surface_requires_both_views_and_only_render_attachment_usage() {
     use wgpu::{Backend, DownlevelFlags as Flags};
     let flags = Flags::VIEW_FORMATS | Flags::SURFACE_VIEW_FORMATS;
-    for backend in [Backend::Vulkan, Backend::Dx12, Backend::BrowserWebGpu] {
-        assert_eq!(surface_format(backend, flags), Some(SCENE_COLOR_FORMAT));
-        assert!(!pipeline_formats(backend).any(|f| f == SCENE_BGRA_FORMAT));
+    for backend in [Backend::Vulkan, Backend::Dx12] {
+        for format in [SCENE_COLOR_FORMAT, SCENE_BGRA_FORMAT] {
+            assert_eq!(surface_format(backend, flags, format), Some(format));
+            assert!(pipeline_formats(backend).any(|f| f == format));
+        }
+        assert_eq!(
+            surface_format(backend, flags, render_scene::SCENE_HDR_FORMAT),
+            None
+        );
     }
-    for backend in [
-        Backend::Metal,
-        Backend::Vulkan,
-        Backend::Dx12,
-        Backend::BrowserWebGpu,
-    ] {
-        assert_eq!(surface_format(backend, Flags::VIEW_FORMATS), None);
-        assert_eq!(surface_format(backend, Flags::SURFACE_VIEW_FORMATS), None);
+    for backend in [Backend::Metal, Backend::Vulkan, Backend::Dx12] {
+        assert_eq!(
+            surface_format(backend, Flags::VIEW_FORMATS, SCENE_BGRA_FORMAT),
+            None
+        );
+        assert_eq!(
+            surface_format(backend, Flags::SURFACE_VIEW_FORMATS, SCENE_BGRA_FORMAT),
+            None
+        );
     }
-    for backend in [Backend::Gl, Backend::Noop] {
-        assert_eq!(surface_format(backend, flags), None);
+    for backend in [Backend::Gl, Backend::Noop, Backend::BrowserWebGpu] {
+        for format in [SCENE_COLOR_FORMAT, SCENE_BGRA_FORMAT] {
+            assert_eq!(surface_format(backend, flags, format), None);
+        }
     }
     let raw = SCENE_COLOR_FORMAT.remove_srgb_suffix();
     let srgb = Some(SCENE_COLOR_FORMAT);
@@ -53,6 +62,77 @@ fn surface_requires_both_views_and_only_render_attachment_usage() {
         srgb,
         render | TextureUsages::TRANSIENT_ATTACHMENT
     ));
+}
+
+/// Recovery can reset one surface to Bevy's original descriptor without changing its size.
+#[test]
+fn only_the_reset_surface_reapplies_its_raw_view() {
+    use crate::swap_chain::tests::surface::open_window;
+    let mut world = World::new();
+    for _ in 0..2 {
+        let entity = world.spawn_empty().id();
+        open_window(&mut world, entity, [32, 32], || {});
+    }
+    let mut query = world.query::<&SurfaceData>();
+    let mut windows = query.iter(&world);
+    let first = windows.next().unwrap();
+    let second = windows.next().unwrap();
+    let device = world.resource::<RenderDevice>();
+    let apply = |data: &SurfaceData| {
+        let surface = data.surface().unwrap();
+        let mut count = 0;
+        configure_views(
+            surface.get_configuration().unwrap(),
+            wgpu::Backend::Vulkan,
+            wgpu::DownlevelFlags::all(),
+            |config| {
+                count += 1;
+                device.configure_surface(surface, config);
+            },
+            |_| unreachable!(),
+        );
+        count
+    };
+    assert_eq!((apply(first), apply(second)), (1, 1));
+    device.configure_surface(second.surface().unwrap(), second.configuration());
+    assert_eq!((apply(first), apply(second)), (0, 1));
+    assert_eq!((apply(first), apply(second)), (0, 0));
+}
+
+/// Rebuilding a Metal mailbox can fail even when the first configuration had a live pool.
+#[test]
+fn metal_fallback_restores_the_drawable_before_acquisition() {
+    let mut world = World::new();
+    crate::swap_chain::tests::surface::open_window(
+        &mut world,
+        Entity::PLACEHOLDER,
+        [32, 32],
+        || {},
+    );
+    let mut config = world
+        .query::<&SurfaceData>()
+        .single(&world)
+        .unwrap()
+        .configuration()
+        .clone();
+    config.format = SCENE_BGRA_FORMAT;
+    config.present_mode = wgpu::PresentMode::Immediate;
+    let raw = TextureFormat::Bgra8Unorm;
+    for (initial, rebuilt, expected) in [
+        (false, false, vec![]),
+        (true, true, vec![vec![raw]]),
+        (true, false, vec![vec![raw], vec![]]),
+    ] {
+        let mut applied = Vec::new();
+        configure_views(
+            config.clone(),
+            wgpu::Backend::Metal,
+            wgpu::DownlevelFlags::all(),
+            |config| applied.push(config.view_formats.clone()),
+            |alternate| if alternate { rebuilt } else { initial },
+        );
+        assert_eq!(applied, expected);
+    }
 }
 
 /// A native sRGB image can blend encoded bytes only with an explicit raw view.
@@ -88,6 +168,7 @@ fn metal_mailbox_requires_a_live_pool_and_matching_bgra_views() {
     let format = surface_format(
         Backend::Metal,
         Flags::VIEW_FORMATS | Flags::SURFACE_VIEW_FORMATS,
+        SCENE_BGRA_FORMAT,
     )
     .unwrap();
     assert_eq!(format, TextureFormat::Bgra8UnormSrgb);

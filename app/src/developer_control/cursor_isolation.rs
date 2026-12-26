@@ -7,12 +7,9 @@ use bevy::{
         schedule::ScheduleLabel,
     },
     prelude::*,
-    window::{CursorOptions, InternalWindowState, PrimaryWindow},
+    window::{CursorOptions, InternalWindowState, PrimaryWindow, WindowEvent, WindowEventSystems},
 };
 use client_state::DrivenInput;
-
-#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
-struct BeginVirtualCursor;
 
 #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
 struct EndVirtualCursor;
@@ -30,6 +27,7 @@ pub(crate) struct Isolation {
     hidden: bool,
     physical: Option<PhysicalState>,
     virtual_position: Option<Vec2>,
+    before_move: Option<(Entity, InternalWindowState)>,
 }
 
 impl Isolation {
@@ -39,7 +37,35 @@ impl Isolation {
             hidden,
             physical: None,
             virtual_position: None,
+            before_move: None,
         }
+    }
+
+    /// A synthetic move will overwrite any native move earlier in the same batch.
+    pub(super) fn before_pointer<'a>(
+        &mut self,
+        entity: Entity,
+        window: &Window,
+        events: impl Iterator<Item = &'a WindowEvent>,
+    ) {
+        let position = events
+            .filter_map(|event| match event {
+                WindowEvent::CursorMoved(moved) if moved.window == entity => {
+                    Some(Some(moved.physical_position))
+                }
+                WindowEvent::CursorLeft(left) if left.window == entity => Some(None),
+                _ => None,
+            })
+            .last();
+        let internal = if let Some(position) = position {
+            let mut physical = window.clone();
+            physical.set_physical_cursor_position(position);
+            physical.internal.take_cursor_position_request();
+            physical.internal
+        } else {
+            window.internal
+        };
+        self.before_move = Some((entity, internal));
     }
 
     /// Retains logical synthetic coordinates even while Window hit testing clips them.
@@ -70,22 +96,27 @@ pub(crate) fn position_pointer(
 /// Installs the virtual cursor's application-frame boundary.
 pub(super) fn configure(app: &mut App, hidden: bool) {
     app.insert_resource(Isolation::new(hidden))
-        .add_systems(BeginVirtualCursor, begin)
+        .add_systems(
+            PreUpdate,
+            begin
+                .after(WindowEventSystems)
+                .before(bevy::input::InputSystems),
+        )
         .add_systems(EndVirtualCursor, end);
     let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
-    order.insert_before(PreUpdate, BeginVirtualCursor);
     // Winit consumes cursor and window changes in Last. This separate schedule also
     // covers every UI writer in PostUpdate, independent of their relative ordering.
     order.insert_before(Last, EndVirtualCursor);
 }
 
 /// Saves physical cursor state before application systems receive synthetic input.
-fn begin(
+pub(super) fn begin(
     mut isolation: ResMut<Isolation>,
     driven: Option<Res<DrivenInput>>,
     mut windows: Query<(Entity, &mut Window, &CursorOptions), With<PrimaryWindow>>,
 ) {
     isolation.physical = None;
+    let before_move = isolation.before_move.take();
     if driven.is_none() {
         isolation.virtual_position = None;
     }
@@ -95,7 +126,9 @@ fn begin(
     let isolated = isolation.hidden || driven.is_some();
     isolation.physical = Some(PhysicalState {
         entity,
-        internal: window.internal,
+        internal: before_move
+            .filter(|(owner, _)| *owner == entity)
+            .map_or(window.internal, |(_, state)| state),
         focused: window.focused,
         cursor: cursor.clone(),
         isolated,

@@ -342,11 +342,12 @@ pub(crate) fn install_formats(render_app: &mut SubApp) {
     render_app
         .init_resource::<SurfaceConfigurationPending>()
         .init_resource::<CameraMainPassTextureFormats>()
-        .add_systems(bevy::render::RenderStartup, init_metal_scene_samples)
+        .add_systems(bevy::render::RenderStartup, init_bgra_scene_samples)
         .add_systems(
             Render,
             prepare_scene_formats
                 .in_set(RenderSystems::PrepareViews)
+                .after(bevy::render::view::window::prepare_windows)
                 .before(withhold_view_samples)
                 .before(bevy::render::view::prepare_view_targets),
         );
@@ -377,19 +378,30 @@ fn render_systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::S
 
 /// BGRA sample support belongs to the device and survives surface reconfiguration.
 #[derive(Resource)]
-struct MetalSceneSamples(wgpu::TextureFormatFeatureFlags);
+struct BgraSceneSamples {
+    backend: wgpu::Backend,
+    flags: wgpu::TextureFormatFeatureFlags,
+}
+
+/// Backends whose SDR window scenes can use BGRA attachments.
+fn supports_bgra(backend: wgpu::Backend) -> bool {
+    matches!(
+        backend,
+        wgpu::Backend::Metal | wgpu::Backend::Dx12 | wgpu::Backend::Vulkan
+    )
+}
 
 /// Refresh the supported sample counts when Bevy acquires a new device.
-fn init_metal_scene_samples(mut commands: Commands, adapter: Option<Res<RenderAdapter>>) {
+fn init_bgra_scene_samples(mut commands: Commands, adapter: Option<Res<RenderAdapter>>) {
     if let Some(adapter) = adapter
-        && adapter.get_info().backend == wgpu::Backend::Metal
+        && supports_bgra(adapter.get_info().backend)
     {
-        commands.insert_resource(MetalSceneSamples(resolve_lut::resolve_flags(
-            &adapter,
-            render_scene::SCENE_BGRA_FORMAT,
-        )));
+        commands.insert_resource(BgraSceneSamples {
+            backend: adapter.get_info().backend,
+            flags: resolve_lut::resolve_flags(&adapter, render_scene::SCENE_BGRA_FORMAT),
+        });
     } else {
-        commands.remove_resource::<MetalSceneSamples>();
+        commands.remove_resource::<BgraSceneSamples>();
     }
 }
 
@@ -401,20 +413,33 @@ type SceneFormatView<'a> = (
     Option<&'a bevy::render::view::Tonemapping>,
 );
 
-/// Metal SDR windows keep the same scene pipelines across VSync changes and mailbox failures.
+/// Match SDR window byte order even when swap-chain acquisition is deferred.
 fn prepare_scene_formats(
     mut formats: ResMut<CameraMainPassTextureFormats>,
     mut views: Query<SceneFormatView, With<Camera3d>>,
-    metal: Option<Res<MetalSceneSamples>>,
+    bgra: Option<Res<BgraSceneSamples>>,
+    windows: Query<(
+        &bevy::render::sync_world::MainEntity,
+        &bevy::render::view::window::ExtractedWindow,
+    )>,
 ) {
     use bevy::camera::NormalizedRenderTarget;
     use render_scene::{SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
     for (entity, mut camera, mut view, msaa, tonemapping) in &mut views {
         let format = if camera.hdr {
             SCENE_HDR_FORMAT
-        } else if matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
-            && let Some(MetalSceneSamples(flags)) = metal.as_deref()
-            && flags.sample_count_supported(msaa.map_or(1, Msaa::samples))
+        } else if let Some(NormalizedRenderTarget::Window(window)) = &camera.target
+            && let Some(bgra) = bgra.as_deref()
+            && bgra
+                .flags
+                .sample_count_supported(msaa.map_or(1, Msaa::samples))
+            && (bgra.backend == wgpu::Backend::Metal
+                || windows.iter().any(|(main, extracted)| {
+                    main.id() == window.entity()
+                        && extracted.swap_chain_texture_view_format == Some(SCENE_BGRA_FORMAT)
+                        && extracted.resolved_color_space
+                            == Some(bevy::window::SurfaceColorSpace::Srgb)
+                }))
         {
             SCENE_BGRA_FORMAT
         } else {
@@ -434,9 +459,7 @@ pub(crate) fn pipeline_formats(
 ) -> impl Iterator<Item = TextureFormat> + Clone {
     render_scene::SCENE_FORMATS
         .into_iter()
-        .filter(move |&format| {
-            format != render_scene::SCENE_BGRA_FORMAT || backend == wgpu::Backend::Metal
-        })
+        .filter(move |&format| format != render_scene::SCENE_BGRA_FORMAT || supports_bgra(backend))
 }
 
 const HAND_SAMPLES: [u32; 4] = [1, 2, 4, 8];

@@ -224,6 +224,69 @@ fn hidden_cursor_output_stays_isolated_after_control_is_released() {
     assert!(!window.focused);
 }
 
+/// Native moves, including one sharing a synthetic frame, survive handback without a warp.
+#[test]
+fn driven_pointer_hides_native_moves_and_restores_the_latest_position() {
+    use bevy::window::{RawCursorMoved, WindowEvent};
+
+    let (mut app, entity) = harness();
+    app.init_resource::<UiSample>().add_systems(
+        Update,
+        |window: Single<&Window, With<PrimaryWindow>>, mut sampled: ResMut<UiSample>| {
+            sampled.0.push(window.cursor_position());
+        },
+    );
+    app.world_mut()
+        .get_mut::<Window>(entity)
+        .unwrap()
+        .internal
+        .take_cursor_position_request();
+    for (physical, cursor) in [
+        ([10., 20.], Some([91., 73.])),
+        ([30., 40.], None),
+        ([50., 60.], Some([92., 74.])),
+    ] {
+        app.world_mut()
+            .write_message(WindowEvent::CursorMoved(RawCursorMoved {
+                window: entity,
+                physical_position: Vec2::from_array(physical).as_dvec2(),
+            }));
+        if let Some(cursor) = cursor {
+            input::apply(
+                app.world_mut(),
+                &InputCommand {
+                    cursor: Some(cursor),
+                    ..default()
+                },
+            )
+            .unwrap();
+        }
+        app.update();
+        let window = app.world().get::<Window>(entity).unwrap();
+        assert_eq!(window.cursor_position(), Some(Vec2::from_array(physical)));
+        let mut internal = window.internal;
+        assert_eq!(internal.take_cursor_position_request(), None);
+    }
+    input::apply(
+        app.world_mut(),
+        &InputCommand {
+            release_control: true,
+            ..default()
+        },
+    )
+    .unwrap();
+    app.update();
+    assert_eq!(
+        app.world().resource::<UiSample>().0,
+        [
+            Some(Vec2::new(91., 73.)),
+            Some(Vec2::new(91., 73.)),
+            Some(Vec2::new(92., 74.)),
+            Some(Vec2::new(50., 60.)),
+        ]
+    );
+}
+
 #[test]
 fn desktop_cursor_requests_and_real_pointer_survive_control_handoff() {
     let (mut app, entity) = harness();
@@ -393,7 +456,7 @@ fn physical_cursor_precision_and_other_internal_requests_survive_virtual_input()
 #[test]
 fn synthetic_pointer_click_activates_the_production_menu_hit() {
     use client_shell::{
-        menu::{MenuClipboard, MenuRuntime, drive_menu_input},
+        menu::{MenuClipboard, MenuRuntime, drive_menu_input, drive_window_ime},
         ui_resources::{UiPresentationResource, UiRuntimeResource},
     };
     use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
@@ -430,7 +493,7 @@ fn synthetic_pointer_click_activates_the_production_menu_hit() {
         .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(menu)
         .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
-        .add_systems(Update, drive_menu_input);
+        .add_systems(Update, (drive_menu_input, drive_window_ime).chain());
     input::apply(
         app.world_mut(),
         &InputCommand {
@@ -449,6 +512,19 @@ fn synthetic_pointer_click_activates_the_production_menu_hit() {
     assert_eq!(
         app.world().get::<Window>(entity).unwrap().cursor_position(),
         Some(Vec2::new(31.0, 47.0))
+    );
+    input::apply(
+        app.world_mut(),
+        &InputCommand {
+            text: Some("azalea".into()),
+            ..default()
+        },
+    )
+    .unwrap();
+    app.update();
+    assert_eq!(
+        app.world().resource::<MenuRuntime>().view().address,
+        "azalea"
     );
 }
 

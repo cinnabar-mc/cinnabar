@@ -71,17 +71,21 @@ impl SceneTarget {
     }
 }
 
-/// The pair each backend may expose. Metal additionally requires a live mailbox.
-fn surface_format(backend: wgpu::Backend, flags: wgpu::DownlevelFlags) -> Option<TextureFormat> {
+/// Keep the negotiated channel order. WebGPU cannot inspect the acquired view formats.
+fn surface_format(
+    backend: wgpu::Backend,
+    flags: wgpu::DownlevelFlags,
+    negotiated: TextureFormat,
+) -> Option<TextureFormat> {
     if !flags
         .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS | wgpu::DownlevelFlags::VIEW_FORMATS)
     {
         return None;
     }
-    match backend {
-        wgpu::Backend::Metal => Some(SCENE_BGRA_FORMAT),
-        wgpu::Backend::Vulkan | wgpu::Backend::Dx12 | wgpu::Backend::BrowserWebGpu => {
-            Some(SCENE_COLOR_FORMAT)
+    match negotiated {
+        SCENE_BGRA_FORMAT if supports_bgra(backend) => Some(negotiated),
+        SCENE_COLOR_FORMAT if matches!(backend, wgpu::Backend::Vulkan | wgpu::Backend::Dx12) => {
+            Some(negotiated)
         }
         _ => None,
     }
@@ -96,18 +100,65 @@ fn mailbox(mode: wgpu::PresentMode, framebuffer_only: bool) -> bool {
     ) && !framebuffer_only
 }
 
-/// With render-only usage, the Metal backend clears framebufferOnly only for its pool.
-fn has_mailbox(surface: &wgpu::Surface<'_>, mode: wgpu::PresentMode) -> bool {
+/// An alternate view also disables framebufferOnly on fallback drawables. Check the
+/// private pool texture's usage after reconfiguration, before Bevy acquires a frame.
+fn has_mailbox(surface: &wgpu::Surface<'_>, mode: wgpu::PresentMode, alternate: bool) -> bool {
     #[cfg(target_os = "macos")]
     {
-        // SAFETY: Read the configured layer under the HAL lock without retaining or mutating it.
-        unsafe { surface.as_hal::<wgpu::hal::api::Metal>() }
+        use objc2_metal::{MTLTexture, MTLTextureUsage};
+        // SAFETY: Only read the configured layer while the HAL guard is held.
+        if !unsafe { surface.as_hal::<wgpu::hal::api::Metal>() }
             .is_some_and(|metal| mailbox(mode, metal.render_layer().lock().framebufferOnly()))
+        {
+            return false;
+        }
+        if !alternate {
+            return true;
+        }
+        let frame = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            _ => return false,
+        };
+        // SAFETY: The single-plane BGRA image outlives the guard and is discarded on return.
+        unsafe { frame.texture.as_hal::<wgpu::hal::api::Metal>() }.is_some_and(|texture| {
+            texture.raw_handle().usage()
+                == MTLTextureUsage::RenderTarget | MTLTextureUsage::PixelFormatView
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (surface, mode);
+        let _ = (surface, mode, alternate);
         false
+    }
+}
+
+/// Only a newly configured surface needs the raw view. A failed Metal pool must
+/// revert to Bevy's original drawable configuration before acquisition.
+fn configure_views(
+    mut applied: wgpu::SurfaceConfiguration,
+    backend: wgpu::Backend,
+    flags: wgpu::DownlevelFlags,
+    mut configure: impl FnMut(&wgpu::SurfaceConfiguration),
+    mut live_mailbox: impl FnMut(bool) -> bool,
+) {
+    let Some(format) = surface_format(backend, flags, applied.format) else {
+        return;
+    };
+    let raw = format.remove_srgb_suffix();
+    let metal = backend == wgpu::Backend::Metal;
+    if applied.color_space != wgpu::SurfaceColorSpace::Auto
+        || applied.usage != TextureUsages::RENDER_ATTACHMENT
+        || applied.view_formats.contains(&raw)
+        || (metal && !live_mailbox(false))
+    {
+        return;
+    }
+    applied.view_formats.push(raw);
+    configure(&applied);
+    if metal && !live_mailbox(true) {
+        applied.view_formats.clear();
+        configure(&applied);
     }
 }
 
@@ -122,32 +173,30 @@ pub(super) fn configure_surface(
     let (Some(adapter), Some(info)) = (adapter, info) else {
         return;
     };
-    let Some(format) = surface_format(info.backend, adapter.get_downlevel_capabilities().flags)
-    else {
-        return;
-    };
-    let raw = format.remove_srgb_suffix();
+    let flags = adapter.get_downlevel_capabilities().flags;
     for (window, data) in &windows {
-        let config = data.configuration();
-        if config.format != format
-            || config.color_space != wgpu::SurfaceColorSpace::Auto
-            || config.usage != TextureUsages::RENDER_ATTACHMENT
-            || config.view_formats.contains(&raw)
-            || data.needs_reconfiguration()
+        if data.needs_reconfiguration()
             || window.swap_chain_texture.is_some()
             || !window.is_drawable(device.limits().max_texture_dimension_2d)
         {
             continue;
         }
+        // Bevy retains its original descriptor. wgpu tracks the last configure per surface,
+        // including recovery with an identical size and present mode.
         let Some(surface) = data.surface() else {
             continue;
         };
-        if info.backend == wgpu::Backend::Metal && !has_mailbox(surface, config.present_mode) {
+        let Some(applied) = surface.get_configuration() else {
             continue;
-        }
-        let mut config = config.clone();
-        config.view_formats.push(raw);
-        device.configure_surface(surface, &config);
+        };
+        let mode = applied.present_mode;
+        configure_views(
+            applied,
+            info.backend,
+            flags,
+            |config| device.configure_surface(surface, config),
+            |alternate| has_mailbox(surface, mode, alternate),
+        );
     }
 }
 
@@ -238,6 +287,7 @@ fn direct_output(
                 .get_resource::<RenderAdapter>()?
                 .get_downlevel_capabilities()
                 .flags,
+            scene.format(),
         ) != Some(scene.format())
         || !direct_view(world, view, scene.texture.sample_count(), scene.format())
     {

@@ -61,7 +61,7 @@ fn bilinear_keeps_native_ui_available_while_either_fsr_stage_is_pending() {
                 native.seed(world, context, target),
                 "bilinear must cover pending FSR"
             );
-            assert!(native.present(world, context, target));
+            assert!(native.present(world, context, entity, target));
         });
         world.resource::<RenderQueue>().submit(commands);
         assert_eq!(

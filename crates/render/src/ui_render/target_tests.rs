@@ -163,6 +163,31 @@ fn prepare(world: &mut World) {
     world.run_system_once(prepare_native_ui_targets).unwrap();
 }
 
+/// Display encoding can change while the output format and native textures stay the same.
+#[test]
+fn native_presentation_follows_the_display_color_space() {
+    let mut app = fixture(noop_renderer());
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let entity = view(world, [32, 32], [16, 16]);
+    let native = world.get::<NativeUiTarget>(entity).unwrap();
+    let original = native.textures[0].id();
+    let sdr = native.present_pipeline;
+    for space in [SurfaceColorSpace::Pq, SurfaceColorSpace::Srgb] {
+        let display = bevy::window::DisplayTarget::default().resolve(space);
+        world.entity_mut(entity).insert(ViewDisplayTarget(display));
+        world.run_system_once(prepare_native_ui_targets).unwrap();
+        ready_pipelines(world);
+        let native = world.get::<NativeUiTarget>(entity).unwrap();
+        assert_eq!(native.textures[0].id(), original);
+        assert_eq!(native.present_pipeline != sdr, space.is_hdr());
+        let pipeline = world
+            .resource::<PipelineCache>()
+            .get_render_pipeline_descriptor(native.present_pipeline);
+        let layout = &world.resource::<BlitPipeline>().display_target_layout;
+        assert_eq!(pipeline.layout.contains(layout), space.is_hdr());
+    }
+}
+
 #[test]
 fn native_ui_pair_keeps_output_pixels_and_reuses_across_world_scale_changes() {
     let mut app = fixture(noop_renderer());
@@ -624,7 +649,7 @@ fn native_one_pixel_hud(mode: UpscalingMode) {
         let (_, commands) = crate::render_test_support::record(world, &device, |world, context| {
             let target = world.get::<ViewTarget>(entity).unwrap();
             let native = world.get::<NativeUiTarget>(entity).unwrap();
-            assert!(!native.present(world, context, target));
+            assert!(!native.present(world, context, entity, target));
             assert!(native.seed(world, context, target));
             if draw_hud {
                 let view = UiTarget::new(target, Some(native)).main_texture_view();
@@ -652,7 +677,7 @@ fn native_one_pixel_hud(mode: UpscalingMode) {
                 pass.set_scissor_rect(17, 3, 1, 1);
                 pass.draw(0..3, 0..1);
             }
-            assert!(native.present(world, context, target));
+            assert!(native.present(world, context, entity, target));
             assert!(native.was_presented());
             assert!(
                 target.needs_present(),
@@ -833,7 +858,7 @@ fn native_ui_supports_scaled_hdr_views() {
                     });
             }
             assert!(native.seed(world, context, target));
-            assert!(native.present(world, context, target));
+            assert!(native.present(world, context, entity, target));
         });
         world.resource::<RenderQueue>().submit(commands);
         assert!(pixels(world, entity).iter().all(|pixel| {
@@ -875,13 +900,14 @@ fn reconstruct(world: &mut World, entity: Entity, bilinear: bool) -> Vec<[u8; 4]
                 &native.views[0],
                 pipeline,
                 &binding,
+                None,
                 "bilinear control",
             );
             native.ready.store(true, Ordering::Relaxed);
         } else {
             assert!(native.seed(world, context, target));
         }
-        assert!(native.present(world, context, target));
+        assert!(native.present(world, context, entity, target));
     });
     world.resource::<RenderQueue>().submit(commands);
     pixels(world, entity)

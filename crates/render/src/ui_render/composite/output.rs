@@ -135,7 +135,7 @@ pub(crate) fn ui_present(
     // Native composition and the output blit read the resolved scene.
     crate::scene_target::ensure_resolved(world, entity, &mut context);
     if let Some(native) = native {
-        native.present(world, &mut context, output);
+        native.present(world, &mut context, entity, output);
     }
 }
 

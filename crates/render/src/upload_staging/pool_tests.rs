@@ -1,4 +1,5 @@
 use super::*;
+use crate::render_test_support::read_buffer;
 use bevy::render::renderer::RenderQueue;
 
 const SLOTS: usize = FRAME.slots;
@@ -19,7 +20,7 @@ fn setup(slot_bytes: u64) -> (RenderDevice, RenderQueue, Pool, wgpu::Buffer) {
     let target = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("pooled upload destination"),
         size: 2 * SLOTS as u64 * slot_bytes,
-        usage: wgpu::BufferUsages::COPY_DST,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
     (device, queue, pool, target)
@@ -30,15 +31,17 @@ fn buffers(pool: &Pool) -> Vec<wgpu::Buffer> {
     pool.slots.iter().map(|slot| slot.buffer.clone()).collect()
 }
 
-/// Reads one copy's staged source bytes while its slot is still mapped.
-fn source(pool: &Pool, copy: &Copy) -> Vec<u8> {
-    let mapped = copy.source - copy.source % wgpu::MAP_ALIGNMENT;
-    pool.slots[copy.slot]
-        .buffer
-        .slice(mapped..copy.source + copy.bytes)
-        .get_mapped_range()
-        .expect("staging slot is mapped")[(copy.source - mapped) as usize..]
-        .to_vec()
+/// Staging slots are write-only. Read the destination after the actual copies execute.
+fn uploaded(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    pool: &mut Pool,
+    target: &wgpu::Buffer,
+) -> Vec<u8> {
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pool.encode(&mut encoder);
+    queue.submit([encoder.finish()]);
+    read_buffer(device, queue, target, 0, target.size())
 }
 
 #[test]
@@ -95,7 +98,7 @@ fn incomplete_slots_refuse_work_without_growth_or_polling() {
 /// A batch larger than the pool stages every byte that fits and reports where staging stopped.
 #[test]
 fn oversized_batches_stage_what_fits() {
-    let (_, _, mut pool, target) = setup(64);
+    let (device, queue, mut pool, target) = setup(64);
     let large = vec![2; SLOTS * 64];
     let first = 16;
     assert_eq!(
@@ -109,13 +112,9 @@ fn oversized_batches_stage_what_fits() {
     );
     assert_eq!(pool.stats.staged_writes, 1);
     assert_eq!(pool.stats.staged_bytes, (SLOTS * 64) as u64);
-    let mut staged = vec![0; SLOTS * 64];
-    for copy in &pool.copies {
-        let at = copy.offset as usize;
-        staged[at..at + copy.bytes as usize].copy_from_slice(&source(&pool, copy));
-    }
+    let staged = uploaded(&device, &queue, &mut pool, &target);
     assert_eq!(&staged[..16], &[1; 16]);
-    assert!(staged[16..].iter().all(|byte| *byte == 2));
+    assert!(staged[16..SLOTS * 64].iter().all(|byte| *byte == 2));
 }
 
 #[test]
@@ -171,17 +170,15 @@ fn destroyed_slots_are_retired_instead_of_panicking() {
     }
     assert_eq!(pool.stage_prefix(&[next]), None);
     assert_eq!(pool.copies[1].slot, 3);
-    assert_eq!(source(&pool, &pool.copies[1]), [3; 16]);
-    let mut encoder = device.create_command_encoder(&Default::default());
-    pool.encode(&mut encoder);
-    queue.submit([encoder.finish()]);
-    device.poll(wgpu::PollType::Poll).unwrap();
+    let bytes = uploaded(&device, &queue, &mut pool, &target);
+    assert_eq!(&bytes[..64], &[1; 64]);
+    assert_eq!(&bytes[144..160], &[3; 16]);
     assert_eq!(pool.diagnostic_counts(), ([SLOTS - 2, 0, 0, 2], 0));
 }
 
 #[test]
 fn four_byte_payload_sizes_keep_the_next_mapped_offset_aligned() {
-    let (_, _, mut pool, target) = setup(192);
+    let (device, queue, mut pool, target) = setup(192);
     assert_eq!(
         pool.stage_prefix(&[(&target, 0, &[1; 132]), (&target, 136, &[2; 20])]),
         None
@@ -190,15 +187,16 @@ fn four_byte_payload_sizes_keep_the_next_mapped_offset_aligned() {
     assert_eq!(pool.copies[1].source, 136);
     for copy in &pool.copies {
         assert_eq!(copy.source % wgpu::MAP_ALIGNMENT, 0);
-        let expected = if copy.offset == 0 { 1 } else { 2 };
-        assert!(source(&pool, copy).iter().all(|byte| *byte == expected));
     }
+    let bytes = uploaded(&device, &queue, &mut pool, &target);
+    assert_eq!(&bytes[..132], &[1; 132]);
+    assert_eq!(&bytes[136..156], &[2; 20]);
 }
 
 /// Abutting records become one copy even when a record ends mid mapping granule.
 #[test]
 fn abutting_writes_share_one_copy() {
-    let (_, _, mut pool, target) = setup(256);
+    let (device, queue, mut pool, target) = setup(256);
     assert_eq!(
         pool.stage_prefix(&[
             (&target, 0, &[1; 12]),
@@ -210,25 +208,30 @@ fn abutting_writes_share_one_copy() {
     assert_eq!(pool.copies.len(), 1);
     assert_eq!((pool.copies[0].offset, pool.copies[0].bytes), (0, 40));
     let expected: Vec<u8> = [vec![1; 12], vec![2; 20], vec![3; 8]].concat();
-    assert_eq!(source(&pool, &pool.copies[0]), expected);
+    assert_eq!(
+        &uploaded(&device, &queue, &mut pool, &target)[..40],
+        expected
+    );
     assert_eq!(pool.stats.staged_writes, 3);
 }
 
 /// A write larger than one slot spans free slots instead of falling back.
 #[test]
 fn large_writes_split_across_slots_in_destination_order() {
-    let (_, _, mut pool, target) = setup(64);
+    let (device, queue, mut pool, target) = setup(64);
     let bytes: Vec<u8> = (0..160_u8).collect();
     assert_eq!(pool.stage_prefix(&[(&target, 32, &bytes)]), None);
     assert_eq!(pool.copies.len(), 3);
-    let mut joined = Vec::new();
     let mut offset = 32;
     for copy in &pool.copies {
         assert_eq!(copy.offset, offset);
         offset += copy.bytes;
-        joined.extend(source(&pool, copy));
     }
-    assert_eq!(joined, bytes);
+    assert_eq!(offset, 192);
+    assert_eq!(
+        &uploaded(&device, &queue, &mut pool, &target)[32..192],
+        bytes
+    );
     assert_eq!(pool.stats.staged_writes, 1);
     assert_eq!(pool.stats.staged_bytes, 160);
 }
@@ -273,7 +276,7 @@ fn frame_pool() -> (RenderDevice, RenderQueue, Pool, wgpu::Buffer) {
     let target = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("maximum particle frame destination"),
         size: PARTICLE_FRAME_BYTES + FRAME_OTHER_BYTES,
-        usage: wgpu::BufferUsages::COPY_DST,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
     let pool = Pool::new(&device, FRAME);
@@ -313,26 +316,28 @@ fn maximum_particle_frames_stage_while_four_frames_await_completion_then_reuse()
     let frames = FRAME.slots / FRAME_SLOTS_PER_FRAME as usize;
     for _ in 0..frames {
         assert_eq!(pool.stage_prefix(&writes), None);
-        let mut expected = vec![0; (PARTICLE_FRAME_BYTES + FRAME_OTHER_BYTES) as usize];
-        for (offset, bytes) in &payloads {
-            expected[*offset as usize..*offset as usize + bytes.len()].copy_from_slice(bytes);
-        }
-        let mut staged = vec![0; expected.len()];
         for copy in &pool.copies {
-            let offset = copy.offset as usize;
-            staged[offset..offset + copy.bytes as usize].copy_from_slice(&source(&pool, copy));
             assert_eq!(copy.source % wgpu::COPY_BUFFER_ALIGNMENT, 0);
         }
-        assert_eq!(staged, expected);
         assert!(pool.copies.len() <= FRAME.max_copies);
         let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.clear_buffer(&target, 0, None);
         pool.encode(&mut encoder);
         commands.push(encoder.finish());
     }
     assert_eq!(pool.diagnostic_counts(), ([0, 0, FRAME.slots, 0], 0));
     assert_eq!(pool.stage_prefix(&writes), Some((0, 0)));
-    queue.submit(commands);
-    device.poll(wgpu::PollType::Poll).unwrap();
+    let mut expected = vec![0; target.size() as usize];
+    for (offset, bytes) in &payloads {
+        expected[*offset as usize..*offset as usize + bytes.len()].copy_from_slice(bytes);
+    }
+    for command in commands {
+        queue.submit([command]);
+        assert_eq!(
+            read_buffer(&device, &queue, &target, 0, target.size()),
+            expected
+        );
+    }
     assert_eq!(pool.stage_prefix(&writes), None);
     assert_eq!(buffers(&pool), retained);
     assert_eq!(pool.stats.grown_slots, 0);
