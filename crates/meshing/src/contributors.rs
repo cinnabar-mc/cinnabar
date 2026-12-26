@@ -95,6 +95,22 @@ impl ResolvedContributors {
         self.primary
     }
 
+    pub(crate) fn has_extra_model_face(self, assets: &RuntimeAssets, face: Face) -> bool {
+        let Some(template) = self
+            .extra_model
+            .and_then(|entry| assets.model_templates().get(entry.model_template as usize))
+        else {
+            return false;
+        };
+        let start = template.quad_start as usize;
+        let end = start.saturating_add(template.quad_count as usize);
+        assets.model_quads().get(start..end).is_some_and(|quads| {
+            quads
+                .iter()
+                .any(|quad| crate::surface::is_full_face(face, quad.positions))
+        })
+    }
+
     pub(crate) const fn liquid_entry(self) -> Option<ResolvedPaletteEntry> {
         self.liquid
     }

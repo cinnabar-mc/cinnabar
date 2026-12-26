@@ -177,3 +177,61 @@ fn leaf_in_additional_storage_does_not_change_primary_block_shade() {
             .all(|sample| (sample >> 8) & 7 == 0)
     );
 }
+
+#[test]
+fn standalone_grounded_cube_shading_matches_the_public_bakers() {
+    let assets = runtime_assets();
+    let mode = NetworkIdMode::Sequential;
+    let classifier = BlockClassifier::new(AIR);
+    let block = [8, 8, 8];
+    let face = Face::PositiveX;
+    let positions = [[256, 0, 0], [256, 256, 0], [256, 256, 256], [256, 0, 256]];
+    let sampler = |_| MeshLightSample::try_new(9, 4).unwrap();
+    for (id, expected) in [(SOLID, [2, 0, 0, 2]), (EMITTING, [0; 4])] {
+        let center = shade_test_chunk(
+            mode,
+            &[
+                ([8, 8, 8], id),
+                ([8, 7, 8], SOLID),
+                ([9, 7, 7], SOLID),
+                ([9, 7, 8], SOLID),
+                ([9, 7, 9], SOLID),
+            ],
+        );
+        let neighbourhood = MeshNeighbourhood::new(&center);
+        let direct = bake_quad_lighting(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            block,
+            face,
+            positions,
+        );
+        let sampled = bake_quad_lighting_with_sampler(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &sampler,
+            block,
+            face,
+            positions,
+        );
+        let mesh = meshing::mesh_sub_chunk_in_neighbourhood_with_lighting(
+            &classifier,
+            &assets,
+            mode,
+            &neighbourhood,
+            &sampler,
+        );
+        let index = mesh
+            .cube_quads()
+            .iter()
+            .position(|q| q.origin() == [8, 8, 8] && q.face() == face)
+            .unwrap();
+        for lighting in [mesh.cube_lighting()[index], direct, sampled] {
+            assert_eq!(lighting.samples().map(|s| (s >> 8) & 7), expected);
+        }
+    }
+}

@@ -90,8 +90,10 @@ pub fn bake_quad_lighting(
     )
 }
 
-/// Bakes solved block/sky light and geometric AO for an arbitrary face.
+/// Bakes one face sidecar from solved block/sky light and geometric AO.
 /// Direct bakes use the outward sampling plane for inset faces as well.
+/// A face shared by a model and a cube has no contributor ID here. Keep the
+/// authored shading in that case. Terrain meshing bakes each separately.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -107,6 +109,16 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     face: Face,
     positions: [[i16; 3]; 4],
 ) -> PackedQuadLighting {
+    let emitter = surface_emitter(classifier, assets, network_id_mode, neighbourhood, block);
+    let path = if emitter.is_some_and(|cell| {
+        cell.geometry_entry().kind == VisualKind::Cube
+            && crate::surface::is_full_face(face, positions)
+            && !cell.has_extra_model_face(assets, face)
+    }) {
+        QuadLightingPath::Cube
+    } else {
+        QuadLightingPath::Direct
+    };
     bake_quad_with(
         &DirectInputs {
             classifier,
@@ -118,8 +130,8 @@ pub fn bake_quad_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         block,
         face,
         positions,
-        QuadLightingPath::Direct,
-        surface_emits(classifier, assets, network_id_mode, neighbourhood, block),
+        path,
+        emitter.is_some(),
     )
 }
 
@@ -157,25 +169,18 @@ pub(crate) trait LightingInputs {
     }
 }
 
-fn surface_emits(
+fn surface_emitter(
     classifier: &BlockClassifier,
     assets: &RuntimeAssets,
     network_id_mode: NetworkIdMode,
     neighbourhood: &MeshNeighbourhood<'_>,
     coordinate: [i32; 3],
-) -> bool {
-    let Some((chunk, local)) = neighbourhood.block_source(coordinate) else {
-        return false;
-    };
-    ContributorResolver::resolve_direct(*classifier, assets, network_id_mode, chunk, local)
-        .primary_network_value()
-        .is_some_and(|id| {
-            assets
-                .resolve(network_id_mode, id)
-                .light_properties()
-                .emission()
-                > 0
-        })
+) -> Option<crate::ResolvedContributors> {
+    let (chunk, local) = neighbourhood.block_source(coordinate)?;
+    let cell =
+        ContributorResolver::resolve_direct(*classifier, assets, network_id_mode, chunk, local);
+    let surface = assets.resolve(network_id_mode, cell.primary_network_value()?);
+    (surface.light_properties().emission() > 0).then_some(cell)
 }
 
 struct DirectInputs<'a, 'n, S: MeshLightSampler + ?Sized> {
@@ -573,7 +578,7 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         template_id,
         rotation,
         u32::MAX,
-        surface_emits(classifier, assets, network_id_mode, neighbourhood, block),
+        surface_emitter(classifier, assets, network_id_mode, neighbourhood, block).is_some(),
         &mut lighting,
     )
     .then_some(lighting)
