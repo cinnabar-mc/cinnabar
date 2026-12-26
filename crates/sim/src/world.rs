@@ -563,6 +563,7 @@ pub struct LenientCollisionBoxes {
 /// Read-only collision adapter over the palette-packed world store.
 pub struct PaletteWorld<'a> {
     read_observation: Option<observation::ReadObservation>,
+    liquid_sensitive: std::sync::atomic::AtomicBool,
     unsupported_actor_selections: std::sync::atomic::AtomicU32,
     /// The client simulation tick whose piston arm progress the geometry shows.
     tick: std::sync::atomic::AtomicU64,
@@ -643,6 +644,7 @@ impl<'a> PaletteWorld<'a> {
     ) -> Self {
         Self {
             read_observation: None,
+            liquid_sensitive: std::sync::atomic::AtomicBool::new(false),
             unsupported_actor_selections: std::sync::atomic::AtomicU32::new(0),
             tick: std::sync::atomic::AtomicU64::new(store.simulation_tick()),
             pistons_settled: std::sync::atomic::AtomicBool::new(false),

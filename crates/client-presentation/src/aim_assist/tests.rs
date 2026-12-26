@@ -766,3 +766,76 @@ fn removed_actor_winner_clears_even_phase_result_before_next_candidate_capture()
         TargetKind::Block { .. }
     ));
 }
+
+/// The same block may supply several bounds, and later samples may disagree on targetability.
+#[test]
+fn sampled_blocks_match_first_seen_order_and_only_competitive_faces_cast_rays() {
+    let (_, store, registry) = world_fixture();
+    let blocks = sim::PaletteWorld::new(&store, &registry, 0, Default::default());
+    let frustum = AimAssistFrustum::new(Vec3::splat(0.5), Vec3::Z, [60.0; 2], 12.0).unwrap();
+    let mut frame = AimAssistFrame::default();
+    let mut reference = Vec::<sim::CameraBlockHit>::new();
+    for z in 2..10 {
+        for (x, inset, targetable) in [(0.0, 0.0, true), (-0.0, 0.0, false), (0.0, 0.25, true)] {
+            let hit = sim::CameraBlockHit {
+                block_pos: [0, 0, z],
+                selection_bounds: sim::Aabb::new(
+                    sim::Vec3::new(x, 0.0, f64::from(z) + inset),
+                    sim::Vec3::new(1.0, 1.0, f64::from(z + 1)),
+                ),
+                face: 2,
+                hit_local: sim::Vec3::ZERO,
+                runtime_id: 1,
+                distance: f64::from(z),
+                targetable,
+            };
+            if !reference.iter().any(|old| {
+                old.block_pos == hit.block_pos && old.selection_bounds == hit.selection_bounds
+            }) {
+                reference.push(hit);
+            }
+            frame.remember_block(hit);
+        }
+    }
+    assert_eq!(frame.blocks, reference);
+    frame.max_steps = 12;
+    for mode in [
+        CameraAimAssistTargetMode::Angle,
+        CameraAimAssistTargetMode::Distance,
+    ] {
+        frame.visibility_queries = 0;
+        frame.target = None;
+        frame.select_blocks(
+            &blocks,
+            frustum,
+            mode,
+            ServerAimAssist::default().category(None),
+            |_| Some("stone"),
+            |_| &[],
+        );
+        let expected = frustum.select(
+            mode,
+            reference.iter().map(|hit| {
+                let z = hit.selection_bounds.min.z as f32;
+                AimAssistCandidate {
+                    kind: TargetKind::Block {
+                        position: hit.block_pos,
+                        face: 2,
+                    },
+                    minimum: Vec3::new(0.0, 0.0, z),
+                    maximum: Vec3::new(1.0, 1.0, (hit.block_pos[2] + 1) as f32),
+                    point: Vec3::new(0.5, 0.5, z),
+                    priority: 0,
+                    obstructed: false,
+                }
+            }),
+        );
+        assert_eq!(frame.target, expected);
+        assert_eq!(frame.visibility_queries, 1);
+        frame.synchronize(&ServerAimAssist::default());
+        for &hit in &reference {
+            frame.remember_block(hit);
+        }
+        assert_eq!(frame.blocks, reference);
+    }
+}

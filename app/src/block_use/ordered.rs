@@ -71,7 +71,7 @@ pub(crate) fn press(
             &context,
             &input.context.origin,
             &selection,
-            pick,
+            &pick,
             &state,
             mode,
             clock.now,

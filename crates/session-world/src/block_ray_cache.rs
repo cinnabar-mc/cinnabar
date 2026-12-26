@@ -12,7 +12,10 @@
 
 use std::{
     any::Any,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use assets::block_shapes::PickContext;
@@ -53,7 +56,7 @@ struct Key {
 
 #[derive(Clone)]
 enum Value {
-    Hit(Hit),
+    Hit(Hit, bool),
     Observed(Observed),
 }
 
@@ -70,6 +73,7 @@ pub struct BlockRayCache(Mutex<Vec<Entry>>);
 /// The interaction ray's palette view, with its ray queries answered through a [`BlockRayCache`].
 pub struct CachedPickWorld<'a> {
     cache: &'a BlockRayCache,
+    liquid_sensitive: AtomicBool,
     store: &'a ChunkStore,
     registry: &'a CollisionRegistry,
     registry_changed: Tick,
@@ -91,6 +95,7 @@ impl<'a> CachedPickWorld<'a> {
     ) -> Self {
         Self {
             cache,
+            liquid_sensitive: AtomicBool::new(false),
             store: stream.collision_store(),
             registry,
             registry_changed,
@@ -98,6 +103,11 @@ impl<'a> CachedPickWorld<'a> {
             context,
             overlays,
         }
+    }
+
+    /// Whether a ray, prefix or miss support on this view could change with liquid targeting.
+    pub fn liquid_sensitive(&self) -> bool {
+        self.liquid_sensitive.load(Ordering::Relaxed)
     }
 
     /// The uncached palette view every cached query is computed on.
@@ -112,9 +122,8 @@ impl<'a> CachedPickWorld<'a> {
             reach: reach.to_bits(),
             prefix: None,
         };
-        self.hit(origin, direction, query, || {
-            self.world()
-                .block_interaction_ray_current(origin, direction, reach)
+        self.hit(origin, direction, query, |world| {
+            world.block_interaction_ray_current(origin, direction, reach)
         })
     }
 
@@ -128,17 +137,15 @@ impl<'a> CachedPickWorld<'a> {
             reach: reach.to_bits(),
             prefix: Some(prefix.to_bits()),
         };
-        self.hit(origin, direction, query, || {
-            self.world()
-                .block_interaction_ray_prefix_current(origin, direction, reach, prefix)
+        self.hit(origin, direction, query, |world| {
+            world.block_interaction_ray_prefix_current(origin, direction, reach, prefix)
         })
     }
 
     /// [`PaletteWorld::block_use_miss_support_current`].
     pub fn miss_support(&self, origin: Vec3, direction: Vec3) -> Hit {
-        self.hit(origin, direction, Query::MissSupport, || {
-            self.world()
-                .block_use_miss_support_current(origin, direction)
+        self.hit(origin, direction, Query::MissSupport, |world| {
+            world.block_use_miss_support_current(origin, direction)
         })
     }
 
@@ -155,7 +162,7 @@ impl<'a> CachedPickWorld<'a> {
         });
         match value {
             Value::Observed(observed) => observed,
-            Value::Hit(_) => unreachable!("observed queries store observed values"),
+            Value::Hit(..) => unreachable!("observed queries store observed values"),
         }
     }
 
@@ -164,10 +171,18 @@ impl<'a> CachedPickWorld<'a> {
         origin: Vec3,
         direction: Vec3,
         query: Query,
-        compute: impl FnOnce() -> Hit,
+        compute: impl FnOnce(&PaletteWorld<'_>) -> Hit,
     ) -> Hit {
-        match self.cached(origin, direction, query, || Value::Hit(compute())) {
-            Value::Hit(hit) => hit,
+        match self.cached(origin, direction, query, || {
+            let world = self.world();
+            Value::Hit(compute(&world), world.liquid_sensitive())
+        }) {
+            Value::Hit(hit, sensitive) => {
+                if sensitive {
+                    self.liquid_sensitive.store(true, Ordering::Relaxed);
+                }
+                hit
+            }
             Value::Observed(_) => unreachable!("ray queries store hits"),
         }
     }

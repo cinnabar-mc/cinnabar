@@ -19,7 +19,11 @@ impl PagePixels {
     /// Pixels whose ordered layers each keep their source allocation; one layer is stored as
     /// that allocation itself.
     pub fn from_layers<'a>(layers: impl IntoIterator<Item = &'a Arc<[u8]>>) -> Self {
-        let layers: Vec<Arc<[u8]>> = layers.into_iter().map(Arc::clone).collect();
+        Self::from_owned_layers(layers.into_iter().map(Arc::clone).collect())
+    }
+
+    /// Consumes an edited layer list without cloning the retained allocations again.
+    pub(super) fn from_owned_layers(layers: Vec<Arc<[u8]>>) -> Self {
         match <[Arc<[u8]>; 1]>::try_from(layers) {
             Ok([layer]) => Self(Storage::Joined(layer)),
             Err(layers) => Self(Storage::Layers(layers.into())),

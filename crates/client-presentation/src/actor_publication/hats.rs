@@ -141,7 +141,6 @@ fn emissive_material(body: ActorMaterial) -> ActorMaterial {
 struct Attachment {
     companion: super::companions::State,
     cloth: hats::cloth::ClothState,
-    contacts: Option<Vec<hats::cloth::Collider>>,
     wind: hats::EarWind,
     motion: hats::Motion,
     poses: [HatPoseCache; 2],
@@ -169,6 +168,7 @@ impl Attachment {
             Option<&Arc<render_model::ActorAttachmentBindings>>,
         ),
         timing: (f32, f32),
+        colliders: &[hats::cloth::Collider],
     ) -> Option<hats::cloth::ClothPose> {
         let bone = self.poses[1].anchor(item, bindings, names)?;
         let previous = *body.input.previous_bones.get(bone)?;
@@ -190,19 +190,6 @@ impl Attachment {
             // The authority's first-person context can arrive after the visibility change.
             self.cloth.reanchor();
         }
-        let colliders: Vec<_> = self.contacts.take().unwrap_or_else(|| {
-            names
-                .iter()
-                .zip(body.input.current_bones.iter())
-                .filter_map(|(name, bone)| {
-                    hats::cloth::Collider::biped(
-                        name,
-                        *bone,
-                        hats::cloth::placement(body.world_from_actor),
-                    )
-                })
-                .collect()
-        });
         let bases = [previous_pose, current_pose];
         Some(
             self.cloth
@@ -211,7 +198,7 @@ impl Attachment {
                     bases.clone(),
                     body.world_from_actor,
                     timing,
-                    &colliders,
+                    colliders,
                 )
                 .unwrap_or_else(|| {
                     let [previous, current] = bases;
@@ -223,6 +210,8 @@ impl Attachment {
 #[derive(Default)]
 pub(super) struct HatState {
     attachments: HashMap<(u64, u64, Item), Attachment>,
+    contact_index: super::cloth_contacts::ContactIndex,
+    contacts: Vec<hats::cloth::Collider>,
     local: Vec<Item>,
     local_companions: bool,
     local_attachments: HashMap<Item, Attachment>,
@@ -303,6 +292,7 @@ impl HatState {
         }
         let hidden_local = frame.hidden_local.filter(|_| self.local_companions);
         let body_count = batch.submissions.len();
+        let mut indexed = false;
         for index in 0..body_count + usize::from(hidden_local.is_some()) {
             let hidden = index == body_count;
             let body = if hidden {
@@ -332,6 +322,7 @@ impl HatState {
             }
             let body = body.clone();
             let hidden = hidden || (local && frame.shadow_only_local);
+            let mut sampled = false;
             for &item in selected {
                 if hats::rig(item).is_ground_effect()
                     || (hidden && hats::rig(item).companion().is_none())
@@ -366,15 +357,21 @@ impl HatState {
                     attachment.seen = self.frame;
                     attachment
                 };
-                if hats::rig(item).has_cloth() {
-                    attachment.contacts = Some(super::cloth_contacts::collect(
+                if hats::rig(item).has_cloth() && !sampled {
+                    if !indexed {
+                        self.contact_index
+                            .rebuild(&batch.submissions[..body_count], frame.geometries);
+                        indexed = true;
+                    }
+                    self.contact_index.sample(
+                        &mut self.contacts,
                         &body,
                         &rig,
                         &batch.submissions,
                         scene,
-                        partial_tick,
-                        (frame.geometries, frame.equipment),
-                    ));
+                        (partial_tick, frame.geometries, frame.equipment),
+                    );
+                    sampled = true;
                 }
                 let companion = if hats::rig(item).companion().is_some() {
                     let Some(collisions) = frame.collisions else {
@@ -409,6 +406,7 @@ impl HatState {
                         &body,
                         (rig.bone_names, rig.attachments),
                         (self.seconds, partial_tick),
+                        &self.contacts,
                     )
                 };
                 let Some((previous, current)) = poses else {
@@ -720,12 +718,26 @@ mod tests {
         body.input.previous_bones = vec![root].into();
         body.input.current_bones = vec![root].into();
         let names = vec![Box::<str>::from("body")];
+        let contacts = |body: &render_model::ActorRigSubmission| {
+            [hats::cloth::Collider::biped(
+                "body",
+                body.input.current_bones[0],
+                hats::cloth::placement(body.world_from_actor),
+            )
+            .unwrap()]
+        };
         let mut attachment = Attachment::default();
         let mut before = None;
         for _ in 0..120 {
             before = Some(
                 attachment
-                    .pose(item, &body, (&names, None), (1.0 / 120.0, 1.0))
+                    .pose(
+                        item,
+                        &body,
+                        (&names, None),
+                        (1.0 / 120.0, 1.0),
+                        &contacts(&body),
+                    )
                     .unwrap()
                     .1,
             );
@@ -750,7 +762,7 @@ mod tests {
             attachment.cloth.reanchor();
             if delayed_context {
                 let _ = attachment
-                    .pose(item, &body, (&names, None), (0.0, 1.0))
+                    .pose(item, &body, (&names, None), (0.0, 1.0), &contacts(&body))
                     .unwrap();
             }
             let rotation = if visible {
@@ -772,7 +784,7 @@ mod tests {
             body.input.current_bones = vec![target].into();
             body.input.reset_generation += 1;
             let pose = attachment
-                .pose(item, &body, (&names, None), (0.0, 1.0))
+                .pose(item, &body, (&names, None), (0.0, 1.0), &contacts(&body))
                 .unwrap()
                 .1;
             let inverse = Mat4::from_rotation_translation(rotation, position).inverse();

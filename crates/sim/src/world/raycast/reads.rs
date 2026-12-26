@@ -1,10 +1,33 @@
 //! World reads one block ray shares between the cells it inspects.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::atomic::Ordering};
 
 use world::{Chunk, ChunkCollisionRevision, ChunkKey, SubChunk, SubChunkKey};
 
 use super::super::{BlockPhysics, PaletteWorld, WorldCollisionIdentity, WorldQueryError};
+
+impl PaletteWorld<'_> {
+    /// Records liquid-dependent eligibility for both cell blocks and overlays.
+    pub(super) fn ray_may_pick(&self, physics: &BlockPhysics) -> bool {
+        let pickable = self.may_pick(physics);
+        let mut alternate = self.pick_context;
+        alternate.liquids = !alternate.liquids;
+        if pickable
+            != physics
+                .pick_rule
+                .allows(alternate, physics.flow.and_then(|flow| flow.liquid_depth))
+        {
+            self.liquid_sensitive.store(true, Ordering::Relaxed);
+        }
+        pickable
+    }
+
+    /// Whether any interaction ray on this view met layers or pick rules that may change
+    /// when switching liquid targeting. A false result permits reusing the same ray and prefix.
+    pub fn liquid_sensitive(&self) -> bool {
+        self.liquid_sensitive.load(Ordering::Relaxed)
+    }
+}
 
 /// Runtime ids whose physics one ray remembers; the cells around a player repeat a few blocks.
 const REMEMBERED_BLOCKS: usize = 8;
@@ -75,6 +98,13 @@ impl<'a, 'e> RayReads<'a, 'e> {
                 .chunk(column)
                 .filter(|chunk| chunk.block_entities().len() > 0),
         };
+        // A liquid ray also inspects layers skipped by the ordinary ray.
+        if section
+            .blocks
+            .is_some_and(|blocks| blocks.storages().len() > 1)
+        {
+            world.liquid_sensitive.store(true, Ordering::Relaxed);
+        }
         self.sections[slot] = Some(section);
         Ok(section)
     }
@@ -97,7 +127,7 @@ impl<'a, 'e> RayReads<'a, 'e> {
                 *self.blocks[slot].insert(RememberedBlock {
                     runtime_id,
                     physics,
-                    pickable: world.may_pick(physics),
+                    pickable: world.ray_may_pick(physics),
                 })
             }
         };
