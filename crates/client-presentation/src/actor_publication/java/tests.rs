@@ -1076,6 +1076,57 @@ fn remote_java_pose_follows_the_controller_hold() {
     assert!(!Arc::ptr_eq(&local.bones, &body.current_bones));
 }
 
+/// Equipment can change between samples of the same rig revision.
+#[test]
+fn a_held_java_pose_updates_for_a_new_grip_or_bow_aim() {
+    let mut stream = head_stream();
+    let mut feed = uploaded_skin_feed(true);
+    feed.item_use = client_world::LocalItemUse::Using;
+    stream.sync_local_player_pose(&feed);
+    stream.prepare_actor_appearance_fixture();
+    stream.advance_actor_interpolation_frame(1);
+    let rig = stream.authority().actor_rig(1).unwrap();
+    let actor = stream.authority().actor(1).unwrap();
+    assert!(actor.is_using_item());
+    let mut scratch = PoseScratch::default();
+    let mut body = crate::presentation::actors::actor_rig_presentation(&rig, actor, None, 0.5)
+        .unwrap()
+        .submission
+        .input;
+    for (frame, main) in [(1, None), (2, Some("minecraft:apple")), (3, Some(BOW))] {
+        let mut next = third_person_at(
+            &stream,
+            &rig,
+            actor,
+            main,
+            false,
+            0.5,
+            &mut scratch,
+            Some(frame),
+        )
+        .unwrap();
+        body.current_bones = next.bones;
+        next.posed
+            .finish(true, &mut body, &stream, 0.5, &mut scratch);
+        let fresh = third_person(
+            &stream,
+            &rig,
+            actor,
+            main,
+            false,
+            0.5,
+            &mut PoseScratch::default(),
+        )
+        .unwrap();
+        assert_eq!(body.current_bones, fresh.bones, "{main:?}");
+        assert_eq!(
+            next.posed.skin_layers[0].current,
+            fresh.posed.skin_layers[0].current
+        );
+        scratch.previous.insert(1, next.posed);
+    }
+}
+
 #[test]
 fn high_and_uncounted_java_samples_are_always_fresh() {
     let before = actor_animation::AnimationWork {

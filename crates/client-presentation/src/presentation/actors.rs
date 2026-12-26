@@ -6,9 +6,7 @@ use assets::EntityRigFallback;
 use client_world::{ActorSnapshot, PlayerProfile};
 use protocol::{ActorKind, PlayerSkin};
 use render_api::SkinRgba8;
-use render_model::{
-    ACTOR_LAYER_BODY, ActorSkinPixels, EntityRigId, RenderBoneTransform, default_actor_skin_rgba8,
-};
+use render_model::{ActorSkinPixels, EntityRigId, RenderBoneTransform, default_actor_skin_rgba8};
 use {
     render_model::{
         ActorArtworkLocation, ActorArtworkPages, ActorCullView, ActorRenderIdentity,

@@ -258,7 +258,8 @@ struct Retained {
     frame: u64,
     revision: actor_animation::PresentationRevision,
     bones: Arc<[RenderBoneTransform]>,
-    pending: Option<JavaBipedInput>,
+    input: JavaBipedInput,
+    pending: bool,
 }
 
 /// Only one controller request runs between these snapshots. High stays at render rate.
@@ -272,9 +273,7 @@ pub(super) fn hold_biped(
 impl Posed {
     /// Only a completed, paced remote can supply the following frame.
     pub(super) fn reusable(&self) -> bool {
-        self.retained
-            .as_ref()
-            .is_some_and(|pose| pose.pending.is_none())
+        self.retained.as_ref().is_some_and(|pose| !pose.pending)
     }
 
     /// Finishes a deferred pose at its controller's normal place in the sampling order.
@@ -289,16 +288,13 @@ impl Posed {
         let Some(retained) = &mut self.retained else {
             return;
         };
-        let Some(input) = retained.pending.take() else {
-            return;
-        };
-        if held {
+        if !std::mem::take(&mut retained.pending) || held {
             return;
         }
         let Some((bones, layers)) = stream
             .authority()
             .actor_rig(body.identity.runtime_id)
-            .and_then(|rig| scratch.biped(stream, &rig, &input, alpha))
+            .and_then(|rig| scratch.biped(stream, &rig, &retained.input, alpha))
         else {
             self.retained = None;
             return;
@@ -370,19 +366,18 @@ pub(super) fn third_person_at<'a>(
         let retained = posed.retained?;
         (retained.revision == rig.presentation_revision
             && retained.frame.wrapping_add(1) == frame
-            && retained.pending.is_none())
-        .then_some((retained.bones, posed.skin_layers))
+            && !retained.pending
+            && retained.input.held_right == input.held_right
+            && retained.input.aimed_bow == input.aimed_bow)
+            .then_some((retained.bones, posed.skin_layers))
     });
-    let (bones, skin_layers, pending) = if let Some((bones, layers)) = prior {
-        (bones, layers, Some(input))
-    } else {
-        let (bones, layers) = scratch.biped(stream, &java_rig, &input, alpha)?;
-        (bones, layers, None)
-    };
+    let pending = prior.is_some();
+    let (bones, skin_layers) = prior.or_else(|| scratch.biped(stream, &java_rig, &input, alpha))?;
     let retained = frame.map(|frame| Retained {
         frame,
         revision: rig.presentation_revision,
         bones: Arc::clone(&bones),
+        input,
         pending,
     });
     let motion = rig.java;

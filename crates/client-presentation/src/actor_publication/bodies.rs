@@ -309,16 +309,18 @@ pub(super) fn sample<'a>(
                                 && occlusion::mob_has_equipment(stream, actor.runtime_id))))
                     .then(&mut reach);
                     let equipment_in_view = measured.zip(cull_view).is_some_and(|(reach, view)| {
-                        (layered_player && (!reach.is_finite() || actor.is_on_fire()))
-                            || occlusion::mob_equipment_in_view(
-                                &rig,
-                                actor,
-                                partial_tick,
-                                view,
-                                reach,
-                                envelopes,
-                            )
+                        occlusion::mob_equipment_in_view(
+                            &rig,
+                            actor,
+                            partial_tick,
+                            view,
+                            reach,
+                            envelopes,
+                        )
                     });
+                    // Fire and unknown reach defer rejection until the selected bounds are known.
+                    let defer_culling = layered_player
+                        && measured.is_some_and(|reach| !reach.is_finite() || actor.is_on_fire());
                     let visible = rig.actor.runtime_id == local_runtime_id
                         || crate::presentation::actors::rig_with_equipment_may_be_visible(
                             &rig,
@@ -326,7 +328,7 @@ pub(super) fn sample<'a>(
                             partial_tick,
                             cull_view,
                             render_frame.as_mut(),
-                            equipment_in_view,
+                            equipment_in_view || defer_culling,
                             |low, high| {
                                 cull_view.is_some_and(|view| {
                                     // Flames extend beyond the box tested against terrain.
