@@ -4,6 +4,7 @@ use std::io::Cursor;
 use std::io::Write;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
+mod fog_packs;
 mod texture_identity;
 
 /// Creates only synthetic pack content for environment subscriber tests.

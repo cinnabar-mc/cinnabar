@@ -1,0 +1,262 @@
+//! Exercise fog selection from admitted archives through the final atmosphere frame.
+
+use super::*;
+use client_presentation::environment::{
+    EnvironmentContext, WeatherState, WorldClock, atmosphere::derive_profiled_atmosphere_frame,
+};
+use meshing::CameraMedium;
+use render_scene::{AtmosphereFrame, AtmosphereTextureAssets};
+
+const CLEAR: &[u8] = br##"{"format_version":"1.16.100","minecraft:fog_settings":{
+    "description":{"identifier":"minecraft:fog_default"},
+    "distance":{"air":{"fog_start":1,"fog_end":1,"fog_color":"#ffffff","render_distance_type":"render"}}
+}}"##;
+const RED: &[u8] = br##"{"format_version":"1.16.100","minecraft:fog_settings":{
+    "description":{"identifier":"test:red"},
+    "distance":{"air":{"fog_start":-2,"fog_end":24,"fog_color":"#ff0000","render_distance_type":"fixed"}}
+}}"##;
+const WATER: &[u8] = br##"{"format_version":"1.16.100","minecraft:fog_settings":{
+    "description":{"identifier":"test:water"},
+    "distance":{"water":{"fog_start":1,"fog_end":7,"fog_color":"#00ff00","render_distance_type":"fixed"}}
+}}"##;
+
+/// Two biomes supply only water, leaving air and rain to the default layer.
+fn base() -> AtmosphereTextureAssets {
+    let biomes = ["minecraft:desert", "minecraft:plains"].map(|name| BiomeVisualProfile {
+        biome_identifier: name.into(),
+        fog_identifier: "test:water".into(),
+        atmosphere_identifier: "test:atmosphere".into(),
+        lighting_identifier: "test:lighting".into(),
+        sky_rgb8: Some(0x123456),
+    });
+    let default = fog_profile(&serde_json::json!({"minecraft:fog_settings":{
+        "description":{"identifier":"minecraft:fog_default"},
+        "distance":{
+            "air":{"fog_start":0.5,"fog_end":1,"fog_color":"#112233","render_distance_type":"render"},
+            "weather":{"fog_start":0.25,"fog_end":0.5,"fog_color":"#778899","render_distance_type":"render"}
+        }
+    }})).unwrap();
+    let water = fog_profile(&parse_pack_json(WATER).unwrap()).unwrap();
+    let runtime = atmosphere_base()
+        .runtime()
+        .unwrap()
+        .with_resource_pack_overrides(&[], &biomes, &[default, water])
+        .unwrap();
+    AtmosphereTextureAssets::new(Arc::new(runtime), [2; 32])
+}
+
+/// Sample at noon so the daylight multiplier leaves the authored color intact.
+fn frame(
+    assets: &AtmosphereTextureAssets,
+    biome: &str,
+    medium: CameraMedium,
+    distance: f32,
+    rain: f32,
+    server: &[&str],
+) -> AtmosphereFrame {
+    let runtime = assets.runtime().unwrap();
+    let context = EnvironmentContext {
+        camera_biome_identifier: Some(biome.into()),
+        render_distance_blocks: Some(distance),
+        server_fog: server.iter().map(|id| Arc::from(*id)).collect(),
+        ..Default::default()
+    };
+    derive_profiled_atmosphere_frame(
+        WorldClock::default().with_visual_time(6_000),
+        WeatherState::default(),
+        0.0,
+        medium,
+        &context,
+        runtime.biome_profiles(),
+        runtime.fog_profiles(),
+        assets.identity(),
+        None,
+        rain,
+    )
+    .0
+}
+
+#[test]
+fn first_fog_or_biome_pack_invalidates_an_empty_stack() {
+    use pack_runtime::reload_diff::{Changes, Subscriber, compile};
+    let empty = stack(&[]);
+    let old = resource_pack::PackAdmission::Validated(empty.shared_stack());
+    let mut inputs = Default::default();
+    compile(
+        Subscriber::Atmosphere,
+        &empty.shared_stack(),
+        &mut inputs,
+        |view| prepare_atmosphere(view, &base()),
+    );
+    for path in [
+        "fogs/default_fog_settings.json",
+        "biomes/plains.client_biome.json",
+        "biomes_client.json",
+    ] {
+        let next = view(&[(path, b"{}")]);
+        assert!(
+            Changes::between(next.stack(), Some((&old, &inputs))).atmosphere,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn no_fog_override_wins_by_identifier_and_keeps_rain_and_water() {
+    let base = base();
+    let lower = String::from_utf8(RED.to_vec())
+        .unwrap()
+        .replace("test:red", "minecraft:fog_default");
+    let packs = stack(&[
+        &[("fogs/other.json", lower.as_bytes())],
+        &[("fogs/default_fog_settings.json", CLEAR)],
+    ]);
+    let prepared = prepare_atmosphere(&packs, &base);
+    for distance in [160.0, 256.0] {
+        let sample =
+            |medium, rain| frame(&prepared, "minecraft:plains", medium, distance, rain, &[]);
+        let air = sample(CameraMedium::Air, 0.0);
+        assert_eq!((air.fog_start(), air.fog_end()), (distance, distance));
+        assert_eq!(sample(CameraMedium::Air, 1.0).fog_end(), distance * 0.5);
+        assert_eq!(sample(CameraMedium::Water, 0.0).fog_end(), 7.0);
+    }
+    assert_eq!(
+        prepare_atmosphere(&stack(&[]), &base).identity(),
+        base.identity()
+    );
+}
+
+#[test]
+fn lower_layer_files_cannot_hide_a_higher_fog_override() {
+    let names: Vec<_> = (0..resource_pack::MAX_WINNING_FILES)
+        .map(|i| format!("fogs/{i}.json"))
+        .collect();
+    let lower: Vec<_> = names.iter().map(|name| (name.as_str(), RED)).collect();
+    let packs = stack(&[&lower, &[("fogs/default_fog_settings.json", CLEAR)]]);
+    let prepared = prepare_atmosphere(&packs, &base());
+    let air = frame(
+        &prepared,
+        "minecraft:plains",
+        CameraMedium::Air,
+        160.0,
+        0.0,
+        &[],
+    );
+    assert_eq!(air.fog_start(), 160.0);
+}
+
+#[test]
+fn client_biome_selects_lava_and_snow_colors_until_a_legacy_route_replaces_it() {
+    let biome = br#"{"minecraft:client_biome":{
+        "description":{"identifier":"minecraft:plains"},
+        "components":{"minecraft:fog_appearance":{"fog_identifier":"test:immersed"}}
+    }}"#;
+    let fog = br##"{"minecraft:fog_settings":{
+        "description":{"identifier":"test:immersed"},
+        "distance":{
+            "lava":{"fog_start":0,"fog_end":4,"fog_color":"#800000ff","render_distance_type":"fixed"},
+            "powder_snow":{"fog_start":-1,"fog_end":6,"fog_color":[255,0,255,128],"render_distance_type":"fixed"}
+        }
+    }}"##;
+    let files = [
+        ("biomes/plains.client_biome.json", biome.as_slice()),
+        ("fogs/immersed.json", fog),
+        ("fogs/red.json", RED),
+    ];
+    let base = base();
+    let sample = |assets, medium| frame(assets, "minecraft:plains", medium, 160.0, 0.0, &[]);
+    let modern = prepare_atmosphere(&view(&files), &base);
+    let lava = sample(&modern, CameraMedium::Lava);
+    assert_eq!(lava.fog_color(), [0.0, 0.0, 1.0]);
+    assert_eq!(lava.fog_end(), 4.0);
+    let snow = sample(&modern, CameraMedium::PowderSnow);
+    assert_eq!(snow.fog_color(), [1.0, 0.0, 1.0]);
+    assert_eq!((snow.fog_start(), snow.fog_end()), (-1.0, 6.0));
+    assert_eq!(sample(&modern, CameraMedium::Air).fog_end(), 160.0);
+
+    let route = br#"{"biomes":{"plains":{"fog_identifier":"test:red"}}}"#;
+    let legacy = prepare_atmosphere(&stack(&[&files, &[("biomes_client.json", route)]]), &base);
+    assert_ne!(modern.identity(), legacy.identity());
+    assert_eq!(sample(&legacy, CameraMedium::Air).fog_end(), 24.0);
+}
+
+#[test]
+fn legacy_default_fills_missing_media_without_replacing_named_or_server_fog() {
+    let base = base();
+    let routes = br#"{"biomes":{"default":{"fog_identifier":"test:red"}}}"#;
+    let prepared = prepare_atmosphere(
+        &view(&[("biomes_client.json", routes), ("fogs/custom.json", RED)]),
+        &base,
+    );
+    let air = |server: &[&str]| {
+        frame(
+            &prepared,
+            "minecraft:desert",
+            CameraMedium::Air,
+            160.0,
+            0.0,
+            server,
+        )
+    };
+    let red = air(&[]);
+    assert_eq!((red.fog_start(), red.fog_end()), (-2.0, 24.0));
+    assert_eq!(red.fog_color(), [1.0, 0.0, 0.0]);
+    assert_eq!(red.sky_horizon(), red.fog_color());
+    assert_eq!(air(&["minecraft:fog_default"]).fog_start(), 80.0);
+    let water = frame(
+        &prepared,
+        "minecraft:desert",
+        CameraMedium::Water,
+        160.0,
+        0.0,
+        &[],
+    );
+    assert_eq!(water.fog_color(), [0.0, 1.0, 0.0]);
+    assert_eq!(water.fog_end(), 7.0);
+}
+
+#[test]
+fn biome_override_inherits_replaces_or_clears_prior_routes_independently() {
+    let base = base();
+    let lower = br#"{"biomes":{"plains":{"fog_identifier":"test:red"}}}"#;
+    let upper = br#"{"biomes":{"minecraft:plains":{"fog_identifier":"test:water","inherit_from_prior_fog":true}}}"#;
+    let replace = br#"{"biomes":{"minecraft:plains":{"fog_identifier":"test:water"}}}"#;
+    let clear = br#"{"biomes":{"default":{"remove_all_prior_fog":true}}}"#;
+    let missing = br#"{"biomes":{"plains":{"fog_identifier":"test:missing"}}}"#;
+    for (routes, expected) in [
+        (upper.as_slice(), 24.0),
+        (replace, 256.0),
+        (clear, 256.0),
+        (missing, 24.0),
+    ] {
+        let packs = stack(&[
+            &[("biomes_client.json", lower)],
+            &[("biomes_client.json", routes), ("fogs/red.json", RED)],
+        ]);
+        let prepared = prepare_atmosphere(&packs, &base);
+        let sample = |biome, medium| frame(&prepared, biome, medium, 256.0, 0.0, &[]);
+        assert_eq!(
+            sample("minecraft:plains", CameraMedium::Air).fog_end(),
+            expected
+        );
+        assert_eq!(
+            sample("minecraft:desert", CameraMedium::Air).fog_end(),
+            256.0
+        );
+        assert_eq!(
+            prepared
+                .runtime()
+                .unwrap()
+                .biome_profile("minecraft:plains")
+                .unwrap()
+                .sky_rgb8,
+            Some(0x123456)
+        );
+        if routes == upper {
+            assert_eq!(
+                sample("minecraft:plains", CameraMedium::Water).fog_end(),
+                7.0
+            );
+        }
+    }
+}

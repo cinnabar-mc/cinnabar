@@ -89,6 +89,15 @@ pub(super) fn prepare_atmosphere(
             overlay_biome_profile(&root, &mut biomes, &fogs);
         }
     }
+    let mut routes = fog::BiomeFogRoutes::default();
+    for bytes in view.read_layers_capped("biomes_client.json", resource_pack::MAX_FILE_BYTES) {
+        if let Some(root) = parse_pack_json(&bytes) {
+            digest.update(b"biomes_client.json\0");
+            hash_field(&mut digest, &bytes);
+            routes.overlay(&root, &fogs);
+        }
+    }
+    routes.apply(&mut biomes, &mut fogs, runtime);
     if textures.is_empty()
         && fogs.values().eq(runtime.fog_profiles())
         && biomes.values().eq(runtime.biome_profiles())
