@@ -687,7 +687,7 @@ mod tests {
     fn edited_mixed_sections_survive_growth_without_repeated_work() {
         const SECTIONS: usize = INITIAL_SLOTS + 1;
         const HOT: usize = 16;
-        let (records, physics) = crate::world::compiled_fixture();
+        let (records, physics) = crate::world::tests::compiled_fixture();
         let mut registry = CollisionRegistry::new();
         let [air, stone, stairs, fence, bamboo] = [
             "minecraft:air",

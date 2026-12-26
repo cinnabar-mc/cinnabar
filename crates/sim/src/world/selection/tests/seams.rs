@@ -1,5 +1,5 @@
 use super::*;
-use crate::world::compiled_fixture;
+use crate::world::tests::compiled_fixture;
 use std::collections::BTreeSet;
 
 #[test]

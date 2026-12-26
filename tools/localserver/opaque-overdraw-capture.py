@@ -19,12 +19,10 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 SUFFIX = ".exe" if sys.platform == "win32" else ""
 DISTANCE = 5
+DXC = json.loads((ROOT / "packaging/windows/dxc.json").read_text())["library"]
 SCENES = {
-    "grass-down": ([-15.5, 65.62, 0.5], 0, 90),
-    "horizon": ([-15.5, 65.62, 0.5], 0, 0),
-    "canopy": ([33.5, 75.62, 0.5], 0, 65),
-    "cave": ([-15.5, 46.62, 0.5], 90, 0),
-    "uniform-grass": ([8.5, 65.62, 0.5], 0, 90),
+    name: (pose["position"], pose["yaw"], pose["pitch"])
+    for name, pose in json.loads(Path(__file__).with_name("opaque-overdraw-scenes.json").read_text()).items()
 }
 
 
@@ -84,6 +82,7 @@ def parse_args(argv=None):
     parser.add_argument("--label", help="Build label for artifact names (default in comparison mode: foliage)")
     parser.add_argument("--repo", type=Path, default=ROOT, help="Checkout containing built tools")
     parser.add_argument("--out", type=Path, help="Output directory; default: a fresh temporary directory")
+    parser.add_argument("--overwrite", action="store_true", help="Replace existing reports and screenshots")
     parser.add_argument("--binary", type=Path, help="Client executable override")
     parser.add_argument("--compare", action="store_true", help="Compare uninstrumented headless throughput")
     parser.add_argument("--base-binary", type=Path)
@@ -315,25 +314,63 @@ def digest(path):
     return sha.hexdigest()
 
 
+def stage_clients(args, directory):
+    """Keep each build's shader libraries beside its executable and use the same core."""
+    sources = {"base": args.base_binary, "head": args.head_binary}
+    compilers = {side for side, source in sources.items() if source.with_name(DXC).is_file()}
+    if sys.platform == "win32" and len(compilers) == 1:
+        raise ValueError(f"{DXC} found only beside {next(iter(compilers))}; supply it for both builds")
+    binaries, libraries = {}, {}
+    for side, source in sources.items():
+        folder = directory / side
+        folder.mkdir()
+        binaries[side] = folder / f"{side}{SUFFIX}"
+        shutil.copy2(source, binaries[side])
+        for name in (DXC, "dxil.dll"):
+            library = source.with_name(name)
+            if library.is_file():
+                shutil.copy2(library, folder)
+                libraries[f"{side}/{name}"] = folder / name
+        if side in compilers and not (folder / DXC).is_file():
+            raise ValueError(f"{side}: failed to stage {DXC} beside the client")
+    core = Path(shutil.copy2(args.repo / f"target/debug/bedrock-core{SUFFIX}", binaries["base"].parent))
+    shutil.copy2(core, binaries["head"].parent)
+    return binaries, {"core": core, **libraries}
+
+
+def record_conditions(report, observations, side, name, settings, scene):
+    """Require a common workload and repeatable video options and culling per build."""
+    video = settings["video"].copy()
+    required = {key: video.pop(key) for key in ("render_distance", "render_distance_blocks", "render_scale_percent")}
+    settings = {**settings, "video": required}
+    sections = scene["sections"].copy()
+    visible = sections.pop("cave_visible")
+    scene = {**scene, "sections": sections}
+    if report.setdefault("effective", settings) != settings:
+        raise ValueError(f"{name}: incompatible settings, build profile or GPU")
+    if report["conditions"].setdefault(name, scene) != scene:
+        raise ValueError(f"{name}: camera or terrain differs across runs")
+    if observations["video"].setdefault(side, video) != video:
+        raise ValueError(f"{side}: video options changed across runs")
+    if observations["cave_visible"].setdefault(name, {}).setdefault(side, visible) != visible:
+        raise ValueError(f"{side} {name}: cave visibility changed across runs")
+
+
 def compare(args, directory):
-    """Stage both clients beside one core so even executable-relative carriers stay the same."""
-    debug = args.repo / "target/debug"
+    """Measure paired launches and report any stable differences from the base build."""
     if not args.assets:
         target = json.loads((args.repo / "assets/bedrock-target.json").read_text())
         args.assets = args.repo / target["artifacts"]["world_assets"]
-    binaries = {}
-    for side, source in (("base", args.base_binary), ("head", args.head_binary)):
-        binaries[side] = directory / f"{side}{SUFFIX}"
-        shutil.copy2(source, binaries[side])
-    core = Path(shutil.copy2(debug / f"bedrock-core{SUFFIX}", directory))
+    binaries, dependencies = stage_clients(args, directory)
     server = args.repo / f"target/opaque-overdraw-localserver{SUFFIX}"
     shared = {"server": server, "world": args.assets}
-    inputs = {**binaries, "core": core, **shared}
+    inputs = {**binaries, **dependencies, **shared}
     hashes = {name: digest(path) for name, path in inputs.items()}
     settings = {"values": {"render_resolution": 100, "dynamic_resolution": 0,
                            "render_distance": DISTANCE, "vsync": 0}}
     report = {"sha256": hashes, "settings": settings, "warmup_s": args.warmup,
-              "seconds": args.seconds, "conditions": {}, "runs": [], "pairs": []}
+              "seconds": args.seconds, "conditions": {}, "differences": {}, "runs": [], "pairs": []}
+    observations = {"video": {}, "cave_visible": {}}
     names = [args.scene] if args.scene else list(SCENES)
     for order in ["AB", "BA"] * args.pairs:
         pair = {"order": order}
@@ -350,10 +387,7 @@ def compare(args, directory):
                 with session(args, root, binaries[side], env) as (control, _):
                     for name in views(args, control):
                         effective_settings, scene, samples[name] = measure(control, args, name)
-                        if report.setdefault("effective", effective_settings) != effective_settings:
-                            raise ValueError(f"{name}: incompatible settings, build profile or GPU")
-                        if report["conditions"].setdefault(name, scene) != scene:
-                            raise ValueError(f"{name}: camera or terrain differs across runs")
+                        record_conditions(report, observations, side, name, effective_settings, scene)
                 if list(samples) != names:
                     raise ValueError(f"{side}: incomplete scene set")
                 report["runs"].append({"side": side, "samples": samples})
@@ -362,6 +396,14 @@ def compare(args, directory):
     for name, path in shared.items():
         if digest(path) != hashes[name]:
             raise ValueError(f"{name} changed during comparison")
+    video = observations["video"]
+    report["effective"]["video"].update(video["base"])
+    if video["base"] != video["head"]:
+        report["differences"]["video"] = video
+    for name, visible in observations["cave_visible"].items():
+        report["conditions"][name]["sections"]["cave_visible"] = visible["base"]
+        if visible["base"] != visible["head"]:
+            report["differences"].setdefault("cave_visible", {})[name] = visible
     return report
 
 
@@ -382,11 +424,21 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     size = "x".join(map(str, args.size))
     key = f"{args.label}-{size}" + ("-categories" if args.categories else "") + ("-layers" if args.overdraw else "")
+    path = out / (f"{key}-compare.json" if args.compare else f"{key}.json")
+    if not args.overwrite:
+        outputs = [path]
+        if not args.compare:
+            outputs.extend(out / f"{key}-{name}.png" for name in ([args.scene] if args.scene else SCENES))
+        for output in outputs:
+            if output.exists():
+                raise FileExistsError(f"{output} exists; choose another --label or --out, or pass --overwrite")
+    mode = "w" if args.overwrite else "x"
     if args.compare:
-        path = out / f"{key}-compare.json"
         with tempfile.TemporaryDirectory(dir=args.repo / "target/debug") as staging:
             report = compare(args, Path(staging))
-        path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        payload = json.dumps(report, indent=2, allow_nan=False) + "\n"
+        with path.open(mode) as stream:
+            stream.write(payload)
         print(comparison_table(report))
         print(f"JSON report: {path}", file=sys.stderr)
         return
@@ -417,7 +469,9 @@ def main(argv=None):
                 "intervals": intervals, "layers": layers, "query_health": health,
                 "timing_eligible": not args.overdraw,
             }
-            (out / f"{key}.json").write_text(json.dumps(results, indent=2))
+            with path.open(mode) as stream:
+                json.dump(results, stream, indent=2)
+            mode = "w"
             if args.overdraw and not layers:
                 raise RuntimeError(
                     f"{name}: no layer samples; increase --seconds or inspect {log} "

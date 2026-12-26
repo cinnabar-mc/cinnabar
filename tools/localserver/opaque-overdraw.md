@@ -11,11 +11,13 @@ five chunks of spawn `(-16, 64, 0)`.
 | Grass horizon | `(-15.5, 65.62, 0.5)` | Horizontal toward positive Z |
 | Forest canopy | `(33.5, 75.62, 0.5)` | Downward across the canopy |
 | Enclosed cave | `(-15.5, 46.62, 0.5)` | Horizontal toward negative X |
-| Uniform biome grass control | `(8.5, 65.62, 0.5)` | Straight down |
+| Uniform biome grass control | `(24.5, 65.62, 68.5)` | Straight down |
 
 The western half has eight-block plains/swamp/forest patches for biome tint
 blending. The eastern half has uniform plains, including the forest's persistent
-leaf canopy. The cave contains one glowstone wall block and no cutout geometry.
+leaf canopy. The grass control sits beyond the canopy in chunk `(1, 4)`.
+It and its eight neighbours are entirely plains, so the tint record is uniform.
+The cave contains one glowstone wall block and no cutout geometry.
 Use a fixed camera direction and wait for terrain publication before measuring.
 Teleport the player to the scene before setting a free camera; chunk delivery
 follows the player's position.
@@ -43,7 +45,8 @@ at startup; keep these artifacts out of git. `--out` selects another directory,
 normal pinned carrier discovery. Keep saved executables beside `bedrock-core` in
 a supported `target/debug`, `target/release` or `target/play` tree: the client
 resolves its installation from its executable path. `--scene`, `--warmup` and
-`--seconds` limit captures.
+`--seconds` limit captures. Existing reports and screenshots stop the run before
+launch. Choose a new label or directory, or pass `--overwrite` to replace them.
 Use matching saved render settings for both builds; a five-chunk distance appears
 as 80 blocks in the recorded chunk state. `--size` is physical pixels at scale 1;
 pass the target Retina dimensions explicitly.
@@ -60,15 +63,21 @@ python3 tools/localserver/opaque-overdraw-capture.py --compare \
 ```
 
 Each round runs base/head then head/base across all five views. Each launch
-uses a fresh user root and world. The script stages the clients beside one
-core under `target/debug` to share this checkout's carriers. It requires the
-same GPU, backend, build profile, video settings and five-chunk radius, with
-uncapped native resolution. The join must finish, the surrounding columns must
-load and the camera and terrain counts must stay stable through measurement.
+uses a fresh user root and world. Each client gets its own directory under
+`target/debug` with the same core and carriers. On Windows, keep `dxcompiler.dll`
+beside both source binaries if either uses it. The script stages each build's
+compiler and optional `dxil.dll` with that build.
+
+Both builds must use the same GPU, backend, build profile and five-chunk radius
+at uncapped native resolution with vsync off. The join must finish, the surrounding
+columns must load and the camera and terrain counts must stay stable. Each build
+must repeat its video options and per-view visible section counts across runs.
 
 The Markdown table reports median headless FPS per view, measured from
 `state.frame_count` and elapsed wall time without screenshots or stage profiling.
-The JSON report retains frame counts, conditions, hashes and paired FPS.
+The JSON report retains frame counts, base conditions, hashes and paired FPS.
+`differences` records both builds' values when video options or `cave_visible`
+counts differ.
 One round is diagnostic. For paired statistics, run with `--pairs 3` or more
 and replay the six or more pairs with
 `python3 scripts/perf_paired.py --from-json REPORT.json --higher-is-better '*'`.
