@@ -256,7 +256,7 @@ impl Simulator {
             input.liquid_contact_height,
         )?;
         if let Some(pushed) = pushed {
-            sampled.identity = sampled.identity.merge(&pushed)?;
+            sampled.identity.merge_in_place(&pushed)?;
         }
         fall::sense_liquid(&mut next.fall_distance, &sampled.movement);
         let shallow_water = if input.riptide.is_some_and(RiptideLaunch::is_supported)
@@ -268,7 +268,7 @@ impl Simulator {
                 next.position,
                 input.liquid_attach_height.unwrap_or(crate::PLAYER_HEIGHT),
             )?;
-            sampled.identity = sampled.identity.merge(&head.identity)?;
+            sampled.identity.merge_in_place(&head.identity)?;
             sampled.block_samples += 1;
             !head.value
         } else {
@@ -285,8 +285,14 @@ impl Simulator {
                 .liquid_contact_height
                 .unwrap_or_else(|| next.moving_height(next.hitbox_height(input)));
             let contact = crate::Aabb::player_with_height_at(next.position, contact_height);
-            if let Some(current) = world.liquid_current(contact)? {
-                sampled.identity = sampled.identity.merge(&current.identity)?;
+            // Adding the palette's zero impulse also rounds and clears negative zero.
+            let unchanged = [next.velocity.x, next.velocity.y, next.velocity.z]
+                .into_iter()
+                .all(|v| f64::from(v as f32 + 0.0).to_bits() == v.to_bits());
+            if (!unchanged || !sampled.current_known_dry(contact))
+                && let Some(current) = world.liquid_current(contact)?
+            {
+                sampled.identity.merge_in_place(&current.identity)?;
                 next.velocity = Vec3::new(
                     f64::from(next.velocity.x as f32 + current.value.x as f32),
                     f64::from(next.velocity.y as f32 + current.value.y as f32),
@@ -302,7 +308,7 @@ impl Simulator {
                 return Err(crate::WorldQueryError::QueryExtentExceeded.into());
             }
             let head = water::sample_water_head(world, next.position, attach_height)?;
-            sampled.identity = sampled.identity.merge(&head.identity)?;
+            sampled.identity.merge_in_place(&head.identity)?;
             sampled.block_samples += 1;
             Some(head.value)
         } else {
@@ -445,7 +451,7 @@ impl Simulator {
         let stuck = inside::stuck_multiplier(next.stuck.unwrap_or(sampled.stuck), &input);
         let mut retained_velocity =
             move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
-        let mut identity = sampled.identity.clone();
+        let mut identity = sampled.take_identity();
         let pose_height = next.hitbox_height(input);
         let height = next.moving_height(pose_height);
         let collision_box = next.collision_box(height);
@@ -474,7 +480,7 @@ impl Simulator {
             input.no_clip,
             next.depenetration.player_limit(),
         )?;
-        identity = identity.merge(&motion.identity)?;
+        identity.merge_in_place(&motion.identity)?;
         next.position = motion.position;
         next.retain_collision_box(motion.aabb, height);
         next.reshape_collision_box(pose_height);
@@ -550,7 +556,7 @@ impl Simulator {
                 environment::block_at(next.position)?,
                 &mut sampled.block_samples,
             )?;
-            identity = identity.merge(&feet.identity)?;
+            identity.merge_in_place(&feet.identity)?;
             feet.value.flags.climbable_for(input.can_stand_on_snow)
         } else {
             false
@@ -640,7 +646,7 @@ impl Simulator {
                 &mut next.velocity,
                 &mut sampled.block_samples,
             )?;
-            identity = identity.merge(&exit.identity)?;
+            identity.merge_in_place(&exit.identity)?;
         }
         inside::after_move(
             world,

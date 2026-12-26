@@ -59,7 +59,7 @@ pub(super) fn landing_surface(
         return Ok(SurfaceResponse::None);
     };
     let support = environment::sample_primary(world, block, &mut sampled.block_samples)?;
-    *identity = identity.merge(&support.identity)?;
+    identity.merge_in_place(&support.identity)?;
     Ok(support.value.surface_response)
 }
 
@@ -193,7 +193,7 @@ pub(super) fn primary(
 ) -> Result<BlockPhysicsFacts, WorldQueryError> {
     let (facts, fresh) = sampled.primary(world, block)?;
     if let Some(fresh) = fresh {
-        *identity = identity.merge(&fresh)?;
+        identity.merge_in_place(&fresh)?;
     }
     Ok(facts)
 }
@@ -208,7 +208,7 @@ fn is_air(
     let facts = primary(world, sampled, identity, block)?;
     Ok(match world.primary_is_air(block)? {
         Some(air) => {
-            *identity = identity.merge(&air.identity)?;
+            identity.merge_in_place(&air.identity)?;
             air.value
         }
         None => facts.flags == BlockPhysicsFlags::PASSABLE,

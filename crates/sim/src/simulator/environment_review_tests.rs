@@ -128,3 +128,106 @@ fn review_air_under_the_feet_probe_keeps_default_friction() {
     };
     assert_eq!(friction(&without_material), 0.98);
 }
+
+/// An optional current source in the upper cell's secondary layer.
+struct CurrentProbe {
+    material: BlockPhysicsFlags,
+    reads: std::cell::Cell<usize>,
+}
+
+impl CollisionWorld for CurrentProbe {
+    fn collision_boxes(&self, _: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        Ok(CollisionQuery::synthetic(Vec::new()))
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
+        let extra = if block == [0, 2, 0] {
+            self.material
+        } else {
+            BlockPhysicsFlags::default()
+        };
+        Ok(BlockPhysicsSample {
+            layers: Box::new([
+                plain(),
+                BlockPhysicsFacts {
+                    flags: extra,
+                    ..plain()
+                },
+            ]),
+            identity: CollisionQuery::synthetic(()).identity,
+        })
+    }
+
+    fn liquid_current(&self, body: Aabb) -> Result<Option<CollisionQuery<Vec3>>, WorldQueryError> {
+        self.reads.set(self.reads.get() + 1);
+        let impulse = if self.material != BlockPhysicsFlags::default() && body.max.y > 2.0 {
+            Vec3::new(0.125, 0.0, 0.0)
+        } else {
+            Vec3::ZERO
+        };
+        Ok(Some(CollisionQuery::synthetic(impulse)))
+    }
+}
+
+#[test]
+fn dry_travel_skips_current_but_the_preceding_pose_still_senses_both_liquids() {
+    use crate::{MovementInput, PLAYER_HEIGHT, PlayerState, Simulator};
+
+    for (material, height, wet) in [
+        (BlockPhysicsFlags::default(), PLAYER_HEIGHT, false),
+        (BlockPhysicsFlags::WATER, 0.6, false),
+        (BlockPhysicsFlags::WATER, PLAYER_HEIGHT, true),
+        (BlockPhysicsFlags::LAVA, PLAYER_HEIGHT, true),
+    ] {
+        let world = CurrentProbe {
+            material,
+            reads: Default::default(),
+        };
+        let run = |enabled, velocity| {
+            let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
+            state.velocity = Vec3::new(velocity, -0.0625, 0.0);
+            let input = MovementInput {
+                liquid_flow_enabled: Some(enabled),
+                liquid_contact_height: Some(height),
+                ..Default::default()
+            };
+            let tick = Simulator::default()
+                .tick(&mut state, input, &world)
+                .unwrap();
+            (state, tick)
+        };
+        let actual = run(true, 0.125);
+        let reference = run(false, if wet { 0.25 } else { 0.125 });
+        assert_eq!(actual, reference);
+        assert_eq!(world.reads.get(), usize::from(wet));
+    }
+}
+
+#[test]
+fn rounded_current_faces_outside_the_sample_and_negative_zero_keep_the_full_read() {
+    use crate::{MovementInput, PlayerState, Simulator};
+    let world = CurrentProbe {
+        material: BlockPhysicsFlags::default(),
+        reads: Default::default(),
+    };
+    let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
+    state.velocity = Vec3::new(-0.0, 0.0, 0.125);
+    let tick = Simulator::default()
+        .tick(
+            &mut state,
+            MovementInput {
+                skip_travel: true,
+                ..Default::default()
+            },
+            &world,
+        )
+        .unwrap();
+    assert_eq!(world.reads.get(), 1);
+    assert_eq!(tick.velocity.x.to_bits(), 0);
+    // The inset rounds away at this magnitude, leaving the maximum face on the next cell.
+    let feet = Vec3::new(65_535.7, 1.0, 0.5);
+    let body = Aabb::player_at(feet);
+    assert_eq!(body.max.x, 65_536.0);
+    let sampled = sample(&world, feet, crate::PLAYER_HEIGHT, None).unwrap();
+    assert!(!sampled.current_known_dry(body));
+}

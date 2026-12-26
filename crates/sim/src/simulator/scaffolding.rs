@@ -274,7 +274,7 @@ pub(super) fn primary(
 ) -> Result<crate::BlockPhysicsFacts, WorldQueryError> {
     let (facts, fresh) = sampled.primary(world, block)?;
     if let Some(fresh) = fresh {
-        sampled.identity = sampled.identity.merge(&fresh)?;
+        sampled.identity.merge_in_place(&fresh)?;
     }
     Ok(facts)
 }
@@ -293,7 +293,7 @@ fn rests_on_support(
         );
     let air = match world.primary_is_air(block)? {
         Some(air) => {
-            sampled.identity = sampled.identity.merge(&air.identity)?;
+            sampled.identity.merge_in_place(&air.identity)?;
             air.value
         }
         // Without material identity, air is the bare passable fact set.
@@ -446,7 +446,7 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
                     Some(value) => value,
                     None => {
                         let sample = self.inner.block_physics(block)?;
-                        identity = identity.merge(&sample.identity)?;
+                        identity.merge_in_place(&sample.identity)?;
                         sample
                             .layers
                             .iter()

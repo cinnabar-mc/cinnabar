@@ -5,55 +5,22 @@ use std::collections::BTreeMap;
 use super::{
     Aabb, CollisionQuery, PaletteWorld, Vec3, WorldCollisionIdentity, WorldQueryError, block_floor,
     flow::{self, LiquidCell, LiquidMaterial, NORMALIZATION_THRESHOLD},
-    liquid_probe_bounds, validate_collision_query,
+    liquid_probe_bounds,
+    section::SectionCache,
+    validate_collision_query,
 };
 use crate::MAX_BLOCK_SAMPLES_PER_TICK;
 
 const WATER_IMPULSE: f32 = 0.014;
 const LAVA_IMPULSE: f32 = 0.0035;
 
-struct Contact {
-    material: LiquidMaterial,
-    depths_known: bool,
-    min: [i32; 3],
-    max: [i32; 3],
-    cells: Vec<([i32; 3], u8)>,
-}
-
-struct Samples<'a, 'world> {
-    world: &'a PaletteWorld<'world>,
-    liquids: BTreeMap<[i32; 3], Option<LiquidCell>>,
-    identity: Option<WorldCollisionIdentity>,
-}
-
-impl Samples<'_, '_> {
-    fn merge(&mut self, identity: &WorldCollisionIdentity) -> Result<(), WorldQueryError> {
-        self.identity = Some(match self.identity.take() {
-            Some(previous) => previous.merge(identity)?,
-            None => identity.clone(),
-        });
-        Ok(())
-    }
-
-    fn liquid_at(&mut self, block: [i32; 3]) -> Result<Option<LiquidCell>, WorldQueryError> {
-        if let Some(cell) = self.liquids.get(&block) {
-            return Ok(*cell);
-        }
-        if self.liquids.len() == MAX_BLOCK_SAMPLES_PER_TICK {
-            return Err(WorldQueryError::QueryExtentExceeded);
-        }
-        let sample = flow::liquid_at(self.world, block)?;
-        self.merge(&sample.identity)?;
-        self.liquids.insert(block, sample.value);
-        Ok(sample.value)
-    }
-
-    fn contact(
-        &mut self,
-        aabb: Aabb,
-        material: LiquidMaterial,
-    ) -> Result<Contact, WorldQueryError> {
-        let probe = liquid_probe_bounds(aabb, material == LiquidMaterial::Water);
+impl Aabb {
+    /// Inclusive cells read by the current gather, including its single-precision upper face.
+    pub(crate) fn current_cells(
+        self,
+        water: bool,
+    ) -> Result<([i32; 3], [i32; 3]), WorldQueryError> {
+        let probe = liquid_probe_bounds(self, water);
         let min = block_floor(probe.min)?;
         // Vanilla's integer cell range uses floor(f32(upper + 1)) as its exclusive
         // end. Preserve that operation even where large coordinates round
@@ -69,12 +36,51 @@ impl Samples<'_, '_> {
                 .checked_sub(1)
                 .ok_or(WorldQueryError::CoordinateOutOfRange)?;
         }
+        Ok((min, max))
+    }
+}
+
+struct Contact {
+    material: LiquidMaterial,
+    depths_known: bool,
+    min: [i32; 3],
+    max: [i32; 3],
+    cells: Vec<([i32; 3], u8)>,
+}
+
+struct Samples<'a, 'world> {
+    world: &'a PaletteWorld<'world>,
+    liquids: BTreeMap<[i32; 3], Option<LiquidCell>>,
+    identity: Option<WorldCollisionIdentity>,
+    section: SectionCache,
+}
+
+impl Samples<'_, '_> {
+    fn liquid_at(&mut self, block: [i32; 3]) -> Result<Option<LiquidCell>, WorldQueryError> {
+        if let Some(cell) = self.liquids.get(&block) {
+            return Ok(*cell);
+        }
+        if self.liquids.len() == MAX_BLOCK_SAMPLES_PER_TICK {
+            return Err(WorldQueryError::QueryExtentExceeded);
+        }
+        let sample = flow::liquid_at(self.world, block, &mut self.section)?;
+        WorldCollisionIdentity::accumulate(&mut self.identity, sample.identity)?;
+        self.liquids.insert(block, sample.value);
+        Ok(sample.value)
+    }
+
+    fn contact(
+        &mut self,
+        aabb: Aabb,
+        material: LiquidMaterial,
+    ) -> Result<Contact, WorldQueryError> {
+        let (min, max) = aabb.current_cells(material == LiquidMaterial::Water)?;
         let mut cells = Vec::new();
         let mut depths_known = true;
         // Native gather order is Y, then Z, then X; retained sums are f32.
-        for y in min[1]..end[1] {
-            for z in min[2]..end[2] {
-                for x in min[0]..end[0] {
+        for y in min[1]..=max[1] {
+            for z in min[2]..=max[2] {
+                for x in min[0]..=max[0] {
                     let block = [x, y, z];
                     if let Some(cell) = self.liquid_at(block)?
                         && cell.material == material
@@ -138,6 +144,7 @@ pub(super) fn sample(
         world,
         liquids: BTreeMap::new(),
         identity: None,
+        section: SectionCache::default(),
     };
     let lava = samples.contact(previous_pose, LiquidMaterial::Lava)?;
     let water = samples.contact(previous_pose, LiquidMaterial::Water)?;
@@ -153,12 +160,13 @@ pub(super) fn sample(
     if !contact.cells.is_empty() && admitted {
         let mut sum = [0.0_f32; 3];
         for (block, _) in contact.cells {
-            let Some(flow) = flow::flow_at(world, block, contact.material)? else {
+            let Some(flow) = flow::flow_at(world, block, contact.material, &mut samples.section)?
+            else {
                 // A provider without the native obstruction facts cannot
                 // establish this impulse from collision geometry alone.
                 return Ok(None);
             };
-            samples.merge(&flow.identity)?;
+            WorldCollisionIdentity::accumulate(&mut samples.identity, flow.identity)?;
             let components = [flow.value.x, flow.value.y, flow.value.z];
             for (total, component) in sum.iter_mut().zip(components) {
                 *total += component as f32;

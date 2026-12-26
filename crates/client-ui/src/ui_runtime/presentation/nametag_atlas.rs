@@ -173,9 +173,9 @@ impl NametagAtlas {
         self.prepared_badge = badge;
     }
 
-    /// Uses the UI frame's seed for same-width animated glyph substitutions.
-    pub(super) fn set_animation_seed(&mut self, seed: u64) {
-        self.animation_seed = seed;
+    /// Shares the HUD's glyph cadence even when its frame is reused.
+    pub(super) fn set_animation_time(&mut self, now_millis: u64) {
+        self.animation_seed = now_millis / super::frame::OBFUSCATION_STEP_MILLIS;
     }
     /// Retires cached line pixels when the active formatting colors change.
     pub(super) fn set_palette(&mut self, palette: ui::FormattingPalette) {

@@ -39,6 +39,23 @@ pub(crate) enum EndCause {
     Transferred(TransferNotice),
 }
 
+impl EndCause {
+    /// Only a host that follows transfers itself can resume a deferred menu reload.
+    pub(crate) fn retire_packs(
+        &self,
+        reload: &mut PackReload,
+        follows_transfers: bool,
+        recording: bool,
+    ) {
+        if follows_transfers && matches!(self, Self::Transferred(_)) {
+            reload.transfer();
+        } else if recording || reload.has_active_session() {
+            // A failed login already cleared the menu packs, even before session admission.
+            reload.end_session();
+        }
+    }
+}
+
 /// What a session end clears at once, borrowed from the system that saw it end. Resources that
 /// system never writes are `SessionScoped` instead, and restart at the next sync point.
 pub(crate) struct EndingSession<'a> {
@@ -59,15 +76,7 @@ impl EndingSession<'_> {
     /// Quiesces a session the network ended and records why. Its world stays readable for this
     /// frame's committed drains until the host calls [`SessionWorld::end`].
     pub(crate) fn record(mut self, cause: EndCause, decode_error_count: u64) {
-        // Joining cleared the menu's packs, so a login that failed before its session began
-        // must publish them again.
-        if let Some(reload) = self.pack_reload.as_mut()
-            && !reload.has_active_session()
-            && !matches!(cause, EndCause::Transferred(_))
-        {
-            reload.end_session();
-        }
-        self.quiesce(&cause);
+        self.quiesce(&cause, true);
         self.client_world.connection.decode_errors = decode_error_count;
         let failure = match cause {
             EndCause::Failed { failure, .. } => failure,
@@ -91,15 +100,10 @@ impl EndingSession<'_> {
     }
 
     /// Stops gameplay authority and drops the server's facts. Repeating it changes nothing.
-    fn quiesce(&mut self, cause: &EndCause) {
+    fn quiesce(&mut self, cause: &EndCause, recording: bool) {
         self.resource_packs.clear_current();
-        // A join from the menu has no server layers to end, so it must not recompile the globals.
         if let Some(reload) = self.pack_reload.as_mut() {
-            if matches!(cause, EndCause::Transferred(_)) {
-                reload.transfer();
-            } else if reload.has_active_session() {
-                reload.end_session();
-            }
+            cause.retire_packs(reload, !cfg!(target_arch = "wasm32"), recording);
         }
         self.ui.set_server_lang(None);
         self.player.facts.clear_block_breaking_mode();
@@ -182,7 +186,7 @@ impl SessionWorld<'_, '_> {
         let _section = leave.section("world_detach");
         let _span = bevy::log::info_span!("session.retire_world").entered();
         let mut session = self.ending();
-        session.quiesce(cause);
+        session.quiesce(cause, false);
         let mut ended = session.release(generation);
         let release = leave.section("world_release");
         self.commands.queue(move |world: &mut World| {

@@ -86,6 +86,32 @@ impl WorldCollisionIdentity {
     /// Unions two identities exactly as [`Self::new`] over `self`'s columns followed by
     /// `other`'s, without rebuilding an ordered map when both are already canonical.
     pub fn merge(&self, other: &Self) -> Result<Self, WorldQueryError> {
+        Ok(self.merged_changes(other)?.unwrap_or_else(|| self.clone()))
+    }
+
+    /// Retains the current columns when the incoming read adds nothing or conflicts.
+    pub(crate) fn merge_in_place(&mut self, other: &Self) -> Result<(), WorldQueryError> {
+        if let Some(merged) = self.merged_changes(other)? {
+            *self = merged;
+        }
+        Ok(())
+    }
+
+    /// Takes the first read by value and validates every later read against it.
+    pub(crate) fn accumulate(
+        slot: &mut Option<Self>,
+        read: Self,
+    ) -> Result<&mut Self, WorldQueryError> {
+        if let Some(identity) = slot {
+            identity.merge_in_place(&read)?;
+            Ok(identity)
+        } else {
+            Ok(slot.insert(read))
+        }
+    }
+
+    /// Returns a replacement only when the canonical union needs new storage.
+    fn merged_changes(&self, other: &Self) -> Result<Option<Self>, WorldQueryError> {
         if self.registry != other.registry {
             return Err(WorldQueryError::RegistryIdentityMismatch);
         }
@@ -93,7 +119,8 @@ impl WorldCollisionIdentity {
             return Self::new(
                 self.registry,
                 self.chunks.iter().chain(other.chunks.iter()).copied(),
-            );
+            )
+            .map(Some);
         }
         // As `new` would: `self` alone may exceed the limit, then each of `other`'s columns,
         // in ascending order, either matches one of `self`'s or adds one more column.
@@ -119,7 +146,7 @@ impl WorldCollisionIdentity {
             }
         }
         if count == self.chunks.len() {
-            return Ok(self.clone());
+            return Ok(None);
         }
         let mut chunks: Vec<ChunkCollisionRevision> = Vec::with_capacity(count);
         let mut left = self.chunks.iter().copied().peekable();
@@ -136,10 +163,10 @@ impl WorldCollisionIdentity {
         }
         chunks.extend(left);
         chunks.extend(right);
-        Ok(Self {
+        Ok(Some(Self {
             registry: self.registry,
             chunks: chunks.into_boxed_slice(),
-        })
+        }))
     }
 }
 
@@ -216,8 +243,35 @@ mod tests {
         ];
         for (left, right) in cases {
             let (left, right) = (identity(left), identity(right));
-            assert_eq!(left.merge(&right), reference(&left, &right));
+            let expected = reference(&left, &right).unwrap();
+            let mut actual = left.clone();
+            let storage = actual.chunks.as_ptr();
+            actual.merge_in_place(&right).unwrap();
+            assert_eq!(actual, expected);
+            if expected == left {
+                assert_eq!(actual.chunks.as_ptr(), storage);
+            }
+            assert_eq!(left.merge(&right).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn in_place_merge_rejects_conflicts_without_publishing_partial_reads() {
+        let mut seen = WorldCollisionIdentity::single(registry(), revision(2, 1));
+        let before = seen.clone();
+        let mut incoming =
+            WorldCollisionIdentity::new(registry(), [revision(1, 1), revision(2, 2)]).unwrap();
+        assert!(matches!(
+            seen.merge_in_place(&incoming),
+            Err(WorldQueryError::ChunkRevisionConflict { .. })
+        ));
+        assert_eq!(seen, before);
+        incoming.registry.protocol += 1;
+        assert_eq!(
+            seen.merge_in_place(&incoming),
+            Err(WorldQueryError::RegistryIdentityMismatch)
+        );
+        assert_eq!(seen, before);
     }
 
     #[test]
