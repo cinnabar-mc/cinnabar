@@ -46,6 +46,17 @@ Run both from a checkout of the IPA's own commit, which starts the app's `client
 another commit can fail the startup checks, and the app then closes just after the menu appears;
 the log's `fatal runtime error` line names the file to rebuild.
 
+### Recover a missing carrier
+
+If `client.log` reports a missing atmosphere carrier, install the `-assets.ipa` made above.
+The unsigned download alone has no game assets and iOS cannot build them on first launch.
+
+To keep an existing installation, extract your `-assets.ipa` as a zip and copy
+`Payload/Cinnabar.app/local/assets` into the app's `Documents/data` folder. In LiveContainer,
+open the **data folder** of the selected Cinnabar container. Check that
+`Documents/data/assets/compiled` contains the carriers, then relaunch. A complete bundle
+takes priority. The app reads the carriers and vanilla pack from one location.
+
 ## Sideload from Windows
 
 Either tool signs the IPA with your Apple ID. A free Apple ID signs it for 7 days; sideload it
@@ -96,6 +107,6 @@ code with the keyboard, then tap **Preview** and **Apply**.
 ## Not supported
 
 - Local worlds, mods and anything that needs JIT or a second process.
-- Preparing assets on the device: inject them with `add-assets.py` before sideloading.
+- Compiling assets on the device. [Add your assets](#add-your-assets) from a computer.
 - The crash monitor and native crash dumps; Rust panics still write crash folders.
 - Clipboard.

@@ -20,13 +20,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 VANILLA_SOURCE = ROOT / "assets/vanilla-source.json"
-RUNTIME = Path(__file__).resolve().with_name("runtime.json")
+RUNTIME = json.loads(Path(__file__).resolve().with_name("runtime.json").read_text(encoding="utf-8"))
 COMPILED = "assets/compiled"
-
-
-def resource_dir():
-    """The bundle directory below `<App>.app/` that mirrors `.local/`, as runtime.json names it."""
-    return json.loads(RUNTIME.read_text(encoding="utf-8"))["resource_dir"]
 
 
 class AssetError(Exception):
@@ -52,16 +47,18 @@ def app_dir(names):
 
 
 def source_dirs(local):
-    """The `.local`-relative directories to inject, each required to hold at least one file."""
-    dirs = [COMPILED, installed_pack_dir("resource_pack")]
-    for relative in dirs:
-        directory = local / relative
-        if not directory.is_dir() or not any(path.is_file() for path in directory.rglob("*")):
-            raise AssetError(
-                f"missing {directory}: run `make assets` in the checkout to compile the carriers "
-                "and install the vanilla resource pack"
-            )
-    return dirs
+    """Refuse incomplete inputs before opening the output IPA."""
+    carriers = (local / COMPILED / name for name in RUNTIME["required_carriers"])
+    missing = [str(path) for path in carriers if not path.is_file() or not path.stat().st_size]
+    pack = installed_pack_dir("resource_pack")
+    directory = local / pack
+    if not directory.is_dir() or not any(path.is_file() for path in directory.rglob("*")):
+        missing.append(str(directory))
+    if missing:
+        raise AssetError(
+            f"missing or empty: {', '.join(missing)}. Run `make assets` in the IPA's checkout."
+        )
+    return [COMPILED, pack]
 
 
 def copy_entry(source, target, info):
@@ -100,7 +97,7 @@ def add_assets(ipa, local, out, force=False):
         partial = Path(handle.name)
     try:
         with zipfile.ZipFile(ipa) as source, zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as target:
-            resources = f"{app_dir(source.namelist())}{resource_dir()}/"
+            resources = f"{app_dir(source.namelist())}{RUNTIME['resource_dir']}/"
             replaced = tuple(f"{resources}{relative}/" for relative in dirs)
             for info in source.infolist():
                 if not info.filename.startswith(replaced):
