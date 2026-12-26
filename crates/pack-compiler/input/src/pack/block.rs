@@ -608,11 +608,8 @@ fn state_axis(canonical_state: &str) -> AxisState {
     }
 }
 
-/// The source face and packed UV rotation a pillar draws on one world face.
-///
-/// `BlockTessellator::tessellateTreeInWorld` sets each face's native rotation code (1 and 2 are
-/// opposite quarter turns, 3 a half turn): x-axis down 2, up 1, north and south 1; z-axis down
-/// and up 3, west and east 1. Native codes 2 and 3 are packed codes 3 and 2.
+/// Maps a world face to its pillar texture and packed UV rotation.
+/// Top and bottom textures take opposite quarter turns on the x-axis and half turns on the z-axis.
 fn orient_face(face: BlockFace, axis: Axis) -> (BlockFace, u32) {
     use assets::{
         MATERIAL_FLAG_ROTATE_UV as QUARTER, MATERIAL_FLAG_UV_ROTATE_180 as HALF,

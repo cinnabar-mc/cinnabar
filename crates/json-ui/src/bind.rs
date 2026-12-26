@@ -591,11 +591,8 @@ impl<'a> Binder<'a> {
         key
     }
 
-    /// `UIControlFactory`'s collection item: a child of a collection panel is
-    /// an item at its `collection_index`, `-1` without one. A grid's cell is
-    /// its grid item and keeps the enclosing index without one.
-    /// Enters the collection item `src` is, if any; returns the item-scoped list key that could
-    /// replace the shared list, which the item's reads must track.
+    /// Enters the item and returns the list key to watch for overrides of the shared list.
+    /// Without a `collection_index`, panel children use `-1` and grid cells keep the enclosing index.
     fn attach_item(&self, src: &Src, scope: &mut Scope) -> Option<String> {
         let (collection, grid) = scope.parent_collection.take()?;
         if src.prop("ignoreCollectionItem").and_then(Value::as_bool) == Some(true) {

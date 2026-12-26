@@ -35,6 +35,13 @@ Copy-Item (Join-Path $root "crates/assets/data/block-physics-v2259.bin") (Join-P
 Copy-Item (Join-Path $root "THIRD_PARTY_NOTICES.md") (Join-Path $resources "assets")
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $resources "licenses/Cinnabar-LICENSE.md")
 Copy-Item (Join-Path $root "assets/licenses/*") (Join-Path $resources "licenses")
+$codec = (Get-Content -Raw (Join-Path $root "assets/bedrock-target.json") | ConvertFrom-Json).codec_crate
+if ($codec -notmatch '^[a-zA-Z0-9_-]+$') { throw "invalid or missing codec_crate in assets/bedrock-target.json" }
+$codecLicenses = Join-Path $resources "licenses/$codec"
+New-Item -ItemType Directory -Force $codecLicenses | Out-Null
+foreach ($file in "LICENSE-MIT", "NOTICE") {
+    Copy-Item -LiteralPath (Join-Path $root "crates/protocol/vendor/$codec/$file") $codecLicenses
+}
 $fontSource = Get-Content -Raw (Join-Path $root "assets/cinnangles-sans-source.json") | ConvertFrom-Json
 $font = Join-Path $root "assets/fonts/$($fontSource.font_file)"
 if (-not (Test-Path $font)) { throw "missing $font" }

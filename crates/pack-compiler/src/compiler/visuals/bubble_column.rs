@@ -63,10 +63,7 @@ pub(in crate::compiler) fn material_descriptors(
 }
 
 /// Compiles positional shell groups without sampling the auxiliary east/west slots.
-///
-/// `BlockTessellator::tessellateBubbleColumnInWorld` emits each face once, but the
-/// `BubbleColumnBlock` constructor puts the column in render layer 8 with ladders, fire and big
-/// dripleaf, whose single faces draw from both sides; a player inside a column sees its bubbles.
+/// Each face draws on both sides so the bubbles stay visible from inside the column.
 pub(in crate::compiler) fn compile_rule(
     record: &RegistryRecord,
     inputs: &RuleInputs<'_>,

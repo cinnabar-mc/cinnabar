@@ -1,6 +1,7 @@
 """Stage the preparation kit as the packagers do and check it against the generated list."""
 
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
@@ -81,6 +82,25 @@ class PrepKitTests(unittest.TestCase):
             sorted(line for line in manifest if line.startswith("prep-kit/")),
             sorted(f"prep-kit/{file}" for file in ["bin/assetc", *LISTED]),
         )
+
+    def test_shared_notices_match_sources_and_are_required_in_each_installer(self):
+        """Keep the pinned codec's license and source notices together in every payload."""
+        codec = json.loads((ROOT / "assets/bedrock-target.json").read_text())["codec_crate"]
+        vendor = ROOT / "crates/protocol/vendor" / codec
+        resources = self.temp / "resources"
+        result = bash('stage_shared_resources "$1"', str(resources))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = {"assets/THIRD_PARTY_NOTICES.md": ROOT / "THIRD_PARTY_NOTICES.md"}
+        for name in ("LICENSE-MIT", "NOTICE"):
+            expected[f"licenses/{codec}/{name}"] = vendor / name
+        for name in ("bevy-MIT.txt", "wgpu-MIT.txt"):
+            expected[f"licenses/{name}"] = ROOT / "assets/licenses" / name
+        for path, source in expected.items():
+            self.assertEqual((resources / path).read_bytes(), source.read_bytes(), path)
+        for platform in ("linux", "macos", "windows"):
+            manifest = bash('resource_manifest "$1"', platform)
+            self.assertEqual(manifest.returncode, 0, manifest.stderr)
+            self.assertFalse(expected.keys() - set(manifest.stdout.splitlines()), platform)
 
     @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required for the Windows staging script")
     def test_windows_staging_matches_unix_staging(self):
