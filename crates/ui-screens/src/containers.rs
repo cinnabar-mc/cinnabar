@@ -328,9 +328,7 @@ impl ContainerScreen {
             cache.as_ref().map(|cached| Arc::as_ptr(&cached.resolved))
         };
         let before = resolved(cache);
-        let stationary =
-            pointer.is_none() && tooltip.is_none() && overlay.is_empty() && edit.is_none();
-        let reusable = stationary && self.paint.matches(icons, id_aux, dynamic_renderer);
+        let retain = tooltip.is_none() && overlay.is_empty() && edit.is_none();
         let paints = self.paint.retained.paints;
         let baseline = engine.base_catalog();
         let drawn = {
@@ -345,7 +343,8 @@ impl ContainerScreen {
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
                 )
             };
-            if stationary {
+            if retain {
+                let reusable = self.paint.matches(icons, id_aux, dynamic_renderer);
                 engine.draw_retained(
                     &mut self.paint.retained,
                     reusable,

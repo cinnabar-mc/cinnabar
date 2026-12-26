@@ -52,6 +52,8 @@ pub(super) struct PaintInputs {
     nearest_sampling: bool,
     opacity_scale: Option<f32>,
     pixel_snap_offset: [f64; 2],
+    // Pack-bound hover text can follow the pointer even without a tooltip override.
+    pointer: Option<[f32; 2]>,
     clocks: Option<BTreeMap<String, f64>>,
     view: Option<ViewState>,
 }
@@ -70,6 +72,7 @@ impl PaintInputs {
             nearest_sampling: art.nearest_sampling,
             opacity_scale: art.opacity_scale,
             pixel_snap_offset: art.pixel_snap_offset,
+            pointer: art.pointer,
             clocks: art.clocks.cloned(),
             view: art.view.cloned(),
         }
@@ -86,6 +89,7 @@ impl PaintInputs {
             && self.nearest_sampling == art.nearest_sampling
             && self.opacity_scale == art.opacity_scale
             && self.pixel_snap_offset == art.pixel_snap_offset
+            && self.pointer == art.pointer
             && self.clocks.as_ref() == art.clocks
             && match (&self.view, art.view) {
                 (Some(painted), Some(view)) => painted.same_drawing(view),
@@ -94,13 +98,11 @@ impl PaintInputs {
     }
 }
 
-/// Whether a paint under `art` reads only state a retained paint compares: no pointer, tooltip,
-/// edit feedback, caller overlay, omitted controls, downloaded images or bounds observer.
+/// Whether a paint under `art` reads only state a retained paint compares.
 pub(super) fn reusable(art: &ScreenArt<'_>) -> bool {
     art.paint_bounds.is_none()
         && art.omit_controls.is_empty()
         && art.tooltip.is_none()
-        && art.pointer.is_none()
         && art.images.is_none()
         && art.edit.is_none()
         && art.overlay.is_empty()
