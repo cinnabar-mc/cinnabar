@@ -101,11 +101,15 @@ impl DirectOutput {
         ui: BatchUse,
     ) -> Option<Self> {
         let layer = world.get::<UiLayerTexture>(entity)?;
+        let scaled = world
+            .get::<crate::render_scale::RenderScaleOutput>(entity)
+            .is_some();
+        let native = world
+            .get::<NativeUiTarget>(entity)
+            .is_some_and(NativeUiTarget::is_available);
         if !layer.direct_output
             || layer.texture.size() != output.texture().size()
-            || world
-                .get::<NativeUiTarget>(entity)
-                .is_some_and(NativeUiTarget::is_available)
+            || scaled != native
         {
             return None;
         }
