@@ -22,7 +22,7 @@ use crate::{
     container::ContainerEntry,
     crypto::{ContentKey, contents_file_keys},
     manifest::{IdentityPolicy, Version, read_manifest_with_policy},
-    pack::{ArchiveBytes, EntryIndex, MemberRange, ValidatedPack, read_entry},
+    pack::{ArchiveBytes, EntryIndex, MemberRange, PackZip, ValidatedPack, read_entry},
     read_cache::{MAX_CACHED_CONTAINER_BYTES, ReadCache},
 };
 #[cfg(feature = "handoff")]
