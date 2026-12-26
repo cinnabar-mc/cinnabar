@@ -133,7 +133,7 @@ impl LocalPhysicsController {
                 changed = true;
             }
             for update in &frame.speed_updates {
-                update.apply(&mut speed);
+                update.replay(&mut speed);
             }
             speed.adopt_server_sprinting(frame.server_sprinting);
             if frame.start_sprinting {
@@ -363,6 +363,8 @@ pub struct ServerControlFlags {
     pub sneaking: Option<bool>,
     /// Stamp of pending posture; comparison with the completed tick identifies live authority.
     sprint_stamp: u64,
+    /// The sprint a write on an earlier frame gave the live player since the last tick.
+    pub(super) arrived_sprinting: Option<bool>,
 }
 
 impl LocalPhysicsController {
@@ -467,6 +469,11 @@ impl LocalPhysicsController {
             changed |= edited;
             present.sneaking = reached.then_some(sneaking);
         }
+        // A write that changes the live sprint also stays with the frame it arrived before.
+        self.posture.live_posture.arrived_sprinting = present
+            .sprinting
+            .filter(|sprinting| *sprinting != self.modes.sprinting())
+            .or(self.posture.live_posture.arrived_sprinting);
         self.adopt_live_flags(present, tick, true);
         changed.then_some(tick)
     }
@@ -541,6 +548,7 @@ impl LocalPhysicsController {
 
     /// Publishes changed replay controls without creating another server write.
     pub(super) fn settle_rewound_sprint(&mut self, previous: Option<bool>) {
+        self.posture.live_posture.arrived_sprinting = None;
         if let Some(sprinting) = self.unrecorded_live_sprinting() {
             self.modes
                 .restore_controls(sprinting, self.modes.sneaking());

@@ -183,7 +183,7 @@ impl LocalPhysicsController {
     }
 
     /// Whether `tick` names a retained frame or one still to come.
-    pub(in crate::movement) fn names_a_frame(&self, tick: u64) -> bool {
+    pub(crate) fn names_a_frame(&self, tick: u64) -> bool {
         tick != 0 && self.oldest_frame().is_some_and(|oldest| tick >= oldest)
     }
 

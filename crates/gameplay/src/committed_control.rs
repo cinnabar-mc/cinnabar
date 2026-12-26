@@ -163,6 +163,8 @@ impl CommittedGameplayState<'_> {
                         .is_some();
                     if self.physics.rewrites_history(tick) {
                         self.speed.note_recorded();
+                    } else if !self.physics.names_a_frame(tick) {
+                        self.speed.note_unstamped();
                     }
                 }
             }

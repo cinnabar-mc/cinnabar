@@ -151,11 +151,11 @@ fn a_replayed_server_sprint_ends_at_a_liquid_stop() {
     assert_eq!(delayed.latest_sneak_sprint(), Some((false, false)));
 }
 
-/// Two server sprints reach a swimmer, one stamped before a liquid stop and one after it. A write
-/// is kept only where it differs from what its frame started with, so arrival order decides
-/// whether the second one outlives a rewind that replays the stop.
+/// Two server sprints reach a swimmer, one stamped before a liquid stop and one after it. The tick
+/// they arrive before keeps the sprint they started, so in either order it outlives a rewind that
+/// replays the stop.
 #[test]
-fn arrival_order_decides_which_server_sprint_outlives_a_replayed_stop() {
+fn a_server_sprint_stays_with_the_tick_it_arrived_before() {
     let sprint = client_world::MovementFlagUpdate {
         sprinting: Some(true),
         ..Default::default()
@@ -203,7 +203,7 @@ fn arrival_order_decides_which_server_sprint_outlives_a_replayed_stop() {
         .unwrap();
         assert_eq!(
             physics.latest_sneak_sprint(),
-            Some((false, newer_first)),
+            Some((false, true)),
             "newer first {newer_first}"
         );
     }

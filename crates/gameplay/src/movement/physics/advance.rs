@@ -408,7 +408,11 @@ impl LocalPhysicsController {
                         sneak_down: context.input.sneak_down,
                         requested_sprint: sprint_request,
                         sprint_down: context.input.sprint_down,
-                        server_sprinting: tick_input.server_sprinting,
+                        server_sprinting: tick_input.server_sprinting.or(self
+                            .posture
+                            .live_posture
+                            .arrived_sprinting
+                            .take()),
                         flags,
                         input_mode: context.input_mode,
                         mode_override: None,

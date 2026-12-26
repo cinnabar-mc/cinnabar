@@ -16,6 +16,12 @@ pub(crate) enum MovementSpeedUpdate {
     /// Ends the preceding actor's attribute and sprint state.
     Reset,
     Attribute(MovementSpeedAttribute),
+    /// An attribute whose stamp names no retained tick. No tick keeps it, so a rewind from
+    /// before it arrived loses it.
+    UnstampedAttribute(MovementSpeedAttribute),
+    /// An attribute that a rewind replaced before the tick after its stamp ran. That tick keeps
+    /// it for later rewinds but first runs without it.
+    OvertakenAttribute(MovementSpeedAttribute),
     Sprinting(bool),
     Effect {
         effect: SpeedEffect,
@@ -25,13 +31,23 @@ pub(crate) enum MovementSpeedUpdate {
 }
 
 impl MovementSpeedUpdate {
-    /// Applies this edit to the modifier state reached at its position in the timeline.
+    /// Applies the edit where a rewind passes it.
+    pub(crate) fn replay(self, speed: &mut EffectiveMovementSpeed) {
+        match self {
+            Self::UnstampedAttribute(_) => {}
+            Self::OvertakenAttribute(attribute) => Self::Attribute(attribute).apply(speed),
+            update => update.apply(speed),
+        }
+    }
+
+    /// Applies the edit to the speed the tick after it first runs with.
     pub(crate) fn apply(self, speed: &mut EffectiveMovementSpeed) {
         match self {
             Self::Reset => *speed = EffectiveMovementSpeed::default(),
-            Self::Attribute(attribute) => {
+            Self::Attribute(attribute) | Self::UnstampedAttribute(attribute) => {
                 *speed = EffectiveMovementSpeed::authoritative(attribute, speed.sprinting());
             }
+            Self::OvertakenAttribute(_) => {}
             Self::Sprinting(sprinting) => speed.adopt_server_sprinting(Some(sprinting)),
             Self::Effect {
                 effect,
@@ -426,12 +442,18 @@ impl LocalMovementSpeedAuthority {
             .push(MovementSpeedUpdate::Sprinting(sprinting));
     }
 
-    /// Applies unrecorded server edits to the modifier state reached by replay.
+    /// Takes the speed a rewind reached. Attributes that arrived since the last tick lose to it,
+    /// while effects and flags still follow.
     pub(crate) fn adopt_replayed_speed(&mut self, mut speed: EffectiveMovementSpeed) {
         // Updates the replayed ticks already read end with them.
         self.pending_updates.drain(..self.recorded_updates);
         self.recorded_updates = 0;
-        for update in &self.pending_updates {
+        self.pending_updates
+            .retain(|update| !matches!(update, MovementSpeedUpdate::UnstampedAttribute(_)));
+        for update in &mut self.pending_updates {
+            if let MovementSpeedUpdate::Attribute(attribute) = *update {
+                *update = MovementSpeedUpdate::OvertakenAttribute(attribute);
+            }
             update.apply(&mut speed);
         }
         self.adopt_physics_speed(speed);
@@ -440,6 +462,15 @@ impl LocalMovementSpeedAuthority {
     /// Marks every pending update as held by the retained ticks after its stamp.
     pub(crate) fn note_recorded(&mut self) {
         self.recorded_updates = self.pending_updates.len();
+    }
+
+    /// Marks the attribute just accepted as one that no tick keeps.
+    pub(crate) fn note_unstamped(&mut self) {
+        if let Some(update) = self.pending_updates.last_mut()
+            && let MovementSpeedUpdate::Attribute(attribute) = *update
+        {
+            *update = MovementSpeedUpdate::UnstampedAttribute(attribute);
+        }
     }
 
     fn clear_pending(&mut self) {
