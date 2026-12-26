@@ -6,7 +6,7 @@ use json_ui::{FocusDirection, FocusMove, HitKind, HitRegion, RectOut, ViewState}
 use protocol::ServerFormModel;
 use semantic_input::KeyboardKey;
 
-use super::engine_input::FORM_BUTTON_CLICK;
+use super::engine_input::{FORM_BUTTON_CLICK, dismisses_form};
 use super::values::FormEngineState;
 use ui_engine::frame::EngineFrame;
 
@@ -20,21 +20,36 @@ pub(crate) fn is_action_menu(model: &ServerFormModel) -> bool {
 
 /// A partially visible button can take focus while its entrance is playing.
 fn visible(region: &HitRegion) -> bool {
-    let clip = region.clip;
-    let area =
-        json_ui::region_rect(region).intersect(json_ui::Rect::new(clip.x, clip.y, clip.w, clip.h));
+    let area = clipped_area(region);
     area.w > 0.0 && area.h > 0.0
 }
 
-/// Input panels can represent an indexed choice or just route input around the menu.
-fn menu_focus_target(region: &HitRegion) -> bool {
-    !matches!(region.kind, HitKind::Panel | HitKind::Modal)
-        || (region.collection_index.is_some()
-            && region
-                .input
-                .mappings
+/// The part of a hit region inside its layout clip.
+fn clipped_area(region: &HitRegion) -> json_ui::Rect {
+    let clip = region.clip;
+    json_ui::region_rect(region).intersect(json_ui::Rect::new(clip.x, clip.y, clip.w, clip.h))
+}
+
+/// Decides which controls can supply an action menu's automatic highlight.
+fn menu_focus_target(region: &HitRegion, viewport: impl FnOnce() -> RectOut) -> bool {
+    let mappings = &region.input.mappings;
+    let submits_choice = || {
+        region.collection_index.is_some()
+            && mappings
                 .iter()
-                .any(|mapping| mapping.to == FORM_BUTTON_CLICK))
+                .any(|mapping| mapping.to == FORM_BUTTON_CLICK)
+    };
+    match region.kind {
+        HitKind::Panel | HitKind::Modal => submits_choice(),
+        HitKind::Button
+            if mappings.iter().any(|mapping| dismisses_form(&mapping.to)) && !submits_choice() =>
+        {
+            let bounds = viewport();
+            let viewport = json_ui::Rect::new(bounds.x, bounds.y, bounds.w, bounds.h);
+            clipped_area(region).intersect(viewport) != viewport
+        }
+        _ => true,
+    }
 }
 
 /// Follows pointer focus and uses retained focus for the highlight off interactive controls.
@@ -48,7 +63,7 @@ pub(super) fn follow_hover(
         .hovered
         .as_deref()
         .and_then(|key| hits.iter().find(|region| region.key == key))
-        .filter(|region| !action_menu || menu_focus_target(region));
+        .filter(|region| !action_menu || menu_focus_target(region, || screen(hits)));
     let use_focus = view.hovered.is_none()
         || (action_menu
             && !hovered_control
@@ -65,8 +80,9 @@ pub(super) fn follow_hover(
     {
         Some(region.key.as_str())
     } else if needs_default {
-        json_ui::default_focus_where(hits, screen(hits).w, |region| {
-            menu_focus_target(region) && visible(region)
+        let viewport = screen(hits);
+        json_ui::default_focus_where(hits, viewport.w, |region| {
+            visible(region) && menu_focus_target(region, || viewport)
         })
         .map(|region| region.key.as_str())
     } else {

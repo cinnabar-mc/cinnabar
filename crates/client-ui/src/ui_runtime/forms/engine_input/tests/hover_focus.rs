@@ -133,15 +133,31 @@ fn check_input_backdrop_highlight(focus_enabled: bool) {
 
 #[test]
 fn action_menu_highlight_survives_a_non_focusable_dismiss_button() {
+    check_dismiss_backdrop_highlight(false, false);
+}
+
+#[test]
+fn action_menu_highlight_survives_a_focusable_dismiss_button() {
+    check_dismiss_backdrop_highlight(true, false);
+    check_dismiss_backdrop_highlight(true, true);
+}
+
+fn check_dismiss_backdrop_highlight(focus_enabled: bool, confirm: bool) {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = pack_harness::action_form(&mut player, "Shop", &["Buy", "Sell"]);
     let mut presentation = restyled_highlight_presentation(|pack| {
+        pack["focus_button"]["button_mappings"] = json!([{
+            "from_button_id": "button.menu_ok",
+            "to_button_id": "button.form_button_click",
+            "mapping_type": "focused"
+        }]);
         let menu = pack["main_screen_content"].take();
         pack["main_screen_content"] = json!({
             "type": "panel", "size": ["100%", "100%"],
             "controls": [
                 {"dismiss": {
-                    "type": "button", "size": ["100%", "100%"], "focus_enabled": false,
+                    "type": "button", "size": ["100%", "100%"], "focus_enabled": focus_enabled,
+                    "default_focus_precedence": 2,
                     "button_mappings": [{
                         "from_button_id": "button.menu_select",
                         "to_button_id": "button.menu_exit",
@@ -151,6 +167,9 @@ fn action_menu_highlight_survives_a_non_focusable_dismiss_button() {
                 {"menu": menu}
             ]
         });
+        if focus_enabled && confirm {
+            pack["main_screen_content"]["controls"][0]["dismiss"]["collection_index"] = json!(2);
+        }
     });
     let cursor = UiPoint::new(1.0, 1.0).unwrap();
     presentation.set_form_pointer(Some(cursor));
@@ -167,11 +186,20 @@ fn action_menu_highlight_survives_a_non_focusable_dismiss_button() {
     let frame = presentation.form_engine_frame(identity).unwrap().clone();
     let backdrop = hit_test(&frame.hits, frame.to_virtual(cursor)).unwrap();
     assert_eq!(backdrop.kind, HitKind::Button);
-    assert!(!backdrop.takes_focus());
+    assert_eq!(backdrop.takes_focus(), focus_enabled);
+    assert_eq!(
+        backdrop.collection_index,
+        (focus_enabled && confirm).then_some(2)
+    );
     assert_eq!(backdrop.pressed.as_deref(), Some("button.menu_exit"));
     assert_eq!(first_paint, ["First highlighted", "Rest"]);
 
-    for (now, edges) in [(0.0, vec![]), (0.1, vec![true, false])] {
+    let (edges, keys) = if confirm {
+        (vec![], vec![(KeyboardKey::Enter, None, false)])
+    } else {
+        (vec![true, false], vec![])
+    };
+    for (now, pointer_edges, typed) in [(0.0, vec![], vec![]), (0.1, edges, keys)] {
         drive(
             &mut runtime,
             &frame,
@@ -180,9 +208,9 @@ fn action_menu_highlight_survives_a_non_focusable_dismiss_button() {
                 keys: &[],
                 pointer: PointerButtons::default(),
                 touch: false,
-                pointer_edges: edges,
+                pointer_edges,
                 wheel: Vec::new(),
-                typed: Vec::new(),
+                typed,
                 press_shortcuts: Vec::new(),
                 menu_cancel: None,
                 now,
@@ -197,6 +225,25 @@ fn action_menu_highlight_survives_a_non_focusable_dismiss_button() {
         }
     }
     assert!(runtime.server_forms().active().is_none());
+    let expected = if confirm {
+        protocol::modal_form_submit_response(
+            identity.form_id,
+            protocol::ModalFormResponseSelection::ButtonIndex(0),
+        )
+    } else {
+        protocol::modal_form_cancel_response(identity.form_id)
+    };
+    let mut sent = Vec::new();
+    super::super::super::flush_form_response(
+        &mut runtime,
+        |_| false,
+        |packet| {
+            sent.push(packet);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(sent, [expected]);
 }
 
 #[test]
@@ -268,7 +315,14 @@ fn action_menu_mouse_only_button_keeps_hover_and_click() {
         &mut runtime,
         Some(cursor),
         vec![],
-        vec![(KeyboardKey::Enter, None, false)],
+        [
+            KeyboardKey::Enter,
+            KeyboardKey::NumpadEnter,
+            KeyboardKey::Space,
+        ]
+        .into_iter()
+        .map(|key| (key, None, false))
+        .collect(),
         0.0,
     );
     assert!(
