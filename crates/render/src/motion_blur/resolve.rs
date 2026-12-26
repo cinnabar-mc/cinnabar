@@ -51,6 +51,7 @@ impl ResolvedInputs {
                     dimension: TextureDimension::D2,
                     format,
                     usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })

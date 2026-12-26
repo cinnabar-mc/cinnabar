@@ -1003,7 +1003,7 @@ fn ordered_events_from_a_consent_frame_are_not_replayed_to_the_form() {
 fn a_press_and_release_resolve_where_the_cursor_was_for_each() {
     use bevy::{
         input::{ButtonState, mouse::MouseButtonInput},
-        window::CursorMoved,
+        window::RawCursorMoved,
     };
     use oreui::data_driven_screen::FormHit;
     let (mut app, window) = data_driven_app();
@@ -1032,10 +1032,9 @@ fn a_press_and_release_resolve_where_the_cursor_was_for_each() {
     };
     app.world_mut().write_message(edge(ButtonState::Pressed));
     app.world_mut()
-        .write_message(WindowEvent::CursorMoved(CursorMoved {
+        .write_message(WindowEvent::CursorMoved(RawCursorMoved {
             window,
-            position: on_button,
-            delta: None,
+            physical_position: on_button.as_dvec2(),
         }));
     app.world_mut().write_message(edge(ButtonState::Released));
     app.world_mut()
@@ -1076,7 +1075,7 @@ fn window_edge(window: Entity, state: bevy::input::ButtonState) -> WindowEvent {
 
 #[test]
 fn a_click_after_unfocused_cursor_moves_lands_where_the_cursor_is() {
-    use bevy::{input::ButtonState, window::CursorMoved};
+    use bevy::{input::ButtonState, window::RawCursorMoved};
     use oreui::data_driven_screen::FormHit;
     let (mut app, window) = data_driven_app();
     // Layout entry 9 is the fixture's "Click me" button.
@@ -1092,10 +1091,9 @@ fn a_click_after_unfocused_cursor_moves_lands_where_the_cursor_is() {
     // The cursor moves onto the button while the window is unfocused.
     app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
     app.world_mut()
-        .write_message(WindowEvent::CursorMoved(CursorMoved {
+        .write_message(WindowEvent::CursorMoved(RawCursorMoved {
             window,
-            position: on_button,
-            delta: None,
+            physical_position: on_button.as_dvec2(),
         }));
     set_cursor(&mut app, on_button);
     app.update();
@@ -1116,7 +1114,7 @@ fn a_click_after_unfocused_cursor_moves_lands_where_the_cursor_is() {
 
 #[test]
 fn a_slider_drag_within_one_frame_writes_its_release_position() {
-    use bevy::{input::ButtonState, window::CursorMoved};
+    use bevy::{input::ButtonState, window::RawCursorMoved};
     use oreui::data_driven_screen::FormHit;
     use protocol::ddui::{
         DataPrimitive, DataStoreUpdate, ScriptedScreen, data_store_update_packet,
@@ -1139,10 +1137,9 @@ fn a_slider_drag_within_one_frame_writes_its_release_position() {
     app.world_mut()
         .write_message(window_edge(window, ButtonState::Pressed));
     app.world_mut()
-        .write_message(WindowEvent::CursorMoved(CursorMoved {
+        .write_message(WindowEvent::CursorMoved(RawCursorMoved {
             window,
-            position: end,
-            delta: None,
+            physical_position: end.as_dvec2(),
         }));
     app.world_mut()
         .write_message(window_edge(window, ButtonState::Released));

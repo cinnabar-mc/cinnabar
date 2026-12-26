@@ -694,6 +694,7 @@ fn page_filling_cube_textures_sample_like_explicitly_sized_ones() {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,

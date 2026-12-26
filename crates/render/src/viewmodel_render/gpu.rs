@@ -244,6 +244,7 @@ pub(super) fn prepare(params: PrepareViewmodel) {
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Rgba8UnormSrgb,
                 usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             TextureDataOrder::LayerMajor,
@@ -357,6 +358,7 @@ pub(super) fn ensure_depth(
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Depth32Float,
                 usage: TextureUsages::RENDER_ATTACHMENT,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
         })

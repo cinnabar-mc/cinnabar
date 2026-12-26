@@ -509,6 +509,7 @@ fn glint_view(gpu: &Gpu, texel: [u8; 4], pattern: bool) -> wgpu::TextureView {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     gpu.queue.write_texture(
@@ -667,6 +668,7 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     gpu.queue.write_texture(

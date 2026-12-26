@@ -60,6 +60,7 @@ impl MediaTexture {
                     dimension: TextureDimension::D2,
                     format: TextureFormat::Rgba8UnormSrgb,
                     usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })

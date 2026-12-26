@@ -154,7 +154,10 @@ fn draw_rig(
     }
     let encoded = !resolve_output
         && gpu.uniforms.as_ref().is_some_and(|(_, light)| {
-            super::bindings::hand_uses_encoded_color(light, !scene_target.format().is_srgb())
+            super::bindings::hand_uses_encoded_color(
+                light,
+                !scene_target.format().has_srgb_suffix(),
+            )
         });
     let final_world_draw = !layered && !encoded && msaa.samples() > 1;
     // While the erase pipeline compiles, the attachment is cleared and discarded as before.

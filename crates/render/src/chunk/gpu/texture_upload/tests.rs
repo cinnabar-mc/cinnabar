@@ -3,32 +3,29 @@ use super::*;
 /// Both atlas views must share one uploaded allocation per physical page.
 #[test]
 fn atlas_views_share_each_uploaded_texture_page() {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::NOOP,
-        backend_options: wgpu::BackendOptions {
-            noop: wgpu::NoopBackendOptions::enabled(),
-            ..Default::default()
-        },
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = bevy::tasks::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) =
-        bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let (device, queue) = wgpu::Device::noop(&Default::default());
     let device = RenderDevice::from(device);
     let queue = RenderQueue::new(queue);
     let (prepared, stats) =
         build_chunk_texture_assets(&ChunkTextureAssets::default(), &device, &queue).unwrap();
 
-    let report = instance.generate_report().unwrap();
-    assert_eq!(report.hub.textures.num_allocated, assets::MAX_TEXTURE_PAGES);
+    let textures = prepared
+        ._textures
+        .iter()
+        .map(|texture| texture.id())
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(textures.len(), assets::MAX_TEXTURE_PAGES);
+    let views = prepared
+        .views
+        .iter()
+        .chain(&prepared.native_leaf_views)
+        .map(|view| view.id())
+        .collect::<std::collections::HashSet<_>>();
     assert_eq!(
-        report.hub.texture_views.num_allocated,
+        views.len(),
         crate::material_shader::CHUNK_SAMPLED_TEXTURE_BINDINGS as usize
     );
-    assert_eq!(
-        report.hub.samplers.num_allocated,
-        crate::material_shader::CHUNK_SAMPLER_COUNT as usize
-    );
+    assert_ne!(*prepared.sampler, *prepared.native_leaf_sampler);
 
     let mut uploaded_bytes = 0;
     for ((texture, view), native_view) in prepared

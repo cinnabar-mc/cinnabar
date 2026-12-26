@@ -13,10 +13,14 @@ use crate::developer_control::{
 
 fn hidden_capture_app() -> App {
     let mut app = capture_app();
-    app.add_plugins(bevy::input::InputPlugin)
-        .add_message::<bevy::window::WindowFocused>()
-        .add_message::<bevy::window::CursorMoved>()
-        .init_resource::<client_presentation::local_player::LocalViewPose>();
+    app.add_plugins((
+        bevy::input::InputPlugin,
+        WindowPlugin {
+            primary_window: None,
+            ..default()
+        },
+    ))
+    .init_resource::<client_presentation::local_player::LocalViewPose>();
     input::configure(&mut app);
     let world = app.world_mut();
     world.init_resource::<Assets<Image>>();

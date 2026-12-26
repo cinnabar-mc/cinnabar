@@ -425,6 +425,7 @@ pub(super) fn pyramid(
             dimension: TextureDimension::D2,
             format: PYRAMID_FORMAT,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     })?;

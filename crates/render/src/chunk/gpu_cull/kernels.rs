@@ -13,6 +13,11 @@ use super::model::{
     OCCLUSION_RASTER, PHASE_COUNT, PYRAMID_WORKGROUP, cull_workgroup, group_count,
 };
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static PIPELINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const PYRAMID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
 /// The cull kernel source with its Rust-owned constants substituted.
@@ -115,6 +120,7 @@ impl HizPyramid {
             usage: wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         let mips = (0..sizes.len() as u32)
@@ -252,6 +258,8 @@ impl CullKernels {
             if let Some(timing) = render_scene::startup_timing::current() {
                 timing.count(render_scene::startup_timing::WORLD_COMPUTE_PIPELINES, 1);
             }
+            #[cfg(test)]
+            PIPELINES.with(|count| count.set(count.get() + 1));
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout,
@@ -279,6 +287,7 @@ impl CullKernels {
             dimension: wgpu::TextureDimension::D2,
             format: PYRAMID_FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         Self {

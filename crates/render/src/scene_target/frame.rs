@@ -11,10 +11,7 @@ use bevy::{
     render::{
         render_phase::ViewSortedRenderPhases,
         renderer::RenderAdapterInfo,
-        view::{
-            ResolvedCompositingSpace, ViewDepthStencilTexture,
-            window::{ExtractedWindow, SurfaceData},
-        },
+        view::{ResolvedCompositingSpace, ViewDepthStencilTexture},
     },
 };
 use render_scene::{
@@ -77,46 +74,6 @@ fn compatible(backend: wgpu::Backend, flags: wgpu::DownlevelFlags) -> bool {
         wgpu::Backend::Vulkan | wgpu::Backend::Dx12 | wgpu::Backend::BrowserWebGpu
     ) && flags
         .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS | wgpu::DownlevelFlags::VIEW_FORMATS)
-}
-
-/// Bevy configures the sRGB view of a UNORM surface, but not the reverse. Only select a
-/// supported SDR pair before the first acquisition, without adding swap-chain usages.
-pub(super) fn configure_surface(
-    mut windows: Query<(&ExtractedWindow, &mut SurfaceData), Added<SurfaceData>>,
-    adapter: Option<Res<RenderAdapter>>,
-    info: Option<Res<RenderAdapterInfo>>,
-    device: Res<RenderDevice>,
-) {
-    let (Some(adapter), Some(info)) = (adapter, info) else {
-        return;
-    };
-    for (window, mut data) in &mut windows {
-        let config = data.configuration();
-        let raw = SCENE_COLOR_FORMAT.remove_srgb_suffix();
-        if window.swap_chain_texture.is_some()
-            || !matches!(
-                config.format,
-                TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb
-            )
-            || config.usage != TextureUsages::RENDER_ATTACHMENT
-            || config.color_space != wgpu::SurfaceColorSpace::Auto
-            || !compatible(info.backend, adapter.get_downlevel_capabilities().flags)
-        {
-            continue;
-        }
-        let Some(surface) = data.surface() else {
-            continue;
-        };
-        let caps = surface.get_capabilities(&adapter);
-        if caps.usages.contains(config.usage)
-            && caps.formats.contains(&raw)
-            && caps
-                .color_spaces(raw)
-                .contains(wgpu::SurfaceColorSpaces::SRGB)
-        {
-            data.set_format(&device, raw, wgpu::SurfaceColorSpace::Auto);
-        }
-    }
 }
 
 /// The raw view is legal by construction only when UNORM is the actual acquired format.

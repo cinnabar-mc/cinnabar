@@ -69,6 +69,7 @@ impl NativeUiTarget {
                     dimension: TextureDimension::D2,
                     format: scene_format,
                     usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })
@@ -423,6 +424,7 @@ pub(crate) fn prepare_native_ui_targets(
                 blend_state: None,
                 samples: 1,
                 source_space: None,
+                display_color_space: None,
             },
         );
         let request = (

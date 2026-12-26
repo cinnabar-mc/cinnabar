@@ -450,6 +450,7 @@ fn create_texture(device: &RenderDevice, bucket: &render_model::UiTextureBucket)
             UiTextureFormat::Coverage => TextureFormat::R8Unorm,
         },
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     })
 }

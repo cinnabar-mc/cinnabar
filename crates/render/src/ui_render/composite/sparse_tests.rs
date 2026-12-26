@@ -65,6 +65,7 @@ fn empty_hud_reuses_the_acquired_texture_without_a_pipeline() {
         dimension: TextureDimension::D2,
         format: format.remove_srgb_suffix(),
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[format],
     });
     let view = output.create_view(&TextureViewDescriptor {
@@ -105,6 +106,7 @@ fn occupied_tiles_blend_encoded_premultiplied_bytes_at_partial_edges() {
                 dimension: TextureDimension::D2,
                 format: UI_LAYER_FORMAT,
                 usage,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,

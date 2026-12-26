@@ -215,6 +215,7 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8UnormSrgb,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let atlas_view = atlas_texture.create_view(&TextureViewDescriptor {

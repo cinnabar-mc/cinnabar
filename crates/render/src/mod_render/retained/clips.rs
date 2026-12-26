@@ -313,6 +313,7 @@ fn prepare(
                         dimension: TextureDimension::D2,
                         format: FORMAT,
                         usage: TextureUsages::RENDER_ATTACHMENT,
+                        texture_binding_view_dimension: None,
                         view_formats: &[],
                     })
                 })

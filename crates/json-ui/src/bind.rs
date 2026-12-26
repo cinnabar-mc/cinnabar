@@ -715,12 +715,11 @@ impl<'a> Binder<'a> {
         let mut nodes = Vec::with_capacity(control.children.len().min(self.remaining_nodes()));
         let mut created = Vec::new();
         let mut siblings = crate::layout::SiblingKeys::default();
-        for index in 0..control.children.len() {
+        for (index, authored) in control.children.iter().enumerate() {
             if !self.can_create() {
                 break;
             }
             let child = src.child(index);
-            let authored = &control.children[index];
             let cell = columns.and_then(|columns| grid_cell_index(authored, columns));
             let repeat = siblings.repeat(
                 &authored.name,

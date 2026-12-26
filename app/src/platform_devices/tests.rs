@@ -8,8 +8,8 @@ use bevy::{
         touch::{TouchInput, TouchPhase},
     },
     math::Vec2,
-    prelude::{App, Update},
-    window::{CursorGrabMode, CursorOptions},
+    prelude::{App, Messages, Update, WindowPlugin},
+    window::{CursorGrabMode, CursorMoved, CursorOptions, WindowEventSystems},
 };
 use client_shell::menu::MenuRuntime;
 use client_state::{
@@ -184,16 +184,23 @@ fn gameplay_touch_switches_to_touch_with_a_mouse_connected() {
 #[test]
 fn platform_mouse_input_survives_bevy_input_systems() {
     let mut app = App::new();
-    app.add_plugins((bevy::prelude::MinimalPlugins, bevy::input::InputPlugin))
-        .add_message::<WindowEvent>()
-        .add_systems(
-            bevy::prelude::PreUpdate,
-            (
-                drain_platform_mouse_events.before(bevy::input::InputSystems),
-                detect_physical_mouse_activity.after(bevy::input::InputSystems),
-            ),
-        )
-        .init_resource::<PlatformMouseActivity>();
+    app.add_plugins((
+        bevy::prelude::MinimalPlugins,
+        bevy::input::InputPlugin,
+        WindowPlugin {
+            primary_window: None,
+            exit_condition: bevy::window::ExitCondition::DontExit,
+            ..Default::default()
+        },
+    ))
+    .add_systems(
+        bevy::prelude::PreUpdate,
+        (
+            drain_platform_mouse_events.before(WindowEventSystems),
+            detect_physical_mouse_activity.after(bevy::input::InputSystems),
+        ),
+    )
+    .init_resource::<PlatformMouseActivity>();
     let _globals = ingress::lock_test_globals();
     let _ = ingress::take_platform_mouse_motion();
     let _ = ingress::take_platform_mouse_events();
@@ -374,6 +381,9 @@ fn platform_mouse_events_reach_ordered_window_events_in_order() {
         .run_system_once(drain_platform_mouse_events)
         .unwrap();
     app.world_mut()
+        .run_system_once(bevy::window::send_typed_window_events)
+        .unwrap();
+    app.world_mut()
         .run_system_once(detect_physical_mouse_activity)
         .unwrap();
 
@@ -381,7 +391,11 @@ fn platform_mouse_events_reach_ordered_window_events_in_order() {
     let kinds = events
         .iter_current_update_messages()
         .map(|event| match event {
-            WindowEvent::CursorMoved(moved) if moved.position == Vec2::new(40.0, 30.0) => "cursor",
+            WindowEvent::CursorMoved(moved)
+                if moved.physical_position == Vec2::new(80.0, 60.0).as_dvec2() =>
+            {
+                "cursor"
+            }
             WindowEvent::MouseButtonInput(_) => "button",
             WindowEvent::MouseWheel(wheel) if wheel.y == -1.0 => "wheel",
             _ => "other",
@@ -405,12 +419,23 @@ fn platform_mouse_events_reach_ordered_window_events_in_order() {
 /// switched to Touch by a gameplay touch.
 fn hybrid_input_app_in_touch_mode() -> App {
     let mut app = App::new();
-    app.add_plugins((bevy::prelude::MinimalPlugins, bevy::input::InputPlugin))
-        .add_message::<WindowEvent>()
-        .add_message::<CursorMoved>();
+    app.add_plugins((
+        bevy::prelude::MinimalPlugins,
+        bevy::input::InputPlugin,
+        WindowPlugin {
+            primary_window: None,
+            exit_condition: bevy::window::ExitCondition::DontExit,
+            ..Default::default()
+        },
+    ));
     configure_hybrid_input(&mut app);
     configure_android_devices(&mut app);
     ingress::set_platform_physical_devices(1, 0);
+    app.world_mut()
+        .write_message(WindowEvent::CursorMoved(RawCursorMoved {
+            window: Entity::PLACEHOLDER,
+            physical_position: Vec2::new(40.0, 30.0).as_dvec2(),
+        }));
     app.update();
     assert_eq!(
         app.world().resource::<EffectiveGameplayInputMode>().0,
@@ -444,10 +469,9 @@ fn window_mouse_input_returns_touch_mode_to_keyboard_mouse() {
         WindowEvent::MouseMotion(MouseMotion {
             delta: Vec2::new(3.0, -2.0),
         }),
-        WindowEvent::CursorMoved(CursorMoved {
+        WindowEvent::CursorMoved(RawCursorMoved {
             window,
-            position: Vec2::new(40.0, 30.0),
-            delta: Some(Vec2::new(4.0, 0.0)),
+            physical_position: Vec2::new(44.0, 30.0).as_dvec2(),
         }),
         WindowEvent::MouseButtonInput(MouseButtonInput {
             button: MouseButton::Right,
@@ -465,10 +489,6 @@ fn window_mouse_input_returns_touch_mode_to_keyboard_mouse() {
     for input in inputs {
         reset_platform_globals();
         let mut app = hybrid_input_app_in_touch_mode();
-        if let WindowEvent::MouseMotion(motion) = &input {
-            // The window backend writes raw motion to both streams.
-            app.world_mut().write_message(*motion);
-        }
         app.world_mut().write_message(input.clone());
         app.update();
         assert_eq!(
@@ -489,10 +509,9 @@ fn mouse_release_and_touch_emulated_press_keep_touch_mode() {
     let mut app = hybrid_input_app_in_touch_mode();
     let window = Entity::PLACEHOLDER;
     app.world_mut()
-        .write_message(WindowEvent::CursorMoved(CursorMoved {
+        .write_message(WindowEvent::CursorMoved(RawCursorMoved {
             window,
-            position: Vec2::new(40.0, 30.0),
-            delta: Some(Vec2::ZERO),
+            physical_position: Vec2::new(40.0, 30.0).as_dvec2(),
         }));
     app.world_mut()
         .write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
@@ -516,27 +535,33 @@ fn mouse_release_and_touch_emulated_press_keep_touch_mode() {
 /// Runs mobile arbitration, physical sampling and HUD publication in frame order.
 fn mobile_app(android: bool) -> (App, Entity) {
     let mut app = App::new();
-    app.add_plugins((bevy::prelude::MinimalPlugins, bevy::input::InputPlugin))
-        .add_message::<WindowEvent>()
-        .add_message::<CursorMoved>()
-        .init_resource::<UiTouchStarts>()
-        .init_resource::<ScreenFocus>()
-        .init_resource::<SemanticTouchTargets>()
-        .init_resource::<PendingDeviceFrame>()
-        .init_resource::<SemanticInputRuntime>()
-        .init_resource::<SemanticRouteState>()
-        .init_resource::<SemanticInputSnapshot>()
-        .init_resource::<client_state::GameplayScreenControls>()
-        .add_systems(
-            Update,
-            (
-                collect_raw_input,
-                route_semantic_input,
-                finalize_semantic_input_after_ui_authority,
-                client_shell::menu::screen_focus::publish_gameplay_screen_controls,
-            )
-                .chain(),
-        );
+    app.add_plugins((
+        bevy::prelude::MinimalPlugins,
+        bevy::input::InputPlugin,
+        WindowPlugin {
+            primary_window: None,
+            exit_condition: bevy::window::ExitCondition::DontExit,
+            ..Default::default()
+        },
+    ))
+    .init_resource::<UiTouchStarts>()
+    .init_resource::<ScreenFocus>()
+    .init_resource::<SemanticTouchTargets>()
+    .init_resource::<PendingDeviceFrame>()
+    .init_resource::<SemanticInputRuntime>()
+    .init_resource::<SemanticRouteState>()
+    .init_resource::<SemanticInputSnapshot>()
+    .init_resource::<client_state::GameplayScreenControls>()
+    .add_systems(
+        Update,
+        (
+            collect_raw_input,
+            route_semantic_input,
+            finalize_semantic_input_after_ui_authority,
+            client_shell::menu::screen_focus::publish_gameplay_screen_controls,
+        )
+            .chain(),
+    );
     configure_hybrid_input(&mut app);
     if android {
         configure_android_devices(&mut app);
@@ -838,7 +863,6 @@ fn physical_keys_and_relative_motion_hide_android_and_ios_touch_controls() {
             lift_gameplay_finger(&mut app, 40);
         }
         let key = key_press(window, KeyCode::KeyW);
-        app.world_mut().write_message(key.clone());
         app.world_mut()
             .write_message(WindowEvent::KeyboardInput(key));
         expect_mode(&mut app, InputMode::KeyboardMouse);

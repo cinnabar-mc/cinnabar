@@ -350,6 +350,7 @@ impl Pyramid {
                     dimension: TextureDimension::D2,
                     format: TextureFormat::Rgba8Unorm,
                     usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 });
                 let target = texture.create_view(&default());

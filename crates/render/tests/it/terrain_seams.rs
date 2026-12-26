@@ -174,6 +174,7 @@ fn mipmapped_pattern(gpu: &Gpu) -> wgpu::TextureView {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     for level in 0..LEVELS {

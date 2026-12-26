@@ -527,6 +527,7 @@ fn test_depth(device: &RenderDevice, side: u32, samples: u32) -> ViewDepthStenci
         dimension: TextureDimension::D2,
         format: CORE_3D_DEPTH_FORMAT,
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     ViewDepthStencilTexture::new(

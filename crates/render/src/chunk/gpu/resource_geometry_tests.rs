@@ -559,6 +559,7 @@ fn model_sort_app() -> (App, Entity, TransparentModelSortKey) {
             sorted_camera_index_for_target: 0,
             exposure: 1.0,
             hdr: false,
+            tonemap_in_shader: false,
         },
         visible,
     ));

@@ -78,6 +78,7 @@ fn a_coplanar_layer_draws_over_the_first_only_when_its_material_accepts_an_equal
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         gpu.queue.write_texture(
@@ -236,6 +237,7 @@ void main() { gl_FragData[0] = texture2D(gtexture, vec2(0.5)); }",
         dimension: wgpu::TextureDimension::D2,
         format: render_scene::SCENE_COLOR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let colour = state.targets.buffers[0].as_ref().unwrap();

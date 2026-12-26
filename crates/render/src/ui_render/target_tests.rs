@@ -119,6 +119,7 @@ fn view_target(world: &mut World, output: [u32; 2], internal: [u32; 2]) -> Entit
         format: render_scene::SCENE_COLOR_FORMAT,
         // Deliberately not sampleable: the production path must never read its output.
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     world.init_resource::<ViewTargetAttachments>();
@@ -428,6 +429,7 @@ fn screen_ui_layers_stay_native_at_ten_and_fifty_percent_and_follow_output_resiz
             dimension: TextureDimension::D2,
             format: render_scene::SCENE_COLOR_FORMAT,
             usage: TextureUsages::RENDER_ATTACHMENT,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
     let target = world

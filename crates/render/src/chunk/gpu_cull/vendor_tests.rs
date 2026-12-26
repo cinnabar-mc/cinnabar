@@ -5,7 +5,7 @@ use bevy::render::renderer::RenderAdapterInfo;
 use super::*;
 
 /// Builds a minimal culling app with adapter-owned identity and explicit device limits.
-fn cull_app(features: WgpuFeatures, limits: wgpu::Limits) -> (App, wgpu::Instance) {
+fn cull_app(features: WgpuFeatures, limits: wgpu::Limits) -> App {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::NOOP,
         backend_options: wgpu::BackendOptions {
@@ -27,7 +27,8 @@ fn cull_app(features: WgpuFeatures, limits: wgpu::Limits) -> (App, wgpu::Instanc
         .insert_resource(RenderAdapter::new(adapter));
     let mut app = App::new();
     app.insert_sub_app(RenderApp, render);
-    (app, instance)
+    kernels::PIPELINES.set(0);
+    app
 }
 
 #[test]
@@ -37,7 +38,7 @@ fn minimal_cull_install_uses_adapter_identity_without_an_info_resource() {
         WgpuFeatures::INDIRECT_FIRST_INSTANCE,
         WgpuFeatures::INDIRECT_FIRST_INSTANCE | WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT,
     ] {
-        let (mut app, instance) = cull_app(
+        let mut app = cull_app(
             features,
             wgpu::Limits {
                 max_storage_buffers_per_shader_stage: required_vertex_storage_buffers(),
@@ -57,15 +58,7 @@ fn minimal_cull_install_uses_adapter_identity_without_an_info_resource() {
             world.contains_resource::<DirectOcclusion>(),
             features.is_empty()
         );
-        assert!(
-            instance
-                .generate_report()
-                .unwrap()
-                .hub
-                .compute_pipelines
-                .num_allocated
-                > 0
-        );
+        assert!(kernels::PIPELINES.get() > 0);
     }
 }
 
@@ -75,22 +68,14 @@ fn default_device_limits_keep_terrain_culling_on_the_cpu() {
         wgpu::Limits::default().max_storage_buffers_per_shader_stage
             < required_vertex_storage_buffers()
     );
-    let (mut app, instance) = cull_app(WgpuFeatures::INDIRECT_FIRST_INSTANCE, Default::default());
+    let mut app = cull_app(WgpuFeatures::INDIRECT_FIRST_INSTANCE, Default::default());
     install(&mut app);
     let world = app.sub_app(RenderApp).world();
     assert!(!world.resource::<GpuCullSupport>().0);
     assert!(!world.resource::<DirectOcclusionSupport>().0);
     assert!(!world.contains_resource::<GpuCull>());
     assert!(!world.contains_resource::<DirectOcclusion>());
-    assert_eq!(
-        instance
-            .generate_report()
-            .unwrap()
-            .hub
-            .compute_pipelines
-            .num_allocated,
-        0
-    );
+    assert_eq!(kernels::PIPELINES.get(), 0);
 }
 
 #[test]

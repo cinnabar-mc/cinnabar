@@ -231,9 +231,9 @@ impl SkinSlots {
             assigned: std::mem::take(&mut self.assigned),
             ..Self::default()
         };
-        for class in 0..4 {
+        for (class, slots) in self.classes.iter_mut().enumerate() {
             let count = unique.iter().filter(|entry| entry.1 == class).count();
-            self.classes[class].resize_with(count, || None);
+            slots.resize_with(count, || None);
         }
         let mut next = [0; 4];
         for (skin, class, texels) in unique {

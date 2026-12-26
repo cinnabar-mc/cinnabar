@@ -67,6 +67,7 @@ fn selection_pixels_show_black_edges_or_a_brighter_surface() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let texture_view = texture.create_view(&Default::default());

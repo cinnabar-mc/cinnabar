@@ -175,6 +175,7 @@ fn draw_fixture(expanded: &Expanded) -> Vec<Vec<u8>> {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
         wgpu::util::TextureDataOrder::LayerMajor,
@@ -281,6 +282,7 @@ fn draw_fixture(expanded: &Expanded) -> Vec<Vec<u8>> {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     };

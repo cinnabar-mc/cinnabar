@@ -100,6 +100,7 @@ fn retained_draws_record_mod_gpu_timing() {
                     dimension: TextureDimension::D2,
                     format,
                     usage: TextureUsages::RENDER_ATTACHMENT,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
                 .create_view(&default())

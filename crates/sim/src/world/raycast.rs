@@ -824,8 +824,8 @@ impl TraversalState {
     ) -> Result<impl Iterator<Item = [i32; 3]>, WorldQueryError> {
         let mut axes = [0; 3];
         let mut count = 0;
-        for axis in 0..3 {
-            if simultaneous_crossing(self.next[axis], crossing) {
+        for (axis, &next) in self.next.iter().enumerate() {
+            if simultaneous_crossing(next, crossing) {
                 axes[count] = axis;
                 count += 1;
             }

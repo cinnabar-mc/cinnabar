@@ -22,6 +22,7 @@ fn water_fragment_preserves_submerged_receiver_and_native_gamma_lighting() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let texels = [[155_u8, 178, 201, 255], [202, 161, 129, 190]];

@@ -38,6 +38,7 @@ pub(super) fn fixture() -> (App, Entity) {
             dimension: TextureDimension::D2,
             format,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     };
@@ -79,6 +80,7 @@ pub(super) fn fixture() -> (App, Entity) {
             sorted_camera_index_for_target: 0,
             exposure: 1.0,
             hdr: false,
+            tonemap_in_shader: false,
         },
         ViewDepthStencilTexture::new(
             CachedTexture {
@@ -329,6 +331,7 @@ fn actor_tile_reduction_bounds_serial_source_work() {
             dimension: TextureDimension::D2,
             format: crate::actor_render::motion::MOTION_FORMAT,
             usage: TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
         .create_view(&Default::default());

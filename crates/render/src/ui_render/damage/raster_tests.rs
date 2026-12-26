@@ -653,6 +653,7 @@ fn oversized_layout_on_small_targets_emits_valid_scissors() {
             dimension: wgpu::TextureDimension::D2,
             format: super::super::composite::UI_LAYER_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         let validation_scope = raster

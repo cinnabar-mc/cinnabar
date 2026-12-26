@@ -3,10 +3,7 @@
 use bevy::{
     input::{InputPlugin, mouse::AccumulatedMouseMotion},
     prelude::*,
-    window::{
-        CursorGrabMode, CursorMoved, CursorOptions, MonitorSelection, PrimaryWindow, WindowFocused,
-        WindowMode,
-    },
+    window::{CursorGrabMode, CursorOptions, MonitorSelection, PrimaryWindow, WindowMode},
 };
 use client_presentation::local_player::LocalViewPose;
 use client_state::DrivenInput;
@@ -35,11 +32,15 @@ fn observe_native_facing_state(
 /// Builds only ECS and input plugins; it has no native event loop or windows.
 fn harness() -> (App, Entity) {
     let mut app = App::new();
-    app.add_plugins(InputPlugin)
-        .add_message::<WindowFocused>()
-        .add_message::<CursorMoved>()
-        .init_resource::<LocalViewPose>()
-        .init_resource::<NativeFacing>();
+    app.add_plugins((
+        InputPlugin,
+        WindowPlugin {
+            primary_window: None,
+            ..default()
+        },
+    ))
+    .init_resource::<LocalViewPose>()
+    .init_resource::<NativeFacing>();
     input::configure(&mut app);
     super::configure(&mut app, false);
     app.add_systems(Last, observe_native_facing_state);

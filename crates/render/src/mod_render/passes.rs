@@ -306,6 +306,7 @@ pub(crate) fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Depth32Float,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     commands.insert_resource(PassGpu {

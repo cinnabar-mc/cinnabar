@@ -39,6 +39,7 @@ fn view_world() -> (World, Entity) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Bgra8UnormSrgb,
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let target: NormalizedRenderTarget =
@@ -73,6 +74,7 @@ fn view_world() -> (World, Entity) {
                 sorted_camera_index_for_target: 0,
                 exposure: 1.0,
                 hdr: false,
+                tonemap_in_shader: false,
             },
             ExtractedView {
                 retained_view_entity: bevy::render::view::RetainedViewEntity::new(

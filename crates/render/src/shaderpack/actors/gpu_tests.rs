@@ -475,6 +475,7 @@ fn glint_draws_honor_strength_and_the_configured_clock() {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
     ));
@@ -682,6 +683,7 @@ fn ordinary_actor_draws_use_the_no_item_sentinel() {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
     ));
@@ -876,6 +878,7 @@ fn actor_stream_failure_keeps_world_replacement_and_native_actors() {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
     ));

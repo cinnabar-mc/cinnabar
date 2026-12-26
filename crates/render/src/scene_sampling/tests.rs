@@ -85,6 +85,7 @@ fn resized_resolves_keep_their_pipeline_until_format_or_samples_change() {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         attachment(&CachedTexture {
@@ -204,6 +205,7 @@ pub(crate) fn texture(
         dimension: wgpu::TextureDimension::D2,
         format,
         usage,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     })
 }

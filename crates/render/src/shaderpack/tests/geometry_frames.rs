@@ -208,6 +208,7 @@ fn geometry_draws_refresh_custom_image_feedback_before_opening_the_pass() {
         dimension: wgpu::TextureDimension::D2,
         format: render_scene::SCENE_COLOR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     {

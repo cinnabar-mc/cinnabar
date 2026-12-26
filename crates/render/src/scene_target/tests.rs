@@ -190,6 +190,7 @@ fn reconstruct_coverage(
         dimension: TextureDimension::D2,
         format,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let view = resolved.create_view(&default());
@@ -437,6 +438,7 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Bgra8UnormSrgb,
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let target: NormalizedRenderTarget =
@@ -470,6 +472,7 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
                 sorted_camera_index_for_target: 0,
                 exposure: 1.0,
                 hdr: false,
+                tonemap_in_shader: false,
             },
             ExtractedView {
                 retained_view_entity: RetainedViewEntity::new(Entity::PLACEHOLDER.into(), None, 1),
@@ -765,6 +768,7 @@ fn only_plain_sdr_views_with_a_resolve_table_and_ui_output_resolve_lazily() {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
         .create_view(&Default::default());

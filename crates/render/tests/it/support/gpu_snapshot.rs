@@ -390,6 +390,7 @@ impl Gpu {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
             .create_view(&Default::default())
@@ -575,6 +576,7 @@ impl Gpu {
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
         };

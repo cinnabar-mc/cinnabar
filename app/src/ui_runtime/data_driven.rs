@@ -127,7 +127,7 @@ pub(crate) fn drive_data_driven_input(
         .map(|events| {
             event_cursor
                 .read(events)
-                .filter_map(FormInput::of)
+                .filter_map(|event| FormInput::of(event, window.scale_factor()))
                 .collect()
         })
         .unwrap_or_default();
@@ -362,7 +362,7 @@ enum FormInput {
 }
 
 impl FormInput {
-    fn of(event: &WindowEvent) -> Option<Self> {
+    fn of(event: &WindowEvent, scale: f32) -> Option<Self> {
         match event {
             WindowEvent::KeyboardInput(input) if input.state == ButtonState::Pressed => {
                 Some(Self::Key(
@@ -377,9 +377,12 @@ impl FormInput {
             WindowEvent::TouchInput(touch) if touch.phase == TouchPhase::Ended => {
                 Some(Self::TouchEnded)
             }
-            WindowEvent::CursorMoved(moved) => ui::UiPoint::new(moved.position.x, moved.position.y)
-                .ok()
-                .map(Self::Cursor),
+            WindowEvent::CursorMoved(moved) => {
+                let position = (moved.physical_position / f64::from(scale)).as_vec2();
+                ui::UiPoint::new(position.x, position.y)
+                    .ok()
+                    .map(Self::Cursor)
+            }
             _ => None,
         }
     }
@@ -522,6 +525,19 @@ fn slide(
 mod tests {
     use super::*;
 
+    /// Ordered moves use physical pixels even when the form uses logical pixels.
+    #[test]
+    fn cursor_events_follow_the_window_scale() {
+        let event = WindowEvent::CursorMoved(bevy::window::RawCursorMoved {
+            window: bevy::prelude::Entity::PLACEHOLDER,
+            physical_position: bevy::math::DVec2::new(60.0, 30.0),
+        });
+        let Some(FormInput::Cursor(point)) = FormInput::of(&event, 1.5) else {
+            panic!("expected cursor move");
+        };
+        assert_eq!((point.x(), point.y()), (40.0, 20.0));
+    }
+
     /// UIKit supplies Return as text without a physical key.
     #[test]
     fn software_return_reads_as_enter() {
@@ -536,7 +552,7 @@ mod tests {
                 window: bevy::prelude::Entity::PLACEHOLDER,
             });
             assert!(matches!(
-                FormInput::of(&event),
+                FormInput::of(&event, 1.0),
                 Some(FormInput::Key(KeyCode::Enter, _, false))
             ));
         }

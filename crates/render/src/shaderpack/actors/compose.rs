@@ -195,6 +195,7 @@ pub(super) fn record(
                     format: COMPOSED_FORMAT,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING
                         | wgpu::TextureUsages::STORAGE_BINDING,
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 })
             })?

@@ -105,6 +105,7 @@ mod tests {
                 dimension,
                 format,
                 usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             });
             let texel_bytes = format.block_copy_size(None).unwrap();

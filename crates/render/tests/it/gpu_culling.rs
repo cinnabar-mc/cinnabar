@@ -567,6 +567,7 @@ impl Target {
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage: usage | wgpu::TextureUsages::RENDER_ATTACHMENT | copy,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
         };

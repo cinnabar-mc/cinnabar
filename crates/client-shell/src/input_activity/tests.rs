@@ -6,8 +6,8 @@ use bevy::{
         mouse::MouseButtonInput,
         touch::TouchInput,
     },
+    math::Vec2,
     prelude::{App, Entity, IntoScheduleConfigs, ResMut, Resource, Update},
-    window::CursorMoved,
 };
 
 #[derive(Resource, Default)]
@@ -198,11 +198,10 @@ fn key(key_code: KeyCode) -> WindowEvent {
     })
 }
 
-fn moved(delta: Vec2) -> WindowEvent {
-    WindowEvent::CursorMoved(CursorMoved {
+fn moved(position: Vec2) -> WindowEvent {
+    WindowEvent::CursorMoved(RawCursorMoved {
         window: Entity::PLACEHOLDER,
-        position: Vec2::ONE,
-        delta: Some(delta),
+        physical_position: position.as_dvec2(),
     })
 }
 
@@ -210,7 +209,10 @@ fn moved(delta: Vec2) -> WindowEvent {
 #[test]
 fn a_screen_keeps_the_mode_until_another_device_is_used() {
     let (mut app, pad) = screen_app();
-    assert_eq!(after(&mut app, None), InputMode::KeyboardMouse);
+    assert_eq!(
+        after(&mut app, Some(moved(Vec2::ZERO))),
+        InputMode::KeyboardMouse
+    );
 
     let press = |app: &mut App, down: bool| {
         let mut pad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();

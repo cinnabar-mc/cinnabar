@@ -99,6 +99,20 @@ fn frames_without_a_swap_chain_stay_within_the_in_flight_bound() {
     }
 }
 
+/// A submission without a waitable index still delivers completion callbacks.
+#[test]
+fn polling_without_an_index_runs_callbacks_without_tracking_a_frame() {
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let frames = FramesInFlight::default();
+    let completed = Arc::new(AtomicBool::new(false));
+    let receipt = Arc::clone(&completed);
+    queue.on_submitted_work_done(move || receipt.store(true, Ordering::Release));
+    assert!(!completed.load(Ordering::Acquire));
+    frames.finish_frame(&device, None).expect("frame poll");
+    assert!(completed.load(Ordering::Acquire));
+    assert!(frames.0.lock().unwrap().is_empty());
+}
+
 /// Stands in for the render graph: records one command and submits the frame.
 fn submit_frame(
     device: Res<RenderDevice>,

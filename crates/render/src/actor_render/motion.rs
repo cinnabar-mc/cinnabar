@@ -121,6 +121,7 @@ impl MotionView {
                 dimension: TextureDimension::D2,
                 format: MOTION_FORMAT,
                 usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
         })?;

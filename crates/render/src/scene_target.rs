@@ -81,6 +81,7 @@ impl SceneTarget {
                             2 => TextureUsages::TEXTURE_BINDING,
                             _ => TextureUsages::empty(),
                         },
+                    texture_binding_view_dimension: None,
                     view_formats: view_formats.as_ref().map_or(&[], |formats| formats),
                 })
             })?;
@@ -137,7 +138,7 @@ impl SceneTarget {
     ) -> RenderPassColorAttachment<'a> {
         let mut load = target.get_unsampled_color_attachment().ops.load;
         if encoded
-            && self.format.is_srgb()
+            && self.format.has_srgb_suffix()
             && let LoadOp::Clear(colour) = load
         {
             let colour = Srgba::from(LinearRgba::new(
@@ -289,19 +290,10 @@ impl SceneTarget {
 
 /// Registers the retained main attachment before any consumer prepares its view resources.
 pub(crate) fn install(app: &mut App) {
-    use bevy::render::{
-        renderer::{RenderGraph, RenderGraphSystems},
-        view::window::{create_surfaces, prepare_windows},
-    };
+    use bevy::render::renderer::{RenderGraph, RenderGraphSystems};
     app.add_systems(Last, admit_copy_destination);
     install_formats(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
-        .add_systems(
-            Render,
-            frame::configure_surface
-                .after(create_surfaces)
-                .before(prepare_windows),
-        )
         .add_systems(
             RenderGraph,
             (

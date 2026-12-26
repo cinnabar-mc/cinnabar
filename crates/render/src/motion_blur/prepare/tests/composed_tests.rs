@@ -133,6 +133,7 @@ fn camera_followed_diagonal_actor_keeps_smaa_edges_sharp_with_exposure() {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba32Float,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let mut texels = Vec::new();

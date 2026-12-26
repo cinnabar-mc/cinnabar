@@ -198,6 +198,7 @@ pub(super) async fn request_device(
             label: settings.device_label.as_deref(),
             required_features: features,
             required_limits: limits,
+            default_queue: Default::default(),
             // SAFETY: These are the same experimental features enabled by Bevy's renderer.
             experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
             memory_hints: settings.memory_hints.clone(),

@@ -598,6 +598,7 @@ fn retained_layer(device: &RenderDevice, size: Extent3d) -> Option<RetainedLayer
                 dimension: TextureDimension::D2,
                 format: UI_LAYER_FORMAT,
                 usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             });
             let tiles = device.create_buffer(&BufferDescriptor {

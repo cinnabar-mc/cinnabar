@@ -69,6 +69,7 @@ fn spawn_view_target(world: &mut World, window: Entity) -> Entity {
             dimension: wgpu::TextureDimension::D2,
             format: render_scene::SCENE_COLOR_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
     world.resource_mut::<ViewTargetAttachments>().insert(
@@ -165,6 +166,10 @@ fn a_live_frame_latency_change_keeps_view_targets() {
                     swap_chain_texture_view_format: None,
                     size_changed: false,
                     present_mode_changed: false,
+                    transparent: false,
+                    display_target: Default::default(),
+                    color_space_request_changed: false,
+                    resolved_color_space: None,
                     alpha_mode: default(),
                     needs_initial_present: false,
                 },

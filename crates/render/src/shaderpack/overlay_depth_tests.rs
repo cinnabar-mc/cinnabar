@@ -21,6 +21,7 @@ fn nametag_depth_restores_pack_projection_and_flips_only_the_viewport() {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     };

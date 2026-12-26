@@ -163,6 +163,7 @@ fn erased_hand_depth_loads_like_a_cleared_attachment() {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     };

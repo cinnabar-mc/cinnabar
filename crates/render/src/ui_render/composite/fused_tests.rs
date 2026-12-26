@@ -39,6 +39,7 @@ fn equal_samples_use_the_linear_view_and_empty_tiles_ignore_the_layer() {
             dimension: TextureDimension::D2,
             format: UI_LAYER_FORMAT,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[srgb],
         })
     };

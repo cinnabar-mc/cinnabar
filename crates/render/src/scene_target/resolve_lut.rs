@@ -170,6 +170,7 @@ fn encode(gpu: &wgpu::Device) -> (wgpu::TextureView, wgpu::CommandBuffer) {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
     });
     let table = gpu.create_texture(&wgpu::TextureDescriptor {
@@ -180,6 +181,7 @@ fn encode(gpu: &wgpu::Device) -> (wgpu::TextureView, wgpu::CommandBuffer) {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     fault_after(gpu, Step::Textures);
