@@ -310,10 +310,13 @@ fn unchanged_orders_are_not_uploaded_again() {
     assert_eq!(draws.translucent_buffer.as_ref().unwrap().id(), original);
     assert!(draws.translucent_indices.starts_with(&held));
 
-    sections.push(along_x(2, [8, 0, 0]));
+    sections.extend([along_x(2, [8, 0, 0]), along_x(4, [12, 0, 0])]);
     let grown = inputs(&sections, at(15.0));
     let written = advance(&mut draws, &grown, &gpu);
-    assert_eq!(written, 0..3 * section_indices + FACE_INDICES.len());
+    assert_eq!(
+        written,
+        0..sections.len() * section_indices + FACE_INDICES.len()
+    );
     assert_ne!(draws.translucent_buffer.as_ref().unwrap().id(), original);
 }
 

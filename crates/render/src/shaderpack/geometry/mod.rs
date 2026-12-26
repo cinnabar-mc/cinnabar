@@ -49,8 +49,8 @@
 //! (at most 36 bytes). Faces live in vertex pages
 //! no larger than one storage binding, within [`ShaderpackGeometrySettings::budget_bytes`];
 //! sections that do not fit wait, undrawn, until space frees (a warning is logged once).
-//! Expansion stops at a section boundary after [`FRAME_EXPANSION_FACES`], including wide
-//! layouts after an origin move. Packed layouts only update their draw origins.
+//! Expansion stops at a section boundary after [`FRAME_EXPANSION_FACES`]. On an origin move,
+//! wide layouts re-expand up to the device's job limit. Packed layouts only update draw origins.
 
 mod allocator;
 mod block_ids;

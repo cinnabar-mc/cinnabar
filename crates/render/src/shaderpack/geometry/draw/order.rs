@@ -146,7 +146,7 @@ fn still_ordered(section: &ResidentFaces, metric: TransparentFaceMetric, indices
     let metric = metric.for_chunk(section_key(section));
     let start = section.categories[GeometryCategory::Translucent.index()].start;
     let mut last = f32::INFINITY;
-    for quad in indices.chunks_exact(FACE_INDICES.len()) {
+    for quad in indices.as_chunks::<{ FACE_INDICES.len() }>().0 {
         let index = quad[0] / 4;
         let Some(face) = section
             .translucent

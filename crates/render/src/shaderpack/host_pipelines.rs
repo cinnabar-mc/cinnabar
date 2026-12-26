@@ -44,7 +44,8 @@ fn blit_load(
     }
 }
 
-/// Attaches a host blit's destination, preserving pixels outside an explicit viewport.
+/// A full viewport permits `DontCare`. The caller must draw an unclipped, opaque
+/// fullscreen host blit that writes every sample in the viewport.
 pub(super) fn blit_attachment(
     view: &wgpu::TextureView,
     viewport: Option<[u32; 4]>,

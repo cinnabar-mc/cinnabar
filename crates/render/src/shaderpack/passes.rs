@@ -124,7 +124,7 @@ impl ViewState {
                 targets.geometry_depth.as_ref().map(|depth| &depth.view),
             )
         });
-        Ok(Self {
+        let mut state = Self {
             depth_parameters: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("shader pack view depth parameters"),
                 size: std::mem::size_of::<SceneDepthParameters>() as u64,
@@ -147,7 +147,11 @@ impl ViewState {
             effects: Default::default(),
             center_depth,
             in_world: false,
-        })
+        };
+        state
+            .targets
+            .prepare_image_clears(device, &state.pack.custom_images)?;
+        Ok(state)
     }
 
     /// Whether the state still matches `pack` and the screen size.

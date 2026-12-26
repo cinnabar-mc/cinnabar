@@ -317,19 +317,29 @@ impl ViewTargets {
             geometry_depth,
             sky,
             screen,
-            image_clears: image_clears::ImageClears::new(
-                device,
-                pack.custom_images
-                    .iter()
-                    .zip(&images)
-                    .filter_map(|(image, (texture, _))| image.clear.then_some(texture)),
-            ),
+            image_clears: None,
             images,
             storage,
             snapshots,
             image_snapshots,
             parity: 0,
         }
+    }
+
+    /// Allocate last so optional scratch cannot displace required view resources.
+    pub(super) fn prepare_image_clears(
+        &mut self,
+        device: &Device,
+        images: &[shaderpack::CustomImage],
+    ) -> Result<(), String> {
+        self.image_clears = image_clears::ImageClears::new(
+            device,
+            images
+                .iter()
+                .zip(&self.images)
+                .filter_map(|(image, (texture, _))| image.clear.then_some(texture)),
+        )?;
+        Ok(())
     }
 
     /// Clears only custom images that request per-frame clearing, before any programs run.

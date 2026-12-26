@@ -2,8 +2,8 @@
 
 use wgpu::{Buffer, CommandEncoder, Device, Extent3d, Texture};
 
-/// Fits a 4K RGBA32 image and bounds scratch for larger volumes.
-const MAX_CLEAR_BYTES: u64 = 128 << 20;
+/// One view shares this space across images, reusing it for each slab.
+const MAX_CLEAR_BYTES: u64 = 8 << 20;
 
 pub(super) struct ImageClears {
     zero: Buffer,
@@ -42,7 +42,7 @@ impl Layout {
             * u64::from(self.size.depth_or_array_layers)
     }
 
-    /// Splits copies only if the device or available memory limits the scratch buffer.
+    /// Packs whole slices when possible, otherwise copies strips of rows.
     fn copies(&self, capacity: u64) -> impl Iterator<Item = (wgpu::Origin3d, Extent3d)> {
         let rows = capacity / u64::from(self.pitch);
         let size = self.size;
@@ -67,11 +67,11 @@ impl Layout {
 }
 
 impl ImageClears {
-    /// Sizes one zero-initialized source to the largest requested clear, falling back to rows on OOM.
+    /// Returns `None` for an empty image list and falls back to one row under memory pressure.
     pub(super) fn new<'a>(
         device: &Device,
         images: impl Iterator<Item = &'a Texture>,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, String> {
         const LABEL: &str = "shader pack image clear zeros";
         let mut bytes = 0u64;
         let mut row = 0u64;
@@ -81,24 +81,30 @@ impl ImageClears {
             row = row.max(u64::from(layout.pitch));
         }
         if bytes == 0 {
-            return None;
+            return Ok(None);
         }
+        let render_device = bevy::render::renderer::RenderDevice::from(device.clone());
         let create = |size| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(LABEL),
-                size,
-                usage: wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
+            crate::gpu_allocation::checked(&render_device, LABEL, size, || {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(LABEL),
+                    size,
+                    usage: wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                })
             })
         };
         let size = bytes
             .min(device.limits().max_buffer_size)
-            .min(MAX_CLEAR_BYTES)
-            .max(row);
-        let render_device = bevy::render::renderer::RenderDevice::from(device.clone());
-        let zero = crate::gpu_allocation::checked(&render_device, LABEL, size, || create(size))
-            .unwrap_or_else(|| create(row));
-        Some(Self { zero })
+            .min(MAX_CLEAR_BYTES);
+        let zero = if size > row
+            && let Some(buffer) = create(size)
+        {
+            buffer
+        } else {
+            create(row).ok_or_else(|| format!("{LABEL} ran out of GPU memory"))?
+        };
+        Ok(Some(Self { zero }))
     }
 
     /// Clears every slice before the first pack program reads the image.
@@ -129,21 +135,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_copy_for_4k_and_padded_volumes() {
-        for (width, height, depth_or_array_layers) in [(3840, 2160, 1), (17, 257, 3)] {
-            let size = Extent3d {
-                width,
-                height,
-                depth_or_array_layers,
-            };
-            let layout = Layout::new(size, 16);
-            assert_eq!(
-                layout
-                    .copies(layout.bytes().min(MAX_CLEAR_BYTES))
-                    .collect::<Vec<_>>(),
-                [(wgpu::Origin3d::ZERO, size)]
-            );
+    fn four_k_clear_uses_bounded_slabs_and_can_fall_back_to_one_row() {
+        let (device, _) = Device::noop(&Default::default());
+        let image = super::super::target(
+            &device,
+            "4K clear",
+            wgpu::TextureFormat::Rgba32Uint,
+            [3840, 2160],
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
+        let layout = Layout::of(&image.texture);
+        let allocate = || ImageClears::new(&device, std::iter::once(&image.texture));
+        let clears = allocate().unwrap().unwrap();
+        assert_eq!(clears.zero.size(), MAX_CLEAR_BYTES);
+        let copies = layout.copies(clears.zero.size()).collect::<Vec<_>>();
+        assert_eq!(copies.len(), 16);
+        assert_eq!(
+            copies.iter().map(|(_, size)| size.height).sum::<u32>(),
+            layout.size.height
+        );
+
+        let row = u64::from(layout.pitch);
+        {
+            let _failure = crate::gpu_allocation::inject(move |_, bytes| bytes > row);
+            assert_eq!(allocate().unwrap().unwrap().zero.size(), row);
         }
+        let _failure = crate::gpu_allocation::inject(|_, _| true);
+        assert!(allocate().is_err());
+    }
+
+    #[test]
+    fn padded_volume_fits_in_one_copy() {
+        let size = Extent3d {
+            width: 17,
+            height: 257,
+            depth_or_array_layers: 3,
+        };
+        let layout = Layout::new(size, 16);
+        assert_eq!(
+            layout
+                .copies(layout.bytes().min(MAX_CLEAR_BYTES))
+                .collect::<Vec<_>>(),
+            [(wgpu::Origin3d::ZERO, size)]
+        );
     }
 
     #[test]
@@ -227,7 +261,9 @@ mod tests {
                 image.size(),
             );
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            let clears = ImageClears::new(&gpu.device, std::iter::once(&image)).unwrap();
+            let clears = ImageClears::new(&gpu.device, std::iter::once(&image))
+                .unwrap()
+                .unwrap();
             clears.record(&mut encoder, &image);
             gpu.queue.submit([encoder.finish()]);
             let view = image.create_view(&Default::default());

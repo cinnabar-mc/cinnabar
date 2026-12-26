@@ -309,7 +309,10 @@ fn skin_corners(
     let words: &[u32] = bytemuck::cast_slice(&bytes);
     let end = (job.output_vertices() * ACTOR_VERTEX_WORDS) as usize;
     if !blocks {
-        for vertex in words[end..].chunks_exact(ACTOR_VERTEX_WORDS as usize) {
+        for vertex in words[end..]
+            .as_chunks::<{ ACTOR_VERTEX_WORDS as usize }>()
+            .0
+        {
             assert_eq!(
                 vertex[BLOCK_ID.word as usize] as u16,
                 (ENTITY_ID + 1) as u16

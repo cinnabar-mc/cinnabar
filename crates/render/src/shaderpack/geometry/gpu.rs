@@ -41,10 +41,8 @@ use crate::shaderpack::atlas::ShaderpackAtlas;
 use crate::shaderpack::buffer_groups::BufferGroups;
 use wgpu::BindGroup;
 
-/// Faces expanded per frame, including when a wide layout changes origin. A
-/// streaming burst spreads over frames instead of costing one frame its planning (~25 µs a
-/// section on the render thread) and dispatch. About 27 average sections, 2.3M faces a
-/// second at 140 fps, above the rate sections arrive from the server.
+/// Streaming budget of about 27 average sections per frame. A wide-layout rebase
+/// invalidates all resident faces at once, so it bypasses this budget.
 pub const FRAME_EXPANSION_FACES: u32 = 1 << 14;
 /// Camera travel, in blocks, after which sections waiting for room are tried again.
 const RETRY_DISTANCE: f64 = 16.0;
@@ -681,8 +679,14 @@ pub(crate) fn prepare_shaderpack_geometry(
     }
     let mut expanded = 0;
     if kernels_ready && let Some(origin) = geometry.residency.origin {
+        let budget = if reexpand_rebased {
+            u32::MAX
+        } else {
+            FRAME_EXPANSION_FACES
+        };
         expanded = plan_frame(
-            geometry, &inputs, &buffers, &sections, textures, atlas, origin, &settings, camera,
+            geometry, &inputs, &buffers, &sections, textures, atlas, origin, &settings, budget,
+            camera,
         );
     }
     geometry.prepared.bindings.finish();
@@ -736,6 +740,7 @@ fn plan_frame(
     atlas: &ShaderpackAtlas,
     origin: IVec3,
     settings: &ShaderpackGeometrySettings,
+    budget: u32,
     eye: Option<DVec3>,
 ) -> u32 {
     let Some(cache) = inputs.cache.as_deref().map(|kernels| &kernels.cache) else {
@@ -761,7 +766,7 @@ fn plan_frame(
     let mut eviction = Eviction::default();
     while let Some(Reverse(request)) = requests.pop() {
         let entity = request.entity;
-        if planned_faces >= FRAME_EXPANSION_FACES {
+        if planned_faces >= budget {
             requests.push(Reverse(request));
             geometry.residency.defer(requests);
             break;
