@@ -6,13 +6,29 @@ fn debug_geometry_survives_personal_and_server_publication() {
     let mut scene = ModRenderScene::default();
     let debug: Arc<[ModVertex]> = vec![ModVertex::default(); 6].into();
     scene.set_debug_vertices(Arc::clone(&debug));
-    scene.apply(&output(), 1);
+    let mut personal = output();
+    personal.passes.push(mod_render::Pass {
+        name: "grade".into(),
+        order: 0,
+        depth: false,
+        masks: vec![],
+        source: "effect".into(),
+        shader: "compiled effect".into(),
+        revision: 1,
+        enabled: true,
+        params: Default::default(),
+    });
+    scene.apply(&personal, 1);
     scene.apply_server(&output(), 1);
     assert!(Arc::ptr_eq(&debug, &scene.debug_vertices));
     assert_eq!(scene.retained.len(), 2);
     assert_eq!(scene.vertex_count(), debug.len());
     let extracted = ModRenderScene::extract_resource(&scene);
     assert!(Arc::ptr_eq(&debug, &extracted.debug_vertices));
+    assert!(Arc::ptr_eq(&scene.passes, &extracted.passes));
+    assert_eq!(extracted.generation(), scene.generation());
+    assert_eq!(extracted.retained.len(), 2);
+    assert!(extracted.layers.is_none());
     scene.set_debug_vertices(Arc::from([]));
     assert!(scene.debug_vertices.is_empty());
     assert_eq!(scene.retained.len(), 2);

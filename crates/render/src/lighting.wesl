@@ -140,7 +140,7 @@ struct PointLightUniform {
 
 // Returns the brightest smooth block-light level contributed by any source.
 fn point_light_block_level(position: vec3<f32>) -> f32 {
-    if (world_point_light.enabled.x < 0.5) { return 0.0; }
+    if (world_point_light.enabled.y < 0.5) { return 0.0; }
     var result = 0.0;
     for (var source_index = 0u; source_index < 8u; source_index += 1u) {
         let source = world_point_light.sources[source_index];

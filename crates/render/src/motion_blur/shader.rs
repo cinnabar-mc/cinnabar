@@ -48,6 +48,19 @@ pub(super) fn source(raw: &str, multisampled: bool) -> String {
     return vec4<f32>(velocity / f32(covered), 1.0, f32(covered) / f32(samples));"#,
             )
     } else {
+        // A single sample has one depth owner. Every actor-depth consumer checks coverage.
         source
+            .replace(
+                "var resolved_depth: texture_2d<f32>",
+                "var resolved_depth: texture_depth_2d",
+            )
+            .replace(
+                "textureLoad(resolved_depth, pixel, 0).x",
+                "textureLoad(resolved_depth, pixel, 0)",
+            )
+            .replace(
+                "textureLoad(resolved_depth, pixel, 0).y",
+                "textureLoad(resolved_depth, pixel, 0)",
+            )
     }
 }

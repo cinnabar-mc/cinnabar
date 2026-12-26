@@ -148,20 +148,46 @@ impl std::ops::Index<usize> for PagePixels {
 
 impl PartialEq for PagePixels {
     fn eq(&self, other: &Self) -> bool {
-        self.ptr_eq(other)
-            || (self.len() == other.len()
-                && self
-                    .parts()
-                    .iter()
-                    .flat_map(|part| part.iter())
-                    .eq(other.parts().iter().flat_map(|part| part.iter())))
+        if self.ptr_eq(other) {
+            return true;
+        }
+        let mut right = other.parts().iter().filter(|part| !part.is_empty());
+        let mut tail: &[u8] = &[];
+        for part in self.parts() {
+            let mut left = &part[..];
+            while !left.is_empty() {
+                if tail.is_empty() {
+                    let Some(next) = right.next() else {
+                        return false;
+                    };
+                    if left.len() == part.len() && Arc::ptr_eq(part, next) {
+                        break;
+                    }
+                    tail = next;
+                }
+                let take = left.len().min(tail.len());
+                if left[..take] != tail[..take] {
+                    return false;
+                }
+                left = &left[take..];
+                tail = &tail[take..];
+            }
+        }
+        tail.is_empty() && right.next().is_none()
     }
 }
 impl Eq for PagePixels {}
 
 impl PartialEq<[u8]> for PagePixels {
     fn eq(&self, other: &[u8]) -> bool {
-        self.len() == other.len() && self.joined().as_ref() == other
+        let mut remaining = other;
+        for part in self.parts() {
+            let Some(rest) = remaining.strip_prefix(part.as_ref()) else {
+                return false;
+            };
+            remaining = rest;
+        }
+        remaining.is_empty()
     }
 }
 
@@ -222,6 +248,21 @@ mod tests {
         // Pages that share a first layer are still distinct storage.
         let other = PagePixels::from_layers([&layers[0], &Arc::from([0, 0, 0, 0])]);
         assert_ne!(shared.storage_id(), other.storage_id());
+    }
+
+    #[test]
+    fn equality_ignores_allocation_boundaries_and_empty_parts() {
+        let shared: Arc<[u8]> = Arc::from([1, 2]);
+        let left = PagePixels::from_layers([&shared, &Arc::from([]), &Arc::from([3, 4])]);
+        let right = PagePixels::from_layers([&Arc::from([1]), &Arc::from([2, 3]), &Arc::from([4])]);
+        assert_eq!(left, right);
+        assert_eq!(right, left);
+        assert_eq!(left, [1, 2, 3, 4][..]);
+        assert_eq!(left, PagePixels::from_layers([&shared, &Arc::from([3, 4])]));
+        for other in [vec![1, 2, 3], vec![1, 2, 3, 4, 5], vec![1, 2, 3, 5]] {
+            assert_ne!(left, other[..]);
+            assert_ne!(right, PagePixels::from(other));
+        }
     }
 
     #[test]

@@ -207,22 +207,39 @@ fn drawn_cell(in: VertexOutput) -> vec2<i32> {
     return clamp(vec2<i32>(floor(in.cell)), vec2(0), vec2(last));
 }
 
-// Drops fragments near terrain covers, and reads the presentation of the cell drawn, whichever
-// cell's colour it takes.
-fn far_presentation(in: VertexOutput) -> u32 {
+// Coarse quads can straddle a near column. Their presentation always comes from the drawn cell.
+fn far_texel(in: VertexOutput, cell: vec2<i32>) -> vec4<f32> {
     if (in.coarse != 0u) {
         let block = in.origin + vec2<i32>(floor(in.owner_block));
         if (near_column(vec2(block.x >> 4u, block.y >> 4u))) {
             discard;
         }
     }
-    return u32(round(textureLoad(colours, drawn_cell(in), i32(in.layer), 0).a * 255.0));
+    return textureLoad(colours, cell, i32(in.layer), 0);
 }
 
-// The gamma colour of a texel under the surface's light, shade and fog.
-fn far_colour(in: VertexOutput, texel: vec2<i32>) -> vec3<f32> {
-    let lit = textureLoad(colours, texel, i32(in.layer), 0).rgb * in.shade * in.light;
+// Reuse the presentation texel when the face takes its own colour.
+fn face_rgb(in: VertexOutput, cell: vec2<i32>, texel: vec4<f32>, source: vec2<i32>) -> vec3<f32> {
+    if all(cell == source) {
+        return texel.rgb;
+    }
+    return textureLoad(colours, source, i32(in.layer), 0).rgb;
+}
+
+fn far_colour(in: VertexOutput, rgb: vec3<f32>) -> vec3<f32> {
+    let lit = rgb * in.shade * in.light;
     return actor_distance_fog(lit, in.offset, vec3(0.0));
+}
+
+fn solid_cell(in: VertexOutput, cell: vec2<i32>) -> vec2<i32> {
+    return select(cell_at(in.colour - 1u), cell, in.colour == 0u);
+}
+
+@fragment
+fn far_fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
+    let cell = solid_cell(in, drawn_cell(in));
+    let rgb = textureLoad(colours, cell, i32(in.layer), 0).rgb;
+    return tint_to_linear(vec4(far_colour(in, rgb), 1.0));
 }
 
 struct Surface {
@@ -232,12 +249,14 @@ struct Surface {
 
 // Shared coverage and lighting for steady and transitioning pipeline variants.
 fn far_surface(in: VertexOutput) -> Surface {
-    let presentation = far_presentation(in);
+    let cell = drawn_cell(in);
+    let texel = far_texel(in, cell);
+    let presentation = u32(round(texel.a * 255.0));
     if (ordered_sample(vec2<u32>(in.position.xy)) >= solid_samples(presentation)) {
         discard;
     }
-    let texel = select(cell_at(in.colour - 1u), drawn_cell(in), in.colour == 0u);
-    return Surface(tint_to_linear(vec4(far_colour(in, texel), 1.0)), depth_rank(presentation));
+    let rgb = face_rgb(in, cell, texel, solid_cell(in, cell));
+    return Surface(tint_to_linear(vec4(far_colour(in, rgb), 1.0)), depth_rank(presentation));
 }
 
 @fragment
@@ -268,10 +287,14 @@ fn far_fragment_handoff(in: VertexOutput) -> HandoffOutput {
 // Water, ice and glass over the finished solid terrain, in gamma. Background and surface take
 // the same fog, so blending keeps it applied once.
 fn far_translucent(in: VertexOutput) -> vec4<f32> {
-    if (!draws_translucent(far_presentation(in), ordered_sample(vec2<u32>(in.position.xy)))) {
+    let cell = drawn_cell(in);
+    let texel = far_texel(in, cell);
+    let presentation = u32(round(texel.a * 255.0));
+    if (!draws_translucent(presentation, ordered_sample(vec2<u32>(in.position.xy)))) {
         discard;
     }
-    return vec4(far_colour(in, cell_at(translucent_cell(in.colour))), translucent_opacity(in.colour));
+    let rgb = face_rgb(in, cell, texel, cell_at(translucent_cell(in.colour)));
+    return vec4(far_colour(in, rgb), translucent_opacity(in.colour));
 }
 
 // Blends encoded colour, as near water does in ordinary views.

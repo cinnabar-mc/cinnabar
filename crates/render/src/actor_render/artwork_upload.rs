@@ -13,6 +13,7 @@ pub(super) struct PendingPage {
     size: Extent3d,
     /// Rows written so far, counted across layers in layer-major order.
     written_rows: u32,
+    cursor: PartCursor,
     pub(super) multitexture: bool,
     reduce: bool,
     raw_views: ArtworkRawViews,
@@ -56,6 +57,7 @@ pub(super) fn start_page(
                 pixels: fitted.shared_pixels(),
                 size,
                 written_rows: 0,
+                cursor: PartCursor::default(),
                 multitexture: page.multitexture,
                 reduce,
                 raw_views,
@@ -77,6 +79,38 @@ pub(super) enum Progress {
     Failed,
 }
 
+/// Uploads visit each shared allocation once, even when the frame budget splits a layer.
+#[derive(Default)]
+struct PartCursor {
+    index: usize,
+    start: usize,
+}
+
+impl PartCursor {
+    /// Borrow up to the current allocation's end. Only a split layer needs staging.
+    fn band<'a>(
+        &mut self,
+        pixels: &'a render_model::PagePixels,
+        start: usize,
+        stride: usize,
+        layers: usize,
+    ) -> std::borrow::Cow<'a, [u8]> {
+        while let Some(part) = pixels.parts().get(self.index) {
+            let offset = start - self.start;
+            if offset < part.len() {
+                let count = ((part.len() - offset) / stride).min(layers);
+                if count == 0 {
+                    break;
+                }
+                return std::borrow::Cow::Borrowed(&part[offset..offset + count * stride]);
+            }
+            self.start += part.len();
+            self.index += 1;
+        }
+        pixels.range(start, stride)
+    }
+}
+
 /// Writes whole rows while `budget` lasts, publishing the page once every row is written.
 pub(super) fn continue_page(
     device: &RenderDevice,
@@ -93,14 +127,19 @@ pub(super) fn continue_page(
     while pending.written_rows < height * layers && *budget >= row_bytes {
         let (layer, y) = (pending.written_rows / height, pending.written_rows % height);
         let rows = ((*budget / row_bytes).min((height - y) as usize)) as u32;
-        // A band of whole layers is one write; it joins shared layers into one staging copy.
+        // Partial rows never cross a layer boundary.
         let band_layers = if y == 0 && rows == height {
             (*budget / (height as usize * row_bytes)).min((layers - layer) as usize) as u32
         } else {
             1
         };
         let start = pending.written_rows as usize * row_bytes;
-        let bytes = rows as usize * band_layers as usize * row_bytes;
+        let stride = rows as usize * row_bytes;
+        let band = pending
+            .cursor
+            .band(&pending.pixels, start, stride, band_layers as usize);
+        let bytes = band.len();
+        let band_layers = (bytes / stride) as u32;
         *budget -= bytes;
         let written = gpu_allocation::checked(device, "actor page upload", bytes as u64, || {
             queue.profiled_write_texture(
@@ -110,7 +149,7 @@ pub(super) fn continue_page(
                     origin: Origin3d { x: 0, y, z: layer },
                     aspect: default(),
                 },
-                &pending.pixels.range(start, bytes),
+                &band,
                 TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(width * 4),
@@ -123,6 +162,7 @@ pub(super) fn continue_page(
                 },
             );
         });
+        drop(band);
         if written.is_none() {
             return retry_smaller(device, pending);
         }
@@ -168,4 +208,24 @@ fn retry_smaller(device: &RenderDevice, pending: PendingPage) -> Progress {
     let page = page.fit_within(side / 2);
     start_page(device, &page, pending.source, true, pending.raw_views)
         .map_or(Progress::Failed, Progress::Pending)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::borrow::Cow;
+
+    #[test]
+    fn bands_borrow_whole_layers_and_partial_rows_up_to_the_part_boundary() {
+        let shared =
+            render_model::PagePixels::from_layers([&Arc::from([1; 8]), &Arc::from([2; 4])]);
+        let mut cursor = PartCursor::default();
+        let first = cursor.band(&shared, 0, 4, 3);
+        assert!(matches!(first, Cow::Borrowed(_)));
+        assert_eq!(&*first, &[1; 8]);
+        assert_eq!(&*cursor.band(&shared, 4, 4, 2), &[1; 4]);
+        assert_eq!(&*cursor.band(&shared, 10, 2, 1), &[2; 2]);
+        let split = render_model::PagePixels::from_layers([&Arc::from([1; 2]), &Arc::from([2; 6])]);
+        assert_eq!(&*PartCursor::default().band(&split, 0, 4, 2), &[1, 1, 2, 2]);
+    }
 }

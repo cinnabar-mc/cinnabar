@@ -485,7 +485,7 @@ fn prepare(
     for (entity, view, target, _) in &views {
         let format = target.main_texture_format();
         // Disabled passes compile too, so enabling one never compiles on first sight.
-        for pass in &scene.passes {
+        for pass in scene.passes.iter() {
             gpu.ensure_pipeline(&device, &cache, pass, format);
         }
         for (slot, pass) in scene.passes.iter().enumerate() {

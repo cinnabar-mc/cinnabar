@@ -18,6 +18,7 @@ impl FarBatch {
 /// Per-view draws by pipeline and their bind group, rebuilt only when inputs change.
 #[derive(Component)]
 pub(crate) struct FarTerrainView {
+    pub(in crate::far_terrain) solid: FarBatch,
     pub(in crate::far_terrain) steady: FarBatch,
     /// Tiles whose depth rank needs fragment depth.
     pub(in crate::far_terrain) handoff: FarBatch,
@@ -36,13 +37,14 @@ impl FarTerrainView {
     }
 
     fn clear_draws(&mut self) {
+        self.solid.draws.clear();
         self.steady.draws.clear();
         self.handoff.draws.clear();
         self.translucent.draws.clear();
     }
 
     pub(in crate::far_terrain) fn is_empty(&self) -> bool {
-        self.steady.draws.is_empty() && self.handoff.draws.is_empty()
+        self.solid.draws.is_empty() && self.steady.draws.is_empty() && self.handoff.draws.is_empty()
     }
 }
 
@@ -104,7 +106,8 @@ pub(crate) fn prepare_far_terrain_views(
     };
     for (entity, view, msaa, scene, state) in &mut views {
         let gamma = FarPass::blends_gamma(scene.format(), *msaa);
-        let [steady, handoff, translucent] = [
+        let [solid, steady, handoff, translucent] = [
+            FarPass::Solid,
             FarPass::Steady,
             FarPass::Fading,
             FarPass::Translucent { gamma },
@@ -114,6 +117,7 @@ pub(crate) fn prepare_far_terrain_views(
             Some(state) => state,
             None => {
                 commands.entity(entity).insert(FarTerrainView {
+                    solid: FarBatch::new(solid),
                     steady: FarBatch::new(steady),
                     handoff: FarBatch::new(handoff),
                     translucent: FarBatch::new(translucent),
@@ -124,6 +128,7 @@ pub(crate) fn prepare_far_terrain_views(
             }
         };
         let state = &mut *state;
+        state.solid.pipeline = solid;
         state.steady.pipeline = steady;
         state.handoff.pipeline = handoff;
         state.translucent.pipeline = translucent;
@@ -150,6 +155,15 @@ pub(crate) fn prepare_far_terrain_views(
             view.world_from_view.translation(),
             &mut state.translucent.draws,
         );
+        // The translucent queue keeps its own tie order. Until both variants compile,
+        // overlapping handoffs must retain their original fallback order.
+        if compiled && cache.get_render_pipeline(solid).is_some() {
+            gpu.split_solid(
+                &mut state.steady.draws,
+                &mut state.solid.draws,
+                view.world_from_view.translation(),
+            );
+        }
         if state.is_empty()
             || state
                 .bind_group
@@ -186,4 +200,52 @@ pub(crate) fn prepare_far_terrain_views(
         );
         state.bind_group = Some((key, group));
     }
+}
+
+impl FarTerrainGpu {
+    /// Only settled tiles with no fragment coverage test can use the early-depth pipeline.
+    pub(super) fn split_solid(
+        &self,
+        steady: &mut Vec<FarDraw>,
+        solid: &mut Vec<FarDraw>,
+        eye: Vec3,
+    ) {
+        steady.retain(|draw| {
+            if self.resident[&draw.key].settled
+                && vertex_mask_suffices(draw.key, self.applied_mask.as_deref())
+            {
+                solid.push(draw.clone());
+                false
+            } else {
+                true
+            }
+        });
+        let distance = |draw: &FarDraw| {
+            let [x, z] = draw.key.origin().map(|v| v as f32);
+            let width = draw.key.width_blocks() as f32;
+            let dx = (x - eye.x).max(eye.x - (x + width)).max(0.0);
+            let dz = (z - eye.z).max(eye.z - (z + width)).max(0.0);
+            (dx * dx + dz * dz).to_bits()
+        };
+        solid.sort_unstable_by_key(|draw| (distance(draw), draw.key));
+    }
+}
+
+/// Finest quads are masked in the vertex shader. Allow a border for interpolated edge pixels.
+pub(super) fn vertex_mask_suffices(key: TileKey, mask: Option<&NearMask>) -> bool {
+    if key.level == 0 {
+        return true;
+    }
+    let Some(mask) = mask else {
+        return false;
+    };
+    let column = far_terrain::COLUMN_SIDE as i32;
+    let width = key.width_blocks() / column;
+    key.origin()
+        .into_iter()
+        .zip(mask.origin())
+        .any(|(block, low)| {
+            let start = block.div_euclid(column);
+            start + width < low || start > low + mask.side() as i32
+        })
 }

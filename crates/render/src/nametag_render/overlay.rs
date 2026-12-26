@@ -345,7 +345,7 @@ fn draw(
         depth_slice: None,
         resolve_target: None,
         ops: Operations {
-            load: LoadOp::Load,
+            load: composite_load(crate::strict_webgpu::enabled()),
             store: StoreOp::Store,
         },
     })];
@@ -366,4 +366,20 @@ fn draw(
     pass.set_bind_group(0, binding, &[]);
     pass.draw(0..3, 0..1);
     Ok(())
+}
+
+/// The composite has no viewport or scissor, even for a cropped label overlay.
+fn composite_load(strict: bool) -> LoadOp<wgpu::Color> {
+    if strict {
+        LoadOp::Load
+    } else {
+        // SAFETY: both variants write every channel of the full target without blending.
+        LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() })
+    }
+}
+
+#[test]
+fn full_label_composites_skip_loads_only_on_native_passes() {
+    assert!(matches!(composite_load(true), LoadOp::Load));
+    assert!(matches!(composite_load(false), LoadOp::DontCare(_)));
 }

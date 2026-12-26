@@ -483,6 +483,7 @@ fn releasing_a_drawn_view_drops_its_bind_group() {
         mask: gpu.mask.id(),
     };
     let mut view = FarTerrainView {
+        solid: FarBatch::new(CachedRenderPipelineId::INVALID),
         steady: FarBatch::new(CachedRenderPipelineId::INVALID),
         handoff: FarBatch::new(CachedRenderPipelineId::INVALID),
         translucent: FarBatch::new(CachedRenderPipelineId::INVALID),

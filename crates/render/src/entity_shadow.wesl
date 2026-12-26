@@ -21,7 +21,8 @@ struct ShadowParams {
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
-    @location(0) @interpolate(flat) caster: u32,
+    @location(0) @interpolate(flat) caster: vec4<f32>,
+    @location(1) @interpolate(flat) ray: vec4<f32>,
 }
 
 @vertex
@@ -41,7 +42,12 @@ fn shadow_vertex(
         let offset = caster.xyz - view.world_position + corner * caster.w;
         out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     }
-    out.caster = instance;
+    out.caster = vec4(caster.xyz - view.world_position, caster.w);
+    // Reverse perspective scales clip x, y and depth independently before the translation.
+    let x = view.view_from_clip[0];
+    let y = view.view_from_clip[1];
+    let simple_projection = all(x.yzw == vec3(0.0)) && all(y.xzw == vec3(0.0)) && all(eye.xyz == vec3(0.0));
+    out.ray = vec4(x.x, y.y, eye.w, select(0.0, 1.0, simple_projection));
     return out;
 }
 
@@ -76,11 +82,16 @@ fn shadow_fragment(in: VertexOutput,
     }
     let uv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
     let clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
-    let view_point = view.view_from_clip * clip;
+    var view_point: vec4<f32>;
+    if in.ray.w > 0.0 {
+        view_point = vec4(clip.xy * in.ray.xy, 0.0, depth * in.ray.z) + view.view_from_clip[3];
+    } else {
+        view_point = view.view_from_clip * clip;
+    }
     // Camera-relative, so distant coordinates keep the precision the thin top needs.
-    let from_eye = (view.world_from_view * vec4(view_point.xyz / view_point.w, 0.0)).xyz;
-    let caster = casters[in.caster];
-    if !inside_volume((from_eye - (caster.xyz - view.world_position)) / caster.w) {
+    let rotation = mat3x3(view.world_from_view[0].xyz, view.world_from_view[1].xyz, view.world_from_view[2].xyz);
+    let from_eye = rotation * (view_point.xyz / view_point.w);
+    if !inside_volume((from_eye - in.caster.xyz) / in.caster.w) {
         discard;
     }
     return params.colour;

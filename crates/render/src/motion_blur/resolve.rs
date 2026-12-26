@@ -1,6 +1,6 @@
 //! Exact per-pixel coverage and depth resolve shared by every exposure tap.
 
-use super::{MSAA_SHADER, SHADER, history::ExposureUniform};
+use super::{MSAA_SHADER, history::ExposureUniform};
 use bevy::{
     prelude::*,
     render::{render_resource::*, renderer::RenderDevice},
@@ -92,7 +92,7 @@ impl ResolvedInputs {
 }
 
 /// Raw depth and actor coverage are read only by the once-per-pixel resolve.
-pub(super) fn layout(multisampled: bool) -> BindGroupLayoutDescriptor {
+pub(super) fn layout() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor::new(
         "exposure surface resolve",
         &[
@@ -102,7 +102,7 @@ pub(super) fn layout(multisampled: bool) -> BindGroupLayoutDescriptor {
                 ty: BindingType::Texture {
                     sample_type: TextureSampleType::Depth,
                     view_dimension: TextureViewDimension::D2,
-                    multisampled,
+                    multisampled: true,
                 },
                 count: None,
             },
@@ -122,7 +122,7 @@ pub(super) fn layout(multisampled: bool) -> BindGroupLayoutDescriptor {
                 ty: BindingType::Texture {
                     sample_type: TextureSampleType::Float { filterable: false },
                     view_dimension: TextureViewDimension::D2,
-                    multisampled,
+                    multisampled: true,
                 },
                 count: None,
             },
@@ -131,18 +131,17 @@ pub(super) fn layout(multisampled: bool) -> BindGroupLayoutDescriptor {
 }
 
 /// Prewarms exact coverage/depth resolution for the source sample count.
-pub(super) fn queue(cache: &PipelineCache, samples: u32) -> CachedRenderPipelineId {
-    let shader = if samples > 1 { MSAA_SHADER } else { SHADER };
+pub(super) fn queue(cache: &PipelineCache) -> CachedRenderPipelineId {
     cache.queue_render_pipeline(RenderPipelineDescriptor {
         label: Some("resolve exposure surface".into()),
-        layout: vec![layout(samples > 1)],
+        layout: vec![layout()],
         vertex: VertexState {
-            shader: shader.clone(),
+            shader: MSAA_SHADER,
             entry_point: Some("vertex".into()),
             ..default()
         },
         fragment: Some(FragmentState {
-            shader,
+            shader: MSAA_SHADER,
             entry_point: Some("resolve_fragment".into()),
             targets: [MOTION_FORMAT, DEPTH_FORMAT]
                 .map(|format| {

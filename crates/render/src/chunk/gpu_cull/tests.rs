@@ -415,7 +415,6 @@ fn fixed_draw_counts_cover_exactly_what_enabled_records_can_emit() {
 #[test]
 #[ignore = "offline CPU stage timing fixture"]
 fn gpu_cull_cpu_stage_bench() {
-    use bevy::render::render_phase::ViewRangefinder3d;
     use std::time::Instant;
 
     // A 12-chunk radius: 25 x 25 columns of 24 sub-chunks.
@@ -457,7 +456,7 @@ fn gpu_cull_cpu_stage_bench() {
         })
         .map(|entity| (entity, MainEntity::from(entity)))
         .collect::<Vec<_>>();
-    let rangefinder = ViewRangefinder3d::from_world_from_view(&world_from_view.compute_affine());
+    let cell = super::order::eye_sub_chunk(eye);
     let probe = ActiveFrameProbe::default();
     let tint = ChunkBiomeTintIdentity::default();
     let median = |mut samples: Vec<f64>| {
@@ -487,7 +486,7 @@ fn gpu_cull_cpu_stage_bench() {
             sorted
                 .iter()
                 .map(|(entity, _)| (*entity, query.get_manual(&world, *entity).unwrap().key)),
-            &rangefinder,
+            cell,
         );
         let solids = cubes.clone();
         let models = sorted.iter().map(|(entity, _)| *entity).collect::<Vec<_>>();

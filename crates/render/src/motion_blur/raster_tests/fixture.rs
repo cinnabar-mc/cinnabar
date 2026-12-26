@@ -269,18 +269,23 @@ impl Raster {
             });
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         let tiles = self.tile_target();
-        let resolved = [
-            super::super::resolve::MOTION_FORMAT,
-            super::super::resolve::DEPTH_FORMAT,
-        ]
-        .map(|format| {
-            self.texture(
-                format,
-                1,
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            )
-            .create_view(&Default::default())
+        let resolved = (samples > 1).then(|| {
+            [
+                super::super::resolve::MOTION_FORMAT,
+                super::super::resolve::DEPTH_FORMAT,
+            ]
+            .map(|format| {
+                self.texture(
+                    format,
+                    1,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                )
+                .create_view(&Default::default())
+            })
         });
+        let [velocity, depths] = resolved
+            .as_ref()
+            .map_or([&actor_view, &depth_view], |views| views.each_ref());
         let group = self
             .gpu
             .device
@@ -306,11 +311,11 @@ impl Raster {
                     },
                     wgpu::BindGroupEntry {
                         binding: 6,
-                        resource: wgpu::BindingResource::TextureView(&resolved[0]),
+                        resource: wgpu::BindingResource::TextureView(velocity),
                     },
                     wgpu::BindGroupEntry {
                         binding: 7,
-                        resource: wgpu::BindingResource::TextureView(&resolved[1]),
+                        resource: wgpu::BindingResource::TextureView(depths),
                     },
                 ],
             });
@@ -351,15 +356,17 @@ impl Raster {
                 coverage.occluder_depth,
             );
         }
-        self.resolve_surface(
-            &mut encoder,
-            &shader,
-            &uniform,
-            &depth_view,
-            &actor_view,
-            &resolved,
-        );
-        self.draw_tiles(&mut encoder, &shader, &uniform, &resolved[0], &tiles);
+        if let Some(resolved) = &resolved {
+            self.resolve_surface(
+                &mut encoder,
+                &shader,
+                &uniform,
+                &depth_view,
+                &actor_view,
+                resolved,
+            );
+        }
+        self.draw_tiles(&mut encoder, &shader, &uniform, velocity, &tiles);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("motion blur production fragment"),
@@ -468,6 +475,7 @@ impl Raster {
                 view_formats: &[],
             })
             .create_view(&Default::default());
+        let winners = self.tile_target();
         for (entry, format, view, entries) in [
             (
                 "row_fragment",
@@ -487,10 +495,19 @@ impl Raster {
             (
                 "tile_fragment",
                 super::super::footprint::FORMAT,
-                target,
+                &winners,
                 vec![wgpu::BindGroupEntry {
                     binding: 8,
                     resource: wgpu::BindingResource::TextureView(&rows),
+                }],
+            ),
+            (
+                "dilate_fragment",
+                super::super::footprint::FORMAT,
+                target,
+                vec![wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&winners),
                 }],
             ),
         ] {

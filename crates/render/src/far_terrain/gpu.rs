@@ -65,6 +65,8 @@ struct Resident {
     presentation: Vec<u8>,
     /// Whether any column has a depth rank, which only the handoff pipeline applies.
     ranked: bool,
+    /// All columns draw every solid sample without a handoff.
+    settled: bool,
 }
 
 /// One tile drawn this frame: its slot is the instance index the shader reads its record by.
@@ -83,6 +85,8 @@ pub(super) struct FarDraw {
 pub(super) enum FarPass {
     /// Solid tiles at their own depth, which settled tiles keep testing early.
     Steady,
+    /// No fragment mask or presentation test is needed.
+    Solid,
     /// Solid tiles whose fragment depth ranks coplanar handoff surfaces.
     Fading,
     /// Water, ice and glass from both sides, tested against solid depth and writing none.
@@ -107,8 +111,10 @@ struct FarTerrainScratch {
     fallbacks: Vec<TileKey>,
     blocked: Vec<TileKey>,
     order: Vec<(usize, (u8, usize))>,
-    priority: HashMap<TileKey, (u8, usize)>,
+    selected: HashMap<TileKey, usize>,
     candidates: Vec<TileKey>,
+    overlaps: coverage::Overlaps,
+    admissions: coverage::Admissions,
     ranges: super::ranges::QuadRanges,
     mask_words: Vec<u32>,
     protected: HashSet<ColumnPos>,
@@ -121,8 +127,10 @@ impl FarTerrainScratch {
         self.fallbacks.clear();
         self.blocked.clear();
         self.order.clear();
-        self.priority.clear();
+        self.selected.clear();
         self.candidates.clear();
+        self.overlaps.clear();
+        self.admissions = Default::default();
         self.ranges.clear();
         self.mask_words.clear();
         self.protected.clear();
@@ -294,6 +302,10 @@ impl FarTerrainGpu {
             self.finish_retargeted_handoffs();
             self.tile_goal.clone_from(&self.scratch.wanted);
         }
+        self.scratch.admissions.stalled = false;
+        self.scratch
+            .overlaps
+            .rebuild(&self.tile_goal, &self.resident);
         let mut stale = std::mem::take(&mut self.scratch.keys);
         stale.clear();
         stale.extend(
@@ -303,7 +315,7 @@ impl FarTerrainGpu {
                     !self.scratch.wanted.contains(key)
                         && (!resident.visible
                             || (!coverage::protects_columns(&self.protected, **key)
-                                && !tiles.iter().any(|mesh| mesh.key.overlaps(**key))
+                                && self.scratch.overlaps.of(**key).next().is_none()
                                 && !coverage::protects_columns(&self.empty_far, **key)))
                 })
                 .map(|(key, _)| *key),
@@ -312,11 +324,14 @@ impl FarTerrainGpu {
             self.retire(key);
         }
         self.scratch.keys = stale;
-        let fallbacks = self
-            .resident
-            .keys()
-            .filter(|key| !self.scratch.wanted.contains(key))
-            .count();
+        self.scratch.fallbacks.clear();
+        self.scratch.fallbacks.extend(
+            self.resident
+                .keys()
+                .copied()
+                .filter(|key| !self.tile_goal.contains(key)),
+        );
+        let fallbacks = self.scratch.fallbacks.len();
         self.grow_slots(
             device,
             queue,
@@ -341,18 +356,20 @@ impl FarTerrainGpu {
         // Finer tiles first, retained fallbacks included; when space runs out, coarser
         // residents make room, and only what nothing coarser can free is left out.
         upload_order_into(tiles.iter().map(|mesh| mesh.key), &mut self.scratch.order);
-        self.scratch.priority.clear();
-        self.scratch.priority.extend(
-            self.scratch
-                .order
+        self.scratch.selected.clear();
+        self.scratch.selected.extend(
+            tiles
                 .iter()
-                .map(|&(index, rank)| (tiles[index].key, rank)),
+                .enumerate()
+                .map(|(index, mesh)| (mesh.key, index)),
         );
         let mut uploaded_tiles = 0;
         let mut uploaded_bytes = 0;
-        let mut complete = true;
-        let mut allocation_failed = false;
-        for order_index in 0..self.scratch.order.len() {
+        let start = std::mem::take(&mut self.scratch.admissions.resume);
+        let mut complete = start == 0;
+        let mut allocation_failed = start != 0;
+        let mut attempts = 0;
+        for order_index in start..self.scratch.order.len() {
             let (index, rank) = self.scratch.order[order_index];
             let mesh = &tiles[index];
             if self.current(mesh) {
@@ -380,13 +397,20 @@ impl FarTerrainGpu {
                 complete = false;
                 break;
             }
+            // Leave a second batch of attempts for smaller replacements after early misses.
+            if attempts == 2 * UPLOAD_TILES_PER_FRAME {
+                if uploaded_tiles == 0 {
+                    self.scratch.admissions.resume = order_index;
+                }
+                complete = false;
+                break;
+            }
+            attempts += 1;
             let Some((slot, quads)) = self.allocate_tile(device, queue, mesh, tiles, rank) else {
                 allocation_failed = true;
                 // A later coarser replacement may free space without uncovering a fallback.
-                complete &= !self
-                    .resident
-                    .keys()
-                    .any(|key| !self.scratch.wanted.contains(key) || *key == mesh.key);
+                complete &=
+                    self.scratch.fallbacks.is_empty() && !self.resident.contains_key(&mesh.key);
                 continue;
             };
             // Earlier misses need another pass after this allocation changes free
@@ -403,7 +427,13 @@ impl FarTerrainGpu {
             uploaded_tiles += 1;
             uploaded_bytes += bytes;
         }
+        let before = self.resident.len();
         self.update_coverage(tiles, now);
+        // No room changed and every lower-priority replacement got its chance.
+        self.scratch.admissions.stalled = allocation_failed
+            && uploaded_tiles == 0
+            && before == self.resident.len()
+            && self.scratch.admissions.resume == 0;
         self.refresh_presentation(device, queue, now.unwrap_or_default());
         complete
     }
@@ -449,26 +479,28 @@ impl FarTerrainGpu {
 
         let mut candidates = std::mem::take(&mut self.scratch.candidates);
         candidates.clear();
-        candidates.extend(self.resident.keys().copied().filter(|key| {
-            *key != mesh.key
-                && match self.scratch.priority.get(key) {
-                    Some(other) => {
-                        *other > rank
-                            && !self.protects(*key)
-                            && !self.resident.keys().any(|fallback| {
-                                !self.scratch.priority.contains_key(fallback)
-                                    && fallback.overlaps(*key)
-                            })
-                    }
-                    None => self.reclaimable(*key, tiles, mesh.key),
-                }
+        candidates.extend(self.scratch.fallbacks.iter().copied().filter(|&key| {
+            self.resident.contains_key(&key) && self.reclaimable(key, tiles, mesh.key)
         }));
-        candidates.sort_unstable_by_key(|key| {
-            (
-                self.scratch.priority.contains_key(key),
-                std::cmp::Reverse(self.scratch.priority.get(key).copied()),
-            )
-        });
+        // Upload order already ranks every requested resident. Evict from its tail.
+        candidates.extend(
+            self.scratch
+                .order
+                .iter()
+                .rev()
+                .take_while(|(_, other)| *other > rank)
+                .map(|&(index, _)| tiles[index].key)
+                .filter(|&key| {
+                    key != mesh.key
+                        && self.resident.contains_key(&key)
+                        && !self.protects(key)
+                        && !self
+                            .scratch
+                            .overlaps
+                            .of(key)
+                            .any(|old| self.resident.contains_key(&old))
+                }),
+        );
         let mut allocated = None;
         for (index, &key) in candidates.iter().enumerate() {
             let Some(quads) = self.try_reclaim(device, queue, key, count) else {
@@ -483,6 +515,9 @@ impl FarTerrainGpu {
                 self.tile_handoffs.remove(key);
                 self.free_slots.push(old.slot);
             }
+            self.scratch
+                .fallbacks
+                .retain(|key| self.resident.contains_key(key));
             allocated = Some((self.free_slots.pop().expect("retired slot"), quads));
             break;
         }
@@ -552,6 +587,7 @@ impl FarTerrainGpu {
             return;
         }
         self.capacity = capacity;
+        self.scratch.admissions.resume = 0;
         self.growth_blocked = false;
         self.applied_tiles = None;
         if self.slots > capacity.slots || self.quad_capacity > capacity.quads {
@@ -722,6 +758,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for FarTerrainGpu {
         let gamma = FarPass::blends_gamma(format, view.msaa);
         for pass in [
             FarPass::Steady,
+            FarPass::Solid,
             FarPass::Fading,
             FarPass::Translucent { gamma },
         ] {
@@ -813,6 +850,7 @@ fn pipeline_descriptor(
 ) -> RenderPipelineDescriptor {
     let (label, entry_point, format) = match pass {
         FarPass::Steady => ("far terrain pipeline", "far_fragment", format),
+        FarPass::Solid => ("far terrain solid pipeline", "far_fragment_solid", format),
         FarPass::Fading => (
             "far terrain handoff pipeline",
             "far_fragment_handoff",
@@ -897,9 +935,10 @@ pub(crate) fn prepare_far_terrain(
         .as_ref()
         .is_some_and(|applied| Arc::ptr_eq(applied, &scene.tiles));
     if coverage_changed {
-        gpu.applied_tiles = gpu
-            .apply_tiles_at(&device, &queue, &scene.tiles, now)
-            .then(|| Arc::clone(&scene.tiles));
+        gpu.scratch.admissions.select(&scene.tiles);
+        let complete = gpu.apply_tiles_at(&device, &queue, &scene.tiles, now);
+        gpu.applied_tiles =
+            (complete || gpu.scratch.admissions.stalled).then(|| Arc::clone(&scene.tiles));
     }
     if let Some(now) = now {
         coverage_changed |= gpu.advance_handoffs(&device, &queue, now);

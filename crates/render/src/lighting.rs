@@ -46,8 +46,17 @@ impl From<WorldPointLight> for PointLightUniform {
             light.additional[6],
         ]
         .map(|source| source_uniform(source, light.enabled));
+        let active = sources
+            .iter()
+            .filter(|(_, strength)| *strength > 0.0)
+            .count();
         Self {
-            enabled: [if light.enabled { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            enabled: [
+                if light.enabled { 1.0 } else { 0.0 },
+                active as f32,
+                0.0,
+                0.0,
+            ],
             color: [
                 finite_channel(light.color[0]),
                 finite_channel(light.color[1]),
@@ -453,7 +462,12 @@ mod fullbright_tests {
                 WorldPointLightSource::default(),
             ],
         });
-        assert_eq!(uniform.enabled, [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(uniform.enabled, [1.0, 1.0, 0.0, 0.0]);
+        let empty = PointLightUniform::from(WorldPointLight {
+            enabled: true,
+            ..WorldPointLight::default()
+        });
+        assert_eq!(empty.enabled[1], 0.0);
         assert_eq!(uniform.color, [1.0, 0.0, 0.25, 0.0]);
         assert_eq!(
             uniform.sources,
@@ -491,6 +505,7 @@ mod fullbright_tests {
             ],
             ..WorldPointLight::default()
         });
+        assert_eq!(remote_only.enabled[1], 1.0);
         assert_eq!(remote_only.sources[1], [1.0, 2.0, 3.0, 5.0]);
         assert_eq!(remote_only.strengths[0][1], 0.5);
         assert_eq!(remote_only.sources.len(), 8);

@@ -230,14 +230,17 @@ fn hand_fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @lo
         discard;
     }
     let layer = i32(input.skin_layer & hand_material.layer_mask.x);
-    let skin_color = textureSampleGrad(skins, skin_sampler, uv, layer, uv_dx, uv_dy);
-    let main_color = textureSampleGrad(item_atlas, skin_sampler, uv, layer, uv_dx, uv_dy);
-    let off_color = textureSampleGrad(offhand_atlas, skin_sampler, uv, layer, uv_dx, uv_dy);
-    let hand_color = select(main_color, off_color, (input.skin_layer & hand_material.texture_flags.y) != 0u);
-    let paper_color = textureSampleGrad(map_background, skin_sampler, uv, 0, uv_dx, uv_dy);
-    let item_color = select(hand_color, paper_color, (input.skin_layer & hand_material.layer_mask.y) != 0u);
     let is_item = (input.skin_layer & hand_material.texture_flags.x) != 0u;
-    let color = select(skin_color, item_color, is_item);
+    var color: vec4<f32>;
+    if !is_item {
+        color = textureSampleGrad(skins, skin_sampler, uv, layer, uv_dx, uv_dy);
+    } else if (input.skin_layer & hand_material.layer_mask.y) != 0u {
+        color = textureSampleGrad(map_background, skin_sampler, uv, 0, uv_dx, uv_dy);
+    } else if (input.skin_layer & hand_material.texture_flags.y) != 0u {
+        color = textureSampleGrad(offhand_atlas, skin_sampler, uv, layer, uv_dx, uv_dy);
+    } else {
+        color = textureSampleGrad(item_atlas, skin_sampler, uv, layer, uv_dx, uv_dy);
+    }
     if ((!is_item || cutout) && color.a < 0.5) {
         discard;
     }
