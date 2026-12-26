@@ -122,10 +122,10 @@ impl SampledEnvironment {
         match self.cells.binary_search_by(|(cell, _)| cell.cmp(&block)) {
             Ok(index) => Ok((self.cells[index].1, None)),
             Err(index) => {
-                let sample = sample_block(world, block, &mut self.block_samples)?;
-                let facts = CachedPhysics::from_sample(&sample);
+                let (layers, identity) = sample_block(world, block, &mut self.block_samples)?;
+                let facts = CachedPhysics::from_layers(layers.as_ref());
                 self.cells.insert(index, (block, facts));
-                Ok((facts, Some(sample.identity)))
+                Ok((facts, Some(identity)))
             }
         }
     }
@@ -140,14 +140,14 @@ struct CachedPhysics {
 
 impl CachedPhysics {
     /// Keeps primary behavior separate from liquid materials in secondary layers.
-    fn from_sample(sample: &crate::BlockPhysicsSample) -> Self {
+    fn from_layers(layers: &[crate::BlockPhysicsFacts]) -> Self {
         Self {
-            primary: *sample.primary(),
-            liquids: BlockPhysicsFlags::from_bits(sample.layers.iter().fold(0, |bits, facts| {
+            primary: layers[0],
+            liquids: BlockPhysicsFlags::from_bits(layers.iter().fold(0, |bits, facts| {
                 (bits | facts.flags.bits()) & BlockPhysicsFlags::KNOWN_BITS
             }))
             .expect("known physics flag mask stays valid"),
-            stuck: StuckContact::of(sample),
+            stuck: StuckContact::of(layers),
         }
     }
 }
@@ -157,13 +157,17 @@ fn sample_block(
     world: &(impl CollisionWorld + ?Sized),
     block: [i32; 3],
     block_samples: &mut usize,
-) -> Result<crate::BlockPhysicsSample, WorldQueryError> {
+) -> Result<(crate::PhysicsLayers, WorldCollisionIdentity), WorldQueryError> {
     if *block_samples == MAX_BLOCK_SAMPLES_PER_TICK {
         return Err(WorldQueryError::QueryExtentExceeded);
     }
-    let sample = world.block_physics(block)?;
+    let mut identity = None;
+    let layers = world.sample_layers(block, &mut identity)?;
     *block_samples += 1;
-    Ok(sample)
+    Ok((
+        layers,
+        identity.expect("a successful sample records its authority"),
+    ))
 }
 
 /// Reads one primary block without exceeding the tick's shared physics budget.
@@ -172,10 +176,10 @@ pub(super) fn sample_primary(
     block: [i32; 3],
     block_samples: &mut usize,
 ) -> Result<crate::CollisionQuery<crate::BlockPhysicsFacts>, WorldQueryError> {
-    let sample = sample_block(world, block, block_samples)?;
+    let (layers, identity) = sample_block(world, block, block_samples)?;
     Ok(crate::CollisionQuery {
-        value: *sample.primary(),
-        identity: sample.identity,
+        value: layers.as_ref()[0],
+        identity,
     })
 }
 
@@ -226,10 +230,13 @@ pub(super) fn sample(
     let mut friction_surface = SurfaceResponse::None;
     let (mut feet_honey, mut feet_carpet, mut support_honey) = (false, false, false);
     for block in blocks {
-        let sample = world.block_physics(block)?;
-        let cached = CachedPhysics::from_sample(&sample);
+        let sample = world.sample_layers(block, &mut identity)?;
+        let layers = sample.as_ref();
+        let cached = CachedPhysics::from_layers(layers);
         cells.push((block, cached));
-        let reads = WorldCollisionIdentity::accumulate(&mut identity, sample.identity)?;
+        let reads = identity
+            .as_mut()
+            .expect("successful sample records its authority");
         if block == friction_block && !probes_air(world, block, reads)? {
             friction = cached.primary.friction;
             friction_surface = cached.primary.surface_response;
@@ -251,7 +258,7 @@ pub(super) fn sample(
         if contains(inside, block) {
             stuck.merge(cached.stuck);
         }
-        for facts in &sample.layers {
+        for facts in layers {
             let body_contact = fluid_intersects(player, block, 1.0);
             let active_response = if contains(inside, block)
                 && matches!(
@@ -361,11 +368,12 @@ pub(super) fn contains_liquid(
                 }
                 *samples += 1;
                 let block = [x, y, z];
-                let sample = world.block_physics(block)?;
-                // The raised exit probe asks whether its sampled block cells
-                // carry liquid, not whether the liquid surface reaches it.
-                contains |= sample.liquid().is_liquid();
-                WorldCollisionIdentity::accumulate(&mut identity, sample.identity)?;
+                let sample = world.sample_layers(block, &mut identity)?;
+                contains |= sample
+                    .as_ref()
+                    .iter()
+                    .take(2)
+                    .any(crate::BlockPhysicsFacts::is_liquid);
             }
         }
     }
@@ -398,9 +406,9 @@ pub(super) struct StuckContact {
 }
 
 impl StuckContact {
-    fn of(sample: &crate::BlockPhysicsSample) -> Self {
+    fn of(layers: &[crate::BlockPhysicsFacts]) -> Self {
         let mut contact = Self::default();
-        for facts in &sample.layers {
+        for facts in layers {
             if facts.flags.contains(BlockPhysicsFlags::COBWEB) {
                 contact.cobweb = true;
             } else if facts.flags.contains(BlockPhysicsFlags::POWDER_SNOW)

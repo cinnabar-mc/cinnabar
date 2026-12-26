@@ -80,12 +80,16 @@ impl PaletteEdits {
 }
 
 impl PalettedStorage {
-    /// Returns `None` without changing the layer when a batch needs normalization.
+    /// Returns `None` before any cell changes when a batch needs normalization.
     pub(super) fn patch_batch(&mut self, updates: &[(usize, u32)]) -> Option<bool> {
         // Bound duplicate and slot-delta checks to a small stack buffer.
         const MAX_PATCHES: usize = 16;
         if updates.len() > MAX_PATCHES {
             return None;
+        }
+        if self.edits.is_none() {
+            let counts = self.canonical_counts()?;
+            self.edits = Some(PaletteEdits::new(counts));
         }
         let mut patches = [(0, 0, 0); MAX_PATCHES];
         let mut len = 0;
@@ -95,7 +99,9 @@ impl PalettedStorage {
             {
                 continue;
             }
-            let destination = self.edits.as_ref()?.slot_for(&self.palette, value)?;
+            let Some(destination) = self.edits.as_ref()?.slot_for(&self.palette, value) else {
+                return self.patch_membership(updates);
+            };
             patches[len] = (linear, self.physical_index(linear)?, destination);
             len += 1;
         }
@@ -115,7 +121,7 @@ impl PalettedStorage {
                         .count()
                 && !patches.iter().any(|&(_, _, to)| to == source)
             {
-                return None;
+                return self.patch_membership(updates);
             }
         }
         edits.canonical_words.take();
@@ -125,6 +131,35 @@ impl PalettedStorage {
             write_palette_index(&mut self.words, self.bits_per_index, linear, destination);
         }
         Some(true)
+    }
+
+    /// Applies final writes in insertion order unless a transient removal could reorder a survivor.
+    fn patch_membership(&mut self, updates: &[(usize, u32)]) -> Option<bool> {
+        let edits = self.edits.as_ref()?;
+        for &(linear, _) in updates {
+            let source = self.physical_index(linear)?;
+            let slot = edits.slots.get(source)?;
+            let old = self.palette.get(usize::from(slot.palette_index))?;
+            if usize::from(slot.count) <= updates.len()
+                && updates.iter().any(|&(_, value)| old == value)
+            {
+                return None;
+            }
+        }
+        let mut changed = false;
+        for (i, &(linear, value)) in updates.iter().enumerate() {
+            // The first occurrence of the winning value determines its palette order.
+            if updates[i + 1..]
+                .iter()
+                .rev()
+                .find(|&&(cell, _)| cell == linear)
+                .is_some_and(|&(_, last)| value != last)
+            {
+                continue;
+            }
+            changed |= self.apply_runtime_update(linear, value);
+        }
+        Some(changed)
     }
 
     /// Changes one physical word and live palette bookkeeping, preserving canonical survivor order.

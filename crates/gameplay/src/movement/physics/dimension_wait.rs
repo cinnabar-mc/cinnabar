@@ -18,8 +18,7 @@ impl LocalPhysicsController {
             // Loading cannot retain a collision snapshot of absent terrain.
             // Later corrections therefore snap these ticks instead of replaying
             // ordinary gravity through a stationary loading interval.
-            self.retained.history = PredictionHistory::new(self.retained.history_capacity)
-                .expect("local physics history capacity is non-zero");
+            self.retained.clear_worlds();
             self.retained.sample_history.clear();
             self.replayed_speed = None;
             self.retained.rewind_pending = None;

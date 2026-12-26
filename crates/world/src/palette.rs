@@ -454,7 +454,7 @@ impl PalettedStorage {
         true
     }
 
-    /// Keeps the original write order for the normalizer when a batch changes palette membership.
+    /// Falls back to normalization when patching would change canonical palette order.
     pub(crate) fn apply_block_edits(&mut self, updates: &[(usize, u32)]) -> bool {
         if let &[(linear, runtime_id)] = updates {
             return self.apply_runtime_update(linear, runtime_id);
@@ -618,7 +618,7 @@ impl PalettedStorage {
 
     /// Uses the live palette after edits; untouched decoded storage keeps its lenient lookup.
     pub(crate) fn contains_only(&self, runtime_id: u32) -> bool {
-        if self.edits.is_some() {
+        if self.edits.is_some() || self.bits_per_index == 0 {
             return self.palette.values.as_ref() == [runtime_id];
         }
         (0..BLOCKS_PER_SUB_CHUNK).all(|linear| {

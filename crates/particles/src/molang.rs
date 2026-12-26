@@ -1,12 +1,28 @@
 //! Molang subset particle definitions use: arithmetic, ternaries, `math.*`, `variable.*`,
 //! `temp.*`, `query.*`, `return` and assignments. Variables are interned per effect so a
-//! particle's state is a dense `Vec<f32>`; a NaN slot is "unassigned" and reads as 0.
+//! particle's state uses dense slots. A NaN slot is "unassigned" and reads as 0.
 
 use std::{collections::BTreeMap, sync::Arc};
 mod bytecode;
 mod interner;
 mod query_support;
 pub use interner::Interner;
+
+/// Variable storage for both the emitter and each particle's private copy.
+pub(crate) trait Variables: std::ops::Deref<Target = [f32]> {
+    /// Unassigned slots between writes retain the Molang NaN sentinel.
+    fn set(&mut self, slot: u16, value: f32);
+}
+
+impl Variables for Vec<f32> {
+    fn set(&mut self, slot: u16, value: f32) {
+        let index = usize::from(slot);
+        if index >= self.len() {
+            self.resize(index + 1, f32::NAN);
+        }
+        self[index] = value;
+    }
+}
 
 pub const V_PARTICLE_AGE: u16 = 0;
 pub const V_PARTICLE_LIFETIME: u16 = 1;
@@ -184,7 +200,7 @@ impl Program {
     }
 
     /// Runs the program; the result is the `return` value or the last statement's value.
-    pub fn eval(&self, vars: &mut Vec<f32>, rng: &mut Rng, queries: &Queries) -> f32 {
+    pub fn eval(&self, vars: &mut impl Variables, rng: &mut Rng, queries: &Queries) -> f32 {
         if let Some(value) = self.constant {
             return value;
         }

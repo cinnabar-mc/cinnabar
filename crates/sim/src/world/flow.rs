@@ -76,7 +76,7 @@ impl LiquidCell {
 struct Samples<'a, 'world> {
     world: &'a PaletteWorld<'world>,
     chunks: BTreeSet<ChunkKey>,
-    section: &'a mut SectionCache,
+    section: &'a mut SectionCache<'world>,
 }
 
 impl Samples<'_, '_> {
@@ -200,10 +200,10 @@ fn normalize([x, y, z]: [f32; 3]) -> [f32; 3] {
     }
 }
 
-pub(super) fn liquid_at(
-    world: &PaletteWorld<'_>,
+pub(super) fn liquid_at<'world>(
+    world: &PaletteWorld<'world>,
     block: [i32; 3],
-    section: &mut SectionCache,
+    section: &mut SectionCache<'world>,
 ) -> Result<CollisionQuery<Option<LiquidCell>>, WorldQueryError> {
     let mut samples = Samples {
         world,
@@ -214,11 +214,11 @@ pub(super) fn liquid_at(
     samples.finish(value)
 }
 
-pub(super) fn flow_at(
-    world: &PaletteWorld<'_>,
+pub(super) fn flow_at<'world>(
+    world: &PaletteWorld<'world>,
     block: [i32; 3],
     material: LiquidMaterial,
-    section: &mut SectionCache,
+    section: &mut SectionCache<'world>,
 ) -> Result<Option<CollisionQuery<Vec3>>, WorldQueryError> {
     let mut samples = Samples {
         world,

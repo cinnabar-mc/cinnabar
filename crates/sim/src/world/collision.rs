@@ -224,14 +224,25 @@ impl<'a> PaletteWorld<'a> {
                     let layers = self.layers_at(block, &mut section)?;
                     // Every shape of the cell carries its any-layer scaffolding fact. An unknown
                     // layer fails below in scan order, discarding the whole query.
-                    let cell_has_scaffolding = layers
-                        .iter()
-                        .filter_map(|runtime_id| self.registry.physics(runtime_id))
-                        .any(|physics| physics.flags.contains(BlockPhysicsFlags::SCAFFOLDING));
-                    for runtime_id in layers.iter() {
-                        let physics = self
-                            .registry
-                            .physics(runtime_id)
+                    let resolve = |id| (id, self.registry.physics(id));
+                    let mut common = [(0, None); 2];
+                    let extra;
+                    let resolved = if layers.len() <= common.len() {
+                        for (slot, id) in common.iter_mut().zip(layers.iter()) {
+                            *slot = resolve(id);
+                        }
+                        &common[..layers.len()]
+                    } else {
+                        extra = layers.iter().map(resolve).collect::<Vec<_>>();
+                        &extra[..]
+                    };
+                    let cell_has_scaffolding = resolved.iter().any(|(_, physics)| {
+                        physics.is_some_and(|physics| {
+                            physics.flags.contains(BlockPhysicsFlags::SCAFFOLDING)
+                        })
+                    });
+                    for &(runtime_id, physics) in resolved {
+                        let physics = physics
                             .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })?;
                         let shapes = self.block_collision_shapes(block, physics, query)?;
                         if let Some(owner) = self.collision_actor_owner(block, physics)? {
@@ -329,6 +340,109 @@ mod tests {
         let mut store = ChunkStore::new();
         store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
         (store, registry)
+    }
+
+    #[test]
+    fn geyser_palette_checks_cross_sections_and_keep_snapshot_contents() {
+        let (mut store, mut registry) = terrain();
+        registry
+            .register_physics(
+                7,
+                [],
+                0.6,
+                1.0,
+                1.0,
+                0.0,
+                BlockPhysicsFlags::default(),
+                SurfaceResponse::Geyser,
+            )
+            .unwrap();
+        let dry = PaletteWorld::for_movement(&store, &registry, 0)
+            .snapshot()
+            .unwrap();
+        store
+            .update_block(
+                SubChunkKey::new(0, 0, -1, 0),
+                world::BlockUpdate::new(8, 15, 8, 0, 7),
+                0,
+            )
+            .unwrap();
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        let surface = SurfaceResponse::Geyser;
+        assert!(!dry.may_have_surface([8, -1, 8], 22, surface));
+        assert!(!world.may_have_surface([8, 0, 8], 22, surface));
+        assert!(world.may_have_surface([8, -1, 8], 22, surface));
+        assert!(
+            world
+                .snapshot()
+                .unwrap()
+                .may_have_surface([8, -1, 8], 22, surface)
+        );
+    }
+
+    #[test]
+    fn repeated_layer_reads_share_the_identity_and_keep_both_layers_inline() {
+        let (mut store, mut registry) = terrain();
+        registry.register(1, []).unwrap();
+        registry.register(2, []).unwrap();
+        let key = SubChunkKey::new(0, 0, 0, 0);
+        for layer in 0..2 {
+            store
+                .update_block(key, world::BlockUpdate::new(8, 8, 8, layer, layer + 1), 0)
+                .unwrap();
+            let world = PaletteWorld::for_movement(&store, &registry, 0);
+            let expected = world.block_physics([8; 3]).unwrap();
+            let mut identity = Some(expected.identity.clone());
+            let (layers, allocations) =
+                test_alloc::count(|| world.sample_layers([8; 3], &mut identity).unwrap());
+            assert_eq!(allocations, 0);
+            assert_eq!(layers.as_ref(), expected.layers.as_ref());
+            assert_eq!(identity, Some(expected.identity));
+        }
+    }
+
+    #[test]
+    fn secondary_scaffolding_annotates_the_primary_shape_without_changing_scan_order() {
+        let (mut store, mut registry) = terrain();
+        registry.register(1, [unit_block_box([0; 3])]).unwrap();
+        registry
+            .register_physics(
+                2,
+                [],
+                0.6,
+                1.0,
+                1.0,
+                0.0,
+                BlockPhysicsFlags::SCAFFOLDING,
+                SurfaceResponse::None,
+            )
+            .unwrap();
+        let key = SubChunkKey::new(0, 0, 0, 0);
+        store
+            .update_sub_chunk_blocks(
+                key,
+                &[
+                    world::BlockUpdate::new(8, 8, 8, 0, 1),
+                    world::BlockUpdate::new(8, 8, 8, 1, 2),
+                ],
+                0,
+            )
+            .unwrap();
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        let mut hits = Vec::new();
+        let result = world
+            .scan_terrain(
+                unit_block_box([8; 3]),
+                [[8; 3]; 2],
+                &mut |_| Ok(()),
+                &mut |hit| {
+                    hits.push((hit.runtime_id, hit.cell_has_scaffolding));
+                    ControlFlow::Continue(())
+                },
+            )
+            .unwrap();
+        assert!(result.is_continue());
+        assert_eq!(hits, [(Some(1), Some(true))]);
     }
 
     /// The overworld's lowest block row, which puts its floor top at Y -104.

@@ -155,3 +155,36 @@ fn physics_binding_decodes_the_block_registry_once() {
         "{bound} allocations, {supplied} with supplied records"
     );
 }
+
+#[test]
+fn shared_state_projection_preserves_pinned_facts_and_both_carrier_hashes() {
+    use sha2::{Digest, Sha256};
+    let preg = include_bytes!("../../data/block-physics-v2259.bin");
+    let breg = crate::pinned_block_registry_bytes();
+    let mut visited = 0;
+    let (records, physics, facts) = crate::PhysicsRegistry::read_with_facts(
+        preg,
+        breg,
+        crate::active_content_registry_protocol(),
+        |record, _| {
+            assert_eq!(record.sequential_id as usize, visited);
+            visited += 1;
+        },
+    )
+    .unwrap();
+    assert_eq!(visited, records.len());
+    assert_eq!(physics.sha256(), <[u8; 32]>::from(Sha256::digest(preg)));
+    assert_eq!(
+        physics.breg_sha256(),
+        <[u8; 32]>::from(Sha256::digest(breg))
+    );
+    let expected = crate::facts::BlockFacts::new(&records).unwrap();
+    for record in &records {
+        let id = record.sequential_id;
+        assert_eq!(facts.get(id), expected.get(id));
+        assert!(std::ptr::eq(
+            physics.by_sequential_id(id).unwrap(),
+            physics.by_network_hash(record.network_hash).unwrap()
+        ));
+    }
+}

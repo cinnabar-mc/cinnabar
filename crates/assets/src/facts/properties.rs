@@ -48,11 +48,17 @@ impl RegistryRecord {
 
 /// Decodes recognized keys; unknown well-formed keys remain in the canonical state.
 pub(crate) fn decode(state: &str) -> Result<Box<[(BlockProperty, StateValue)]>, AssetError> {
-    let fields: std::collections::BTreeMap<String, serde_json::Value> =
-        serde_json::from_str(state).map_err(|_| AssetError::InvalidRegistryFlags(0xff))?;
+    let fields = serde_json::from_str(state).map_err(|_| AssetError::InvalidRegistryFlags(0xff))?;
+    decode_fields(&fields)
+}
+
+/// Converts known properties without taking the state away from other projections.
+pub(crate) fn decode_fields(
+    fields: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Box<[(BlockProperty, StateValue)]>, AssetError> {
     let mut properties = Vec::with_capacity(fields.len());
     for (name, envelope) in fields {
-        let Some(key) = BlockProperty::from_name(&name) else {
+        let Some(key) = BlockProperty::from_name(name) else {
             tracing::debug!(property = name, "skipping unknown registry property");
             continue;
         };

@@ -238,16 +238,21 @@ impl MemoryCarriers {
             }
             let registry = pinned_block_registry_bytes();
             let protocol = active_content_registry_protocol();
-            if format!("{:x}", Sha256::digest(self.read(&carriers::BLOCK_PHYSICS)?))
+            let preg = self.read(&carriers::BLOCK_PHYSICS)?;
+            // Insertion already verified this entry against the immutable payload.
+            let digest = self
+                .manifest
+                .entries
+                .iter()
+                .find(|entry| entry.name == carriers::BLOCK_PHYSICS.name)
+                .expect("inserted carrier has a manifest entry")
+                .sha256;
+            if format!("{:x}", sha2::digest::Output::<Sha256>::from(digest))
                 != include_str!("../../../data/block-physics-v2259.sha256").trim()
             {
                 return Err("physics carrier does not match its startup pin".into());
             }
-            let (_, physics) = PhysicsRegistry::read_with_blocks(
-                self.read(&carriers::BLOCK_PHYSICS)?,
-                registry,
-                protocol,
-            )?;
+            let (_, physics) = PhysicsRegistry::read_with_blocks(preg, registry, protocol)?;
             Ok(StartupCarriers {
                 audio: self.audio(),
                 font: self.font(),

@@ -5,9 +5,80 @@ use std::sync::Arc;
 use super::{
     def::{Curve, CurveKind, Motion},
     emitter::{Emitter, EventSource, Outputs, transform},
-    molang::{Program, Queries, Rng, V_PARTICLE_AGE},
+    molang::{Program, Queries, Rng, V_PARTICLE_AGE, Variables},
     world::{CollisionBoxes, Fluid, ParticleWorld},
 };
+
+/// The built-ins plus four authored variables fit in the particle itself.
+const INLINE_SLOTS: usize = 16;
+
+#[derive(Clone)]
+pub(super) enum ParticleVars {
+    Inline([f32; INLINE_SLOTS], u8),
+    Heap(Vec<f32>),
+}
+
+impl ParticleVars {
+    /// Copies emitter variables once, including any unassigned slots.
+    pub(super) fn copy_from(values: &[f32]) -> Self {
+        if values.len() > INLINE_SLOTS {
+            return Self::Heap(values.to_vec());
+        }
+        let mut slots = [f32::NAN; INLINE_SLOTS];
+        slots[..values.len()].copy_from_slice(values);
+        Self::Inline(slots, values.len() as u8)
+    }
+}
+
+impl std::ops::Deref for ParticleVars {
+    type Target = [f32];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Inline(values, len) => &values[..usize::from(*len)],
+            Self::Heap(values) => values,
+        }
+    }
+}
+
+impl Variables for ParticleVars {
+    fn set(&mut self, slot: u16, value: f32) {
+        match self {
+            Self::Inline(values, len) if usize::from(slot) < INLINE_SLOTS => {
+                *len = (*len).max(slot as u8 + 1);
+                values[usize::from(slot)] = value;
+            }
+            Self::Inline(..) => {
+                let mut values = self.to_vec();
+                values.set(slot, value);
+                *self = Self::Heap(values);
+            }
+            Self::Heap(values) => values.set(slot, value),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn variable_spill_preserves_nan_gaps_and_the_emitter_copy() {
+    let emitter = [2.0; 12];
+    let (mut vars, allocations) = test_alloc::count(|| ParticleVars::copy_from(&emitter));
+    assert_eq!(allocations, 0);
+    vars.set(15, 8.0);
+    vars.set(0, -3.0);
+    assert!(matches!(vars, ParticleVars::Inline(..)));
+    vars.set(255, 1.0);
+    assert_eq!(emitter[0], 2.0);
+    assert_eq!((vars[0], vars[15], vars[255]), (-3.0, 8.0, 1.0));
+    assert!(
+        vars[12..15]
+            .iter()
+            .chain(&vars[16..255])
+            .all(|v| v.is_nan())
+    );
+    let copy = ParticleVars::copy_from(&vars);
+    assert_eq!(copy[255], 1.0);
+}
 
 pub struct Particle {
     /// World position, or emitter-local when the effect uses local-space positions.
@@ -21,7 +92,7 @@ pub struct Particle {
     /// Degrees.
     pub rotation: f32,
     pub rotation_rate: f32,
-    pub vars: Vec<f32>,
+    pub vars: ParticleVars,
     pub plane_side: f32,
     pub timeline_next: usize,
     pub travelled: f32,
@@ -34,7 +105,7 @@ pub struct Particle {
 
 impl Particle {
     #[must_use]
-    pub fn new(pos: [f32; 3], vel: [f32; 3], lifetime: f32, vars: Vec<f32>) -> Self {
+    pub fn new(pos: [f32; 3], vel: [f32; 3], lifetime: f32, vars: ParticleVars) -> Self {
         Self {
             pos,
             remainder: [0.0; 3],
@@ -89,17 +160,9 @@ const PARAMETRIC_DIRECTION_MIN_LENGTH: f32 = 1e-4;
 
 const CONTACT_EPSILON: f64 = 1e-4;
 
-fn set_var(vars: &mut Vec<f32>, slot: u16, value: f32) {
-    let slot = slot as usize;
-    if slot >= vars.len() {
-        vars.resize(slot + 1, f32::NAN);
-    }
-    vars[slot] = value;
-}
-
 pub(super) fn eval3(
     programs: &[Program; 3],
-    vars: &mut Vec<f32>,
+    vars: &mut ParticleVars,
     rng: &mut Rng,
     queries: &Queries,
 ) -> [f32; 3] {
@@ -171,7 +234,12 @@ pub(super) fn curve_value(curve: &Curve, t: f32) -> f32 {
     }
 }
 
-pub(super) fn eval_curves(curves: &[Curve], vars: &mut Vec<f32>, rng: &mut Rng, queries: &Queries) {
+pub(super) fn eval_curves(
+    curves: &[Curve],
+    vars: &mut ParticleVars,
+    rng: &mut Rng,
+    queries: &Queries,
+) {
     for curve in curves {
         let range = curve.range.eval(vars, rng, queries);
         let input = curve.input.eval(vars, rng, queries);
@@ -180,7 +248,7 @@ pub(super) fn eval_curves(curves: &[Curve], vars: &mut Vec<f32>, rng: &mut Rng, 
         } else {
             input / range
         };
-        set_var(vars, curve.slot, curve_value(curve, t));
+        vars.set(curve.slot, curve_value(curve, t));
     }
 }
 
@@ -334,7 +402,7 @@ impl Emitter {
             let previous_travelled = p.travelled;
             let previously_scanned = std::mem::take(&mut p.loop_scanned);
             p.age += dt;
-            set_var(&mut p.vars, V_PARTICLE_AGE, p.age);
+            p.vars.set(V_PARTICLE_AGE, p.age);
             eval_curves(&def.curves, &mut p.vars, rng, &queries);
             if let Some(update) = &def.particle.per_update {
                 update.eval(&mut p.vars, rng, &queries);
@@ -619,7 +687,12 @@ mod tests {
                     let start = [x, y, z].map(f64::from);
                     for target in [[0.5; 3], [1.25, -0.25, 1.25], [-0.25, 1.25, -0.25]] {
                         let run = |single| {
-                            let mut p = Particle::new(target, [-0.0, -1.25, 2.0], 1.0, Vec::new());
+                            let mut p = Particle::new(
+                                target,
+                                [-0.0, -1.25, 2.0],
+                                1.0,
+                                ParticleVars::copy_from(&[]),
+                            );
                             p.remainder = [1e-9, -1e-9, -0.0];
                             let end = exact(p.pos, p.remainder);
                             let impact = if single {
@@ -659,7 +732,7 @@ mod tests {
         }
         let pos = [1.5, -0.25, 0.5];
         let vel = [2.0, -1.5, -0.0];
-        let mut particle = Particle::new(pos, vel, 1.0, Vec::new());
+        let mut particle = Particle::new(pos, vel, 1.0, ParticleVars::copy_from(&[]));
         let start = [0.5; 3];
         let mut spill = Vec::new();
         let mut boxes = CollisionBoxes::new(&mut spill);
@@ -761,7 +834,8 @@ mod tests {
         let (velocity, shift) = integrate(1.0, -1.5, 0.0, 0.05);
         assert!((velocity - 0.925).abs() < 1e-6);
         assert!((shift - 0.04625).abs() < 1e-6);
-        let mut particle = Particle::new([0.0; 3], [1.0, 0.0, 0.0], 1.0, Vec::new());
+        let mut particle =
+            Particle::new([0.0; 3], [1.0, 0.0, 0.0], 1.0, ParticleVars::copy_from(&[]));
         for _ in 0..20 {
             let (velocity, shift) = integrate(particle.vel[0], -1.5, 0.0, 0.05);
             particle.vel[0] = velocity;
@@ -800,7 +874,12 @@ mod tests {
     }
     #[test]
     fn review_render_collision_detects_a_segment_crossing_the_whole_floor() {
-        let mut particle = Particle::new([0.0, -2.0, 0.0], [0.0, -4.0, 0.0], 1.0, Vec::new());
+        let mut particle = Particle::new(
+            [0.0, -2.0, 0.0],
+            [0.0, -4.0, 0.0],
+            1.0,
+            ParticleVars::copy_from(&[]),
+        );
         let start = [0.0, 2.0, 0.0];
         assert_eq!(
             resolve_collision(

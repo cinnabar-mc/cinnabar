@@ -8,9 +8,9 @@ use super::{
     event_budget::EventBudget,
     molang::{
         Program, Queries, Rng, V_EMITTER_AGE, V_EMITTER_LIFETIME, V_EMITTER_RANDOM, V_PARTICLE_AGE,
-        V_PARTICLE_LIFETIME, V_PARTICLE_RANDOM,
+        V_PARTICLE_LIFETIME, V_PARTICLE_RANDOM, Variables,
     },
-    particle::{Particle, offset_exact},
+    particle::{Particle, ParticleVars, offset_exact},
 };
 
 mod events;
@@ -121,14 +121,6 @@ pub struct Emitter {
     pub(super) biome_tinted_key: Option<[u8; 4]>,
 }
 
-fn set_var(vars: &mut Vec<f32>, slot: u16, value: f32) {
-    let slot = slot as usize;
-    if slot >= vars.len() {
-        vars.resize(slot + 1, f32::NAN);
-    }
-    vars[slot] = value;
-}
-
 pub(super) fn transform(basis: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| basis[0][i] * v[0] + basis[1][i] * v[1] + basis[2][i] * v[2])
 }
@@ -150,7 +142,7 @@ impl Emitter {
         let mut vars = vec![f32::NAN; def.interner.len()];
         for (name, value) in &request.variables {
             if let Some(slot) = def.interner.get(name) {
-                set_var(&mut vars, slot, *value);
+                vars.set(slot, *value);
             }
         }
         // Tile aliases override caller variables before the creation expression runs.
@@ -161,14 +153,14 @@ impl Emitter {
             for names in TILE_VARIABLE_NAMES {
                 for (name, value) in names.into_iter().zip(uv) {
                     if let Some(slot) = def.interner.get(name) {
-                        set_var(&mut vars, slot, value);
+                        vars.set(slot, value);
                     }
                 }
             }
         }
         for index in 0..4u16 {
             let value = rng.unit();
-            set_var(&mut vars, V_EMITTER_RANDOM + index, value);
+            vars.set(V_EMITTER_RANDOM + index, value);
         }
         let mut queries = request.queries.clone();
         queries.frame_alpha = 1.0;
@@ -183,8 +175,8 @@ impl Emitter {
             ),
             Lifetime::Expression { .. } => (f32::INFINITY, 0.0),
         };
-        set_var(&mut vars, V_EMITTER_LIFETIME, active_time);
-        set_var(&mut vars, V_EMITTER_AGE, 0.0);
+        vars.set(V_EMITTER_LIFETIME, active_time);
+        vars.set(V_EMITTER_AGE, 0.0);
         if let Some(initialization) = &request.initialization {
             queries.frame_alpha = request.queries.frame_alpha;
             initialization.apply(&def.interner, &mut vars, &mut rng, &queries);
@@ -247,7 +239,7 @@ impl Emitter {
     /// Advances the emitter clock, lifetime and spawning by `dt` seconds.
     pub fn advance(&mut self, dt: f32, output: &mut Outputs, live_budget: usize) {
         self.age += dt;
-        set_var(&mut self.vars, V_EMITTER_AGE, self.age);
+        self.vars.set(V_EMITTER_AGE, self.age);
         let def = Arc::clone(&self.def);
         if let Some(per_update) = &def.emitter.per_update {
             self.eval(per_update);
@@ -328,18 +320,18 @@ impl Emitter {
         }
     }
 
-    fn eval3(&mut self, vars: &mut Vec<f32>, programs: &[Program; 3]) -> [f32; 3] {
+    fn eval3(&mut self, vars: &mut ParticleVars, programs: &[Program; 3]) -> [f32; 3] {
         std::array::from_fn(|i| programs[i].eval(vars, &mut self.rng, &self.queries))
     }
 
     fn spawn_particle(&mut self, output: &mut Outputs) {
         let def = Arc::clone(&self.def);
-        let mut vars = self.vars.clone();
+        let mut vars = ParticleVars::copy_from(&self.vars);
         for index in 0..4u16 {
             let value = self.rng.unit();
-            set_var(&mut vars, V_PARTICLE_RANDOM + index, value);
+            vars.set(V_PARTICLE_RANDOM + index, value);
         }
-        set_var(&mut vars, V_PARTICLE_AGE, 0.0);
+        vars.set(V_PARTICLE_AGE, 0.0);
         let lifetime = def
             .particle
             .max_lifetime
@@ -348,7 +340,7 @@ impl Emitter {
                 program.eval(&mut vars, &mut self.rng, &self.queries)
             })
             .max(1e-3);
-        set_var(&mut vars, V_PARTICLE_LIFETIME, lifetime);
+        vars.set(V_PARTICLE_LIFETIME, lifetime);
 
         let (offset, direction) = self.sample_shape(&mut vars);
         let offset = if def.emitter.local_position {
@@ -449,7 +441,7 @@ impl Emitter {
         self.basis = basis;
     }
 
-    fn sample_shape(&mut self, vars: &mut Vec<f32>) -> ([f32; 3], [f32; 3]) {
+    fn sample_shape(&mut self, vars: &mut ParticleVars) -> ([f32; 3], [f32; 3]) {
         let def = Arc::clone(&self.def);
         let shape = &def.emitter.shape;
         let base = self.eval3(vars, &shape.common.offset);
@@ -470,7 +462,7 @@ impl Emitter {
                 (self.sample_box(half, shape.common.surface_only), None)
             }
             Shape::EntityAabb => {
-                let dimension = |vars: &Vec<f32>, name: &str, default: f32| {
+                let dimension = |vars: &[f32], name: &str, default: f32| {
                     def.interner
                         .get(name)
                         .and_then(|slot| vars.get(slot as usize).copied())

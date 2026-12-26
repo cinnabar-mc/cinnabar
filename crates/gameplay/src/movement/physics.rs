@@ -264,6 +264,7 @@ pub(in crate::movement) struct RiptideRequest {
 #[derive(Debug, Clone)]
 struct RetainedTicks {
     history: PredictionHistory,
+    retired: lifecycle::RetiredWorlds,
     last_world_identity: Option<WorldCollisionIdentity>,
     sample_history: VecDeque<PhysicsMovementSample>,
     controller_history: VecDeque<ControllerFrame>,
@@ -394,6 +395,7 @@ impl Default for LocalPhysicsController {
             retained: RetainedTicks {
                 history: PredictionHistory::new(LOCAL_PHYSICS_HISTORY_CAPACITY)
                     .expect("local physics history capacity is non-zero"),
+                retired: Default::default(),
                 last_world_identity: None,
                 sample_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),
                 controller_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),

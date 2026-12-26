@@ -9,7 +9,7 @@ pub mod rules;
 pub use block::{
     ALLOW_BLOCK_IDENTIFIER, BlockFact, BlockFacts, BlockStateIdentity, DENY_BLOCK_IDENTIFIER,
 };
-mod placement;
+pub(crate) mod placement;
 pub use placement::{BLOCK_PLACEMENT_SOURCE_PATH, PlacementRule, SupportKind, placement_catalog};
 pub mod shape;
 mod vessel;
@@ -20,8 +20,8 @@ mod properties;
 mod properties_generated;
 mod property_domains_generated;
 
-pub(crate) use properties::decode;
 pub use properties::{PropertyDomain, StateValue, block_property_domain};
+pub(crate) use properties::{decode, decode_fields};
 pub use properties_generated::BlockProperty;
 
 mod block_aux;

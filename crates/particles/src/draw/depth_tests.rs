@@ -1,4 +1,4 @@
-//! Particles are ordered by where they are drawn, not by their 32-bit centres.
+//! Blending uses exact depth. Cutouts and additive particles retain emission order.
 
 use super::ParticleView;
 use crate::{EmptyWorld, ParticleSystem, SpawnRequest, event_tests::document};
@@ -8,7 +8,7 @@ use serde_json::json;
 const DEPTH: f32 = -150_000.0;
 
 #[test]
-fn particles_sharing_a_rounded_depth_are_sorted_by_their_exact_one() {
+fn only_blended_particles_sort_by_subpixel_depth() {
     let view = ParticleView {
         position: [0.0, 0.0, f64::from(DEPTH) + 4.0],
         right: [1.0, 0.0, 0.0],
@@ -39,9 +39,47 @@ fn particles_sharing_a_rounded_depth_are_sorted_by_their_exact_one() {
                 .collect();
             assert_eq!(
                 drawn,
-                [(DEPTH, -0.003), (DEPTH, 0.003)],
+                if material == "particles_blend" {
+                    [(DEPTH, -0.003), (DEPTH, 0.003)]
+                } else {
+                    remainders.map(|r| (DEPTH, r))
+                },
                 "{material}, spawned in the order {remainders:?}"
             );
         }
+    }
+}
+
+#[test]
+fn only_alpha_blending_needs_view_depth_order() {
+    use super::tests::{EFFECT, view};
+    for material in ["particles_blend", "particles_add", "particles_alpha"] {
+        let mut system = ParticleSystem::default();
+        assert!(system.register_effect(EFFECT.replace("particles_alpha", material).as_bytes()));
+        for position in [[3.0, 0.0, -4.0], [0.0, 0.0, -4.5]] {
+            system.spawn(&SpawnRequest {
+                effect: "minecraft:quad".into(),
+                position,
+                ..SpawnRequest::default()
+            });
+        }
+        system.tick(0.02, &EmptyWorld);
+        let lists = system.build_draw(&view(), &EmptyWorld);
+        let depths = lists
+            .blend
+            .iter()
+            .chain(&lists.add)
+            .chain(&lists.opaque)
+            .map(|particle| particle.center_light[2])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            depths,
+            if material == "particles_blend" {
+                [-4.5, -4.0]
+            } else {
+                [-4.0, -4.5]
+            },
+            "{material}"
+        );
     }
 }

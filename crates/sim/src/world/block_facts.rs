@@ -106,6 +106,23 @@ pub struct BlockPhysicsSample {
     pub identity: WorldCollisionIdentity,
 }
 
+/// The two wire layers fit inline. Edited and synthetic worlds can supply more.
+pub enum PhysicsLayers {
+    Single(BlockPhysicsFacts),
+    Pair([BlockPhysicsFacts; 2]),
+    Owned(Box<[BlockPhysicsFacts]>),
+}
+
+impl AsRef<[BlockPhysicsFacts]> for PhysicsLayers {
+    fn as_ref(&self) -> &[BlockPhysicsFacts] {
+        match self {
+            Self::Single(layer) => std::slice::from_ref(layer),
+            Self::Pair(layers) => layers,
+            Self::Owned(layers) => layers,
+        }
+    }
+}
+
 impl BlockPhysicsSample {
     #[must_use]
     pub fn primary(&self) -> &BlockPhysicsFacts {

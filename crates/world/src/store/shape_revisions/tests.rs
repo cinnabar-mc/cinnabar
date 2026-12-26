@@ -170,9 +170,16 @@ fn inline_actor_replacement_retires_snapshot_and_pick_revision() {
         1
     );
     let revision = store.collision_revision(key.chunk());
+    let content = store.content_revision();
+    let entities = Arc::clone(&store.chunk(key.chunk()).unwrap().block_entities);
     store
         .commit_level_chunk(key.chunk(), inline_actor(&actor("PistonArm", 1)))
         .unwrap();
+    assert_eq!(content, store.content_revision());
+    assert!(Arc::ptr_eq(
+        &entities,
+        &store.chunk(key.chunk()).unwrap().block_entities
+    ));
     assert_eq!(revision, store.collision_revision(key.chunk()));
     assert!(Arc::ptr_eq(&current, &store.collision_snapshot()));
 }

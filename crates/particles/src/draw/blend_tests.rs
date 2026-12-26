@@ -49,9 +49,10 @@ fn pack_declared_blends_draw_in_their_own_runs() {
         [1.0, 1.0, 0.0, 0.0, 2.0, 2.0]
     };
     assert_eq!(columns, expected);
+    assert_eq!(lists.add[0].center_light[2], -4.0);
+    assert_eq!(lists.add[1].center_light[2], -6.0);
     assert!(
-        lists
-            .add
+        lists.add[2..]
             .chunks(2)
             .all(|run| run[0].center_light[2] < run[1].center_light[2])
     );

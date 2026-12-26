@@ -264,8 +264,8 @@ pub use registry::{
     read_registry_for_protocol, registry_header_protocol,
 };
 pub use runtime::{
-    BlockOverlay, MaterialOverride, NetworkIdMode, ResolvedBlock, ResolvedFace, RuntimeAssets,
-    SequentialIdRemap, ServerDefinedBlock, VanillaFallback, server_defined_blocks,
+    BlockOverlay, MaterialOverride, NetworkHashIndex, NetworkIdMode, ResolvedBlock, ResolvedFace,
+    RuntimeAssets, SequentialIdRemap, ServerDefinedBlock, VanillaFallback, server_defined_blocks,
     server_defined_blocks_for_registry,
 };
 pub use skin_geometry::{
