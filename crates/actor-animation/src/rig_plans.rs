@@ -73,6 +73,7 @@ pub(super) struct RigPlan {
     pub(super) names: Box<[Box<str>]>,
     pub(super) rest: Box<[BoneTransform]>,
     pub(super) channels: Arc<pose::ChannelBindings>,
+    pub(super) bounds: Option<assets::SkinGeometryBounds>,
     pub(super) skeletons: Box<[(u32, Option<Arc<render::LayerSkeleton>>)]>,
     pub(super) rest_pivots: Arc<rest_pivots::RestPivots>,
     pub(super) attachments: Arc<render_model::ActorAttachmentBindings>,
@@ -278,6 +279,29 @@ impl VariableLayout {
     }
 }
 
+/// Covers inactive controller branches as well as every selectable body skeleton.
+fn geometry_bounds(
+    assets: &RuntimeEntityAssets,
+    binding: usize,
+    skeletons: &[(u32, Option<Arc<render::LayerSkeleton>>)],
+) -> Option<assets::SkinGeometryBounds> {
+    let rig = assets.rig_bindings().get(binding)?;
+    let first = rig.first_geometry as usize;
+    let choices = assets
+        .rig_geometries()
+        .get(first..first + usize::from(rig.geometry_count))?;
+    let (base, others) = choices.split_first()?;
+    let bounds = assets.geometry_visible_bounds(base.geometry as usize)?;
+    others
+        .iter()
+        .map(|choice| choice.geometry)
+        .chain(skeletons.iter().map(|(geometry, _)| *geometry))
+        .filter(|&geometry| geometry != base.geometry)
+        .try_fold(bounds, |bounds, geometry| {
+            Some(bounds.union(assets.geometry_visible_bounds(geometry as usize)?))
+        })
+}
+
 impl RigPlan {
     /// Resolves only authored skeleton, initial topology and static presentation dependencies.
     fn new(
@@ -341,6 +365,7 @@ impl RigPlan {
                 (&bones, &names),
                 &skeletons,
             )),
+            bounds: geometry_bounds(assets, binding, &skeletons),
             skeletons,
             bones: bones.into(),
             composition,
@@ -366,6 +391,7 @@ impl RigPlan {
             names,
             rest,
             channels,
+            bounds: _,
             skeletons,
             rest_pivots,
             attachments,

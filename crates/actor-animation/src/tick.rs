@@ -567,18 +567,11 @@ pub(super) fn evaluate_state(
         variables.capture_writes();
     }
     let held_item_scale = scale::evaluate_held_item(&evaluator, rig, &mut variables, budget)?;
+    let static_draw = budget.static_draw.take(); // Pre-animation was checked at binding time.
     if let Some(script) = rig.pre_animation {
-        let static_draw = budget.static_draw.take().map(|cacheable| {
-            cacheable
-                && super::attachable::static_draw::expression_is_static(
-                    assets,
-                    script as usize,
-                    true,
-                )
-        });
         evaluator.run(script as usize, &mut variables, 0.0, budget)?;
-        budget.static_draw = static_draw;
     }
+    budget.static_draw = static_draw.map(attachable::static_draw::Proof::prepared);
     if state.complete_spear_variables {
         engine
             .spear

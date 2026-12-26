@@ -30,19 +30,19 @@ impl PreparationWork {
     }
 }
 
-/// Attachments of one remote player that its authored box does not hold.
+/// Attachments of one remote actor that its authored box does not hold.
 pub(super) struct Attachments<'a> {
     pub input: &'a ActorFrameInput,
     pub equipment: Option<&'a mut EquipmentRuntime>,
-    /// The player's resolved equipment, measured in this mode's grip.
+    /// The actor's resolved equipment, measured in this mode's grip.
     pub worn: &'a mut ActorEquipmentInput,
     pub cape_reach: f32,
     pub java_mode: bool,
 }
 
 impl Attachments<'_> {
-    /// How far anything the player wears or holds can draw from the bone carrying it, in unscaled
-    /// blocks. Infinite when that is unknown or something leaves the player, such as a cast line.
+    /// How far anything the actor wears or holds can draw from the bone carrying it, in unscaled
+    /// blocks. Infinite when that is unknown or something leaves the actor, such as a cast line.
     pub(super) fn reach(
         self,
         stream: &WorldStream,
@@ -55,15 +55,10 @@ impl Attachments<'_> {
             .into_iter()
             .chain(&worn.armor)
             .any(Option::is_some);
-        let is_player = matches!(actor.kind, protocol::ActorKind::Player { .. });
         let emoting = self.input.remote_emotes.iter().any(|emote| {
             emote.runtime_id == runtime_id && emote.spawn_revision == actor.spawn_revision
         });
-        if (equipped && !is_player)
-            || emoting
-            || actor.is_on_fire()
-            || stream.authority().has_fishing_hook(actor.unique_id)
-        {
+        if emoting || stream.authority().has_fishing_hook(actor.unique_id) {
             return f32::INFINITY;
         }
         let hats = self
@@ -80,13 +75,54 @@ impl Attachments<'_> {
                 |p| matches!(&p.skin, protocol::PlayerSkin::Standard(skin) if skin.cape.is_some()),
             );
         let cape = if has_cape { self.cape_reach } else { 0.0 };
-        worn.java = self.java_mode.then(Default::default);
+        worn.java = (self.java_mode && matches!(actor.kind, protocol::ActorKind::Player { .. }))
+            .then(Default::default);
         let equipment = self
             .equipment
             .filter(|_| equipped)
             .map_or(0.0, |equipment| equipment.reach(worn, rig));
         hats.max(cape).max(equipment)
     }
+}
+
+/// Avoids resolving bare mobs' equipment outside the frustum.
+pub(super) fn mob_has_equipment(stream: &WorldStream, runtime_id: u64) -> bool {
+    use protocol::ActorHandedness::{Left, Right};
+    let world = stream.authority();
+    world.actor_armor(runtime_id).is_some()
+        || [Right, Left]
+            .into_iter()
+            .any(|hand| world.actor_equipment_in_hand(runtime_id, hand).is_some())
+}
+
+/// Only measured equipment can extend a mob's frustum bounds beyond its body.
+pub(super) fn mob_equipment_in_view(
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
+    partial_tick: f32,
+    view: render_model::ActorCullView,
+    reach: f32,
+    envelopes: &mut BoneEnvelopes,
+) -> bool {
+    if !reach.is_finite() || reach <= 0.0 {
+        return false;
+    }
+    let Some(feet) = actor.interpolated_position(partial_tick.clamp(0.0, 1.0)) else {
+        return true;
+    };
+    let (farthest, bone_scale) = envelopes.of(rig);
+    let radius = farthest + reach * bone_scale;
+    let bounds = assets::SkinGeometryBounds {
+        center: [0.0; 3],
+        half_extents: [radius; 3],
+    };
+    let axis = rig.axis_scale.iter().fold(1.0_f32, |a, s| a.max(s.abs()));
+    render_model::actor_bounds_are_visible(
+        feet.into_inner(),
+        rig.scale * actor.render_scale() * axis,
+        bounds,
+        Some(view),
+    )
 }
 
 /// Encloses the rotated body, everything within `reach` of its bones, and its shadow. Unknown
@@ -107,14 +143,11 @@ pub(super) fn body_and_shadow_bounds(
             .geometry_source()
             .and_then(|(assets, geometry)| assets.geometry_visible_bounds(geometry)),
     };
-    // Extra controller geometry has no combined bound here.
     if authored.is_none()
-        || !reach.is_finite()
         || !rig.scale.is_finite()
         || rig.scale <= 0.0
         || low.iter().chain(&high).any(|v| !v.is_finite())
         || rig.axis_scale.iter().any(|s| !s.is_finite())
-        || rig.render.len() > 1
     {
         return ([f32::NAN; 3], [f32::NAN; 3]);
     }
@@ -126,6 +159,9 @@ pub(super) fn body_and_shadow_bounds(
     }) else {
         return ([f32::NAN; 3], [f32::NAN; 3]);
     };
+    if rig.render.len() > 1 && matches!(actor.kind, protocol::ActorKind::Player { .. }) {
+        return ([f32::NAN; 3], [f32::NAN; 3]);
+    }
     // A sphere about the feet contains the authored box under yaw and death tilt.
     let extent: [f32; 3] =
         std::array::from_fn(|a| (low[a] - feet[a]).abs().max((high[a] - feet[a]).abs()));
@@ -136,7 +172,7 @@ pub(super) fn body_and_shadow_bounds(
         let scale = assets::SkinGeometryBounds::culling_scale(
             rig.scale * actor.render_scale() * largest_axis,
         );
-        // Every attachment starts at a bone, so this holds however the player is posed.
+        // Every attachment starts at a bone, so this holds however the actor is posed.
         radius = radius.max(farthest_bone * scale) + reach * bone_scale * scale;
     }
     let low = feet.map(|v| v - radius);
@@ -228,6 +264,12 @@ fn bone_envelope(rig: &actor_animation::ActorRigSnapshot<'_>) -> (f32, f32) {
     rig.previous
         .iter()
         .chain(rig.current)
+        .chain(
+            rig.render
+                .iter()
+                .filter(|layer| layer.geometry.is_some())
+                .flat_map(|layer| layer.previous_pose.iter().chain(layer.pose.iter())),
+        )
         .fold((0.0, 1.0), |(farthest, largest), bone| {
             let [x, y, z, uniform] = bone.translation_scale;
             let axis = bone.axis_scale.iter().fold(0.0_f32, |a, s| a.max(s.abs()));

@@ -1,4 +1,4 @@
-//! Terrain hides equipped players only when it covers everything they could draw.
+//! Terrain hides equipped actors only when it covers everything they could draw.
 use super::*;
 
 #[path = "ffa_crowd_tests.rs"]
@@ -29,6 +29,12 @@ fn world(skin: protocol::PlayerSkin) -> (WorldStream, ActorArtworkPages) {
 fn world_at(skin: protocol::PlayerSkin, feet: [f32; 3]) -> (WorldStream, ActorArtworkPages) {
     let (assets, artwork) = catalog(None, true, "Geometry.default");
     let mut stream = player_world(&assets, 0, |_| skin.clone(), feet);
+    seed_equipment(&mut stream);
+    (stream, artwork)
+}
+
+/// Shares the same item facts between player and mob equipment.
+fn seed_equipment(stream: &mut WorldStream) {
     let mut entries: Vec<_> = protocol::vanilla_item_registry()
         .iter()
         .filter(|entry| [SWORD, CHESTPLATE, ELYTRA].contains(&entry.identifier.as_ref()))
@@ -48,7 +54,6 @@ fn world_at(skin: protocol::PlayerSkin, feet: [f32; 3]) -> (WorldStream, ActorAr
     assert!(stream.seed_item_registry(protocol::ItemRegistryEvent {
         entries: entries.into(),
     }));
-    (stream, artwork)
 }
 
 /// A single `identifier` stack as the server sends it.
@@ -413,15 +418,11 @@ fn see_through_pack_armor_keeps_its_player_drawn_behind_any_wall() {
     }
 }
 
-/// Flames extend past the body's measured box.
-#[test]
-fn a_burning_player_stays_drawn_behind_any_wall() {
-    let (mut stream, artwork) = world(skin(1, false));
-    let mut caches = Caches::default();
-    assert!(!drawn(&mut caches, &stream, &artwork, wide_wall));
+/// Sets the fixture actor's replicated fire flag.
+fn ignite(stream: &mut WorldStream) {
     stream
         .submit(
-            3,
+            stream.committed_sequence() + 1,
             WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
                 dimension: 0,
                 runtime_id: 1,
@@ -436,6 +437,15 @@ fn a_burning_player_stays_drawn_behind_any_wall() {
             })),
         )
         .unwrap();
+}
+
+/// Flames extend past the body's measured box.
+#[test]
+fn a_burning_player_stays_drawn_behind_any_wall() {
+    let (mut stream, artwork) = world(skin(1, false));
+    let mut caches = Caches::default();
+    assert!(!drawn(&mut caches, &stream, &artwork, wide_wall));
+    ignite(&mut stream);
     assert!(drawn(&mut caches, &stream, &artwork, wide_wall));
 }
 
@@ -482,6 +492,149 @@ fn a_player_with_a_cast_line_stays_drawn_behind_any_wall() {
             drawn(&mut Caches::default(), &stream, &artwork, wide_wall),
             cast
         );
+    }
+}
+
+/// Gives the production sampler a frame-dependent layer and a replicated baby flag.
+fn mob(choice: &str, baby: bool, feet: [f32; 3]) -> (WorldStream, ActorArtworkPages) {
+    let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, choice);
+    let mut stream = entity_world(&assets, feet);
+    stream
+        .submit(
+            2,
+            WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 1,
+                metadata: Arc::from([protocol::ActorMetadata {
+                    key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                    value: protocol::ActorMetadataValue::Flags(
+                        u64::from(baby) << protocol_ids::ActorFlag::Baby.wire_value(),
+                    ),
+                }]),
+                properties: Arc::from([]),
+                tick: 0,
+            })),
+        )
+        .unwrap();
+    stream.advance_actor_interpolation_frame(3);
+    (stream, artwork)
+}
+
+/// An opaque slab saves all pose work. A partial wall must produce the unobstructed draw.
+fn check_mob(caches: &mut Caches, stream: &WorldStream, artwork: &ActorArtworkPages) {
+    caches.wall = Some(wide_wall);
+    let hidden = caches.sample(stream, artwork, 0.5).0;
+    assert_eq!(hidden.occlusion.hidden_by_occlusion, 1);
+    assert!(hidden.remotes.is_empty());
+    assert_eq!(caches.poses.presentation_builds(), 0);
+    let frame = hidden.render_frame.unwrap();
+    assert_eq!(frame.body_sample_count(), 0);
+    assert_eq!(
+        frame.remaining_ops(),
+        actor_animation::MAX_MOLANG_OPS_PER_RENDER_FRAME
+    );
+
+    let mut draw = |wall| {
+        caches.wall = wall;
+        let mut sampled = caches.sample(stream, artwork, 0.5).0;
+        let mut batch =
+            select_actor_presentations(sampled.local_runtime_id, false, None, sampled.remotes);
+        crate::presentation::entity_layers::apply_render_layers_cached(
+            &mut batch,
+            |id| sampled.render_frame.as_mut().unwrap().layers_with_skin(id),
+            artwork,
+            &mut crate::presentation::entity_layers::LayerPoseCache::default(),
+        );
+        assert_eq!(batch.submissions.len(), 1);
+        assert_eq!(batch.submissions[0].route, ActorRigRoute::Compiled);
+        assert_eq!(sampled.render_frame.unwrap().body_sample_count(), 1);
+        batch.submissions
+    };
+    assert_eq!(draw(Some(narrow_wall)), draw(None));
+}
+
+#[test]
+fn terrain_must_cover_both_adult_and_baby_models_before_pose_sampling() {
+    let choice = "query.is_baby ? Geometry.wide : Geometry.default";
+    for baby in [false, true] {
+        let (stream, artwork) = mob(choice, baby, [0.0, 0.0, -30.0]);
+        let world = stream.authority();
+        let rig = world.actor_rig(1).unwrap();
+        let (assets, base) = rig.geometry_source().unwrap();
+        let selected = rig.render[0]
+            .geometry
+            .map_or(base, |geometry| geometry as usize);
+        assert_eq!(
+            assets.geometries()[selected].identifier.as_ref() == "geometry.wide",
+            baby
+        );
+        assert!(world.actor_render_frame(0.5).may_replace_body_geometry(1));
+        check_mob(&mut Caches::default(), &stream, &artwork);
+    }
+}
+
+#[test]
+fn held_and_worn_mob_items_are_culled_only_with_their_full_reach() {
+    for armor in [false, true] {
+        let (mut stream, artwork) = mob("Geometry.default", false, FEET);
+        seed_equipment(&mut stream);
+        let definition = if armor {
+            wear(&mut stream, CHESTPLATE);
+            Some(attachable(CHESTPLATE, "body", 64))
+        } else {
+            hold_sword(&mut stream);
+            None
+        };
+        let mut caches = Caches {
+            equipment: Some(equipment(definition)),
+            ..Default::default()
+        };
+        check_mob(&mut caches, &stream, &artwork);
+    }
+}
+
+#[test]
+fn armor_alone_can_reach_the_frustum_even_when_the_mob_is_burning() {
+    let (mut stream, artwork) = mob("Geometry.default", false, [8.0, 0.0, -5.0]);
+    seed_equipment(&mut stream);
+    let mut caches = Caches {
+        equipment: Some(equipment(Some(attachable(CHESTPLATE, "body", 64)))),
+        ..Default::default()
+    };
+    assert!(caches.sample(&stream, &artwork, 0.5).0.remotes.is_empty());
+    wear(&mut stream, CHESTPLATE);
+    assert_eq!(caches.sample(&stream, &artwork, 0.5).0.remotes.len(), 1);
+    ignite(&mut stream);
+    assert_eq!(caches.sample(&stream, &artwork, 0.5).0.remotes.len(), 1);
+}
+
+#[test]
+fn fire_and_unbounded_items_bypass_only_terrain_occlusion() {
+    for burning in [false, true] {
+        for (feet, visible) in [(FEET, true), ([0.0, 0.0, 30.0], false)] {
+            let (mut stream, artwork) = mob("Geometry.default", false, feet);
+            seed_equipment(&mut stream);
+            hold_sword(&mut stream);
+            let equipment = if burning {
+                ignite(&mut stream);
+                equipment(None)
+            } else {
+                pack_equipment(attachable(SWORD, "rightitem", 8))
+            };
+            let mut caches = Caches {
+                equipment: Some(equipment),
+                wall: Some(wide_wall),
+                ..Default::default()
+            };
+            let sampled = caches.sample(&stream, &artwork, 0.5).0;
+            assert_eq!(sampled.occlusion.candidates, 1);
+            assert_eq!(sampled.occlusion.hidden_by_occlusion, 0);
+            assert_eq!(sampled.remotes.len(), usize::from(visible));
+            if !visible {
+                assert_eq!(caches.poses.presentation_builds(), 0);
+                assert_eq!(sampled.render_frame.unwrap().body_sample_count(), 0);
+            }
+        }
     }
 }
 

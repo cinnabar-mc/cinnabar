@@ -210,20 +210,28 @@ impl<'a> ActorRenderFrame<'a> {
         self.samples_rig_scale(runtime_id) || self.may_use_occlusion_bypass_material(runtime_id)
     }
 
-    /// Whether any controller branch can replace the base mesh, including frame selections.
-    /// Unknown rigs fail open. The cached skeleton keys include inactive geometry choices,
-    /// so this check neither evaluates expressions nor consumes the frame's work budget.
-    pub fn may_replace_body_geometry(&self, runtime_id: u64) -> bool {
-        let Some(actor) = self.actors.animated_actor(runtime_id) else {
-            return true;
-        };
-        let Some(state) = self
-            .store
+    /// Looks up the current lifetime without sampling any of its controllers.
+    fn body_state(&self, runtime_id: u64) -> Option<&ActorRigState> {
+        let actor = self.actors.animated_actor(runtime_id)?;
+        self.store
             .runtime_to_lifetime
             .get(&runtime_id)
             .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
             .and_then(|lifetime| self.store.rigs.get(lifetime))
-        else {
+    }
+
+    /// Returns the authored union of all body choices, including inactive controller branches.
+    pub fn body_geometry_bounds(&self, runtime_id: u64) -> Option<assets::SkinGeometryBounds> {
+        self.body_state(runtime_id)
+            .filter(|state| state.initialized)?
+            .layer_models
+            .bounds
+    }
+
+    /// Whether any controller branch can replace the base mesh, including frame selections.
+    /// Unknown rigs fail open without spending the frame's work budget.
+    pub fn may_replace_body_geometry(&self, runtime_id: u64) -> bool {
+        let Some(state) = self.body_state(runtime_id) else {
             return true;
         };
         let assets = if state.pack {
@@ -399,6 +407,12 @@ impl<'a> ActorRenderFrame<'a> {
     /// head stays with it. Absent unless the actor's renderer reads them.
     pub fn head_rotation(&mut self, runtime_id: u64) -> Option<HeadRotation> {
         self.cached_layers(runtime_id)?.head_rotation
+    }
+
+    /// Counts body samples requested this frame, including those that reused a pose.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn body_sample_count(&self) -> usize {
+        self.sampled_layers.len()
     }
 
     /// Expression budget left for this frame's remaining samples.

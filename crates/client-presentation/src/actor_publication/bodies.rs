@@ -55,8 +55,8 @@ pub(super) struct BodyScratch {
     remote_skin_layers: RemoteSkinLayers,
     remote_equipment: RemoteEquipment,
     envelopes: occlusion::BoneEnvelopes,
-    /// Players of one shared pose sample.
-    player_ids: Vec<u64>,
+    /// Remote bodies of one ordered pose sample.
+    sample_ids: Vec<u64>,
 }
 
 impl BodyScratch {
@@ -153,7 +153,7 @@ pub(super) fn sample<'a>(
     remote_equipment.begin_frame(stream);
     let BodyScratch {
         envelopes,
-        player_ids,
+        sample_ids,
         ..
     } = scratch;
     envelopes.begin_frame();
@@ -220,28 +220,32 @@ pub(super) fn sample<'a>(
                     ) {
                         continue;
                     }
+                    let remote_emote = input.remote_emotes.iter().find(|emote| {
+                        emote.runtime_id == rig.actor.runtime_id
+                            && emote.spawn_revision == actor.spawn_revision
+                    });
                     let batch_body = !coverage
                         && rig.actor.runtime_id != local_runtime_id
                         && !java_mode
                         && matches!(actor.kind, protocol::ActorKind::Player { .. })
-                        && !input.remote_emotes.iter().any(|emote| {
-                            emote.runtime_id == rig.actor.runtime_id
-                                && emote.spawn_revision == actor.spawn_revision
-                        })
+                        && remote_emote.is_none()
                         && render_frame.as_ref().is_some_and(|frame| {
                             !frame.samples_during_admission(rig.actor.runtime_id)
                         });
-                    // Queued players must spend the frame budget before a farther actor can. Other
-                    // actors leave it alone, so the queue keeps growing past them.
+                    // Scale and depth overrides may sample during culling. Geometry selection
+                    // waits until after culling and can join the ordered batch.
                     if !batch_body
                         && !pending.is_empty()
                         && (coverage
                             || matches!(actor.kind, protocol::ActorKind::Player { .. })
-                            || parallel::may_spend_budget(&rig, render_frame.as_ref()))
+                            || render_frame.as_ref().is_some_and(|frame| {
+                                frame.samples_during_admission(rig.actor.runtime_id)
+                            })
+                            || remote_emote.is_some())
                     {
                         parallel::publish(
                             &mut pending,
-                            player_ids,
+                            sample_ids,
                             render_frame.as_mut(),
                             cull_view,
                             combat_visuals,
@@ -277,29 +281,55 @@ pub(super) fn sample<'a>(
                     let occluded = std::cell::Cell::new(false);
                     occlusion_work.candidates +=
                         u32::from(rig.actor.runtime_id != local_runtime_id);
+                    let mut reach = || {
+                        occlusion::Attachments {
+                            input,
+                            equipment: equipment.as_deref_mut(),
+                            worn: remote_equipment.resolve(stream, actor.runtime_id),
+                            cape_reach,
+                            java_mode,
+                        }
+                        .reach(stream, &rig, actor)
+                    };
+                    let measured = (cull_view.is_some()
+                        && matches!(actor.kind, protocol::ActorKind::Entity { .. })
+                        && occlusion::mob_has_equipment(stream, actor.runtime_id))
+                    .then(&mut reach);
+                    let equipment_in_view = measured.zip(cull_view).is_some_and(|(reach, view)| {
+                        occlusion::mob_equipment_in_view(
+                            &rig,
+                            actor,
+                            partial_tick,
+                            view,
+                            reach,
+                            envelopes,
+                        )
+                    });
                     let visible = rig.actor.runtime_id == local_runtime_id
-                        || crate::presentation::actors::rig_may_be_visible(
+                        || crate::presentation::actors::rig_with_equipment_may_be_visible(
                             &rig,
                             actor,
                             partial_tick,
                             cull_view,
                             render_frame.as_mut(),
+                            equipment_in_view,
                             |low, high| {
                                 cull_view.is_some_and(|view| {
-                                    let attachments = occlusion::Attachments {
-                                        input,
-                                        equipment: equipment.as_deref_mut(),
-                                        worn: remote_equipment.resolve(stream, actor.runtime_id),
-                                        cape_reach,
-                                        java_mode,
-                                    };
+                                    // Flames extend beyond the box tested against terrain.
+                                    if actor.is_on_fire() {
+                                        return false;
+                                    }
+                                    let reach = measured.unwrap_or_else(&mut reach);
+                                    if !reach.is_finite() {
+                                        return false;
+                                    }
                                     let (low, high) = occlusion::body_and_shadow_bounds(
                                         stream,
                                         &rig,
                                         partial_tick,
                                         low,
                                         high,
-                                        attachments.reach(stream, &rig, actor),
+                                        reach,
                                         envelopes,
                                     );
                                     let hidden = hides_box(stream, view, low, high);
@@ -318,7 +348,7 @@ pub(super) fn sample<'a>(
                         // Queued bodies that fail their sampled bounds return their skins.
                         parallel::publish(
                             &mut pending,
-                            player_ids,
+                            sample_ids,
                             render_frame.as_mut(),
                             cull_view,
                             combat_visuals,
@@ -337,10 +367,7 @@ pub(super) fn sample<'a>(
                     }
                     let remote_emote_pose = (rig.actor.runtime_id != local_runtime_id)
                         .then(|| {
-                            let emote = input.remote_emotes.iter().find(|emote| {
-                                emote.runtime_id == rig.actor.runtime_id
-                                    && emote.spawn_revision == actor.spawn_revision
-                            })?;
+                            let emote = remote_emote?;
                             actor_animation::sample_custom_emote(
                                 &rig,
                                 emote.emote,
@@ -443,10 +470,18 @@ pub(super) fn sample<'a>(
                     let Some(mut presentation) = presentation else {
                         continue;
                     };
-                    if batch_body {
+                    let batch_geometry = !pending.is_empty()
+                        && cull_view.is_some()
+                        && presentation.artwork.is_some()
+                        && remote_emote_pose.is_none()
+                        && crate::presentation::actors::rig_may_replace_geometry(
+                            &rig,
+                            render_frame.as_ref(),
+                        );
+                    if batch_body || batch_geometry {
                         pending.push(parallel::RemoteBody {
                             presentation,
-                            unsampled: Some((rig, actor)),
+                            unsampled: Some((rig, actor, equipment_in_view)),
                         });
                         continue;
                     }
@@ -468,6 +503,7 @@ pub(super) fn sample<'a>(
                             cull_view,
                             render_frame.as_mut(),
                         );
+                        let visible_bounds = visible_bounds || equipment_in_view;
                         if !visible_bounds && !coverage {
                             continue;
                         }
@@ -503,7 +539,7 @@ pub(super) fn sample<'a>(
                 }
                 parallel::publish(
                     &mut pending,
-                    player_ids,
+                    sample_ids,
                     render_frame.as_mut(),
                     cull_view,
                     combat_visuals,
