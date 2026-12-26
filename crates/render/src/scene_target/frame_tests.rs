@@ -27,7 +27,7 @@ fn surface_requires_both_views_and_only_render_attachment_usage() {
             None
         );
     }
-    for backend in [Backend::Gl, Backend::Noop, Backend::BrowserWebGpu] {
+    for backend in [Backend::Gl, Backend::Noop] {
         for format in [SCENE_COLOR_FORMAT, SCENE_BGRA_FORMAT] {
             assert_eq!(surface_format(backend, flags, format), None);
         }
@@ -61,6 +61,26 @@ fn surface_requires_both_views_and_only_render_attachment_usage() {
         raw,
         srgb,
         render | TextureUsages::TRANSIENT_ATTACHMENT
+    ));
+}
+
+/// Bevy already provides the sRGB view of a raw RGBA canvas.
+#[test]
+fn browser_direct_output_uses_only_the_existing_rgba_pair() {
+    let backend = wgpu::Backend::BrowserWebGpu;
+    let flags = wgpu::DownlevelFlags::all();
+    let scene = surface_format(backend, flags, SCENE_COLOR_FORMAT).unwrap();
+    assert!(pipeline_formats(backend).any(|format| format == scene));
+    assert_eq!(surface_format(backend, flags, SCENE_BGRA_FORMAT), None);
+    assert_eq!(
+        surface_format(backend, flags, TextureFormat::Rgba8Unorm),
+        None
+    );
+    assert!(output_pair(
+        scene,
+        TextureFormat::Rgba8Unorm,
+        Some(scene),
+        TextureUsages::RENDER_ATTACHMENT,
     ));
 }
 
@@ -109,19 +129,16 @@ fn metal_fallback_restores_the_drawable_before_acquisition() {
         [32, 32],
         || {},
     );
-    let mut config = world
-        .query::<&SurfaceData>()
-        .single(&world)
-        .unwrap()
-        .configuration()
-        .clone();
+    let data = world.query::<&SurfaceData>().single(&world).unwrap();
+    let mut config = data.configuration().clone();
     config.format = SCENE_BGRA_FORMAT;
     config.present_mode = wgpu::PresentMode::Immediate;
     let raw = TextureFormat::Bgra8Unorm;
-    for (initial, rebuilt, expected) in [
-        (false, false, vec![]),
-        (true, true, vec![vec![raw]]),
-        (true, false, vec![vec![raw], vec![]]),
+    for (initial, pooled, expected) in [
+        (false, None, vec![]),
+        (true, None, vec![vec![raw]]),
+        (true, Some(true), vec![vec![raw]]),
+        (true, Some(false), vec![vec![raw], vec![]]),
     ] {
         let mut applied = Vec::new();
         configure_views(
@@ -129,7 +146,16 @@ fn metal_fallback_restores_the_drawable_before_acquisition() {
             wgpu::Backend::Metal,
             wgpu::DownlevelFlags::all(),
             |config| applied.push(config.view_formats.clone()),
-            |alternate| if alternate { rebuilt } else { initial },
+            |alternate| {
+                if !alternate {
+                    return initial;
+                }
+                let frame = match pooled {
+                    Some(_) => data.surface().unwrap().get_current_texture(),
+                    None => wgpu::CurrentSurfaceTexture::Occluded,
+                };
+                keep_mailbox_view(frame, |_| pooled.unwrap())
+            },
         );
         assert_eq!(applied, expected);
     }

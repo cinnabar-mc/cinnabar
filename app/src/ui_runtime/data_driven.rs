@@ -100,6 +100,9 @@ pub(crate) fn drive_data_driven_input(
     window: Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
     mut focus: Option<ResMut<client_state::CursorFocus>>,
     driven: Option<Res<client_state::DrivenInput>>,
+    #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))] isolation: Option<
+        Res<crate::developer_control::cursor_isolation::Isolation>,
+    >,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut motion: ResMut<AccumulatedMouseMotion>,
@@ -126,8 +129,19 @@ pub(crate) fn drive_data_driven_input(
         .as_deref()
         .map(|events| {
             event_cursor
-                .read(events)
-                .filter_map(|event| FormInput::of(event, window.scale_factor()))
+                .read_with_id(events)
+                .filter_map(|(event, _id)| {
+                    #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+                    if driven.is_some()
+                        && matches!(event, WindowEvent::CursorMoved(_))
+                        && !isolation
+                            .as_ref()
+                            .is_some_and(|state| state.is_virtual_move(_id.id))
+                    {
+                        return None;
+                    }
+                    FormInput::of(event, window.scale_factor())
+                })
                 .collect()
         })
         .unwrap_or_default();

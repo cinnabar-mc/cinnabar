@@ -27,8 +27,12 @@ pub(crate) struct Isolation {
     hidden: bool,
     physical: Option<PhysicalState>,
     virtual_position: Option<Vec2>,
+    virtual_moves: std::ops::Range<usize>,
     before_move: Option<(Entity, InternalWindowState)>,
 }
+
+/// The controller and window persist across world changes.
+impl session_scope::ProcessScoped for Isolation {}
 
 impl Isolation {
     /// Creates cursor isolation for the explicitly selected developer window mode.
@@ -37,6 +41,7 @@ impl Isolation {
             hidden,
             physical: None,
             virtual_position: None,
+            virtual_moves: 0..0,
             before_move: None,
         }
     }
@@ -68,9 +73,18 @@ impl Isolation {
         self.before_move = Some((entity, internal));
     }
 
-    /// Retains logical synthetic coordinates even while Window hit testing clips them.
-    pub(super) fn set_pointer(&mut self, position: Vec2) {
+    /// The injector writes one uninterrupted batch of window events.
+    pub(super) fn record_move(&mut self, id: usize, position: Vec2) {
+        if self.virtual_moves.is_empty() {
+            self.virtual_moves.start = id;
+        }
+        self.virtual_moves.end = id + 1;
         self.virtual_position = Some(position);
+    }
+
+    /// Whether a cursor move in the ordered window stream belongs to this frame's controller.
+    pub(crate) fn is_virtual_move(&self, id: usize) -> bool {
+        self.virtual_moves.contains(&id)
     }
 }
 
@@ -83,7 +97,7 @@ pub(crate) fn position_pointer(
 ) {
     if driven {
         if let Some(isolation) = isolation {
-            isolation.set_pointer(position);
+            isolation.virtual_position = Some(position);
         }
         window
             .bypass_change_detection()
@@ -146,6 +160,7 @@ fn end(
     driven: Option<Res<DrivenInput>>,
     mut windows: Query<(Entity, &mut Window, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
+    isolation.virtual_moves = 0..0;
     let Some(physical) = isolation.physical.take() else {
         return;
     };

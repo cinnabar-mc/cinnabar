@@ -1073,6 +1073,34 @@ fn window_edge(window: Entity, state: bevy::input::ButtonState) -> WindowEvent {
     })
 }
 
+/// A native move between driven button edges must not cancel the virtual click.
+#[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+#[test]
+fn data_driven_click_keeps_the_virtual_cursor_through_native_motion() {
+    use bevy::{input::ButtonState, window::RawCursorMoved};
+    use oreui::data_driven_screen::FormHit;
+    let (mut app, window) = data_driven_app();
+    let button = target_centre(&app, FormHit::Item(9));
+    app.init_resource::<DrivenInput>();
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(button));
+    app.world_mut()
+        .write_message(window_edge(window, ButtonState::Pressed));
+    app.update();
+    app.world_mut()
+        .write_message(WindowEvent::CursorMoved(RawCursorMoved {
+            window,
+            physical_position: bevy::math::DVec2::ZERO,
+        }));
+    app.world_mut()
+        .write_message(window_edge(window, ButtonState::Released));
+    app.update();
+    let mut runtime = app.world_mut().resource_mut::<UiRuntimeResource>();
+    assert!(runtime.take_client_packet().is_some());
+}
+
 #[test]
 fn a_click_after_unfocused_cursor_moves_lands_where_the_cursor_is() {
     use bevy::{input::ButtonState, window::RawCursorMoved};

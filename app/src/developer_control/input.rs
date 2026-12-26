@@ -326,13 +326,13 @@ fn inject(
         match event {
             InputEvent::Pointer(pointer) => {
                 let position = Vec2::new(pointer.x, pointer.y);
-                if let Some(isolation) = isolation.as_deref_mut() {
-                    isolation.set_pointer(position);
-                }
-                ordered.write(WindowEvent::CursorMoved(RawCursorMoved {
+                let id = ordered.write(WindowEvent::CursorMoved(RawCursorMoved {
                     window: entity,
                     physical_position: position.as_dvec2() * f64::from(window.scale_factor()),
                 }));
+                if let Some(isolation) = isolation.as_deref_mut() {
+                    isolation.record_move(id.id, position);
+                }
             }
             InputEvent::Wheel(wheel) => {
                 ordered.write(WindowEvent::MouseWheel(MouseWheel {

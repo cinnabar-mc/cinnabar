@@ -946,6 +946,11 @@ fn mapped_frame(
         bytes.slice(..8).copy_from_slice(&first.to_le_bytes());
         bytes.slice(8..16).copy_from_slice(&last.to_le_bytes());
     }
+    slot.buffer.unmap();
+    slot.buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, Result::unwrap);
+    device.poll(wgpu::PollType::Poll).unwrap();
     slot.passes = 1;
     slot.stages[0] = RuntimeStage::GpuFrame;
     slot.graph_coverage = coverage;

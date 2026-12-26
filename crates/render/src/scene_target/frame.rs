@@ -71,7 +71,7 @@ impl SceneTarget {
     }
 }
 
-/// Keep the negotiated channel order. WebGPU cannot inspect the acquired view formats.
+/// Keep the negotiated channel order for the scene and HUD.
 fn surface_format(
     backend: wgpu::Backend,
     flags: wgpu::DownlevelFlags,
@@ -84,7 +84,12 @@ fn surface_format(
     }
     match negotiated {
         SCENE_BGRA_FORMAT if supports_bgra(backend) => Some(negotiated),
-        SCENE_COLOR_FORMAT if matches!(backend, wgpu::Backend::Vulkan | wgpu::Backend::Dx12) => {
+        SCENE_COLOR_FORMAT
+            if matches!(
+                backend,
+                wgpu::Backend::Vulkan | wgpu::Backend::Dx12 | wgpu::Backend::BrowserWebGpu
+            ) =>
+        {
             Some(negotiated)
         }
         _ => None,
@@ -98,6 +103,19 @@ fn mailbox(mode: wgpu::PresentMode, framebuffer_only: bool) -> bool {
         mode,
         wgpu::PresentMode::Immediate | wgpu::PresentMode::Mailbox
     ) && !framebuffer_only
+}
+
+#[cfg(any(test, target_os = "macos"))]
+/// An occluded window supplies no drawable to distinguish a fallback from a live pool.
+fn keep_mailbox_view(
+    frame: wgpu::CurrentSurfaceTexture,
+    pooled: impl FnOnce(&wgpu::Texture) -> bool,
+) -> bool {
+    match frame {
+        wgpu::CurrentSurfaceTexture::Success(frame)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => pooled(&frame.texture),
+        _ => true,
+    }
 }
 
 /// An alternate view also disables framebufferOnly on fallback drawables. Check the
@@ -115,15 +133,12 @@ fn has_mailbox(surface: &wgpu::Surface<'_>, mode: wgpu::PresentMode, alternate: 
         if !alternate {
             return true;
         }
-        let frame = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            _ => return false,
-        };
-        // SAFETY: The single-plane BGRA image outlives the guard and is discarded on return.
-        unsafe { frame.texture.as_hal::<wgpu::hal::api::Metal>() }.is_some_and(|texture| {
-            texture.raw_handle().usage()
-                == MTLTextureUsage::RenderTarget | MTLTextureUsage::PixelFormatView
+        keep_mailbox_view(surface.get_current_texture(), |texture| {
+            // SAFETY: The single-plane BGRA image outlives the guard and is discarded on return.
+            unsafe { texture.as_hal::<wgpu::hal::api::Metal>() }.is_some_and(|texture| {
+                texture.raw_handle().usage()
+                    == MTLTextureUsage::RenderTarget | MTLTextureUsage::PixelFormatView
+            })
         })
     }
     #[cfg(not(target_os = "macos"))]
@@ -147,7 +162,9 @@ fn configure_views(
     };
     let raw = format.remove_srgb_suffix();
     let metal = backend == wgpu::Backend::Metal;
-    if applied.color_space != wgpu::SurfaceColorSpace::Auto
+    // Browser canvases already expose the raw format. Only use the view Bevy acquired.
+    if backend == wgpu::Backend::BrowserWebGpu
+        || applied.color_space != wgpu::SurfaceColorSpace::Auto
         || applied.usage != TextureUsages::RENDER_ATTACHMENT
         || applied.view_formats.contains(&raw)
         || (metal && !live_mailbox(false))
