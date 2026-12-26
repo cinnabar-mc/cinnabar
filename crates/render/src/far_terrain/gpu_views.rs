@@ -211,7 +211,7 @@ impl FarTerrainGpu {
         eye: Vec3,
     ) {
         steady.retain(|draw| {
-            if self.resident[&draw.key].settled
+            if self.resident.get(&draw.key).is_some_and(|r| r.settled)
                 && vertex_mask_suffices(draw.key, self.applied_mask.as_deref())
             {
                 solid.push(draw.clone());

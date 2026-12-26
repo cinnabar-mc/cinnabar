@@ -751,10 +751,7 @@ mod rest_tests {
         world.init_resource::<Time>();
         world.init_resource::<SampleCountPreflight>();
         world.init_resource::<ModRenderScene>();
-        world
-            .resource_mut::<ModRenderScene>()
-            .passes
-            .push(grade(true));
+        world.resource_mut::<ModRenderScene>().passes = [grade(true)].into();
         world.run_system_once(init_gpu).unwrap();
         world.run_system_once(prepare).unwrap();
         assert!(!world.resource::<PassGpu>().pending());

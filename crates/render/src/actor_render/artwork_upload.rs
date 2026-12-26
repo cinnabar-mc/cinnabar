@@ -1,5 +1,6 @@
 //! Actor pages upload in row bands within a per-frame byte budget and bind only once complete.
 use super::*;
+use std::borrow::Cow;
 use wgpu::Origin3d;
 
 /// Bytes of page pixels written per frame; demanded pages spend it before prewarmed ones.
@@ -87,22 +88,36 @@ struct PartCursor {
 }
 
 impl PartCursor {
-    /// Borrow up to the current allocation's end. Only a split layer needs staging.
+    /// Borrow contiguous bands and batch adjacent single-layer allocations into one write.
     fn band<'a>(
         &mut self,
         pixels: &'a render_model::PagePixels,
         start: usize,
         stride: usize,
         layers: usize,
-    ) -> std::borrow::Cow<'a, [u8]> {
-        while let Some(part) = pixels.parts().get(self.index) {
+    ) -> Cow<'a, [u8]> {
+        let parts = pixels.parts();
+        while let Some(part) = parts.get(self.index) {
             let offset = start - self.start;
+            if offset == 0 && part.len() == stride && layers > 1 {
+                let rest = &parts[self.index..];
+                let count = rest
+                    .iter()
+                    .take(layers)
+                    .take_while(|p| p.len() == stride)
+                    .count();
+                if count > 1 {
+                    self.index += count;
+                    self.start += count * stride;
+                    return Cow::Owned(rest[..count].concat());
+                }
+            }
             if offset < part.len() {
                 let count = ((part.len() - offset) / stride).min(layers);
                 if count == 0 {
                     break;
                 }
-                return std::borrow::Cow::Borrowed(&part[offset..offset + count * stride]);
+                return Cow::Borrowed(&part[offset..offset + count * stride]);
             }
             self.start += part.len();
             self.index += 1;
@@ -213,7 +228,6 @@ fn retry_smaller(device: &RenderDevice, pending: PendingPage) -> Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::borrow::Cow;
 
     #[test]
     fn bands_borrow_whole_layers_and_partial_rows_up_to_the_part_boundary() {
