@@ -16,7 +16,7 @@ impl CollisionWorld for Solids {
             self.boxes
                 .iter()
                 .map(|(shape, _)| *shape)
-                .filter(|shape| shape.intersects(query.grown(0.01)))
+                .filter(|shape| shape.intersects(query))
                 .collect(),
         ))
     }
@@ -28,7 +28,7 @@ impl CollisionWorld for Solids {
         Ok(CollisionQuery::synthetic(
             self.boxes
                 .iter()
-                .filter(|(shape, _)| shape.intersects(query.grown(0.01)))
+                .filter(|(shape, _)| shape.intersects(query))
                 .map(|(shape, block)| ProvenancedCollider {
                     aabb: *shape,
                     block: Some(*block),
@@ -420,4 +420,33 @@ fn a_placement_keeps_the_body_height_until_the_next_move() {
     };
     assert!(rise(MovementMode::Swimming, 10.0));
     assert!(!rise(MovementMode::Swimming, 9.0));
+}
+
+/// Heights and speeds recorded from a retail client sinking to the bottom of a pool.
+#[test]
+fn a_move_that_rounds_onto_a_floor_lands_on_it() {
+    let floor = Aabb::new(Vec3::new(0.0, 199.0, 0.0), Vec3::new(1.0, 200.0, 1.0));
+    let world = Solids {
+        boxes: vec![(floor, [0, 199, 0])],
+        flags: BlockPhysicsFlags::default(),
+    };
+    let mut state = PlayerState::new(Vec3::new(0.5, 200.024_993_896_484_38, 0.5));
+    state.velocity.y = f64::from(-0.024_998_639_f32);
+    assert!(
+        tick(&mut state, MovementInput::default(), &world)
+            .collisions
+            .y
+    );
+    assert!(state.on_ground);
+}
+
+#[test]
+fn vanishing_speeds_decay_instead_of_stopping() {
+    let drift = 4.0e-7_f32;
+    let mut state = PlayerState::new(Vec3::new(0.5, 40.0, 0.5));
+    state.velocity = Vec3::new(f64::from(drift), f64::from(-8.144_473_3e-7_f32), 0.0);
+    let world = empty(BlockPhysicsFlags::default());
+    tick(&mut state, MovementInput::default(), &world);
+    let decay = state.velocity.x as f32 / drift;
+    assert!((0.9..0.92).contains(&decay), "{decay}");
 }

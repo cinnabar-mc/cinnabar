@@ -53,7 +53,7 @@ pub(super) fn resolve_motion(
         });
     }
     let ejection_limit = raised_ejection_limit(world, ActorMover::Player, start, ejection_limit);
-    let mut colliders = bounded_collision_boxes(world, start.swept(velocity))?;
+    let mut colliders = bounded_collision_boxes(world, sweep(start, velocity))?;
     let mut identity = colliders.identity.clone();
     let (mut normal_box, mut normal, overlapped) =
         resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
@@ -124,7 +124,7 @@ pub(super) fn resolve_boat_motion(
     ejection_limit: f32,
 ) -> Result<ResolvedMotion, WorldQueryError> {
     let ejection_limit = raised_ejection_limit(world, ActorMover::Boat, start, ejection_limit);
-    let query = start.swept(velocity);
+    let query = sweep(start, velocity);
     crate::world::validate_collision_query(query)?;
     let colliders = world.collision_boxes_for_boat(query)?;
     let (aabb, resolved, overlapped) =
@@ -183,6 +183,16 @@ fn resolved_motion(
         overlapped,
         support,
     }
+}
+
+/// The path of a move, including floors and ceilings it exactly touches.
+///
+/// Adding the velocity can round the moved box onto a surface the unrounded move passes.
+fn sweep(start: Aabb, velocity: Vec3) -> Aabb {
+    let mut path = start.swept(velocity);
+    path.min.y = f64::from((path.min.y as f32).next_down());
+    path.max.y = f64::from((path.max.y as f32).next_up());
+    path
 }
 
 /// Ejection and stepping can carry the box outside its swept path, so shapes gathered from the

@@ -225,9 +225,6 @@ impl Simulator {
             .tick
             .checked_add(1)
             .ok_or(SimulationError::TickOverflow)?;
-        if next.velocity.length_squared() < f64::from(1.0e-12_f32) {
-            next.velocity = Vec3::ZERO;
-        }
 
         // Native `_moveCollidedEntitiesHelper` stops at an actor whose
         // `canInteractWithOtherEntitiesInGame` is false, which for a player means a spectator.
@@ -291,6 +288,9 @@ impl Simulator {
                 );
             }
         }
+        // Liquid sensing reads the preceding tick's box, everything from here on the new pose's.
+        let height = next.hitbox_height(input);
+        next.reshape_collision_box(height);
         let head_in_water = if input.jumping
             && input.travel() == MovementMode::Swimming
             && let Some(attach_height) = input.liquid_attach_height
@@ -318,7 +318,7 @@ impl Simulator {
             Some(contact) => contact,
             None => scaffolding::sample_climber(
                 world,
-                next.collision_box(next.moving_height(next.hitbox_height(input))),
+                next.collision_box(height),
                 input.can_stand_on_snow,
                 &mut sampled,
             )?,
@@ -443,8 +443,6 @@ impl Simulator {
         let mut retained_velocity =
             move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
         let mut identity = sampled.identity.clone();
-        let pose_height = next.hitbox_height(input);
-        let height = next.moving_height(pose_height);
         let collision_box = next.collision_box(height);
         // The move, its auto-step and the sneak edge share one mover context.
         let view = scaffolding::ScaffoldingView::new(world, collision_box, sampled.descend_through)
@@ -474,7 +472,6 @@ impl Simulator {
         identity = identity.merge(&motion.identity)?;
         next.position = motion.position;
         next.retain_collision_box(motion.aabb, height);
-        next.reshape_collision_box(pose_height);
         // Ground comes only from a vertical collision under a downward request,
         // so a step taken while rising leaves the ground; a free move keeps it
         // only for an exactly zero vertical request.
@@ -572,12 +569,7 @@ impl Simulator {
             let gravity = if sampled.movement.in_water {
                 0.005
             } else if !vertical.has_gravity
-                && environment::blocks_above_and_below(
-                    world,
-                    next.position,
-                    pose_height,
-                    &mut identity,
-                )?
+                && environment::blocks_above_and_below(world, next.position, height, &mut identity)?
             {
                 0.0
             } else {
