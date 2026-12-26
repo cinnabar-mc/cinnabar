@@ -262,7 +262,7 @@ pub(super) fn linear_to_srgb(value: f32) -> f32 {
     }
 }
 
-type CasterViews<'w, 's> = Query<
+pub(super) type CasterViews<'w, 's> = Query<
     'w,
     's,
     (
@@ -307,15 +307,21 @@ pub(crate) fn prepare_shadow_buffers(
     mut visible: bevy::prelude::Local<Vec<EntityShadow>>,
 ) {
     let shadows = &scene.0.shadows;
-    gpu.views.retain(|entity, _| {
-        if !shadows.is_empty() && views.contains(*entity) {
-            return true;
+    gpu.views.retain(|entity, batch| {
+        let live = views.contains(*entity);
+        if !live || shadows.is_empty() {
+            // Keep the live camera's capacity so resuming needs no allocation.
+            batch.uploaded.clear();
+            batch.rect = None;
+            if let Ok(mut state) = states.get_mut(*entity) {
+                state.bind_group = None;
+            }
         }
-        if let Ok(mut state) = states.get_mut(*entity) {
-            state.bind_group = None;
-        }
-        false
+        live
     });
+    if shadows.is_empty() && gpu.params_value.is_some() {
+        return;
+    }
     for (entity, view, jitter, resolution) in &views {
         let rect = visible_shadows(
             shadow_projection(view, jitter, resolution),

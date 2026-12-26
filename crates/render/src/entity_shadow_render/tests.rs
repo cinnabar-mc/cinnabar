@@ -120,10 +120,34 @@ fn the_instance_buffer_grows_to_fit_and_an_empty_frame_draws_nothing() {
     assert_eq!(batch.instances.size(), 128 * INSTANCE_BYTES);
     publish(&mut world, &[]);
     world.run_system_once(prepare_shadow_buffers).unwrap();
-    assert!(world.resource::<EntityShadowGpu>().views.is_empty());
+    assert!(!world.run_system_once(shadows_uploaded).unwrap());
 }
 
-/// An idle camera must release the bind group that owns its retired caster buffer.
+/// A live camera can resume after an empty frame even if no more storage is available.
+#[test]
+fn returning_shadows_reuse_the_camera_buffer_under_memory_pressure() {
+    let mut world = noop_world();
+    publish(&mut world, &[caster(0.0)]);
+    world.run_system_once(prepare_shadow_buffers).unwrap();
+    let (&view, batch) = world
+        .resource::<EntityShadowGpu>()
+        .views
+        .iter()
+        .next()
+        .unwrap();
+    let buffer = batch.instances.id();
+    publish(&mut world, &[]);
+    world.run_system_once(prepare_shadow_buffers).unwrap();
+    let _failure = crate::gpu_allocation::inject(|label, _| label == "entity shadow casters");
+    publish(&mut world, &[caster(1.0)]);
+    world.run_system_once(prepare_shadow_buffers).unwrap();
+    assert!(world.run_system_once(shadows_uploaded).unwrap());
+    let batch = &world.resource::<EntityShadowGpu>().views[&view];
+    assert_eq!(batch.instances.id(), buffer);
+    assert_eq!(batch.uploaded, [caster(1.0)]);
+}
+
+/// An idle camera must release its depth and caster bindings.
 #[test]
 fn clearing_the_scene_releases_shadow_bindings() {
     let mut world = noop_world();
@@ -238,6 +262,16 @@ fn shadow_systems_idle_once_the_last_casters_are_cleared() {
         "a drawn caster keeps the systems running"
     );
     publish(&mut world, &[]);
+    assert!(has_work(&mut world));
+    world.run_system_once(prepare_shadow_buffers).unwrap();
+    assert!(!has_work(&mut world));
+    let view = *world
+        .resource::<EntityShadowGpu>()
+        .views
+        .keys()
+        .next()
+        .unwrap();
+    world.despawn(view);
     assert!(has_work(&mut world));
     world.run_system_once(prepare_shadow_buffers).unwrap();
     assert!(world.resource::<EntityShadowGpu>().views.is_empty());

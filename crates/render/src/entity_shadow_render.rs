@@ -105,9 +105,18 @@ impl Plugin for EntityShadowRenderPlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 struct EntityShadowSystems;
 
-/// Runs through the first empty publication to retire the last visible batches.
-fn has_shadow_work(scene: Res<EntityShadowScene>, gpu: Res<EntityShadowGpu>) -> bool {
-    !scene.0.shadows.is_empty() || !gpu.views.is_empty() || gpu.params_value.is_none()
+/// Clear stale bindings once and retire idle buffers when their cameras disappear.
+fn has_shadow_work(
+    scene: Res<EntityShadowScene>,
+    gpu: Res<EntityShadowGpu>,
+    views: CasterViews,
+) -> bool {
+    !scene.0.shadows.is_empty()
+        || gpu.params_value.is_none()
+        || gpu
+            .views
+            .iter()
+            .any(|(entity, batch)| !batch.uploaded.is_empty() || !views.contains(*entity))
 }
 
 /// Orders shadows after all opaque terrain and before transparent geometry.
