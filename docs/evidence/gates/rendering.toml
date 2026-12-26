@@ -229,6 +229,14 @@ paths = ["crates/pack-runtime/src/pack_skybox.rs"]
 summary = "HDR and KTX skyboxes are not supported."
 closes_when = "Packs with either format draw their skybox."
 
+[[gap]]
+id = "rendering-large-skybox-faces"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/pack-runtime/src/pack_skybox.rs"]
+summary = "Large skybox faces lack matched retail captures, and files beyond the pack read or decoder budget can still leave holes."
+closes_when = "Matched captures confirm face coverage and filtering across the file, decode and device limits."
+
 # Terrain visibility and draws
 [[gap]]
 id = "rendering-occlusion-hardware"
