@@ -444,11 +444,19 @@ pub fn end_stage_span<const S: usize>(
     let Some((started, frame_id)) = spans.open[S].take() else {
         return;
     };
-    let elapsed = started.elapsed();
+    // An early acquisition belongs to the drawable wait, even inside view preparation.
+    const SURFACE: usize = RuntimeStage::SurfacePreparation as usize;
+    let wait = if S == RuntimeStage::RenderPrepareViews as usize {
+        spans.last[SURFACE]
+    } else {
+        Duration::ZERO
+    };
+    let elapsed = started.elapsed().saturating_sub(wait);
     spans.last[S] = elapsed;
-    let cpu = spans.cpu_open[S]
-        .take()
-        .and_then(|start| profiler.as_ref()?.state.thread_cpu.get()?.elapsed(start));
+    let cpu = spans.cpu_open[S].take().and_then(|start| {
+        let total = profiler.as_ref()?.state.thread_cpu.get()?.elapsed(start)?;
+        thread_cpu::excluding_wait(total, wait, spans.cpu_last[SURFACE])
+    });
     spans.cpu_last[S] = cpu.map(|cpu| (std::thread::current().id(), cpu));
     if let Some(profiler) = profiler
         && profiler.active()

@@ -100,24 +100,30 @@ impl WorldStream {
     ) -> bool {
         #[cfg(test)]
         MESH_READINESS_CHECKS.with(|checks| checks.set(checks.get() + 1));
-        self.mesh.revisions.is_current(key, revision)
-            && !self.mesh.mesh_jobs.in_flight.contains_key(&key)
-            && !self.mesh_neighbour_is_due(key, now)
-            && self.mesh_light_halo_is_ready(key)
-            && self
-                .authority
-                .terrain()
-                .sub_chunk(key)
-                .is_some_and(|source| {
-                    self.mesh
-                        .mesh_memory
-                        .try_admit(
-                            &source,
-                            self.authority.runtime_assets(),
-                            self.authority.network_id_mode(),
-                            self.overlay_hosts(key).count(),
-                        )
-                        .is_some()
-                })
+        if !self.mesh.revisions.is_current(key, revision)
+            || self.mesh.mesh_jobs.in_flight.contains_key(&key)
+        {
+            return false;
+        }
+        let source = if !self.mesh_neighbour_is_due(key, now) && self.mesh_light_halo_is_ready(key)
+        {
+            self.authority.terrain().sub_chunk(key)
+        } else {
+            None
+        };
+        if let Some(profile) = &mut self.mesh.wait_profile {
+            profile.observe(key, now, source.is_some());
+        }
+        source.is_some_and(|source| {
+            self.mesh
+                .mesh_memory
+                .try_admit(
+                    &source,
+                    self.authority.runtime_assets(),
+                    self.authority.network_id_mode(),
+                    self.overlay_hosts(key).count(),
+                )
+                .is_some()
+        })
     }
 }

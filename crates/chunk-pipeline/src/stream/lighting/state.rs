@@ -316,6 +316,11 @@ impl WorldStream {
                 .is_some_and(|identity| identity.urgent);
         let queued_at = Instant::now();
         let revision = self.lighting.revisions.mark_dirty(key, queued_at);
+        if let Some(profile) = &mut self.mesh.wait_profile {
+            for dependent in key.mesh_neighbourhood_dependents() {
+                profile.observe(dependent, queued_at, false);
+            }
+        }
         let startup = self.is_startup_dependency(key);
         self.lighting.jobs.enqueue_prioritized(
             key,

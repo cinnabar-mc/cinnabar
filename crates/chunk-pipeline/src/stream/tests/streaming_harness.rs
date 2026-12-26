@@ -1,8 +1,8 @@
 //! Replays a Zeqa-like request-mode session (join, far teleport, same-area re-send) through the
 //! real stream and reports presentation latency and transient-artifact frames.
-//! Run with `cargo test -p client-world streaming_harness -- --ignored --nocapture`.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
 
 use super::*;
 
@@ -55,6 +55,13 @@ struct Report {
     mesh_wait_p50_us: u128,
     mesh_wait_p99_us: u128,
     mesh_wait_max_us: u128,
+    /// Pre-dispatch components of each frame's longest-waiting mesh.
+    dependency_wait_p50_us: u128,
+    dependency_wait_p99_us: u128,
+    dependency_wait_max_us: u128,
+    ready_queue_wait_p50_us: u128,
+    ready_queue_wait_p99_us: u128,
+    ready_queue_wait_max_us: u128,
     /// Per-frame worst worker-pool wait for a dispatched mesh job.
     dispatch_wait_p50_us: u128,
     dispatch_wait_p99_us: u128,
@@ -92,6 +99,9 @@ struct Harness {
     poll_times: Vec<Duration>,
     frame_work_times: Vec<Duration>,
     mesh_waits: Vec<Duration>,
+    longest: Arc<Mutex<[Duration; 3]>>,
+    dependency_waits: Vec<Duration>,
+    ready_queue_waits: Vec<Duration>,
     dispatch_waits: Vec<Duration>,
     peak_light_jobs: usize,
     terrain: fn(SubChunkKey) -> bool,
@@ -105,7 +115,7 @@ struct Harness {
 impl Harness {
     /// The simulated server sends `columns_per_frame` columns on every `frames_per_column`-th frame.
     fn new(columns_per_frame: usize, frames_per_column: u64) -> Self {
-        let stream = WorldStream::new(WorldBootstrap {
+        let mut stream = WorldStream::new(WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -113,6 +123,15 @@ impl Harness {
             world_spawn_position: [8, 80, 8],
             air_network_id: AIR,
             block_network_ids_are_hashes: false,
+        });
+        let longest = Arc::new(Mutex::new([Duration::ZERO; 3]));
+        let sample = Arc::clone(&longest);
+        stream.observe_mesh_waits(move |dependency, ready, worker| {
+            let mut worst = sample.lock().unwrap();
+            let total = dependency + ready + worker;
+            if total > worst[0] {
+                *worst = [total, dependency, ready];
+            }
         });
         Self {
             stream,
@@ -132,6 +151,9 @@ impl Harness {
             poll_times: Vec::new(),
             frame_work_times: Vec::new(),
             mesh_waits: Vec::new(),
+            longest,
+            dependency_waits: Vec::new(),
+            ready_queue_waits: Vec::new(),
             dispatch_waits: Vec::new(),
             peak_light_jobs: 0,
             terrain: solid,
@@ -455,6 +477,10 @@ impl Harness {
         let mesh_wait = std::mem::take(&mut self.stream.stats.max_mesh_queue_wait);
         let dispatch_wait = std::mem::take(&mut self.stream.stats.max_mesh_dispatch_wait);
         if !mesh_wait.is_zero() {
+            let [total, dependency, ready] = std::mem::take(&mut *self.longest.lock().unwrap());
+            assert_eq!(total, mesh_wait);
+            self.dependency_waits.push(dependency);
+            self.ready_queue_waits.push(ready);
             self.mesh_waits.push(mesh_wait);
             self.dispatch_waits.push(dispatch_wait);
         }
@@ -521,6 +547,8 @@ impl Harness {
         let log_start = self.log.len();
         self.poll_times.clear();
         self.mesh_waits.clear();
+        self.dependency_waits.clear();
+        self.ready_queue_waits.clear();
         self.dispatch_waits.clear();
         let initial = self.presented.clone();
         let mut frame_times = Vec::new();
@@ -543,6 +571,8 @@ impl Harness {
             .collect::<BTreeSet<_>>();
         self.poll_times.sort_unstable();
         self.mesh_waits.sort_unstable();
+        self.dependency_waits.sort_unstable();
+        self.ready_queue_waits.sort_unstable();
         self.dispatch_waits.sort_unstable();
         let percentile = |samples: &[Duration], percent: usize| {
             let index = (samples.len() * percent / 100).min(samples.len().saturating_sub(1));
@@ -552,6 +582,12 @@ impl Harness {
             mesh_wait_p50_us: percentile(&self.mesh_waits, 50),
             mesh_wait_p99_us: percentile(&self.mesh_waits, 99),
             mesh_wait_max_us: percentile(&self.mesh_waits, 100),
+            dependency_wait_p50_us: percentile(&self.dependency_waits, 50),
+            dependency_wait_p99_us: percentile(&self.dependency_waits, 99),
+            dependency_wait_max_us: percentile(&self.dependency_waits, 100),
+            ready_queue_wait_p50_us: percentile(&self.ready_queue_waits, 50),
+            ready_queue_wait_p99_us: percentile(&self.ready_queue_waits, 99),
+            ready_queue_wait_max_us: percentile(&self.ready_queue_waits, 100),
             dispatch_wait_p50_us: percentile(&self.dispatch_waits, 50),
             dispatch_wait_p99_us: percentile(&self.dispatch_waits, 99),
             dispatch_wait_max_us: percentile(&self.dispatch_waits, 100),
@@ -564,6 +600,12 @@ impl Harness {
         };
         assert!(report.mesh_wait_p50_us <= report.mesh_wait_p99_us);
         assert!(report.mesh_wait_p99_us <= report.mesh_wait_max_us);
+        assert!(report.dependency_wait_p50_us <= report.dependency_wait_p99_us);
+        assert!(report.dependency_wait_p99_us <= report.dependency_wait_max_us);
+        assert!(report.dependency_wait_max_us <= report.mesh_wait_max_us);
+        assert!(report.ready_queue_wait_p50_us <= report.ready_queue_wait_p99_us);
+        assert!(report.ready_queue_wait_p99_us <= report.ready_queue_wait_max_us);
+        assert!(report.ready_queue_wait_max_us <= report.mesh_wait_max_us);
         assert!(report.dispatch_wait_p50_us <= report.dispatch_wait_p99_us);
         assert!(report.dispatch_wait_p99_us <= report.dispatch_wait_max_us);
         // Per in-view key: frame since which it has shown its final mesh, and windows in which

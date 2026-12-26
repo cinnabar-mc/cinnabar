@@ -155,6 +155,9 @@ impl WorldStream {
                 None => None,
             };
             self.mesh.mesh_jobs.remove_pending(&key);
+            if let Some(profile) = &mut self.mesh.wait_profile {
+                profile.remove(key);
+            }
             self.mesh.air_removals.remove(key);
             let resident_air = self.residency.resident.contains(&key)
                 && self

@@ -5,6 +5,7 @@ pub(in crate::stream) mod overlays;
 pub(in crate::stream) mod removals;
 mod retries;
 pub(in crate::stream) mod sections;
+pub(in crate::stream) mod timing;
 pub(in crate::stream) mod types;
 mod wakeups;
 

@@ -96,6 +96,7 @@ impl WorldStream {
                 revisions: RevisionTracker::default(),
                 sections: MeshSections::default(),
                 mesh_jobs: Default::default(),
+                wait_profile: None,
                 admitted_mesh_jobs: Arc::new(AtomicUsize::new(0)),
                 air_removals: AirRemovals::default(),
                 staged_mesh_completions: VecDeque::new(),

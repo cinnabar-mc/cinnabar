@@ -387,7 +387,9 @@ impl WorldStream {
         pending: PendingMesh,
         startup: bool,
     ) {
-        if self.mesh_requires_geometry(key) {
+        let geometry = self.mesh_requires_geometry(key);
+        self.start_mesh_wait(key, pending.queued_at, geometry);
+        if geometry {
             self.mesh.air_removals.remove(key);
             self.mesh
                 .mesh_jobs
@@ -458,8 +460,11 @@ impl WorldStream {
             // geometry lane can hold the old mesh on screen.
             if !self.mesh_requires_geometry(key) {
                 self.enqueue_mesh_revision(key, pending, self.is_startup_dependency(key));
-            } else if promoted {
-                self.mesh.mesh_jobs.scan.push_front((key, pending.revision));
+            } else {
+                self.observe_mesh_inputs(key, now);
+                if promoted {
+                    self.mesh.mesh_jobs.scan.push_front((key, pending.revision));
+                }
             }
             return;
         }

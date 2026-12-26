@@ -1,5 +1,62 @@
 use super::*;
 
+/// A completed halo starts ready-queue time even when no worker can take the job.
+#[test]
+fn mesh_waits_split_before_worker_admission_only_when_enabled() {
+    for enabled in [false, true] {
+        let mut stream = lit_stream(1);
+        let key = SubChunkKey::new(1, 0, 0, 0);
+        stream
+            .authority
+            .commit_sub_chunk(key, super::uniform_sub_chunk(2))
+            .unwrap();
+        install_current_light(&mut stream, key, 0, 0, false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        if enabled {
+            stream.observe_mesh_waits(move |dependency, ready, worker| {
+                tx.send([dependency, ready, worker]).unwrap();
+            });
+        }
+        stream.mark_light_dirty_exact(key).unwrap();
+        meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
+        stream.mark_dirty_exact(key, Instant::now());
+        if let Some(profile) = &stream.mesh.wait_profile {
+            assert!(!profile.ready(key));
+        }
+        stream
+            .mesh
+            .admitted_mesh_jobs
+            .store(meshing::admission::mesh_worker_cap(), Ordering::Release);
+        install_current_light(&mut stream, key, 0, 0, false);
+        let direct = stream.lighting.sections.sky(key).clone();
+        stream.finish_accepted_light_completion(key, 0, &direct, [false; 6], false);
+        let probes = meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get);
+        assert_eq!(probes, if enabled { 2 } else { 0 });
+        if let Some(profile) = &stream.mesh.wait_profile {
+            assert!(profile.ready(key));
+        }
+        assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);
+        stream.mesh.admitted_mesh_jobs.store(0, Ordering::Release);
+        assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
+        let completion = stream
+            .mesh
+            .mesh_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        let total = completion.queue_wait;
+        let dispatch = completion.dispatch_wait;
+        stream.accept_mesh_completion(completion);
+        if enabled {
+            let [dependency, ready, worker] = rx.try_recv().unwrap();
+            assert_eq!(worker, dispatch);
+            assert_eq!(dependency + ready + worker, total);
+        } else {
+            assert!(stream.mesh.wait_profile.is_none());
+            assert!(rx.try_recv().is_err());
+        }
+    }
+}
+
 #[test]
 fn mesh_light_halo_samples_center_face_edge_corner_and_absent_fallback() {
     let mut stream = stream();
