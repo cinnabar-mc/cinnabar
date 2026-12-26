@@ -1,8 +1,13 @@
 //! Deduplicates the halo cells a block ray inspects.
 
-use std::{collections::BTreeSet, ops::Range};
+use std::collections::BTreeSet;
 
-use super::precision::FloatRay;
+use super::super::{EXACT_COORDINATE, section::Reach};
+use super::{
+    PaletteWorld, RayReads, WorldQueryError, checked_offset, precision::FloatRay, reads::RaySection,
+};
+
+const INLINE_WORDS: usize = 32;
 
 /// Largest bitset, in cells, one ray allocates; a longer ray records its cells in the ordered set.
 const MAX_DENSE_CELLS: usize = 1 << 16;
@@ -15,11 +20,12 @@ const MAX_DENSE_CELLS: usize = 1 << 16;
 pub(super) struct InspectedCells {
     min: [i64; 3],
     dims: [usize; 3],
+    inline: [u64; INLINE_WORDS],
     bits: Vec<u64>,
     outside: BTreeSet<[i32; 3]>,
     halo: [(i32, i32); 3],
-    /// The traversal cell whose halo was inspected last.
-    centre: Option<[i32; 3]>,
+    /// A ray on an integer plane can hit closed faces on both sides.
+    parallel: [bool; 3],
 }
 
 impl InspectedCells {
@@ -46,10 +52,13 @@ impl InspectedCells {
             Some(cells) if cells <= MAX_DENSE_CELLS => Self {
                 min,
                 dims,
-                bits: vec![0; cells.div_ceil(64)],
+                inline: [0; INLINE_WORDS],
+                bits: vec![0; cells.div_ceil(64).saturating_sub(INLINE_WORDS)],
                 outside: BTreeSet::new(),
                 halo,
-                centre: None,
+                parallel: std::array::from_fn(|axis| {
+                    ray.delta[axis] == 0.0 && ray.origin[axis].fract() == 0.0
+                }),
             },
             _ => Self::ordered(halo),
         }
@@ -60,25 +69,98 @@ impl InspectedCells {
         Self {
             min: [0; 3],
             dims: [0; 3],
+            inline: [0; INLINE_WORDS],
             bits: Vec::new(),
             outside: BTreeSet::new(),
             halo,
-            centre: None,
+            parallel: [true; 3],
         }
     }
 
-    /// Moves to traversal cell `cell`, returning the offsets from it that the halo of the
-    /// previous cell already covered. Every halo cell of `cell` must then be inspected.
-    pub(super) fn enter(&mut self, cell: [i32; 3]) -> [Range<i32>; 3] {
-        let Some(previous) = self.centre.replace(cell) else {
-            return [0..0, 0..0, 0..0];
+    /// Checks all intersecting sections in cell order, including revisions of pruned neighbours.
+    pub(super) fn visit<'a, 'e>(
+        &mut self,
+        world: &PaletteWorld<'a>,
+        reads: &mut RayReads<'a, 'e>,
+        cell: [i32; 3],
+        crossing: [i32; 3],
+        mut visit: impl FnMut(
+            [i32; 3],
+            RaySection<'a>,
+            &mut RayReads<'a, 'e>,
+        ) -> Result<(), WorldQueryError>,
+    ) -> Result<(), WorldQueryError> {
+        let mut min = checked_offset(cell, self.halo.map(|(lo, _)| lo))?;
+        let mut max = checked_offset(cell, self.halo.map(|(_, hi)| hi))?;
+        let parallel = self.parallel;
+        let clip = |lo: &mut [i32; 3], hi: &mut [i32; 3], reach: Reach| {
+            for axis in 0..3 {
+                // A displaced float origin can round to the next integer at large coordinates.
+                if lo[axis] <= -EXACT_COORDINATE / 2 || hi[axis] >= EXACT_COORDINATE / 2 {
+                    continue;
+                }
+                let below = parallel[axis] || crossing[axis] < 0 || reach.below & (1 << axis) != 0;
+                let above = crossing[axis] > 0 || reach.above & (1 << axis) != 0;
+                lo[axis] = lo[axis].max(cell[axis] - i32::from(below));
+                hi[axis] = hi[axis].min(cell[axis] + i32::from(above));
+            }
         };
-        std::array::from_fn(|axis| {
-            let shift = i64::from(previous[axis]) - i64::from(cell[axis]);
-            let (low, high) = self.halo[axis];
-            let clamped = |offset: i64| offset.clamp(i64::from(low), i64::from(high) + 1) as i32;
-            clamped(i64::from(low) + shift)..clamped(i64::from(high) + 1 + shift)
-        })
+        let first = min.map(|v| v >> 4);
+        let last = max.map(|v| v >> 4);
+        if first != last {
+            // Static sections cannot fault on individual cells. Stop at the first that can.
+            let mut combined = Reach::default();
+            let bounded = 'sections: {
+                for x in first[0]..=last[0] {
+                    for y in first[1]..=last[1] {
+                        for z in first[2]..=last[2] {
+                            let section = reads.section(world, [x << 4, y << 4, z << 4])?;
+                            let Some(reach) = section.reach else {
+                                break 'sections false;
+                            };
+                            combined.below |= reach.below;
+                            combined.above |= reach.above;
+                        }
+                    }
+                }
+                true
+            };
+            if bounded {
+                clip(&mut min, &mut max, combined);
+            }
+        }
+        let mut range = |mut lo: [i32; 3], mut hi: [i32; 3]| {
+            let section = reads.section(world, lo)?;
+            if let Some(reach) = section.reach {
+                clip(&mut lo, &mut hi, reach);
+            }
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        let block = [x, y, z];
+                        if self.insert(block) {
+                            #[cfg(test)]
+                            CELL_VISITS.update(|count| count + 1);
+                            visit(block, section, reads)?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        };
+        if min.map(|v| v >> 4) == max.map(|v| v >> 4) {
+            return range(min, max);
+        }
+        // Y and Z section splits can interleave errors and contextual reads across adjacent rows.
+        for x in min[0]..=max[0] {
+            for y in min[1]..=max[1] {
+                for sz in min[2] >> 4..=max[2] >> 4 {
+                    let z = sz << 4;
+                    range([x, y, min[2].max(z)], [x, y, max[2].min(z + 15)])?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Marks `cell` inspected, returning whether it was not inspected before.
@@ -92,10 +174,20 @@ impl InspectedCells {
             }
         }
         let (word, bit) = (index / 64, 1_u64 << (index % 64));
-        let fresh = self.bits[word] & bit == 0;
-        self.bits[word] |= bit;
+        let slot = if word < INLINE_WORDS {
+            &mut self.inline[word]
+        } else {
+            &mut self.bits[word - INLINE_WORDS]
+        };
+        let fresh = *slot & bit == 0;
+        *slot |= bit;
         fresh
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::world) static CELL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -109,7 +201,7 @@ mod tests {
         let ray = FloatRay::new(Vec3::new(0.5, 64.2, -3.7), Vec3::new(0.6, -0.48, 0.64), 5.7);
         let halo = [(-2, 2), (-2, 2), (-2, 2)];
         let mut inspected = InspectedCells::new(ray, halo);
-        assert!(!inspected.bits.is_empty());
+        assert!(!inspected.dims.contains(&0));
         let mut reference = BTreeSet::new();
         for x in -12..12 {
             for y in 52..76 {

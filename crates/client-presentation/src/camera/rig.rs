@@ -149,13 +149,16 @@ pub(super) fn sweep_boom(
     let near_clip = f64::from(CAMERA_NEAR_PLANE_BLOCKS);
     let mut safe_distance = distance;
     let mut skipped = LenientSkipCounts::default();
-    for corner in 0..8 {
-        let offset = SimVec3::new(
+    let offsets = std::array::from_fn(|corner| {
+        SimVec3::new(
             if corner & 1 == 0 { -radius } else { radius },
             if corner & 2 == 0 { -radius } else { radius },
             if corner & 4 == 0 { -radius } else { radius },
-        );
-        let Ok((entry, corner_skipped)) = world.camera_segment_entry(origin + offset, sweep) else {
+        )
+    });
+    let entries = world.camera_segment_entries(offsets.map(|offset| origin + offset), sweep);
+    for (offset, entry) in offsets.into_iter().zip(entries) {
+        let Ok((entry, corner_skipped)) = entry else {
             continue;
         };
         skipped.unknown_runtime_id = skipped

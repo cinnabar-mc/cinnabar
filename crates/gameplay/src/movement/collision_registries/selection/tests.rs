@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 use assets::{ModelStateField, NetworkIdMode, RegistryRecord, TOP_SNOW_LAYER_COUNT};
-use sim::{Aabb, PaletteWorld, Vec3};
+use sim::{Aabb, CollisionWorld, PaletteWorld, Vec3};
 use world::{BlockUpdate, ChunkStore, SubChunkKey};
 
 /// Converts expected native coordinates without quantizing float precision.
@@ -253,6 +253,54 @@ fn flowers_grass_and_mushrooms_are_pickable_but_remain_passable() {
                 edge.block_pos,
                 if edge_is_inside { [8, 8, 8] } else { [8, 7, 8] },
                 "{name}: only rays outside the native outline hit support"
+            );
+        }
+    }
+}
+
+/// An offset plant intercepts the crosshair while the camera passes through it.
+#[test]
+fn displaced_grass_and_fern_only_extend_selection() {
+    for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+        let registry = fixture().registries.registry(mode);
+        for name in ["minecraft:short_grass", "minecraft:fern"] {
+            let id = runtime_id(record(name), mode);
+            let mut terrain = store(mode, record("minecraft:air"));
+            put(&mut terrain, [0, 8, 0], id, mode);
+            for x in [-1, 0] {
+                for z in [-1, 0] {
+                    if (x, z) != (0, 0) {
+                        let key = SubChunkKey::new(0, x, 0, z);
+                        terrain.apply_request_mode_air(key).unwrap();
+                        terrain.mark_sub_chunk_loaded(key).unwrap();
+                    }
+                }
+            }
+            let world = PaletteWorld::new(&terrain, registry, 0, Default::default());
+            let offset = registry.block_shape_offset(id, [0, 8, 0]).unwrap();
+            let shape = registry.selection_shapes(id).unwrap()[0].translated(offset);
+            assert!(shape.min.x < 0.0);
+            let origin = Vec3::new(shape.min.x * 0.5, shape.min.y + 0.4, -2.5);
+            let direction = Vec3::new(0.0, 0.0, 1.0);
+            let hit = world
+                .block_interaction_ray_current(origin, direction, 5.0)
+                .unwrap()
+                .unwrap();
+            assert_eq!(hit.block_pos, [0, 8, 0]);
+            assert_eq!(
+                world
+                    .camera_visibility_ray(origin, direction, 5.0)
+                    .unwrap()
+                    .unwrap()
+                    .distance,
+                hit.distance
+            );
+            assert_eq!(
+                world
+                    .camera_segment_entry(origin, direction * 5.0)
+                    .unwrap()
+                    .0,
+                None
             );
         }
     }

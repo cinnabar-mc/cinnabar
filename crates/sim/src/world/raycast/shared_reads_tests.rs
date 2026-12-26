@@ -12,7 +12,7 @@ type Traced = Result<Option<BlockHit>, WorldQueryError>;
 
 /// The trace of [`PaletteWorld::trace_block_segment`] with every halo cell of every traversed
 /// cell looked up on its own.
-fn trace_without_sharing(
+pub(in crate::world) fn trace_without_sharing(
     world: &PaletteWorld<'_>,
     origin: Vec3,
     direction: Vec3,
