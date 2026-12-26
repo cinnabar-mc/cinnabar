@@ -4,7 +4,6 @@
 pub(crate) mod clear;
 #[path = "scene_target/frame.rs"]
 mod frame;
-pub(crate) use frame::WorldPass;
 #[path = "scene_target/nodes.rs"]
 pub(crate) mod nodes;
 #[path = "scene_target/resolve_lut.rs"]
@@ -542,6 +541,17 @@ pub(crate) fn prepare_scene_targets(
             }
         }
     }
+}
+
+/// Only the last pass using an attachment may discard its contents.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WorldPass {
+    Intermediate,
+    Opaque,
+    LateCull,
+    Far,
+    Transparent,
+    WorldUi,
 }
 
 /// Boundaries that share multisampled scene colour in the main camera schedule.

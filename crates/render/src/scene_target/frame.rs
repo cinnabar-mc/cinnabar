@@ -28,17 +28,6 @@ pub(super) struct Frame {
     resolve: Option<WorldPass>,
 }
 
-/// Only the last pass using an attachment may discard its contents.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum WorldPass {
-    Intermediate,
-    Opaque,
-    LateCull,
-    Far,
-    Transparent,
-    WorldUi,
-}
-
 impl SceneTarget {
     /// The acquired output, if the scene bypasses Bevy's main texture this frame.
     pub(crate) fn direct_output(&self) -> Option<&DirectOutput> {
