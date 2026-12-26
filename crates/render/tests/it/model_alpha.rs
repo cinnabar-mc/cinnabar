@@ -140,8 +140,10 @@ fn displaced_models_preserve_opaque_texels_and_cutout_thresholds() {
     let actual = raster("fragment", 0..48);
     let solid = raster("fragment_solid", 0..24);
     for (old, new) in actual
-        .chunks_exact(SNAPSHOT_SIDE as usize * 4)
-        .zip(solid.chunks_exact(SNAPSHOT_SIDE as usize * 4))
+        .as_chunks::<{ SNAPSHOT_SIDE as usize * 4 }>()
+        .0
+        .iter()
+        .zip(solid.as_chunks::<{ SNAPSHOT_SIDE as usize * 4 }>().0)
     {
         assert_eq!(&old[..old.len() / 2], &new[..new.len() / 2]);
     }
