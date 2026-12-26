@@ -405,6 +405,14 @@ summary = "Titles, action bar, toasts and status HUD lack full lifecycle accepta
 closes_when = "A live run passes each."
 
 [[gap]]
+id = "ui-hud-status-pack-art"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/client-packs/src/resource_packs/ui.rs", "crates/java-resource-pack/src/hud.rs"]
+summary = "Heart and hunger overrides lack a live comparison with individual sprites and legacy sheets in stacked player and server packs."
+closes_when = "Retail and Cinnabar captures verify individual overrides and document the legacy sheet fallback."
+
+[[gap]]
 id = "ui-popups"
 kind = "defect"
 gate = "P5.2-HUD"

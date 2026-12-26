@@ -22,6 +22,7 @@ mod texture;
 mod tga;
 mod translate;
 
+pub use hud::legacy_status_icons;
 pub use manifest::MIN_ENGINE_VERSION;
 pub use meta::Layout;
 

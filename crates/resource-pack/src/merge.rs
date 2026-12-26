@@ -26,6 +26,32 @@ fn fold(merged: &mut Map<String, Value>, object: Map<String, Value>) {
 }
 
 impl LayeredPackView {
+    /// Returns legacy heart and hunger crops that beat individual textures in the stack.
+    pub fn legacy_status_icons(&self, sheet: &str, extensions: &[&str]) -> Vec<(String, Vec<u8>)> {
+        let mut crops = std::collections::BTreeMap::new();
+        for (index, layer) in self.layers().rev().enumerate() {
+            let Ok(Some(bytes)) = layer.read_shared(sheet) else {
+                continue;
+            };
+            // Leave direct sprites at this priority or higher to the atlas's lazy reader.
+            let icons = java_resource_pack::legacy_status_icons(&bytes, |path| {
+                !crops.contains_key(path)
+                    && !extensions.iter().any(|ext| {
+                        let file = format!("{}{ext}", path.trim_end_matches(".png"));
+                        self.layers()
+                            .rev()
+                            .take(index + 1)
+                            .any(|layer| layer.file_size(&file).is_some())
+                    })
+            });
+            crops.extend(icons);
+        }
+        crops
+            .into_iter()
+            .map(|(path, image)| (path.to_owned(), image))
+            .collect()
+    }
+
     /// Merges the object under `section` (the root when `None`) of every layer's
     /// copy of `path`. A layer that is unreadable or lacks the section is skipped.
     #[must_use]
