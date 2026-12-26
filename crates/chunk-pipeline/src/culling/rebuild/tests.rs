@@ -201,7 +201,7 @@ fn sections_reached_by_the_update_that_forces_a_rebuild_are_shown() {
 
 #[test]
 fn a_cheap_due_rebuild_runs_inline_without_a_snapshot() {
-    let mut graph = corridor(3);
+    let mut graph = corridor(16);
     let mut test = Controlled::new();
     test.rebuild.cells_per_inline_exit = CELLS_PER_INLINE_EXIT;
     assert!(test.step(key(0), &graph));
@@ -213,6 +213,7 @@ fn a_cheap_due_rebuild_runs_inline_without_a_snapshot() {
         test.step(key(0), &graph),
         "the limit update rebuilds in place"
     );
+    assert!(test.scratch.work().explored_exits > CAMERA_PROOF_BUDGET);
     assert_eq!(test.rebuild.stats().started, 0);
     assert!(test.requests.try_recv().is_err(), "no snapshot was taken");
     test.assert_exact(key(0), &graph);

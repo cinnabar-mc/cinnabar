@@ -126,11 +126,10 @@ impl CaveVisibilityRebuild {
     /// A rebuild explores at most six exits per node the retained superset reached, so it
     /// runs inline when that bound costs no more than copying the grid.
     fn rebuilds_inline(&self, grid: &ConnectivityGrid, scratch: &CaveVisibilityScratch) -> bool {
-        scratch.touched.len().saturating_mul(6)
-            <= (grid.cell_count() / self.cells_per_inline_exit).min(CAMERA_PROOF_BUDGET)
+        scratch.touched.len().saturating_mul(6) <= grid.cell_count() / self.cells_per_inline_exit
     }
 
-    /// First use and worker failure need an exact result. Later searches stop at the probe budget.
+    /// First use and worker failure need an exact result. Otherwise the probe budget is a floor.
     fn search_inline(
         &mut self,
         camera: SubChunkKey,
@@ -142,7 +141,7 @@ impl CaveVisibilityRebuild {
         let limit = if self.synchronous || scratch.camera.is_none() {
             usize::MAX
         } else {
-            CAMERA_PROOF_BUDGET
+            (grid.cell_count() / self.cells_per_inline_exit).max(CAMERA_PROOF_BUDGET)
         };
         fill_visible_with_limit(camera, grid, scratch, replacement, limit);
         scratch.work.explored_exits += attempted.explored_exits;

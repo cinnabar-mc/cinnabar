@@ -49,11 +49,14 @@ pub(super) fn is_lowered() -> bool {
     unsafe { GetThreadPriority(GetCurrentThread()) < THREAD_PRIORITY_NORMAL }
 }
 
-/// Whether the calling thread runs below normal priority, as [`lower`] leaves it.
+/// The test runner may already be niced, so compare the worker with the process leader.
 #[cfg(all(test, any(target_os = "linux", target_os = "android")))]
 pub(super) fn is_lowered() -> bool {
-    // SAFETY: both calls take plain integers and only read the current task's niceness.
-    unsafe { libc::getpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t) > 0 }
+    // SAFETY: zero selects the calling thread and the process ID selects its leader.
+    unsafe {
+        libc::getpriority(libc::PRIO_PROCESS, 0)
+            > libc::getpriority(libc::PRIO_PROCESS, std::process::id())
+    }
 }
 
 /// Whether the calling thread runs below normal priority, as [`lower`] leaves it.
