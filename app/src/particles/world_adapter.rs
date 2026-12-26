@@ -1,190 +1,68 @@
 use std::cell::RefCell;
 
 use assets::{
-    BlockFlags, NetworkIdMode, seasonal_foliage::SeasonalFoliageBlock,
+    BlockFlags, seasonal_foliage::SeasonalFoliageBlock,
     seasonal_foliage::seasonal_foliage_cell_shelters,
 };
-use bevy::{ecs::change_detection::Tick, platform::collections::HashMap};
 use chunk_pipeline::WorldStream;
 use particles::{BlockIdentity, Fluid, ParticleWorld};
 use sim::{
-    Aabb, BlockPhysicsFlags, CameraShapeCache, CollisionRegistry, CollisionWorld, PaletteWorld,
-    Vec3, WorldQueryError,
+    BlockPhysicsFlags, CollisionRegistry, CollisionWorld, PaletteWorld, ParticleCollisionScan,
+    ParticleCollisionScratch,
 };
 use world::SubChunkKey;
 
 /// Live-session world access for particle collision, lighting and fluid checks.
 pub(super) struct StreamParticleWorld<'a> {
     stream: &'a WorldStream,
-    palette: PaletteWorld<'a>,
+    scan: RefCell<ParticleCollisionScan<'a>>,
     identities: Option<&'a client_interaction::movement::PhysicsCollisionRegistries>,
-    shapes: RefCell<ParticleShapes>,
-}
-
-/// Everything a particle's collision boxes are read from.
-#[derive(Clone, Copy, PartialEq)]
-struct ShapeSource {
-    /// [`world::ChunkStore::content_revision`] of the stored blocks.
-    content: u64,
-    dimension: i32,
-    mode: NetworkIdMode,
-    /// When the collision registries last changed.
-    registries: Tick,
-}
-
-/// The block cells a query spans, lowest and highest.
-type CellSpan = [[i32; 3]; 2];
-
-/// Collision boxes by the cells a query spans, kept between frames while their source is
-/// unchanged. Particles crowd into few cells, so nearly every query repeats a span.
-#[derive(Default)]
-pub(super) struct ParticleShapes {
-    source: Option<ShapeSource>,
-    /// Each span's run in `boxes`, usually empty.
-    spans: HashMap<CellSpan, (u32, u32)>,
-    boxes: Vec<[f32; 6]>,
-    /// Cells read this frame. It borrows a palette section, so it never outlives the frame.
-    cells: CameraShapeCache,
-}
-
-impl ParticleShapes {
-    /// Spans kept before a long-lived unchanged world starts over.
-    const MAX_SPANS: usize = 4096;
-
-    /// Discards boxes read from anything but `source`, keeping their storage.
-    fn retarget(&mut self, source: ShapeSource) {
-        if self.source != Some(source) || self.spans.len() > Self::MAX_SPANS {
-            self.source = Some(source);
-            self.spans.clear();
-            self.boxes.clear();
-        }
-    }
-
-    /// Appends the boxes of `world` that touch `min..max`, in cell order.
-    fn collect(
-        &mut self,
-        world: &PaletteWorld<'_>,
-        min: [f32; 3],
-        max: [f32; 3],
-        out: &mut Vec<[f32; 6]>,
-    ) {
-        let Some(span) = cell_span(min, max) else {
-            let _ = read_boxes(world, &mut self.cells, min, max, out);
-            return;
-        };
-        let (start, end) = match self.spans.get(&span) {
-            Some(run) => *run,
-            None => {
-                let start = self.boxes.len();
-                let low = span[0].map(|cell| cell as f32);
-                // The last float inside the cell, so the read reaches no further cells.
-                let high = span[1].map(|cell| ((cell + 1) as f32).next_down());
-                if read_boxes(world, &mut self.cells, low, high, &mut self.boxes).is_err() {
-                    self.boxes.truncate(start);
-                    let _ = read_boxes(world, &mut self.cells, min, max, out);
-                    return;
-                }
-                let run = (start as u32, self.boxes.len() as u32);
-                self.spans.insert(span, run);
-                run
-            }
-        };
-        out.extend(
-            self.boxes[start as usize..end as usize]
-                .iter()
-                .filter(|shape| {
-                    (0..3).all(|axis| shape[axis + 3] > min[axis] && shape[axis] < max[axis])
-                }),
-        );
-    }
-}
-
-/// The cells `min..max` spans; `None` for a point, invalid, unusually long or distant query,
-/// which must be read exactly as asked.
-fn cell_span(min: [f32; 3], max: [f32; 3]) -> Option<CellSpan> {
-    const MAX_LENGTH: f32 = 8.0;
-    /// Every block boundary within this distance is an exact `f32`.
-    const MAX_COORDINATE: f32 = 4_194_304.0;
-    let cacheable = (0..3).all(|axis| {
-        min[axis] <= max[axis]
-            && max[axis] - min[axis] <= MAX_LENGTH
-            && min[axis] > -MAX_COORDINATE
-            && max[axis] < MAX_COORDINATE
-    });
-    (cacheable && min != max)
-        .then(|| [min, max].map(|corner| corner.map(|value| value.floor() as i32)))
-}
-
-/// Appends the collision boxes touching `min..max`, reading each cell through `cells`.
-fn read_boxes(
-    world: &PaletteWorld<'_>,
-    cells: &mut CameraShapeCache,
-    min: [f32; 3],
-    max: [f32; 3],
-    out: &mut Vec<[f32; 6]>,
-) -> Result<(), WorldQueryError> {
-    let query = Aabb::new(
-        Vec3::new(f64::from(min[0]), f64::from(min[1]), f64::from(min[2])),
-        Vec3::new(f64::from(max[0]), f64::from(max[1]), f64::from(max[2])),
-    );
-    world.visit_camera_colliders_cached(query, cells, &mut |shape| {
-        out.push([
-            shape.min.x as f32,
-            shape.min.y as f32,
-            shape.min.z as f32,
-            shape.max.x as f32,
-            shape.max.y as f32,
-            shape.max.z as f32,
-        ]);
-    })
 }
 
 impl<'a> StreamParticleWorld<'a> {
-    /// Binds collision queries and the optional session block-identity registry.
+    /// Binds a test stream without a previous frame.
+    #[cfg(test)]
     pub(super) fn new(
         stream: &'a WorldStream,
         registry: &'a CollisionRegistry,
         identities: Option<&'a client_interaction::movement::PhysicsCollisionRegistries>,
     ) -> Self {
+        Self::with_scratch(
+            stream,
+            registry,
+            identities,
+            ParticleCollisionScratch::default(),
+        )
+    }
+
+    /// Binds all particle reads to this frame's world and registry.
+    pub(super) fn with_scratch(
+        stream: &'a WorldStream,
+        registry: &'a CollisionRegistry,
+        identities: Option<&'a client_interaction::movement::PhysicsCollisionRegistries>,
+        scratch: ParticleCollisionScratch,
+    ) -> Self {
+        let palette = PaletteWorld::new(
+            stream.collision_store(),
+            registry,
+            stream.current_dimension(),
+            Default::default(),
+        );
         Self {
             stream,
-            palette: PaletteWorld::new(
-                stream.collision_store(),
-                registry,
-                stream.current_dimension(),
-                Default::default(),
-            ),
+            scan: RefCell::new(scratch.scan(palette)),
             identities,
-            shapes: RefCell::default(),
         }
     }
 
-    /// Reuses an earlier frame's boxes where nothing they were read from has changed since.
-    /// `registries` is when the collision registries last changed.
-    pub(super) fn reusing(self, mut shapes: ParticleShapes, registries: Tick) -> Self {
-        shapes.retarget(ShapeSource {
-            content: self.stream.collision_store().content_revision(),
-            dimension: self.stream.current_dimension(),
-            mode: self.stream.network_id_mode(),
-            registries,
-        });
-        Self {
-            shapes: RefCell::new(shapes),
-            ..self
-        }
-    }
-
-    /// Hands this frame's boxes to the next one.
-    pub(super) fn into_shapes(self) -> ParticleShapes {
-        ParticleShapes {
-            cells: CameraShapeCache::default(),
-            ..self.shapes.into_inner()
-        }
+    /// Only buffer capacity carries over to the next frame.
+    pub(super) fn into_scratch(self) -> ParticleCollisionScratch {
+        self.scan.into_inner().into_scratch()
     }
 
     /// The network runtime id at a block cell, when that chunk is loaded.
     pub(super) fn block_runtime_id(&self, block: [i32; 3]) -> Option<u32> {
-        self.palette.primary_runtime_id(block).ok()
+        self.scan.borrow().world().primary_runtime_id(block).ok()
     }
 
     /// Native colour shelter uses the un-reordered main/extra storage pair,
@@ -195,7 +73,7 @@ impl<'a> StreamParticleWorld<'a> {
         if !store.is_sub_chunk_loaded(key) {
             return seasonal_foliage_cell_shelters(None, None);
         }
-        let Some(sub_chunk) = store.sub_chunk(key) else {
+        let Some(sub_chunk) = store.sub_chunk_ref(key) else {
             return seasonal_foliage_cell_shelters(Some(SeasonalFoliageBlock::AIR), None);
         };
         let mode = self.stream.network_id_mode();
@@ -232,9 +110,7 @@ impl ParticleWorld for StreamParticleWorld<'_> {
     }
 
     fn solid_boxes(&self, min: [f32; 3], max: [f32; 3], out: &mut Vec<[f32; 6]>) {
-        self.shapes
-            .borrow_mut()
-            .collect(&self.palette, min, max, out);
+        self.scan.borrow_mut().collect(min, max, out);
     }
 
     fn light(&self, block: [i32; 3]) -> (u8, u8) {
@@ -242,7 +118,7 @@ impl ParticleWorld for StreamParticleWorld<'_> {
     }
 
     fn fluid(&self, block: [i32; 3]) -> Fluid {
-        fluid_at(&self.palette, block)
+        fluid_at(self.scan.borrow().world(), block)
     }
 }
 

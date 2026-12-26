@@ -5,8 +5,8 @@ use std::sync::Arc;
 use assets::{NetworkIdMode, RuntimeIconCatalog};
 use bevy::camera::Projection;
 use bevy::prelude::{
-    App, DetectChanges, DetectChangesMut, Local, MessageReader, Query, Res, ResMut, Resource, Time,
-    Transform, Update, With, resource_exists,
+    App, DetectChangesMut, Local, MessageReader, Query, Res, ResMut, Resource, Time, Transform,
+    Update, With, resource_exists,
 };
 use chunk_pipeline::WorldStream;
 use client_world::{ActorStatusNotice, CommittedParticleEvent};
@@ -33,7 +33,7 @@ use super::{
     ambient::AmbientParticles,
     cosmetics::CosmeticEmitters,
     tiles::{BlockTile, block_tile},
-    world_adapter::{ParticleShapes, StreamParticleWorld},
+    world_adapter::StreamParticleWorld,
 };
 use {
     client_interaction::{
@@ -219,8 +219,8 @@ fn spawn_spawn_packet(
 }
 
 /// Everything a trigger needs to resolve blocks and items.
-struct Routing<'a> {
-    world: &'a StreamParticleWorld<'a>,
+struct Routing<'a, 'w> {
+    world: &'a StreamParticleWorld<'w>,
     stream: &'a WorldStream,
     mode: NetworkIdMode,
     icons: Option<&'a RuntimeIconCatalog>,
@@ -243,7 +243,7 @@ fn spawn_block_break(system: &mut ParticleSystem, block: [i32; 3], found: BlockT
 /// eligible to provide the authoritative effect.
 fn route_block_break(
     system: &mut ParticleSystem,
-    routing: &Routing<'_>,
+    routing: &Routing<'_, '_>,
     echoes: &mut client_audio::audio::EchoLedger,
     origin: client_audio::audio::EchoOrigin,
     runtime_id: i32,
@@ -280,7 +280,7 @@ fn admit_break_echo(
 }
 
 /// Emits a local mining crack using the block currently in the world.
-fn spawn_crack(system: &mut ParticleSystem, routing: &Routing<'_>, block: [i32; 3], face: u8) {
+fn spawn_crack(system: &mut ParticleSystem, routing: &Routing<'_, '_>, block: [i32; 3], face: u8) {
     let Some(runtime_id) = routing.world.block_runtime_id(block) else {
         return;
     };
@@ -290,7 +290,7 @@ fn spawn_crack(system: &mut ParticleSystem, routing: &Routing<'_>, block: [i32; 
 /// Emits a crack for the supplied block identity, even if the world cell has since changed.
 fn spawn_block_crack(
     system: &mut ParticleSystem,
-    routing: &Routing<'_>,
+    routing: &Routing<'_, '_>,
     block: [i32; 3],
     runtime_id: u32,
     face: u8,
@@ -308,7 +308,7 @@ fn spawn_block_crack(
 
 fn spawn_item_icon(
     system: &mut ParticleSystem,
-    routing: &Routing<'_>,
+    routing: &Routing<'_, '_>,
     identifier: &str,
     aux: i32,
     position: [f32; 3],
@@ -324,7 +324,7 @@ fn spawn_item_icon(
 
 fn spawn_item_icon_by_id(
     system: &mut ParticleSystem,
-    routing: &Routing<'_>,
+    routing: &Routing<'_, '_>,
     network_id: i32,
     aux: i32,
     position: [f32; 3],
@@ -343,7 +343,7 @@ fn spawn_item_icon_by_id(
 
 fn route_level_event(
     system: &mut ParticleSystem,
-    routing: &Routing<'_>,
+    routing: &Routing<'_, '_>,
     break_echoes: &mut client_audio::audio::EchoLedger,
     event: &protocol::LevelParticleEvent,
     now: f64,
@@ -424,7 +424,11 @@ fn burst(system: &mut ParticleSystem, effect: &str, origin: [f32; 3], pieces: u6
     }
 }
 
-fn route_notice(system: &mut ParticleSystem, routing: &Routing<'_>, notice: &ActorStatusNotice) {
+fn route_notice(
+    system: &mut ParticleSystem,
+    routing: &Routing<'_, '_>,
+    notice: &ActorStatusNotice,
+) {
     let height = notice.height.unwrap_or(1.0);
     let mut head = notice.position;
     head[1] += height * HEAD_HEIGHT_FRACTION;
@@ -525,7 +529,11 @@ fn route_notice(system: &mut ParticleSystem, routing: &Routing<'_>, notice: &Act
 }
 
 /// Draws a fishing hook's effects for one of its events; other actors draw nothing for them.
-fn route_fishing(system: &mut ParticleSystem, routing: &Routing<'_>, notice: &ActorStatusNotice) {
+fn route_fishing(
+    system: &mut ParticleSystem,
+    routing: &Routing<'_, '_>,
+    notice: &ActorStatusNotice,
+) {
     let Some(hook) = &notice.fishing else {
         return;
     };
@@ -579,7 +587,7 @@ const FIRST_PERSON_BITE_BELOW: f32 = 0.15;
 /// Scatters crumbs of the local player's food for one bite.
 fn spawn_local_bite(
     system: &mut ParticleSystem,
-    routing: &Routing<'_>,
+    routing: &Routing<'_, '_>,
     camera: &Transform,
     first_person: bool,
     cue: &client_audio::audio::predicted::LocalEatingCue,
@@ -615,7 +623,7 @@ fn local_bite_position(
 /// Hit pieces on the local player's target and on the nearest server-reported cracks.
 fn spawn_mining_cracks(
     system: &mut ParticleSystem,
-    routing: &Routing<'_>,
+    routing: &Routing<'_, '_>,
     local_target: Option<([i32; 3], u8)>,
     camera: [f32; 3],
 ) {
@@ -657,8 +665,7 @@ type ParticleCues<'w, 's> = (
     Option<Res<'w, client_presentation::camera::ServerCameraView>>,
 );
 
-/// Cave culling, profiling, the cosmetic emitters placed by this frame's actor finalization and
-/// the collision boxes kept from the last one.
+/// Frame inputs and scratch buffers for particle simulation.
 type ParticleFrameContext<'w, 's> = (
     Res<'w, session_world::visibility::CaveVisibilityCache>,
     Option<Res<'w, render_scene::RuntimeStageProfiler>>,
@@ -668,7 +675,7 @@ type ParticleFrameContext<'w, 's> = (
     Local<'s, super::ground_effects::GroundEffects>,
     Option<Res<'w, client_presentation::actor_publication::GroundEffectWearers>>,
     Option<Res<'w, client_interaction::movement::MovementTicker>>,
-    Local<'s, ParticleShapes>,
+    Local<'s, sim::ParticleCollisionScratch>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -703,7 +710,7 @@ fn drive_particles(
         mut ground,
         ground_wearers,
         movement,
-        mut shapes,
+        mut scratch,
     ): ParticleFrameContext<'_, '_>,
 ) {
     let (time, actor_alpha) = frame_time;
@@ -740,8 +747,12 @@ fn drive_particles(
         cosmetics.reset();
     }
     let mode = stream.network_id_mode();
-    let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions))
-        .reusing(std::mem::take(&mut *shapes), collisions.last_changed());
+    let world = StreamParticleWorld::with_scratch(
+        stream,
+        collisions.registry(mode),
+        Some(&collisions),
+        std::mem::take(&mut *scratch),
+    );
     let routing = Routing {
         world: &world,
         stream,
@@ -891,7 +902,7 @@ fn drive_particles(
         ground_wearers.as_deref().map_or(&[], |wearers| &wearers.0),
         &view,
     );
-    *shapes = world.into_shapes();
+    *scratch = world.into_scratch();
     if changed {
         frame.set_changed();
     }

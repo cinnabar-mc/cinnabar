@@ -4,6 +4,22 @@ mod batch_layout;
 mod lazy_compaction;
 mod memory;
 
+/// Padding must not shift the first or last slot of any packed word.
+#[test]
+fn packed_addresses_match_integer_division() {
+    for bits in PACKED_BITS {
+        let per_word = u32::BITS as usize / usize::from(bits);
+        assert_eq!(word_count(bits), BLOCKS_PER_SUB_CHUNK.div_ceil(per_word));
+        for linear in 0..BLOCKS_PER_SUB_CHUNK {
+            assert_eq!(
+                packing(bits).locate(linear),
+                (linear / per_word, linear % per_word),
+                "bits={bits} cell={linear}"
+            );
+        }
+    }
+}
+
 /// Column decoding agrees with per-block lookup at every width, including truncated words.
 #[test]
 fn column_indices_match_block_lookup() {

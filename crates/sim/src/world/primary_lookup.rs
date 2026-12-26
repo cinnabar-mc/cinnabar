@@ -30,7 +30,7 @@ impl PaletteWorld<'_> {
             }
             return Err(WorldQueryError::UnloadedChunk(key.chunk()));
         }
-        let Some(sub_chunk) = self.store.sub_chunk(key) else {
+        let Some(sub_chunk) = self.store.sub_chunk_ref(key) else {
             return Ok(self.registry.air_runtime_id);
         };
         if sub_chunk.storages().len() <= layer {

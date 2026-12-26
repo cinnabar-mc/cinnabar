@@ -4,15 +4,15 @@ use std::collections::{BTreeSet, HashMap};
 
 use world::{ChunkKey, SUB_CHUNK_SIDE, SubChunkKey};
 
-use super::{Aabb, BlockPhysics, BlockPhysicsFacts, PaletteWorld, Vec3, WorldQueryError};
+use super::{
+    Aabb, BlockPhysics, BlockPhysicsFacts, EXACT_COORDINATE, PaletteWorld, Vec3, WorldQueryError,
+};
 use assets::block_shapes::SelectionContext;
 
 /// Layer slot without block storage; every layer of an unknown cell holds it.
 pub const TERRAIN_NO_LAYER: u16 = u16::MAX;
 /// Shape index of the known-empty shape.
 pub const TERRAIN_EMPTY_SHAPE: u32 = 0;
-/// Coordinates up to this magnitude survive the native single-precision shape origin.
-const EXACT_COORDINATE: i32 = 1 << f32::MANTISSA_DIGITS;
 
 /// Geometry kinds a sample resolves; unrequested kinds cost nothing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

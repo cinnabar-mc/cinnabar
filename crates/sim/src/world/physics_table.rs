@@ -2,7 +2,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeSet, HashMap},
     sync::Arc,
 };
 
@@ -16,12 +16,12 @@ const DENSE_RUNTIME_ID_LIMIT: u32 = 1 << 16;
 ///
 /// Sequential registries index their IDs directly, so the per-block lookup in collision
 /// and ray scans is one bounds-checked load. Hashed IDs are spread over the whole `u32`
-/// range and stay in the ordered map. Bit-identical collision shape lists are shared, so
+/// range and use a hash map. Bit-identical collision shape lists are shared, so
 /// the many states with the same geometry read one allocation.
 #[derive(Debug, Clone)]
 pub(super) struct PhysicsTable {
     dense: Vec<Option<BlockPhysics>>,
-    sparse: BTreeMap<u32, BlockPhysics>,
+    sparse: HashMap<u32, BlockPhysics>,
     dense_limit: u32,
     shape_sets: BTreeSet<InternedShapes>,
 }
@@ -73,7 +73,7 @@ impl PhysicsTable {
     pub(super) fn new(id_space: CollisionIdSpace) -> Self {
         Self {
             dense: Vec::new(),
-            sparse: BTreeMap::new(),
+            sparse: HashMap::new(),
             dense_limit: match id_space {
                 CollisionIdSpace::Sequential => DENSE_RUNTIME_ID_LIMIT,
                 CollisionIdSpace::Hashed => 0,
@@ -141,14 +141,12 @@ impl PhysicsTable {
     /// shared when it holds none.
     pub(super) fn remove_from(table: &mut Arc<Self>, first_runtime_id: u32) {
         let first_slot = first_runtime_id as usize;
-        if table.dense.len() <= first_slot
-            && table.sparse.range(first_runtime_id..).next().is_none()
-        {
+        if table.dense.len() <= first_slot && table.sparse.keys().all(|&id| id < first_runtime_id) {
             return;
         }
         let table = Arc::make_mut(table);
         table.dense.truncate(first_slot);
-        table.sparse.split_off(&first_runtime_id);
+        table.sparse.retain(|&id, _| id < first_runtime_id);
     }
 }
 
