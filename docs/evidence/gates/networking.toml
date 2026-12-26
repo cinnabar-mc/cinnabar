@@ -42,10 +42,10 @@ closes_when = "A Windows run recovers."
 
 [[gap]]
 id = "networking-pack-offer-silence"
-kind = "defect"
+kind = "provisional"
 paths = ["core/proxy/login_deadline.go"]
-summary = "A server that goes silent after offering its packs waits without a limit, and login deadlines have no retail comparison."
-closes_when = "The wait ends as retail's does."
+summary = "A server silent for 300 s between its pack offer and StartGame ends the join, where no retail limit was found; login deadlines have no retail comparison."
+closes_when = "A version-matched run shows how retail ends each silence, and ours is no stricter."
 
 [[gap]]
 id = "networking-linux-device-claim"
