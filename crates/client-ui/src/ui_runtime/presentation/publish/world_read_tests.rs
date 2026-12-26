@@ -2,19 +2,25 @@ use super::*;
 use world::{BlockEntityKey, BlockEntityNbt, NbtCompound, NbtValue};
 
 const STATION: [i32; 3] = [-17, 64, -1];
+const OPEN_SEQUENCE: u64 = 2;
+
+/// Both world fixtures start in the station's dimension.
+fn bootstrap() -> protocol::WorldBootstrap {
+    protocol::WorldBootstrap {
+        local_player_unique_id: 11,
+        local_player_runtime_id: 42,
+        dimension: 0,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    }
+}
 
 /// Creates an admitted world owner with no streaming workers.
 fn world() -> client_world::WorldAuthority {
     client_world::WorldAuthority::new(
-        protocol::WorldBootstrap {
-            local_player_unique_id: 11,
-            local_player_runtime_id: 42,
-            dimension: 0,
-            player_position: [0.0; 3],
-            world_spawn_position: [0; 3],
-            air_network_id: 0,
-            block_network_ids_are_hashes: false,
-        },
+        bootstrap(),
         Arc::new(assets::RuntimeAssets::diagnostic()),
         None,
         [0.0; 3],
@@ -22,22 +28,22 @@ fn world() -> client_world::WorldAuthority {
     )
 }
 
+/// Successive windows deliberately reuse both ID and block position.
+fn station_open(window_type: i8) -> protocol::InventoryEvent {
+    protocol::InventoryEvent::Open(protocol::ContainerOpenEvent {
+        container: protocol::ContainerIdentity::window(7),
+        window_type,
+        position: STATION,
+        runtime_entity_id: -1,
+    })
+}
+
 /// Admits a station window at a negative global block position before frame capture.
 fn open(window_type: i8) -> (player_state::PlayerState, UiRuntime) {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = UiRuntime::new(1);
     runtime
-        .enqueue_inventory_event(
-            &mut player,
-            1,
-            1,
-            protocol::InventoryEvent::Open(protocol::ContainerOpenEvent {
-                container: protocol::ContainerIdentity::window(7),
-                window_type,
-                position: STATION,
-                runtime_entity_id: -1,
-            }),
-        )
+        .enqueue_inventory_event(&mut player, 1, OPEN_SEQUENCE, station_open(window_type))
         .unwrap();
     runtime.drain_pending_inventory(&mut player);
     assert!(runtime.inventory_open());
@@ -158,7 +164,7 @@ fn the_next_lectern_tick_restores_the_saved_spread_without_echoing_it() {
         let mut world = world();
         commit(&mut world, &lectern(0, &pages));
         let (mut player, mut runtime) = open(protocol::WINDOW_TYPE_LECTERN);
-        assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 10));
+        assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 10, || OPEN_SEQUENCE));
         assert!(runtime.book_key(&mut player, semantic_input::KeyboardKey::PageDown));
         assert_eq!(
             runtime.take_client_packet(),
@@ -168,10 +174,10 @@ fn the_next_lectern_tick_restores_the_saved_spread_without_echoing_it() {
             commit(&mut world, &lectern(spread, &pages));
         }
         assert!(!observe(&player, &mut runtime, &world));
-        assert!(!runtime.tick_lectern(&mut player, world.inventory_ui(), 10));
+        assert!(!runtime.tick_lectern(&mut player, world.inventory_ui(), 10, || OPEN_SEQUENCE));
         assert_eq!(runtime.screen_state().book.as_ref().unwrap().page, 2);
 
-        assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 11));
+        assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 11, || OPEN_SEQUENCE));
         let saved = reply.unwrap_or(0);
         assert_eq!(
             runtime.screen_state().book.as_ref().unwrap().page,
@@ -189,6 +195,103 @@ fn the_next_lectern_tick_restores_the_saved_spread_without_echoing_it() {
 }
 
 #[test]
+fn a_lectern_waits_for_book_data_queued_before_the_window_open() {
+    let mut stream = chunk_pipeline::WorldStream::new(bootstrap());
+    stream
+        .submit(
+            OPEN_SEQUENCE - 1,
+            protocol::WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
+                dimension: 0,
+                position: STATION,
+                nbt: lectern(1, &["First", "Second", "Third"])
+                    .encode_root()
+                    .unwrap(),
+            }),
+        )
+        .unwrap();
+    let (mut player, mut runtime) = open(protocol::WINDOW_TYPE_LECTERN);
+    stream.commit(OPEN_SEQUENCE).unwrap();
+    assert!(stream.committed_sequence() < OPEN_SEQUENCE);
+    assert!(
+        !runtime.tick_lectern(&mut player, stream.authority().inventory_ui(), 1, || {
+            stream.committed_sequence()
+        })
+    );
+    assert!(!observe(&player, &mut runtime, stream.authority()));
+    assert!(runtime.inventory_open());
+    assert!(runtime.screen_state().book.is_none());
+    assert!(!runtime.has_client_packet());
+
+    test_time::eventually("lectern block entity committed", || {
+        stream.poll([0.0; 3], 0);
+        assert!(stream.take_fatal_error().is_none());
+        stream.committed_sequence() >= OPEN_SEQUENCE
+    });
+    assert!(
+        runtime.tick_lectern(&mut player, stream.authority().inventory_ui(), 2, || {
+            stream.committed_sequence()
+        })
+    );
+    let book = runtime.screen_state().book.as_ref().unwrap();
+    assert_eq!(book.page, 2);
+    assert_eq!(book.pages[book.page], "Third");
+    assert!(!runtime.has_client_packet());
+    runtime.finish_book(&mut player, false);
+    assert_eq!(
+        runtime.take_client_packet(),
+        Some(protocol::lectern_update_packet(1, 3, STATION))
+    );
+}
+
+#[test]
+fn a_missing_lectern_retires_at_the_open_sequence_even_with_later_inventory_traffic() {
+    let world = world();
+    let (mut player, mut runtime) = open(protocol::WINDOW_TYPE_LECTERN);
+    runtime
+        .enqueue_inventory_event(
+            &mut player,
+            1,
+            OPEN_SEQUENCE + 1,
+            protocol::InventoryEvent::Options(protocol::InventoryOptions::default()),
+        )
+        .unwrap();
+    assert!(runtime.drain_pending_inventory(&mut player));
+    assert!(!runtime.tick_lectern(&mut player, world.inventory_ui(), 1, || OPEN_SEQUENCE - 1));
+    assert!(runtime.inventory_open());
+    assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 1, || OPEN_SEQUENCE));
+    assert!(!runtime.inventory_open());
+    assert_eq!(player.inventory.ledger().window_kind(), None);
+    assert!(player.inventory.ledger().pending_batch().unwrap().is_none());
+    assert!(!runtime.has_client_packet());
+}
+
+#[test]
+fn a_replacement_lectern_at_the_same_position_waits_for_its_own_book() {
+    let mut world = world();
+    let (mut player, mut runtime) = open(protocol::WINDOW_TYPE_LECTERN);
+    commit(&mut world, &lectern(0, &["Old"]));
+    assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 1, || OPEN_SEQUENCE));
+    commit(&mut world, &NbtCompound::default());
+    let replacement = OPEN_SEQUENCE + 3;
+    runtime
+        .enqueue_inventory_event(
+            &mut player,
+            1,
+            replacement,
+            station_open(protocol::WINDOW_TYPE_LECTERN),
+        )
+        .unwrap();
+    assert!(runtime.drain_pending_inventory(&mut player));
+    assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 1, || replacement - 1));
+    assert!(runtime.inventory_open());
+    assert!(runtime.screen_state().book.is_none());
+    commit(&mut world, &lectern(0, &["New"]));
+    assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 2, || replacement));
+    assert_eq!(runtime.screen_state().book.as_ref().unwrap().pages, ["New"]);
+    assert!(!runtime.has_client_packet());
+}
+
+#[test]
 fn an_invalid_lectern_retires_its_window_even_before_the_first_page_opens() {
     let mut empty = lectern(0, &["Removed"]);
     empty.insert("hasBook", NbtValue::Byte(0));
@@ -196,13 +299,21 @@ fn an_invalid_lectern_retires_its_window_even_before_the_first_page_opens() {
         for opened in [false, true] {
             let mut world = world();
             let (mut player, mut runtime) = open(protocol::WINDOW_TYPE_LECTERN);
+            let before_open = OPEN_SEQUENCE - 1;
             if opened {
                 commit(&mut world, &lectern(0, &["Present"]));
-                assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 1));
+                assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 1, || before_open));
                 assert!(runtime.screen_state().book.is_some());
             }
             commit(&mut world, &root);
-            assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 2));
+            if !opened {
+                assert!(
+                    !runtime.tick_lectern(&mut player, world.inventory_ui(), 2, || before_open)
+                );
+                assert!(runtime.inventory_open());
+            }
+            let committed = if opened { before_open } else { OPEN_SEQUENCE };
+            assert!(runtime.tick_lectern(&mut player, world.inventory_ui(), 2, || committed));
             assert!(runtime.screen_state().book.is_none());
             assert!(!runtime.inventory_open());
             assert_eq!(player.inventory.ledger().window_kind(), None);
@@ -213,7 +324,7 @@ fn an_invalid_lectern_retires_its_window_even_before_the_first_page_opens() {
                 .enqueue_inventory_event(
                     &mut player,
                     1,
-                    2,
+                    OPEN_SEQUENCE + 1,
                     protocol::InventoryEvent::Options(protocol::InventoryOptions::default()),
                 )
                 .unwrap();

@@ -32,7 +32,7 @@ pub(super) fn armor(
 enum LecternObservation {
     Unchanged,
     Changed,
-    MissingBook,
+    MissingBook { pending_open: Option<u64> },
 }
 
 /// Opens a newly admitted window in time for this frame, leaving turns to the game tick.
@@ -49,16 +49,22 @@ pub(super) fn open_lectern(
 
 impl UiRuntime {
     /// Restores the saved spread once per game tick before input, even without a server reply.
+    /// A first read can miss the book until the world commits through the window open.
     pub fn tick_lectern(
         &mut self,
         player: &mut player_state::PlayerState,
         world: client_world::ui_read::InventoryUi<'_>,
         tick: u64,
+        committed_sequence: impl FnOnce() -> u64,
     ) -> bool {
         match observe_lectern(player, self, Some(world), Some(tick)) {
             LecternObservation::Unchanged => false,
             LecternObservation::Changed => true,
-            LecternObservation::MissingBook => {
+            LecternObservation::MissingBook { pending_open } => {
+                // Only retire a previous reader while the new window awaits its block entity.
+                if pending_open.is_some_and(|open| committed_sequence() < open) {
+                    return self.screen_state_mut().book.take().is_some();
+                }
                 // Losing the book dismisses the window without a user exit update.
                 self.screen_state_mut().book = None;
                 self.close_inventory(player);
@@ -100,18 +106,22 @@ fn observe_lectern(
     let (Some(world), Some(position)) = (world, ledger.window_position()) else {
         return Unchanged;
     };
-    let current = current.filter(|book| book.source == BookSource::Lectern(position));
+    let open_sequence = ledger.window_open_sequence();
+    let current = current.filter(|book| {
+        book.source == BookSource::Lectern(position) && book.lectern_open_sequence == open_sequence
+    });
     if current
         .as_ref()
         .is_some_and(|book| tick.is_none() || book.lectern_tick == tick)
     {
         return Unchanged;
     }
+    let pending_open = open_sequence.filter(|_| current.is_none());
     let Some(nbt) = world.block_entity_compound(position.into()) else {
-        return MissingBook;
+        return MissingBook { pending_open };
     };
     let Some(page) = lectern_page(&nbt) else {
-        return MissingBook;
+        return MissingBook { pending_open };
     };
     if let Some(book) = current
         && book
@@ -127,6 +137,7 @@ fn observe_lectern(
         return Changed;
     }
     let mut book = lectern_book(position, nbt, page);
+    book.lectern_open_sequence = open_sequence;
     book.lectern_tick = tick;
     runtime.open_book(book);
     Changed

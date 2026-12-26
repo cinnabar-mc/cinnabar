@@ -23,6 +23,7 @@ pub struct BookState {
     baseline: Vec<String>,
     /// Reuse parsed pages while the block actor is unchanged.
     pub(super) lectern_nbt: Option<std::sync::Arc<world::NbtCompound>>,
+    pub(super) lectern_open_sequence: Option<u64>,
     pub(super) lectern_tick: Option<u64>,
     /// A lectern's left page may be beyond the last page of the book.
     pub page: usize,
@@ -50,6 +51,7 @@ impl BookState {
             source,
             baseline: pages.clone(),
             lectern_nbt: None,
+            lectern_open_sequence: None,
             lectern_tick: None,
             pages,
             page: 0,

@@ -207,16 +207,14 @@ pub(crate) fn drive_chat_keyboard_input(
         !menu_cancel_button(menu.as_deref(), *button) || mouse_buttons.just_pressed(*button)
     });
     let (window, mut cursor) = window.into_inner();
-    let authority = world
-        .as_deref()
-        .and_then(|world| world.stream())
-        .map(|stream| stream.authority());
+    let stream = world.as_deref().and_then(|world| world.stream());
     if runtime.inventory_open()
-        && let (Some(world), Some(movement)) = (authority, movement)
+        && let (Some(stream), Some(movement)) = (stream, movement)
         && runtime.bypass_change_detection().tick_lectern(
             player_runtime.bypass_change_detection(),
-            world.inventory_ui(),
+            stream.authority().inventory_ui(),
             movement.completed_tick(),
+            || stream.committed_sequence(),
         )
     {
         runtime.set_changed();
@@ -224,6 +222,7 @@ pub(crate) fn drive_chat_keyboard_input(
             player_runtime.set_changed();
         }
     }
+    let authority = stream.map(|stream| stream.authority());
     let input_available = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());

@@ -159,6 +159,7 @@ struct StorageWindow {
     /// Server-pushed window properties (furnace progress, brew time, ...).
     data: BTreeMap<i32, i32>,
     generation: u64,
+    open_sequence: Option<u64>,
     identity: Option<ContainerIdentity>,
     /// The container name of a chest-like block that requests must use instead of the level entity.
     block_container: Option<u8>,
