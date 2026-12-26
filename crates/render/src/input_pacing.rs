@@ -201,15 +201,19 @@ struct History {
 }
 
 impl History {
-    /// Starts over from `sample` when it is under half or over double the median, so stale
-    /// history never outlives a step change.
+    /// One stall must not restart warm-up after every wait. Drop slow estimates immediately
+    /// on a speedup so they cannot hold input past the new, shorter frames.
     fn record(&mut self, sample: Duration) {
-        if self
-            .quantile(MEDIAN)
-            .is_some_and(|median| sample * 2 < median || sample > median * 2)
-        {
-            self.len = 0;
-            self.next = 0;
+        if let Some(median) = self.quantile(MEDIAN) {
+            let previous = self.samples[(self.next + HISTORY - 1) % HISTORY];
+            let slower = sample.min(previous) > median * 2;
+            if slower || sample * 2 < median {
+                self.len = 0;
+                self.next = 0;
+                if slower {
+                    self.push(previous);
+                }
+            }
         }
         self.push(sample);
     }
