@@ -10,7 +10,8 @@ GOWORK=off go run . -dir "$EVIDENCE/world" -addr 127.0.0.1:19132 \
 
 Join with one client and accept the required pack. The fixture runs automatically in
 survival or adventure. Both dimensions use the same fixed camera and neutral panels
-at depths 4, 16 and 32. The two 16×16 PNGs are original solid grey fills.
+at depths 4, 16 and 32. The two 16×16 PNGs in
+`tools/localserver/fixtures/fog_reset/pack/textures/` are original solid grey fills.
 
 Watch stderr for `fog_reset` checkpoints. Allow the scene to settle within each
 60-input window before sampling the panel centres.
