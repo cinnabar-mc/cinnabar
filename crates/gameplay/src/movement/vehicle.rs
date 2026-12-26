@@ -2,8 +2,9 @@
 //!
 //! Each tick the rider's move input paddles the boat locally and the rider sits on its seat
 //! at the predicted pose. Inputs then report the boat's position and rotation. A server
-//! correction of a retained tick rewinds the boat to it and replays the later inputs. A
-//! correction of any other tick restarts prediction from the corrected state.
+//! correction of a retained tick rewinds the boat to it and replays the later inputs, waiting
+//! for the next tick to complete when it names the newest one. A correction of any other tick
+//! restarts prediction from the corrected state.
 
 use std::collections::VecDeque;
 
@@ -121,6 +122,8 @@ pub(super) struct VehiclePrediction {
     pending: Option<(Session, BoatInput)>,
     /// The session's latest committed ticks, oldest first.
     history: VecDeque<RecordedTick>,
+    /// A correction of the newest committed tick, applied once the next one has completed.
+    held: Option<VehicleCorrection>,
     /// Xorshift state for the wave's big-wave draws.
     wave_seed: u32,
 }
@@ -137,6 +140,10 @@ impl VehiclePrediction {
         world: &impl CollisionWorld,
     ) -> Result<Option<[f32; 3]>, WorldQueryError> {
         self.pending = None;
+        let newest = self.history.back().map(|record| record.tick);
+        if let Some(held) = self.held.take_if(|held| Some(held.tick) < newest) {
+            self.rewind(&held, world);
+        }
         let Some(vehicle) = vehicle else {
             self.reset();
             return Ok(None);
@@ -262,6 +269,7 @@ impl VehiclePrediction {
     pub(super) fn reset(&mut self) {
         self.session = None;
         self.pending = None;
+        self.held = None;
         self.history.clear();
     }
 
@@ -309,10 +317,11 @@ impl VehiclePrediction {
     }
 
     /// Corrects the boat at the correction's tick, replays the retained ticks after it and
-    /// returns the rider's seat feet on the result. An unretained tick, or terrain missing
-    /// from the replay, continues from the corrected state instead. A correction of another
-    /// vehicle, from before this session or its revision, no newer than one already applied,
-    /// or with non-finite state is ignored.
+    /// returns the rider's seat feet on the result. A correction of the newest tick moves
+    /// nothing until the next one has completed uncorrected, as in vanilla. An unretained tick,
+    /// or terrain missing from the replay, continues from the corrected state instead. A
+    /// correction of another vehicle, from before this session or its revision, no newer than
+    /// one already applied, or with non-finite state is ignored.
     pub(super) fn correct(
         &mut self,
         correction: &VehicleCorrection,
@@ -330,6 +339,7 @@ impl VehiclePrediction {
             || correction.runtime_id != session.owner.runtime_id
             || correction.revision.pose < session.owner.pose_revision
             || correction.tick <= session.stale_through?
+            || self.held.is_some_and(|held| correction.tick < held.tick)
         {
             return None;
         }
@@ -337,6 +347,22 @@ impl VehiclePrediction {
         // still apply.
         session.owner.pose_revision = correction.revision.pose;
         session.motion_revision = correction.revision.motion;
+        let newest = self.history.back().map(|record| record.tick);
+        if newest == Some(correction.tick) {
+            self.held = Some(*correction);
+            return None;
+        }
+        self.held = None;
+        self.rewind(correction, world)
+    }
+
+    /// Applies an accepted correction and replays the retained ticks after it.
+    fn rewind(
+        &mut self,
+        correction: &VehicleCorrection,
+        world: &impl CollisionWorld,
+    ) -> Option<[f32; 3]> {
+        let session = self.session.as_mut()?;
         session.stale_through = Some(correction.tick);
         self.pending = None;
         while self

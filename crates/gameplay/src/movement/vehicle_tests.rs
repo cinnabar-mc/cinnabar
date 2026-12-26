@@ -216,18 +216,18 @@ fn a_correction_restarts_prediction_from_the_newest_server_state() {
         ..correction(10, 2.0)
     };
     assert_eq!(predicted.correct(&other, &Lake), None);
-    let seat = predicted.correct(&correction(10, 2.0), &Lake).unwrap();
-    assert_eq!(seat[0], 2.0);
-    let feed = predicted.feed(1.0).unwrap();
-    assert_eq!(
-        (feed.position[0], feed.yaw, feed.velocity),
-        (2.0, 45.0, [0.0; 3])
-    );
-    // An older correction arriving later does not undo the newer one.
-    assert_eq!(predicted.correct(&correction(8, 5.0), &Lake), None);
-    assert_eq!(predicted.feed(1.0).unwrap().position[0], 2.0);
+    let seat = predicted.correct(&correction(9, 2.0), &Lake).unwrap();
+    assert!((seat[0] - 2.0).abs() < 0.1);
+    let corrected = predicted.feed(1.0).unwrap();
+    assert!((corrected.yaw - 45.0).abs() < 1.0);
+    // An older correction arriving later does not undo the newer one, even one still waiting.
+    for newest in [9, 10] {
+        assert_eq!(predicted.correct(&correction(newest, 2.0), &Lake), None);
+        assert_eq!(predicted.correct(&correction(8, 5.0), &Lake), None);
+        assert_eq!(predicted.feed(1.0).unwrap(), corrected);
+    }
     // Prediction continues from the corrected boat.
-    let next = drive(&mut predicted, boat(), 11, 1);
+    let next = drive(&mut predicted, boat(), 11, 2);
     assert!((next.position[0] - 2.0).abs() < 0.5);
 }
 
@@ -421,7 +421,7 @@ fn a_correction_replays_the_ticks_after_it() {
         angular_velocity: Some(0.0),
         on_ground: false,
     };
-    uninterrupted.correct(&correction, &Lake).unwrap();
+    assert_eq!(uninterrupted.correct(&correction, &Lake), None);
     drive(&mut uninterrupted, boat(), 6, 4);
     drive(&mut corrected, boat(), 6, 4);
     corrected.correct(&correction, &Lake).unwrap();
@@ -431,4 +431,29 @@ fn a_correction_replays_the_ticks_after_it() {
     );
     assert_eq!((late.position, late.yaw), (early.position, early.yaw));
     assert_eq!(late.velocity, early.velocity);
+}
+
+/// A correction of the newest tick leaves the next one uncorrected, then rewinds it.
+#[test]
+fn a_correction_of_the_newest_tick_waits_for_the_next() {
+    let mut predicted = VehiclePrediction::default();
+    let at = drive(&mut predicted, boat(), 1, 10);
+    let mut uncorrected = predicted.clone();
+    let correction = VehicleCorrection {
+        runtime_id: 7,
+        revision: client_world::VehicleRevision::default(),
+        tick: 10,
+        position: [2.0, at.position[1], at.position[2]],
+        velocity: [0.0; 3],
+        rotation: [0.0, 0.0],
+        angular_velocity: None,
+        on_ground: false,
+    };
+    assert_eq!(predicted.correct(&correction, &Lake), None);
+    assert_eq!(
+        drive(&mut predicted, boat(), 11, 1),
+        drive(&mut uncorrected, boat(), 11, 1)
+    );
+    let next = drive(&mut predicted, boat(), 12, 1);
+    assert!(next.position[0] > 2.0, "{next:?}");
 }
