@@ -10,10 +10,7 @@ pub(super) fn shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<Shap
     }
     Some(match () {
         _ if shapes.intersects(
-            ShapeTraits::VISUAL_UNIT
-                | ShapeTraits::ANVIL
-                | ShapeTraits::CACTUS
-                | ShapeTraits::BREWING_STAND,
+            ShapeTraits::VISUAL_UNIT | ShapeTraits::CACTUS | ShapeTraits::BREWING_STAND,
         ) || record.traits.contains(BlockTraits::WATER)
             || record.traits.contains(BlockTraits::LAVA)
             || shapes.intersects(ShapeTraits::BUBBLE_COLUMN | ShapeTraits::CHORUS_PLANT) =>

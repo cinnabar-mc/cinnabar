@@ -6,6 +6,7 @@ use assets::{
 };
 use std::sync::OnceLock;
 
+mod anvils;
 mod families;
 mod gates;
 mod state_variants;
@@ -213,7 +214,6 @@ fn movement_height_does_not_define_a_class_visual_box() {
     for name in [
         "minecraft:mud",
         "minecraft:soul_sand",
-        "minecraft:anvil",
         "minecraft:cactus",
         "minecraft:brewing_stand",
         "minecraft:firefly_bush",
