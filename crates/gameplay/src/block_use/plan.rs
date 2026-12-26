@@ -4,7 +4,7 @@ use super::{
     HeldPlacementInventory, LocalUse, PlacementContext, UsePose, UseSurroundings, VesselUse,
     VesselWorld, block_takes_use_press, candle_cake, eaten_cake, held_block_store_id,
     paired_item_block, paired_item_fits, predicted_placement, predicted_toggle, repeats_while_held,
-    seed_planting_cell,
+    seed_planting_cell, surroundings::placement_fact,
 };
 use crate::{
     interaction_authority::FrozenBlockObservation, mining::FrozenMiningSelection,
@@ -224,7 +224,14 @@ impl UseScene<'_, '_> {
                 build_height,
                 |cell| {
                     let block = palette.primary_runtime_id(cell).ok()?;
-                    Some(collisions.block_facts(mode, block))
+                    Some(placement_fact(
+                        collisions,
+                        mode,
+                        palette,
+                        cell,
+                        block,
+                        surroundings.held.placement,
+                    ))
                 },
             )
         {

@@ -265,15 +265,14 @@ fn local_use_decides_interaction_placement_or_nothing() {
     assert_eq!(place(&block, [2, 64, 0], 4, &grass), LocalUse::Place);
     assert_eq!(place(&block, [0, 64, 0], 4, &grass), LocalUse::Nothing);
     // Interactive blocks succeed unless sneaking with an item.
-    let chest = surroundings("minecraft:chest", "minecraft:air");
-    assert_eq!(place(&empty, [2, 63, 0], 1, &chest), LocalUse::Interact);
-    assert_eq!(place(&block, [2, 63, 0], 1, &chest), LocalUse::Interact);
-    let sneaking = UseSurroundings {
-        sneaking: true,
-        ..chest
-    };
-    assert_eq!(place(&block, [2, 63, 0], 1, &sneaking), LocalUse::Place);
-    assert_eq!(place(&empty, [2, 63, 0], 1, &sneaking), LocalUse::Interact);
+    for name in ["minecraft:chest", "minecraft:crafting_table"] {
+        let mut around = surroundings(name, "minecraft:air");
+        assert_eq!(place(&empty, [2, 63, 0], 1, &around), LocalUse::Interact);
+        assert_eq!(place(&block, [2, 63, 0], 1, &around), LocalUse::Interact);
+        around.sneaking = true;
+        assert_eq!(place(&block, [2, 63, 0], 1, &around), LocalUse::Place);
+        assert_eq!(place(&empty, [2, 63, 0], 1, &around), LocalUse::Interact);
+    }
     let iron = surroundings("minecraft:iron_door", "minecraft:air");
     assert_eq!(place(&empty, [2, 63, 0], 1, &iron), LocalUse::Nothing);
 }

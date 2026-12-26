@@ -261,6 +261,113 @@ fn interaction_and_replacement_facts_preserve_pinned_classification() {
     }
 }
 
+/// Placement must agree on the clicked and adjacent cells in both network ID modes.
+#[test]
+fn crafting_tables_replace_cover_and_partial_snow_in_place() {
+    use super::super::surroundings::placement_fact;
+    use assets::{
+        NetworkIdMode,
+        facts::{BlockProperty, StateValue},
+    };
+    use world::{BlockUpdate, ChunkStore, SubChunkKey};
+
+    let records = palette(false);
+    let collisions = crate::movement::PhysicsCollisionRegistries::from_assets(
+        assets::pinned_block_registry_bytes(),
+        &records,
+        include_bytes!("../../../../assets/data/block-physics-v2259.bin"),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let clicked = [8, 8, 8];
+    let above = [8, 9, 8];
+    let mut around = super::surroundings("minecraft:stone", "minecraft:air");
+    let stone = around.clicked;
+    let air = around.neighbor;
+    around.held = crate::test_support::block_fact("minecraft:crafting_table");
+    for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+        let mut store = ChunkStore::new();
+        store.mark_sub_chunk_loaded(key).unwrap();
+        let read = |store: &ChunkStore, id| {
+            let palette =
+                sim::PaletteWorld::new(store, collisions.registry(mode), 0, Default::default());
+            placement_fact(
+                &collisions,
+                mode,
+                &palette,
+                clicked,
+                id,
+                around.held.placement,
+            )
+        };
+        let mut partial_snow = None;
+        for record in &records {
+            let replace = match record.name.as_ref() {
+                "minecraft:bush"
+                | "minecraft:leaf_litter"
+                | "minecraft:short_dry_grass"
+                | "minecraft:tall_dry_grass"
+                | "minecraft:sculk_vein"
+                | "minecraft:resin_clump"
+                | "minecraft:bubble_column"
+                | "minecraft:vine"
+                | "minecraft:glow_lichen"
+                | "minecraft:pink_petals"
+                | "minecraft:wildflowers" => true,
+                "minecraft:stone" | "minecraft:oak_sapling" => false,
+                "minecraft:snow_layer" => {
+                    let Some(StateValue::Int(height)) = record.property(BlockProperty::Height)
+                    else {
+                        panic!("snow height");
+                    };
+                    *height < i32::from(assets::TOP_SNOW_LAYER_COUNT) - 1
+                }
+                _ => continue,
+            };
+            let id = match mode {
+                NetworkIdMode::Sequential => record.sequential_id,
+                NetworkIdMode::Hashed => record.network_hash,
+            };
+            if replace && record.traits.contains(T::SNOW_LAYER) {
+                partial_snow = Some(id);
+            }
+            let fact = read(&store, id);
+            around.clicked = fact;
+            around.neighbor = air;
+            assert_eq!(
+                around.destination(clicked, 1),
+                (if replace { clicked } else { above }, true),
+                "{}",
+                record.name
+            );
+            around.clicked = stone;
+            around.neighbor = fact;
+            assert_eq!(
+                around.destination(clicked, 1),
+                (above, replace),
+                "{}",
+                record.name
+            );
+        }
+        let id = |name| collisions.block_default_runtime_id(mode, name).unwrap();
+        for (extra, replace) in [
+            ("minecraft:stone", false),
+            ("minecraft:short_dry_grass", true),
+        ] {
+            store
+                .update_block(
+                    key,
+                    BlockUpdate::new(8, 8, 8, 1, id(extra)),
+                    id("minecraft:air"),
+                )
+                .unwrap();
+            let snow = read(&store, partial_snow.unwrap());
+            assert_eq!(snow.traits.contains(T::REPLACEABLE), replace, "{extra}");
+        }
+    }
+}
+
 #[test]
 fn placement_traits_preserve_pinned_identity_and_state_classification() {
     for legacy in [false, true] {
