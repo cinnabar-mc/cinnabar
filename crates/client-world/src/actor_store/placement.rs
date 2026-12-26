@@ -20,7 +20,7 @@ pub fn seat_world_offset(local: [f32; 3], yaw_degrees: f32) -> [f32; 3] {
     ]
 }
 
-fn wrap_degrees(degrees: f32) -> f32 {
+pub(super) fn wrap_degrees(degrees: f32) -> f32 {
     (degrees + 180.0).rem_euclid(360.0) - 180.0
 }
 
@@ -188,11 +188,14 @@ impl ActorStore {
         Some(seat)
     }
 
-    /// Feet position and body yaw of `rider_unique_id` on its mount's seat, when linked and known.
+    /// Feet position of `rider_unique_id` on its mount's seat, turned as the latest frame drew
+    /// the mount, and the body yaw the seat gives it, when linked and known.
     pub(crate) fn rider_seat_pose(&self, rider_unique_id: i64) -> Option<([f32; 3], f32)> {
         let ridden = self.ridden_unique_id(rider_unique_id)?;
         let mount = self.actors.get(self.unique_to_runtime.get(&ridden)?)?;
-        self.rider_seat_on(rider_unique_id, mount.position, mount.yaw)
+        let (_, body_yaw) = self.rider_seat_on(rider_unique_id, mount.position, mount.yaw)?;
+        let [feet, ..] = self.rider_seats(rider_unique_id)?;
+        Some((feet, body_yaw))
     }
 
     /// Feet position and body yaw of `rider_unique_id` on its mount's seat, were the mount's

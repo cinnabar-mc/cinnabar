@@ -92,6 +92,39 @@ impl super::ActorStore {
             && self.controlling_passenger(vehicle) == Some(rider)
     }
 
+    /// Whether `rider` may sprint on its vehicle: it steers a camel.
+    pub(crate) fn rider_can_sprint(&self, rider: i64) -> bool {
+        self.ridden_unique_id(rider)
+            .and_then(|vehicle| self.snapshot_by_unique(vehicle))
+            .is_some_and(|mount| {
+                mount.entity_fact.native_class == assets::facts::entity::NativeEntityClass::Camel
+                    && self.controlling_passenger(mount.unique_id) == Some(rider)
+            })
+    }
+
+    /// Whether `rider` gets off its vehicle by jumping. A boat keeps jumping riders, and so
+    /// does a mount that spends the jump itself on the rider in its controlling seat: one that
+    /// leaps with a jump strength, dashes or moves vertically.
+    pub(crate) fn jump_leaves_vehicle(&self, rider: i64) -> bool {
+        use assets::facts::entity::NativeEntityClass;
+        use protocol_ids::{ActorFlag, Attribute};
+        let Some(mount) = self
+            .ridden_unique_id(rider)
+            .and_then(|vehicle| self.snapshot_by_unique(vehicle))
+        else {
+            return false;
+        };
+        let has = |flag: ActorFlag| mount.flag(flag.wire_value());
+        let leaps = has(ActorFlag::PowerJump)
+            && mount
+                .attributes
+                .contains_key(Attribute::HorseJumpStrength.wire_name());
+        let spends_jump =
+            leaps || has(ActorFlag::Dash) || has(ActorFlag::CanUseVerticalMovementAction);
+        mount.entity_fact.native_class != NativeEntityClass::Boat
+            && !(spends_jump && self.controlling_passenger(mount.unique_id) == Some(rider))
+    }
+
     /// The vehicle's passengers in seat order, the one ordering that seats, driver selection
     /// and fallback seats all read: its passenger list, filtered to riders whose actors exist.
     /// No passengers without the vehicle.

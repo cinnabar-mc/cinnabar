@@ -107,14 +107,16 @@ pub(super) fn tick_mode(
     if input.travel() == MovementMode::Riding {
         // Vehicles reset their passengers' fall distance.
         next.fall_distance = 0.0;
-        next.velocity = Vec3::ZERO;
+        if state.seated {
+            next.velocity = Vec3::ZERO;
+        }
         next.movement = Vec3::ZERO;
         next.requested_movement = Vec3::ZERO;
         next.jump_delay = 0;
         let result = TickResult {
             tick: next.tick,
             position: next.position,
-            velocity: Vec3::ZERO,
+            velocity: next.velocity,
             movement: Vec3::ZERO,
             // A seated rider never moves on its own, so its last contacts stay reported.
             collisions: next.collisions,

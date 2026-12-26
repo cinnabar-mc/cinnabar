@@ -1,8 +1,12 @@
 use super::*;
 
 impl PhysicsSampleContext {
-    /// Expires release slowdown and sprint blocking together before the next fixed tick.
-    pub(super) fn for_next_tick(mut self, completed_tick: u64) -> Self {
+    /// The context of the frame's fixed tick `index`, after `completed_tick`: release slowdown
+    /// and sprint blocking expire together, and the rider sits where its mount is by then.
+    pub(super) fn for_next_tick(mut self, completed_tick: u64, index: usize) -> Self {
+        if let Some(seat) = self.ride_seats.and_then(|seats| seats.get(index).copied()) {
+            self.mode_intent.ride_seat = Some(seat);
+        }
         self.release_use_modifier = self
             .release_use_modifier
             .filter(|(through_tick, _)| completed_tick < *through_tick);
@@ -257,10 +261,9 @@ impl ControllerFrame {
         input.sneaking = self
             .sneak_override
             .map_or(choice.sneaking, |sneaking| sneaking || choice.forced_sneak);
-        if matches!(
-            input.mode,
-            sim::MovementMode::Crawling | sim::MovementMode::Riding
-        ) {
+        if input.mode == sim::MovementMode::Crawling
+            || (input.mode == sim::MovementMode::Riding && choice.mode != input.mode)
+        {
             input.sprinting = false;
         }
         if input.mode == sim::MovementMode::Riding {

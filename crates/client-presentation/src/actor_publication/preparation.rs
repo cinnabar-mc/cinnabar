@@ -394,6 +394,7 @@ pub fn advance_actor_frame(
             sample_world(stream);
         }
         stream.advance_actor_interpolation_frame(step.ticks);
+        stream.note_drawn_actor_frame(step.partial_tick);
         // The tick reads the swing drawn last frame, so this frame's lands after it. Final
         // preparation then repeats these samples and reuses the pose readiness took.
         if let Some(swing) = input.swing_progress.take() {

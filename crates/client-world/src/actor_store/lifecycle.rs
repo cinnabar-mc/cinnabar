@@ -128,6 +128,7 @@ impl ActorStore {
                 tick_links: Default::default(),
                 max_actor_links: max_actors.min(MAX_TRACKED_ACTOR_LINKS),
                 local_vehicle: Default::default(),
+                drawn_mount: Default::default(),
                 seat_bindings: HashMap::new(),
                 seat_bases: HashMap::new(),
                 scratch: Default::default(),

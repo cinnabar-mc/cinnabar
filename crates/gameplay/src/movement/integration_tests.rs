@@ -180,6 +180,7 @@ mod sprint_hold;
 mod touch_sprint_button;
 include!("integration_tests/dismount.rs");
 include!("integration_tests/dismount_placement.rs");
+include!("integration_tests/mounted_ticks.rs");
 include!("integration_tests/immobile.rs");
 include!("integration_tests/input_locks.rs");
 include!("integration_tests/connected_shapes.rs");

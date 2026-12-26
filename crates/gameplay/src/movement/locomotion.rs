@@ -59,6 +59,8 @@ pub struct ModeIntent {
     pub vehicle: Option<super::vehicle::SteeredVehicle>,
     /// The mounted vehicle selects this local player as its controller.
     pub vehicle_controlled_locally: bool,
+    /// A riding tick the player jumps in is its last on the mount.
+    pub jump_leaves_mount: bool,
     /// Abilities permit flight.
     pub can_fly: bool,
     /// Effective flight value and authority retained from the winning ability layer.
@@ -415,6 +417,9 @@ impl ModeTracker {
             }
         };
         if intent.ride.is_some() {
+            let sprint =
+                self.sprint_trigger
+                    .select(self.sprinting, self.previous_feet, intent, observed);
             self.last_flight = intent.flight;
             self.last_ability_sequence = intent.ability_sequence;
             self.mode = MovementMode::Riding;
@@ -422,7 +427,10 @@ impl ModeTracker {
             self.poses.swimming = false;
             // The mounted sneak producer stops an accepted crawl.
             self.poses.crawling = false;
-            self.sprinting = false;
+            self.sprinting = sprint.sustained;
+            if !self.sprinting {
+                self.sprint_trigger.clear_latch();
+            }
             self.sneaking = false;
             self.previous_feet = Some(observed.feet);
             self.fall_fly_ticks = 0;
@@ -431,9 +439,9 @@ impl ModeTracker {
                 travel_mode: None,
                 sneaking: false,
                 forced_sneak: false,
-                sprinting: false,
-                start_sprinting: false,
-                refused_sprint: false,
+                sprinting: self.sprinting,
+                start_sprinting: sprint.started,
+                refused_sprint: sprint.started && !self.sprinting,
                 flight_request,
                 glide_ascent: false,
             });

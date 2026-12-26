@@ -152,6 +152,9 @@ pub struct PhysicsSampleContext {
     /// Analog-axis sample of the controlling device.
     pub analogue_move_vector: [f32; 2],
     pub mode_intent: ModeIntent,
+    /// The rider's seat for each tick of the frame. Without it every tick reads
+    /// [`ModeIntent::ride_seat`].
+    pub ride_seats: Option<client_world::RiderSeats>,
     pub input: super::TickInput,
 }
 

@@ -704,6 +704,7 @@ fn a_mounted_controller_streams_a_frozen_pose_with_steering_intact() {
     let mut physics = settled_controller();
     let rider = ModeIntent {
         ride: Some(RideKind::Horse),
+        sprint_blocked: true,
         ..ModeIntent::default()
     };
     let before = physics.network_position().unwrap();

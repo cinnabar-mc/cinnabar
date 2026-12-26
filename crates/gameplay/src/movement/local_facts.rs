@@ -21,12 +21,16 @@ pub struct LocalMovementFacts {
     /// Runtime identity of the retained mount, when its actor is available.
     pub mount_runtime_id: Option<u64>,
     pub ride_seat: Option<[f32; 3]>,
+    /// The seat for each tick a frame can run, as the mount moves between them.
+    pub ride_seats: Option<client_world::RiderSeats>,
     /// The retained mount's placement, which places the player when it gets off.
     pub mount: Option<MountFacts>,
     /// The boat the player steers from its controlling seat.
     pub vehicle: Option<super::vehicle::SteeredVehicle>,
     /// The current vehicle selects the local player as its controller.
     pub vehicle_controlled_locally: bool,
+    /// A tick the player jumps in ends its ride.
+    pub jump_leaves_mount: bool,
     /// Abilities permit flight.
     pub can_fly: bool,
     pub flight: FlightAuthority,
@@ -41,6 +45,7 @@ pub struct LocalMovementFacts {
     pub depth_strider: u8,
     pub soul_speed: u8,
     pub swift_sneak: u8,
+    /// Hunger bars sprinting on foot, and all but a camel's driver while riding.
     pub sprint_blocked: bool,
     pub sprint_start_blocked: bool,
     /// Native swim continuation stops without usable food above the sprint floor,
@@ -64,9 +69,12 @@ impl LocalMovementFacts {
             ride: None,
             mount_runtime_id: None,
             ride_seat: None,
+            ride_seats: None,
             mount: None,
             vehicle: None,
             vehicle_controlled_locally: false,
+            sprint_blocked: self.swim_hunger_blocked,
+            jump_leaves_mount: false,
             ..self
         }
     }
@@ -152,6 +160,7 @@ pub fn read(
         ride_seat: ride
             .and(stream.local_rider_seat_pose())
             .map(|(position, _)| position),
+        ride_seats: ride.and(stream.local_rider_seats()),
         mount: mount_unique_id
             .and_then(|unique| stream.actor_by_unique_id(unique))
             .map(|mount| MountFacts {
@@ -170,6 +179,7 @@ pub fn read(
             .then(|| steered_vehicle(stream))
             .flatten(),
         vehicle_controlled_locally: stream.local_vehicle_controlled(),
+        jump_leaves_mount: ride.is_some() && stream.local_jump_leaves_mount(),
         can_fly,
         flight: capabilities.map(|caps| caps.flight).unwrap_or_default(),
         ability_sequence: player.facts.local_abilities_sequence(),
@@ -193,7 +203,11 @@ pub fn read(
         )
         .unwrap_or(0),
         swim_hunger_blocked: !can_fly && hunger_below_floor.unwrap_or(true),
-        sprint_blocked: !can_fly && hunger_below_floor.unwrap_or(true),
+        sprint_blocked: if ride.is_some() {
+            !stream.local_rider_can_sprint()
+        } else {
+            !can_fly && hunger_below_floor.unwrap_or(true)
+        },
         sprint_start_blocked: item_in_use,
     }
 }

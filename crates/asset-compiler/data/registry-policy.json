@@ -6390,6 +6390,17 @@
       }
     },
     {
+      "id": "class-Camel",
+      "status": "verified",
+      "members": [
+        "minecraft:camel",
+        "minecraft:camel_husk"
+      ],
+      "facts": {
+        "native_class": "Camel"
+      }
+    },
+    {
       "id": "class-DragonFireball",
       "status": "provisional",
       "members": [

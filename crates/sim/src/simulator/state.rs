@@ -21,6 +21,9 @@ pub struct PlayerState {
     #[serde(default)]
     pub requested_movement: Vec3,
     pub on_ground: bool,
+    /// Whether the latest tick rode a mount. The tick that boards one keeps its velocity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) seated: bool,
     pub jump_delay: u8,
     /// Vanilla swim-amount blend retained across ticks and replay. Both
     /// the swimming and crawling flags advance it before the jump system.
@@ -127,6 +130,7 @@ impl PlayerState {
             movement: Vec3::ZERO,
             requested_movement: Vec3::ZERO,
             on_ground: false,
+            seated: false,
             jump_delay: 0,
             swim_amount: 0.0,
             swim_pose_active: false,

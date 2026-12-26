@@ -256,6 +256,7 @@ impl Simulator {
         if !input.jumping {
             next.jump_delay = 0;
         }
+        next.seated = input.travel() == MovementMode::Riding;
         let grounded_at_start = next.on_ground;
         let mut sampled = sample(
             world,

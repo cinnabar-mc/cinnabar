@@ -219,6 +219,10 @@ impl WorldStream {
     pub fn advance_actor_interpolation_frame(&mut self, ticks: u32) {
         self.authority.advance_actor_interpolation_frame(ticks)
     }
+    /// Records the fraction of a tick this frame draws the advanced actors at.
+    pub fn note_drawn_actor_frame(&mut self, partial_tick: f32) {
+        self.authority.note_drawn_frame(partial_tick)
+    }
     /// Re-evaluates visuals without a tick if the local view changed since the last advance.
     pub fn refresh_local_view(&mut self) {
         self.authority.refresh_local_view()

@@ -335,7 +335,10 @@ fn mounted_sneak_and_jump_replay_without_crouching_or_moving_the_seat() {
                 network_position: physics.network_position().unwrap(),
                 tick: physics.state().unwrap().tick,
                 on_ground: true,
-                velocity: Some([0.0; 3]),
+                velocity: physics
+                    .state()
+                    .map(|state| [state.velocity.x, state.velocity.y, state.velocity.z])
+                    .map(|velocity| velocity.map(|axis| axis as f32)),
             };
             let seat = [2.0, 3.0, 4.0];
             let frame = physics.advance_with_context(

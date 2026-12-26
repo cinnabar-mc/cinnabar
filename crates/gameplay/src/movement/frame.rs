@@ -598,6 +598,7 @@ impl LocomotionState {
                         ride_seat: facts.ride_seat,
                         vehicle: facts.vehicle,
                         vehicle_controlled_locally: facts.vehicle_controlled_locally,
+                        jump_leaves_mount: facts.jump_leaves_mount,
                         can_fly: facts.can_fly,
                         flight: facts.flight,
                         ability_sequence: facts.ability_sequence,
@@ -615,6 +616,7 @@ impl LocomotionState {
                         sprint_start_blocked: facts.sprint_start_blocked,
                         stop_sprinting: controlled.stop_sprinting,
                     },
+                    ride_seats: facts.ride_seats,
                     release_use_modifier: movement_ticker.release_use_modifier(),
                     input: super::TickInput {
                         movement_buttons: filtered_movement_buttons(
@@ -652,6 +654,19 @@ impl LocomotionState {
         };
         if let Some(sample) = frame.samples.last() {
             self.sprint_button_down = sample.input.sprint_down && !always_sprint;
+            if let Some(mount) = facts.mount_runtime_id
+                && facts.jump_leaves_mount
+                && sample.processed.ride.is_some()
+                && sample.jumping
+                && !facts.input_locks.blocks(ClientInputLock::Dismount)
+            {
+                self.pending_dismount.get_or_insert(PendingDismount {
+                    session: movement_ticker.session_generation,
+                    mount,
+                    trigger: ClientInputLock::Jump,
+                    client_places: facts.client_places_dismount(),
+                });
+            }
             self.controls
                 .adopt_tick_sprinting(sample.processed.sprinting);
             if let Some(speed) = physics.latest_movement_speed() {

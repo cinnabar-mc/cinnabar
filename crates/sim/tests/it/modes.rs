@@ -274,20 +274,21 @@ fn creative_hover_damps_harder_and_vertical_speed_scales_ascent() {
 fn riding_freezes_player_motion_but_still_reports_a_tick() {
     let world = empty(BlockPhysicsFlags::default());
     let mut state = PlayerState::new(Vec3::new(0.5, 10.0, 0.5));
-    state.velocity = Vec3::new(0.3, -0.5, 0.3);
-    let result = tick(
-        &mut state,
-        MovementInput {
-            mode: MovementMode::Riding,
-            forward: 1.0,
-            ..MovementInput::default()
-        },
-        &world,
-    );
-    assert_eq!(state.position, Vec3::new(0.5, 10.0, 0.5));
-    assert_eq!(result.movement, Vec3::ZERO);
-    assert_eq!(result.velocity, Vec3::ZERO);
-    assert_eq!(state.tick, 1);
+    state.velocity = Vec3::new(0.25, -0.5, 0.25);
+    let input = MovementInput {
+        mode: MovementMode::Riding,
+        forward: 1.0,
+        ..MovementInput::default()
+    };
+    // The boarding tick still reports the velocity the player boarded with.
+    for (completed, velocity) in [(1, state.velocity), (2, Vec3::ZERO)] {
+        let result = tick(&mut state, input, &world);
+        assert_eq!(state.position, Vec3::new(0.5, 10.0, 0.5));
+        assert_eq!(result.movement, Vec3::ZERO);
+        assert_eq!(result.velocity, velocity);
+        assert_eq!(state.velocity, velocity);
+        assert_eq!(state.tick, completed);
+    }
 }
 
 #[test]

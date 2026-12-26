@@ -127,7 +127,7 @@ impl LocalPhysicsController {
                 .state_at(state.tick)
                 .filter(|captured| captured.fall_distance() != state.fall_distance())
                 .map(|_| state.fall_distance());
-            let mut context = context.for_next_tick(state.tick);
+            let mut context = context.for_next_tick(state.tick, tick_index);
             input.item_use_movement_modifier = context
                 .release_use_modifier
                 .map(|(_, modifier)| item_use_factor(modifier))
@@ -558,6 +558,15 @@ impl LocalPhysicsController {
                     self.jump.jump_pulse_pending = false;
                     input = live_input.unwrap_or(input);
                     input.jump_pressed = false;
+                    if context.mode_intent.jump_leaves_mount
+                        && input.mode == sim::MovementMode::Riding
+                        && input.jumping
+                    {
+                        // The frame's later ticks run once the player got off.
+                        let later = allowed - tick_index - 1;
+                        self.clock.accumulated_seconds += later as f64 * LOCAL_PHYSICS_TICK_SECONDS;
+                        break;
+                    }
                 }
                 Err(error) => {
                     if let Some(previous) = before_flight_action.as_ref() {

@@ -14,10 +14,12 @@ mod construction;
 mod effect_members;
 pub use colliders::{ActorCollider, ActorCollisionBounds};
 pub use local_vehicle::{LocalVehicleFeed, VehicleRevision};
+pub use rider_ticks::RiderSeats;
 mod death_visibility;
 mod local_presentation;
 mod local_vehicle;
 mod native_facts;
+mod rider_ticks;
 #[cfg(test)]
 pub(crate) use appearance_preparation::MAX_APPEARANCES_PUBLISHED_PER_FRAME;
 
@@ -713,6 +715,7 @@ struct Riding {
     max_actor_links: usize,
     /// The vehicle the local player steers, whose pose the client predicts.
     local_vehicle: local_vehicle::LocalVehicle,
+    drawn_mount: rider_ticks::DrawnMount,
     /// Each vehicle's passenger list in vanilla's order, including linked riders whose actors
     /// do not exist yet; the inverse of `rider_to_ridden`.
     vehicle_riders: HashMap<i64, Vec<i64>>,
