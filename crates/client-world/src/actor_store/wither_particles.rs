@@ -1,6 +1,5 @@
 use assets::facts::ParticleEffect;
-use protocol::{ActorMetadataValue, SpawnParticleEffectEvent};
-use protocol_ids::ActorDataKey;
+use protocol::SpawnParticleEffectEvent;
 
 use super::{
     ActorStore,
@@ -24,10 +23,7 @@ impl ActorStore {
                 continue;
             }
             let shield = actor_animation::wither_shield_powered(actor);
-            let invulnerable = matches!(
-                actor.metadata.get(&ActorDataKey::InvulnerableTicks.wire_value()),
-                Some(ActorMetadataValue::Int(ticks)) if *ticks != 0
-            );
+            let invulnerable = actor_animation::wither_invulnerable_ticks(actor) != 0.0;
             let mut seed = actor.runtime_id ^ u64::from(actor.status.age_ticks).rotate_left(32);
             let mut emit = |position, effect: ParticleEffect| {
                 push_effect(

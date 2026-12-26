@@ -128,3 +128,23 @@ fn smoke_varies_between_ticks_and_skips_invalid_poses() {
     store.advance_wither_particles();
     assert!(store.take_particle_effects().is_empty());
 }
+
+#[test]
+fn wither_spawn_swirls_accept_short_invulnerability_ticks() {
+    let mut store = wither(1, 0);
+    let key = ActorDataKey::InvulnerableTicks.wire_value();
+    store
+        .actors
+        .get_mut(&7)
+        .unwrap()
+        .metadata
+        .insert(key, ActorMetadataValue::Short(10));
+    assert_eq!(tick(&mut store).len(), 6);
+    store
+        .actors
+        .get_mut(&7)
+        .unwrap()
+        .metadata
+        .insert(key, ActorMetadataValue::Short(0));
+    assert_eq!(tick(&mut store).len(), 3);
+}

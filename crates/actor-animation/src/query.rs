@@ -161,6 +161,11 @@ pub(super) fn owner_identifier(actor: &dyn AnimatedActor) -> &Arc<str> {
     }
 }
 
+/// The invulnerability timer accepted by the Wither's animation queries.
+pub fn wither_invulnerable_ticks(actor: &dyn AnimatedActor) -> f32 {
+    metadata_number(actor, ActorDataKey::InvulnerableTicks.wire_value()).unwrap_or_default()
+}
+
 /// Whether the Wither shows its armor and shield particles.
 pub fn wither_shield_powered(actor: &dyn AnimatedActor) -> bool {
     actor.entity_fact().is_wither()
@@ -803,9 +808,7 @@ fn carries_block(actor: &dyn AnimatedActor, context: &ActorTickContext) -> bool 
 /// Samples the white spawn fade for a living Wither at its completed actor age.
 #[must_use]
 pub fn wither_spawn_overlay_alpha(actor: &dyn AnimatedActor, age_ticks: u64) -> f32 {
-    if metadata_number(actor, ActorDataKey::InvulnerableTicks.wire_value())
-        .is_some_and(|ticks| ticks > 0.0)
-    {
+    if wither_invulnerable_ticks(actor) > 0.0 {
         (1.0 - age_ticks as f32 * 0.0075).max(0.0)
     } else {
         0.0
