@@ -431,7 +431,7 @@ impl AudioEngine {
         self.output
             .hardware_staged
             .retain(|source| !source.cancelled());
-        self.voices.retain(|voice| !voice.shared.finished());
+        self.retire_voices();
         self.clock += f64::from(dt.max(0.0));
         let mut started = Vec::new();
         self.resume_decoded(&mut started, listener, settings);
@@ -620,6 +620,22 @@ impl AudioEngine {
         self.start_rolled(request, listener, settings, managed, roll)
     }
 
+    /// Allow one full mix of stopped recordings to drain without using live playback slots.
+    fn retire_voices(&mut self) {
+        if self.voices.len() > MAX_VOICES {
+            for voice in self
+                .voices
+                .iter()
+                .rev()
+                .filter(|voice| voice.shared.detached_capture() && !voice.shared.finished())
+                .skip(MAX_VOICES)
+            {
+                voice.shared.cancel();
+            }
+        }
+        self.voices.retain(|voice| !voice.shared.finished());
+    }
+
     /// Admits a stronger voice without freeing a slot still owned by stalled hardware.
     fn reserve_voice(&mut self, priority: u8, gain: f32) -> bool {
         let capturing = self.output.capturing;
@@ -647,7 +663,7 @@ impl AudioEngine {
         if (priority, gain) > (victim.priority, victim.gain) {
             victim.shared.cancel();
             if !capturing || !victim.shared.on_hardware() {
-                self.voices.swap_remove(index);
+                self.voices.remove(index);
             }
             return true;
         }

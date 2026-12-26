@@ -125,3 +125,44 @@ fn stopped_or_dropped_recordings_release_their_controls() {
     assert!(engine.pump(None, 0.0, &settings).is_empty());
     assert!(engine.voices.is_empty());
 }
+
+#[test]
+fn unpulled_recordings_keep_only_the_newest_detached_voice_controls() {
+    use crate::named_audio::{AudioDevice, CAPTURE_CHANNELS};
+
+    let mut engine = engine(&[("loop", "ui"), ("current", "ui")]);
+    let (mut device, _hardware) = AudioDevice::memory_mixer();
+    let settings = AudioSettings::default();
+    let mut retained = Vec::new();
+    for _ in 0..2 * MAX_VOICES {
+        retained.push(device.start_capture());
+        engine.prepare_output(Some(&device));
+        let mut sound = SoundRequest::new("loop");
+        sound.looping = true;
+        engine.enqueue(sound);
+        let sources = engine.pump(None, 0.0, &settings);
+        engine.submit_sources(sources, Some(&mut device));
+        device.stop_capture();
+    }
+
+    let mut current = device.start_capture();
+    engine.prepare_output(Some(&device));
+    for _ in 0..MAX_VOICES {
+        engine.enqueue(SoundRequest::new("current"));
+    }
+    let sources = engine.pump(None, 0.0, &settings);
+    assert_eq!(sources.len(), MAX_VOICES);
+    engine.submit_sources(sources, Some(&mut device));
+    assert_eq!(engine.voices.len(), 2 * MAX_VOICES);
+
+    let (oldest, recent) = retained.split_at_mut(MAX_VOICES);
+    assert!(oldest.iter_mut().all(|mixer| mixer.next().is_none()));
+    for mixer in recent.iter_mut() {
+        for _ in 0..CAPTURE_CHANNELS {
+            assert!(mixer.next().is_some_and(|sample| sample > 0.0));
+        }
+    }
+    engine.stop_named("loop");
+    assert!(recent.iter_mut().all(|mixer| mixer.next().is_none()));
+    assert!(current.next().is_some_and(|sample| sample > 0.0));
+}
