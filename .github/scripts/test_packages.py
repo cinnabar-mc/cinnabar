@@ -18,7 +18,7 @@ import sys
 # The client and the packages whose own dependencies turn on features it does not.
 ANCHORS = (
     "architecture", "bedrock-replay", "cinnabar", "cinnabar-mcp", "devtool", "experience-sdk",
-    "experience-terminal-client", "render", "render-scene",
+    "experience-terminal-client", "parity", "render", "render-scene",
 )
 
 

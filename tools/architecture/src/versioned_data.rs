@@ -11,9 +11,27 @@ use crate::{
 
 /// The versions the target manifest pins.
 #[derive(Deserialize)]
-struct Target {
-    wire_protocol: u32,
-    game_version: String,
+pub(super) struct Target {
+    pub(super) wire_protocol: u32,
+    pub(super) game_version: String,
+}
+
+/// Reads the version pin shared by data files and parity evidence.
+pub(super) fn read_target(
+    root: &Path,
+    rules: &crate::policy::VersionedDataRules,
+    diagnostics: &mut Vec<String>,
+) -> Result<Option<Target>, ArchitectureError> {
+    match serde_json::from_str(&read(&root.join(&rules.target))?) {
+        Ok(target) => Ok(Some(target)),
+        Err(error) => {
+            diagnostics.push(format!(
+                "{}: invalid target manifest: {error}",
+                rules.target
+            ));
+            Ok(None)
+        }
+    }
 }
 
 /// Rejects data files named after another version than the pinned target, except listed ones.
@@ -26,15 +44,8 @@ pub(super) fn check_versioned_data(
     let Some(rules) = &policy.versioned_data else {
         return Ok(());
     };
-    let target = match serde_json::from_str::<Target>(&read(&root.join(&rules.target))?) {
-        Ok(target) => target,
-        Err(error) => {
-            diagnostics.push(format!(
-                "{}: invalid target manifest: {error}",
-                rules.target
-            ));
-            return Ok(());
-        }
+    let Some(target) = read_target(root, rules, diagnostics)? else {
+        return Ok(());
     };
     let protocol = format!("v{}", target.wire_protocol);
     let mut used = vec![false; rules.exceptions.len()];

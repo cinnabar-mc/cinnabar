@@ -1,0 +1,32 @@
+schema = 1
+id = "synthetic"
+protocol = 2259
+closes_gaps = []
+packs = []
+viewport = [5, 3]
+steps = ["Start at the first packet", "Respond one tick later", "Inspect the panel"]
+mutant = "change_one_byte"
+
+[[packets]]
+direction = "clientbound"
+packet_id = 11
+relative_tick = 0
+map = [{ name = "session", offset = 1, length = 1 }]
+
+[[packets]]
+direction = "serverbound"
+packet_id = 42
+relative_tick = 1
+map = [{ name = "session", offset = 0, length = 1 }]
+
+[[rects]]
+key = "/panel"
+color = [7, 8, 9, 255]
+layer = 2
+alpha = 1.0
+
+[[probes]]
+id = "panel"
+region = [1, 1, 2, 2]
+rgba = [7, 8, 9, 255]
+tolerance = [1, 2, 0, 0]
