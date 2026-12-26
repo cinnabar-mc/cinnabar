@@ -1,8 +1,6 @@
 //! Particle sweeps in camera order, with one classification per section per frame.
 
-use std::collections::HashMap;
-
-use world::{SUB_CHUNK_SIDE, SubChunk};
+use world::{PackedIndices, PalettedStorage, SUB_CHUNK_SIDE, SubChunk};
 
 use super::{
     Aabb, COLLISION_QUERY_COORDINATE_RANGE, CollisionRegistry, EXACT_COORDINATE,
@@ -10,8 +8,7 @@ use super::{
 };
 
 const SIDE: i32 = SUB_CHUNK_SIDE as i32;
-const GRID: [usize; 3] = [4, 2, 4];
-const SLOTS: usize = GRID[0] * GRID[1] * GRID[2];
+const INITIAL_SLOTS: usize = 1024;
 type Cell = [i32; 3];
 type BoxFaces = [f32; 6];
 
@@ -31,24 +28,25 @@ struct Reach {
 }
 
 #[derive(Clone, Copy)]
-struct Summary {
-    first: usize,
-    all_empty: bool,
-    overhang: Option<Reach>,
+enum Cells<'a> {
+    Empty,
+    FullCube,
+    Packed(PackedIndices<'a>),
+    Layers(&'a [PalettedStorage]),
 }
 
-/// Only the frame can hold section borrows. The full index survives collisions in these slots.
 #[derive(Clone, Copy)]
 struct Section<'a> {
     key: Cell,
-    chunk: Option<&'a SubChunk>,
-    summary: Summary,
+    first: usize,
+    overhang: Option<Reach>,
+    cells: Cells<'a>,
 }
 
 /// Reusable storage for one frame's palette entries and block-local boxes.
 #[derive(Default)]
 pub struct ParticleCollisionScratch {
-    sections: HashMap<Cell, Summary>,
+    vacant: Vec<Option<Section<'static>>>,
     classes: Vec<Shape>,
     boxes: Vec<BoxFaces>,
 }
@@ -57,49 +55,73 @@ pub struct ParticleCollisionScratch {
 pub struct ParticleCollisionScan<'a> {
     world: PaletteWorld<'a>,
     scratch: ParticleCollisionScratch,
-    nearby: [Option<Section<'a>>; SLOTS],
+    sections: Vec<Option<Section<'a>>>,
+    occupied: usize,
     halo: [(i32, i32); 3],
+    confined: bool,
     #[cfg(test)]
     cell_reads: std::cell::Cell<usize>,
+    #[cfg(test)]
+    section_reads: usize,
 }
 
 impl ParticleCollisionScratch {
     /// Starts a new frame without retaining any previous world data.
-    pub fn scan(self, world: PaletteWorld<'_>) -> ParticleCollisionScan<'_> {
+    pub fn scan(mut self, world: PaletteWorld<'_>) -> ParticleCollisionScan<'_> {
         ParticleCollisionScan {
             halo: world.registry.query_halo(),
+            confined: world.registry.collision_halo == [(0, 0); 3]
+                && !world.registry.has_shape_offsets,
             world,
+            sections: std::mem::take(&mut self.vacant),
+            occupied: 0,
             scratch: self,
-            nearby: [None; SLOTS],
             #[cfg(test)]
             cell_reads: std::cell::Cell::new(0),
+            #[cfg(test)]
+            section_reads: 0,
         }
     }
 
     /// Stores each layer's classes consecutively in logical palette order.
-    fn classify(
+    fn classify<'a>(
         &mut self,
         registry: &CollisionRegistry,
-        chunk: Option<&SubChunk>,
-        loaded: bool,
-    ) -> Summary {
-        let mut summary = Summary {
+        key: Cell,
+        layers: Option<&'a [PalettedStorage]>,
+    ) -> Section<'a> {
+        let mut section = Section {
+            key,
             first: self.classes.len(),
-            all_empty: true,
             overhang: None,
+            cells: Cells::Empty,
         };
-        if loaded {
-            let layers = chunk.map_or(&[][..], SubChunk::storages);
-            let ids = layers
-                .iter()
-                .flat_map(|layer| layer.palette().values().iter().copied());
-            for id in ids.chain(layers.is_empty().then_some(registry.air_runtime_id)) {
-                let shape = self.shape(registry, id, &mut summary.overhang);
-                summary.all_empty &= matches!(shape, Shape::Empty);
-                self.classes.push(shape);
-            }
+        let Some(layers) = layers else {
+            return section;
+        };
+        let mut empty = true;
+        let mut cubes = layers.len() <= 1;
+        let ids = layers
+            .iter()
+            .flat_map(|layer| layer.palette().values().iter().copied());
+        for id in ids.chain(layers.is_empty().then_some(registry.air_runtime_id)) {
+            let shape = self.shape(registry, id, &mut section.overhang);
+            empty &= matches!(shape, Shape::Empty);
+            cubes &= matches!(shape, Shape::FullCube);
+            self.classes.push(shape);
         }
-        summary
+        section.cells = if empty {
+            Cells::Empty
+        } else if cubes {
+            Cells::FullCube
+        } else if let [layer] = layers
+            && let Some(indices) = layer.packed_indices()
+        {
+            Cells::Packed(indices)
+        } else {
+            Cells::Layers(layers)
+        };
+        section
     }
 
     /// Displaced shapes and paired doors must be resolved at their owner cell.
@@ -148,7 +170,8 @@ impl<'a> ParticleCollisionScan<'a> {
 
     /// Releases frame data while keeping the buffers for the next scan.
     pub fn into_scratch(mut self) -> ParticleCollisionScratch {
-        self.scratch.sections.clear();
+        // Map in place to release every borrow and keep the table allocation.
+        self.scratch.vacant = self.sections.into_iter().map(|_| None).collect();
         self.scratch.classes.clear();
         self.scratch.boxes.clear();
         self.scratch
@@ -156,65 +179,54 @@ impl<'a> ParticleCollisionScan<'a> {
 
     /// Appends intersecting camera boxes in X, Z, Y, then layer order. Invalid sweeps add nothing.
     pub fn collect(&mut self, min: [f32; 3], max: [f32; 3], out: &mut Vec<BoxFaces>) {
-        let Some(sweep) = Sweep::new(min, max, self.halo) else {
-            return;
-        };
-        let [first, last] = sweep.owners.map(|p| p.map(|v| v.div_euclid(SIDE)));
-        if first == last {
-            let section = self.section(first);
-            if !section.summary.all_empty {
-                let [lo, hi] = sweep.bounds(section.summary);
-                for x in lo[0]..=hi[0] {
-                    for z in lo[2]..=hi[2] {
-                        self.column(section, &sweep, x, z, lo[1]..=hi[1], out);
-                    }
-                }
-            }
-            return;
-        }
-        let Some([low, high]) = self.active_bounds(&sweep, first, last) else {
-            return;
-        };
-
-        // Whole-section traversal would reorder hits across a vertical or Z boundary.
-        for x in low[0]..=high[0] {
-            for z in low[2]..=high[2] {
-                for sy in low[1].div_euclid(SIDE)..=high[1].div_euclid(SIDE) {
-                    let section = self.section([x.div_euclid(SIDE), sy, z.div_euclid(SIDE)]);
-                    if section.summary.all_empty {
-                        continue;
-                    }
-                    let [lo, hi] = sweep.bounds(section.summary);
-                    if x < lo[0] || x > hi[0] || z < lo[2] || z > hi[2] {
-                        continue;
-                    }
-                    let bottom = sy * SIDE;
-                    let ys = lo[1].max(bottom)..=hi[1].min(bottom + (SIDE - 1));
-                    self.column(section, &sweep, x, z, ys, out);
-                }
-            }
-        }
+        self.visit(min, max, |b| out.push(b));
     }
 
-    /// Clip each candidate to its own reach before walking any columns across a boundary.
-    fn active_bounds(&mut self, sweep: &Sweep, first: Cell, last: Cell) -> Option<[Cell; 2]> {
+    /// Visits the same ordered faces as `collect` without requiring a vector.
+    #[inline]
+    pub fn visit(&mut self, min: [f32; 3], max: [f32; 3], mut emit: impl FnMut(BoxFaces)) {
+        let Some(sweep) = Sweep::new(min, max, self.halo, self.confined) else {
+            return;
+        };
+        let [first, last] = sweep.owners.map(section_key);
+        if first == last {
+            let section = self.section(first);
+            if !matches!(section.cells, Cells::Empty) {
+                let [lo, hi] = sweep.bounds(section.overhang);
+                self.range(section, &sweep, lo, hi, &mut emit);
+            }
+            return;
+        }
+        self.cross_sections(&sweep, first, last, &mut emit);
+    }
+
+    /// Only the camera halo may have crossed a boundary. Keep a lone active section on the short path.
+    fn cross_sections(
+        &mut self,
+        sweep: &Sweep,
+        first: Cell,
+        last: Cell,
+        emit: &mut impl FnMut(BoxFaces),
+    ) {
+        let mut only = None;
         let mut low = [i32::MAX; 3];
         let mut high = [i32::MIN; 3];
         for x in first[0]..=last[0] {
             for z in first[2]..=last[2] {
                 for y in first[1]..=last[1] {
                     let key = [x, y, z];
-                    let summary = self.section(key).summary;
-                    if summary.all_empty {
+                    let section = self.section(key);
+                    if matches!(section.cells, Cells::Empty) {
                         continue;
                     }
-                    let [mut lo, mut hi] = sweep.bounds(summary);
+                    let [mut lo, mut hi] = sweep.bounds(section.overhang);
                     for i in 0..3 {
                         let base = key[i] * SIDE;
                         lo[i] = lo[i].max(base);
                         hi[i] = hi[i].min(base + (SIDE - 1));
                     }
                     if (0..3).all(|i| lo[i] <= hi[i]) {
+                        only = Some(section);
                         for i in 0..3 {
                             low[i] = low[i].min(lo[i]);
                             high[i] = high[i].max(hi[i]);
@@ -223,84 +235,182 @@ impl<'a> ParticleCollisionScan<'a> {
                 }
             }
         }
-        (low[0] <= high[0]).then_some([low, high])
+        let Some(section) = only else {
+            return;
+        };
+        if section_key(low) == section_key(high) {
+            self.range(section, sweep, low, high, emit);
+            return;
+        }
+        // Whole-section traversal would reorder hits across a vertical or Z boundary.
+        for x in low[0]..=high[0] {
+            for z in low[2]..=high[2] {
+                for sy in low[1].div_euclid(SIDE)..=high[1].div_euclid(SIDE) {
+                    let section = self.section([x.div_euclid(SIDE), sy, z.div_euclid(SIDE)]);
+                    if matches!(section.cells, Cells::Empty) {
+                        continue;
+                    }
+                    let [lo, hi] = sweep.bounds(section.overhang);
+                    if x < lo[0] || x > hi[0] || z < lo[2] || z > hi[2] {
+                        continue;
+                    }
+                    let bottom = sy * SIDE;
+                    let lo = [x, lo[1].max(bottom), z];
+                    let hi = [x, hi[1].min(bottom + (SIDE - 1)), z];
+                    self.range(section, sweep, lo, hi, emit);
+                }
+            }
+        }
     }
 
-    /// Nearby sections borrow their storage directly, even when successive sweeps alternate.
+    /// Linear probing keeps the borrowed palette in the slot even when two keys hash alike.
+    #[inline]
+    fn slot(&self, [x, y, z]: Cell) -> usize {
+        let key = (x as u64) ^ ((z as u64) << 21) ^ ((y as u64) << 42);
+        let hash = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mask = self.sections.len() - 1;
+        let mut slot = hash.rotate_left(INITIAL_SLOTS.ilog2()) as usize & mask;
+        while let Some(section) = &self.sections[slot] {
+            if section.key == [x, y, z] {
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+        slot
+    }
+
+    /// Rehash only when the frame first exceeds half the table's capacity.
+    fn grow(&mut self) {
+        let size = (self.sections.len() * 2).max(INITIAL_SLOTS);
+        let old = std::mem::replace(&mut self.sections, vec![None; size]);
+        for section in old.into_iter().flatten() {
+            let slot = self.slot(section.key);
+            self.sections[slot] = Some(section);
+        }
+    }
+
+    /// A miss reads the store once, including for unloaded and implicit air sections.
+    #[inline]
     fn section(&mut self, key: Cell) -> Section<'a> {
-        let [x, y, z] = key;
-        let [i, j, k] = [0, 1, 2].map(|axis| key[axis] as usize % GRID[axis]);
-        let slot = (i * GRID[2] + k) * GRID[1] + j;
-        if let Some(section) = self.nearby[slot]
-            && section.key == key
-        {
+        if self.sections.is_empty() {
+            self.grow();
+        }
+        let slot = self.slot(key);
+        if let Some(section) = self.sections[slot] {
             return section;
         }
+        self.load_section(key, slot)
+    }
+
+    /// Only the current frame retains borrows into the world.
+    #[cold]
+    fn load_section(&mut self, key: Cell, mut slot: usize) -> Section<'a> {
+        if self.occupied == self.sections.len() / 2 {
+            self.grow();
+            slot = self.slot(key);
+        }
+        #[cfg(test)]
+        {
+            self.section_reads += 1;
+        }
+        let [x, y, z] = key;
         let address = SubChunkKey::new(self.world.dimension, x, y, z);
         let store = self.world.store;
-        let chunk = store.sub_chunk_ref(address);
-        let summary = if let Some(summary) = self.scratch.sections.get(&key) {
-            *summary
-        } else {
-            let loaded =
-                self.world.record_cell_read(address).is_ok() && store.is_sub_chunk_loaded(address);
-            let summary = self.scratch.classify(self.world.registry, chunk, loaded);
-            self.scratch.sections.insert(key, summary);
-            summary
-        };
-        let section = Section {
-            key,
-            chunk,
-            summary,
-        };
-        self.nearby[slot] = Some(section);
+        let loaded =
+            self.world.record_cell_read(address).is_ok() && store.is_sub_chunk_loaded(address);
+        let layers = loaded.then(|| {
+            store
+                .sub_chunk_ref(address)
+                .map_or(&[][..], SubChunk::storages)
+        });
+        let section = self.scratch.classify(self.world.registry, key, layers);
+        self.sections[slot] = Some(section);
+        self.occupied += 1;
         section
     }
 
-    /// A column stays in one section, so all Y positions share the same layer palettes.
-    fn column(
+    /// The whole range belongs to one section. Hoist the layer and layout outside the cell loop.
+    #[inline]
+    fn range(
         &self,
         section: Section<'_>,
         sweep: &Sweep,
-        x: i32,
-        z: i32,
-        ys: std::ops::RangeInclusive<i32>,
-        out: &mut Vec<BoxFaces>,
+        lo: Cell,
+        hi: Cell,
+        emit: &mut impl FnMut(BoxFaces),
     ) {
-        let layers = section.chunk.map_or(&[][..], SubChunk::storages);
-        let base = ((x.rem_euclid(SIDE) * SIDE + z.rem_euclid(SIDE)) * SIDE) as usize;
-        for y in ys {
-            #[cfg(test)]
-            self.cell_reads.set(self.cell_reads.get() + 1);
-            let cell = [x, y, z];
-            let mut first = section.summary.first;
-            if layers.is_empty() {
-                self.emit(self.scratch.classes[first], cell, sweep, out);
-            }
-            let linear = base + y.rem_euclid(SIDE) as usize;
-            for layer in layers {
-                let len = layer.palette().len();
-                if let Some(index) = layer.palette_index(linear).filter(|&i| i < len) {
-                    self.emit(self.scratch.classes[first + index], cell, sweep, out);
+        match section.cells {
+            Cells::Empty => {}
+            Cells::FullCube => self.cells(lo, hi, |cell| sweep.cube(cell, emit)),
+            Cells::Packed(indices) => {
+                let classes = &self.scratch.classes[section.first..];
+                let mut packed = |cell| {
+                    let shape = classes[indices.index(linear(cell))];
+                    match shape {
+                        Shape::Empty => {}
+                        Shape::FullCube if section.overhang.is_none() => sweep.cube(cell, emit),
+                        _ => self.emit(shape, cell, sweep, emit),
+                    }
+                };
+                if lo == hi {
+                    #[cfg(test)]
+                    self.cell_reads.set(self.cell_reads.get() + 1);
+                    packed(lo);
+                } else {
+                    self.cells(lo, hi, packed);
                 }
-                first += len;
+            }
+            Cells::Layers(layers) => self.cells(lo, hi, |cell| {
+                let mut first = section.first;
+                if layers.is_empty() {
+                    self.emit(self.scratch.classes[first], cell, sweep, emit);
+                }
+                for layer in layers {
+                    let len = layer.palette().len();
+                    if let Some(index) = layer.palette_index(linear(cell)).filter(|&i| i < len) {
+                        self.emit(self.scratch.classes[first + index], cell, sweep, emit);
+                    }
+                    first += len;
+                }
+            }),
+        }
+    }
+
+    /// A one-cell sweep needs no loop setup.
+    #[inline]
+    fn cells(&self, lo: Cell, hi: Cell, mut visit: impl FnMut(Cell)) {
+        #[cfg(test)]
+        let mut visit = |cell| {
+            self.cell_reads.set(self.cell_reads.get() + 1);
+            visit(cell);
+        };
+        if lo[0] == hi[0] && lo[2] == hi[2] {
+            for y in lo[1]..=hi[1] {
+                visit([lo[0], y, lo[2]]);
+            }
+            return;
+        }
+        for x in lo[0]..=hi[0] {
+            for z in lo[2]..=hi[2] {
+                for y in lo[1]..=hi[1] {
+                    visit([x, y, z]);
+                }
             }
         }
     }
 
     /// Translates fixed boxes with the same single-precision additions as the camera.
-    #[inline]
-    fn emit(&self, shape: Shape, cell: Cell, sweep: &Sweep, out: &mut Vec<BoxFaces>) {
+    fn emit(&self, shape: Shape, cell: Cell, sweep: &Sweep, emit: &mut impl FnMut(BoxFaces)) {
         match shape {
             Shape::Empty => {}
             Shape::FullCube => {
                 let [x, y, z] = cell.map(|v| v as f32);
-                sweep.append([x, y, z, x + 1.0, y + 1.0, z + 1.0], out);
+                sweep.append([x, y, z, x + 1.0, y + 1.0, z + 1.0], emit);
             }
             Shape::Boxes(first, end) => {
                 let [x, y, z] = cell.map(|v| v as f32);
                 for &[x0, y0, z0, x1, y1, z1] in &self.scratch.boxes[first..end] {
-                    sweep.append([x0 + x, y0 + y, z0 + z, x1 + x, y1 + y, z1 + z], out);
+                    sweep.append([x0 + x, y0 + y, z0 + z, x1 + x, y1 + y, z1 + z], emit);
                 }
             }
             Shape::Positional(id) => {
@@ -315,14 +425,27 @@ impl<'a> ParticleCollisionScan<'a> {
                     cell,
                     physics,
                     &|shape| shape.intersects(query),
-                    &mut |shape| out.push(faces(shape)),
+                    &mut |shape| emit(faces(shape)),
                 );
             }
         }
     }
 }
 
+/// Section coordinates round toward negative infinity.
+#[inline]
+fn section_key(cell: Cell) -> Cell {
+    cell.map(|v| v.div_euclid(SIDE))
+}
+
+/// Packed cells run vertically within each X, Z column.
+#[inline]
+fn linear([x, y, z]: Cell) -> usize {
+    ((x.rem_euclid(SIDE) * SIDE + z.rem_euclid(SIDE)) * SIDE + y.rem_euclid(SIDE)) as usize
+}
+
 struct Sweep {
+    precise: bool,
     min: [f32; 3],
     max: [f32; 3],
     exact: [Cell; 2],
@@ -330,25 +453,45 @@ struct Sweep {
 }
 
 impl Sweep {
-    /// Round before flooring the outer bounds just as in the camera's owner search.
-    fn new(min: [f32; 3], max: [f32; 3], halo: [(i32, i32); 3]) -> Option<Self> {
-        // Both legal endpoints round outwards when projected to f32.
-        let [lower, upper] = COLLISION_QUERY_COORDINATE_RANGE.map(|v| v as f32);
+    /// Cell maxima are open while all integer origins are exactly representable.
+    #[inline]
+    fn new(min: [f32; 3], max: [f32; 3], halo: [(i32, i32); 3], confined: bool) -> Option<Self> {
         if min == max
-            || !(0..3).all(|i| {
-                min[i] > lower
-                    && max[i] < upper
-                    && min[i] <= max[i]
-                    && max[i] - min[i] <= MAX_COLLISION_QUERY_EXTENT as f32
-            })
+            || !(0..3)
+                .all(|i| (0.0..=MAX_COLLISION_QUERY_EXTENT as f32).contains(&(max[i] - min[i])))
         {
             return None;
         }
-        let owners: [Cell; 2] = [
-            std::array::from_fn(|i| (min[i] + halo[i].0 as f32).floor() as i32),
-            std::array::from_fn(|i| (max[i] + halo[i].1 as f32).floor() as i32),
+        let edge = EXACT_COORDINATE as f32;
+        if !(0..3).all(|i| min[i] > -edge && max[i] < edge) {
+            return Self::distant(min, max, halo);
+        }
+        let exact = [
+            min.map(|v| v.floor() as i32),
+            max.map(|v| v.ceil() as i32 - 1),
         ];
-        // Outside consecutive float integers a neighbouring origin can round into the sweep.
+        let owners = if confined {
+            exact
+        } else {
+            Self::owners(min, max, halo)
+        };
+        Some(Self {
+            precise: true,
+            min,
+            max,
+            exact,
+            owners,
+        })
+    }
+
+    /// Outside consecutive float integers a neighbouring origin can round into the sweep.
+    #[cold]
+    fn distant(min: [f32; 3], max: [f32; 3], halo: [(i32, i32); 3]) -> Option<Self> {
+        let [lower, upper] = COLLISION_QUERY_COORDINATE_RANGE.map(|v| v as f32);
+        if !(0..3).all(|i| min[i] > lower && max[i] < upper) {
+            return None;
+        }
+        let owners = Self::owners(min, max, halo);
         let exact = [0, 1].map(|end| {
             std::array::from_fn(|i| {
                 let v = [min, max][end][i];
@@ -360,6 +503,7 @@ impl Sweep {
             })
         });
         Some(Self {
+            precise: false,
             min,
             max,
             exact,
@@ -367,9 +511,18 @@ impl Sweep {
         })
     }
 
+    /// The camera rounds each translated bound before flooring it.
+    #[inline]
+    fn owners(min: [f32; 3], max: [f32; 3], halo: [(i32, i32); 3]) -> [Cell; 2] {
+        [
+            std::array::from_fn(|i| (min[i] + halo[i].0 as f32).floor() as i32),
+            std::array::from_fn(|i| (max[i] + halo[i].1 as f32).floor() as i32),
+        ]
+    }
+
     /// Ordinary sections read only swept cells. A fence, for example, adds only the row below.
-    fn bounds(&self, summary: Summary) -> [Cell; 2] {
-        let Some(reach) = summary.overhang else {
+    fn bounds(&self, overhang: Option<Reach>) -> [Cell; 2] {
+        let Some(reach) = overhang else {
             return self.exact;
         };
         let [mut lo, mut hi] = self.exact;
@@ -384,11 +537,23 @@ impl Sweep {
         [lo, hi]
     }
 
+    /// Exact cell bounds already exclude cubes that touch only at a face.
+    #[inline]
+    fn cube(&self, [x, y, z]: Cell, emit: &mut impl FnMut(BoxFaces)) {
+        let [x, y, z] = [x, y, z].map(|v| v as f32);
+        let b = [x, y, z, x + 1.0, y + 1.0, z + 1.0];
+        if self.precise {
+            emit(b);
+        } else {
+            self.append(b, emit);
+        }
+    }
+
     /// Touching a face alone is not an intersection.
     #[inline]
-    fn append(&self, b: BoxFaces, out: &mut Vec<BoxFaces>) {
+    fn append(&self, b: BoxFaces, emit: &mut impl FnMut(BoxFaces)) {
         if (0..3).all(|i| b[i] < self.max[i] && b[i + 3] > self.min[i]) {
-            out.push(b);
+            emit(b);
         }
     }
 }
@@ -409,6 +574,27 @@ fn faces(shape: Aabb) -> BoxFaces {
 mod tests {
     use super::*;
     use world::{BLOCKS_PER_SUB_CHUNK, ChunkStore};
+
+    /// Revisiting 96 columns five sections deep must not repeat any world lookups.
+    #[test]
+    fn scattered_sweeps_read_each_section_once() {
+        let registry = CollisionRegistry::new();
+        let store = ChunkStore::new();
+        let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+        let mut scan = ParticleCollisionScratch::default().scan(world);
+        let mut out = Vec::new();
+        for _ in 0..3 {
+            for x in -6..6 {
+                for z in -4..4 {
+                    for y in -2..3 {
+                        let min = [x, y, z].map(|v| (v * SIDE + 4) as f32);
+                        scan.collect(min, min.map(|v| v + 0.5), &mut out);
+                    }
+                }
+            }
+        }
+        assert_eq!(scan.section_reads, 12 * 8 * 5);
+    }
 
     /// Ordinary shapes read only the swept cells, even with a fence in the registry.
     #[test]

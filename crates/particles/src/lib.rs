@@ -44,7 +44,7 @@ pub use triggers::{
     item_icon_request, named_request, native_request, parse_molang_variables, terrain_request,
     totem_activation_request,
 };
-pub use world::{BlockIdentity, BlockList, EmptyWorld, Fluid, ParticleWorld};
+pub use world::{BlockIdentity, BlockList, CollisionBoxes, EmptyWorld, Fluid, ParticleWorld};
 
 #[cfg(test)]
 mod eating_tests;

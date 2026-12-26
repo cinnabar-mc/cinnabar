@@ -71,6 +71,31 @@ pub struct PalettedStorage {
     work: std::sync::Arc<EditWork>,
 }
 
+/// A complete packed layer whose physical slots are logical palette indices.
+#[derive(Clone, Copy)]
+pub struct PackedIndices<'a> {
+    words: &'a [u32],
+    reciprocal: u32,
+    mask: u16,
+    per_word: u8,
+    bits: u8,
+}
+
+impl PackedIndices<'_> {
+    /// Reads one index in X, Z, Y order. Panics outside the sub-chunk.
+    #[inline]
+    #[must_use]
+    pub fn index(self, linear: usize) -> usize {
+        assert!(linear < BLOCKS_PER_SUB_CHUNK);
+        let layout = Packing {
+            per_word: usize::from(self.per_word),
+            reciprocal: self.reciprocal as usize,
+        };
+        let (word, slot) = layout.locate(linear);
+        ((self.words[word] >> (slot * usize::from(self.bits))) & u32::from(self.mask)) as usize
+    }
+}
+
 /// Test-only work counts follow a snapshot lineage through production preparation.
 #[cfg(test)]
 #[derive(Debug, Default)]
@@ -196,6 +221,26 @@ impl PalettedStorage {
     #[must_use]
     pub fn packed_words(&self) -> &[u32] {
         self.words()
+    }
+
+    /// Borrows packed indices without repacking edits. Uniform, remapped or short layers return `None`.
+    #[must_use]
+    pub fn packed_indices(&self) -> Option<PackedIndices<'_>> {
+        let bits = self.bits_per_index;
+        if bits == 0
+            || self.edits.as_ref().is_some_and(|edits| !edits.direct)
+            || self.words.len() < word_count(bits)
+        {
+            return None;
+        }
+        let layout = packing(bits);
+        Some(PackedIndices {
+            words: &self.words,
+            reciprocal: layout.reciprocal as u32,
+            mask: ((1_u32 << bits) - 1) as u16,
+            per_word: layout.per_word as u8,
+            bits,
+        })
     }
 
     /// Palette referenced by the packed indices.

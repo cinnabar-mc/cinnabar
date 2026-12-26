@@ -37,10 +37,69 @@ impl BlockList {
     }
 }
 
+/// Keeps a floor contact across up to four columns inline, in traversal order.
+pub struct CollisionBoxes<'a> {
+    inline: [[f32; 6]; 4],
+    inline_len: Option<usize>,
+    spill: &'a mut Vec<[f32; 6]>,
+}
+
+impl<'a> CollisionBoxes<'a> {
+    /// Borrows the system's overflow buffer for an emitter.
+    pub(crate) fn new(spill: &'a mut Vec<[f32; 6]>) -> Self {
+        Self {
+            inline: [[0.0; 6]; 4],
+            inline_len: Some(0),
+            spill,
+        }
+    }
+
+    /// Starts an empty sweep without touching the vector until it is needed.
+    pub(crate) fn clear(&mut self) {
+        self.inline_len = Some(0);
+    }
+
+    /// Appends one intersecting box in world coordinates.
+    #[inline]
+    pub fn push(&mut self, faces: [f32; 6]) {
+        if let Some(len) = self.inline_len
+            && len < self.inline.len()
+        {
+            self.inline[len] = faces;
+            self.inline_len = Some(len + 1);
+        } else {
+            self.vector().push(faces);
+        }
+    }
+
+    /// Spills the inline prefix once, also supporting worlds that append directly to a vector.
+    fn vector(&mut self) -> &mut Vec<[f32; 6]> {
+        if let Some(len) = self.inline_len.take() {
+            self.spill.clear();
+            self.spill.extend_from_slice(&self.inline[..len]);
+        }
+        self.spill
+    }
+
+    /// Borrows the complete sweep without copying its faces.
+    pub(crate) fn as_slice(&self) -> &[[f32; 6]] {
+        if let Some(len) = self.inline_len {
+            &self.inline[..len]
+        } else {
+            self.spill
+        }
+    }
+}
+
 /// Read-only world access for collision, lighting and fluid checks.
 pub trait ParticleWorld {
     /// Appends collision boxes (`[min_x, min_y, min_z, max_x, max_y, max_z]`) overlapping `min..max`.
     fn solid_boxes(&self, min: [f32; 3], max: [f32; 3], out: &mut Vec<[f32; 6]>);
+
+    /// Appends the same faces as `solid_boxes`, allowing small sweeps to stay inline.
+    fn sweep_boxes(&self, min: [f32; 3], max: [f32; 3], out: &mut CollisionBoxes<'_>) {
+        self.solid_boxes(min, max, out.vector());
+    }
 
     /// `(block_light, sky_light)` in `0..=15` at a block cell; dark when unloaded.
     fn light(&self, block: [i32; 3]) -> (u8, u8);
@@ -70,5 +129,38 @@ impl ParticleWorld for EmptyWorld {
 
     fn fluid(&self, _block: [i32; 3]) -> Fluid {
         Fluid::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Small sweeps leave the vector cold, and spilling preserves order across resets.
+    #[test]
+    fn inline_contacts_spill_once_and_reuse_capacity() {
+        let mut spill = Vec::new();
+        let mut boxes = CollisionBoxes::new(&mut spill);
+        let faces: [[f32; 6]; 8] = std::array::from_fn(|i| [i as f32; 6]);
+        let mut sweep = |n| {
+            boxes.clear();
+            for &b in &faces[..n] {
+                boxes.push(b);
+            }
+            assert_eq!(boxes.as_slice(), &faces[..n]);
+        };
+        let (_, allocations) = test_alloc::count(|| {
+            for n in 0..=4 {
+                sweep(n);
+            }
+        });
+        assert_eq!(allocations, 0);
+        sweep(faces.len());
+        let (_, allocations) = test_alloc::count(|| {
+            for n in [1, 0, 6, 2, 8] {
+                sweep(n);
+            }
+        });
+        assert_eq!(allocations, 0);
     }
 }

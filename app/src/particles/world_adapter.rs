@@ -5,7 +5,7 @@ use assets::{
     seasonal_foliage::seasonal_foliage_cell_shelters,
 };
 use chunk_pipeline::WorldStream;
-use particles::{BlockIdentity, Fluid, ParticleWorld};
+use particles::{BlockIdentity, CollisionBoxes, Fluid, ParticleWorld};
 use sim::{
     BlockPhysicsFlags, CollisionRegistry, CollisionWorld, PaletteWorld, ParticleCollisionScan,
     ParticleCollisionScratch,
@@ -111,6 +111,10 @@ impl ParticleWorld for StreamParticleWorld<'_> {
 
     fn solid_boxes(&self, min: [f32; 3], max: [f32; 3], out: &mut Vec<[f32; 6]>) {
         self.scan.borrow_mut().collect(min, max, out);
+    }
+
+    fn sweep_boxes(&self, min: [f32; 3], max: [f32; 3], out: &mut CollisionBoxes<'_>) {
+        self.scan.borrow_mut().visit(min, max, |b| out.push(b));
     }
 
     fn light(&self, block: [i32; 3]) -> (u8, u8) {
