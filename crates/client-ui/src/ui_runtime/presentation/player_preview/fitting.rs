@@ -4,7 +4,7 @@ use render_model::ActorVertex;
 
 use super::{
     HEAD_PIVOT, PLAYER_EYE_HEIGHT, PLAYER_MODEL_SCALE, PREVIEW_FEET_Y, PREVIEW_HEIGHT,
-    PREVIEW_PIXELS_PER_BLOCK, PREVIEW_WIDTH, SHOULDER_PIVOTS, bob_degrees,
+    PREVIEW_PIXELS_PER_BLOCK, PREVIEW_WIDTH, SHOULDER_PIVOTS, bob_degrees, model::ArmPose,
 };
 
 /// A fixed orbit envelope prevents pointer look and idle sway from resizing the character.
@@ -16,7 +16,11 @@ pub(super) struct OrbitBounds {
 }
 
 impl OrbitBounds {
-    pub(super) fn new(vertices: &[ActorVertex]) -> Self {
+    /// Fits the posed body and its animated layers over their full idle sway.
+    pub(super) fn new<'a>(
+        vertices: impl IntoIterator<Item = &'a ActorVertex>,
+        arm_pose: ArmPose,
+    ) -> Self {
         let mut bounds = Self {
             radius: 0.0,
             low: f32::INFINITY,
@@ -24,7 +28,7 @@ impl OrbitBounds {
         };
         let bob = bob_degrees(0.0).to_radians();
         for vertex in vertices {
-            let [x, y, z] = vertex.position;
+            let [x, y, z] = arm_pose.position(*vertex);
             match vertex.part {
                 0 => {
                     let radius = ((x - HEAD_PIVOT[0]).powi(2)
@@ -127,7 +131,7 @@ pub(super) fn standard() -> OrbitBounds {
     *BOUNDS.get_or_init(|| {
         let mut vertices = render_model::standard_biped_vertices();
         vertices.extend(render_model::standard_biped_overlay_vertices());
-        OrbitBounds::new(&vertices)
+        OrbitBounds::new(&vertices, ArmPose::default())
     })
 }
 

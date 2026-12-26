@@ -402,14 +402,16 @@ pub(super) fn restore_pack(
 ) -> Result<DressingRoomSkin, String> {
     let path = layout.dressing_room_dir().join(&saved.file);
     let bytes = read_bounded(&path, resource_pack::MAX_ARCHIVE_BYTES as u64)?;
-    let mut reader = skin_import::SkinPackReader::new(bytes).map_err(|e| e.to_string())?;
-    let input = reader
+    let mut reader = skin_import::SkinPackReader::new(&bytes).map_err(|e| e.to_string())?;
+    let mut input = reader
         .next()
         .ok_or("Empty skin pack.")?
         .map_err(|e| e.to_string())?;
     if reader.next().is_some() || input.animated_pack.is_none() || saved.geometry.is_some() {
         return Err("Invalid saved skin pack.".into());
     }
+    // ZIP framing and catalog serialization can change between releases.
+    input.animated_pack = Some(bytes);
     let mut entry = prepare_entry(input, &builtin)?.entry;
     if entry.id != saved.id
         || entry.path != saved.file

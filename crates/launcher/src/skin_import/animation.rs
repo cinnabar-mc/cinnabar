@@ -27,7 +27,7 @@ type Inputs = (Option<Arc<SkinGeometrySource>>, Option<Vec<u8>>);
 
 /// Keeps clip names in the resource patch and texture bytes in the separate image list.
 pub(super) fn prepare(
-    entry: &mut Entry,
+    entry: &Entry,
     base: Option<Arc<SkinGeometrySource>>,
     data: Option<&[u8]>,
     manifest: &[u8],
@@ -63,10 +63,11 @@ pub(super) fn prepare(
         Value::Array(images) => strips.extend(images.iter().map(|image| (None, image))),
         _ => return Err(Error::Animation),
     }
-    entry.fields.retain(|key, _| slot(key).is_some());
     for (key, value) in &entry.fields {
-        if !value.is_string() {
-            strips.push((slot(key), value));
+        if let Some(kind) = slot(key)
+            && !value.is_string()
+        {
+            strips.push((Some(kind), value));
         }
     }
     if let Some(source) = &base {

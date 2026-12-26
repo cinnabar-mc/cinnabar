@@ -192,7 +192,7 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
     }
 
     /// Validates one declared skin and bounds the aggregate retained input bytes.
-    fn read_entry(&mut self, mut entry: Entry) -> Result<SkinPackEntry, SkinImportError> {
+    fn read_entry(&mut self, entry: Entry) -> Result<SkinPackEntry, SkinImportError> {
         let root = &self.root;
         if entry.kind != "free" {
             return Err(SkinImportError::Unsupported);
@@ -237,7 +237,7 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
             resource_pack::MAX_PACK_TEXTURE_BYTES as usize,
         )?;
         let (geometry, animated_pack) = animation::prepare(
-            &mut entry,
+            &entry,
             geometry,
             self.data.as_deref(),
             &self.manifest,
@@ -250,10 +250,12 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
                 )
             },
         )?;
+        // The archive already contains the PNG and geometry. Bound decoded strips too.
+        let decoded = png.len() + geometry.as_ref().map_or(0, |source| source.byte_len());
+        let encoded = animated_pack.as_ref().map_or(0, Vec::len);
         self.retained = self
             .retained
-            .checked_add(png.len() + geometry.as_ref().map_or(0, |source| source.byte_len()))
-            .and_then(|size| size.checked_add(animated_pack.as_ref().map_or(0, Vec::len)))
+            .checked_add(decoded.max(encoded))
             .ok_or(SkinImportError::TooLarge)?;
         if self.retained > resource_pack::MAX_ARCHIVE_BYTES {
             return Err(SkinImportError::TooLarge);

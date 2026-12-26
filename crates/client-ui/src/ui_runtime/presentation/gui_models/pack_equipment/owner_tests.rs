@@ -74,12 +74,15 @@ fn missing_pack_chest_art_keeps_the_startup_chest_category() {
     let pixels = player_preview::render_body_with_cape(
         &render_model::standard_biped_vertices(),
         &[120, 150, 180, 255].repeat(64 * 64),
-        Default::default(),
-        player_preview::PreviewView::Doll {
-            yaw: 150.0,
-            tilt: -10.0,
-        },
-        0.0,
+        &player_preview::Rig::new(
+            Default::default(),
+            player_preview::PreviewView::Doll {
+                yaw: 150.0,
+                tilt: -10.0,
+            },
+            0.0,
+            [false; 2],
+        ),
         &presentation.preview.player_preview_gear,
         draw_cape.then_some(&cape),
     );

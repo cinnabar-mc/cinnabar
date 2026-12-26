@@ -818,11 +818,15 @@ impl UiPresentationRuntime {
         held: [Option<player_preview::PreviewHeldModel>; 2],
         view: player_preview::PreviewView,
     ) -> Option<Arc<UiMesh>> {
-        player_preview::geometry::mesh_from_sources(
-            sources,
+        let rig = self.preview.menu_preview_model.rig(
             self.preview.player_preview_pose.unwrap_or_default(),
             view,
             self.preview.player_preview_bob,
+            held.each_ref().map(Option::is_some),
+        );
+        player_preview::geometry::mesh_from_sources(
+            sources,
+            rig,
             held.each_ref().map(Option::as_ref),
             true, // Current desktop default is the native Fancy material group.
             if view == player_preview::PreviewView::Hud {

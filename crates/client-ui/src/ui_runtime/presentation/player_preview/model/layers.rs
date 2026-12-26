@@ -1,6 +1,6 @@
 //! Prepared texture frames for the menu character's shared depth pass.
 
-use super::{ActorVertex, Arc, PreparedModel, part, preview_vertex};
+use super::{ActorVertex, Arc, ArmPose, PreparedModel, part, preview_vertex};
 use crate::ui_runtime::presentation::menu_artwork::Artwork;
 use render_api::{SkinAnimation, SkinAnimationKind, SkinGeometrySource};
 use ui::IconRef;
@@ -17,9 +17,10 @@ impl PreparedModel {
     /// Prepares mesh and texture data with the body so projection only selects a frame.
     pub(super) fn new(
         source: Option<Arc<SkinGeometrySource>>,
-        mut vertices: Arc<[ActorVertex]>,
+        vertices: Arc<[ActorVertex]>,
     ) -> Self {
         let mut layers = Vec::new();
+        let mut arm_pose = ArmPose::default();
         let bounds = source.as_ref().map(|source| {
             layers.extend(
                 source
@@ -27,45 +28,20 @@ impl PreparedModel {
                     .iter()
                     .filter_map(|image| Layer::prepare(source, image, &vertices)),
             );
-            if let Some((_, clip)) = assets::skin_animations(&source.resource_patch)
-                .into_iter()
-                .find(|(key, _)| key.as_ref() == "move.arms")
-            {
-                pose_arms(&clip, Arc::make_mut(&mut vertices));
-                for layer in &mut layers {
-                    pose_arms(&clip, &mut layer.vertices);
-                }
-            }
-            layers.iter().fold(
-                super::super::fitting::OrbitBounds::new(&vertices),
-                |bounds, layer| bounds.with_static_geometry(&layer.vertices),
+            arm_pose = ArmPose::from_patch(&source.resource_patch);
+            super::super::fitting::OrbitBounds::new(
+                vertices
+                    .iter()
+                    .chain(layers.iter().flat_map(|layer| &layer.vertices)),
+                arm_pose,
             )
         });
         Self {
             source,
             vertices,
+            arm_pose,
             bounds,
             layers: layers.into(),
-        }
-    }
-}
-
-/// Apply the idle, empty-hand pose before the selector adds its normal arm sway.
-fn pose_arms(clip: &str, vertices: &mut [ActorVertex]) {
-    use super::super::{SHOULDER_PIVOTS, rotate_x, rotate_z};
-    use launcher::dressing_room::{ARMS_OUT_FRONT_CLIP, RAISED_ARM_CLIP};
-    for vertex in vertices {
-        match (clip, vertex.part) {
-            (ARMS_OUT_FRONT_CLIP, part @ (2 | 3)) => {
-                let pivot = SHOULDER_PIVOTS[part as usize - 2];
-                vertex.position = rotate_x(vertex.position, -std::f32::consts::FRAC_PI_2, pivot);
-            }
-            (RAISED_ARM_CLIP, 2) => {
-                let pivot = SHOULDER_PIVOTS[0];
-                let raised = rotate_x(vertex.position, std::f32::consts::PI, pivot);
-                vertex.position = rotate_z(raised, 17.2f32.to_radians(), pivot);
-            }
-            _ => {}
         }
     }
 }

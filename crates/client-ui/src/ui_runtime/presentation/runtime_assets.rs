@@ -71,9 +71,12 @@ impl UiPresentationRuntime {
                     Some(body) => player_preview::render_body_with_cape(
                         body,
                         skin,
-                        raster,
-                        drawn.0,
-                        drawn.1,
+                        &self.preview.menu_preview_model.rig(
+                            raster,
+                            drawn.0,
+                            drawn.1,
+                            [drawn.2.held.is_some(), false],
+                        ),
                         &drawn.2,
                         self.preview.menu_preview_model.cape.as_ref(),
                     ),

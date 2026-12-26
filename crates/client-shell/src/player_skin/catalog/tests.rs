@@ -845,6 +845,48 @@ fn animated_pack(texture: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn saved_animation_identity_uses_the_original_zip_framing() {
+    let layout = layout();
+    native_fixture(&layout);
+    let local = LocalPlayerSkin::generated_default("fixture");
+    let view = load(&layout, &local);
+    let mut atlas = Cursor::new(Vec::new());
+    image::RgbaImage::new(32, 64)
+        .write_to(&mut atlas, image::ImageFormat::Png)
+        .unwrap();
+    let mut input = launcher::skin_import::parse_skin_pack(&animated_pack(atlas.get_ref()))
+        .unwrap()
+        .pop()
+        .unwrap();
+    let original = input.animated_pack.take().unwrap();
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(original.clone())).unwrap();
+    zip.set_comment("earlier writer");
+    input.animated_pack = Some(zip.finish().unwrap().into_inner());
+    let prepared = custom::prepare_entry(input, |model| geometry(&layout, model)).unwrap();
+    let path = layout.dressing_room_dir().join(&prepared.entry.path);
+    fs::create_dir_all(layout.dressing_room_dir()).unwrap();
+    fs::write(&path, prepared.file).unwrap();
+    let mut library = custom::Additions::new(&view);
+    library.push(prepared.entry);
+    let saved = library.finish(&view);
+    save(&layout, &saved).unwrap();
+
+    let restored = load_equipped(&layout, &local);
+    assert_eq!(
+        restored.selected_skin().unwrap().id,
+        saved.selected_skin().unwrap().id
+    );
+    assert_eq!(restored.active_skin(), saved.active_skin());
+    fs::write(path, original).unwrap();
+    assert!(
+        load(&layout, &local)
+            .skins
+            .iter()
+            .all(|skin| !skin.imported)
+    );
+}
+
+#[test]
 fn animation_survives_reselection_restart_arm_changes_and_upload() {
     let layout = layout();
     native_fixture(&layout);

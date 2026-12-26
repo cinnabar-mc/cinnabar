@@ -253,6 +253,51 @@ fn animated(animations: Value, texture: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn legacy_animation_charges_the_pack_once_at_the_archive_limit() {
+    let model = serde_json::json!({"geometry.fixture":{
+        "animationArmsOutFront":true,
+        "bones":[{"name":"body","cubes":[{"origin":[0,0,0],"size":[8,8,8],"uv":[0,0]}]}]
+    }});
+    let bytes = archive(&[
+        ("manifest.json", &manifest()),
+        ("skins.json", &catalog("geometry.fixture", "skin.png")),
+        ("geometry.json", model.to_string().as_bytes()),
+        ("skin.png", &strip(64, 1)),
+    ]);
+    let entry = parse_skin_pack(&bytes).unwrap().pop().unwrap();
+    let remaining = entry.animated_pack.unwrap().len();
+    let mut reader = SkinPackReader::new(&bytes).unwrap();
+    reader.retained = resource_pack::MAX_ARCHIVE_BYTES - remaining;
+    reader.next().unwrap().unwrap();
+    let mut reader = SkinPackReader::new(&bytes).unwrap();
+    reader.retained = resource_pack::MAX_ARCHIVE_BYTES - remaining + 1;
+    assert!(matches!(
+        reader.next(),
+        Some(Err(SkinImportError::TooLarge))
+    ));
+}
+
+#[test]
+fn saved_animated_pack_keeps_uninterpreted_skin_fields() {
+    let mut catalog: Value =
+        serde_json::from_slice(&catalog(SkinModel::Classic.geometry(), "skin.png")).unwrap();
+    let skin = &mut catalog["skins"][0];
+    skin["animations"] = serde_json::json!({"move.arms":"animation.fixture"});
+    skin["hide_armor"] = true.into();
+    skin["enable_attachables"] = false.into();
+    skin["held_item_ignores_lighting"] = true.into();
+    let bytes = archive(&[
+        ("manifest.json", &manifest()),
+        ("skins.json", catalog.to_string().as_bytes()),
+        ("skin.png", &strip(64, 1)),
+    ]);
+    let entry = parse_skin_pack(&bytes).unwrap().pop().unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(entry.animated_pack.unwrap())).unwrap();
+    let saved: Value = serde_json::from_reader(zip.by_name("skins.json").unwrap()).unwrap();
+    assert_eq!(saved, catalog);
+}
+
+#[test]
 fn imported_clip_aliases_and_legacy_model_overrides_reach_the_resource_patch() {
     let mut catalog: Value =
         serde_json::from_slice(&catalog("geometry.fixture", "skin.png")).unwrap();
