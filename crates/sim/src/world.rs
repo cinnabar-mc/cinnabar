@@ -697,6 +697,10 @@ impl CollisionWorld for PaletteWorld<'_> {
         actor_collider::ejection_limit(colliders, mover, body)
     }
 
+    fn actor_boxes(&self, mover: ActorMover, query: Aabb) -> Vec<Aabb> {
+        self.actor_bounds(mover, query).collect()
+    }
+
     fn is_one_way(&self, runtime_id: u64) -> bool {
         self.registry.is_one_way(runtime_id)
     }

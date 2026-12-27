@@ -72,6 +72,12 @@ pub trait CollisionWorld {
         [0.0; 3]
     }
 
+    /// The boxes of the solid actors that block `mover` and meet `query`, which the collision
+    /// queries report without a block.
+    fn actor_boxes(&self, _mover: ActorMover, _query: Aabb) -> Vec<Aabb> {
+        Vec::new()
+    }
+
     /// Mobs other than the player whose box meets `region`.
     fn mobs_within(&self, _region: Aabb) -> u32 {
         0

@@ -237,3 +237,36 @@ fn boats_meet_stackable_actors_and_players_collidable_ones() {
         [0.0; 3]
     );
 }
+
+/// The push towards open space comes from blocks alone, so a boat around the player leaves the
+/// player where they stand.
+#[test]
+fn a_solid_actor_around_the_player_never_nudges() {
+    let (store, registry) = terrain();
+    let feet = Vec3::new(8.125, 4.0, 8.0);
+    let floor = Aabb::new(Vec3::new(4.0, 3.0, 4.0), Vec3::new(12.0, 4.0, 12.0));
+    let boat = Aabb::new(Vec3::new(7.3, 4.0, 7.3), Vec3::new(8.7, 4.455, 8.7));
+    let world = PaletteWorld::for_movement(&store, &registry, 0)
+        .with_actor_colliders(vec![solid(floor), solid(boat)]);
+    let mut state = PlayerState::new(Vec3::new(5.0, 4.0, 5.0));
+    let input = MovementInput {
+        push_towards_closest_space: true,
+        ..MovementInput::default()
+    };
+    // The flag replaces ejection from the tick after it first applied.
+    Simulator::default()
+        .tick(&mut state, input, &world)
+        .unwrap();
+    state.set_position(feet);
+    for tick in 0..5 {
+        Simulator::default()
+            .tick(&mut state, input, &world)
+            .unwrap();
+        assert_eq!(
+            [state.velocity.x, state.velocity.z],
+            [0.0; 2],
+            "tick {tick}"
+        );
+        assert_eq!([state.position.x, state.position.z], [feet.x, feet.z]);
+    }
+}

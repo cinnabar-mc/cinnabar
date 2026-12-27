@@ -10,7 +10,7 @@ use super::{
     environment::{contains, inside_cells},
     scaffolding::ScaffoldingView,
 };
-use crate::{Aabb, CollisionWorld, ProvenancedCollider, Vec3, WorldCollisionIdentity};
+use crate::{Aabb, ActorMover, CollisionWorld, ProvenancedCollider, Vec3, WorldCollisionIdentity};
 
 /// In blocks. A deeper overlap does not collide at all, letting the player walk out of it.
 pub(super) const EJECTION_LIMIT: f32 = 1.0;
@@ -63,8 +63,9 @@ impl Depenetration {
     }
 }
 
-/// Settles the ejection limit for the next tick and nudges an embedded player towards open
-/// space. One-way blocks the body stands in neither push it nor obstruct the nudge.
+/// Settles the ejection limit for the next tick and nudges a player embedded in blocks towards
+/// open space. One-way blocks the body stands in and solid actors neither push it nor obstruct
+/// the nudge.
 pub(super) fn finish_tick(
     world: &impl CollisionWorld,
     next: &mut PlayerState,
@@ -98,9 +99,11 @@ pub(super) fn finish_tick(
     if !pushes_to_space || input.eased {
         return Ok(());
     }
+    let actors = world.actor_boxes(ActorMover::Player, query);
     let pushing = nearby
         .value
         .iter()
+        .filter(|collider| collider.block.is_some() || !actors.contains(&collider.aabb))
         .map(|collider| collider.aabb)
         .filter(|shape| !entered.iter().any(|ignored| encloses(ignored.aabb, *shape)))
         .collect::<Vec<_>>();

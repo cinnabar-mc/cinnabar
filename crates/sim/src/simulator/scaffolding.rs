@@ -399,6 +399,10 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
         self.inner.actor_ejection_limit(mover, body)
     }
 
+    fn actor_boxes(&self, mover: crate::ActorMover, query: Aabb) -> Vec<Aabb> {
+        self.inner.actor_boxes(mover, query)
+    }
+
     fn is_one_way(&self, runtime_id: u64) -> bool {
         self.inner.is_one_way(runtime_id)
     }

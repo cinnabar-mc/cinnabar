@@ -325,7 +325,11 @@ impl<'a> PaletteWorld<'a> {
     }
 
     /// The boxes of the solid actors that block `mover` and meet `query`.
-    fn actor_bounds(&self, mover: ActorMover, query: Aabb) -> impl Iterator<Item = Aabb> + '_ {
+    pub(super) fn actor_bounds(
+        &self,
+        mover: ActorMover,
+        query: Aabb,
+    ) -> impl Iterator<Item = Aabb> + '_ {
         self.actor_colliders
             .iter()
             .flat_map(|all| all.iter())
