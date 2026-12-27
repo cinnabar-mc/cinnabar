@@ -89,7 +89,10 @@ pub(super) fn try_wait(
         let pid = Pid::from_child(child);
         // Keep the leader waitable until the signal so its group ID cannot be reused.
         let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        if rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags))?.is_none() {
+        // Darwin may return CLD_STOPPED even with WEXITED.
+        if !rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags))?
+            .is_some_and(|status| status.exited() || status.killed() || status.dumped())
+        {
             return Ok(None);
         }
         let _ = kill_process_group(pid, Signal::KILL);
@@ -245,4 +248,30 @@ fn a_wrapper_cannot_leave_its_descendant_holding_the_probe_pipes() {
         matches!(lifetime.read(&mut [0]), Ok(0))
     });
     drop(release);
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_stopped_probe_can_continue_and_exit_normally() {
+    use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
+    use std::os::unix::process::CommandExt;
+
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "kill -STOP $$; exit 0"])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let pid = Pid::from_child(&child);
+    let flags = WaitIdOptions::STOPPED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    test_time::eventually("probe stopped", || {
+        waitid(WaitId::Pid(pid), flags)
+            .unwrap()
+            .is_some_and(|status| status.stopped())
+    });
+    let mut tree = Some(Tree {});
+    let observed = try_wait(&mut child, &mut tree);
+    let _ = kill_process(pid, Signal::CONT);
+    let exit = child.wait().unwrap();
+    assert!(observed.unwrap().is_none() && tree.is_some());
+    assert!(exit.success(), "{exit}");
 }

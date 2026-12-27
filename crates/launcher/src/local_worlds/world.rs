@@ -142,7 +142,7 @@ pub struct Setup {
     pub layers_total: u32,
     pub eula_accepted: bool,
     pub error: Option<String>,
-    /// `native`, `container`, `translated` or `none`.
+    /// `native`, `container`, `translated`, `unastar` or `none`.
     pub runtime: String,
     pub reason: Option<String>,
 }

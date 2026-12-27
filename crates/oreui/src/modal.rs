@@ -461,9 +461,9 @@ pub(super) fn local_world_modal(view: &WorldsView) -> Option<Modal<'_>> {
             close: back,
             ..Modal::text(
                 "Minecraft End User License Agreement",
-                "Default worlds run on Mojang's official Bedrock Dedicated Server, downloaded \
-                 from minecraft.net the first time you play. Accept the Minecraft EULA and \
-                 Privacy Policy to continue.",
+                "Default worlds download Mojang's Bedrock Dedicated Server. Rust BDS may download \
+                 Unastar and use data from Mojang's Bedrock and Java servers. Accept the Minecraft \
+                 EULA and Privacy Policy to continue.",
             )
         },
         Screen::Error => Modal {

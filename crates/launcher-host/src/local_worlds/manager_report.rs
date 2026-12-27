@@ -26,7 +26,13 @@ impl Manager {
                     .and_then(|instance| instance.max_players()),
             }
         };
-        if status.backend != Some(Backend::Unastar) {
+        if status.backend == Some(Backend::Unastar) {
+            status.setup = self
+                .inner
+                .unastar
+                .as_ref()
+                .and_then(|runner| runner.setup_progress());
+        } else {
             let BdsStatus { setup, unavailable } = self.bds_status();
             status.setup = setup;
             status.backend_unavailable_reason = unavailable;

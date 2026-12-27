@@ -8,6 +8,8 @@ pub enum Stage {
     PullingImage,
     DownloadingServer,
     InstallingServer,
+    DownloadingRustBds,
+    InstallingRustBds,
     StartingServer,
     Connecting,
 }
@@ -19,6 +21,8 @@ impl Stage {
             Self::PullingImage => "Downloading server image",
             Self::DownloadingServer => "Downloading Bedrock Dedicated Server",
             Self::InstallingServer => "Installing Bedrock Dedicated Server",
+            Self::DownloadingRustBds => "Downloading Rust BDS files",
+            Self::InstallingRustBds => "Installing Rust BDS files",
             Self::StartingServer => "Starting world",
             Self::Connecting => "Joining world",
         }
@@ -61,21 +65,20 @@ pub fn progress(status: Option<&WorldStatus>, world: &str) -> Progress {
     if status.state == WorldState::Running {
         return Progress::connecting(world);
     }
-    // Setup reports the dedicated server's install for every world; only a BDS open drives it.
-    let setup = status
-        .setup
-        .as_ref()
-        .filter(|_| status.backend == Some(bridge::Backend::Bds));
-    let Some(setup) = setup else {
+    let rust_bds = status.backend == Some(bridge::Backend::Unastar);
+    let Some(setup) = status.setup.as_ref() else {
         return starting;
     };
+    if !rust_bds && status.backend != Some(bridge::Backend::Bds) {
+        return starting;
+    }
     match setup.state {
-        SetupState::CheckingRuntime => Progress {
+        SetupState::CheckingRuntime if !rust_bds => Progress {
             stage: Stage::CheckingDocker,
             fraction: None,
             detail: String::new(),
         },
-        SetupState::PullingImage => {
+        SetupState::PullingImage if !rust_bds => {
             let (done, total) = (setup.layers_done, setup.layers_total);
             Progress {
                 stage: Stage::PullingImage,
@@ -89,18 +92,30 @@ pub fn progress(status: Option<&WorldStatus>, world: &str) -> Progress {
         }
         SetupState::Downloading => {
             let (done, total) = (setup.bytes_done, setup.bytes_total);
+            let bytes = if total > 0 {
+                format!("{:.1} / {:.1} MB", megabytes(done), megabytes(total))
+            } else {
+                format!("{:.1} MB", megabytes(done))
+            };
             Progress {
-                stage: Stage::DownloadingServer,
-                fraction: (total > 0).then(|| (done.min(total) as f64 / total as f64) as f32),
-                detail: if total > 0 {
-                    format!("{:.1} / {:.1} MB", megabytes(done), megabytes(total))
+                stage: if rust_bds {
+                    Stage::DownloadingRustBds
                 } else {
-                    format!("{:.1} MB", megabytes(done))
+                    Stage::DownloadingServer
+                },
+                fraction: (total > 0).then(|| (done.min(total) as f64 / total as f64) as f32),
+                detail: match (&setup.version, rust_bds) {
+                    (Some(label), true) => format!("{label} · {bytes}"),
+                    _ => bytes,
                 },
             }
         }
         SetupState::Unpacking => Progress {
-            stage: Stage::InstallingServer,
+            stage: if rust_bds {
+                Stage::InstallingRustBds
+            } else {
+                Stage::InstallingServer
+            },
             fraction: None,
             detail: setup.version.clone().unwrap_or_default(),
         },
@@ -170,6 +185,27 @@ mod tests {
         running.state = WorldState::Running;
         assert_eq!(progress(Some(&running), "W").stage, Stage::Connecting);
         assert_eq!(progress(None, "W").stage, Stage::StartingServer);
+    }
+
+    #[test]
+    fn rust_bds_reports_its_own_transfers_without_docker_steps() {
+        let mut download = setup(SetupState::Downloading);
+        download.version = Some("Java fixture".into());
+        download.bytes_done = 1 << 20;
+        download.bytes_total = 2 << 20;
+        let shown = |setup| progress(Some(&status(Backend::Unastar, Some(setup))), "Rust");
+        let transfer = shown(download);
+        assert_eq!(transfer.stage, Stage::DownloadingRustBds);
+        assert_eq!(transfer.fraction, Some(0.5));
+        assert!(transfer.detail.contains("Java fixture"));
+        assert_eq!(
+            shown(setup(SetupState::Unpacking)).stage,
+            Stage::InstallingRustBds
+        );
+        assert_eq!(
+            shown(setup(SetupState::CheckingRuntime)).stage,
+            Stage::StartingServer
+        );
     }
 
     #[test]

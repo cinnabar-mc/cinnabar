@@ -47,7 +47,7 @@ pub(crate) struct Parts {
     pub store: Arc<Store>,
     pub runner: Option<Arc<dyn Runner>>,
     pub unastar: Option<Arc<dyn Runner>>,
-    /// The dedicated-server installer whose status is reported and whose EULA gates BDS worlds.
+    /// Both local servers share this install's Minecraft EULA record.
     pub setup: Option<Arc<Provisioner>>,
     pub stop_timeout: Duration,
     /// How long a create waits for a runtime detection in flight.
@@ -470,7 +470,7 @@ impl Manager {
         super::export::export(&self.inner.store, id, destination, cancelled)
     }
 
-    /// Records the user's acceptance of the Minecraft EULA, so BDS worlds may download the server.
+    /// Records Minecraft consent for both local server backends.
     pub fn accept_eula(&self) -> Result<(), WorldError> {
         self.inner
             .setup
@@ -511,7 +511,17 @@ impl Manager {
         let dir = self.inner.store.dir(id)?;
         let runner = match world.backend {
             Backend::LegacyDragonfly => return Err(WorldError::LegacyWorld),
-            Backend::Unastar => self.inner.unastar.clone(),
+            Backend::Unastar => {
+                let setup = self
+                    .inner
+                    .setup
+                    .as_ref()
+                    .ok_or(WorldError::BackendUnavailable)?;
+                if !setup.eula_accepted() {
+                    return Err(WorldError::EulaRequired);
+                }
+                self.inner.unastar.clone()
+            }
             Backend::Bds => {
                 let setup = self
                     .inner

@@ -227,7 +227,23 @@ pub(super) fn extract_archive(
     limits: &UnpackLimits,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<u64, WorldError> {
-    let (files, dirs) = plan_extraction(root, &mut open_archive(archive, limits.label)?, limits)?;
+    extract_selected(root, archive, limits, cancelled, |_| true)
+}
+
+/// Checks the complete archive but writes only the selected relative paths.
+pub(super) fn extract_selected(
+    root: &Path,
+    archive: &Path,
+    limits: &UnpackLimits,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    select: impl Fn(&Path) -> bool,
+) -> Result<u64, WorldError> {
+    let (files, dirs) = plan_extraction(
+        root,
+        &mut open_archive(archive, limits.label)?,
+        limits,
+        select,
+    )?;
     for dir in &dirs {
         create_private_dir(dir).map_err(|error| failed(error.to_string()))?;
     }
@@ -276,6 +292,7 @@ fn plan_extraction(
     root: &Path,
     zip: &mut ZipArchive<File>,
     limits: &UnpackLimits,
+    select: impl Fn(&Path) -> bool,
 ) -> Result<(Vec<PlannedFile>, BTreeSet<PathBuf>), WorldError> {
     let label = limits.label;
     if zip.len() as u64 > limits.max_entries {
@@ -292,8 +309,11 @@ fn plan_extraction(
         let entry = zip.by_index_raw(index).map_err(|_| corrupt(label))?;
         let name = entry.name().to_owned();
         let target = entry_target(root, &name, label)?;
+        let selected = select(target.strip_prefix(root).map_err(|_| corrupt(label))?);
         if entry.is_dir() {
-            dirs.insert(target);
+            if selected {
+                dirs.insert(target);
+            }
             continue;
         }
         let mode = entry.unix_mode().unwrap_or(0);
@@ -325,6 +345,9 @@ fn plan_extraction(
         compressed += packed;
         if total > limits.max_total_bytes {
             return Err(too_large(label, "unpacks", limits.max_total_bytes));
+        }
+        if !selected {
+            continue;
         }
         if let Some(parent) = target.parent() {
             dirs.insert(parent.to_path_buf());

@@ -273,7 +273,7 @@ impl Provisioner {
 
     /// Appends the rest of `link` to `file`, hashing what is already there, and starts over when
     /// the server cannot resume.
-    async fn fetch_into(
+    pub(super) async fn fetch_into(
         &self,
         client: &reqwest::Client,
         file: &mut File,
