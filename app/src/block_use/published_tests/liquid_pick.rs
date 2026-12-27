@@ -311,11 +311,15 @@ fn a_bucket_moves_water_before_the_server_answers() {
     .find(|record| record.name.as_ref() == "minecraft:air")
     .unwrap()
     .sequential_id;
-    for (held, depth, moved, left_over) in [
-        (EMPTY_BUCKET_IDENTIFIER, 0, air, 301),
-        ("minecraft:water_bucket", 1, source, 300),
+    // Some servers name air as the block of an item that places none.
+    for (held, depth, moved, left_over, block) in [
+        (EMPTY_BUCKET_IDENTIFIER, 0, air, 301, 0),
+        ("minecraft:water_bucket", 1, source, 300, 0),
+        (EMPTY_BUCKET_IDENTIFIER, 0, air, 301, air),
+        ("minecraft:water_bucket", 1, source, 300, air),
     ] {
         let (mut world, mut captured) = bucket_fixture(held, depth);
+        set_held_block_runtime_id(&mut world, block);
         assert_ne!(water_cell(&world), moved, "{held}");
         world.run_system_cached(produce_block_use).unwrap();
         let uses = captured

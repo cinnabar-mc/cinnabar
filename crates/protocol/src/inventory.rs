@@ -425,6 +425,13 @@ impl VerifiedNetworkItemStack {
         self.inner.is_empty()
     }
 
+    /// The same stack placing no block.
+    #[must_use]
+    pub fn without_block(mut self) -> Self {
+        self.inner.block_runtime_id = 0;
+        self
+    }
+
     /// The same stack under `stack_network_id`, which may name a pending request or a legacy
     /// transaction as the native client's net id variant does; an empty stack stays unnamed.
     #[must_use]
