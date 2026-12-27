@@ -374,6 +374,7 @@ impl PalettedStorage {
         Some(((word >> shift) & mask) as usize)
     }
 
+    /// Clears out-of-range indices in place, preserving padding, missing and surplus words.
     pub(crate) fn zero_indices_at_or_above(&mut self, palette_len: usize) {
         // Decoder repair normally precedes edits; also preserve its contract on an edited snapshot.
         if self.edits.is_some() {
@@ -385,25 +386,36 @@ impl PalettedStorage {
         if self.bits_per_index == 0 || palette_len >= 1_usize << self.bits_per_index {
             return;
         }
-        // Every packed storage a server sends passes through here, so cells are read a word at a
-        // time. Missing words, padding slots and surplus words keep their bits.
         let bits = usize::from(self.bits_per_index);
         let per_word = packing(self.bits_per_index).per_word;
-        let mask = (1_u32 << bits) - 1;
-        // The early return bounds the length below the 16-bit index capacity.
-        let palette_len = palette_len as u32;
-        let mut cells = BLOCKS_PER_SUB_CHUNK;
-        for word in &mut self.words {
-            let slots = cells.min(per_word);
-            cells -= slots;
-            let mut repaired = *word;
-            for slot in 0..slots {
-                let shift = slot * bits;
-                if (repaired >> shift) & mask >= palette_len {
-                    repaired &= !(mask << shift);
-                }
-            }
-            *word = repaired;
+        let high = 1_u32 << (bits - 1);
+        // Divide the used bits by one all-ones index to put a 1 at the base of each slot.
+        let used = u32::MAX >> (u32::BITS as usize - per_word * bits);
+        let ones = used / ((1 << bits) - 1);
+        let high_bits = high * ones;
+        let limit = palette_len as u32;
+        let low_limit = (limit & (high - 1)) * ones;
+        let invalid_mask = |word: u32| {
+            // Setting every high bit prevents borrowing between slots. It survives subtraction
+            // exactly when the index's low bits are at least the limit's low bits.
+            let ge = (word | high_bits) - low_limit;
+            // A limit with its high bit set requires both tests. Otherwise either suffices.
+            let invalid = if limit >= high { word & ge } else { word | ge };
+            // Expand each flagged high bit to its entire slot, leaving word padding untouched.
+            let flags = invalid & high_bits;
+            flags | (flags - (flags >> (bits - 1)))
+        };
+
+        let count = (BLOCKS_PER_SUB_CHUNK / per_word).min(self.words.len());
+        let (full, rest) = self.words.split_at_mut(count);
+        for word in full {
+            *word &= !invalid_mask(*word);
+        }
+        let tail_bits = (BLOCKS_PER_SUB_CHUNK % per_word) * bits;
+        if tail_bits != 0
+            && let Some(word) = rest.first_mut()
+        {
+            *word &= !(invalid_mask(*word) & ((1 << tail_bits) - 1));
         }
     }
 
