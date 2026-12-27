@@ -303,6 +303,15 @@ impl<'a> PaletteWorld<'a> {
             .map(|collider| collider.bounds)
     }
 
+    /// The boxes of the falling blocks that meet `query`.
+    pub(super) fn falling_blocks(&self, query: Aabb) -> impl Iterator<Item = Aabb> + '_ {
+        self.actor_colliders
+            .iter()
+            .flat_map(|all| all.iter())
+            .filter(move |collider| collider.falling_block && collider.bounds.intersects(query))
+            .map(|collider| collider.bounds)
+    }
+
     /// Emits the boxes of the solid actors that block `mover`.
     pub(super) fn emit_actor_instances(
         &self,

@@ -530,13 +530,16 @@ struct CollisionInstance {
 }
 
 /// Colliders for a mover's own move: those every mover meets, and the powder
-/// snow cells whose collision depends on the mover.
+/// snow cells and falling blocks whose collision depends on the mover.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MoverColliders {
     /// The colliders of [`CollisionWorld::collision_boxes_with_provenance`].
     pub colliders: Vec<ProvenancedCollider>,
     /// Powder snow cells whose block box intersects the query.
     pub powder_snow: Vec<[i32; 3]>,
+    /// Falling blocks that meet the query, solid only to a mover whose feet are at or above
+    /// their top.
+    pub falling_blocks: Vec<Aabb>,
 }
 
 impl CollisionInstance {
@@ -805,6 +808,7 @@ impl CollisionWorld for PaletteWorld<'_> {
                 _ => value.colliders.push(instance.provenanced()),
             },
         )?;
+        value.falling_blocks.extend(self.falling_blocks(query));
         Ok(CollisionQuery { value, identity })
     }
 

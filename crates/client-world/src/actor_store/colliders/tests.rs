@@ -84,7 +84,8 @@ fn current(store: &ActorStore, mover: u64, rider: i64) -> Arc<[ActorCollider]> {
     let expected: Vec<_> = actors
         .into_iter()
         .filter(|actor| {
-            actor.is_collidable()
+            (actor.is_collidable()
+                || actor.entity_fact.native_class == NativeEntityClass::FallingBlock)
                 && actor.runtime_id != mover
                 && Some(actor.unique_id) != mount
                 && !store.rides(actor.unique_id, rider)
@@ -487,6 +488,21 @@ fn late_constructor_bounds_presentation_reanchoring_and_resets_refresh_snapshots
     spawn(&mut store, 1, 10, true);
     assert_eq!(current(&store, 0, 0).len(), 1);
     assert_eq!(positioned.len(), 1);
+}
+
+/// Vanilla's constructor makes a falling block solid, so its flags need not say so.
+#[test]
+fn a_falling_block_is_solid_without_the_collidable_flag() {
+    let mut store = ActorStore::new(1, 0);
+    let flags = ActorMetadata {
+        key: ActorDataKey::FlagsTwo.wire_value(),
+        value: ActorMetadataValue::FlagsExtended(0),
+    };
+    let spawned = entity_spawn(1, 10, "minecraft:falling_block", [flags].into());
+    apply(&mut store, spawned);
+    let boxes = current(&store, 0, 0);
+    assert_eq!(boxes.len(), 1);
+    assert!(boxes[0].falling_block && !boxes[0].collidable && !boxes[0].stackable);
 }
 
 #[test]

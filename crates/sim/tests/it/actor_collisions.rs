@@ -20,6 +20,7 @@ fn solid(bounds: Aabb) -> ActorCollider {
         bounds,
         collidable: true,
         stackable: false,
+        falling_block: false,
         ejection_limit: [0.1; 3],
     }
 }
@@ -167,6 +168,7 @@ fn ejection_limits_take_the_largest_of_the_solid_actors_within_two_blocks() {
         ejection_limit,
         collidable: true,
         stackable: false,
+        falling_block: false,
     };
     let world = PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![
         at(10.9, [0.1, 2.0, 0.1]),
@@ -199,6 +201,7 @@ fn boats_meet_stackable_actors_and_players_collidable_ones() {
         bounds: Aabb::new(Vec3::new(x, 4.0, 8.0), Vec3::new(x + 1.0, 5.0, 9.0)),
         collidable,
         stackable,
+        falling_block: false,
         ejection_limit: [x as f32; 3],
     };
     let [shulker, pile, boat] = [
@@ -235,5 +238,49 @@ fn boats_meet_stackable_actors_and_players_collidable_ones() {
     assert_eq!(
         world.actor_ejection_limit(ActorMover::Boat, beside_the_shulker),
         [0.0; 3]
+    );
+}
+
+/// A player falls with the sand beneath them, and only a block wholly below their feet holds them.
+#[test]
+fn a_falling_block_is_solid_only_under_the_feet() {
+    let (store, registry) = terrain();
+    let block = |top: f64| ActorCollider {
+        falling_block: true,
+        ..solid(Aabb::new(
+            Vec3::new(7.51, top - 0.98, 7.51),
+            Vec3::new(8.49, top, 8.49),
+        ))
+    };
+    let height_after = |top: f64, collidable| {
+        let world = PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![
+            ActorCollider {
+                collidable,
+                ..block(top)
+            },
+        ]);
+        let mut state = PlayerState::new(Vec3::new(8.0, 6.0, 8.0));
+        state.velocity.y = -0.5;
+        Simulator::default()
+            .tick(&mut state, MovementInput::default(), &world)
+            .unwrap();
+        (state.position.y, state.on_ground)
+    };
+    for collidable in [false, true] {
+        assert_eq!(height_after(6.0, collidable), (6.0, true));
+        assert_eq!(height_after(5.75, collidable), (5.75, true));
+        assert_eq!(
+            height_after(6.01, collidable),
+            (5.5, false),
+            "above the feet"
+        );
+    }
+    let world =
+        PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![block(6.0)]);
+    let query = Aabb::new(Vec3::new(7.0, 5.0, 7.0), Vec3::new(9.0, 7.0, 9.0));
+    assert!(world.collision_boxes(query).unwrap().value.is_empty());
+    assert_eq!(
+        world.actor_ejection_limit(ActorMover::Player, query),
+        [0.1; 3]
     );
 }
