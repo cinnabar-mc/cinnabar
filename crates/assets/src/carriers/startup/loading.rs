@@ -13,12 +13,7 @@ use super::{
 use crate::RuntimeAssets;
 use serde::Deserialize;
 use std::path::PathBuf;
-use std::{
-    fs::File,
-    io::{self, Read},
-    path::Path,
-    sync::Arc,
-};
+use std::{fs::File, io, path::Path, sync::Arc};
 
 #[derive(Deserialize)]
 struct VanillaSource {
@@ -188,34 +183,15 @@ fn load_world_carrier(path: &Path) -> Result<Option<LoadedWorldAssets>, AssetSta
             });
         }
     };
-    if file
-        .metadata()
+    let bytes = super::reader::read_sized_carrier(file, MAX_RUNTIME_BLOB_BYTES)
         .map_err(|source| AssetStartupError::Read {
             path: path.to_owned(),
             source,
         })?
-        .len()
-        > MAX_RUNTIME_BLOB_BYTES
-    {
-        return Err(AssetStartupError::TooLarge {
+        .ok_or_else(|| AssetStartupError::TooLarge {
             path: path.to_owned(),
             max_bytes: MAX_RUNTIME_BLOB_BYTES,
-        });
-    }
-
-    let mut bytes = Vec::new();
-    file.take(MAX_RUNTIME_BLOB_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|source| AssetStartupError::Read {
-            path: path.to_owned(),
-            source,
         })?;
-    if bytes.len() as u64 > MAX_RUNTIME_BLOB_BYTES {
-        return Err(AssetStartupError::TooLarge {
-            path: path.to_owned(),
-            max_bytes: MAX_RUNTIME_BLOB_BYTES,
-        });
-    }
 
     let (runtime, identity) =
         RuntimeAssets::decode_sealed(&bytes).map_err(|source| AssetStartupError::Decode {
