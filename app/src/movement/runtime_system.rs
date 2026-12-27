@@ -96,8 +96,7 @@ pub(crate) fn advance_local_physics(
     let movement = input.movement();
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
-    let (bevy_yaw, bevy_pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    let yaw = sim::wrap_degrees(180.0 - bevy_yaw.to_degrees());
+    let [yaw, pitch] = view_aim(&view);
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
         stream.authority(),
@@ -142,7 +141,7 @@ pub(crate) fn advance_local_physics(
             .map_or_else(Default::default, |snapshot| snapshot.movement_buttons),
         touch_steering: semantic.is_some_and(|snapshot| snapshot.touch_steering),
         yaw,
-        pitch: -bevy_pitch.to_degrees(),
+        pitch,
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
         input_mode,
         jump: input.phase(Action::Jump),
@@ -326,11 +325,21 @@ pub(super) fn settle_passed_through_vehicle(
     }
 }
 
+/// The view's `[yaw, pitch]` in Bedrock degrees, as physics takes it every frame.
+fn view_aim(view: &LocalViewPose) -> [f32; 2] {
+    let (yaw, pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
+    [
+        sim::wrap_degrees(180.0 - yaw.to_degrees()),
+        -pitch.to_degrees(),
+    ]
+}
+
 /// Publishes retained physics while the shared presentation source resolves visual overrides.
 fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalViewPose) {
-    if let Some([yaw, pitch]) = physics.take_eased_rotation() {
+    physics.publish_eased_rotation(|[yaw, pitch]| {
         view.set_rotation(session_world::server_view_rotation(yaw, pitch));
-    }
+        view_aim(view)
+    });
     if let (Some(eye), Some(feet)) = (
         physics.render_eye_position(),
         physics.render_feet_position(),
@@ -386,6 +395,71 @@ mod tests {
         view.set_rotation(mouse_rotation);
         super::publish_physics_view(&mut physics, &mut view);
         assert_eq!(view.rotation(), mouse_rotation);
+    }
+
+    /// The aims `PlayerAuthInput` carries while the movement system eases a view at 80 degrees of
+    /// pitch to 170 and rests, with `frames` ticks in each frame. Every frame's view must show the
+    /// last aim upright.
+    fn sent_aims_past_vertical(frames: &[u32]) -> Vec<[f32; 2]> {
+        let start = [4.5, 2.620_01, 8.5];
+        let (mut world, _packets) =
+            crate::block_use::published_tests::floor_fixture(start, bevy::prelude::Quat::IDENTITY);
+        world
+            .resource_mut::<super::LocalViewPose>()
+            .set_rotation(session_world::bedrock_camera_rotation(30.0, 80.0));
+        let mut physics = world.resource_mut::<super::LocalPhysicsController>();
+        assert!(physics.start_server_movement_lerp(start, true, Default::default(), &Air));
+        physics.set_server_movement_lerp_rotation([30.0, 170.0]);
+        let mut sent = Vec::new();
+        for &ticks in frames {
+            world
+                .resource_mut::<super::Time<super::Real>>()
+                .advance_by(simulation_clock::TICK_DURATION * ticks);
+            world
+                .run_system_cached(super::advance_local_physics)
+                .unwrap();
+            gameplay::movement::flush_player_auth_inputs(
+                &mut world.resource_mut::<super::MovementTicker>(),
+                usize::MAX,
+                Some(crate::movement::integration_tests::evidence_context()),
+                |_, packet| {
+                    let input = protocol::player_auth_input_trace_sample(&packet).unwrap();
+                    sent.push([input.yaw, input.pitch]);
+                    Ok::<_, ()>(())
+                },
+            )
+            .unwrap();
+            let view = world.resource::<super::LocalViewPose>().rotation();
+            let [yaw, pitch] = *sent.last().unwrap();
+            let aimed = session_world::bedrock_camera_rotation(yaw, pitch) * super::Vec3::NEG_Z;
+            let looked = view * super::Vec3::NEG_Z;
+            assert!(looked.abs_diff_eq(aimed, 1.0e-5), "{looked} for {sent:?}");
+            assert!((view * super::Vec3::Y).y > 0.0, "{sent:?} turned over");
+        }
+        sent
+    }
+
+    /// The upright view must not feed back into an ease, or its sent aims would depend on how many
+    /// ticks each frame ran.
+    #[test]
+    fn an_ease_past_vertical_sends_the_same_aims_however_frames_group_its_ticks() {
+        let sent = sent_aims_past_vertical(&[1, 1, 1, 1, 1]);
+        let expected = [
+            [30.0, 110.0],
+            [30.0, 140.0],
+            [30.0, 170.0],
+            [-150.0, 10.0],
+            [-150.0, 10.0],
+        ];
+        assert_eq!(sent.len(), expected.len());
+        for (aim, expected) in sent.iter().zip(expected) {
+            for axis in 0..2 {
+                assert!((aim[axis] - expected[axis]).abs() < 1.0e-4, "{sent:?}");
+            }
+        }
+        for frames in [&[3, 1, 1][..], &[2, 2, 1], &[1, 3, 1], &[1, 2, 2], &[5]] {
+            assert_eq!(sent_aims_past_vertical(frames), sent, "{frames:?}");
+        }
     }
 
     /// The published view keeps what 32-bit rounding takes from a player far from the origin and

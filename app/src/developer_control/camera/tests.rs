@@ -56,7 +56,13 @@ fn scripted_camera_films_past_the_player_pitch_limit() {
     };
     let (app, camera) = app(path);
     let filmed = app.world().get::<Transform>(camera).unwrap().rotation;
-    assert!(filmed.abs_diff_eq(bedrock_camera_rotation(0.0, pitch), 1e-5));
+    let expected = Quat::from_euler(
+        EulerRot::YXZ,
+        std::f32::consts::PI,
+        -pitch.to_radians(),
+        0.0,
+    );
+    assert!(filmed.abs_diff_eq(expected, 1e-5));
 }
 
 /// The body is drawn while the path runs, but `perspective`, which feeds server-observable state such

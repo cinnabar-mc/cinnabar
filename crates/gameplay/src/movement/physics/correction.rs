@@ -92,6 +92,7 @@ impl LocalPhysicsController {
                     movement_lerp: _,
                     network_height: _,
                     eased_rotation: _,
+                    shown_aim: _,
                 },
             riptide_pending,
             boosts: _,

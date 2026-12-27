@@ -64,6 +64,13 @@ struct QueuedEase {
     rotation: Option<[f32; 2]>,
 }
 
+/// An eased aim and the `[yaw, pitch]` the view reads while it shows that aim.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ShownAim {
+    aim: [f32; 2],
+    view: [f32; 2],
+}
+
 /// One in-flight ease toward a server move.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct MovementLerp {
@@ -161,11 +168,37 @@ impl PositionEase {
     }
 }
 
+impl MoveEasing {
+    /// The aim a frame's ticks start from when the view reads `view`. The view is upright and
+    /// rounded, so until it turns they take the exact aim it shows; a turn while that aim is past
+    /// vertical stays on the same side, or the ease would swing around to it.
+    pub(super) fn tick_aim(&self, view: [f32; 2]) -> [f32; 2] {
+        self.carried_aim(match self.shown_aim {
+            Some(shown) if shown.view == view => shown.aim,
+            Some(shown) if shown.aim[1].abs() > 90.0 => sim::mirrored_aim(view),
+            _ => view,
+        })
+    }
+
+    /// How an aim carries to the next tick: as it is while an ease turns it, then upright.
+    pub(super) fn carried_aim(&self, aim: [f32; 2]) -> [f32; 2] {
+        if self
+            .movement_lerp
+            .is_some_and(|lerp| lerp.rotation.is_some())
+        {
+            aim
+        } else {
+            sim::upright_aim(aim)
+        }
+    }
+}
+
 impl LocalPhysicsController {
     /// Discards an ease and its retained steps when a teleport supersedes them.
     pub(in crate::movement) fn discard_server_movement_lerp(&mut self) {
         self.easing.movement_lerp = None;
         self.easing.eased_rotation = None;
+        self.easing.shown_aim = None;
         for frame in &mut self.retained.controller_history {
             frame.movement_lerp = None;
         }
@@ -186,9 +219,13 @@ impl LocalPhysicsController {
         }
     }
 
-    /// Takes the last successfully eased physical aim for publication to the view.
-    pub fn take_eased_rotation(&mut self) -> Option<[f32; 2]> {
-        self.easing.eased_rotation.take()
+    /// Passes a newly eased physical aim to `show`, which turns the view to it and returns the
+    /// `[yaw, pitch]` later frames read back while the view stays there.
+    pub fn publish_eased_rotation(&mut self, show: impl FnOnce([f32; 2]) -> [f32; 2]) {
+        if let Some(aim) = self.easing.eased_rotation.take() {
+            let view = show(aim);
+            self.easing.shown_aim = Some(ShownAim { aim, view });
+        }
     }
 
     /// Starts easing toward a server move instead of rewinding or snapping, adopting the

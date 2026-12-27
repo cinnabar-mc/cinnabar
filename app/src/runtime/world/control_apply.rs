@@ -389,6 +389,75 @@ mod tests {
         );
     }
 
+    /// Each way a server move or a mod's replacement places the view takes a pitch past vertical
+    /// upright, looking where it was sent.
+    #[test]
+    fn a_placed_pitch_past_vertical_keeps_its_look_direction_with_the_view_upright() {
+        use protocol::MovePlayerMode::{Rotation, Teleport};
+        let [yaw, pitch] = [30.0, 150.37];
+        let resolved = client_world::ResolvedServerPosition {
+            position: [3.0, 64.0, 8.0],
+            surface_anchor: None,
+        };
+        let moved = |mode, yaw, pitch| CommittedControlEvent::MovePlayer {
+            sequence: 1,
+            riding_actor_resolved: false,
+            source_cohort: None,
+            movement: protocol::MovePlayerEvent {
+                yaw,
+                pitch,
+                mode,
+                ..Default::default()
+            },
+            resolved,
+        };
+        let actor_moved = CommittedControlEvent::LocalActorMove {
+            sequence: 1,
+            movement: protocol::ActorMoveEvent {
+                dimension: 0,
+                runtime_id: 1,
+                position: [None; 3],
+                position_origin: protocol::ActorPositionOrigin::NetworkOffset,
+                pitch: None,
+                yaw: None,
+                head_yaw: None,
+                on_ground: Some(true),
+                teleported: false,
+                force_local_move: true,
+                player_mode: None,
+                source_tick: None,
+                interpolation: Default::default(),
+            },
+            aim: [yaw, pitch],
+            resolved,
+        };
+        for (case, control, in_place, replacement) in [
+            ("actor move", actor_moved, false, None),
+            ("teleport", moved(Teleport, yaw, pitch), false, None),
+            ("rotation", moved(Rotation, yaw, pitch), true, None),
+            ("mod", moved(Teleport, 0.0, 0.0), false, Some([yaw, pitch])),
+        ] {
+            let mut view = LocalViewPose::default();
+            let mut filter = |_: MovePlayerRotation| replacement;
+            if in_place {
+                let mut physics = gameplay::movement::LocalPhysicsController::default();
+                apply_committed_aim(control, &mut view, &mut physics, &mut filter);
+            } else {
+                apply_committed_control(
+                    control,
+                    &mut view,
+                    &mut CameraSettingsAuthority::default(),
+                    &mut None,
+                    &mut filter,
+                );
+            }
+            let [shown_yaw, shown_pitch] = bedrock_view_degrees(view.rotation());
+            assert!((shown_yaw - 210.0).abs() < 0.001, "{case}: {shown_yaw}");
+            assert!((shown_pitch - 29.63).abs() < 0.001, "{case}: {shown_pitch}");
+            assert!((view.rotation() * Vec3::Y).y > 0.0, "{case} turned over");
+        }
+    }
+
     #[test]
     fn a_rotation_only_move_turns_the_filtered_view_without_moving_the_eye() {
         for replacement in [None, Some([120.0, 45.0])] {
