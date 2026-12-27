@@ -561,7 +561,6 @@ impl BlockUseRuntime {
         self.rejected_tick = None;
         self.latched_press = false;
         if trigger == ItemUseTrigger::PlayerInput {
-            self.interaction_suppresses_pose = false;
             self.press_consumed = takes_press || local_use != LocalUse::Nothing;
             if local_use == LocalUse::Interact {
                 self.interacted_tick = Some(tick);

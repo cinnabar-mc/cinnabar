@@ -488,6 +488,42 @@ fn ordered_mouse_refused_actor_use_suppresses_the_pose_until_a_fresh_press() {
 }
 
 #[test]
+fn ordered_mouse_refused_cake_use_suppresses_the_pose() {
+    for full in [false, true] {
+        let (mut world, _) = mouse_fixture();
+        actor_use_tests::remove(&mut world);
+        item_use_tests::hold_air_item(&mut world, "minecraft:iron_sword", 1, [].into());
+        let cake = [4, 2, 6];
+        let eye = [4.5, 2.375, 8.5];
+        set_blocks(&mut world, eye, &[(cake, "minecraft:cake")]);
+        world.resource_mut::<BlockUseRuntime>().clear_picks();
+        frame_picks::retain(&mut world, eye, Quat::IDENTITY);
+        mouse_frame(&mut world, MouseButton::Right, &[]);
+
+        let (network, mut captured) =
+            NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(8);
+        let filler = protocol::swing_arm_packet(42, protocol::SwingSource::Build);
+        if full {
+            for _ in 0..8 {
+                network.send_inventory_packet(filler.clone()).unwrap();
+            }
+        }
+        world.insert_resource(network);
+
+        mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Pressed]);
+        if full {
+            assert_eq!(captured.drain(), vec![filler; 8]);
+        } else {
+            assert_eq!(transaction_targets(&mut captured), [cake]);
+        }
+        let runtime = world.resource::<BlockUseRuntime>();
+        assert!(!runtime.press_pending());
+        assert_eq!(runtime.press_consumed(), !full);
+        assert!(runtime.suppresses_held_pose(), "full={full}");
+    }
+}
+
+#[test]
 fn ordered_mouse_backend_keyboard_focus_reset_discards_the_whole_batch() {
     let (mut world, mut captured) = mouse_fixture();
     world
