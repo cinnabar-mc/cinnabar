@@ -237,6 +237,13 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
         app.world().resource::<PackReload>().progress().is_none()
     });
 
+    // The loading screen has closed, so the player may move.
+    app.world_mut()
+        .resource_mut::<session_world::ClientWorld>()
+        .session
+        .as_mut()
+        .unwrap()
+        .joining = false;
     // Press before the first frame selecting the prepared pack, then observe that exact frame.
     drop(sent.drain());
     app.world_mut()

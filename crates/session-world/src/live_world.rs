@@ -78,6 +78,9 @@ pub struct WorldSession {
     pub pending_digger_registry: Option<PendingRegistry>,
     pub pending_surface_spawn: Option<[i32; 2]>,
     pub dimension_transfer: client_world::DimensionTransfer,
+    /// Set from StartGame until the client reports itself loaded. Vanilla ticks the player
+    /// without moving them until then.
+    pub joining: bool,
     pub respawn: gameplay::respawn::RespawnLifecycle,
     /// StartGame's hashed world identity, absent when no level ID was supplied.
     pub level_identity: Option<u64>,
@@ -105,6 +108,7 @@ impl WorldSession {
             pending_digger_registry: None,
             pending_surface_spawn: None,
             dimension_transfer: Default::default(),
+            joining: false,
             respawn: Default::default(),
             level_identity: None,
         }
