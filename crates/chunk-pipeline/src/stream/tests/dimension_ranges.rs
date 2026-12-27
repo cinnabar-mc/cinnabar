@@ -61,6 +61,30 @@ fn advertised_height_places_inline_terrain_at_the_server_origin() {
     assert_eq!(stream.light_column_top_sub_chunk_y(key), Some(15));
 }
 
+/// A block written above or below the dimension's height is dropped.
+#[test]
+fn blocks_outside_the_height_are_ignored() {
+    let mut stream = server_height_stream();
+    let updates = [-1, 0, 255, 256]
+        .map(|y| protocol::BlockUpdateEvent {
+            dimension: 0,
+            position: [0, y, 0],
+            layer: 0,
+            network_id: 7,
+        })
+        .to_vec();
+    stream.submit(2, WorldEvent::BlockUpdates(updates)).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    let block = |section, y| {
+        let terrain = stream.authority.terrain();
+        terrain
+            .sub_chunk(SubChunkKey::new(0, 0, section, 0))
+            .and_then(|chunk| chunk.runtime_id(0, 0, y, 0))
+    };
+    assert_eq!([block(0, 0), block(15, 15)], [Some(7); 2]);
+    assert_eq!([block(-1, 15), block(16, 0)], [None; 2]);
+}
+
 #[test]
 fn advertised_height_controls_subchunk_requests() {
     let mut stream = server_height_stream();

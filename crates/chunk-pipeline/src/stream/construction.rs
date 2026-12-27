@@ -389,7 +389,7 @@ impl WorldStream {
     fn prepare_admitted(
         &mut self,
         sequence: u64,
-        event: WorldEvent,
+        mut event: WorldEvent,
         mut level_chunk_payload: Option<Bytes>,
     ) -> Result<(), WorldStreamError> {
         if creates_request(&event) {
@@ -397,23 +397,28 @@ impl WorldStream {
         }
 
         // Immutable definitions precede later decode snapshots; admitted dimensions retain their range.
-        match &event {
+        match &mut event {
             WorldEvent::DimensionHeights(heights) => {
                 self.authority.apply_dimension_heights(heights)
             }
             WorldEvent::SubChunks(batch) => {
                 self.authority.admit_dimension_range(batch.dimension);
             }
+            // A dimension has no block above or below its height, whatever a server writes there.
             WorldEvent::BlockUpdates(updates) => {
-                for update in updates {
-                    self.authority.admit_dimension_range(update.dimension);
-                }
+                updates.retain(|update| {
+                    self.authority
+                        .admit_dimension_range(update.dimension)
+                        .is_none_or(|range| range.contains_block_y(update.position[1]))
+                });
             }
             WorldEvent::SyncedBlockUpdates(updates) => {
-                for update in updates {
+                updates.retain(|update| {
+                    let update = &update.update;
                     self.authority
-                        .admit_dimension_range(update.update.dimension);
-                }
+                        .admit_dimension_range(update.dimension)
+                        .is_none_or(|range| range.contains_block_y(update.position[1]))
+                });
             }
             WorldEvent::BlockEntityUpdate(update) => {
                 self.authority.admit_dimension_range(update.dimension);

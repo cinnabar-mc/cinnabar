@@ -33,6 +33,15 @@ pub struct DimensionRange {
     pub sub_chunk_count: usize,
 }
 
+impl DimensionRange {
+    /// Whether the dimension has a block at height `y`.
+    #[must_use]
+    pub fn contains_block_y(self, y: i32) -> bool {
+        usize::try_from(i64::from(y.div_euclid(16)) - i64::from(self.base_sub_chunk_y))
+            .is_ok_and(|offset| offset < self.sub_chunk_count)
+    }
+}
+
 /// Phase-zero dimension ranges matching the vanilla Bedrock dimensions.
 #[must_use]
 pub const fn vanilla_dimension_range(dimension: i32) -> Option<DimensionRange> {
