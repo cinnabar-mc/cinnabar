@@ -172,6 +172,7 @@ impl LocalPhysicsController {
             );
             input.liquid_flow_enabled = Some(self.modes.mode() != sim::MovementMode::Flying);
             let mut forced_sneak = false;
+            let mut can_auto_jump = false;
             let mut start_sprinting = false;
             let mut refused_sprint = false;
             let mut flight_request = None;
@@ -221,18 +222,7 @@ impl LocalPhysicsController {
                     input.glide_ascent = choice.glide_ascent;
                     input.sneaking = choice.sneaking;
                     forced_sneak = choice.forced_sneak;
-                    // Keep the button state used by flight and raw input independent of ledge jumps.
-                    if context.touch_auto_jump
-                        && choice.can_auto_jump
-                        && !input.jumping
-                        && !input.immobile
-                        && !input.skip_travel
-                        && state.approaching_ledge(&input, world)
-                    {
-                        input.jumping = true;
-                        input.jump_pressed = true;
-                        jump_repeated = true;
-                    }
+                    can_auto_jump = choice.can_auto_jump;
                     flight_request = choice.flight_request;
                     if flight_request.is_some() {
                         before_flight_action = Some(state.clone());
@@ -256,6 +246,18 @@ impl LocalPhysicsController {
                 input.sneaking = false;
             }
             speed::apply_sprint_speed(&mut movement_speed, &mut input, start_sprinting);
+            // Use this tick's speed without synthesizing a button press for flight or raw input.
+            if context.touch_auto_jump
+                && can_auto_jump
+                && !input.jumping
+                && !input.immobile
+                && !input.skip_travel
+                && state.approaching_ledge(&input, world)
+            {
+                input.jumping = true;
+                input.jump_pressed = true;
+                jump_repeated = true;
+            }
             self.modes.record_controls(input, context.input.sneak_down);
             // A rider's position is its seat on the mount, not a simulated result.
             let seated = if input.mode == sim::MovementMode::Riding {

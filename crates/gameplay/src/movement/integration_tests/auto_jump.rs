@@ -169,6 +169,41 @@ fn touch_auto_jump_matches_manual_reach_and_adjusts_to_item_use() {
 }
 
 #[test]
+fn touch_auto_jump_uses_updated_speed_without_extending_sprint_reach() {
+    // The player's front face starts at z = 0.3. Supply speed only through
+    // this tick's attribute update so a stale lookahead would use walking speed.
+    for (speed, sprint, distance, expected) in [
+        (0.0, false, 0.31, false),
+        (0.01, false, 0.33, true),
+        (0.05, false, 0.56, false),
+        (0.05, true, 0.56, true),
+        (0.1, false, 0.74, true),
+        (0.1, true, 0.76, false),
+        (0.2, false, 0.76, false),
+    ] {
+        let (mut physics, _) = walked_physics(0);
+        let frame = physics.advance_with_context(
+            Duration::from_millis(50),
+            physics_movement_input([0.0, 1.0], 0.0, true, false, false, sprint, None),
+            PhysicsSampleContext {
+                touch_auto_jump: true,
+                input_mode: PlayerInputMode::Touch,
+                movement_speed_attribute: Some(client_world::MovementSpeedAttribute::unmodified(
+                    speed,
+                )),
+                ..Default::default()
+            },
+            &ledge(distance, 1.0),
+        );
+        assert_eq!(frame.samples[0].sprinting, sprint);
+        assert_eq!(
+            frame.samples[0].processed.jump_initiated, expected,
+            "{speed}, {sprint}, {distance}"
+        );
+    }
+}
+
+#[test]
 fn touch_auto_jump_does_not_arm_flight_even_after_replay() {
     let world = ledge(1.0, 1.0);
     let mut frame = touch_frame();

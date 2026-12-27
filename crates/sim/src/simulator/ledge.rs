@@ -1,8 +1,9 @@
 //! Detect a ledge along the player's intended path before horizontal collision stops them.
 
 use super::{
-    DEFAULT_JUMP_HEIGHT, MovementInput, NORMAL_GRAVITY, NORMAL_GRAVITY_MULTIPLIER, PlayerState,
-    STEP_HEIGHT, apply_relative_movement, effects, ground_jump_velocity, inside,
+    DEFAULT_JUMP_HEIGHT, DEFAULT_MOVEMENT_SPEED, MovementInput, NORMAL_GRAVITY,
+    NORMAL_GRAVITY_MULTIPLIER, PlayerState, STEP_HEIGHT, apply_relative_movement,
+    effective_movement_speed, effects, ground_jump_velocity, inside,
 };
 use crate::{Aabb, CollisionWorld, PLAYER_HEIGHT, Vec3, aabb::FACE_CONTACT_TOLERANCE};
 use std::ops::ControlFlow;
@@ -39,10 +40,15 @@ impl PlayerState {
         {
             return false;
         }
-        // A few ticks of lead at walking speed, reduced for slow movement such as item use.
+        // Shorten the lead for slow movement, but keep sprinting within walking reach.
+        let ground_speed = effective_movement_speed(input);
+        if !ground_speed.is_finite() || ground_speed <= 0.0 {
+            return false;
+        }
+        let lookahead = 0.45 * f64::from((ground_speed / DEFAULT_MOVEMENT_SPEED as f32).min(1.0));
         let [strafe, forward] = input.processed_controls().move_vector;
         let mut travel = Vec3::ZERO;
-        apply_relative_movement(&mut travel, strafe, forward, input.yaw_degrees, 0.45);
+        apply_relative_movement(&mut travel, strafe, forward, input.yaw_degrees, lookahead);
         if travel == Vec3::ZERO {
             return false;
         }

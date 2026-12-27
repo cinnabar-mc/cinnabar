@@ -377,8 +377,8 @@ id = "movement-touch-auto-jump-reach"
 kind = "provisional"
 gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/simulator/ledge.rs"]
-summary = "Touch auto-jump limits its ledge search to 2.6 blocks and skips levitation and gravity-free movement."
-closes_when = "Version-matched Bedrock observations establish the search height and behavior under high Jump Boost, levitation and disabled gravity."
+summary = "Touch auto-jump scales its lookahead with speed up to 0.45 blocks, limits the rise to 2.6 blocks and skips levitation and gravity-free movement."
+closes_when = "Version-matched Bedrock observations establish the lookahead at different speeds, search height and behavior under high Jump Boost, levitation and disabled gravity."
 
 [[gap]]
 id = "movement-touch-auto-jump"
